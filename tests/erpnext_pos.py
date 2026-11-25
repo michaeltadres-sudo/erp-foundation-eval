@@ -54,7 +54,7 @@ R.lap("open_session")
 
 def sale(lines, pays, docstatus=1):
     """lines: (sku, qty, price, discount%) ; pays: (mode, amount)"""
-    return insert({"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "pos_profile": PROFILE, "update_stock": 1,
+    return insert({"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": PROFILE, "update_stock": 1,
                    "posting_date": today, "set_warehouse": wh(W), "selling_price_list": "TEST RETAIL", "currency": "EGP",
                    "taxes": [], "docstatus": docstatus,
                    "items": [{"item_code": s, "qty": q, "price_list_rate": p, "discount_percentage": d, "rate": round(p * (1 - d / 100), 2),
@@ -67,7 +67,7 @@ def give_back(source, keep, pays):
     doc = call(MOD + ".make_sales_return", source_name=source)
     doc["items"] = [i for i in doc["items"] if i["item_code"] in keep]
     doc["payments"] = [{"mode_of_payment": m, "amount": a, "account": ACC[m]} for m, a in pays]
-    doc.update({"docstatus": 1, "taxes": []})
+    doc.update({"docstatus": 1, "taxes": [], "is_created_using_pos": 1})
     return insert({k: v for k, v in doc.items() if not k.startswith("__")})
 
 
@@ -122,14 +122,32 @@ except RuntimeError as e:
 R.check("K1.7_sale_without_stock_blocked", outcome, "blocked")
 R.lap("no_stock_sale")
 
-closing = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening",
-               opening_entry=json.dumps(get_doc("POS Opening Entry", opening["name"])))
-for p in closing["payment_reconciliation"]:
-    p["closing_amount"] = P.EXPECTED_CASH - P.COUNTED_SHORT if p["mode_of_payment"] == "Cash" else p["expected_amount"]
-closing.update({"docstatus": 1, "posting_date": today, "period_end_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
-cl = insert({k: v for k, v in closing.items() if not k.startswith("__")})
+# Build the closing the way the closing screen does: the server lists the session's invoices and payments
+end = (datetime.datetime.now() + datetime.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+sess = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=opening["period_start_date"],
+            end=end, pos_profile=PROFILE, user="Administrator")
+print(f"INFO erpnext session invoices found by server: {len(sess['invoices'])}; payments by mode: {sess['payments']}")
+paid = {p["mode_of_payment"]: p["amount"] for p in sess["payments"]}
+recon = []
+for b in opening["balance_details"]:
+    exp_amt = b["opening_amount"] + paid.get(b["mode_of_payment"], 0)
+    close_amt = P.EXPECTED_CASH - P.COUNTED_SHORT if b["mode_of_payment"] == "Cash" else exp_amt
+    # the closing screen computes the difference in the browser; the server stores what it is sent
+    recon.append({"mode_of_payment": b["mode_of_payment"], "opening_amount": b["opening_amount"], "expected_amount": exp_amt,
+                  "closing_amount": close_amt, "difference": close_amt - exp_amt})
+cl = insert({"doctype": "POS Closing Entry", "pos_opening_entry": opening["name"], "period_start_date": opening["period_start_date"],
+             "period_end_date": end, "posting_date": today, "company": COMPANY, "pos_profile": PROFILE, "user": "Administrator",
+             "grand_total": sum(i["grand_total"] for i in sess["invoices"]), "net_total": sum(i["net_total"] for i in sess["invoices"]),
+             "total_quantity": sum(i["total_qty"] for i in sess["invoices"]), "payment_reconciliation": recon, "docstatus": 1,
+             "sales_invoices": [{"sales_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"],
+                                 "grand_total": i["grand_total"], "is_return": i["is_return"], "return_against": i["return_against"]}
+                                for i in sess["invoices"] if i["doctype"] == "Sales Invoice"],
+             "pos_invoices": [{"pos_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"],
+                               "grand_total": i["grand_total"], "is_return": i["is_return"], "return_against": i["return_against"]}
+                              for i in sess["invoices"] if i["doctype"] == "POS Invoice"]})
 cl = get_doc("POS Closing Entry", cl["name"])
 cashrow = [p for p in cl["payment_reconciliation"] if p["mode_of_payment"] == "Cash"][0]
+print(f"INFO erpnext closing status: {cl.get('status')}")
 R.check("K1.9_session_closed", (cl["docstatus"], get_doc("POS Opening Entry", opening["name"])["status"]), (1, "Closed"))
 R.check("K1.9_expected_cash", cashrow["expected_amount"], float(P.EXPECTED_CASH))
 R.check("K1.9_counted_cash", cashrow["closing_amount"], float(P.EXPECTED_CASH - P.COUNTED_SHORT))
