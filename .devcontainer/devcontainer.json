@@ -1,12 +1,27 @@
 {
   "name": "erp-foundation-eval trial",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
-  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": {} },
-  "hostRequirements": { "cpus": 2, "memory": "8gb", "storage": "32gb" },
-  "forwardPorts": [8080, 8069],
-  "portsAttributes": {
-    "8080": { "label": "ERPNext (POS + POS Awesome)", "onAutoForward": "silent" },
-    "8069": { "label": "Odoo Community", "onAutoForward": "silent" }
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
-  "postStartCommand": "nohup bash -c 'bash scripts/demo_up.sh >> demo.log 2>&1 &' > /dev/null 2>&1"
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "forwardPorts": [
+    8080,
+    8069
+  ],
+  "portsAttributes": {
+    "8080": {
+      "label": "ERPNext cashier",
+      "onAutoForward": "silent"
+    },
+    "8069": {
+      "label": "Odoo cashier",
+      "onAutoForward": "silent"
+    }
+  },
+  "postStartCommand": "git pull -q --ff-only || true; nohup bash -c 'bash scripts/demo_up.sh >> demo.log 2>&1 &' > /dev/null 2>&1"
 }
