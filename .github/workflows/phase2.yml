@@ -34,6 +34,9 @@ jobs:
       - name: Purchasing and receiving
         if: always()
         run: python3 tests/odoo_purchase.py
+      - name: Cashier scenario (POS)
+        if: always()
+        run: python3 tests/odoo_pos.py
       - name: Server errors
         if: always()
         run: docker logs odoo 2>&1 | grep -E "ERROR|CRITICAL|Traceback" -A12 | tail -60 || true
@@ -78,6 +81,9 @@ jobs:
       - name: Purchasing and receiving
         if: always()
         run: python3 tests/erpnext_purchase.py
+      - name: Cashier scenario (native POS documents)
+        if: always()
+        run: python3 tests/erpnext_pos.py
       - name: Server errors
         if: always()
         run: docker compose -f frappe_docker/pwd.yml logs backend --tail 60 2>&1 | tail -60 || true
