@@ -72,9 +72,12 @@ jobs:
           for i in $(seq 1 60); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 5; done
           apps=$($COMPOSE exec -T backend bench --site frontend list-apps); echo "$apps"
           if echo "$apps" | grep -q "^posawesome"; then echo "CHECK posawesome app_installed_on_site=PASS"; else echo "CHECK posawesome app_installed_on_site=FAIL"; exit 1; fi
-          v=$(curl -s -o /tmp/pa_version.json -w '%{http_code}' http://localhost:8080/assets/posawesome/dist/js/version.json); echo "INFO posawesome build manifest: http=$v $(head -c 300 /tmp/pa_version.json)"
-          l=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/assets/posawesome/dist/js/loader.js)
+          v=$(curl -s -o /tmp/pa_version.json -w '%{http_code}' http://localhost:8080/assets/posawesome/dist/js/version.json); echo "INFO posawesome build manifest: http=$v $(tr -d '\n ' < /tmp/pa_version.json | head -c 400)"
+          loader=$(python3 -c "import json; m=json.load(open('/tmp/pa_version.json')); print((m.get('assets') or {}).get('loader') or '/assets/posawesome/dist/js/loader.js')" 2>/dev/null || echo /assets/posawesome/dist/js/loader.js)
+          case "$loader" in /*) ;; *) loader="/assets/posawesome/dist/js/$loader";; esac
+          l=$(curl -s -o /tmp/pa_loader.js -w '%{http_code}' "http://localhost:8080$loader"); echo "INFO posawesome loader named by the manifest: $loader http=$l bytes=$(wc -c < /tmp/pa_loader.js)"
           if [ "$v" = "200" ] && [ "$l" = "200" ]; then echo "CHECK posawesome frontend_assets_served=PASS expected=200,200 actual=$v,$l"; else echo "CHECK posawesome frontend_assets_served=FAIL expected=200,200 actual=$v,$l"; fi
+          $COMPOSE exec -T frontend sh -c 'ls /home/frappe/frappe-bench/sites/assets/posawesome/dist/js | head -12' || true
           echo "INFO posawesome login page after install: $(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/login)"
       - name: Load dataset through the API and verify
         run: |

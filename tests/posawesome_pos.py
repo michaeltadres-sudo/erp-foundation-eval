@@ -5,7 +5,7 @@ import uuid
 
 import pos_scenario as P
 from common import Report
-from erp_api import COMPANY, call, get_doc, get_list, insert, onhand, wh
+from erp_api import COMPANY, S, URL, call, get_doc, get_list, insert, onhand, wh
 from erp_setup import ensure_pos_masters
 
 R = Report("posawesome")
@@ -62,6 +62,27 @@ def sale(lines, pays, extra=None):
     name = (res or {}).get("name") or doc["name"]
     return get_doc("Sales Invoice", name)
 
+
+# POS Awesome keeps the terminal locked until a cashier PIN is verified. These X_ checks are extra to the shared
+# scenario (the native POS has no such step); the PIN is a made-up test value.
+try:
+    draft([(P.QUICK[0], 1, P.price(P.QUICK[0]), 0)], [("Cash", P.price(P.QUICK[0]))])
+    pre = "accepted"
+except RuntimeError as e:
+    pre = "refused"
+    print("INFO posawesome sale attempt before PIN: " + str(e)[:160])
+R.check("X_sale_before_cashier_pin_refused", pre, "refused")
+r = S.put(f"{URL}/api/resource/User/Administrator", json={"posa_pos_pin": "4826"}, timeout=120)
+print(f"INFO posawesome set test cashier PIN on the test user: http={r.status_code}")
+try:
+    call(A + "employees.verify_terminal_employee_pin", pos_profile=PROFILE, user="Administrator", pin="1111")
+    wrong = "accepted"
+except RuntimeError:
+    wrong = "refused"
+R.check("X_wrong_cashier_pin_refused", wrong, "refused")
+v = call(A + "employees.verify_terminal_employee_pin", pos_profile=PROFILE, user="Administrator", pin="4826")
+R.check("X_cashier_pin_unlocks_terminal", ((v.get("terminal_state") or {}).get("locked"), (v.get("terminal_state") or {}).get("active_cashier")), (False, "Administrator"))
+R.lap("cashier_pin")
 
 found = []
 for k in P.QUICK:
