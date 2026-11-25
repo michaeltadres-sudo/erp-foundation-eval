@@ -76,7 +76,8 @@ else
     say "STEP 2 ERPNext 16.60.0: download"
   fi
   say "STEP 3 start ERPNext"
-  $COMPOSE up -d 2>&1 | tail -1
+  $COMPOSE up -d > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download or start ERPNext (often: not enough disk)"; }
+  disk
   wait_erp 150 || fail "ERPNext did not start"
   for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-create-site-1 2>/dev/null || true); [ "$st" = "exited" ] && break; sleep 10; done
   scripts/erpnext_setup.sh | tail -1

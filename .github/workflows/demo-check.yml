@@ -20,19 +20,23 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
-      - name: Leave only about 22 GB free, close to what a Codespace has
+      - name: Free the runner disk and start measuring how much the system really needs
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
-          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-          if [ "$free" -gt 24 ]; then sudo fallocate -l $(( free - 22 ))G /filler.bin; fi
-          echo "INFO demo target: $(cat trial/TARGET) ; free disk at start: $(df -h / | awk 'NR==2{print $4}')"
+          start=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); echo "$start" > /tmp/disk_start
+          echo "INFO demo target: $(cat trial/TARGET) ; free disk at start: $(( start / 1024 )) GB"
+          nohup bash -c 'min=999999999; while true; do f=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); [ "$f" -lt "$min" ] && { min=$f; echo $min > /tmp/disk_min; }; sleep 5; done' > /dev/null 2>&1 &
       - name: Run the trial setup script exactly as the Codespace will
         run: |
           set -o pipefail
           bash scripts/demo_up.sh 2>&1 | tee demo.log
           grep -q "^CHECK trial .*=FAIL" demo.log && { echo "a trial check failed"; exit 1; } || true
       - name: What is reachable, and with which passwords
+        if: always()
         run: |
+          s=$(cat /tmp/disk_start); m=$(cat /tmp/disk_min); e=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
+          echo "INFO demo disk needed at the peak: $(( (s - m) / 1024 )) GB ; disk held at the end: $(( (s - e) / 1024 )) GB"
+          free -m | awk 'NR==2{print "INFO demo memory used MB: "$3" of "$2}'
           sed -E 's/password: [^ ]+/password: (hidden)/g' DEMO_LOGIN.txt
           T=$(cat trial/TARGET)
           echo "INFO demo published ports: $(docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '0\.0\.0\.0' | sed -E 's/.*:([0-9]+)->.*/\1/' | sort -u | tr '\n' ' ')"
