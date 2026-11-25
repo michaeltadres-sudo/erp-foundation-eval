@@ -228,18 +228,28 @@ def e5():
     out, name, msg = two_step("TEST Walk-in Customer", taxes, posargs)
     print(f"INFO eta cashier sale to a walk-in customer with NO tax/national id, save-then-submit: {out} {msg}")
     R.check("E5a_walk_in_sale_without_buyer_id_handled", out, "submitted")
-    if out != "submitted":
-        put("Customer", "TEST Walk-in Customer", {"tax_id": "29001010000000"})   # invented 14 digits, workaround to see the rest
-        out, name, msg = two_step("TEST Walk-in Customer", taxes, posargs)
-        print(f"INFO eta same sale after giving the walk-in customer an invented 14-digit id (workaround): {out} {msg}")
     R.check("E5_cashier_sale_with_receipt_checks_submits", out, "submitted")
     sale = get_doc("Sales Invoice", name)
     R.check("E5_sale_total", sale["grand_total"], round(NET + VAT, 2))
-    r = S.post(f"{URL}/api/method/{APP}ereceipt_schema.download_ereceipt_json", data={"docname": sale["name"], "doctype": "Sales Invoice"}, timeout=300)
-    try:
-        rec = json.loads(r.text)["receipts"][0]
-    except Exception:  # noqa: BLE001
-        print(f"INFO eta e-receipt document not built: http={r.status_code} {short_error(r.text)}")
+
+    def receipt(docname):
+        r = S.post(f"{URL}/api/method/{APP}ereceipt_schema.download_ereceipt_json", data={"docname": docname, "doctype": "Sales Invoice"}, timeout=300)
+        try:
+            return json.loads(r.text)["receipts"][0], ""
+        except Exception:  # noqa: BLE001
+            return None, f"http={r.status_code} {short_error(r.text)}"
+
+    rec, err = receipt(sale["name"])
+    R.check("E5b_ereceipt_built_for_walk_in_buyer_without_id", "built" if rec else "error", "built")
+    if not rec:
+        print(f"INFO eta e-receipt for a walk-in buyer without id not built: {err}")
+        put("Customer", "TEST Walk-in Customer", {"tax_id": "29001010000000"})   # invented 14 digits, only to see the rest of the path
+        out, name, msg = two_step("TEST Walk-in Customer", taxes, posargs)
+        print(f"INFO eta second sale after giving the walk-in customer an invented 14-digit id (workaround): {out} {msg}")
+        sale = get_doc("Sales Invoice", name)
+        rec, err = receipt(sale["name"])
+    if not rec:
+        print(f"INFO eta e-receipt document not built even with the workaround: {err}")
         R.check("E5_ereceipt_document_built", "error", "built")
         return
     R.check("E5_ereceipt_document_built", "built", "built")
