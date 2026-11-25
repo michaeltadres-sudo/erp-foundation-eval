@@ -40,6 +40,9 @@ insert({"doctype": "POS Profile", "__newname": PROFILE, "company": COMPANY, "cus
         "validate_stock_on_save": 1, "allow_rate_change": 0, "allow_discount_change": 1,
         "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0}],
         "applicable_for_users": [{"user": "Administrator", "default": 1}]})
+ACC = {m: call("erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account", mode_of_payment=m, company=COMPANY)["account"]
+       for m in ("Cash", "TEST Card")}
+print(f"INFO erpnext payment accounts: {ACC}")
 opening = insert({"doctype": "POS Opening Entry", "period_start_date": now, "posting_date": today, "company": COMPANY,
                   "pos_profile": PROFILE, "user": "Administrator", "docstatus": 1,
                   "balance_details": [{"mode_of_payment": "Cash", "opening_amount": P.OPENING_CASH}, {"mode_of_payment": "TEST Card", "opening_amount": 0}]})
@@ -56,13 +59,14 @@ def sale(lines, pays, docstatus=1):
                    "taxes": [], "docstatus": docstatus,
                    "items": [{"item_code": s, "qty": q, "price_list_rate": p, "discount_percentage": d, "rate": round(p * (1 - d / 100), 2),
                               "warehouse": wh(W)} for s, q, p, d in lines],
-                   "payments": [{"mode_of_payment": m, "amount": a} for m, a in pays]})
+                   "account_for_change_amount": ACC["Cash"],
+                   "payments": [{"mode_of_payment": m, "amount": a, "account": ACC[m]} for m, a in pays]})
 
 
 def give_back(source, keep, pays):
     doc = call(MOD + ".make_sales_return", source_name=source)
     doc["items"] = [i for i in doc["items"] if i["item_code"] in keep]
-    doc["payments"] = [{"mode_of_payment": m, "amount": a} for m, a in pays]
+    doc["payments"] = [{"mode_of_payment": m, "amount": a, "account": ACC[m]} for m, a in pays]
     doc.update({"docstatus": 1, "taxes": []})
     return insert({k: v for k, v in doc.items() if not k.startswith("__")})
 

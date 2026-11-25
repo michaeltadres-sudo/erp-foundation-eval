@@ -51,7 +51,8 @@ def order(lines, pays, state="paid"):
          "amount_return": 0, "state": state, "to_invoice": False, "lines": ls,
          "payment_ids": [(0, 0, {"amount": a, "payment_method_id": m, "payment_date": now, "name": False}) for m, a in pays]}
     res = x("pos.order", "sync_from_ui", [o])
-    oid = res["pos.order"][0]["id"]
+    # the reply can also carry related orders (for a refund, the original); pick ours by its uuid
+    oid = [r["id"] for r in res["pos.order"] if r.get("uuid") == o["uuid"]][0]
     return x("pos.order", "read", [oid], fields=["state", "amount_total", "amount_paid", "lines", "user_id", "session_id"])[0]
 
 
