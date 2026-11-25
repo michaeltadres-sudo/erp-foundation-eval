@@ -65,11 +65,15 @@ jobs:
           # Community lists Enterprise apps as uninstalled 'to buy' adverts. They must have no code on disk and none may be installed.
           echo "Enterprise-licensed records known to the database (name|state|to_buy):"
           Q "select name||'|'||state||'|'||to_buy from ir_module_module where license like 'OEEL%' order by 1" | tee evidence/odoo_oeel_records.txt
-          installed_oeel=$(Q "select count(*) from ir_module_module where license like 'OEEL%' and state<>'uninstalled'")
+          installed_oeel=$(Q "select count(*) from ir_module_module where license like 'OEEL%' and state in ('installed','to install','to upgrade','to remove')")
+          echo "Enterprise-licensed records by state:"
+          Q "select state||'='||count(*) from ir_module_module where license like 'OEEL%' group by state order by 1"
+          # A real module is a directory holding __manifest__.py. Loose directory-name matches are printed for information only.
           code_dirs=0
           for m in web_enterprise $(cut -d'|' -f1 evidence/odoo_oeel_records.txt); do
-            n=$(docker exec odoo sh -c "find / -type d -name $m -path '*addons*' 2>/dev/null | wc -l")
+            n=$(docker exec odoo sh -c "find / -path '*/$m/__manifest__.py' 2>/dev/null | wc -l")
             code_dirs=$((code_dirs + n))
+            docker exec odoo sh -c "find / -type d -name $m -path '*addons*' 2>/dev/null" | sed 's/^/INFO same-name directory (not a module): /'
           done
           echo "INSTALLED_ENTERPRISE_MODULES=$installed_oeel" | tee evidence/odoo_edition_result.txt
           echo "ENTERPRISE_CODE_DIRS_ON_DISK=$code_dirs" | tee -a evidence/odoo_edition_result.txt
