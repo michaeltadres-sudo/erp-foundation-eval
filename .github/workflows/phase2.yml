@@ -57,8 +57,15 @@ jobs:
           docker compose -f frappe_docker/pwd.yml up -d 2>&1 | tail -3
           body=""
           for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
-          docker compose -f frappe_docker/pwd.yml exec -T backend bench version
           echo "$body" | grep -q pong
+          # ping answers as soon as the site exists; wait until the create-site job has also installed the erpnext app
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          docker compose -f frappe_docker/pwd.yml logs create-site 2>&1 | tail -8
+          docker compose -f frappe_docker/pwd.yml exec -T backend bench version
+          apps=$(docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps)
+          echo "$apps"
+          if echo "$apps" | grep -q "^erpnext"; then echo "CHECK erpnext app_installed_on_site=PASS"; else echo "CHECK erpnext app_installed_on_site=FAIL"; exit 1; fi
       - name: Complete setup for the test company
         run: scripts/erpnext_setup.sh
       - name: Load dataset through the API and verify

@@ -1,17 +1,30 @@
-"""Load the synthetic dataset into Odoo Community through its external API (XML-RPC) and verify it."""
+"""Load the synthetic dataset into Odoo Community through its external API (JSON-RPC) and verify it."""
 import collections
-import xmlrpc.client
+import json
+import urllib.request
 
 from common import Report, expected, rows
 
 URL, DB, USER, PWD = "http://localhost:8069", "evaldb", "admin", "admin"  # throwaway CI instance, not reachable from outside
-uid = xmlrpc.client.ServerProxy(URL + "/xmlrpc/2/common").authenticate(DB, USER, PWD, {})
+
+
+def rpc(service, method, *args):
+    """JSON-RPC call. XML-RPC cannot return None, which several Odoo actions do."""
+    body = json.dumps({"jsonrpc": "2.0", "method": "call", "id": 1,
+                       "params": {"service": service, "method": method, "args": list(args)}}).encode()
+    req = urllib.request.Request(URL + "/jsonrpc", body, {"Content-Type": "application/json"})
+    res = json.loads(urllib.request.urlopen(req, timeout=900).read())
+    if res.get("error"):
+        raise RuntimeError(json.dumps(res["error"].get("data", res["error"]))[:1500])
+    return res.get("result")
+
+
+uid = rpc("common", "authenticate", DB, USER, PWD, {})
 assert uid, "login failed"
-obj = xmlrpc.client.ServerProxy(URL + "/xmlrpc/2/object", allow_none=True)
 
 
 def x(model, method, *args, **kw):
-    return obj.execute_kw(DB, uid, PWD, model, method, list(args), kw)
+    return rpc("object", "execute_kw", DB, uid, PWD, model, method, list(args), kw)
 
 
 R = Report("odoo")
