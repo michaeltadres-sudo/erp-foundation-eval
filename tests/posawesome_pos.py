@@ -72,8 +72,8 @@ except RuntimeError as e:
     pre = "refused"
     print("INFO posawesome sale attempt before PIN: " + str(e)[:160])
 R.check("X_sale_before_cashier_pin_refused", pre, "refused")
-r = S.put(f"{URL}/api/resource/User/Administrator", json={"posa_pos_pin": "4826"}, timeout=120)
-print(f"INFO posawesome set test cashier PIN on the test user: http={r.status_code}")
+pin = call(A + "employees.save_cashier_pin", pos_profile=PROFILE, user="Administrator", new_pin="4826")
+print(f"INFO posawesome test cashier PIN saved through POS Awesome's own call: has_pin={pin.get('has_pin')}")
 try:
     call(A + "employees.verify_terminal_employee_pin", pos_profile=PROFILE, user="Administrator", pin="1111")
     wrong = "accepted"

@@ -67,6 +67,9 @@ jobs:
         run: |
           $COMPOSE exec -T backend bench --site frontend install-app posawesome 2>&1 | tail -15
           $COMPOSE exec -T backend bench --site frontend migrate 2>&1 | tail -6
+          # A fresh site has no encryption key yet; create it once here so every worker reads the same one after the restart below.
+          $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.get_encryption_key > /dev/null 2>&1 && echo "INFO posawesome site encryption key created before services restart"
+          $COMPOSE exec -T backend sh -c 'grep -c encryption_key sites/frontend/site_config.json' || true
           $COMPOSE restart backend frontend websocket queue-short queue-long scheduler 2>&1 | tail -2
           body=""
           for i in $(seq 1 60); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 5; done
