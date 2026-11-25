@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 80
     env:
       COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
       ETA_HOSTS: api.preprod.invoicing.eta.gov.eg id.preprod.eta.gov.eg api.invoicing.eta.gov.eg id.eta.gov.eg
     steps:
       - uses: actions/checkout@v4
