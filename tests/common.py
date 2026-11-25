@@ -46,13 +46,18 @@ class Report:
         self.checks.append({"name": name, "status": "NOT TESTED", "reason": reason})
         print(f"CHECK {self.system} {name}=NOT TESTED reason={reason}", flush=True)
 
+    def blocked(self, name, reason):
+        self.checks.append({"name": name, "status": "BLOCKED", "reason": reason})
+        print(f"CHECK {self.system} {name}=BLOCKED reason={reason}", flush=True)
+
     def finish(self, filename):
         out = {"system": self.system, "summary": self.summary, "timings": self.timings, "checks": self.checks}
         (EVID / filename).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         print("SUMMARY " + json.dumps({"system": self.system, **self.summary}, ensure_ascii=False), flush=True)
         failed = [c["name"] for c in self.checks if c["status"] == "FAIL"]
         print(f"RESULT {self.system} pass={sum(c['status']=='PASS' for c in self.checks)} "
-              f"fail={len(failed)} not_tested={sum(c['status']=='NOT TESTED' for c in self.checks)}", flush=True)
+              f"fail={len(failed)} not_tested={sum(c['status']=='NOT TESTED' for c in self.checks)} "
+              f"blocked={sum(c['status']=='BLOCKED' for c in self.checks)}", flush=True)
         if failed:
             print("FAILED: " + ", ".join(failed), flush=True)
             sys.exit(1)
