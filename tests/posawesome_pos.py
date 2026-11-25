@@ -155,6 +155,8 @@ R.lap("no_stock_sale")
 
 M = "posawesome.posawesome.doctype.pos_closing_shift.pos_closing_shift."
 closing = call(M + "make_closing_shift_from_opening", opening_shift=json.dumps(get_doc("POS Opening Shift", shift["name"]), default=str))
+print("INFO posawesome closing reply keys: " + str(sorted(closing.keys()))[:200] + " skipped=" + str(closing.get("skipped_printed_invoices"))[:120])
+closing = closing.get("closing_shift", closing)
 cashrow = [p for p in closing["payment_reconciliation"] if p["mode_of_payment"] == "Cash"][0]
 R.check("K1.9_expected_cash", cashrow["expected_amount"], float(P.EXPECTED_CASH))
 print(f"INFO posawesome closing as proposed by server: grand_total={closing.get('grand_total')} reconciliation="
@@ -183,7 +185,34 @@ print("INFO posawesome non-invoice ledger postings on this site: " + str([(g["ac
 R.check("F_cash_shortage_booked", any(abs(g["debit"] - g["credit"]) == P.COUNTED_SHORT for g in je), True)
 R.check("K1_final_stock", delta(list(P.FINAL_STOCK_DELTA)), P.FINAL_STOCK_DELTA)
 
-R.not_tested("stability_repeat_after_close", "the shift was closed above; the repeat loop runs in a separate shift in a later run")
+# Extra: a second shift with 20 one-line sales in a row, to see whether the add-on stays consistent under repetition.
+try:
+    op2 = call(A + "shifts.create_opening_voucher", pos_profile=PROFILE, company=COMPANY,
+               balance_details=json.dumps([{"mode_of_payment": "Cash", "amount": 0}, {"mode_of_payment": "TEST Card", "amount": 0}]))
+    shift = op2["pos_opening_shift"]
+    call(A + "employees.verify_terminal_employee_pin", pos_profile=PROFILE, user="Administrator", pin="4826")
+    bins = get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(W), "actual_qty": [">", 1]})
+    pool = sorted(b["item_code"] for b in bins if b["item_code"] not in track)[:20]
+    rate = {r["item_code"]: r["price_list_rate"] for r in get_list("Item Price", ["item_code", "price_list_rate"], {"price_list": "TEST RETAIL", "item_code": ["in", pool]})}
+    b4 = {s: onhand(s, W) for s in pool}
+    ok, total = 0, 0.0
+    for s in pool:
+        o = sale([(s, 1, rate[s], 0)], [("Cash", rate[s])])
+        ok += int(o["docstatus"] == 1 and o["outstanding_amount"] == 0)
+        total += o["grand_total"]
+    R.lap("twenty_sales_in_a_row")
+    R.check("X_repeat_20_sales_all_recorded", ok, 20)
+    R.check("X_repeat_stock_reduced_once_each", sum(b4[s] - onhand(s, W) for s in pool), 20)
+    c2 = call(M + "make_closing_shift_from_opening", opening_shift=json.dumps(get_doc("POS Opening Shift", shift["name"]), default=str))
+    c2 = c2.get("closing_shift", c2)
+    R.check("X_repeat_shift_expected_cash_equals_sales", [p["expected_amount"] for p in c2["payment_reconciliation"] if p["mode_of_payment"] == "Cash"], [round(total, 2)])
+    for p in c2["payment_reconciliation"]:
+        p["closing_amount"] = p["expected_amount"]
+    n2 = call(M + "submit_closing_shift", closing_shift=json.dumps(c2, default=str))
+    R.check("X_repeat_shift_closed", get_doc("POS Opening Shift", shift["name"])["status"], "Closed")
+except Exception as e:  # noqa: BLE001
+    print("INFO posawesome repeat block stopped: " + str(e)[:500])
+    R.check("X_repeat_block_completed", "error", "completed")
 R.not_tested("F_return_effect_on_profit", "cost of goods sold per order was not read in this run")
 R.not_tested("K1.8_connection_loss", "needs a person on the POS screen")
 R.not_tested("new_employee_usability", "needs a person; not measurable by API")
