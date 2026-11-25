@@ -123,7 +123,8 @@ R.check("K1.7_sale_without_stock_blocked", outcome, "blocked")
 R.lap("no_stock_sale")
 
 # Build the closing the way the closing screen does: the server lists the session's invoices and payments
-end = (datetime.datetime.now() + datetime.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+# the site runs on Cairo time while the runner clock is UTC, so take a window that is wide enough for both
+end = (datetime.datetime.now() + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
 sess = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=opening["period_start_date"],
             end=end, pos_profile=PROFILE, user="Administrator")
 print(f"INFO erpnext session invoices found by server: {len(sess['invoices'])}; payments by mode: {sess['payments']}")
