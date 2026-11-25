@@ -48,6 +48,30 @@ def invoice(customer, taxes, docstatus, pos=None):
     return insert(doc)
 
 
+def submit(name):
+    """Second half of the screen path: the saved draft is submitted, which is when the app's own check runs."""
+    return call("frappe.client.submit", doc=json.dumps(get_doc("Sales Invoice", name), default=str))
+
+
+def two_step(customer, taxes, pos=None):
+    d = invoice(customer, taxes, 0, pos)
+    try:
+        submit(d["name"])
+        return "submitted", d["name"], ""
+    except RuntimeError as e:
+        return "refused", d["name"], re.sub(r"\s+", " ", str(e))[:520]
+
+
+def short_error(text):
+    try:
+        j = json.loads(text)
+        exc = json.loads(j.get("exc") or "[]")
+        tail = [l for l in "".join(exc).splitlines() if l.strip() and not l.startswith(("  File", "    ")) and "Traceback" not in l]
+        return (" | ".join(tail[-6:]) + " | " + str(j.get("_server_messages") or ""))[:700]
+    except Exception:  # noqa: BLE001
+        return re.sub(r"\s+", " ", text)[:500]
+
+
 NET = 2 * P.price(SKUS[0]) + P.price(SKUS[1])
 VAT = round(NET * 0.14, 2)
 
@@ -105,13 +129,16 @@ def e3():
             "client_secret": "TEST-FAKE-SECRET", "is_default": 1, "submission_mode": "Manual"})
     conn = get_list("ETA Connector", ["name", "environment", "submission_mode"], {"company": COMPANY})
     R.check("E3_connector_saved_as_preproduction_manual", [(c["environment"], c["submission_mode"]) for c in conn], [("Pre-Production", "Manual")])
+    out, name, msg = two_step("TEST ETA Business Customer", [])
+    print(f"INFO eta save-then-submit with tax master data missing: {out} {msg}")
+    R.check("E3_incomplete_invoice_refused_on_save_then_submit", out, "refused")
     try:
         invoice("TEST ETA Business Customer", [], 1)
-        out, msg = "submitted", ""
+        one = "submitted"
     except RuntimeError as e:
-        out, msg = "refused", re.sub(r"\s+", " ", str(e))[:420]
-    print(f"INFO eta invoice with tax master data missing: {out} {msg}")
-    R.check("E3_invoice_with_missing_tax_data_refused", out, "refused")
+        one = "refused"
+        print("INFO eta one-call create+submit with data missing: " + re.sub(r"\s+", " ", str(e))[:300])
+    R.check("E3b_incomplete_invoice_refused_on_one_call_create_and_submit", one, "refused")
 
 
 step("E3", e3)
@@ -142,8 +169,17 @@ ACT = step("E4_setup", setup_master)
 
 
 def e4():
-    inv = invoice("TEST ETA Business Customer", tax_row(eta_tax_type="T1", eta_tax_sub_type="V009"), 1)
-    R.check("E4_invoice_with_complete_tax_data_submits", inv["docstatus"], 1)
+    out, name, msg = two_step("TEST ETA Business Customer", tax_row(eta_tax_type="T1", eta_tax_sub_type="V009"))
+    print(f"INFO eta complete data, business customer WITHOUT an address, save-then-submit: {out} {msg}")
+    R.check("E4a_invoice_for_customer_without_address_handled", out, "submitted")
+    addr = insert({"doctype": "Address", "address_title": "TEST ETA Customer", "address_type": "Billing", "address_line1": "2 TEST Street",
+                   "city": "Giza", "state": "Giza", "country": "Egypt", "building_number": "2",
+                   "links": [{"link_doctype": "Customer", "link_name": "TEST ETA Business Customer"}]})["name"]
+    put("Customer", "TEST ETA Business Customer", {"customer_primary_address": addr})
+    out, name, msg = two_step("TEST ETA Business Customer", tax_row(eta_tax_type="T1", eta_tax_sub_type="V009"))
+    print(f"INFO eta complete data, customer with address, save-then-submit: {out} {msg}")
+    R.check("E4_invoice_with_complete_tax_data_submits", out, "submitted")
+    inv = get_doc("Sales Invoice", name)
     R.check("E4_invoice_totals", (inv["net_total"], inv["total_taxes_and_charges"], inv["grand_total"]), (float(NET), VAT, round(NET + VAT, 2)))
     j = call(APP + "eta_signer.get_eta_invoice_for_signer", docname=inv["name"])
     if not isinstance(j, dict) or j.get("error"):
@@ -186,15 +222,24 @@ def e5():
     insert({"doctype": "ETA POS Connector", "pos_profile": profile, "client_id": "TEST-FAKE-POS-CLIENT", "client_secret": "TEST-FAKE-SECRET",
             "pos_name": "TEST POS 1", "serial_number": "TEST-SERIAL-0001", "pos_os_version": "os", "environment": "Pre-Production"})
     cash = call("erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account", mode_of_payment="Cash", company=COMPANY)["account"]
-    sale = invoice("TEST Walk-in Customer", tax_row(eta_tax_type="T1", eta_tax_sub_type="V009"), 1,
-                   {"is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile, "update_stock": 1, "set_warehouse": wh("TEST-WH-BR1"),
-                    "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "amount": round(NET + VAT, 2), "account": cash}]})
-    R.check("E5_cashier_sale_with_receipt_checks_submits", (sale["docstatus"], sale["grand_total"]), (1, round(NET + VAT, 2)))
+    posargs = {"is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile, "update_stock": 1, "set_warehouse": wh("TEST-WH-BR1"),
+               "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "amount": round(NET + VAT, 2), "account": cash}]}
+    taxes = tax_row(eta_tax_type="T1", eta_tax_sub_type="V009")
+    out, name, msg = two_step("TEST Walk-in Customer", taxes, posargs)
+    print(f"INFO eta cashier sale to a walk-in customer with NO tax/national id, save-then-submit: {out} {msg}")
+    R.check("E5a_walk_in_sale_without_buyer_id_handled", out, "submitted")
+    if out != "submitted":
+        put("Customer", "TEST Walk-in Customer", {"tax_id": "29001010000000"})   # invented 14 digits, workaround to see the rest
+        out, name, msg = two_step("TEST Walk-in Customer", taxes, posargs)
+        print(f"INFO eta same sale after giving the walk-in customer an invented 14-digit id (workaround): {out} {msg}")
+    R.check("E5_cashier_sale_with_receipt_checks_submits", out, "submitted")
+    sale = get_doc("Sales Invoice", name)
+    R.check("E5_sale_total", sale["grand_total"], round(NET + VAT, 2))
     r = S.post(f"{URL}/api/method/{APP}ereceipt_schema.download_ereceipt_json", data={"docname": sale["name"], "doctype": "Sales Invoice"}, timeout=300)
     try:
         rec = json.loads(r.text)["receipts"][0]
     except Exception:  # noqa: BLE001
-        print(f"INFO eta e-receipt document not built: http={r.status_code} {re.sub(chr(10), ' ', r.text)[:700]}")
+        print(f"INFO eta e-receipt document not built: http={r.status_code} {short_error(r.text)}")
         R.check("E5_ereceipt_document_built", "error", "built")
         return
     R.check("E5_ereceipt_document_built", "built", "built")
