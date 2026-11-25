@@ -162,8 +162,9 @@ R.check("K1.9_expected_cash", cashrow["expected_amount"], float(P.EXPECTED_CASH)
 print(f"INFO posawesome closing as proposed by server: grand_total={closing.get('grand_total')} reconciliation="
       + str([(p['mode_of_payment'], p['opening_amount'], p['expected_amount']) for p in closing['payment_reconciliation']]))
 for p in closing["payment_reconciliation"]:
-    p["closing_amount"] = P.EXPECTED_CASH - P.COUNTED_SHORT if p["mode_of_payment"] == "Cash" else p["expected_amount"]
-    p["difference"] = p["closing_amount"] - p["expected_amount"]  # computed in the browser by the closing screen
+    # The closing screen types the counted amount into closing_amount_in_currency; the server derives the rest.
+    p["closing_amount_in_currency"] = P.EXPECTED_CASH - P.COUNTED_SHORT if p["mode_of_payment"] == "Cash" else p["expected_amount"]
+    p["closing_amount"] = p["closing_amount_in_currency"]
 cname = call(M + "submit_closing_shift", closing_shift=json.dumps(closing, default=str))
 cl = get_doc("POS Closing Shift", cname if isinstance(cname, str) else cname.get("name"))
 cashrow = [p for p in cl["payment_reconciliation"] if p["mode_of_payment"] == "Cash"][0]
@@ -207,7 +208,7 @@ try:
     c2 = c2.get("closing_shift", c2)
     R.check("X_repeat_shift_expected_cash_equals_sales", [p["expected_amount"] for p in c2["payment_reconciliation"] if p["mode_of_payment"] == "Cash"], [round(total, 2)])
     for p in c2["payment_reconciliation"]:
-        p["closing_amount"] = p["expected_amount"]
+        p["closing_amount_in_currency"] = p["closing_amount"] = p["expected_amount"]
     n2 = call(M + "submit_closing_shift", closing_shift=json.dumps(c2, default=str))
     R.check("X_repeat_shift_closed", get_doc("POS Opening Shift", shift["name"])["status"], "Closed")
 except Exception as e:  # noqa: BLE001
