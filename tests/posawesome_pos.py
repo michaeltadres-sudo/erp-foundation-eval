@@ -25,7 +25,7 @@ insert({"doctype": "POS Profile", "__newname": PROFILE, "company": COMPANY, "cus
         "posa_allow_return": 1, "posa_cash_mode_of_payment": "Cash", "posa_allow_delete": 1,
         "posa_allow_user_to_edit_item_discount": 1, "posa_max_discount_allowed": 100,
         "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0}],
-        "applicable_for_users": [{"user": "Administrator", "default": 1}]})
+        "applicable_for_users": [{"user": "Administrator", "default": 0}]})
 ACC = {m: call("erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account", mode_of_payment=m, company=COMPANY)["account"]
        for m in ("Cash", "TEST Card")}
 
