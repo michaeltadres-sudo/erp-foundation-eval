@@ -1,0 +1,112 @@
+name: boot-check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate synthetic dataset twice and compare
+        run: |
+          mkdir -p evidence
+          python3 data/generate.py > /dev/null
+          sha256sum data/out/* > evidence/data_run1.sha256
+          python3 data/generate.py > /dev/null
+          sha256sum data/out/* > evidence/data_run2.sha256
+          cmp evidence/data_run1.sha256 evidence/data_run2.sha256 && echo "DETERMINISTIC=PASS" | tee evidence/data_result.txt
+          cp data/out/expected.json evidence/
+          if grep -rIl -i -E "supabase|paris-stores|api[_-]?key|secret" data; then echo "FORBIDDEN_REFERENCES=FAIL"; exit 1; else echo "FORBIDDEN_REFERENCES=PASS" | tee -a evidence/data_result.txt; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-data
+          path: evidence/
+  odoo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner resources
+        run: |
+          mkdir -p evidence
+          { nproc; free -g | head -2; df -h / | tail -1; } | tee evidence/odoo_runner.txt
+      - name: Start PostgreSQL and install Odoo Community modules
+        run: |
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"
+          echo "PW=$PW" >> "$GITHUB_ENV"
+          docker network create evalnet
+          docker run -d --name db --network evalnet -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=postgres postgres:16
+          for i in $(seq 1 30); do docker exec db pg_isready -U odoo && break; sleep 2; done
+          docker pull odoo:19.0
+          docker image inspect odoo:19.0 --format '{{index .RepoDigests 0}} created={{.Created}}' | tee evidence/odoo_image.txt
+          docker run --rm --network evalnet -e HOST=db -e USER=odoo -e PASSWORD="$PW" odoo:19.0 \
+            odoo -d evaldb -i base,point_of_sale,stock,purchase,sale_management,account,l10n_eg --stop-after-init 2>&1 | tail -40 | tee evidence/odoo_install_tail.txt
+      - name: Start Odoo and wait for the login page
+        run: |
+          docker run -d --name odoo --network evalnet -p 8069:8069 -e HOST=db -e USER=odoo -e PASSWORD="$PW" odoo:19.0 odoo -d evaldb
+          code=000
+          for i in $(seq 1 60); do code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login || true); [ "$code" = "200" ] && break; sleep 5; done
+          echo "ODOO_LOGIN_HTTP=$code" | tee evidence/odoo_http.txt
+          [ "$code" = "200" ]
+      - name: Prove the edition is Community
+        run: |
+          docker exec odoo odoo --version | tee evidence/odoo_version.txt
+          Q() { docker exec db psql -U odoo -d evaldb -Atc "$1"; }
+          Q "select name||'|'||state||'|'||coalesce(license,'') from ir_module_module where state='installed' order by 1" > evidence/odoo_installed_modules.txt
+          wc -l evidence/odoo_installed_modules.txt
+          Q "select coalesce(license,'none')||'='||count(*) from ir_module_module where state='installed' group by 1 order by 1" | tee evidence/odoo_installed_licenses.txt
+          Q "select count(*) from ir_module_module where name in ('web_enterprise','account_accountant','stock_barcode','hr_payroll','web_studio')" | tee evidence/odoo_enterprise_modules_known_to_db.txt
+          Q "select count(*) from ir_module_module where license like 'OEEL%'" | tee evidence/odoo_oeel_license_count.txt
+          docker exec odoo sh -c "find / -type d -name web_enterprise 2>/dev/null | wc -l" | tee evidence/odoo_web_enterprise_dirs.txt
+          Q "select name||'|'||state from ir_module_module where name in ('point_of_sale','stock','purchase','sale_management','account','l10n_eg','l10n_eg_edi_eta','product_matrix','sale_product_matrix','purchase_product_matrix') order by 1" | tee evidence/odoo_key_modules.txt
+          ent=$(cat evidence/odoo_enterprise_modules_known_to_db.txt); oeel=$(cat evidence/odoo_oeel_license_count.txt); dirs=$(cat evidence/odoo_web_enterprise_dirs.txt)
+          if [ "$ent" = "0" ] && [ "$oeel" = "0" ] && [ "$dirs" = "0" ]; then echo "EDITION_IS_COMMUNITY=PASS" | tee evidence/odoo_edition_result.txt; else echo "EDITION_IS_COMMUNITY=FAIL" | tee evidence/odoo_edition_result.txt; exit 1; fi
+      - name: Logs
+        if: always()
+        run: docker logs odoo 2>&1 | tail -80 > evidence/odoo_log_tail.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-odoo
+          path: evidence/
+  erpnext:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner resources
+        run: |
+          mkdir -p evidence
+          { nproc; free -g | head -2; df -h / | tail -1; } | tee evidence/erpnext_runner.txt
+      - name: Start ERPNext with the official frappe_docker demo compose file
+        run: |
+          git clone --depth 1 https://github.com/frappe/frappe_docker
+          git -C frappe_docker rev-parse HEAD | tee evidence/frappe_docker_commit.txt
+          grep -n "image:" frappe_docker/pwd.yml | sort -u -k3 | tee evidence/erpnext_images.txt
+          docker compose -f frappe_docker/pwd.yml up -d
+      - name: Wait for the site
+        run: |
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "ERPNEXT_PING=$body" | tee evidence/erpnext_http.txt
+          docker compose -f frappe_docker/pwd.yml logs create-site 2>&1 | tail -40 > evidence/erpnext_create_site_tail.txt || true
+          echo "$body" | grep -q pong
+      - name: Record versions and installed apps
+        run: |
+          docker compose -f frappe_docker/pwd.yml exec -T backend bench version | tee evidence/erpnext_version.txt
+          docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps | tee evidence/erpnext_apps.txt
+          curl -s -o /dev/null -w 'ERPNEXT_LOGIN_HTTP=%{http_code}\n' http://localhost:8080/login | tee -a evidence/erpnext_http.txt
+      - name: Logs
+        if: always()
+        run: docker compose -f frappe_docker/pwd.yml logs --tail 60 > evidence/erpnext_log_tail.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-erpnext
+          path: evidence/
