@@ -1,3 +1,9 @@
-data/out/
-evidence/
+.demo_ready
+DEMO_LOGIN.txt
 __pycache__/
+apps.json
+build.log
+data/out/
+demo.log
+evidence/
+frappe_docker/

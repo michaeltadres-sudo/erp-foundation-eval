@@ -1,0 +1,39 @@
+name: demo-check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/demo_up.sh
+      - .github/workflows/demo-check.yml
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shrink free disk to what a Codespace has (about 32 GB in total) to see if the build fits
+        run: |
+          df -h / | tail -1
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -gt 24 ]; then sudo fallocate -l $(( free - 22 ))G /filler.bin; fi
+          echo "INFO demo free disk at start: $(df -h / | awk 'NR==2{print $4}')"
+      - name: Run the trial setup script exactly as the Codespace will
+        run: bash scripts/demo_up.sh
+      - name: Check the three screens answer with the new password
+        run: |
+          cat DEMO_LOGIN.txt | sed -E 's/password: .*/password: (hidden)/'
+          EP=$(grep -m1 Administrator DEMO_LOGIN.txt | sed -E 's/.*password: //'); OP=$(grep -m1 'user: admin' DEMO_LOGIN.txt | sed -E 's/.*password: //')
+          echo "::add-mask::$EP"; echo "::add-mask::$OP"
+          [ "$EP" != "admin" ] && echo "CHECK demo erpnext_default_password_replaced=PASS" || echo "CHECK demo erpnext_default_password_replaced=FAIL"
+          [ "$OP" != "admin" ] && echo "CHECK demo odoo_default_password_replaced=PASS" || echo "CHECK demo odoo_default_password_replaced=FAIL"
+          c=$(curl -s -c jar -o /dev/null -w '%{http_code}' -d "usr=Administrator" --data-urlencode "pwd=$EP" http://localhost:8080/api/method/login); echo "CHECK demo erpnext_login=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
+          for p in app/point-of-sale app/posapp; do c=$(curl -s -b jar -o /dev/null -w '%{http_code}' http://localhost:8080/$p); echo "CHECK demo erpnext_page_$p=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"; done
+          c=$(curl -s -o /dev/null -w '%{http_code}' -d "usr=Administrator&pwd=admin" http://localhost:8080/api/method/login); echo "CHECK demo erpnext_old_password_refused=$([ "$c" != 200 ] && echo PASS || echo FAIL) http=$c"
+          r=$(curl -s -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"method\":\"call\",\"params\":{\"service\":\"common\",\"method\":\"authenticate\",\"args\":[\"evaldb\",\"admin\",\"$OP\",{}]}}" http://localhost:8069/jsonrpc)
+          echo "$r" | grep -q '"result": *[0-9]' && echo "CHECK demo odoo_login=PASS" || echo "CHECK demo odoo_login=FAIL"
+          c=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login); echo "CHECK demo odoo_login_page=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
+          free -m | sed -n 2p | awk '{print "INFO demo memory used MB: "$3" of "$2}'
+          echo "INFO demo free disk at end: $(df -h / | awk 'NR==2{print $4}')"
