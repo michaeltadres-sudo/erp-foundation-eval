@@ -8,7 +8,7 @@ from erp_api import ABBR, COMPANY, S, URL, call, get_doc, get_list, insert, onha
 
 R = Report("erpnext")
 W = P.BRANCH_WH
-PROFILE, CUST = "TEST POS BR1", "TEST Walk-in Customer"
+PROFILE, CUST = "TEST POS " + W[-3:], "TEST Walk-in Customer"
 today = datetime.date.today().isoformat()
 now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 track = list(P.FINAL_STOCK_DELTA) + [P.NO_STOCK]
@@ -23,17 +23,9 @@ except RuntimeError as e:
 print(f"INFO erpnext POS creates documents of type: {DT}")
 MOD = "erpnext.accounts.doctype.pos_invoice.pos_invoice" if DT == "POS Invoice" else "erpnext.accounts.doctype.sales_invoice.sales_invoice"
 
-cg = get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"]
-terr = get_list("Territory", ["name"], {"is_group": 0})[0]["name"]
-insert({"doctype": "Customer", "customer_name": CUST, "customer_type": "Individual", "customer_group": cg, "territory": terr})
-bank_parent = get_list("Account", ["name"], {"account_type": "Bank", "is_group": 1, "company": COMPANY})[0]["name"]
-card_acc = insert({"doctype": "Account", "account_name": "TEST Card Clearing", "parent_account": bank_parent, "company": COMPANY, "account_type": "Bank"})["name"]
-insert({"doctype": "Mode of Payment", "mode_of_payment": "TEST Card", "type": "Bank", "accounts": [{"company": COMPANY, "default_account": card_acc}]})
-cash = get_doc("Mode of Payment", "Cash")
-if not any(a["company"] == COMPANY for a in cash.get("accounts", [])):
-    cash_acc = get_list("Account", ["name"], {"account_type": "Cash", "is_group": 0, "company": COMPANY})[0]["name"]
-    cash["accounts"] = cash.get("accounts", []) + [{"company": COMPANY, "default_account": cash_acc}]
-    S.put(f"{URL}/api/resource/Mode of Payment/Cash", json=cash, timeout=120).raise_for_status()
+from erp_setup import ensure_pos_masters
+
+ensure_pos_masters(CUST)
 comp = get_doc("Company", COMPANY)
 insert({"doctype": "POS Profile", "__newname": PROFILE, "company": COMPANY, "customer": CUST, "warehouse": wh(W), "currency": "EGP",
         "selling_price_list": "TEST RETAIL", "write_off_account": comp["write_off_account"], "write_off_cost_center": comp["cost_center"],

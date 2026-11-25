@@ -1,7 +1,5 @@
 name: phase2
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
