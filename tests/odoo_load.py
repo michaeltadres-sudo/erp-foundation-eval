@@ -1,31 +1,8 @@
 """Load the synthetic dataset into Odoo Community through its external API (JSON-RPC) and verify it."""
 import collections
-import json
-import urllib.request
 
 from common import Report, expected, rows
-
-URL, DB, USER, PWD = "http://localhost:8069", "evaldb", "admin", "admin"  # throwaway CI instance, not reachable from outside
-
-
-def rpc(service, method, *args):
-    """JSON-RPC call. XML-RPC cannot return None, which several Odoo actions do."""
-    body = json.dumps({"jsonrpc": "2.0", "method": "call", "id": 1,
-                       "params": {"service": service, "method": method, "args": list(args)}}).encode()
-    req = urllib.request.Request(URL + "/jsonrpc", body, {"Content-Type": "application/json"})
-    res = json.loads(urllib.request.urlopen(req, timeout=900).read())
-    if res.get("error"):
-        raise RuntimeError(json.dumps(res["error"].get("data", res["error"]))[:1500])
-    return res.get("result")
-
-
-uid = rpc("common", "authenticate", DB, USER, PWD, {})
-assert uid, "login failed"
-
-
-def x(model, method, *args, **kw):
-    return rpc("object", "execute_kw", DB, uid, PWD, model, method, list(args), kw)
-
+from odoo_api import x
 
 R = Report("odoo")
 exp = expected()
@@ -52,7 +29,7 @@ prod = {}
 for m in models:
     tid = x("product.template", "create", {
         "name": m["name"], "type": "consu", "is_storable": True, "available_in_pos": True,
-        "list_price": float(m["retail"]), "product_tag_ids": [(6, 0, [tags[m["season"]]])],
+        "list_price": float(m["retail"]), "taxes_id": [(5, 0, 0)], "supplier_taxes_id": [(5, 0, 0)], "product_tag_ids": [(6, 0, [tags[m["season"]]])],
         "attribute_line_ids": [
             (0, 0, {"attribute_id": attr["TEST Color"][0], "value_ids": [(6, 0, list(attr["TEST Color"][1].values()))]}),
             (0, 0, {"attribute_id": attr["TEST Size"][0], "value_ids": [(6, 0, list(attr["TEST Size"][1].values()))]}),

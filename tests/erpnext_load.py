@@ -3,43 +3,14 @@ import collections
 import datetime
 import json
 
-import requests
-
 from common import Report, expected, rows
+from erp_api import ABBR, call, get_list, insert, wh
 
-URL = "http://localhost:8080"
-ABBR = "TPG"
-S = requests.Session()
-r = S.post(URL + "/api/method/login", data={"usr": "Administrator", "pwd": "admin"}, timeout=60)  # throwaway CI instance
-r.raise_for_status()
-
-
-def call(method, **data):
-    r = S.post(f"{URL}/api/method/{method}", data=data, timeout=900)
-    if r.status_code >= 400:
-        raise RuntimeError(f"{method} -> {r.status_code}: {r.text[:1500]}")
-    return r.json().get("message")
-
-
-def insert(doc):
-    r = S.post(f"{URL}/api/resource/{doc['doctype']}", json=doc, timeout=900)
-    if r.status_code >= 400:
-        raise RuntimeError(f"insert {doc['doctype']} -> {r.status_code}: {r.text[:1500]}")
-    return r.json()["data"]
 
 
 def insert_many(docs, size=50):
     for i in range(0, len(docs), size):
         call("frappe.client.insert_many", docs=json.dumps(docs[i:i + size]))
-
-
-def get_list(doctype, fields, filters=None, parent=None):
-    args = {"doctype": doctype, "fields": json.dumps(fields), "limit_page_length": 0}
-    if filters:
-        args["filters"] = json.dumps(filters)
-    if parent:
-        args["parent"] = parent
-    return call("frappe.client.get_list", **args)
 
 
 R = Report("erpnext")
@@ -49,7 +20,6 @@ models, variants, stock = rows("models.csv"), rows("variants.csv"), rows("openin
 by_sku = {v["sku"]: v for v in variants}
 colors = sorted({v["color"] for v in variants})
 sizes = sorted({v["size"] for v in variants})
-wh = lambda name: f"{name} - {ABBR}"  # ERPNext appends the company abbreviation
 
 # Attributes
 for name, vals in (("TEST Color", colors), ("TEST Size", sizes)):
