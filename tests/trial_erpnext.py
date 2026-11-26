@@ -44,6 +44,8 @@ print("INFO trial cashier roles: " + ", ".join(roles))
 
 def as_cashier(method, **data):
     r = c.post(f"{URL}/api/method/{method}", data=data, timeout=300)
+    if r.status_code >= 400:
+        print(f"INFO trial cashier call {method.split('.')[-1]} -> {r.status_code}: " + " ".join(r.text.split())[:700], flush=True)
     return r.status_code, (r.json().get("message") if r.headers.get("content-type", "").startswith("application/json") else r.text[:200])
 
 
