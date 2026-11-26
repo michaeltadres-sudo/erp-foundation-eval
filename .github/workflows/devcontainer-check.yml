@@ -56,3 +56,14 @@ jobs:
           grep -q "READY (" demo.log && echo "CHECK devcontainer trial_reaches_ready=PASS" || { echo "CHECK devcontainer trial_reaches_ready=FAIL"; exit 1; }
           sed -E 's/password: [^ ]+/password: (hidden)/g' DEMO_LOGIN.txt
           c=$(devcontainer exec --workspace-folder . curl -s -o /dev/null -w '%{http_code}' http://localhost:$([ "$(cat trial/TARGET)" = odoo ] && echo 8069/web/login || echo 8080/login)); echo "CHECK devcontainer login_page_inside=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
+      - name: How the system answers a request that arrives through a forwarding proxy
+        if: always()
+        run: |
+          T=$(cat trial/TARGET); P=$([ "$T" = odoo ] && echo 8069 || echo 8080); U=$([ "$T" = odoo ] && echo /web/login || echo /login)
+          H=test-name-$P.app.github.dev
+          probe() { echo "--- $1"; shift; devcontainer exec --workspace-folder . curl -s -m 30 -o /tmp/body -D - -w 'INFO probe http=%{http_code} bytes=%{size_download} type=%{content_type}\n' "$@" "http://localhost:$P$U" | grep -i -E "^HTTP|^location|^content-type|^content-length|^set-cookie|INFO probe" | cut -c1-200; }
+          probe "plain request"
+          probe "forwarded https + host" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -H "X-Forwarded-For: 203.0.113.9"
+          probe "forwarded, iPhone Chrome user agent" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"
+          probe "root path" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -L
+          [ "$T" = odoo ] && devcontainer exec --workspace-folder . docker logs odoo 2>&1 | grep -E "ERROR|CRITICAL|WARNING|Traceback" -A6 | tail -30 || true
