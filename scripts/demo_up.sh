@@ -8,7 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export TZ=Africa/Cairo
-TARGET=$(tr -d ' \n\r' < trial/TARGET)
+TARGET=${TRIAL_TARGET:-$(tr -d ' \n\r' < trial/TARGET)}   # TRIAL_TARGET is only set by the rehearsal workflow
 COMPOSE="docker compose -f frappe_docker/pwd.yml"
 say() { echo "[$(date +%H:%M:%S)] $*"; }
 disk() { say "disk free: $(df -h / | awk 'NR==2{print $4}')"; }

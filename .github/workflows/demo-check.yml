@@ -1,10 +1,14 @@
 name: demo-check
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: "native | posawesome | odoo (empty = trial/TARGET)"
+        required: false
+        default: ""
   push:
     branches: [main]
     paths:
-      - scripts/demo_up.sh
       - tests/trial_erpnext.py
       - tests/trial_odoo.py
       - trial/TARGET
@@ -42,6 +46,8 @@ jobs:
       - name: Run the trial setup script exactly as the Codespace will
         run: |
           set -o pipefail
+          [ -n "${{ inputs.target }}" ] && export TRIAL_TARGET="${{ inputs.target }}"
+          echo "INFO demo rehearsing target: ${TRIAL_TARGET:-$(cat trial/TARGET)}"
           bash scripts/demo_up.sh 2>&1 | tee demo.log
           grep -q "^CHECK trial .*=FAIL" demo.log && { echo "a trial check failed"; exit 1; } || true
       - name: What is reachable, and with which passwords
@@ -52,7 +58,7 @@ jobs:
           echo "INFO demo disk needed at the peak: $(( (s - m) / 1024 )) GB ; disk held at the end: $(( (s - e) / 1024 )) GB"
           free -m | awk 'NR==2{print "INFO demo memory used MB: "$3" of "$2}'
           sed -E 's/password: [^ ]+/password: (hidden)/g' DEMO_LOGIN.txt
-          T=$(cat trial/TARGET)
+          T="${{ inputs.target }}"; [ -z "$T" ] && T=$(cat trial/TARGET)
           echo "INFO demo published ports: $(docker ps --format '{{.Ports}}' | tr ',' '\n' | grep -E '0\.0\.0\.0' | sed -E 's/.*:([0-9]+)->.*/\1/' | sort -u | tr '\n' ' ')"
           if [ "$T" = "odoo" ]; then
             c=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login); echo "CHECK demo odoo_login_page=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
