@@ -27,6 +27,8 @@ jobs:
       - name: Docker works inside it
         run: |
           for i in $(seq 1 30); do devcontainer exec --workspace-folder . docker info > /dev/null 2>&1 && break; sleep 3; done
+          devcontainer exec --workspace-folder . bash -c 'id; ls -la /var/run/docker.sock; docker info 2>&1 | tail -6; echo ---; sudo docker info 2>&1 | grep -E "Server Version|ERROR|Cannot" ; pgrep -a dockerd | cut -c1-120; tail -5 /tmp/dockerd.log 2>/dev/null' || true
+          cat demo.log 2>/dev/null | tail -5 || true
           devcontainer exec --workspace-folder . docker info > /dev/null 2>&1 && echo "CHECK devcontainer docker_inside_works=PASS" || { echo "CHECK devcontainer docker_inside_works=FAIL"; exit 1; }
           devcontainer exec --workspace-folder . bash -c 'python3 --version; df -h / | tail -1; whoami'
       - name: The trial setup started by itself and reaches READY
