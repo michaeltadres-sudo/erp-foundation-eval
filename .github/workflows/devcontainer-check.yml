@@ -21,6 +21,8 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
       - name: Build and start the dev container the way a Codespace does
         run: |
+          # The Actions host does not load the legacy iptables modules that a nested Docker needs; a Codespace host does this itself.
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
           npm install -g @devcontainers/cli > /dev/null 2>&1
           devcontainer up --workspace-folder . 2>&1 | tail -15
           echo "CHECK devcontainer container_built_and_started=PASS"
