@@ -8,3 +8,5 @@ demo.log
 evidence/
 frappe_docker/
 up.log
+load.log
+setup.log

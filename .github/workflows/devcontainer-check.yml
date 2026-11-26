@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .devcontainer/**
+      - scripts/demo_up.sh
       - .github/workflows/devcontainer-check.yml
 permissions:
   contents: read
@@ -41,6 +42,7 @@ jobs:
             sleep 10
           done
           grep -E "^\[|^CHECK|^RESULT|STOP|published|memory" demo.log | cut -c1-200 | tail -30
+          grep -q "READY (" demo.log || { echo "--- demo.log tail"; tail -25 demo.log | cut -c1-400; echo "--- setup.log tail"; tail -8 setup.log 2>/dev/null | cut -c1-400; }
           grep -q "READY (" demo.log && echo "CHECK devcontainer trial_reaches_ready=PASS" || { echo "CHECK devcontainer trial_reaches_ready=FAIL"; exit 1; }
           sed -E 's/password: [^ ]+/password: (hidden)/g' DEMO_LOGIN.txt
           c=$(devcontainer exec --workspace-folder . curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/login); echo "CHECK devcontainer login_page_inside=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"

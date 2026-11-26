@@ -52,7 +52,7 @@ if [ "$TARGET" = "odoo" ]; then
     odoo -d evaldb -i base,point_of_sale,stock,purchase,sale_management,account,l10n_eg,sale_product_matrix,purchase_product_matrix --stop-after-init 2>&1 | grep -E "CRITICAL|Modules loaded" | tail -3
   docker run -d --name odoo --network evalnet -p 8069:8069 -e HOST=db -e USER=odoo -e PASSWORD="$DBPW" odoo:19.0 odoo -d evaldb --proxy-mode >/dev/null
   wait_odoo || fail "Odoo did not start"
-  say "STEP 3 load TEST data"; python3 tests/odoo_load.py | grep -E "^RESULT|^FAILED"
+  say "STEP 3 load TEST data"; python3 tests/odoo_load.py > load.log 2>&1; grep -E "^RESULT|^FAILED" load.log || { tail -6 load.log | cut -c1-400; fail "loading TEST data failed"; }
   say "STEP 4 shop, cashier account, passwords"; python3 tests/trial_odoo.py || fail "Odoo trial setup failed"
   cat > DEMO_LOGIN.txt <<TXT
 SYSTEM 3 of 3: Odoo Community 19 POS   (TEST data only)
@@ -84,7 +84,7 @@ else
   disk
   wait_erp 150 || fail "ERPNext did not start"
   for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-create-site-1 2>/dev/null || true); [ "$st" = "exited" ] && break; sleep 10; done
-  scripts/erpnext_setup.sh | tail -1
+  scripts/erpnext_setup.sh > setup.log 2>&1; tail -1 setup.log | cut -c1-300
   if [ "$TARGET" = "posawesome" ]; then
     say "STEP 4 install POS Awesome on the test site"
     $COMPOSE exec -T backend bench --site frontend install-app posawesome 2>&1 | tail -1
@@ -93,7 +93,7 @@ else
   $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.get_encryption_key > /dev/null 2>&1
   $COMPOSE restart backend frontend websocket queue-short queue-long scheduler 2>&1 | tail -1
   wait_erp 60 || fail "ERPNext did not come back after restart"
-  say "STEP 5 load TEST data"; python3 tests/erpnext_load.py | grep -E "^RESULT|^FAILED"
+  say "STEP 5 load TEST data"; python3 tests/erpnext_load.py > load.log 2>&1; grep -E "^RESULT|^FAILED" load.log || { tail -6 load.log | cut -c1-400; fail "loading TEST data failed"; }
   say "STEP 6 POS profile and cashier account"; python3 tests/trial_erpnext.py "$TARGET" || fail "ERPNext trial setup failed"
   say "STEP 7 replace the default administrator password"
   $COMPOSE exec -T backend bench --site frontend set-admin-password "$ADMIN_PW" > /dev/null 2>&1 || fail "could not replace the administrator password"
