@@ -51,9 +51,6 @@ def as_cashier(method, **data):
 
 code, seen = as_cashier("frappe.client.get_list", doctype="POS Profile", fields='["name"]')
 check("cashier_sees_only_the_trial_profile", (code, [p["name"] for p in (seen or [])]), (200, [PROFILE]))
-for page in ("point-of-sale", "posapp"):
-    if (page == "posapp") == (MODE == "posawesome"):
-        check(f"cashier_page_{page}_opens", c.get(f"{URL}/app/{page}", timeout=120).status_code, 200)
 if MODE == "native":
     code, items = as_cashier("erpnext.selling.page.point_of_sale.point_of_sale.get_items", start=0, page_length=40,
                              price_list="TEST RETAIL", item_group="All Item Groups", pos_profile=PROFILE, search_term="TEST-M01")
@@ -67,5 +64,8 @@ else:
     check("cashier_pin_saved_by_the_cashier", (code, bool((res or {}).get("has_pin")) if isinstance(res, dict) else str(res)[:120]), (200, True))
     code, hit = as_cashier(A + "items.get_items_from_barcode", selling_price_list="TEST RETAIL", currency="EGP", barcode="2901000000007")
     check("cashier_barcode_lookup_works", (code, bool((hit or {}).get("item_code")) if isinstance(hit, dict) else str(hit)[:120]), (200, True))
+# Opened last: loading a desk page gives the session a CSRF token, after which plain API posts from this script are refused.
+page = "posapp" if MODE == "posawesome" else "point-of-sale"
+check(f"cashier_page_{page}_opens", c.get(f"{URL}/app/{page}", timeout=120).status_code, 200)
 stock = sum(b["actual_qty"] for b in get_list("Bin", ["actual_qty"], {"warehouse": wh("TEST-WH-BR1")}))
 check("branch_1_stock_untouched", int(stock), 1060)
