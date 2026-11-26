@@ -76,6 +76,8 @@ else
     say "STEP 2 ERPNext 16.60.0: download"
   fi
   say "STEP 3 start ERPNext"
+  # Pull once first: starting nine services that share one image without it downloads the image several times over.
+  [ "$TARGET" = "native" ] && { docker pull -q frappe/erpnext:v16.60.0 > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download ERPNext (often: not enough disk)"; }; disk; }
   $COMPOSE up -d > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download or start ERPNext (often: not enough disk)"; }
   disk
   wait_erp 150 || fail "ERPNext did not start"
