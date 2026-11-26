@@ -37,7 +37,9 @@ echo "Setting up '$TARGET'... not ready yet. Follow demo.log" > DEMO_LOGIN.txt
 
 say "STEP 1 dataset (the same generated TEST data for every system)"; disk
 python3 data/generate.py > /dev/null && mkdir -p evidence
-python3 -c "import requests" 2>/dev/null || pip install -q requests 2>&1 | tail -1
+python3 -c "import requests" 2>/dev/null || pip install -q requests >/dev/null 2>&1 || pip install -q --break-system-packages requests >/dev/null 2>&1 \
+  || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq python3-requests >/dev/null 2>&1; }
+python3 -c "import requests" 2>/dev/null || fail "Python 'requests' could not be installed"
 CASHIER_PW="c$(openssl rand -hex 4)"; ADMIN_PW="A$(openssl rand -hex 8)"; export CASHIER_PW ADMIN_PW
 
 if [ "$TARGET" = "odoo" ]; then
