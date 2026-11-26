@@ -22,8 +22,20 @@ docker info >/dev/null 2>&1 || fail "Docker is not available here"
 
 if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$TARGET" ]; then
   say "System '$TARGET' is already built. Starting it again..."
-  if [ "$TARGET" = "odoo" ]; then docker start db >/dev/null; sleep 5; docker start odoo >/dev/null; wait_odoo; else $COMPOSE start 2>&1 | tail -1; wait_erp 60; fi
-  say "READY ($TARGET). Logins are in DEMO_LOGIN.txt"; exit 0
+  if [ "$TARGET" = "odoo" ]; then
+    docker update --restart unless-stopped db odoo >/dev/null 2>&1
+    docker start db >/dev/null
+    for i in $(seq 1 60); do docker exec db pg_isready -U odoo >/dev/null 2>&1 && break; sleep 2; done
+    docker restart odoo >/dev/null
+    ok=no; wait_odoo && ok=yes
+  else
+    $COMPOSE start 2>&1 | tail -1; ok=no; wait_erp 60 && ok=yes
+  fi
+  if [ "$ok" = "yes" ]; then say "READY ($TARGET). Logins are in DEMO_LOGIN.txt"; exit 0; fi
+  say "NOT ANSWERING after restart ($TARGET). Container state and last log lines:"
+  docker ps -a --format '{{.Names}} {{.Status}}' | head -12
+  [ "$TARGET" = "odoo" ] && docker logs odoo 2>&1 | tail -15 | cut -c1-300
+  exit 1
 fi
 
 if [ -f .demo_ready ]; then
@@ -49,11 +61,11 @@ if [ "$TARGET" = "odoo" ]; then
   say "STEP 2 Odoo Community 19: download and start"
   DBPW=$(openssl rand -hex 16)
   docker network create evalnet >/dev/null 2>&1 || true
-  docker run -d --name db --network evalnet -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD="$DBPW" -e POSTGRES_DB=postgres postgres:16 >/dev/null
+  docker run -d --restart unless-stopped --name db --network evalnet -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD="$DBPW" -e POSTGRES_DB=postgres postgres:16 >/dev/null
   for i in $(seq 1 30); do docker exec db pg_isready -U odoo >/dev/null 2>&1 && break; sleep 2; done
   docker run --rm --network evalnet -e HOST=db -e USER=odoo -e PASSWORD="$DBPW" odoo:19.0 \
     odoo -d evaldb -i base,point_of_sale,stock,purchase,sale_management,account,l10n_eg,sale_product_matrix,purchase_product_matrix --stop-after-init 2>&1 | grep -E "CRITICAL|Modules loaded" | tail -3
-  docker run -d --name odoo --network evalnet -p 8069:8069 -e HOST=db -e USER=odoo -e PASSWORD="$DBPW" odoo:19.0 odoo -d evaldb --proxy-mode >/dev/null
+  docker run -d --restart unless-stopped --name odoo --network evalnet -p 8069:8069 -e HOST=db -e USER=odoo -e PASSWORD="$DBPW" odoo:19.0 odoo -d evaldb --proxy-mode >/dev/null
   wait_odoo || fail "Odoo did not start"
   say "STEP 3 load TEST data"; python3 tests/odoo_load.py > load.log 2>&1; grep -E "^RESULT|^FAILED" load.log || { tail -6 load.log | cut -c1-400; fail "loading TEST data failed"; }
   say "STEP 4 shop, cashier account, passwords"; python3 tests/trial_odoo.py || fail "Odoo trial setup failed"

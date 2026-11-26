@@ -67,3 +67,11 @@ jobs:
           probe "forwarded, iPhone Chrome user agent" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"
           probe "root path" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -L
           [ "$T" = odoo ] && devcontainer exec --workspace-folder . docker logs odoo 2>&1 | grep -E "ERROR|CRITICAL|WARNING|Traceback" -A6 | tail -30 || true
+      - name: After a stop and start (as when the Codespace is reopened) the system answers again
+        if: always()
+        run: |
+          T=$(cat trial/TARGET); P=$([ "$T" = odoo ] && echo 8069 || echo 8080); U=$([ "$T" = odoo ] && echo /web/login || echo /login)
+          devcontainer exec --workspace-folder . bash -c 'docker stop $(docker ps -q) > /dev/null; sleep 3; docker ps -q | wc -l'
+          devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tail -8 | cut -c1-240
+          r=$(devcontainer exec --workspace-folder . curl -s -m 30 -o /dev/null -w '%{http_code} %{size_download}' "http://localhost:$P$U")
+          echo "CHECK devcontainer answers_after_restart=$([ "${r%% *}" = 200 ] && [ "${r##* }" -gt 1000 ] && echo PASS || echo FAIL) http_and_bytes=$r"
