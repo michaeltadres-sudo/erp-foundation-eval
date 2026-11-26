@@ -1,6 +1,11 @@
 name: devcontainer-check
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: "native | posawesome | odoo (empty = trial/TARGET)"
+        required: false
+        default: ""
   push:
     branches: [main]
     paths:
@@ -14,13 +19,17 @@ concurrency:
 jobs:
   devcontainer:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Free disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
       - name: Build and start the dev container the way a Codespace does
         run: |
+          [ -n "${{ inputs.target }}" ] && echo "${{ inputs.target }}" > trial/TARGET
+          echo "INFO devcontainer target: $(cat trial/TARGET)"
+          start=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); echo "$start" > /tmp/disk_start
+          nohup bash -c 'min=999999999; while true; do f=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); [ "$f" -lt "$min" ] && { min=$f; echo $min > /tmp/disk_min; }; sleep 2; done' > /dev/null 2>&1 &
           # The Actions host does not load the legacy iptables modules that a nested Docker needs; a Codespace host does this itself.
           sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
           npm install -g @devcontainers/cli > /dev/null 2>&1
@@ -35,13 +44,15 @@ jobs:
           devcontainer exec --workspace-folder . bash -c 'python3 --version; df -h / | tail -1; whoami'
       - name: The trial setup started by itself and reaches READY
         run: |
-          for i in $(seq 1 150); do
+          for i in $(seq 1 330); do
             if grep -q "READY (" demo.log 2>/dev/null; then break; fi
             if grep -q "STOP:" demo.log 2>/dev/null; then break; fi
             sleep 10
           done
           grep -E "^\[|^CHECK|^RESULT|STOP|published|memory" demo.log | cut -c1-200 | tail -30
+          s=$(cat /tmp/disk_start); m=$(cat /tmp/disk_min); e=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
+          echo "INFO devcontainer disk: free at start $(( s / 1024 )) GB ; needed at the peak $(( (s - m) / 1024 )) GB ; held at the end $(( (s - e) / 1024 )) GB (includes the dev container image itself)"
           grep -q "READY (" demo.log || { echo "--- demo.log tail"; tail -25 demo.log | cut -c1-400; echo "--- setup.log tail"; tail -8 setup.log 2>/dev/null | cut -c1-400; }
           grep -q "READY (" demo.log && echo "CHECK devcontainer trial_reaches_ready=PASS" || { echo "CHECK devcontainer trial_reaches_ready=FAIL"; exit 1; }
           sed -E 's/password: [^ ]+/password: (hidden)/g' DEMO_LOGIN.txt
-          c=$(devcontainer exec --workspace-folder . curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/login); echo "CHECK devcontainer login_page_inside=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
+          c=$(devcontainer exec --workspace-folder . curl -s -o /dev/null -w '%{http_code}' http://localhost:$([ "$(cat trial/TARGET)" = odoo ] && echo 8069/web/login || echo 8080/login)); echo "CHECK devcontainer login_page_inside=$([ "$c" = 200 ] && echo PASS || echo FAIL) http=$c"
