@@ -30,12 +30,12 @@ jobs:
           while true; do
             f=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
             [ "$f" -lt "$min" ] && { min=$f; echo $min > /tmp/disk_min; }
-            if [ "$f" -lt 4000 ] && [ ! -f /tmp/disk_low ]; then
+            if [ "$f" -lt 12000 ] && [ ! -f /tmp/disk_low ]; then
               touch /tmp/disk_low
               { date; df -h /; docker system df 2>&1; sudo du -xsh /var/lib/docker /var/lib/containerd /home/runner/work /tmp 2>/dev/null; sudo du -xh --max-depth=2 /var/lib/docker /var/lib/containerd 2>/dev/null | sort -h | tail -12; ls -la /home/runner/work/erp-foundation-eval/erp-foundation-eval | head -30; } > /tmp/disk_diag.txt 2>&1
-              pkill -f demo_up.sh; docker ps -q | xargs -r docker kill; docker system prune -af --volumes > /dev/null 2>&1
+              pkill -f "compose"; pkill -f demo_up.sh; docker ps -q | xargs -r docker kill; docker system prune -af --volumes > /dev/null 2>&1
             fi
-            sleep 3
+            sleep 1
           done
           W
           nohup bash /tmp/watch.sh > /dev/null 2>&1 &
