@@ -36,7 +36,10 @@ fi
 echo "Setting up '$TARGET'... not ready yet. Follow demo.log" > DEMO_LOGIN.txt
 
 say "STEP 1 dataset (the same generated TEST data for every system)"; disk
+command -v python3 >/dev/null 2>&1 || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq python3 python3-requests >/dev/null 2>&1; }
+command -v python3 >/dev/null 2>&1 || fail "Python could not be installed"
 python3 data/generate.py > /dev/null && mkdir -p evidence
+[ -f data/out/expected.json ] || fail "the TEST dataset was not generated"
 python3 -c "import requests" 2>/dev/null || pip install -q requests >/dev/null 2>&1 || pip install -q --break-system-packages requests >/dev/null 2>&1 \
   || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq python3-requests >/dev/null 2>&1; }
 python3 -c "import requests" 2>/dev/null || fail "Python 'requests' could not be installed"
