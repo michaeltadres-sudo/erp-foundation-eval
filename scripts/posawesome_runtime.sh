@@ -32,6 +32,19 @@ for svc in frontend queue-short queue-long scheduler websocket; do
   echo "posawesome: $svc ok"
 done
 rm -f posawesome.tgz
+
+# The stock image keeps built assets in /home/frappe/frappe-bench/assets inside EACH container
+# (sites/assets is only a link to it), so the frontend web server does not see what backend built.
+echo "posawesome: publish the built screen files to the other containers"
+link=$($COMPOSE exec -T backend bash -c "readlink $B/assets/posawesome || true" | tr -d '\r')
+echo "posawesome: backend assets/posawesome -> ${link:-(a folder)}"
+$COMPOSE exec -T backend bash -c "cd $B/assets && tar -czf - assets.json \$(ls assets-rtl.json 2>/dev/null) \$( [ -L posawesome ] || echo posawesome )" > ./pa_assets.tgz
+for svc in frontend queue-short queue-long scheduler websocket; do
+  $COMPOSE exec -T "$svc" bash -c "cd $B/assets && tar -xzf - && { [ -z '$link' ] || ln -sfn '$link' posawesome; } && test -f posawesome/dist/js/version.json" < ./pa_assets.tgz \
+    || { echo "posawesome: publishing screen files to $svc failed"; exit 1; }
+done
+rm -f pa_assets.tgz
+$COMPOSE exec -T frontend bash -c "ls -la $B/assets/posawesome/dist/js/version.json" | sed 's/^/posawesome: frontend sees /'
 $COMPOSE exec -T backend bash -c "rm -f /tmp/posawesome.tgz; rm -rf $B/apps/posawesome/node_modules $B/apps/posawesome/frontend/node_modules; du -sh $B/apps/posawesome"
 
 echo "posawesome: install on the test site"
