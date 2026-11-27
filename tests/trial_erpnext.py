@@ -62,6 +62,10 @@ else:
     A = "posawesome.posawesome.api."
     code, res = as_cashier(A + "employees.save_cashier_pin", pos_profile=PROFILE, user=CASHIER, new_pin="4826")
     check("cashier_pin_saved_by_the_cashier", (code, bool((res or {}).get("has_pin")) if isinstance(res, dict) else str(res)[:120]), (200, True))
+    man = requests.get(URL + "/assets/posawesome/dist/js/version.json", timeout=60)
+    loader = (man.json().get("assets") or {}).get("loader", "") if man.status_code == 200 else ""
+    lr = requests.get(URL + loader, timeout=60) if loader else None
+    check("posawesome_screen_files_served", (man.status_code, lr.status_code if lr is not None else 0, len(lr.content) > 1000 if lr is not None else False), (200, 200, True))
     code, hit = as_cashier(A + "items.get_items_from_barcode", selling_price_list="TEST RETAIL", currency="EGP", barcode="2901000000007")
     check("cashier_barcode_lookup_works", (code, bool((hit or {}).get("item_code")) if isinstance(hit, dict) else str(hit)[:120]), (200, True))
 # Opened last: loading a desk page gives the session a CSRF token, after which plain API posts from this script are refused.
