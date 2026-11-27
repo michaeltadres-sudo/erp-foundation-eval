@@ -19,11 +19,14 @@ fail() { say "STOP: $*"; echo "SETUP FAILED: $*  (see demo.log)" > DEMO_LOGIN.tx
 # Only one setup at a time: a second start (for example the editor reconnecting) must not run alongside the first.
 exec 9>/tmp/erp_trial_setup.lock
 if ! flock -n 9; then say "Another setup is already running; this one stops and leaves it alone."; exit 0; fi
+# Raise SETUP_REV when a fix needs an already-built system to be set up again from scratch.
+SETUP_REV=2
+READY_TAG="$TARGET@$SETUP_REV"
 case "$TARGET" in native|posawesome|odoo) ;; *) fail "trial/TARGET must be native, posawesome or odoo";; esac
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
 docker info >/dev/null 2>&1 || fail "Docker is not available here"
 
-if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$TARGET" ]; then
+if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$READY_TAG" ]; then
   say "System '$TARGET' is already built. Starting it again..."
   if [ "$TARGET" = "odoo" ]; then
     docker update --restart unless-stopped db odoo >/dev/null 2>&1
@@ -147,7 +150,7 @@ Review account (stock/accounting after the trial)   user: Administrator   passwo
 TXT
   fi
 fi
-echo "$TARGET" > .demo_ready
+echo "$READY_TAG" > .demo_ready
 disk; free -m | awk 'NR==2{print "memory used MB: "$3" of "$2}'
 docker ps --format '{{.Names}} -> {{.Ports}}' | grep -E "0\.0\.0\.0|:::" | sed 's/^/published: /'
 say "READY ($TARGET). Logins are in DEMO_LOGIN.txt"
