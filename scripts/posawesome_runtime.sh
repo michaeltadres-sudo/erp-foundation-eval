@@ -26,7 +26,9 @@ echo "posawesome: copy the app into the other containers"
 $COMPOSE exec -T backend bash -c "cd $B/apps && tar --exclude=node_modules --exclude=.git -czf /tmp/posawesome.tgz posawesome"
 $COMPOSE cp backend:/tmp/posawesome.tgz ./posawesome.tgz
 copy_into() {  # svc
-  $COMPOSE up -d --no-recreate "$1" > /dev/null 2>&1 || true
+  # "start", not "up": "up" also re-runs the configurator service, which rewrites sites/apps.txt
+  # from its own apps folder (without posawesome).
+  $COMPOSE start "$1" > /dev/null 2>&1 || true
   for i in $(seq 1 30); do [ "$($COMPOSE ps --status running -q "$1" | wc -l)" -ge 1 ] && break; sleep 2; done
   $COMPOSE exec -T "$1" bash -c "cd $B/apps && rm -rf posawesome && tar -xzf - && cd $B && ./env/bin/pip install -q -e apps/posawesome" < ./posawesome.tgz
 }
@@ -62,6 +64,7 @@ rm -f pa_assets.tgz
 $COMPOSE exec -T frontend bash -c "ls -la $B/assets/posawesome/dist/js/version.json" | sed 's/^/posawesome: frontend sees /'
 $COMPOSE exec -T backend bash -c "rm -f /tmp/posawesome.tgz; rm -rf $B/apps/posawesome/node_modules $B/apps/posawesome/frontend/node_modules; du -sh $B/apps/posawesome"
 
+bash scripts/posawesome_appstxt.sh
 echo "posawesome: install on the test site"
 if $COMPOSE exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^posawesome"; then
   echo "posawesome: already installed on the site"

@@ -75,3 +75,9 @@ jobs:
           devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tail -8 | cut -c1-240
           r=$(devcontainer exec --workspace-folder . curl -s -m 30 -o /dev/null -w '%{http_code} %{size_download}' "http://localhost:$P$U")
           echo "CHECK devcontainer answers_after_restart=$([ "${r%% *}" = 200 ] && [ "${r##* }" -gt 1000 ] && echo PASS || echo FAIL) http_and_bytes=$r"
+          if [ "$T" = posawesome ]; then
+            r=$(devcontainer exec --workspace-folder . curl -s -m 30 -o /dev/null -w '%{http_code}' http://localhost:8080/assets/posawesome/dist/js/version.json)
+            echo "CHECK devcontainer posawesome_files_after_restart=$([ "$r" = 200 ] && echo PASS || echo FAIL) http=$r"
+            a=$(devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps 2>/dev/null | grep -c "^posawesome")
+            echo "CHECK devcontainer posawesome_active_after_restart=$([ "$a" -ge 1 ] && echo PASS || echo FAIL)"
+          fi

@@ -33,6 +33,11 @@ if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$TARGET" ]; then
     ok=no; wait_odoo && ok=yes
   else
     $COMPOSE start 2>&1 | tail -1; ok=no; wait_erp 60 && ok=yes
+    if [ "$TARGET" = "posawesome" ] && [ "$ok" = yes ]; then
+      for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
+      bash scripts/posawesome_appstxt.sh --restart; ok=no; wait_erp 60 && ok=yes
+      $COMPOSE exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^posawesome" && say "POS Awesome is active on the site" || { say "POS Awesome is NOT active after restart"; ok=no; }
+    fi
   fi
   if [ "$ok" = "yes" ]; then say "READY ($TARGET). Logins are in DEMO_LOGIN.txt"; exit 0; fi
   say "NOT ANSWERING after restart ($TARGET). Container state and last log lines:"
