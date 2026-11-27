@@ -80,7 +80,14 @@ Warehouse: TEST-WH-BR1    Payment: TEST Cash BR1, TEST Card BR1
 Review account (stock/accounting after the trial)   user: admin   password: $ADMIN_PW
 TXT
 else
-  [ -d frappe_docker ] || git clone -q --depth 1 https://github.com/frappe/frappe_docker
+  # Pinned: upstream moved pwd.yml to ERPNext v16.61.0 on 26 Nov 2026; every phase of this study used v16.60.0.
+  FD_COMMIT=cf568a829790ef658d232daa75457dadf4e1ecc9
+  if [ ! -d frappe_docker ]; then
+    git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+    git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD || fail "could not fetch the pinned frappe_docker"
+  fi
+  sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+  say "compose file uses: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
   say "STEP 2 ERPNext 16.60.0: download"
   say "STEP 3 start ERPNext"
   # Pull once first: starting nine services that share one image without it downloads the image several times over.

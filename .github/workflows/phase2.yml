@@ -57,6 +57,7 @@ jobs:
       - name: Start ERPNext 16
         run: |
           git clone -q --depth 1 https://github.com/frappe/frappe_docker
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml   # pinned: the study uses v16.60.0
           docker compose -f frappe_docker/pwd.yml pull -q
           docker compose -f frappe_docker/pwd.yml up -d 2>&1 | tail -3
           body=""
