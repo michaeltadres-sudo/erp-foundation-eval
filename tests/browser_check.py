@@ -32,11 +32,8 @@ with sync_playwright() as p:
                 failures.append(f"{l} {r.status} {r.request.method} {r.url.replace(base, '')[:160]} -> {msg}")
 
         pg.on("response", on_resp)
-        pg.goto(base + "/login", wait_until="networkidle")
-        pg.fill("#login_email", user)
-        pg.fill("#login_password", pw)
-        pg.click(".btn-login")
-        pg.wait_for_load_state("networkidle")
+        r = ctx.request.post(base + "/api/method/login", form={"usr": user, "pwd": pw})
+        print(f"INFO browser {label} login http={r.status}")
         pg.goto(base + path, wait_until="networkidle")
         pg.wait_for_timeout(8000)
         dialogs = pg.locator(".modal.show .modal-title, .modal.show .msgprint").all_inner_texts()
