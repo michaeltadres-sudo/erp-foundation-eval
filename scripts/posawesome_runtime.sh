@@ -25,10 +25,20 @@ $COMPOSE exec -T backend bash -c "test -f $B/apps/posawesome/posawesome/public/d
 echo "posawesome: copy the app into the other containers"
 $COMPOSE exec -T backend bash -c "cd $B/apps && tar --exclude=node_modules --exclude=.git -czf /tmp/posawesome.tgz posawesome"
 $COMPOSE cp backend:/tmp/posawesome.tgz ./posawesome.tgz
+copy_into() {  # svc
+  $COMPOSE up -d --no-recreate "$1" > /dev/null 2>&1 || true
+  for i in $(seq 1 30); do [ "$($COMPOSE ps --status running -q "$1" | wc -l)" -ge 1 ] && break; sleep 2; done
+  $COMPOSE exec -T "$1" bash -c "cd $B/apps && rm -rf posawesome && tar -xzf - && cd $B && ./env/bin/pip install -q -e apps/posawesome" < ./posawesome.tgz
+}
 for svc in frontend queue-short queue-long scheduler websocket; do
-  # Streamed over stdin: a file copied in with "docker cp" is owned by root and the app user cannot remove it.
-  $COMPOSE exec -T "$svc" bash -c "cd $B/apps && rm -rf posawesome && tar -xzf - && cd $B && ./env/bin/pip install -q -e apps/posawesome" < ./posawesome.tgz \
-    > "pa_copy_$svc.log" 2>&1 || { echo "posawesome: copy into $svc failed"; tail -10 "pa_copy_$svc.log"; exit 1; }
+  ok=no
+  for attempt in 1 2 3; do
+    if copy_into "$svc" > "pa_copy_$svc.log" 2>&1; then ok=yes; break; fi
+    echo "posawesome: copy into $svc failed (attempt $attempt):"; tail -15 "pa_copy_$svc.log" | sed 's/^/    /'
+    $COMPOSE ps -a "$svc" 2>&1 | tail -2 | sed 's/^/    /'
+    sleep 10
+  done
+  [ "$ok" = yes ] || exit 1
   echo "posawesome: $svc ok"
 done
 rm -f posawesome.tgz

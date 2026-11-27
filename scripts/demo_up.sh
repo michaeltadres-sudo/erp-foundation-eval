@@ -45,6 +45,12 @@ if [ -f .demo_ready ]; then
   docker image prune -af >/dev/null 2>&1; docker builder prune -af >/dev/null 2>&1; docker volume prune -af >/dev/null 2>&1
   rm -f .demo_ready DEMO_LOGIN.txt; [ -d frappe_docker ] && git -C frappe_docker checkout -q pwd.yml
 fi
+# A setup that stopped half-way leaves containers behind; start every fresh setup from nothing.
+if [ -d frappe_docker ] && [ -n "$(docker ps -aq --filter name=frappe_docker- 2>/dev/null)" ]; then
+  say "Removing leftovers of an unfinished setup"
+  $COMPOSE down -v > /dev/null 2>&1 || true
+fi
+docker rm -f odoo db > /dev/null 2>&1 || true
 echo "Setting up '$TARGET'... not ready yet. Follow demo.log" > DEMO_LOGIN.txt
 
 say "STEP 1 dataset (the same generated TEST data for every system)"; disk
