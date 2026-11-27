@@ -15,3 +15,4 @@ pa_copy_*.log
 posawesome.tgz
 pa_assets.tgz
 pa_install.log
+probe.sh

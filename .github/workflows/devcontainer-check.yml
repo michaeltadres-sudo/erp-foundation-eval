@@ -81,3 +81,17 @@ jobs:
             a=$(devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps 2>/dev/null | grep -c "^posawesome")
             echo "CHECK devcontainer posawesome_active_after_restart=$([ "$a" -ge 1 ] && echo PASS || echo FAIL)"
           fi
+      - name: What the cashier gets when the browser asks for the POS Awesome page
+        if: always()
+        run: |
+          [ "$(cat trial/TARGET)" = posawesome ] || exit 0
+          PW=$(grep -o 'cashier@test.example *password: [^ ]*' DEMO_LOGIN.txt | sed 's/.*password: //'); echo "::add-mask::$PW"
+          cat > probe.sh <<P
+          curl -s -c /tmp/j -o /dev/null -w 'login=%{http_code}\n' --data-urlencode usr=cashier@test.example --data-urlencode pwd='$PW' http://localhost:8080/api/method/login
+          for m in "frappe.desk.desk_page.getpage?name=posapp" "frappe.desk.desk_page.getpage?name=point-of-sale"; do
+            echo "--- \$m"; curl -s -b /tmp/j "http://localhost:8080/api/method/\$m" | head -c 900; echo
+          done
+          P
+          devcontainer exec --workspace-folder . bash probe.sh 2>&1 | cut -c1-900 || true
+          devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute frappe.get_all --kwargs "{'doctype':'Has Role','filters':{'parent':['in',['posapp','point-of-sale']]},'fields':['parent','role']}" 2>&1 | tail -3 | cut -c1-600
+          devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml logs backend --tail 60 2>&1 | grep -E "Error|Traceback|File \"|raise|Permission" | tail -25 | cut -c1-260
