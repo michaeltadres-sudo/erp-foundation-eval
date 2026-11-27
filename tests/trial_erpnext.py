@@ -65,6 +65,8 @@ else:
     man = requests.get(URL + "/assets/posawesome/dist/js/version.json", timeout=60)
     loader = (man.json().get("assets") or {}).get("loader", "") if man.status_code == 200 else ""
     lr = requests.get(URL + loader, timeout=60) if loader else None
+    css = requests.get(URL + "/assets/posawesome/node_modules/vuetify/dist/vuetify.min.css", timeout=60)
+    check("posawesome_stylesheet_served", (css.status_code, "text/css" in css.headers.get("content-type", "")), (200, True))
     check("posawesome_screen_files_served", (man.status_code, lr.status_code if lr is not None else 0, len(lr.content) > 1000 if lr is not None else False), (200, 200, True))
     code, hit = as_cashier(A + "items.get_items_from_barcode", selling_price_list="TEST RETAIL", currency="EGP", barcode="2901000000007")
     check("cashier_barcode_lookup_works", (code, bool((hit or {}).get("item_code")) if isinstance(hit, dict) else str(hit)[:120]), (200, True))

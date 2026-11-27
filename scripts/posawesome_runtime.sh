@@ -2,7 +2,7 @@
 # Add POS Awesome 15.36.0 to an already running stock ERPNext 16.60.0 (frappe_docker pwd.yml),
 # without building a custom image. Building a custom image needs about 30 GB of disk at its peak,
 # which a 32 GB Codespace does not have.
-# The app is fetched and built once in the backend container, then copied (without node_modules)
+# The app is fetched and built once in the backend container, then copied (with only Vuetify's built files from node_modules)
 # into every other container that runs the same image. Containers keep it across stop/start;
 # "docker compose down" removes it.
 set -euo pipefail
@@ -23,7 +23,11 @@ $COMPOSE exec -T backend bash -c "test -f $B/apps/posawesome/posawesome/public/d
   || { echo "posawesome: frontend build output missing"; tail -25 pa_getapp.log; exit 1; }
 
 echo "posawesome: copy the app into the other containers"
-$COMPOSE exec -T backend bash -c "cd $B/apps && tar --exclude=node_modules --exclude=.git -czf /tmp/posawesome.tgz posawesome"
+# The built screen loads Vuetify's stylesheet straight from /assets/posawesome/node_modules/vuetify/dist,
+# so keep that folder and drop the rest of the build tools (several hundred MB).
+$COMPOSE exec -T backend bash -c "cd $B/apps/posawesome && rm -rf frontend/node_modules && find node_modules -mindepth 1 -maxdepth 1 ! -name vuetify -exec rm -rf {} + && find node_modules/vuetify -mindepth 1 -maxdepth 1 ! -name dist -exec rm -rf {} + && test -f node_modules/vuetify/dist/vuetify.min.css" \
+  || { echo "posawesome: Vuetify stylesheet missing after build"; exit 1; }
+$COMPOSE exec -T backend bash -c "cd $B/apps && tar --exclude=.git -czf /tmp/posawesome.tgz posawesome"
 $COMPOSE cp backend:/tmp/posawesome.tgz ./posawesome.tgz
 copy_into() {  # svc
   # "start", not "up": "up" also re-runs the configurator service, which rewrites sites/apps.txt
@@ -62,7 +66,7 @@ for svc in frontend queue-short queue-long scheduler; do
 done
 rm -f pa_assets.tgz
 $COMPOSE exec -T frontend bash -c "ls -la $B/assets/posawesome/dist/js/version.json" | sed 's/^/posawesome: frontend sees /'
-$COMPOSE exec -T backend bash -c "rm -f /tmp/posawesome.tgz; rm -rf $B/apps/posawesome/node_modules $B/apps/posawesome/frontend/node_modules; du -sh $B/apps/posawesome"
+$COMPOSE exec -T backend bash -c "rm -f /tmp/posawesome.tgz; du -sh $B/apps/posawesome"
 
 bash scripts/posawesome_appstxt.sh
 echo "posawesome: install on the test site"
