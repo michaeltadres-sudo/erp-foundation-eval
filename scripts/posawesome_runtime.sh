@@ -26,8 +26,8 @@ echo "posawesome: copy the app into the other containers"
 $COMPOSE exec -T backend bash -c "cd $B/apps && tar --exclude=node_modules --exclude=.git -czf /tmp/posawesome.tgz posawesome"
 $COMPOSE cp backend:/tmp/posawesome.tgz ./posawesome.tgz
 for svc in frontend queue-short queue-long scheduler websocket; do
-  $COMPOSE cp ./posawesome.tgz "$svc":/tmp/posawesome.tgz
-  $COMPOSE exec -T "$svc" bash -c "cd $B/apps && rm -rf posawesome && tar -xzf /tmp/posawesome.tgz && rm -f /tmp/posawesome.tgz && cd $B && ./env/bin/pip install -q -e apps/posawesome" \
+  # Streamed over stdin: a file copied in with "docker cp" is owned by root and the app user cannot remove it.
+  $COMPOSE exec -T "$svc" bash -c "cd $B/apps && rm -rf posawesome && tar -xzf - && cd $B && ./env/bin/pip install -q -e apps/posawesome" < ./posawesome.tgz \
     > "pa_copy_$svc.log" 2>&1 || { echo "posawesome: copy into $svc failed"; tail -10 "pa_copy_$svc.log"; exit 1; }
   echo "posawesome: $svc ok"
 done
