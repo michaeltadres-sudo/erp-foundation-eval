@@ -38,7 +38,12 @@ for svc in frontend queue-short queue-long scheduler websocket; do
     $COMPOSE ps -a "$svc" 2>&1 | tail -2 | sed 's/^/    /'
     sleep 10
   done
-  [ "$ok" = yes ] || exit 1
+  if [ "$ok" != yes ]; then
+    # The websocket service is Node.js. Frappe loads app event handlers there only if an app ships
+    # realtime/handlers.js (POS Awesome 15.36.0 ships none) and skips missing ones with a warning.
+    if [ "$svc" = websocket ]; then echo "posawesome: websocket copy skipped (not needed by POS Awesome)"; continue; fi
+    exit 1
+  fi
   echo "posawesome: $svc ok"
 done
 rm -f posawesome.tgz
@@ -49,7 +54,7 @@ echo "posawesome: publish the built screen files to the other containers"
 link=$($COMPOSE exec -T backend bash -c "readlink $B/assets/posawesome || true" | tr -d '\r')
 echo "posawesome: backend assets/posawesome -> ${link:-(a folder)}"
 $COMPOSE exec -T backend bash -c "cd $B/assets && tar -czf - assets.json \$(ls assets-rtl.json 2>/dev/null) \$( [ -L posawesome ] || echo posawesome )" > ./pa_assets.tgz
-for svc in frontend queue-short queue-long scheduler websocket; do
+for svc in frontend queue-short queue-long scheduler; do
   $COMPOSE exec -T "$svc" bash -c "cd $B/assets && tar -xzf - && { [ -z '$link' ] || ln -sfn '$link' posawesome; } && test -f posawesome/dist/js/version.json" < ./pa_assets.tgz \
     || { echo "posawesome: publishing screen files to $svc failed"; exit 1; }
 done
