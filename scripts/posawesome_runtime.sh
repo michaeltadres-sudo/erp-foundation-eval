@@ -63,5 +63,10 @@ $COMPOSE exec -T frontend bash -c "ls -la $B/assets/posawesome/dist/js/version.j
 $COMPOSE exec -T backend bash -c "rm -f /tmp/posawesome.tgz; rm -rf $B/apps/posawesome/node_modules $B/apps/posawesome/frontend/node_modules; du -sh $B/apps/posawesome"
 
 echo "posawesome: install on the test site"
-$COMPOSE exec -T backend bench --site frontend install-app posawesome 2>&1 | tail -2
+if $COMPOSE exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^posawesome"; then
+  echo "posawesome: already installed on the site"
+else
+  $COMPOSE exec -T backend bench --site frontend install-app posawesome > pa_install.log 2>&1 || { echo "posawesome: install-app failed:"; grep -v "^\s*$" pa_install.log | tail -8 | cut -c1-160; exit 1; }
+  tail -1 pa_install.log
+fi
 $COMPOSE exec -T backend bench --site frontend migrate 2>&1 | tail -1

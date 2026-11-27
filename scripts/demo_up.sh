@@ -16,6 +16,9 @@ wait_erp() { for i in $(seq 1 "$1"); do curl -s -m 5 http://localhost:8080/api/m
 wait_odoo() { for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login || true)" = "200" ] && return 0; sleep 5; done; return 1; }
 fail() { say "STOP: $*"; echo "SETUP FAILED: $*  (see demo.log)" > DEMO_LOGIN.txt; exit 1; }
 
+# Only one setup at a time: a second start (for example the editor reconnecting) must not run alongside the first.
+exec 9>/tmp/erp_trial_setup.lock
+if ! flock -n 9; then say "Another setup is already running; this one stops and leaves it alone."; exit 0; fi
 case "$TARGET" in native|posawesome|odoo) ;; *) fail "trial/TARGET must be native, posawesome or odoo";; esac
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
 docker info >/dev/null 2>&1 || fail "Docker is not available here"
