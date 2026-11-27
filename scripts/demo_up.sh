@@ -81,29 +81,19 @@ Review account (stock/accounting after the trial)   user: admin   password: $ADM
 TXT
 else
   [ -d frappe_docker ] || git clone -q --depth 1 https://github.com/frappe/frappe_docker
-  if [ "$TARGET" = "posawesome" ]; then
-    say "STEP 2 build ERPNext 16.60.0 + POS Awesome 15.36.0 (the long step, about 20 minutes)"
-    printf '%s\n' '[{"url":"https://github.com/frappe/erpnext","branch":"v16.60.0"},{"url":"https://github.com/defendicon/POS-Awesome-V15","branch":"15.36.0"}]' > apps.json
-    DOCKER_BUILDKIT=1 docker build --secret id=apps_json,src=apps.json \
-      --build-arg FRAPPE_PATH=https://github.com/frappe/frappe --build-arg FRAPPE_BRANCH=v16.60.2 \
-      --tag erp-eval-posawesome:v16 -f frappe_docker/images/custom/Containerfile frappe_docker > build.log 2>&1 || { tail -5 build.log; disk; fail "image build failed"; }
-    disk; docker builder prune -af >/dev/null 2>&1; disk
-    sed -i "s#frappe/erpnext:v[0-9.]*#erp-eval-posawesome:v16#g" frappe_docker/pwd.yml
-  else
-    say "STEP 2 ERPNext 16.60.0: download"
-  fi
+  say "STEP 2 ERPNext 16.60.0: download"
   say "STEP 3 start ERPNext"
   # Pull once first: starting nine services that share one image without it downloads the image several times over.
-  [ "$TARGET" = "native" ] && { docker pull -q frappe/erpnext:v16.60.0 > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download ERPNext (often: not enough disk)"; }; disk; }
+  { docker pull -q frappe/erpnext:v16.60.0 > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download ERPNext (often: not enough disk)"; }; disk; }
   $COMPOSE up -d > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download or start ERPNext (often: not enough disk)"; }
   disk
   wait_erp 150 || fail "ERPNext did not start"
   for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-create-site-1 2>/dev/null || true); [ "$st" = "exited" ] && break; sleep 10; done
   scripts/erpnext_setup.sh > setup.log 2>&1; tail -1 setup.log | cut -c1-300
   if [ "$TARGET" = "posawesome" ]; then
-    say "STEP 4 install POS Awesome on the test site"
-    $COMPOSE exec -T backend bench --site frontend install-app posawesome 2>&1 | tail -1
-    $COMPOSE exec -T backend bench --site frontend migrate 2>&1 | tail -1
+    say "STEP 4 add POS Awesome 15.36.0 to the running ERPNext (no custom image; about 10 minutes)"
+    bash scripts/posawesome_runtime.sh || { disk; fail "adding POS Awesome failed"; }
+    disk
   fi
   $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.get_encryption_key > /dev/null 2>&1
   $COMPOSE restart backend frontend websocket queue-short queue-long scheduler 2>&1 | tail -1

@@ -10,3 +10,6 @@ frappe_docker/
 up.log
 load.log
 setup.log
+pa_getapp.log
+pa_copy_*.log
+posawesome.tgz
