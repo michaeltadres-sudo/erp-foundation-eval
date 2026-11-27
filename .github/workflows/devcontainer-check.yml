@@ -95,3 +95,20 @@ jobs:
           devcontainer exec --workspace-folder . bash probe.sh 2>&1 | cut -c1-900 || true
           devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute frappe.get_all --kwargs "{'doctype':'Has Role','filters':{'parent':['in',['posapp','point-of-sale']]},'fields':['parent','role']}" 2>&1 | tail -3 | cut -c1-600
           devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml logs backend --tail 60 2>&1 | grep -E "Error|Traceback|File \"|raise|Permission" | tail -25 | cut -c1-260
+      - name: Open the cashier screen in a real browser (desktop and iPhone size)
+        if: always()
+        run: |
+          T=$(cat trial/TARGET); [ "$T" = odoo ] && exit 0
+          PAGE=$([ "$T" = posawesome ] && echo /app/posapp || echo /app/point-of-sale)
+          PW=$(grep -o 'cashier@test.example *password: [^ ]*' DEMO_LOGIN.txt | sed 's/.*password: //'); echo "::add-mask::$PW"
+          CID=$(docker ps --filter "label=devcontainer.local_folder=$PWD" -q | head -1)
+          IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CID")
+          echo "INFO browser target http://$IP:8080$PAGE"
+          pip install -q playwright > /dev/null 2>&1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
+          python3 tests/browser_check.py "http://$IP:8080" "$PAGE" cashier@test.example "$PW" evidence/browser || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-screens
+          path: evidence/browser_*.png
+          if-no-files-found: ignore
