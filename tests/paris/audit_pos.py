@@ -1332,6 +1332,25 @@ def S01_no_stock_movement_outside_the_cashier_flow():
                                                                       stock_ledger_other_branch="none"))
 
 
+@test
+def C15_profile_limits_are_owner_only():
+    """Review 2 C01 / D-025 Q8: the PARIS limits on a POS Profile (cash move cap, shift cap, discount caps) are changed by
+    the owner (System Manager) only; the chief accountant's attempt is refused and changes nothing."""
+    before = {k: get_doc("POS Profile", PL1).get(k) for k in ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent",
+                                                              "paris_max_discount_percent_manager")}
+    t = {}
+    for f, v in (("paris_cash_out_shift_cap", 999999), ("paris_cash_move_cap", 999999), ("paris_max_discount_percent", 100),
+                 ("paris_max_discount_percent_manager", 100)):
+        t[f"chief_accountant_put {f}"] = denied(put_as(ACCM, f"POS Profile/{PL1}", {f: v}))
+        t[f"chief_accountant_set_value {f}"] = denied(rest(ACCM, "method", "frappe.client.set_value", form={"doctype": "POS Profile", "name": PL1,
+                                                                                                         "fieldname": f, "value": v})[0])
+    t["unchanged"] = {k: get_doc("POS Profile", PL1).get(k) for k in before} == before
+    st = put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": 450})
+    t["owner_changes"] = (st, get_doc("POS Profile", PL1).get("paris_cash_move_cap"))
+    put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": before["paris_cash_move_cap"]})
+    R.check("C15_profile_limits_are_owner_only", t, dict({k: "denied" for k in t if k.startswith("chief")}, unchanged=True, owner_changes=(200, 450.0)))
+
+
 # =============================================================== D. Inventory
 @test
 def D01_last_units_sold_from_two_terminals_at_once():
