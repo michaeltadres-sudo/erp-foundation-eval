@@ -43,11 +43,23 @@ doc_events = {
     "Item Price": {
         "on_update": "paris_erp.pricing.log_change",
     },
-    # Cashier API (docs/PARIS_POS_API.md): a Gift Card payment is valid only through the API; cancel gives it back.
+    # Cashier API (docs/PARIS_POS_API.md): no POS sale outside the cashier flow (pos_guard.py, owner decision D-025 #1);
+    # a Gift Card payment is valid only through the API; cancel gives it back.
     "Sales Invoice": {
-        "before_submit": ["paris_erp.gift_card.block_direct_gift_card_payment", "paris_erp.returns.before_submit"],
-        "before_cancel": "paris_erp.returns.before_cancel",
+        "validate": "paris_erp.pos_guard.validate",
+        "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
+                          "paris_erp.returns.before_submit"],
+        "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
+        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "on_trash": "paris_erp.pos_guard.on_trash",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
+    },
+    "POS Invoice": {
+        "validate": "paris_erp.pos_guard.validate",
+        "before_submit": "paris_erp.pos_guard.before_submit",
+        "before_cancel": "paris_erp.pos_guard.before_cancel",
+        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "on_trash": "paris_erp.pos_guard.on_trash",
     },
 }
 

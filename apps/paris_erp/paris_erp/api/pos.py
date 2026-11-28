@@ -17,6 +17,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 from paris_erp import pos_logic as L
 from paris_erp.drawer import lock_open_shift
 from paris_erp.gift_card import GIFT_CARD_MODE, add_entry, lock_card
+from paris_erp.pos_guard import cashier_api
 
 APPROVER_ROLE = "PARIS Branch Manager"
 
@@ -676,7 +677,8 @@ def submit_invoice(payload: str):
     found = _existing(cstr(data.get("client_uuid")).strip(), profile)
     if found:
         return _response(found.name, "duplicate" if found.docstatus else "review")
-    return _response(_build_and_submit(data, profile), "created")
+    with cashier_api():        # D-025 #1: the only code path allowed to write a POS sale (paris_erp.pos_guard)
+        return _response(_build_and_submit(data, profile), "created")
 
 
 # ---------------------------------------------------------------- returns
@@ -725,13 +727,11 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
 
 @frappe.whitelist(methods=["POST"])
 def submit_return(payload: str):
-    """Return chosen lines of a sale. Each payment share goes back where it came from (finding 1, owner decision 5):
-    the gift card share onto the card, the loyalty share as points, the rest in cash or card (a credit sale's debt is
-    reduced first). The original invoice row is locked, so two returns of the same line are serialised (finding 10)."""
-    from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
-
-    from paris_erp import returns
-
+    """Return chosen lines of a sale. Each payment share goes back where it came from (finding 1, owner decision 5,
+    D-025 #4): the gift card share onto the card, the loyalty share as points, the rest to the original payment methods
+    in proportion (a credit sale's debt is reduced first). Another refund method needs an approved PARIS Return Approval;
+    so does a sale of another branch (D-025 #2): the stock comes back into THIS branch's warehouse and the money goes out
+    of THIS branch's drawer. The original invoice row is locked, so two returns of the same line are serialised."""
     data = _json(payload, kind=dict)
     profile = _profile(data.get("pos_profile"))
     uuid = cstr(data.get("client_uuid")).strip()
@@ -740,6 +740,15 @@ def submit_return(payload: str):
     found = _existing(uuid, profile)
     if found:
         return _return_response(found.name, "duplicate")
+    with cashier_api():        # D-025 #1 (paris_erp.pos_guard)
+        return _submit_return(data, profile, uuid)
+
+
+def _submit_return(data, profile, uuid):
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+    from paris_erp import returns
+
     _check_invoice_type()
     _open_shift(profile)
     types = _mode_types(profile)
@@ -1220,7 +1229,8 @@ def sync_offline(batch: str):
         fail("BAD_PAYLOAD", "batch must be a JSON list")
     if len(entries) > 200:
         fail("BAD_PAYLOAD", "at most 200 invoices per batch")
-    return {"results": [_sync_one(e if isinstance(e, dict) else {}) for e in entries]}
+    with cashier_api():        # D-025 #1 (paris_erp.pos_guard)
+        return {"results": [_sync_one(e if isinstance(e, dict) else {}) for e in entries]}
 
 
 # ---------------------------------------------------------------- WhatsApp (stub)

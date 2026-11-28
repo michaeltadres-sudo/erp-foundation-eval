@@ -239,5 +239,35 @@
   "no_copy": 0,
   "search_index": 0,
   "description": "Discount cap for a user with the PARIS Branch Manager role (owner decision 28 Nov). Empty means the cashier cap."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Invoice-paris_exception_reason",
+  "dt": "Sales Invoice",
+  "module": "PARIS ERP",
+  "fieldname": "paris_exception_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS exception reason",
+  "insert_after": "paris_invoice_note",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "print_hide": 1,
+  "description": "Only for an exception outside the PARIS cashier screen (owner decision D-025 #1): an Accounts Manager or System Manager who creates, edits or posts a POS sale here must write why (at least 10 characters). Logged in PARIS Audit Log."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "POS Invoice-paris_exception_reason",
+  "dt": "POS Invoice",
+  "module": "PARIS ERP",
+  "fieldname": "paris_exception_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS exception reason",
+  "insert_after": "customer",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "print_hide": 1,
+  "description": "Only for an exception outside the PARIS cashier screen (owner decision D-025 #1): an Accounts Manager or System Manager who creates, edits or posts a POS sale here must write why (at least 10 characters). Logged in PARIS Audit Log."
  }
 ]
