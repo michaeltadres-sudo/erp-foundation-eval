@@ -13,6 +13,26 @@ from frappe import _
 from frappe.utils import flt
 
 TOL = 0.01
+DEFAULT_SHIFT_CASH_OUT_LIMIT = 1500.0     # owner decision D-025 #5; a PROPOSED default (PARIS Settings, System Manager)
+
+
+def shift_cash_out_limit(pos_profile):
+    """Total cash out of one shift without a manager's approval: POS Profile.paris_cash_out_shift_cap, else PARIS
+    Settings.cash_out_shift_limit, else 1,500 (0 or empty means "not set")."""
+    own = flt(frappe.db.get_value("POS Profile", pos_profile, "paris_cash_out_shift_cap")) if pos_profile else 0.0
+    if own > 0:
+        return own
+    s = flt(frappe.db.get_single_value("PARIS Settings", "cash_out_shift_limit"))
+    return s if s > 0 else DEFAULT_SHIFT_CASH_OUT_LIMIT
+
+
+def shift_cash_out(pos_opening_entry, exclude=None):
+    """Cash already taken out of the shift's drawer by posted cash moves. A locking read (FOR UPDATE on the indexed
+    pos_opening_entry rows): it sees what another request committed while this one waited for the shift lock, so two
+    moves at the same time cannot both stay under the limit (D-025 #5)."""
+    return flt(frappe.db.sql("""select coalesce(sum(amount), 0) from `tabPARIS Cash Move`
+                                where pos_opening_entry=%s and direction='Out' and docstatus=1 and name!=%s for update""",
+                             (pos_opening_entry, exclude or ""))[0][0], 2)
 
 
 def lock_open_shift(pos_opening_entry):

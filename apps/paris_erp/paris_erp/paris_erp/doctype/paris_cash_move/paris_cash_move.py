@@ -10,7 +10,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
-from paris_erp.drawer import lock_open_shift
+from paris_erp.drawer import lock_open_shift, shift_cash_out, shift_cash_out_limit
 
 DEFAULT_CAP = 500.0
 
@@ -65,8 +65,14 @@ class PARISCashMove(Document):
         self._guard_approval()      # approval_status / approved_by are allow_on_submit: no rewrite of who approved
 
     def before_submit(self):
-        if flt(self.amount) > cap_of(self.pos_profile) + 0.005 and (self.approval_status != "Approved" or not self.flags.get("paris_api_approval")):
+        approved = self.approval_status == "Approved" and self.flags.get("paris_api_approval")
+        if flt(self.amount) > cap_of(self.pos_profile) + 0.005 and not approved:
             frappe.throw(_("[APPROVAL_REQUIRED] A cash move above {0} needs a PARIS Branch Manager's approval.").format(cap_of(self.pos_profile)))
+        if self.direction == "Out" and not approved:
+            # Owner decision D-025 #5: the cash out of a whole shift is capped too (the shift row is locked in validate).
+            limit = shift_cash_out_limit(self.pos_profile)
+            if shift_cash_out(self.pos_opening_entry, exclude=self.name) + flt(self.amount) > limit + 0.005:
+                frappe.throw(_("[APPROVAL_REQUIRED] The cash taken out of this shift would go above {0}: a PARIS Branch Manager must approve.").format(limit))
 
     def on_submit(self):
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account

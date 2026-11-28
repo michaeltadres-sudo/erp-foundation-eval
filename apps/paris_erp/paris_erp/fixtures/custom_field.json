@@ -269,5 +269,19 @@
   "search_index": 0,
   "print_hide": 1,
   "description": "Only for an exception outside the PARIS cashier screen (owner decision D-025 #1): an Accounts Manager or System Manager who creates, edits or posts a POS sale here must write why (at least 10 characters). Logged in PARIS Audit Log."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "POS Profile-paris_cash_out_shift_cap",
+  "dt": "POS Profile",
+  "module": "PARIS ERP",
+  "fieldname": "paris_cash_out_shift_cap",
+  "fieldtype": "Currency",
+  "label": "PARIS cash out limit per shift (total)",
+  "insert_after": "paris_cash_move_cap",
+  "read_only": 0,
+  "no_copy": 0,
+  "search_index": 0,
+  "description": "Total cash out of one shift without a branch manager's approval. Empty: PARIS Settings > Cash out limit per shift (default 1,500)."
  }
 ]

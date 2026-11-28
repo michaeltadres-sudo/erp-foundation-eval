@@ -1707,6 +1707,7 @@ ${x.lines
 <label>السبب (إلزامي) <select id="pp-cash-reason"></select></label>
 <textarea id="pp-cash-note" rows="2" placeholder="ملاحظة (اختياري)"></textarea>
 ${cap ? `<div class="pp-muted">أكبر من ${fmt(cap)} يحتاج موافقة المدير قبل أن يُسجل.</div>` : ""}
+${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي الإخراج في الوردية فوق ${fmt(S.boot.profile.cash_out_shift_limit)} يحتاج موافقة المدير.</div>` : ""}
 <div id="pp-cash-error" class="pp-err pp-hidden"></div><div id="pp-cash-result"></div>
 <div class="pp-actions"><button class="pp-btn" id="pp-cash-close" data-close="pp-cashm">إغلاق</button><button class="pp-btn pp-primary" id="pp-cash-submit">تسجيل</button></div>`
 		);
@@ -1736,7 +1737,11 @@ ${cap ? `<div class="pp-muted">أكبر من ${fmt(cap)} يحتاج موافقة
 				m.dataset.status = r.status;
 				m.querySelector("#pp-cash-result").innerHTML =
 					r.status === "pending_approval"
-						? `<div class="pp-warnbox">${fmt(amount)} أكبر من الحد (${fmt(r.cap || cap)}): الحركة ${esc(r.cash_move)} تنتظر موافقة المدير ولم تُسجل بعد.</div>`
+						? r.why === "shift_limit"
+							? `<div class="pp-warnbox">إجمالي المسحوب من الدرج في هذه الوردية سيتجاوز الحد (${fmt(r.shift_limit)}): الحركة ${esc(
+									r.cash_move
+							  )} تنتظر موافقة المدير ولم تُسجل بعد.</div>`
+							: `<div class="pp-warnbox">${fmt(amount)} أكبر من الحد (${fmt(r.cap || cap)}): الحركة ${esc(r.cash_move)} تنتظر موافقة المدير ولم تُسجل بعد.</div>`
 						: `<div class="pp-okbox">تم تسجيل ${dir === "in" ? "إدخال" : "إخراج"} ${fmt(amount)} — ${esc(r.cash_move)}</div>`;
 				cu = uuid4();
 			} catch (e) {

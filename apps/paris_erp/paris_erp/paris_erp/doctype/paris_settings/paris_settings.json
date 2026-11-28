@@ -5,7 +5,9 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "enable_cash_difference_posting"
+  "enable_cash_difference_posting",
+  "limits_section",
+  "cash_out_shift_limit"
  ],
  "fields": [
   {
@@ -14,13 +16,27 @@
    "fieldname": "enable_cash_difference_posting",
    "fieldtype": "Check",
    "label": "Post POS cash difference to the ledger"
+  },
+  {
+   "fieldname": "limits_section",
+   "fieldtype": "Section Break",
+   "label": "Cashier limits (owner decision D-025)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "cash_out_shift_limit",
+   "fieldtype": "Currency",
+   "label": "Cash out limit per shift (total)",
+   "default": "1500",
+   "permlevel": 1,
+   "description": "Total of the cash taken out of one drawer in one shift without a branch manager's approval. Every cash out that would take the shift's total above it waits for the manager, like a single move above the POS Profile's cap. A POS Profile can set its own (PARIS cash out limit per shift). Default 1,500 EGP (proposed, to be confirmed by the owner)."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-28 12:00:00.000000",
+ "modified": "2026-11-28 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
@@ -35,9 +51,21 @@
    "read": 1,
    "role": "Accounts Manager",
    "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "write": 1,
+   "role": "System Manager"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Accounts Manager"
   }
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "track_changes": 1
 }

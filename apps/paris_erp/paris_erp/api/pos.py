@@ -17,7 +17,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 from paris_erp import branch as B
 from paris_erp import pos_logic as L
 from paris_erp.audit_log import log
-from paris_erp.drawer import lock_open_shift
+from paris_erp.drawer import lock_open_shift, shift_cash_out, shift_cash_out_limit
 from paris_erp.gift_card import GIFT_CARD_MODE, add_entry, lock_card
 from paris_erp.pos_guard import cashier_api
 
@@ -136,6 +136,11 @@ def _branch_approver(branch, what, allow_authority=True):
     if auth:
         return auth
     fail("PERMISSION", f"{what}: {frappe.session.user} is not a branch manager of {branch}")
+
+
+def _shift_cash_out_limit(profile):
+    """Owner decision D-025 #5: POS Profile.paris_cash_out_shift_cap, else PARIS Settings (0 or empty = not set)."""
+    return shift_cash_out_limit(profile.name)
 
 
 
@@ -299,6 +304,7 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "max_discount_percent": flt(profile.get("paris_max_discount_percent")),
                     "max_discount_percent_for_me": _discount_cap(profile),
                     "cash_move_cap": _cash_move_cap(profile), "is_manager": cint(_is_manager()),
+                    "cash_out_shift_limit": _shift_cash_out_limit(profile),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
                     "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company})))},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
@@ -1053,7 +1059,8 @@ def _return_response(name, status):
 @frappe.whitelist(methods=["POST"])
 def cash_move(pos_profile: str, direction: str | None = None, amount: str | float | None = None, reason: str | None = None,
               note: str | None = None, client_uuid: str | None = None):
-    """Cash in/out with a reason from the fixed list (finding 6). Above the profile cap it waits for a manager."""
+    """Cash in/out with a reason from the fixed list (finding 6). A cash out above the profile's cap per move, or one
+    that takes the shift's total cash out above the shift limit (D-025 #5), waits for the branch manager."""
     profile = _profile(pos_profile)
     reason = cstr(reason).strip()
     if not reason:
@@ -1073,9 +1080,13 @@ def cash_move(pos_profile: str, direction: str | None = None, amount: str | floa
     amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
-    shift = _open_shift(profile)
+    shift = _open_shift(profile)           # locks the shift row: the moves of one shift are serialised
     types = _mode_types(profile)
-    pending = amt > _cash_move_cap(profile) + 0.005
+    over_move = amt > _cash_move_cap(profile) + 0.005
+    limit = _shift_cash_out_limit(profile)
+    taken = shift_cash_out(shift.name) if d == "out" else 0.0
+    over_shift = d == "out" and taken + amt > limit + 0.005
+    pending = over_move or over_shift
     doc = frappe.get_doc({"doctype": "PARIS Cash Move", "direction": d.title(), "amount": amt, "reason": reason, "note": cstr(note).strip() or None,
                           "mode_of_payment": _cash_mode(profile, types), "pos_profile": profile.name, "pos_opening_entry": shift.name,
                           "company": profile.company, "posting_date": today(), "user": frappe.session.user, "client_uuid": client_uuid or None,
@@ -1084,7 +1095,8 @@ def cash_move(pos_profile: str, direction: str | None = None, amount: str | floa
     doc.insert()
     if pending:
         return {"status": "pending_approval", "cash_move": doc.name, "journal_entry": None, "drawer_effect": 0.0,
-                "approval_status": "Pending", "cap": _cash_move_cap(profile)}
+                "approval_status": "Pending", "cap": _cash_move_cap(profile), "shift_limit": limit, "shift_cash_out": taken,
+                "why": "move_cap" if over_move else "shift_limit"}
     doc.submit()
     return {"status": "created", "cash_move": doc.name, "journal_entry": doc.journal_entry, "approval_status": "Not Needed",
             "drawer_effect": amt if d == "in" else -amt}

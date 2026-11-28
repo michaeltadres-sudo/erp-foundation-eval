@@ -27,11 +27,16 @@ def ensure_custom_fields():
     create_custom_fields(custom_field_defs(), update=True)
 
 
+# Owner decisions D-025 #5 (1,500: a PROPOSED default) and #7.
+LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500}
+
+
 def ensure_settings_default():
-    # A Single has no stored value until it is first saved; store the documented default (on) once.
-    stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, FEATURE_FIELD))
-    if not stored:
-        frappe.db.set_single_value(SETTINGS, FEATURE_FIELD, 1)
+    # A Single has no stored value until it is first saved; store the documented defaults once.
+    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS).items():
+        stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
+        if not stored:
+            frappe.db.set_single_value(SETTINGS, field, value)
 
 
 # (doctype, fieldname) that paris_erp queries with locking reads; see patches/add_closing_opening_index.py.
@@ -73,6 +78,7 @@ def after_install():
 
 def after_migrate():
     ensure_roles()
+    ensure_settings_default()
 
 
 def before_uninstall():
