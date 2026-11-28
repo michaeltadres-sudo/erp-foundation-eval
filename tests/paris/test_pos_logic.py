@@ -82,3 +82,43 @@ def test_PU13_returnable_qty():
 
 def test_PU14_rounding_half_up():
     assert L.money(2.675) == 2.68 and L.money(19.996000000001) == 20.0
+
+
+# ---- review finding 1: a return refunds each payment share to where it came from ----
+def test_PU15_full_return_refund_split():
+    r = L.refund_split(orig_total=440, gift_paid=100, points_redeemed=10, conversion=1, prev_returned=0, prev_gift=0, prev_points=0,
+                       this_total=440)
+    assert (r["gift"], r["points"], r["loyalty"], r["rest"]) == (100.0, 10, 10.0, 330.0)
+
+
+def test_PU16_two_half_returns_add_up():
+    a = L.refund_split(440, 100, 10, 1, 0, 0, 0, 220)
+    b = L.refund_split(440, 100, 10, 1, 220, a["gift"], a["points"], 220)
+    assert (a["gift"], a["points"], a["rest"]) == (50.0, 5, 165.0)
+    assert (a["gift"] + b["gift"], a["points"] + b["points"], a["rest"] + b["rest"]) == (100.0, 10, 330.0)
+
+
+def test_PU17_plain_cash_sale_refunds_all_as_rest():
+    r = L.refund_split(300, 0, 0, 1, 0, 0, 0, 100)
+    assert (r["gift"], r["points"], r["loyalty"], r["rest"]) == (0.0, 0, 0.0, 100.0)
+
+
+def test_PU18_thirds_never_drift():
+    prev_ret, prev_gift, gifts = 0, 0, []
+    for _ in range(3):
+        r = L.refund_split(300, 100, 0, 1, prev_ret, prev_gift, 0, 100)
+        gifts.append(r["gift"])
+        prev_ret, prev_gift = prev_ret + 100, prev_gift + r["gift"]
+    assert round(sum(gifts), 2) == 100.0 and all(g >= 0 for g in gifts)
+
+
+# ---- review finding 2: offline_created_at must be plausible ----
+def test_PU19_offline_time_checks():
+    now = "2026-11-28 12:00:00"
+    start = "2026-11-28 09:00:00"
+    assert L.offline_time_problem("2026-11-28 11:00:00", now, start) is None
+    assert L.offline_time_problem("2026-11-28 12:30:00", now, start) == "future"
+    assert L.offline_time_problem("2026-11-28 08:59:00", now, start) == "before_shift"
+    assert L.offline_time_problem("2026-11-27 23:00:00", now, None) == "other_day"
+    assert L.offline_time_problem(None, now, start) == "missing"
+    assert L.offline_time_problem("not a date", now, start) == "missing"

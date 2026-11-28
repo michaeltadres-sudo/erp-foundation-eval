@@ -1,13 +1,20 @@
 """Integration tests for the PARIS cashier API (paris_erp.api.pos, contract in docs/PARIS_POS_API.md), through
 ERPNext's REST API on the throwaway CI site. TEST data only, branch TEST-WH-BR4, POS Profile "TEST POS API".
 Every result is a "CHECK paris_pos <name>=PASS|FAIL|NOT TESTED expected=... actual=..." line measured from the system.
-A test that raises is recorded as FAIL with the exception, so a missing API shows up as FAIL lines, not a crash."""
+A test that raises is recorded as FAIL with the exception, so a missing API shows up as FAIL lines, not a crash.
+
+Who calls what (review finding 8): every sale, return, cash move, gift card and sync call runs as the least-privilege
+TEST cashier of PR #1 (Sales User, Sales Manager, Stock User + "TEST PARIS Cashier" with Sales Invoice read/write/create/
+submit and POS Profile read; no Accounts role, no System Manager). Administrator only prepares TEST masters, reads the
+results, and runs the admin-only tests (P32 direct REST invoice, P33 other user, manager approvals, Item Price change)."""
 import datetime
 import json
 import pathlib
 import re
 import secrets
 import sys
+import threading
+import time
 import traceback
 import uuid
 
@@ -20,15 +27,23 @@ from erp_setup import ensure_pos_masters  # noqa: E402
 
 R = Report("paris_pos")
 API = "paris_erp.api.pos."
-W = "TEST-WH-BR4"
-PROFILE = "TEST POS API"
+W, W2 = "TEST-WH-BR4", "TEST-WH-BR5"
+PROFILE, PROFILE_B = "TEST POS API", "TEST POS API B"
 CUST = "TEST Walk-in Customer"
 LOYAL = "TEST Loyal Customer"
-MAX_DISC = 15
-DEFAULT_CREDIT = 1000
+MAX_DISC = 15                  # cashier cap
+MAX_DISC_MANAGER = 25          # owner decision 28 Nov: managers get a higher cap
+MANAGER_LIMIT = 1000           # credit limit a manager gives a customer (new customers start at 0, finding 7)
+CAP = 500                      # PARIS cash move cap per move (POS Profile default)
 GC_ACC = f"TEST Gift Card Liability - {ABBR}"
 MOVE_ACC = f"TEST Cash In Out - {ABBR}"
+REASON_OUT, REASON_IN = "TEST Petty Expenses", "TEST Change Float"
 OPENING_CASH = 500.0
+CASHIER, CASHIER2, MANAGER = "pos.cashier@test.example", "pos.cashier2@test.example", "pos.manager@test.example"
+CASHIER_ROLE = "TEST PARIS Cashier"
+CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]          # as PR #1 (CD11)
+CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
+APPROVER_ROLE = "PARIS Branch Manager"
 today = datetime.date.today().isoformat()
 ST = {}   # state shared between tests
 
@@ -37,8 +52,8 @@ def info(msg):
     print(f"INFO paris_pos {msg}", flush=True)
 
 
-def now():
-    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def now(delta_seconds=0):
+    return (datetime.datetime.now() + datetime.timedelta(seconds=delta_seconds)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def new_uuid():
@@ -46,8 +61,9 @@ def new_uuid():
 
 
 # ---------------- REST helpers ----------------
-def api(method, sess=S, **data):
-    """Call a paris_erp.api.pos method. Returns (ok, message) on success, (False, CODE) on a refusal."""
+def api(method, sess=None, **data):
+    """Call a paris_erp.api.pos method (as the cashier unless sess is given). (ok, message) or (False, CODE)."""
+    sess = sess or C
     payload = {k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in data.items() if v is not None}
     r = sess.post(f"{URL}/api/method/{API}{method}", data=payload, timeout=900)
     if r.status_code < 400:
@@ -57,17 +73,24 @@ def api(method, sess=S, **data):
     return False, code
 
 
-def put(path, data):
-    r = S.put(f"{URL}/api/resource/{path}", json=data, timeout=120)
+def put(path, data, sess=S):
+    r = sess.put(f"{URL}/api/resource/{path}", json=data, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"update {path} -> {r.status_code}: {r.text[:300]}")
+    return r.json()["data"]
+
+
+def insert_as(sess, doc):
+    r = sess.post(f"{URL}/api/resource/{doc['doctype']}", json=doc, timeout=300)
+    if r.status_code >= 400:
+        raise RuntimeError(f"insert {doc['doctype']} -> {r.status_code}: {r.text[:300]}")
     return r.json()["data"]
 
 
 def try_setup(label, fn):
     try:
         return fn()
-    except Exception as e:   # the red run has no custom fields yet; setup must not stop the tests from reporting
+    except Exception as e:   # the red run has older app code; setup must not stop the tests from reporting
         info(f"setup step '{label}' failed: {str(e)[:300]}")
         return None
 
@@ -88,7 +111,13 @@ def gl_rows(voucher_type, voucher_no):
     return sorted((g["account"], g["debit"], g["credit"]) for g in rows)
 
 
-# ---------------- TEST masters ----------------
+def login(user, pw):
+    s = requests.Session()
+    s.post(URL + "/api/method/login", data={"usr": user, "pwd": pw}, timeout=60).raise_for_status()
+    return s
+
+
+# ---------------- TEST masters (Administrator) ----------------
 def account(name, parent_name, account_type=None, root=None):
     full = f"{name} - {ABBR}"
     if not get_list("Account", ["name"], {"name": full}):
@@ -99,6 +128,49 @@ def account(name, parent_name, account_type=None, root=None):
             doc["account_type"] = account_type
         insert(doc)
     return full
+
+
+def ensure_user(email, roles, pw):
+    for r in roles:
+        if not get_list("Role", ["name"], {"name": r}):
+            insert({"doctype": "Role", "role_name": r, "desk_access": 1})
+    if get_list("User", ["name"], {"name": email}):
+        put(f"User/{email}", {"new_password": pw, "roles": [{"role": r} for r in roles]})
+    else:
+        insert({"doctype": "User", "email": email, "first_name": "TEST", "last_name": email.split("@")[0], "send_welcome_email": 0,
+                "new_password": pw, "roles": [{"role": r} for r in roles]})
+
+
+def ensure_cashier_role():
+    if not get_list("Role", ["name"], {"name": CASHIER_ROLE}):
+        insert({"doctype": "Role", "role_name": CASHIER_ROLE, "desk_access": 1})
+    PM = "frappe.core.page.permission_manager.permission_manager."
+    for dt, ptypes in CASHIER_ROLE_PERMS.items():
+        if not get_list("Custom DocPerm", ["name"], {"parent": dt, "role": CASHIER_ROLE, "permlevel": 0}):
+            call(PM + "add", parent=dt, role=CASHIER_ROLE, permlevel=0)
+        for p in ptypes:
+            call(PM + "update", doctype=dt, role=CASHIER_ROLE, permlevel=0, ptype=p, value=1)
+
+
+def ensure_profile(name, warehouse, users):
+    if not get_list("POS Profile", ["name"], {"name": name}):
+        insert({"doctype": "POS Profile", "__newname": name, "company": COMPANY, "customer": CUST, "warehouse": wh(warehouse), "currency": "EGP",
+                "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC,
+                "cost_center": CC, "validate_stock_on_save": 1, "allow_rate_change": 0, "allow_discount_change": 1, "allow_partial_payment": 1,
+                "account_for_change_amount": ACC["Cash"],
+                "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
+                             {"mode_of_payment": "Gift Card", "default": 0}],
+                "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)]})
+    try_setup(f"{name} discount limits and cash move cap", lambda: put(f"POS Profile/{name}", {
+        "paris_max_discount_percent": MAX_DISC, "paris_max_discount_percent_manager": MAX_DISC_MANAGER, "paris_cash_move_cap": CAP}))
+
+
+def open_shift(profile, sess, user=CASHIER):
+    return insert_as(sess, {"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
+                            "pos_profile": profile, "user": user, "docstatus": 1,
+                            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": OPENING_CASH},
+                                                {"mode_of_payment": "TEST Card", "opening_amount": 0},
+                                                {"mode_of_payment": "Gift Card", "opening_amount": 0}]})
 
 
 ensure_pos_masters(CUST)
@@ -112,11 +184,11 @@ if not get_list("Mode of Payment", ["name"], {"name": "Gift Card"}):
             "accounts": [{"company": COMPANY, "default_account": GC_ACC}]})
 account("TEST Cash In Out", "Indirect Expenses", None, "Expense")
 LOY_EXP = account("TEST Loyalty Expense", "Indirect Expenses", None, "Expense")
-try_setup("company cash move account", lambda: put(f"Company/{COMPANY}", {"paris_cash_move_account": MOVE_ACC}))
-try_setup("PARIS Settings default credit limit", lambda: put("PARIS Settings/PARIS Settings", {"default_credit_limit": DEFAULT_CREDIT}))
-# The cash difference feature of paris_erp is on by default; give it its TEST account so the closing test can submit.
 DIFF_ACC = account("TEST Cash Difference", "Indirect Expenses", None, "Expense")
 try_setup("company cash difference account", lambda: put(f"Company/{COMPANY}", {"paris_cash_difference_account": DIFF_ACC}))
+for rname, direction in ((REASON_OUT, "Out"), (REASON_IN, "In")):
+    try_setup(f"cash move reason {rname}", lambda rname=rname, direction=direction: get_list("PARIS Cash Move Reason", ["name"], {"name": rname}) or insert(
+        {"doctype": "PARIS Cash Move Reason", "reason_name": rname, "company": COMPANY, "account": MOVE_ACC, "direction": direction, "enabled": 1}))
 
 if not get_list("Loyalty Program", ["name"], {"name": "TEST Loyalty"}):
     insert({"doctype": "Loyalty Program", "loyalty_program_name": "TEST Loyalty", "loyalty_program_type": "Single Tier Program",
@@ -128,45 +200,74 @@ if not get_list("Customer", ["name"], {"customer_name": LOYAL}):
     insert({"doctype": "Customer", "customer_name": LOYAL, "customer_type": "Individual", "customer_group": cg, "territory": terr,
             "loyalty_program": "TEST Loyalty"})
 LOYAL_ID = get_list("Customer", ["name"], {"customer_name": LOYAL})[0]["name"]
+try_setup("loyal customer mobile", lambda: put(f"Customer/{LOYAL_ID}", {"paris_mobile": "01099999999"}))   # owner decision 4: name + phone
+LOYAL_NO_PHONE = "TEST Loyal No Phone"
+if not get_list("Customer", ["name"], {"customer_name": LOYAL_NO_PHONE}):
+    insert({"doctype": "Customer", "customer_name": LOYAL_NO_PHONE, "customer_type": "Individual",
+            "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
+            "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"], "loyalty_program": "TEST Loyalty"})
+LOYAL_NO_PHONE_ID = get_list("Customer", ["name"], {"customer_name": LOYAL_NO_PHONE})[0]["name"]
 
-if not get_list("POS Profile", ["name"], {"name": PROFILE}):
-    insert({"doctype": "POS Profile", "__newname": PROFILE, "company": COMPANY, "customer": CUST, "warehouse": wh(W), "currency": "EGP",
-            "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC,
-            "cost_center": CC, "validate_stock_on_save": 1, "allow_rate_change": 0, "allow_discount_change": 1, "allow_partial_payment": 1,
-            "account_for_change_amount": ACC["Cash"],
-            "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
-                         {"mode_of_payment": "Gift Card", "default": 0}],
-            "applicable_for_users": [{"user": "Administrator", "default": 1}]})
-try_setup("POS Profile discount limit", lambda: put(f"POS Profile/{PROFILE}", {"paris_max_discount_percent": MAX_DISC}))
-OPENING = insert({"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
-                  "pos_profile": PROFILE, "user": "Administrator", "docstatus": 1,
-                  "balance_details": [{"mode_of_payment": "Cash", "opening_amount": OPENING_CASH},
-                                      {"mode_of_payment": "TEST Card", "opening_amount": 0},
-                                      {"mode_of_payment": "Gift Card", "opening_amount": 0}]})
-info(f"opened shift {OPENING['name']} on {PROFILE} ({W}); payment accounts {ACC}")
+PW = {u: "Test-" + secrets.token_hex(8) for u in (CASHIER, CASHIER2, MANAGER)}
+ensure_cashier_role()
+ensure_user(CASHIER, CASHIER_ROLES, PW[CASHIER])
+ensure_user(CASHIER2, CASHIER_ROLES, PW[CASHIER2])
+# The manager sells in a shift of their own (P48), so they also hold the cashier roles; APPROVER_ROLE is what makes them a manager.
+ensure_user(MANAGER, CASHIER_ROLES + [APPROVER_ROLE], PW[MANAGER])
+ensure_profile(PROFILE, W, [CASHIER, CASHIER2])
+ensure_profile(PROFILE_B, W2, [CASHIER, MANAGER])
+C = login(CASHIER, PW[CASHIER])
+C2 = login(CASHIER2, PW[CASHIER2])
+M = login(MANAGER, PW[MANAGER])
+CASHIER_HAS = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": CASHIER, "parenttype": "User"}, parent="User"))
+info(f"cashier {CASHIER} roles: {CASHIER_HAS}")
+OPENING = open_shift(PROFILE, C)
+info(f"cashier opened shift {OPENING['name']} on {PROFILE} ({W}); payment accounts {ACC}")
 
 PRICE = {p["item_code"]: p["price_list_rate"] for p in get_list("Item Price", ["item_code", "price_list_rate"], {"price_list": "TEST RETAIL"})}
 _used = set()
 
 
-def take(min_qty=1, min_price=0):
-    """A variant with at least min_qty on hand in W and a retail price >= min_price that no other test used."""
-    bins = get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(W), "actual_qty": [">=", min_qty]})
+def take(min_qty=1, min_price=0, warehouse=W):
+    """A variant with at least min_qty on hand in the warehouse and a retail price >= min_price that no test used."""
+    bins = get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(warehouse), "actual_qty": [">=", min_qty]})
     for b in sorted(bins, key=lambda b: b["item_code"]):
         s = b["item_code"]
         if s not in _used and PRICE.get(s, 0) >= min_price:
             _used.add(s)
             return s, PRICE[s]
-    raise RuntimeError(f"no TEST item with {min_qty} on hand and price >= {min_price} left in {W}")
+    raise RuntimeError(f"no TEST item with {min_qty} on hand and price >= {min_price} left in {warehouse}")
 
 
-def sale(lines, payments, **extra):
+def sale(lines, payments, profile=PROFILE, **extra):
     """lines: [(sku, qty, discount%)]; payments: [(mode, amount)]."""
-    p = {"client_uuid": new_uuid(), "pos_profile": PROFILE,
+    p = {"client_uuid": new_uuid(), "pos_profile": profile,
          "items": [{"item_code": s, "qty": q, "discount_percentage": d} for s, q, d in lines],
          "payments": [{"mode_of_payment": m, "amount": a} for m, a in payments]}
     p.update(extra)
     return p
+
+
+def offline(lines, payments, **extra):
+    """An offline sale as the cashier screen queues it: marked offline, with the time it was made."""
+    extra.setdefault("offline_created_at", now(-5))
+    return sale(lines, payments, offline=1, **extra)
+
+
+def parallel(fns):
+    out = [None] * len(fns)
+
+    def run(i, fn):
+        try:
+            out[i] = fn()
+        except Exception as e:
+            out[i] = ("exception", str(e)[:200])
+    ts = [threading.Thread(target=run, args=(i, fn)) for i, fn in enumerate(fns)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return out
 
 
 # ---------------- tests ----------------
@@ -237,8 +338,8 @@ def P05_cash_sale_split_payment_with_change():
     inv = get_doc("Sales Invoice", r["invoice"])
     R.check("P05_cash_sale_split_payment_with_change",
             (r["status"], inv["docstatus"], inv["grand_total"], inv["paid_amount"], inv["change_amount"], inv["outstanding_amount"],
-             inv["customer"], onhand(sku, W) - before),
-            ("created", 1, float(p), float(p + 50), 50.0, 0.0, CUST, -1))
+             inv["customer"], onhand(sku, W) - before, inv["owner"]),
+            ("created", 1, float(p), float(p + 50), 50.0, 0.0, CUST, -1, CASHIER))
 
 
 @test
@@ -285,27 +386,34 @@ def P09_bad_phone_refused():
 
 
 @test
-def P10_credit_sale_with_name_and_phone():
-    sku, p = take(min_price=200)
-    ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", 100)], customer_name="TEST Credit Buyer",
-                                                customer_phone="010 2222 2222"))
-    if not ok:
-        return R.check("P10_credit_sale_with_name_and_phone", r, "created")
-    inv = get_doc("Sales Invoice", r["invoice"])
-    cust = get_doc("Customer", inv["customer"])
-    limits = [c["credit_limit"] for c in cust.get("credit_limits", []) if c["company"] == COMPANY]
-    ST["credit_customer"], ST["credit_unpaid"] = inv["customer"], p - 100
-    R.check("P10_credit_sale_with_name_and_phone",
-            (inv["docstatus"], inv["outstanding_amount"], inv["paris_customer_phone"], cust.get("paris_mobile"), cust["customer_name"], limits,
-             inv["customer"] != CUST),
-            (1, float(p - 100), "01022222222", "01022222222", "TEST Credit Buyer", [float(DEFAULT_CREDIT)], True))
+def P10_new_customer_has_no_credit_until_a_manager_sets_a_limit():
+    """Finding 7: a customer the cashier creates starts with credit limit 0."""
+    a, pa = take(min_price=200)
+    first = sale([(a, 1, 0)], [("Cash", 100)], customer_name="TEST Credit Buyer", customer_phone="01022222222")
+    c1 = api("submit_invoice", payload=first)[1]
+    created_by_refusal = get_list("Customer", ["name"], {"paris_mobile": "01022222222"})
+    b, pb = take()
+    ok, cash = api("submit_invoice", payload=sale([(b, 1, 0)], [("Cash", pb)], customer_name="TEST Credit Buyer", customer_phone="01022222222"))
+    cust = get_doc("Customer", cash["customer"]) if ok else {}
+    limits = [c["credit_limit"] for c in cust.get("credit_limits", []) if c["company"] == COMPANY and c["credit_limit"]]
+    if ok:   # the manager (TEST data: Administrator) gives the customer a limit
+        cust["credit_limits"] = [c for c in cust.get("credit_limits", []) if c["company"] != COMPANY] + [{"company": COMPANY, "credit_limit": MANAGER_LIMIT}]
+        put(f"Customer/{cust['name']}", {"credit_limits": cust["credit_limits"]})
+    c, pc = take(min_price=200)
+    ok3, r = api("submit_invoice", payload=sale([(c, 1, 0)], [("Cash", 100)], customer_name="TEST Credit Buyer", customer_phone="010 2222 2222"))
+    inv = get_doc("Sales Invoice", r["invoice"]) if ok3 else {}
+    ST["credit_customer"], ST["credit_unpaid"] = (inv.get("customer"), pc - 100) if ok3 else (None, 0)
+    R.check("P10_new_customer_has_no_credit_until_a_manager_sets_a_limit",
+            (c1, len(created_by_refusal), (cash or {}).get("status") if ok else cash, limits,
+             (inv.get("docstatus"), inv.get("outstanding_amount"), inv.get("paris_customer_phone")) if ok3 else r),
+            ("CREDIT_LIMIT", 0, "created", [], (1, float(pc - 100), "01022222222")))
 
 
 @test
 def P11_credit_over_limit_refused():
     prior = ST.get("credit_unpaid", 0)
     lines, total = [], 0
-    while total + prior <= DEFAULT_CREDIT:
+    while total + prior <= MANAGER_LIMIT:
         sku, p = take(min_qty=2)
         lines.append((sku, 2, 0))
         total += 2 * p
@@ -327,7 +435,7 @@ def P12_discount_over_limit_refused():
 def P13_discount_within_limit_and_server_price():
     sku, p = take()
     pl = sale([(sku, 1, 10)], [("Cash", round(p * 0.9, 2))])
-    pl["items"][0]["price"] = 1.0       # a client price is ignored online; the server price list rules
+    pl["items"][0]["price"] = 1.0       # a client price is ignored; the server price list rules
     ok, r = api("submit_invoice", payload=pl)
     if not ok:
         return R.check("P13_discount_within_limit_and_server_price", r, "created")
@@ -387,8 +495,8 @@ def P17_partial_return_linked_to_original():
     ret = get_doc("Sales Invoice", r["return_invoice"])
     R.check("P17_partial_return_linked_to_original",
             (ret["is_return"], ret["return_against"], ret["grand_total"], [(i["item_code"], i["qty"]) for i in ret["items"]],
-             onhand(s["a"], W) - before, [(p["mode_of_payment"], p["amount"]) for p in ret["payments"] if p["amount"]]),
-            (1, s["invoice"], -float(s["pa"]), [(s["a"], -1.0)], 1, [("Cash", -float(s["pa"]))]))
+             onhand(s["a"], W) - before, [(p["mode_of_payment"], p["amount"]) for p in ret["payments"] if p["amount"]], ret["outstanding_amount"]),
+            (1, s["invoice"], -float(s["pa"]), [(s["a"], -1.0)], 1, [("Cash", -float(s["pa"]))], 0.0))
 
 
 @test
@@ -404,26 +512,28 @@ def P18_return_more_than_sold_refused():
 
 
 @test
-def P19_cash_out_without_reason_refused():
+def P19_cash_move_reason_required_from_the_fixed_list():
     c1 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason="   ")[1]
     c2 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50)[1]
+    c3 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason="TEST any free text")[1]
+    c4 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason=REASON_IN)[1]     # a cash-in reason
     n = len(get_list("PARIS Cash Move", ["name"], {"pos_opening_entry": OPENING["name"]}))
-    R.check("P19_cash_out_without_reason_refused", (c1, c2, n), ("REASON_REQUIRED", "REASON_REQUIRED", 0))
+    R.check("P19_cash_move_reason_required_from_the_fixed_list", (c1, c2, c3, c4, n),
+            ("REASON_REQUIRED", "REASON_REQUIRED", "REASON_UNKNOWN", "REASON_UNKNOWN", 0))
 
 
 @test
 def P20_cash_move_out_and_in():
     u = new_uuid()
-    ok, r = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason="TEST bought water", client_uuid=u)
+    ok, r = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason=REASON_OUT, note="TEST bought water", client_uuid=u)
     if not ok:
         return R.check("P20_cash_move_out_and_in", r, "created")
-    ok2, r2 = api("cash_move", pos_profile=PROFILE, direction="in", amount=30, reason="TEST change float from the safe")
-    ok3, r3 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason="TEST bought water", client_uuid=u)
-    ST["moves"] = 30 - 50
+    ok2, r2 = api("cash_move", pos_profile=PROFILE, direction="in", amount=30, reason=REASON_IN)
+    ok3, r3 = api("cash_move", pos_profile=PROFILE, direction="out", amount=50, reason=REASON_OUT, client_uuid=u)
     R.check("P20_cash_move_out_and_in",
-            (r["drawer_effect"], gl_rows("Journal Entry", r["journal_entry"]), (r2 or {}).get("drawer_effect"),
+            (r["status"], r["drawer_effect"], gl_rows("Journal Entry", r["journal_entry"]), (r2 or {}).get("drawer_effect"),
              (r3 or {}).get("status"), (r3 or {}).get("cash_move") == r["cash_move"]),
-            (-50.0, sorted([(MOVE_ACC, 50.0, 0.0), (ACC["Cash"], 0.0, 50.0)]), 30.0, "duplicate", True))
+            ("created", -50.0, sorted([(MOVE_ACC, 50.0, 0.0), (ACC["Cash"], 0.0, 50.0)]), 30.0, "duplicate", True))
 
 
 def loyalty_points():
@@ -465,24 +575,31 @@ def P23_loyalty_redeem_over_balance_refused():
     R.check("P23_loyalty_redeem_over_balance_refused", (r if not ok else "accepted", loyalty_points() == pts), ("LOYALTY_BALANCE", True))
 
 
-def card_balance(code):
-    ok, r = api("gift_card_balance", card_code=code)
+def card_balance(code, sess=None):
+    ok, r = api("gift_card_balance", sess=sess, pos_profile=PROFILE, card_code=code)
     return r["balance"] if ok else r
 
 
+def issue_card(amount):
+    ok, r = api("gift_card_issue", pos_profile=PROFILE, amount=amount, mode_of_payment="Cash")
+    return (r["card_code"], r) if ok else (None, r)
+
+
 @test
-def P24_gift_card_issue_and_topup():
-    code = "TEST-GC-" + secrets.token_hex(4).upper()
-    ST["card"] = code
-    ok, r = api("gift_card_issue", pos_profile=PROFILE, card_code=code, amount=300, mode_of_payment="Cash")
+def P24_gift_card_issue_random_code_and_topup():
+    ok, r = api("gift_card_issue", pos_profile=PROFILE, card_code="TEST-CHOSEN-BY-CASHIER", amount=300, mode_of_payment="Cash")
     if not ok:
-        return R.check("P24_gift_card_issue_and_topup", r, "issued")
+        return R.check("P24_gift_card_issue_random_code_and_topup", r, "issued")
+    code = r["card_code"]
+    ST["card"] = code
     b1 = card_balance(code)
     ok2, r2 = api("gift_card_topup", pos_profile=PROFILE, card_code=code, amount=200, mode_of_payment="Cash")
-    again = api("gift_card_issue", pos_profile=PROFILE, card_code=code, amount=10, mode_of_payment="Cash")[1]
-    R.check("P24_gift_card_issue_and_topup",
-            (b1, card_balance(code), gl_rows("Journal Entry", r["journal_entry"]), again),
-            (300.0, 500.0, sorted([(ACC["Cash"], 300.0, 0.0), (GC_ACC, 0.0, 300.0)]), "GIFT_CARD_EXISTS"))
+    R.check("P24_gift_card_issue_random_code_and_topup",
+            (bool(re.fullmatch(r"GC-[A-HJ-NP-Z2-9]{12}", code)), b1, card_balance(code), gl_rows("Journal Entry", r["journal_entry"]),
+             get_doc("Journal Entry", r["journal_entry"]).get("paris_gift_card_entry") == r["entry"]),
+            (True, 300.0, 500.0, sorted([(ACC["Cash"], 300.0, 0.0), (GC_ACC, 0.0, 300.0)]), True))
+    # owner decision 5: no expiry for now (provisional until the accountant reviews gift-card accounting)
+    R.check("P24b_gift_card_has_no_expiry", sorted(k for k in get_doc("PARIS Gift Card", code) if "expir" in k or "valid" in k), [])
 
 
 @test
@@ -510,19 +627,20 @@ def P26_gift_card_overspend_refused():
 
 
 @test
-def P27_offline_redemption_refused():
+def P27_offline_redemption_refused_but_sale_kept_for_review():
     code = ST["card"]
     sku, p = take()
     pts = loyalty_points()
     c1 = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 50)], gift_card={"card_code": code, "amount": 50}, offline=1))[1]
-    lo = sale([(sku, 1, 0)], [("Cash", p - 5)], customer=LOYAL_ID, redeem_loyalty_points=5, offline_created_at=now())
-    gc = sale([(sku, 1, 0)], [("Cash", p - 50)], gift_card={"card_code": code, "amount": 50}, offline_created_at=now())
+    lo = offline([(sku, 1, 0)], [("Cash", p - 5)], customer=LOYAL_ID, redeem_loyalty_points=5)
+    gc = offline([(sku, 1, 0)], [("Cash", p - 50)], gift_card={"card_code": code, "amount": 50})
     ok, res = api("sync_offline", batch=[lo, gc])
     got = [(x["status"], x.get("code")) for x in res["results"]] if ok else res
-    R.check("P27_offline_redemption_refused",
+    inv = invoices_with_uuid(lo["client_uuid"]) + invoices_with_uuid(gc["client_uuid"])
+    R.check("P27_offline_redemption_refused_but_sale_kept_for_review",
             (c1, got, len(sync_issues(lo["client_uuid"], "Offline Redemption")), len(sync_issues(gc["client_uuid"], "Offline Redemption")),
-             card_balance(code), loyalty_points() == pts, len(invoices_with_uuid(lo["client_uuid"])) + len(invoices_with_uuid(gc["client_uuid"]))),
-            ("GIFT_CARD_OFFLINE", [("refused", "LOYALTY_OFFLINE"), ("refused", "GIFT_CARD_OFFLINE")], 1, 1, 300.0, True, 0))
+             card_balance(code), loyalty_points() == pts, sorted(i["docstatus"] for i in inv)),
+            ("GIFT_CARD_OFFLINE", [("review", "LOYALTY_OFFLINE"), ("review", "GIFT_CARD_OFFLINE")], 1, 1, 300.0, True, [0, 0]))
 
 
 @test
@@ -530,10 +648,8 @@ def P28_sync_offline_created_and_idempotent():
     a, pa = take()
     b, pb = take()
     before = {a: onhand(a, W), b: onhand(b, W)}
-    batch = [sale([(a, 1, 0)], [("Cash", pa)], offline_created_at=now()),
-             sale([(b, 1, 0)], [("TEST Card", pb)], customer_name="TEST Offline Buyer", customer_phone="01244444444", offline_created_at=now())]
-    for x, pr in zip(batch, (pa, pb)):
-        x["items"][0]["price"] = pr
+    batch = [offline([(a, 1, 0)], [("Cash", pa)]),
+             offline([(b, 1, 0)], [("TEST Card", pb)], customer_name="TEST Offline Buyer", customer_phone="01244444444")]
     ok, r1 = api("sync_offline", batch=batch)
     ok2, r2 = api("sync_offline", batch=batch)
     s1 = [(x["status"], x["invoice"]) for x in r1["results"]] if ok else r1
@@ -548,8 +664,7 @@ def P28_sync_offline_created_and_idempotent():
 def P29_sync_stock_conflict_logged():
     sku, p = take()
     n = onhand(sku, W)
-    x = sale([(sku, n + 1, 0)], [("Cash", p * (n + 1))], offline_created_at=now())
-    x["items"][0]["price"] = p
+    x = offline([(sku, n + 1, 0)], [("Cash", p * (n + 1))])
     ok, r = api("sync_offline", batch=[x])
     ok2, r2 = api("sync_offline", batch=[x])
     res = r["results"][0] if ok else {"status": r}
@@ -561,17 +676,75 @@ def P29_sync_stock_conflict_logged():
 
 
 @test
-def P30_sync_price_conflict_logged():
+def P30_sync_ignores_client_price():
+    """Finding 2: a price sent by the client is ignored; the sale is priced at the server's price. A sale paid at a lower
+    client price no longer balances, so it is kept as a Draft for review, never posted at the client's price."""
     sku, p = take()
-    old = p - 20
-    x = sale([(sku, 1, 0)], [("Cash", old)], offline_created_at=now())
-    x["items"][0]["price"] = old
+    x = offline([(sku, 1, 0)], [("Cash", p - 20)])
+    x["items"][0]["price"] = p - 20
     ok, r = api("sync_offline", batch=[x])
     res = r["results"][0] if ok else {"status": r}
     inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
-    R.check("P30_sync_price_conflict_logged",
-            (res["status"], inv.get("docstatus"), inv.get("grand_total"), len(sync_issues(x["client_uuid"], "Price"))),
-            ("created", 1, float(old), 1))
+    R.check("P30_sync_ignores_client_price",
+            (res["status"], res.get("code"), inv.get("docstatus"), inv.get("grand_total"), (inv.get("items") or [{}])[0].get("price_list_rate"),
+             len(sync_issues(x["client_uuid"], "Price"))),
+            ("review", "PRICE_MISMATCH", 0, float(p), float(p), 1))
+
+
+@test
+def P30b_sync_uses_the_price_valid_when_sold_offline():
+    sku, p = take()
+    ST["since"] = now(-1)
+    sold_at = now(-1)
+    time.sleep(2)
+    ip = get_list("Item Price", ["name"], {"item_code": sku, "price_list": "TEST RETAIL"})[0]["name"]
+    put(f"Item Price/{ip}", {"price_list_rate": p + 40})          # the price goes up after the offline sale
+    ST["repriced"] = (sku, p + 40)
+    x = offline([(sku, 1, 0)], [("Cash", p)], offline_created_at=sold_at)
+    x["items"][0]["price"] = p + 999                                # ignored
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
+    R.check("P30b_sync_uses_the_price_valid_when_sold_offline",
+            (res["status"], inv.get("docstatus"), inv.get("grand_total"), len(sync_issues(x["client_uuid"]))),
+            ("created", 1, float(p), 0))
+
+
+@test
+def P30c_sync_discount_cap_against_server_price():
+    sku, p = take()
+    x = offline([(sku, 1, MAX_DISC + 5)], [("Cash", round(p * (1 - (MAX_DISC + 5) / 100), 2))])
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    inv = invoices_with_uuid(x["client_uuid"])
+    R.check("P30c_sync_discount_cap_against_server_price",
+            (res["status"], res.get("code"), [i["docstatus"] for i in inv], len(sync_issues(x["client_uuid"]))),
+            ("review", "DISCOUNT_OVER_LIMIT", [0], 1))
+
+
+@test
+def P30d_sync_accepts_only_entries_marked_offline():
+    sku, p = take()
+    x = sale([(sku, 1, 0)], [("Cash", p)], offline_created_at=now(-5))     # not marked offline
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    R.check("P30d_sync_accepts_only_entries_marked_offline",
+            (res["status"], res.get("code"), len(invoices_with_uuid(x["client_uuid"])), len(sync_issues(x["client_uuid"]))),
+            ("refused", "NOT_OFFLINE", 0, 0))
+
+
+@test
+def P30e_sync_implausible_time_kept_for_review():
+    sku, p = take()
+    fut = offline([(sku, 1, 0)], [("Cash", p)], offline_created_at=now(86400))
+    missing = offline([(sku, 1, 0)], [("Cash", p)])
+    missing.pop("offline_created_at")
+    ok, r = api("sync_offline", batch=[fut, missing])
+    got = [(x["status"], x.get("code")) for x in r["results"]] if ok else r
+    inv = invoices_with_uuid(fut["client_uuid"]) + invoices_with_uuid(missing["client_uuid"])
+    R.check("P30e_sync_implausible_time_kept_for_review",
+            (got, sorted(i["docstatus"] for i in inv), len(sync_issues(fut["client_uuid"], "Timestamp")), len(sync_issues(missing["client_uuid"], "Timestamp"))),
+            ([("review", "OFFLINE_TIME"), ("review", "OFFLINE_TIME")], [0, 0], 1, 1))
 
 
 @test
@@ -589,9 +762,10 @@ def P31_whatsapp_stub_queued():
 
 @test
 def P32_direct_gift_card_payment_blocked():
+    """Admin-only: a Sales Invoice with a Gift Card payment created directly through REST (not the API)."""
     sku, p = take()
     r = S.post(f"{URL}/api/resource/Sales Invoice", timeout=300, json={
-        "doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": PROFILE,
+        "doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 0, "pos_profile": PROFILE,
         "update_stock": 1, "posting_date": today, "set_warehouse": wh(W), "selling_price_list": "TEST RETAIL", "currency": "EGP",
         "taxes": [], "docstatus": 1, "account_for_change_amount": ACC["Cash"],
         "items": [{"item_code": sku, "qty": 1, "price_list_rate": p, "rate": p, "warehouse": wh(W)}],
@@ -601,15 +775,16 @@ def P32_direct_gift_card_payment_blocked():
 
 @test
 def P33_user_not_on_profile_refused():
+    """Admin creates a user who is not a cashier of the profile; every API entry point refuses before reading data."""
     user, pw = "pos.api.other@test.example", "Test-" + secrets.token_hex(8)
-    if not get_list("User", ["name"], {"name": user}):
-        insert({"doctype": "User", "email": user, "first_name": "TEST", "last_name": "Other", "send_welcome_email": 0, "new_password": pw,
-                "roles": [{"role": r} for r in ("Sales User", "Accounts User", "Stock User")]})
-    else:
-        put(f"User/{user}", {"new_password": pw})
-    other = requests.Session()
-    other.post(URL + "/api/method/login", data={"usr": user, "pwd": pw}, timeout=60).raise_for_status()
-    R.check("P33_user_not_on_profile_refused", api("bootstrap", sess=other, pos_profile=PROFILE)[1], "PERMISSION")
+    ensure_user(user, ["Sales User", "Accounts User", "Stock User"], pw)
+    other = login(user, pw)
+    pl = ST["p05"][0]
+    codes = [api("bootstrap", sess=other, pos_profile=PROFILE)[1],
+             api("submit_invoice", sess=other, payload=pl)[1],                        # a known uuid: must not leak the invoice
+             api("gift_card_balance", sess=other, pos_profile=PROFILE, card_code=ST.get("card") or "x")[1],
+             api("cash_move", sess=other, pos_profile=PROFILE, direction="out", amount=10, reason=REASON_OUT)[1]]
+    R.check("P33_user_not_on_profile_refused", codes, ["PERMISSION"] * 4)
 
 
 @test
@@ -623,21 +798,21 @@ def P35_customer_balance_endpoint_and_cache():
     R.check("P35_customer_balance_endpoint_and_cache",
             ((b["outstanding"], b["credit_limit"], b["available_credit"], bool(b["balance_as_of"])) if ok else b,
              (row.get("outstanding"), row.get("credit_limit"), bool(row.get("balance_as_of"))) if ok2 else boot),
-            ((float(unpaid), float(DEFAULT_CREDIT), float(DEFAULT_CREDIT - unpaid), True), (float(unpaid), float(DEFAULT_CREDIT), True)))
+            ((float(unpaid), float(MANAGER_LIMIT), float(MANAGER_LIMIT - unpaid), True), (float(unpaid), float(MANAGER_LIMIT), True)))
 
 
 @test
-def P36_offline_credit_accepted_at_sync():
+def P36_offline_credit_accepted_at_sync_and_zero_limit_logged():
+    """Owner decision: offline credit is accepted. A new customer has limit 0 (finding 7), so the sync logs it."""
     sku, p = take(min_price=200)
-    x = sale([(sku, 1, 0)], [("Cash", 50)], customer_name="TEST Offline Credit", customer_phone="01555555555", offline_created_at=now())
-    x["items"][0]["price"] = p
+    x = offline([(sku, 1, 0)], [("Cash", 50)], customer_name="TEST Offline Credit", customer_phone="01555555555")
     ok, r = api("sync_offline", batch=[x])
     res = r["results"][0] if ok else {"status": r}
     inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
-    R.check("P36_offline_credit_accepted_at_sync",
-            (res["status"], inv.get("docstatus"), inv.get("outstanding_amount"), inv.get("paris_customer_phone"),
-             len(get_list("PARIS Sync Issue", ["name"], {"client_uuid": x["client_uuid"]})) if ok else None),
-            ("created", 1, float(p - 50), "01555555555", 0))
+    R.check("P36_offline_credit_accepted_at_sync_and_zero_limit_logged",
+            (res["status"], res.get("code"), inv.get("docstatus"), inv.get("outstanding_amount"), inv.get("paris_customer_phone"),
+             len(sync_issues(x["client_uuid"], "credit_limit_exceeded")) if ok else None),
+            ("created", "CREDIT_LIMIT_EXCEEDED", 1, float(p - 50), "01555555555", 1))
 
 
 @test
@@ -648,13 +823,11 @@ def P37_offline_credit_over_limit_posted_and_logged():
     ok0, b = api("customer_balance", customer=cust, pos_profile=PROFILE)
     before = b["outstanding"] if ok0 else 0
     lines, total = [], 0
-    while before + total <= DEFAULT_CREDIT:
+    while before + total <= MANAGER_LIMIT:
         sku, p = take(min_qty=2)
         lines.append((sku, 2, 0))
         total += 2 * p
-    x = sale(lines, [("Cash", 0)], customer_name="TEST Credit Buyer", customer_phone="01022222222", offline_created_at=now())
-    for ln in x["items"]:
-        ln["price"] = PRICE[ln["item_code"]]
+    x = offline(lines, [("Cash", 0)], customer_name="TEST Credit Buyer", customer_phone="01022222222")
     ok, r = api("sync_offline", batch=[x])
     res = r["results"][0] if ok else {"status": r}
     inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
@@ -666,37 +839,279 @@ def P37_offline_credit_over_limit_posted_and_logged():
 
 
 @test
-def P34_closing_counts_cash_moves_and_gift_cards():
-    """Close the shift with the counted cash exactly equal to opening + sales cash + cash moves + gift-card cash:
-    the PARIS closing check must accept it and post no cash difference."""
-    end = (datetime.datetime.now() + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
-    sess = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=OPENING["period_start_date"], end=end,
-                pos_profile=PROFILE, user="Administrator")
-    paid = {p["mode_of_payment"]: p["amount"] for p in sess["payments"]}
-    moves = sum((1 if m["direction"] == "In" else -1) * m["amount"]
-                for m in get_list("PARIS Cash Move", ["direction", "amount"], {"pos_opening_entry": OPENING["name"], "docstatus": 1}))
-    gift = sum(e["amount"] for e in get_list("PARIS Gift Card Entry", ["amount"], {"pos_opening_entry": OPENING["name"], "mode_of_payment": "Cash",
-                                                                                     "entry_type": ["in", ["Issue", "Top Up"]]}))
-    info(f"closing: invoice payments {paid}; cash moves {moves}; gift card cash {gift}")
-    recon = []
-    for b in OPENING["balance_details"]:
-        m = b["mode_of_payment"]
-        exp = b["opening_amount"] + paid.get(m, 0) + ((moves + gift) if m == "Cash" else 0)
-        recon.append({"mode_of_payment": m, "opening_amount": b["opening_amount"], "expected_amount": exp, "closing_amount": exp, "difference": 0})
-    inv = sess["invoices"]
+def P38_return_refunds_gift_card_and_points_not_cash():
+    """Finding 1: a sale paid with a gift card, points and cash, returned in two halves. Each share goes back where it came
+    from: the card balance and the points are restored, and only the cash share is paid out in cash."""
+    code, _r = issue_card(300)
+    if not code:
+        return R.check("P38_return_refunds_gift_card_and_points_not_cash", _r, "card issued")
+    sku, p = take(min_qty=2, min_price=200)
+    pts0 = loyalty_points()
+    ok, r = api("submit_invoice", payload=sale([(sku, 2, 0)], [("Cash", 2 * p - 110)], customer=LOYAL_ID, redeem_loyalty_points=10,
+                                                gift_card={"card_code": code, "amount": 100}))
+    if not ok:
+        return R.check("P38_return_refunds_gift_card_and_points_not_cash", r, "sale created")
+    ok1, f = api("find_invoice_for_return", pos_profile=PROFILE, invoice=r["invoice"])
+    row = f["invoices"][0]["lines"][0]["row"] if ok1 else None
+    rets, mid_card = [], None
+    for i in range(2):
+        okr, rr = api("submit_return", payload={"client_uuid": new_uuid(), "pos_profile": PROFILE, "original_invoice": r["invoice"],
+                                                "lines": [{"row": row, "qty": 1}]})
+        rets.append(rr if okr else {"error": rr})
+        if i == 0:
+            mid_card = card_balance(code)
+    docs = [get_doc("Sales Invoice", x["return_invoice"]) for x in rets if x.get("return_invoice")]
+    pays = [sorted((pp["mode_of_payment"], pp["amount"]) for pp in d["payments"] if pp["amount"]) for d in docs]
+    half_cash = -float(p - 55)
+    R.check("P38_return_refunds_gift_card_and_points_not_cash",
+            (pays, mid_card, card_balance(code), loyalty_points() == pts0, [d["outstanding_amount"] for d in docs],
+             round(sum(pp[1] for d in pays for pp in d if pp[0] == "Cash"), 2)),
+            ([[("Cash", half_cash), ("Gift Card", -50.0)]] * 2, 250.0, 300.0, True, [0.0, 0.0], round(2 * half_cash, 2)))
+
+
+@test
+def P39_gift_card_cancel_and_reconcile():
+    """Finding 5: cancelling a gift-card sale gives the amount back to the card; the issue Journal Entry cannot be cancelled
+    directly; a manager cancels an issue through the card; the balance always equals the ledger."""
+    code, _r = issue_card(100)
+    if not code:
+        return R.check("P39_gift_card_cancel_and_reconcile", _r, "card issued")
+    sku, p = take(min_price=200)
+    ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 60)], gift_card={"card_code": code, "amount": 60}))
+    after_sale = card_balance(code)
     try:
-        cl = insert({"doctype": "POS Closing Entry", "pos_opening_entry": OPENING["name"], "period_start_date": OPENING["period_start_date"],
-                     "period_end_date": end, "posting_date": today, "company": COMPANY, "pos_profile": PROFILE, "user": "Administrator",
-                     "grand_total": sum(i["grand_total"] for i in inv), "net_total": sum(i["net_total"] for i in inv),
-                     "total_quantity": sum(i["total_qty"] for i in inv), "payment_reconciliation": recon, "docstatus": 1,
-                     "sales_invoices": [{"sales_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"],
-                                         "grand_total": i["grand_total"], "is_return": i["is_return"], "return_against": i["return_against"]}
-                                        for i in inv if i["doctype"] == "Sales Invoice"]})
-        cl = get_doc("POS Closing Entry", cl["name"])
-        got = (cl["docstatus"], cl.get("paris_cash_difference_je") or None, moves != 0 and gift != 0)
+        call("frappe.client.cancel", doctype="Sales Invoice", name=r["invoice"])      # admin cancels the sale
+        cancel_sale = "cancelled"
+    except Exception as e:
+        cancel_sale = "refused: " + str(e)[:150]
+    after_cancel = card_balance(code)
+    try:
+        call("frappe.client.cancel", doctype="Journal Entry", name=_r["journal_entry"])
+        direct = "cancelled"
+    except Exception as e:
+        direct = "GIFT_CARD_JE" if "GIFT_CARD_JE" in str(e) else "refused: " + str(e)[:150]
+    cashier_try = api("gift_card_cancel_entry", entry=_r["entry"])[1]
+    okm, m = api("gift_card_cancel_entry", sess=M, entry=_r["entry"])
+    okr, rec = api("gift_card_reconcile", sess=M)
+    R.check("P39_gift_card_cancel_and_reconcile",
+            (after_sale, cancel_sale, after_cancel, direct, cashier_try, (m or {}).get("balance") if okm else m,
+             get_doc("Journal Entry", _r["journal_entry"])["docstatus"], (rec or {}).get("mismatches") if okr else rec),
+            (40.0, "cancelled", 100.0, "GIFT_CARD_JE", "PERMISSION", 0.0, 2, []))
+
+
+@test
+def P40_cash_out_above_cap_needs_manager_approval():
+    """Finding 6: a cash out above the profile cap (500) waits for a PARIS Branch Manager; the cashier cannot approve it."""
+    ok, r = api("cash_move", pos_profile=PROFILE, direction="out", amount=CAP + 100, reason=REASON_OUT, note="TEST supplier paid in cash")
+    if not ok:
+        return R.check("P40_cash_out_above_cap_needs_manager_approval", r, "pending_approval")
+    self_approve = api("approve_cash_move", cash_move=r["cash_move"], approve=1)[1]
+    ok2, a = api("approve_cash_move", sess=M, cash_move=r["cash_move"], approve=1)
+    ok3, r3 = api("cash_move", pos_profile=PROFILE, direction="out", amount=CAP + 1, reason=REASON_OUT)
+    ok4, rej = api("approve_cash_move", sess=M, cash_move=(r3 or {}).get("cash_move"), approve=0) if ok3 else (False, r3)
+    mv = get_doc("PARIS Cash Move", r["cash_move"])
+    rejected = get_doc("PARIS Cash Move", r3["cash_move"]) if ok3 else {}
+    R.check("P40_cash_out_above_cap_needs_manager_approval",
+            (r["status"], r.get("journal_entry"), r["drawer_effect"], self_approve, (a or {}).get("status") if ok2 else a,
+             mv["docstatus"], mv["approved_by"], gl_rows("Journal Entry", mv["journal_entry"]) if mv.get("journal_entry") else None,
+             (rej or {}).get("status") if ok4 else rej, (rejected.get("docstatus"), rejected.get("approval_status"))),
+            ("pending_approval", None, 0.0, "PERMISSION", "approved", 1, MANAGER,
+             sorted([(MOVE_ACC, float(CAP + 100), 0.0), (ACC["Cash"], 0.0, float(CAP + 100))]), "rejected", (0, "Rejected")))
+
+
+@test
+def P41_close_shift_endpoint():
+    """Finding 3: close_shift shows the server's expected amount (with cash moves) and takes the counted amount."""
+    opening = open_shift(PROFILE_B, C)
+    sku, p = take(warehouse=W2)
+    ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p)], profile=PROFILE_B))
+    okm, mv = api("cash_move", pos_profile=PROFILE_B, direction="out", amount=50, reason=REASON_OUT)
+    okp, pre = api("close_shift", pos_profile=PROFILE_B, preview=1)
+    cash_exp = next((x["expected_amount"] for x in pre["modes"] if x["mode_of_payment"] == "Cash"), None) if okp else pre
+    okc, cl = api("close_shift", pos_profile=PROFILE_B, counted={"Cash": OPENING_CASH + p - 50 - 20, "TEST Card": 0, "Gift Card": 0})
+    doc = get_doc("POS Closing Entry", cl["closing"]) if okc else {}
+    row = next((x for x in doc.get("payment_reconciliation", []) if x["mode_of_payment"] == "Cash"), {})
+    R.check("P41_close_shift_endpoint",
+            (ok and okm, cash_exp, [m["name"] for m in pre["moves"]] if okp else None, doc.get("docstatus"), row.get("expected_amount"),
+             row.get("difference"), bool(doc.get("paris_cash_difference_je")), (mv or {}).get("cash_move", "?") in (doc.get("paris_cash_moves") or ""),
+             get_doc("POS Opening Entry", opening["name"])["status"]),
+            (True, float(OPENING_CASH + p - 50), [(mv or {}).get("cash_move")], 1, float(OPENING_CASH + p - 50), -20.0, True, True, "Closed"))
+
+
+@test
+def P42_cashier_is_least_privilege():
+    """Finding 8: the cashier has no Accounts role and cannot write the documents the API writes with ignore_permissions."""
+    tries = {}
+    for dt, doc in (("Journal Entry", {"voucher_type": "Journal Entry", "company": COMPANY, "posting_date": today,
+                                       "accounts": [{"account": ACC["Cash"], "debit_in_account_currency": 1},
+                                                    {"account": MOVE_ACC, "credit_in_account_currency": 1, "cost_center": CC}]}),
+                    ("PARIS Gift Card Entry", {"gift_card": ST.get("card") or "x", "entry_type": "Top Up", "amount": 1000, "posting_date": today}),
+                    ("PARIS Gift Card", {"card_code": "TEST-SELF-MADE", "company": COMPANY}),
+                    ("PARIS Cash Move", {"direction": "Out", "amount": 10, "reason": REASON_OUT, "mode_of_payment": "Cash", "pos_profile": PROFILE,
+                                         "pos_opening_entry": OPENING["name"], "company": COMPANY, "posting_date": today}),
+                    ("PARIS Sync Issue", {"issue_type": "Error", "status": "Resolved"})):
+        rr = C.post(f"{URL}/api/resource/{dt}", json=dict(doc, doctype=dt), timeout=120)
+        tries[dt] = rr.status_code
+    R.check("P42_cashier_is_least_privilege",
+            ([r for r in CASHIER_HAS if r.startswith("Accounts") or r in ("System Manager", APPROVER_ROLE)], tries),
+            ([], {"Journal Entry": 403, "PARIS Gift Card Entry": 403, "PARIS Gift Card": 403, "PARIS Cash Move": 403, "PARIS Sync Issue": 403}))
+
+
+@test
+def P43_concurrent_duplicate_uuid():
+    """Finding 12: two requests with the same uuid at the same time give one invoice; the loser is told to retry or gets the
+    duplicate, never 'refused'."""
+    sku, p = take()
+    before = onhand(sku, W)
+    pl = sale([(sku, 1, 0)], [("Cash", p)])
+    Ca, Cb = login(CASHIER, PW[CASHIER]), login(CASHIER, PW[CASHIER])
+    online = parallel([lambda: api("submit_invoice", sess=Ca, payload=pl), lambda: api("submit_invoice", sess=Cb, payload=pl)])
+    st_on = sorted((x[1]["status"] if x[0] else x[1]) if isinstance(x, tuple) and len(x) == 2 and x[0] in (True, False) else str(x) for x in online)
+    sku2, p2 = take()
+    x = offline([(sku2, 1, 0)], [("Cash", p2)])
+    synced = parallel([lambda: api("sync_offline", sess=Ca, batch=[x]), lambda: api("sync_offline", sess=Cb, batch=[x])])
+    st_sync = sorted(s[1]["results"][0]["status"] if s[0] else s[1] for s in synced)
+    ok_on = set(st_on) <= {"created", "duplicate", "DUPLICATE_IN_PROGRESS"} and "created" in st_on
+    ok_sync = set(st_sync) <= {"created", "duplicate", "retry"} and "created" in st_sync
+    R.check("P43_concurrent_duplicate_uuid",
+            (ok_on, len(invoices_with_uuid(pl["client_uuid"])), onhand(sku, W) - before, ok_sync, len(invoices_with_uuid(x["client_uuid"])),
+             len(sync_issues(x["client_uuid"]))),
+            (True, 1, -1, True, 1, 0))
+    info(f"P43 statuses online={st_on} sync={st_sync}")
+
+
+@test
+def P44_offline_sale_after_shift_or_other_user_kept_as_draft():
+    """Finding 4 (owner rule 'never drop an offline sale'): a sale made yesterday, or synced by a cashier who does not own the
+    open shift, is saved as a Draft with its original date and a Sync Issue; it is not posted into today's shift."""
+    sku, p = take()
+    yday = (datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d 15:00:00")
+    x = offline([(sku, 1, 0)], [("Cash", p)], offline_created_at=yday)
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
+    sku2, p2 = take()
+    y = offline([(sku2, 1, 0)], [("Cash", p2)])
+    ok2, r2 = api("sync_offline", sess=C2, batch=[y])          # cashier 2 is on the profile but does not own the open shift
+    res2 = r2["results"][0] if ok2 else {"status": r2}
+    inv2 = get_doc("Sales Invoice", res2["invoice"]) if res2.get("invoice") else {}
+    R.check("P44_offline_sale_after_shift_or_other_user_kept_as_draft",
+            (res["status"], res.get("code"), inv.get("docstatus"), str(inv.get("posting_date")), len(sync_issues(x["client_uuid"], "Session")),
+             res2["status"], res2.get("code"), inv2.get("docstatus"), len(sync_issues(y["client_uuid"], "Session"))),
+            ("review", "OTHER_DAY", 0, yday[:10], 1, "review", "OTHER_USER", 0, 1))
+
+
+@test
+def P45_since_cache_includes_price_changes():
+    """Finding 14: bootstrap(since) returns an item whose price changed even though the Item itself did not change."""
+    if "repriced" not in ST:
+        return R.check("P45_since_cache_includes_price_changes", "(P30b failed)", "repriced item")
+    sku, newp = ST["repriced"]
+    ok, b = api("bootstrap", pos_profile=PROFILE, since=ST["since"])
+    row = next((i for i in b["items"] if i["item_code"] == sku), {}) if ok else {}
+    R.check("P45_since_cache_includes_price_changes", (row.get("price"), len(b["items"]) < 300 if ok else b), (float(newp), True))
+
+
+@test
+def P46_concurrent_loyalty_redemption():
+    """Finding 9: two redemptions of the whole balance at the same time; exactly one goes through."""
+    pts = loyalty_points()
+    if not isinstance(pts, int) or pts < 2:
+        return R.check("P46_concurrent_loyalty_redemption", f"not enough points: {pts}", ">= 2 points")
+    a, pa = take(min_price=200)
+    b, pb = take(min_price=200)
+    redeem = min(pts, 100)
+    Ca, Cb = login(CASHIER, PW[CASHIER]), login(CASHIER, PW[CASHIER])
+    res = parallel([lambda: api("submit_invoice", sess=Ca, payload=sale([(a, 1, 0)], [("Cash", pa - redeem)], customer=LOYAL_ID, redeem_loyalty_points=redeem)),
+                    lambda: api("submit_invoice", sess=Cb, payload=sale([(b, 1, 0)], [("Cash", pb - redeem)], customer=LOYAL_ID, redeem_loyalty_points=redeem))])
+    st = sorted((x[1]["status"] if x[0] else x[1]) for x in res)
+    R.check("P46_concurrent_loyalty_redemption", (st, loyalty_points() >= 0), (sorted(["created", "LOYALTY_BALANCE"]), True))
+
+
+@test
+def P47_concurrent_returns_of_one_line():
+    """Finding 10: two returns of the last returnable piece at the same time; exactly one goes through."""
+    sku, p = take()
+    ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p)]))
+    if not ok:
+        return R.check("P47_concurrent_returns_of_one_line", r, "sale created")
+    row = api("find_invoice_for_return", pos_profile=PROFILE, invoice=r["invoice"])[1]["invoices"][0]["lines"][0]["row"]
+    Ca, Cb = login(CASHIER, PW[CASHIER]), login(CASHIER, PW[CASHIER])
+    def mk(s):
+        return lambda: api("submit_return", sess=s, payload={"client_uuid": new_uuid(), "pos_profile": PROFILE, "original_invoice": r["invoice"],
+                                                             "lines": [{"row": row, "qty": 1}]})
+    res = parallel([mk(Ca), mk(Cb)])
+    st = sorted((x[1]["status"] if x[0] else x[1]) for x in res)
+    n = len(get_list("Sales Invoice", ["name"], {"return_against": r["invoice"], "docstatus": 1}))
+    R.check("P47_concurrent_returns_of_one_line", (st, n), (sorted(["created", "RETURN_QTY"]), 1))
+
+
+@test
+def P48_discount_cap_by_role():
+    """Owner decision 2: the cashier cap (15) applies to a cashier; a PARIS Branch Manager gets the manager cap (25)."""
+    sku, p = take(warehouse=W2)
+    cashier = api("submit_invoice", payload=sale([(sku, 1, MAX_DISC + 5)], [("Cash", p)], profile=PROFILE))[1]
+    opening = try_setup("manager shift on profile B", lambda: open_shift(PROFILE_B, M, user=MANAGER))
+    disc = MAX_DISC + 5
+    ok, r = api("submit_invoice", sess=M, payload=sale([(sku, 1, disc)], [("Cash", round(p * (1 - disc / 100), 2))], profile=PROFILE_B))
+    over = api("submit_invoice", sess=M, payload=sale([(sku, 1, MAX_DISC_MANAGER + 5)], [("Cash", p)], profile=PROFILE_B))[1]
+    inv = get_doc("Sales Invoice", r["invoice"]) if ok else {}
+    R.check("P48_discount_cap_by_role", (cashier, bool(opening), (inv.get("docstatus"), inv.get("grand_total")) if ok else r, over),
+            ("DISCOUNT_OVER_LIMIT", True, (1, round(p * (1 - disc / 100), 2)), "DISCOUNT_OVER_LIMIT"))
+
+
+@test
+def P49_loyalty_only_with_name_and_phone():
+    """Owner decision 4: points are earned only when the customer has a name and a phone; a walk-in earns nothing."""
+    a, pa = take(min_price=200)
+    b, pb = take(min_price=200)
+    ok1, r1 = api("submit_invoice", payload=sale([(a, 1, 0)], [("Cash", pa)], customer=LOYAL_NO_PHONE_ID))
+    ok2, r2 = api("submit_invoice", payload=sale([(b, 1, 0)], [("Cash", pb)]))                 # walk-in
+    def lpe(r):
+        return len(get_list("Loyalty Point Entry", ["name"], {"invoice": r["invoice"]}))
+    R.check("P49_loyalty_only_with_name_and_phone", (lpe(r1) if ok1 else r1, lpe(r2) if ok2 else r2), (0, 0))
+
+@test
+def P34_desk_closing_after_cash_moves():
+    """Finding 3: the native desk closing sends expected = opening + invoice payments (it does not know the cash moves and
+    gift-card cash). The server overwrites it with its own figure; a tampered expected amount is still refused."""
+    end = (datetime.datetime.now() + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+    sess = api("close_shift", pos_profile=PROFILE, preview=1)
+    sess_inv = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=OPENING["period_start_date"], end=end,
+                    pos_profile=PROFILE, user=CASHIER)
+    paid = {p["mode_of_payment"]: p["amount"] for p in sess_inv["payments"]}
+    server = {x["mode_of_payment"]: x["expected_amount"] for x in sess[1]["modes"]} if sess[0] else {}
+    info(f"desk closing: invoice payments {paid}; server expected {server}")
+
+    def closing(bump=0):
+        recon = []
+        for b in OPENING["balance_details"]:
+            m = b["mode_of_payment"]
+            desk = b["opening_amount"] + paid.get(m, 0) + (bump if m == "Cash" else 0)
+            recon.append({"mode_of_payment": m, "opening_amount": b["opening_amount"], "expected_amount": desk,
+                          "closing_amount": server.get(m, desk), "difference": server.get(m, desk) - desk})
+        inv = sess_inv["invoices"]
+        return {"doctype": "POS Closing Entry", "pos_opening_entry": OPENING["name"], "period_start_date": OPENING["period_start_date"],
+                "period_end_date": end, "posting_date": today, "company": COMPANY, "pos_profile": PROFILE, "user": CASHIER,
+                "grand_total": sum(i["grand_total"] for i in inv), "net_total": sum(i["net_total"] for i in inv),
+                "total_quantity": sum(i["total_qty"] for i in inv), "payment_reconciliation": recon, "docstatus": 1,
+                "sales_invoices": [{"sales_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"],
+                                    "grand_total": i["grand_total"], "is_return": i["is_return"], "return_against": i["return_against"]}
+                                   for i in inv if i["doctype"] == "Sales Invoice"]}
+    try:
+        insert_as(C, closing(bump=100))
+        tampered = "accepted"
+    except RuntimeError as e:
+        tampered = "refused" if "mismatch" in str(e).lower() or "do not match" in str(e) else "refused: " + str(e)[:120]
+    try:
+        cl = get_doc("POS Closing Entry", insert_as(C, closing())["name"])
+        cash = next(x for x in cl["payment_reconciliation"] if x["mode_of_payment"] == "Cash")
+        got = (cl["docstatus"], cash["expected_amount"], cash["difference"], cl.get("paris_cash_difference_je") or None,
+               "cash out" in (cl.get("paris_cash_moves") or "") and "gift card issue" in (cl.get("paris_cash_moves") or ""))
     except RuntimeError as e:
         got = "refused: " + str(e)[:300]
-    R.check("P34_closing_counts_cash_moves_and_gift_cards", got, (1, None, True))
+    R.check("P34_desk_closing_after_cash_moves", (tampered, got),
+            ("refused", (1, server.get("Cash"), 0.0, None, True) if server else "(close_shift preview failed)"))
 
 
 for fn in TESTS:
