@@ -34,6 +34,27 @@ def ensure_settings_default():
         frappe.db.set_single_value(SETTINGS, FEATURE_FIELD, 1)
 
 
+# (doctype, fieldname) that paris_erp queries with locking reads; see patches/add_closing_opening_index.py.
+INDEXES = [("POS Closing Entry", "pos_opening_entry")]
+
+
+def ensure_indexes():
+    """Create each index once, and record search_index=1 as a Property Setter (module PARIS ERP, so uninstall-app
+    removes it). Without that record Frappe's schema sync drops an index on a field whose search_index is 0."""
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    for doctype, field in INDEXES:
+        frappe.db.add_index(doctype, [field])   # named `<field>_index`, as Frappe's own search_index; no-op if present
+        filters = {"doc_type": doctype, "field_name": field, "property": "search_index"}
+        name = frappe.db.get_value("Property Setter", filters, "name")
+        if not name:
+            name = make_property_setter(doctype, field, "search_index", "1", "Check", validate_fields_for_doctype=False).name
+        elif frappe.db.get_value("Property Setter", name, "value") != "1":
+            frappe.db.set_value("Property Setter", name, "value", "1")
+        frappe.db.set_value("Property Setter", name, "module", "PARIS ERP")
+
+
 def after_install():
     ensure_custom_fields()
     ensure_settings_default()
+    ensure_indexes()   # install marks patches as done without running them, so the index is created here too

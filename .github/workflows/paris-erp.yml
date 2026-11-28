@@ -85,7 +85,7 @@ jobs:
           if [ "$MUTATION" = no_closing_index ]; then
             i=apps/paris_erp/paris_erp/install.py; t=apps/paris_erp/paris_erp/patches.txt
             grep -q "^    ensure_indexes()" $i || { echo "mutation target not found"; exit 1; }
-            sed -i 's/^    ensure_indexes()$/    pass  # MUTATION no_closing_index/' $i && sed -i '/add_closing_opening_index/d' $t
+            sed -i 's/^    ensure_indexes().*$/    pass  # MUTATION no_closing_index/' $i && sed -i '/add_closing_opening_index/d' $t
             echo "INFO paris MUTATION no_closing_index applied: ensure_indexes calls left $(grep -c '^    ensure_indexes()' $i), patch lines left $(grep -c add_closing_opening_index $t)"
           fi
           echo "INFO paris doc_events wired: $(grep -c 'paris_erp.cash_difference' apps/paris_erp/paris_erp/hooks.py); cash_logic stub: $(grep -c NotImplementedError apps/paris_erp/paris_erp/cash_logic.py)"
