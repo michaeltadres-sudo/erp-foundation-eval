@@ -152,7 +152,8 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Highest line, invoice and total discount the PARIS cashier API accepts for this profile. Empty means no discount."
+  "description": "Highest line, invoice and total discount the PARIS cashier API accepts for this profile. Empty means no discount.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -197,7 +198,8 @@
   "no_copy": 0,
   "search_index": 0,
   "default": "500",
-  "description": "A PARIS cash in/out above this amount waits for a PARIS Branch Manager's approval before it touches the drawer or the ledger."
+  "description": "A PARIS cash in/out above this amount waits for a PARIS Branch Manager's approval before it touches the drawer or the ledger.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -238,7 +240,8 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Discount cap for a user with the PARIS Branch Manager role (owner decision 28 Nov). Empty means the cashier cap."
+  "description": "Discount cap for a user with the PARIS Branch Manager role (owner decision 28 Nov). Empty means the cashier cap.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -282,7 +285,8 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Total cash out of one shift without a branch manager's approval. Empty: PARIS Settings > Cash out limit per shift (default 1,500)."
+  "description": "Total cash out of one shift without a branch manager's approval. Empty: PARIS Settings > Cash out limit per shift (default 1,500).",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",

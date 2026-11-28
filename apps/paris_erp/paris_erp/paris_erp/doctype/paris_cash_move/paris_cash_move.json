@@ -151,7 +151,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-28 12:00:00.000000",
+ "modified": "2026-11-28 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Cash Move",
@@ -176,6 +176,10 @@
   },
   {
    "role": "Sales Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
    "read": 1
   }
  ],
