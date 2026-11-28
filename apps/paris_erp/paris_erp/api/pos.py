@@ -1206,8 +1206,9 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
                           "sales_invoices": [{"sales_invoice": i.name, "posting_date": i.posting_date, "customer": i.customer,
                                               "grand_total": i.grand_total, "is_return": i.is_return, "return_against": i.return_against}
                                              for i in invoices if i.doctype == SI]})
-    doc.insert()             # the cashier's own POS Closing Entry permission, like the desk
-    doc.submit()
+    with cashier_api():      # D-026 #2: the only path that closes a shift without a logged exception (pos_guard)
+        doc.insert()         # the cashier's own POS Closing Entry permission, like the desk
+        doc.submit()
     return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
             "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
             "expected": {r.mode_of_payment: flt(r.expected_amount) for r in doc.payment_reconciliation},

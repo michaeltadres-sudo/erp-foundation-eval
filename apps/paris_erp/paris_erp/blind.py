@@ -1,0 +1,124 @@
+"""Blind count everywhere (owner decision D-026 #2): a cashier must not learn the expected drawer amount of his shift
+before he has submitted what he counted, through any other screen, report, search, API or print.
+
+paris_erp.api.pos.close_shift / shift_summary already hide the expected amount from a cashier, and pos_guard makes
+close_shift the only way to close a shift. This module closes the other routes, for a "blind" user: branch-restricted
+(listed on a POS Profile, see branch.py), not a PARIS Branch Manager and not an accountant / owner (Accounts User,
+Accounts Manager, System Manager). It is a before_request hook (official Frappe extension point) that refuses, with
+[BLIND_COUNT] (HTTP 403):
+- ERPNext's whitelisted closing helpers that add up a shift (pos_closing_entry.get_invoices, ...);
+- money reports (query_report run / export / prepared results) of the Accounts or Selling module or on a money doctype
+  (Sales Register, POS Register, General Ledger, Accounts Receivable, Sales Payment Summary, Sales Analytics, ...);
+- aggregates on a money doctype: any group_by, or a field / fieldname with a function (sum(...), count(...), ...),
+  through frappe.client.get_list / get_value, /api/resource lists, frappe.desk.reportview (and its group-by counts and
+  sidebar stats);
+- any read of Mode of Payment, GL Entry, Payment Ledger Entry, Payment Entry and Journal Entry;
+- Report Builder / report exports;
+- prints and PDFs of shift documents (POS Opening / Closing Entry).
+NOT blocked (owner decision: no needless restriction): his own individual invoices, their lines and payments, and
+their receipts (prints of a Sales Invoice). Accepted limit: a cashier can still add up his own receipts by hand (or
+list his branch's invoices one row each and add them up himself); that is not prevented."""
+import json
+
+import frappe
+from frappe import _
+
+from paris_erp import branch as B
+
+EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
+MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
+                  "POS Opening Entry", "PARIS Cash Move", "PARIS Gift Card Entry", "Payment Entry", "Journal Entry", "GL Entry",
+                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet"}
+NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
+SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
+BLOCKED_METHODS = {
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening",
+    "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.get_pos_invoices",
+    "erpnext.accounts.report.pos_register.pos_register.get_pos_invoices",
+    "frappe.desk.reportview.get_group_by_count",
+    "frappe.desk.reportview.get_sidebar_stats",
+    "frappe.desk.reportview.export_query",
+    "frappe.desk.query_report.export_query",
+}
+REPORT_METHODS = {"frappe.desk.query_report.run", "frappe.desk.query_report.background_enqueue_run",
+                  "frappe.desk.query_report.get_prepared_report_result", "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state"}
+REPORT_MODULES = {"Accounts", "Selling"}
+PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_format.download_multi_pdf",
+                 "frappe.www.printview.get_html_and_style", "frappe.www.printview.get_rendered_raw_commands",
+                 "frappe.utils.print_format.report_to_pdf"}
+PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
+
+
+def is_blind(user=None):
+    user = user or frappe.session.user
+    if user in ("Administrator", "Guest") or not B.is_restricted(user):
+        return False
+    roles = set(frappe.get_roles(user))
+    return not (roles & set(EXPECTED_READERS)) and B.MANAGER_ROLE not in roles
+
+
+def _refuse(what):
+    frappe.local.message_log = []
+    frappe.throw(_("[BLIND_COUNT] {0} is not open to a cashier: the drawer's expected amount is shown only after the count, on the "
+                   "PARIS closing screen.").format(what), frappe.PermissionError, title=_("PARIS cashier"))
+
+
+def _text(value):
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value, default=str)
+
+
+def _doctype_of(path, fd):
+    dt = fd.get("doctype") or fd.get("ref_doctype")
+    for prefix in ("/api/resource/", "/api/v2/document/", "/api/v2/doctype/"):
+        if path.startswith(prefix):
+            dt = frappe.utils.unquote(path[len(prefix):].split("/")[0])
+    return dt if isinstance(dt, str) else None
+
+
+def _report_blocked(name):
+    if not name or not isinstance(name, str):
+        return False
+    r = frappe.db.get_value("Report", name, ["module", "ref_doctype"], as_dict=True)
+    return bool(r) and (r.module in REPORT_MODULES or r.ref_doctype in MONEY_DOCTYPES)
+
+
+def _aggregate(fd):
+    if fd.get("group_by") or fd.get("aggregate_on_field") or fd.get("aggregate_function"):
+        return True
+    for key in ("fields", "fieldname", "order_by"):
+        t = _text(fd.get(key))
+        if "(" in t and key != "order_by":
+            return True
+    return False
+
+
+def before_request():
+    """Frappe before_request hook (runs for every request after the session is known)."""
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    if not user or user in ("Guest", "Administrator"):
+        return
+    request = getattr(frappe.local, "request", None)
+    path = (getattr(request, "path", "") or "") if request else ""
+    if not (path.startswith("/api/") or path.startswith("/printview")):
+        return
+    if not is_blind(user):
+        return
+    fd = frappe.local.form_dict or {}
+    cmd = path[len("/api/method/"):] if path.startswith("/api/method/") else (fd.get("cmd") or "")
+    if cmd in BLOCKED_METHODS:
+        _refuse(cmd)
+    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
+        _refuse(_("Report {0}").format(fd.get("report_name")))
+    dt = _doctype_of(path, fd)
+    if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
+        _refuse(_("Printing a {0}").format(dt))
+    if dt in NO_READ_DOCTYPES:
+        _refuse(dt)
+    if dt in MONEY_DOCTYPES and _aggregate(fd):
+        _refuse(_("A total or grouping over {0}").format(dt))

@@ -27,10 +27,12 @@ doctype_js = {
 # happens in before_submit and the reversal in before_cancel.
 doc_events = {
     "POS Closing Entry": {
-        # drawer first: it puts the shift's cash moves and gift-card cash into the expected amount the desk sent.
-        "before_submit": ["paris_erp.drawer.closing_before_submit", "paris_erp.cash_difference.before_submit"],
+        # pos_guard first (D-026 #2: closings only through close_shift or a logged exception); then drawer: it puts the
+        # shift's cash moves and gift-card cash into the expected amount the desk sent.
+        "validate": "paris_erp.pos_guard.validate",
+        "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.drawer.closing_before_submit", "paris_erp.cash_difference.before_submit"],
         "on_submit": "paris_erp.cash_difference.on_submit",
-        "before_cancel": "paris_erp.cash_difference.before_cancel",
+        "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.cash_difference.before_cancel"],
         "on_cancel": "paris_erp.cash_difference.on_cancel",
     },
     "Journal Entry": {
@@ -67,6 +69,10 @@ doc_events = {
         "on_update": "paris_erp.branch.on_pos_profile_change",
     },
 }
+
+# Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
+# reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
+before_request = ["paris_erp.blind.before_request"]
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).

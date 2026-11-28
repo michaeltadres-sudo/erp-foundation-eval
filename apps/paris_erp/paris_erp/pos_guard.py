@@ -11,7 +11,10 @@ on_trash) refuse any POS document (is_pos, is_created_using_pos or a POS Profile
    - submit or cancel an existing document: exception_action(invoice, action, reason) below;
    - delete a draft: the reason stored on the draft.
    Each allowed exception writes a PARIS Audit Log row (event pos_exception: who, roles, action, document, branch, why).
-A PARIS Branch Manager is NOT an exception role: managers act through the cashier API (approvals) only."""
+A PARIS Branch Manager is NOT an exception role: managers act through the cashier API (approvals) only.
+Owner decision D-026 #2: the same rule covers POS Closing Entry: a shift is closed (and its cash matched) only by the
+cashier API's close_shift, or as a logged exception (REST create/submit with the reason on the closing; a cancel after
+the owner / Accounts Manager wrote the reason on the submitted closing, where the field is allow-on-submit)."""
 from contextlib import contextmanager
 
 import frappe
@@ -21,7 +24,8 @@ from frappe.utils import cint, cstr, flt
 EXCEPTION_ROLES = ("Accounts Manager", "System Manager")
 REASON_FIELD = "paris_exception_reason"
 MIN_REASON = 10
-GUARDED = ("Sales Invoice", "POS Invoice")
+GUARDED = ("Sales Invoice", "POS Invoice", "POS Closing Entry")
+CLOSING = "POS Closing Entry"
 
 
 @contextmanager
@@ -39,11 +43,11 @@ def in_cashier_api():
 
 
 def _is_pos(d):
-    return bool(d) and (d.doctype == "POS Invoice" or cint(d.get("is_pos")) or cint(d.get("is_created_using_pos")) or bool(d.get("pos_profile")))
+    return bool(d) and (d.doctype in ("POS Invoice", CLOSING) or cint(d.get("is_pos")) or cint(d.get("is_created_using_pos")) or bool(d.get("pos_profile")))
 
 
 def is_pos_document(doc):
-    if _is_pos(doc):
+    if doc.doctype == CLOSING or _is_pos(doc):
         return True
     before = doc.get_doc_before_save() if not doc.is_new() else None
     if before is None and not doc.is_new() and doc.name:
@@ -57,10 +61,11 @@ def is_exception_user(user=None):
     return user == "Administrator" or bool(set(frappe.get_roles(user)) & set(EXCEPTION_ROLES))
 
 
-def _refuse(action):
-    frappe.throw(_("[POS_API_ONLY] A POS sale is created, changed, posted or cancelled only through the PARIS cashier screen "
-                   "(refused: {0}). An accountant's exception needs the Accounts Manager role and a written reason.").format(action),
-                 frappe.PermissionError, title=_("PARIS cashier"))
+def _refuse(action, doctype=None):
+    what = _("A shift is closed (and its cash matched) only through the PARIS cashier screen's closing") if doctype == CLOSING else _(
+        "A POS sale is created, changed, posted or cancelled only through the PARIS cashier screen")
+    frappe.throw(_("[POS_API_ONLY] {0} (refused: {1}). An exception needs the Accounts Manager or System Manager role and a written "
+                   "reason.").format(what, action), frappe.PermissionError, title=_("PARIS cashier"))
 
 
 def _log_once(doc, action, reason):
@@ -83,7 +88,7 @@ def _check(doc, action, need_fresh_reason=False):
     if in_cashier_api():
         return
     if not is_exception_user():
-        _refuse(action)
+        _refuse(action, doc.doctype)
     fresh = frappe.flags.paris_exception or {}
     if fresh.get("name") == doc.name and fresh.get("doctype") == doc.doctype:
         reason = fresh.get("reason")
@@ -110,7 +115,9 @@ def before_submit(doc, method=None):
 
 
 def before_cancel(doc, method=None):
-    _check(doc, "cancel", need_fresh_reason=True)
+    # A POS Closing Entry may also be cancelled from the desk by the owner / Accounts Manager after he wrote the reason
+    # on the closing (paris_exception_reason is allow-on-submit there); a sale needs exception_action (a fresh reason).
+    _check(doc, "cancel", need_fresh_reason=doc.doctype != CLOSING)
 
 
 def before_update_after_submit(doc, method=None):
