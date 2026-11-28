@@ -34,16 +34,21 @@ def lock_card(card_code):
     return rows[0] if rows else None
 
 
-def ledger_sum(card_code):
-    return flt(frappe.db.sql("select coalesce(sum(amount), 0) from `tabPARIS Gift Card Entry` where gift_card=%s", (card_code,))[0][0], 2)
+def ledger_sum(card_code, lock=False):
+    """Sum of the card's ledger. lock=True is a locking read: under MariaDB REPEATABLE READ a plain read uses the
+    transaction's snapshot, which misses entries a concurrent sale committed while this one waited for the card lock,
+    so a correct balance was refused as GIFT_CARD_LEDGER_MISMATCH (audit finding AUD-6)."""
+    return flt(frappe.db.sql("select coalesce(sum(amount), 0) from `tabPARIS Gift Card Entry` where gift_card=%s" + (" for update" if lock else ""),
+                             (card_code,))[0][0], 2)
 
 
 def add_entry(card_code, entry_type, amount, **links):
     """Write one ledger entry and move the (locked) card balance by amount. Returns (entry name, new balance)."""
     card = lock_card(card_code)
-    if abs(flt(card.balance) - ledger_sum(card_code)) > 0.005:
+    ledger = ledger_sum(card_code, lock=True)
+    if abs(flt(card.balance) - ledger) > 0.005:
         frappe.throw(_("[GIFT_CARD_LEDGER_MISMATCH] Gift card {0}: balance {1} does not match its ledger {2}. Ask the accountant.").format(
-            card_code, card.balance, ledger_sum(card_code)))
+            card_code, card.balance, ledger))
     new_balance = flt(flt(card.balance) + flt(amount), 2)
     if new_balance < -0.005:
         frappe.throw(_("[GIFT_CARD_BALANCE] Gift card {0} has {1} left.").format(card_code, card.balance))

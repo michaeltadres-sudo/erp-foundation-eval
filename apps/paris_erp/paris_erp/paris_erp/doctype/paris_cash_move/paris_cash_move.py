@@ -41,9 +41,31 @@ class PARISCashMove(Document):
             frappe.throw(_("[NO_OPEN_SHIFT] The shift {0} is already closed.").format(self.pos_opening_entry))
         if not self.user:
             self.user = frappe.session.user
+        self._guard_approval()
+
+    def _guard_approval(self):
+        """Audit finding AUD-4: approval_status / approved_by are set only by the cashier API's approve_cash_move (which
+        checks the PARIS Branch Manager role and refuses self-approval). A role with plain write access on this doctype
+        (Accounts Manager) could otherwise mark a move Approved, name any approver and submit it; the amount, reason and
+        direction of a move waiting for approval cannot be changed either, so the manager approves what was asked."""
+        if self.flags.get("paris_api_approval"):
+            return
+        if self.is_new():
+            if self.approval_status not in ("Pending", "Not Needed") or self.approved_by:
+                frappe.throw(_("[APPROVAL_REQUIRED] A cash move is approved only through approve_cash_move."))
+            return
+        before = frappe.db.get_value(self.doctype, self.name, ["approval_status", "approved_by", "amount", "direction", "reason"], as_dict=True)
+        if before and (before.approval_status != self.approval_status or (before.approved_by or None) != (self.approved_by or None)
+                       or abs(flt(before.amount) - flt(self.amount)) > 0.005 or before.direction != self.direction
+                       or before.reason != self.reason):
+            frappe.throw(_("[APPROVAL_REQUIRED] Only approve_cash_move changes the approval of a cash move; its amount, direction "
+                           "and reason are fixed once it is saved."))
+
+    def before_update_after_submit(self):
+        self._guard_approval()      # approval_status / approved_by are allow_on_submit: no rewrite of who approved
 
     def before_submit(self):
-        if flt(self.amount) > cap_of(self.pos_profile) + 0.005 and self.approval_status != "Approved":
+        if flt(self.amount) > cap_of(self.pos_profile) + 0.005 and (self.approval_status != "Approved" or not self.flags.get("paris_api_approval")):
             frappe.throw(_("[APPROVAL_REQUIRED] A cash move above {0} needs a PARIS Branch Manager's approval.").format(cap_of(self.pos_profile)))
 
     def on_submit(self):

@@ -35,6 +35,10 @@ doc_events = {
     "Journal Entry": {
         "before_cancel": ["paris_erp.cash_difference.block_direct_je_cancel", "paris_erp.gift_card.block_direct_je_cancel"],
     },
+    # Credit limits are set by a manager only (credit_guard.py, audit finding AUD-8).
+    "Customer": {
+        "validate": "paris_erp.credit_guard.validate_customer",
+    },
     # Price history for offline sales (pricing.py).
     "Item Price": {
         "on_update": "paris_erp.pricing.log_change",

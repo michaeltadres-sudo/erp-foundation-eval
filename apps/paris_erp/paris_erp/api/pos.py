@@ -8,6 +8,7 @@ the generated Journal Entries (cash moves, gift cards), the gift card and its le
 PARIS WhatsApp Message and the loyalty adjustments of a return. Sales Invoices and Customers are written with the
 cashier's own permissions (review finding 8)."""
 import json
+import math
 
 import frappe
 from frappe import _
@@ -22,6 +23,8 @@ APPROVER_ROLE = "PARIS Branch Manager"
 SI = "Sales Invoice"
 UUID_FIELD = "paris_client_uuid"
 TOL = 0.01
+# Largest amount or quantity the API accepts: a Currency/Float column (decimal 21,9) cannot hold 1e12 (audit finding AUD-3).
+MAX_NUMBER = 1e11
 
 
 class PARISPOSError(frappe.ValidationError):
@@ -32,18 +35,41 @@ def fail(code, message):
     frappe.throw(f"[{code}] {message}", PARISPOSError, title=_("PARIS cashier"))
 
 
-def _json(value, what="payload"):
+def _json(value, what="payload", kind=None):
     if isinstance(value, (dict, list)):
-        return value
-    try:
-        return json.loads(value or "")
-    except ValueError:
-        fail("BAD_PAYLOAD", f"{what} is not valid JSON")
+        data = value
+    else:
+        try:
+            data = json.loads(value or "")
+        except ValueError:
+            fail("BAD_PAYLOAD", f"{what} is not valid JSON")
+    if kind is not None and not isinstance(data, kind):     # audit AUD-3: a list/number/null payload was a 500
+        fail("BAD_PAYLOAD", f"{what} must be a JSON {'object' if kind is dict else 'list'}")
+    return data
+
+
+def _num(value, what):
+    """flt(value), refused when it is NaN, infinite or too large to store (audit AUD-3: a NaN discount passed every
+    comparison of the discount cap, and NaN/Infinity amounts reached the database as a 500)."""
+    if isinstance(value, (bool, list, dict)):
+        fail("BAD_PAYLOAD", f"{what} is not a valid number")
+    v = flt(value)
+    if math.isnan(v) or math.isinf(v) or abs(v) >= MAX_NUMBER:
+        fail("BAD_PAYLOAD", f"{what} is not a valid number")
+    return v
+
+
+def _rows(value, what):
+    """A list of JSON objects (items, payments, return lines)."""
+    value = value or []
+    if not isinstance(value, list) or not all(isinstance(x, dict) for x in value):
+        fail("BAD_PAYLOAD", f"{what} must be a list of objects")
+    return value
 
 
 # ---------------------------------------------------------------- access, settings, shift
 def _profile(pos_profile):
-    if not pos_profile or not frappe.db.exists("POS Profile", pos_profile):
+    if not pos_profile or not isinstance(pos_profile, str) or not frappe.db.exists("POS Profile", pos_profile):
         fail("BAD_PAYLOAD", f"POS Profile {pos_profile!r} does not exist")
     user = frappe.session.user
     if user != "Administrator" and "System Manager" not in frappe.get_roles(user) and not frappe.db.exists(
@@ -444,12 +470,17 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     offline=True is the sync path: redemptions refused, the time and shift checked, prices at the offline time, an
     over-limit credit posted and noted in credit_notes (owner decision)."""
     credit_notes = credit_notes if credit_notes is not None else []
+    # Only sync_offline (which logs the credit_limit_exceeded Sync Issue) may post an over-limit credit sale. An online
+    # submit_invoice that merely says "offline": 1 keeps the online credit check (audit finding AUD-2).
+    from_sync = bool(offline)
     uuid = cstr(data.get("client_uuid")).strip()
     if not uuid or len(uuid) > 64:
         fail("BAD_PAYLOAD", "client_uuid is required (at most 64 characters)")
     _check_invoice_type()
     redeem_points = cint(data.get("redeem_loyalty_points"))
     gift = data.get("gift_card") or None
+    if gift is not None and not isinstance(gift, dict):
+        fail("BAD_PAYLOAD", "gift_card must be an object")
     offline = offline or cint(data.get("offline"))
     if offline and redeem_points:
         fail("LOYALTY_OFFLINE", "loyalty points can only be redeemed online, with the live balance")
@@ -479,7 +510,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     if phone and not L.valid_phone(phone):
         fail("BAD_PHONE", f"{data.get('customer_phone')!r} is not an Egyptian mobile number (01 then 0/1/2/5, 11 digits)")
 
-    lines = data.get("items") or []
+    lines = _rows(data.get("items"), "items")
     if not lines:
         fail("BAD_PAYLOAD", "the invoice has no items")
     codes = [cstr(x.get("item_code")) for x in lines]
@@ -492,7 +523,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     client_price_differs = False
     rows, list_total, net_total, need = [], 0.0, 0.0, {}
     for i, x in enumerate(lines, start=1):
-        qty, disc = flt(x.get("qty")), flt(x.get("discount_percentage"))
+        qty, disc = _num(x.get("qty"), f"line {i} qty"), _num(x.get("discount_percentage"), f"line {i} discount")
         if qty <= 0 or disc < 0 or disc > 100:
             fail("BAD_PAYLOAD", f"line {i}: qty must be > 0 and discount between 0 and 100")
         price = prices.get(x["item_code"])
@@ -507,7 +538,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         need[x["item_code"]] = need.get(x["item_code"], 0.0) + qty
         rows.append({"item_code": x["item_code"], "qty": qty, "price_list_rate": price, "discount_percentage": disc, "rate": rate,
                      "warehouse": profile.warehouse, "paris_line_note": cstr(x.get("note")).strip() or None})
-    inv_disc = flt(data.get("discount_percentage"))
+    inv_disc = _num(data.get("discount_percentage"), "invoice discount")
     if inv_disc < 0 or inv_disc > 100:
         fail("BAD_PAYLOAD", "invoice discount must be between 0 and 100")
     errs = L.discount_errors([r["discount_percentage"] for r in rows], inv_disc, list_total, net_total * (1 - inv_disc / 100.0),
@@ -524,11 +555,11 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     customer = _resolve_customer(profile, data, phone, name)
 
     payments = []
-    for p in data.get("payments") or []:
+    for p in _rows(data.get("payments"), "payments"):
         mode = p.get("mode_of_payment")
-        if mode not in types or mode == GIFT_CARD_MODE:
+        if not isinstance(mode, str) or mode not in types or mode == GIFT_CARD_MODE:
             fail("BAD_PAYLOAD", f"mode of payment {mode!r} is not allowed here")
-        payments.append({"mode_of_payment": mode, "type": types[mode], "amount": flt(p.get("amount"))})
+        payments.append({"mode_of_payment": mode, "type": types[mode], "amount": _num(p.get("amount"), f"{mode} amount")})
 
     cust_lp = frappe.db.get_value("Customer", customer, "loyalty_program")
     if cust_lp and frappe.db.get_value("Loyalty Program", cust_lp, "company") != profile.company:
@@ -547,7 +578,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         if GIFT_CARD_MODE not in types:
             fail("BAD_PAYLOAD", f"POS Profile {profile.name} has no {GIFT_CARD_MODE} mode of payment")
         card = lock_card(cstr(gift.get("card_code")).strip())
-        gift_amount = flt(gift.get("amount"))
+        gift_amount = _num(gift.get("amount"), "gift card amount")
         if not card or card.status != "Active" or card.company != profile.company:
             fail("GIFT_CARD_UNKNOWN", f"gift card {gift.get('card_code')} is unknown or disabled")
         if gift_amount <= 0:
@@ -599,7 +630,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         if not L.valid_phone(c_phone):
             fail("BAD_PHONE", f"{c_phone!r} is not an Egyptian mobile number")
         doc.paris_customer_name, doc.paris_customer_phone = c_name, c_phone
-        if offline:
+        if offline and from_sync:
             # Owner decision 28 Nov 05:08: an offline credit sale is posted even above the limit (or with no limit), and
             # logged for review. ERPNext's own on_submit credit check would refuse it, so it is skipped for this document
             # only (instance attribute; the class method is untouched for every other invoice).
@@ -640,7 +671,7 @@ def _check_credit(customer, company, unpaid):
 
 @frappe.whitelist(methods=["POST"])
 def submit_invoice(payload: str):
-    data = _json(payload)
+    data = _json(payload, kind=dict)
     profile = _profile(data.get("pos_profile"))
     found = _existing(cstr(data.get("client_uuid")).strip(), profile)
     if found:
@@ -701,7 +732,7 @@ def submit_return(payload: str):
 
     from paris_erp import returns
 
-    data = _json(payload)
+    data = _json(payload, kind=dict)
     profile = _profile(data.get("pos_profile"))
     uuid = cstr(data.get("client_uuid")).strip()
     if not uuid or len(uuid) > 64:
@@ -719,11 +750,11 @@ def submit_return(payload: str):
         fail("BAD_PAYLOAD", f"{orig_name} is not a submitted sale of {profile.company}")
     sold = {i.name: i for i in orig.items}
     wanted = {}
-    for ln in data.get("lines") or []:
+    for ln in _rows(data.get("lines"), "lines"):
         row = ln.get("row")
-        if row not in sold:
+        if not isinstance(row, str) or row not in sold:
             fail("BAD_PAYLOAD", f"row {row} is not a line of {orig.name}")
-        wanted[row] = wanted.get(row, 0.0) + flt(ln.get("qty"))
+        wanted[row] = wanted.get(row, 0.0) + _num(ln.get("qty"), f"return qty of {row}")
     if not wanted:
         fail("BAD_PAYLOAD", "choose at least one line to return")
     back = _returned_qty(list(sold), lock=True)
@@ -738,6 +769,12 @@ def submit_return(payload: str):
         fail("BAD_PAYLOAD", f"refund mode {refund_mode!r} is not allowed (a gift card share goes back to its card by itself)")
 
     ret = make_sales_return(orig.name)
+    # A credit sale's open debt is reduced first (contract). The credit note must then be booked against the ORIGINAL
+    # invoice, else ERPNext keeps it on the return itself (update_outstanding_for_self) and the original still shows the
+    # debt (audit finding AUD-7). Not with a loyalty share: its Journal Entry settles the return's own outstanding.
+    unpaid_at_sale = flt(orig.rounded_total or orig.grand_total) - (flt(orig.paid_amount) - flt(orig.change_amount))
+    if unpaid_at_sale > TOL and flt(orig.outstanding_amount) > TOL and not cint(orig.redeem_loyalty_points) and ret.meta.has_field("update_outstanding_for_self"):
+        ret.update_outstanding_for_self = 0
     ret.items = [i for i in ret.items if i.sales_invoice_item in wanted]
     for i in ret.items:
         i.qty = -wanted[i.sales_invoice_item]
@@ -769,7 +806,6 @@ def submit_return(payload: str):
     rest = split["rest"]
     # A credit sale's open debt is reduced before any cash goes out. Only a sale that was not fully paid has such a debt
     # (paid_amount includes the loyalty amount; the change went back to the customer).
-    unpaid_at_sale = orig_total - (flt(orig.paid_amount) - flt(orig.change_amount))
     owed = max(0.0, flt(orig.outstanding_amount)) if unpaid_at_sale > TOL else 0.0
     cash_back = L.money(max(0.0, rest - owed))
     ret.set("payments", [])
@@ -835,7 +871,7 @@ def cash_move(pos_profile: str, direction: str | None = None, amount: str | floa
         if found and found.pos_profile == profile.name:
             return {"status": "duplicate", "cash_move": found.name, "journal_entry": found.journal_entry, "approval_status": found.approval_status,
                     "drawer_effect": 0.0 if found.docstatus != 1 else (flt(found.amount) if found.direction == "In" else -flt(found.amount))}
-    amt = flt(amount)
+    amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
     shift = _open_shift(profile)
@@ -866,6 +902,7 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
         fail("PERMISSION", "you cannot approve your own cash move")
     doc.approved_by = frappe.session.user
     doc.flags.ignore_permissions = True
+    doc.flags.paris_api_approval = True        # the controller accepts an approval only from here (audit AUD-4)
     if cint(approve):
         doc.approval_status = "Approved"
         doc.submit()
@@ -911,6 +948,7 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
     got = _json(counted, "counted") if counted else {}
     if not isinstance(got, dict) or "Cash" not in got and any(m["mode_of_payment"] == "Cash" for m in modes):
         fail("BAD_PAYLOAD", "counted must give at least the counted Cash")
+    got = {k: _num(v, f"counted {k}") for k, v in got.items()}
     recon = [{"mode_of_payment": m["mode_of_payment"], "opening_amount": m["opening_amount"], "expected_amount": m["expected_amount"],
               "closing_amount": flt(got.get(m["mode_of_payment"], m["expected_amount"])),
               "difference": flt(flt(got.get(m["mode_of_payment"], m["expected_amount"])) - m["expected_amount"], 2)} for m in modes]
@@ -971,7 +1009,7 @@ def gift_card_issue(pos_profile: str, amount: str | float, mode_of_payment: str 
     dup = _gift_dup(client_uuid, profile)
     if dup:
         return dup
-    amt = flt(amount)
+    amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
     if customer and not frappe.db.exists("Customer", customer):
@@ -997,7 +1035,7 @@ def gift_card_topup(pos_profile: str, card_code: str, amount: str | float, mode_
     card = lock_card(code)
     if not card or card.status != "Active" or card.company != profile.company:
         fail("GIFT_CARD_UNKNOWN", f"gift card {code} is unknown or disabled")
-    amt = flt(amount)
+    amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
     shift = _open_shift(profile)
