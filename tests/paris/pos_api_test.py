@@ -152,7 +152,8 @@ def ensure_cashier_role():
             call(PM + "update", doctype=dt, role=CASHIER_ROLE, permlevel=0, ptype=p, value=1)
 
 
-def ensure_profile(name, warehouse, users):
+def ensure_profile(name, warehouse, users, default_user=None):
+    """ERPNext allows a user to be the default on one POS Profile only."""
     if not get_list("POS Profile", ["name"], {"name": name}):
         insert({"doctype": "POS Profile", "__newname": name, "company": COMPANY, "customer": CUST, "warehouse": wh(warehouse), "currency": "EGP",
                 "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC,
@@ -160,7 +161,7 @@ def ensure_profile(name, warehouse, users):
                 "account_for_change_amount": ACC["Cash"],
                 "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
                              {"mode_of_payment": "Gift Card", "default": 0}],
-                "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)]})
+                "applicable_for_users": [{"user": u, "default": 1 if u == default_user else 0} for u in users]})
     try_setup(f"{name} discount limits and cash move cap", lambda: put(f"POS Profile/{name}", {
         "paris_max_discount_percent": MAX_DISC, "paris_max_discount_percent_manager": MAX_DISC_MANAGER, "paris_cash_move_cap": CAP}))
 
@@ -214,8 +215,8 @@ ensure_user(CASHIER, CASHIER_ROLES, PW[CASHIER])
 ensure_user(CASHIER2, CASHIER_ROLES, PW[CASHIER2])
 # The manager sells in a shift of their own (P48), so they also hold the cashier roles; APPROVER_ROLE is what makes them a manager.
 ensure_user(MANAGER, CASHIER_ROLES + [APPROVER_ROLE], PW[MANAGER])
-ensure_profile(PROFILE, W, [CASHIER, CASHIER2])
-ensure_profile(PROFILE_B, W2, [CASHIER, MANAGER])
+ensure_profile(PROFILE, W, [CASHIER, CASHIER2], default_user=CASHIER)
+ensure_profile(PROFILE_B, W2, [CASHIER, MANAGER], default_user=MANAGER)
 C = login(CASHIER, PW[CASHIER])
 C2 = login(CASHIER2, PW[CASHIER2])
 M = login(MANAGER, PW[MANAGER])
