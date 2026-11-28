@@ -318,5 +318,19 @@
   "print_hide": 1,
   "allow_on_submit": 1,
   "description": "Only for an exception outside the PARIS cashier screen (owner decisions D-025 #1 / D-026 #2): an Accounts Manager or System Manager who creates, submits or cancels a closing here must write why (at least 10 characters). Logged in PARIS Audit Log."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_credit_limit_reason",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_credit_limit_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS reason for the credit limit change",
+  "insert_after": "credit_limits",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
  }
 ]

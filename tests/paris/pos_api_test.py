@@ -408,7 +408,8 @@ def P10_new_customer_has_no_credit_until_a_manager_sets_a_limit():
     limits = [c["credit_limit"] for c in cust.get("credit_limits", []) if c["company"] == COMPANY and c["credit_limit"]]
     if ok:   # the manager (TEST data: Administrator) gives the customer a limit
         cust["credit_limits"] = [c for c in cust.get("credit_limits", []) if c["company"] != COMPANY] + [{"company": COMPANY, "credit_limit": MANAGER_LIMIT}]
-        put(f"Customer/{cust['name']}", {"credit_limits": cust["credit_limits"]})
+        put(f"Customer/{cust['name']}", {"credit_limits": cust["credit_limits"],
+                                          "paris_credit_limit_reason": f"TEST P-test manager gives a credit limit, run {new_uuid()[:6]}"})
     c, pc = take(min_price=200)
     ok3, r = api("submit_invoice", payload=sale([(c, 1, 0)], [("Cash", 100)], customer_name="TEST Credit Buyer", customer_phone="010 2222 2222"))
     inv = get_doc("Sales Invoice", r["invoice"]) if ok3 else {}
@@ -909,7 +910,7 @@ def P39_gift_card_cancel_and_reconcile():
     except Exception as e:
         direct = "GIFT_CARD_JE" if "GIFT_CARD_JE" in str(e) else "refused: " + str(e)[:150]
     cashier_try = api("gift_card_cancel_entry", entry=_r["entry"])[1]
-    okm, m = api("gift_card_cancel_entry", sess=M, entry=_r["entry"])
+    okm, m = api("gift_card_cancel_entry", sess=M, entry=_r["entry"], reason="TEST P39 card sold by mistake, money given back")
     okr, rec = api("gift_card_reconcile", sess=M)
     R.check("P39_gift_card_cancel_and_reconcile",
             (after_sale, cancel_sale, after_cancel, direct, cashier_try, (m or {}).get("balance") if okm else m,

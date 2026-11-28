@@ -50,12 +50,19 @@ is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is 
 - **F2 cashier roles.** PARIS Cashier combines only with `roles.CASHIER_ALLOWED_ROLES` (PARIS Branch Manager, plus All /
   Guest / Desk User): User (any route), a Has Role row saved on its own, Role Profile, POS Profile listing →
   `[CASHIER_ROLES]`. No System Manager exemption for a PARIS Cashier holder. **PARIS Branch Manager is on the list on
-  purpose** (managers sell and approve through the cashier screen; the role is branch-restricted): lead to confirm.
+  purpose** (managers sell and approve through the cashier screen; the role is branch-restricted): **allowed combination, confirmed by the lead**.
 - **F3 controls in the report.** `enable_cash_difference_posting` is permission level 1 (System Manager), changed only
   with a new reason and logged as `limit_change` (before / after). A refused attempt by anyone else to change a POS
   Profile limit or a PARIS Settings control is refused explicitly and logged (`control_change_refused`, committed on its
-  own). New report events: `gift_card_cancel`, `cash_move_cancel`, `credit_limit_change` (no reason is asked for these
-  three today; they are logged with before / after).
+  own). New report events: `gift_card_cancel`, `cash_move_cancel`, `credit_limit_change`, each with before / after and
+  **a required specific reason** (lead decision on D-027 B, same reason rules: `[REASON_REQUIRED]` / `[REASON_QUALITY]` /
+  `[REASON_REPEATED]`):
+  - gift card cancel: `gift_card_cancel_entry(entry, reason)` (branch manager);
+  - cash move cancel: `cancel_cash_move(cash_move, reason)` (Accounts Manager / System Manager), or in the desk: write
+    `PARIS cancel reason` on the posted move (allow on submit), then Cancel; a cancel without it is refused;
+  - credit limit change: Customer field `PARIS reason for the credit limit change`, a new one for each change; only
+    Administrator creating a customer (data load) needs none (still logged).
+  The cashier screen has none of these three actions (they are manager / accountant / desk flows).
 - **F4 reasons.** NFKC, invisible characters removed, Cyrillic / Greek look-alikes mapped to Latin; filler words and
   phrases (English / Arabic: lorem ipsum, no clear reason, بدون سبب ...), keyboard runs (asdf, qwer, hjkl, sdfg ...), a
   word of one repeated letter; **at least three real words**. Residual risk: three real but meaningless words still

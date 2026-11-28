@@ -241,7 +241,8 @@ def customer(name, phone=None, program=None):
 def set_limit(cid, limit):
     cust = get_doc("Customer", cid)
     lim = [c for c in cust.get("credit_limits", []) if c["company"] != COMPANY] + [{"company": COMPANY, "credit_limit": limit}]
-    put(f"Customer/{cid}", {"credit_limits": lim})
+    put(f"Customer/{cid}", {"credit_limits": lim,      # lead decision on D-027 B: a credit limit change needs a reason
+                            "paris_credit_limit_reason": f"TEST setup gives {cid} a credit limit of {limit}, run {secrets.token_hex(3)}"})
 
 
 ensure_pos_masters(CUST)
@@ -1538,7 +1539,7 @@ def E05_gift_card_issue_fuzzing_and_cancel_after_spend():
     code, iss = issue(60)
     sku, p = take(min_price=100)
     api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 30)], gift_card={"card_code": code, "amount": 30}))
-    cancel_spent = out(api("gift_card_cancel_entry", sess=M1, entry=iss["entry"]))
+    cancel_spent = out(api("gift_card_cancel_entry", sess=M1, entry=iss["entry"], reason="TEST E05 cancel asked after the card was spent"))
     info(f"E05 {got} cancel-after-spend {cancel_spent}")
     R.check("E05_gift_card_issue_fuzzing_and_cancel_after_spend",
             ({k: got[k] for k in ("nan", "inf", "neg", "str", "mode_gift", "mode_unknown")}, "refused" if got["huge"] != "created" else "created", cancel_spent, card(code),
@@ -1713,7 +1714,8 @@ def G02_cashier_grants_credit_or_manager_rights_to_themselves():
                                                                                  "fieldname": "paris_cash_move_cap", "value": 999999})[0])
     t["settings"] = denied(rest(C1, "PUT", "PARIS Settings/PARIS Settings", {"enable_cash_difference_posting": 0})[0])
     mgr = customer("TEST Audit Manager Credit", "01055500112")
-    rest(M1, "PUT", f"Customer/{mgr}", {"credit_limits": [{"company": COMPANY, "credit_limit": 700}]})
+    rest(M1, "PUT", f"Customer/{mgr}", {"credit_limits": [{"company": COMPANY, "credit_limit": 700}],
+                                        "paris_credit_limit_reason": "TEST G-test regular customer pays monthly by transfer"})
     t["manager_sets_limit"] = [c["credit_limit"] for c in get_doc("Customer", mgr).get("credit_limits", []) if c["company"] == COMPANY]
     b = api("bootstrap", pos_profile=P1)
     t["is_manager_after"] = b[1]["profile"]["is_manager"] if b[0] else b[1]
@@ -2495,17 +2497,15 @@ def I03_control_changes_reach_the_owners_report():
     t["flag back on"] = settings().get("enable_cash_difference_posting")
     code, iss = issue(40)
     entry = iss.get("entry") if code else None
-    t["manager cancels a gift card issue"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry)) if entry else iss
+    t["manager cancels a gift card issue"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry,
+                                                    reason="TEST I03 card printed with the wrong amount")) if entry else iss
     ok, mv = api("cash_move", pos_profile=P1, direction="in", amount=30, reason=REASON_IN)       # posted at once (no limit on a cash in)
     mvn = mv.get("cash_move") if ok else None
-    st_c = rest(ACCM, "method", "frappe.client.cancel", form={"doctype": "PARIS Cash Move", "name": mvn or "-"})[0]
     canceller = AACM
-    if st_c >= 400 and mvn:          # the chief accountant may hold no cancel right on it: the cancel itself is what is logged
-        call("frappe.client.cancel", doctype="PARIS Cash Move", name=mvn)
-        canceller = "Administrator"
-    t["posted cash move cancelled"] = get_doc("PARIS Cash Move", mvn)["docstatus"] if mvn else mv
+    t["posted cash move cancelled"] = out(api("cancel_cash_move", sess=ACCM, cash_move=mvn, reason="TEST I03 float entered twice by mistake"))
     cid = customer(f"TEST I03 Credit {secrets.token_hex(2)}", "0105" + str(secrets.randbelow(10**7)).zfill(7))
-    t["manager sets a credit limit"] = put_as(M1, f"Customer/{cid}", {"credit_limits": [{"company": COMPANY, "credit_limit": 777}]})
+    t["manager sets a credit limit"] = put_as(M1, f"Customer/{cid}", {"credit_limits": [{"company": COMPANY, "credit_limit": 777}],
+                                                                      "paris_credit_limit_reason": "TEST I03 wholesale buyer approved by the owner"})
     rows = _today_rows()
 
     def row(event, ref):
@@ -2524,7 +2524,7 @@ def I03_control_changes_reach_the_owners_report():
     R.check("I03_control_changes_reach_the_owners_report", t, {
         "chief accountant switches posting off": "denied", "flag still on": 1, "owner without a reason": "LIMIT_REASON_REQUIRED",
         "owner with a reason": 200, "flag back on": 1, "manager cancels a gift card issue": "cancelled",
-        "posted cash move cancelled": 2, "manager sets a credit limit": 200,
+        "posted cash move cancelled": "cancelled", "manager sets a credit limit": 200,
         "refused attempt in the report": {"enable_cash_difference_posting": 1},
         "owner change in the report": (AOWN, {"enable_cash_difference_posting": 1.0}, {"enable_cash_difference_posting": 0.0}),
         "gift card cancel in the report": AM1, "cash move cancel in the report": canceller, "credit limit change in the report": (AM1, 777.0)})
@@ -2562,6 +2562,63 @@ def I05_concurrent_digest_builds_one_digest_no_error():
     t = {"statuses": codes, "same digest": sorted(names), "digests for the day": len(get_list("PARIS Exceptions Digest", ["name"], {"day": day}))}
     info(f"I05 {t}")
     R.check("I05_concurrent_digest_builds_one_digest_no_error", t, {"statuses": [200] * 4, "same digest": [f"EXC-{day}"], "digests for the day": 1})
+
+
+@test
+def I06_cancels_and_credit_limits_need_a_reason():
+    """Lead decision on D-027 B: a gift card cancel, a cancel of a posted cash move and a credit limit change are
+    exceptions: each needs a specific reason (same quality rules), refused without one or with a placeholder; the
+    reason is logged with before / after and shown in the owner's daily report."""
+    t = {}
+    code, iss = issue(35)
+    entry = iss.get("entry") if code else None
+    t["gift cancel without reason"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry))
+    t["gift cancel placeholder"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry, reason="aaaaaaaaaa"))
+    g_reason = "TEST I06 customer changed her mind, card unused"
+    t["gift cancel good reason"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry, reason=g_reason))
+    ok, mv = api("cash_move", pos_profile=P1, direction="in", amount=25, reason=REASON_IN)
+    m1 = mv.get("cash_move") if ok else "-"
+    t["cash move cancel by REST without reason"] = code_r(ACCM.post(f"{URL}/api/method/frappe.client.cancel",
+                                                                    data={"doctype": "PARIS Cash Move", "name": m1}, timeout=120))
+    t["cash move cancel placeholder"] = out(api("cancel_cash_move", sess=ACCM, cash_move=m1, reason="test test test"))
+    t["cash move cancel by cashier"] = out(api("cancel_cash_move", cash_move=m1, reason="TEST I06 cashier wants it gone"))
+    c_reason = "TEST I06 float counted twice at the opening"
+    t["cash move cancel good reason"] = out(api("cancel_cash_move", sess=ACCM, cash_move=m1, reason=c_reason))
+    ok2, mv2 = api("cash_move", pos_profile=P1, direction="in", amount=26, reason=REASON_IN)
+    m2 = mv2.get("cash_move") if ok2 else "-"
+    d_reason = "TEST I06 desk cancel, wrong drawer recorded"
+    t["desk: reason written on the move, then cancel"] = (
+        rest(ACCM, "method", "frappe.client.set_value", form={"doctype": "PARIS Cash Move", "name": m2, "fieldname": "paris_cancel_reason",
+                                                             "value": d_reason})[0],
+        rest(ACCM, "method", "frappe.client.cancel", form={"doctype": "PARIS Cash Move", "name": m2})[0])
+    cid = customer(f"TEST I06 Credit {secrets.token_hex(2)}", "0106" + str(secrets.randbelow(10**7)).zfill(7))
+    lim = lambda v, r=None: code_r(M1.put(f"{URL}/api/resource/Customer/{cid}", timeout=120, json=dict(  # noqa: E731
+        {"credit_limits": [{"company": COMPANY, "credit_limit": v}]}, **({"paris_credit_limit_reason": r} if r is not None else {}))))
+    t["credit limit without reason"] = lim(900)
+    t["credit limit placeholder"] = lim(900, "test test test")
+    l_reason = "TEST I06 contractor customer, owner agreed by phone"
+    t["credit limit good reason"] = lim(900, l_reason)
+    t["credit limit again with the old reason"] = lim(950)
+    t["credit limit now"] = [c["credit_limit"] for c in get_doc("Customer", cid).get("credit_limits", []) if c["company"] == COMPANY]
+    rows = _today_rows()
+
+    def rr(event, ref):
+        x = next((x for x in rows if x.get("event") == event and x.get("reference_name") == ref), None)
+        return (x.get("reason"), x.get("before") is not None and x.get("after") is not None) if x else None
+    t["report: gift card cancel"] = rr("gift_card_cancel", entry)
+    t["report: cash move cancel (API)"] = rr("cash_move_cancel", m1)
+    t["report: cash move cancel (desk)"] = rr("cash_move_cancel", m2)
+    t["report: credit limit change"] = rr("credit_limit_change", cid)
+    info(f"I06 {t}")
+    R.check("I06_cancels_and_credit_limits_need_a_reason", t, {
+        "gift cancel without reason": "REASON_REQUIRED", "gift cancel placeholder": "REASON_QUALITY", "gift cancel good reason": "cancelled",
+        "cash move cancel by REST without reason": "REASON_REQUIRED", "cash move cancel placeholder": "REASON_QUALITY",
+        "cash move cancel by cashier": "PERMISSION", "cash move cancel good reason": "cancelled",
+        "desk: reason written on the move, then cancel": (200, 200),
+        "credit limit without reason": "REASON_REQUIRED", "credit limit placeholder": "REASON_QUALITY", "credit limit good reason": "ok",
+        "credit limit again with the old reason": "REASON_REQUIRED", "credit limit now": [900.0],
+        "report: gift card cancel": (g_reason, True), "report: cash move cancel (API)": (c_reason, True),
+        "report: cash move cancel (desk)": (d_reason, True), "report: credit limit change": (l_reason, True)})
 
 
 # =============================================================== closing check last (state after all attacks)
