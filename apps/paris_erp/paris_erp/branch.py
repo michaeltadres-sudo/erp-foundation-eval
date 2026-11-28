@@ -405,7 +405,12 @@ def resync_user_permissions():
 
 def remove_user_permissions():
     """before_uninstall: the rows this module made go with the app."""
-    for name in frappe.get_all("User Permission", filters={"allow": "POS Profile", "apply_to_all_doctypes": 0,
-                                                           "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="name"):
-        frappe.delete_doc("User Permission", name, ignore_permissions=True, force=True)
+    # One bulk delete (not delete_doc per row): delete_doc enqueues a delete_dynamic_links job per row, and with many
+    # branch users uninstall-app was refused with QueueOverloaded (run 46171532906). A User Permission has no dynamic
+    # link to clean; the users' permission caches are cleared once.
+    names = frappe.get_all("User Permission", filters={"allow": "POS Profile", "apply_to_all_doctypes": 0,
+                                                       "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="name")
+    if names:
+        frappe.db.delete("User Permission", {"name": ["in", names]})
+    frappe.clear_cache()
 
