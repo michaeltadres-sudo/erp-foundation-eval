@@ -138,7 +138,7 @@ jobs:
       - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review4_attacks.py
-      - name: Independent review 5 attacks (F1-F6 fixes, branch manager deviation; tests/paris/review5_attacks.py, paris-review2 only)
+      - name: Independent review 5 attacks (tests/paris/review5_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review5_attacks.py
       - name: Review 3 screenshots

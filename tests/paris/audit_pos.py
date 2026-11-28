@@ -2663,6 +2663,69 @@ def I07_normal_cash_outs_work_exactly_as_before():
     R.check("I07_normal_cash_outs_work_exactly_as_before", t, exp)
 
 
+AGG_SPECS = {
+    "string sum": {"fields": json.dumps(["sum(paid_amount) as paid"])},
+    "dict SUM": {"fields": json.dumps([{"SUM": "paid_amount"}])},
+    "dict COUNT": {"fields": json.dumps([{"COUNT": "*"}])},
+    "dict with alias": {"fields": json.dumps([{"SUM": "paid_amount", "as": "paid"}])},
+    "nested": {"fields": json.dumps(["name", [{"SUM": "paid_amount"}]])},
+    "dict + as_list": {"fields": json.dumps([{"SUM": "paid_amount"}]), "as_list": 1},
+    "distinct": {"fields": json.dumps(["pos_profile"]), "distinct": 1},
+    "group_by": {"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
+    "pluck": {"fields": json.dumps(["name"]), "pluck": "sum(paid_amount)"},
+}
+
+
+@test
+def I08_aggregates_in_any_syntax_on_any_route():
+    """Review 5 F1b: a blind cashier gets no aggregate of the money doctypes in any syntax (text function, Frappe 16 dict
+    spec, alias, nested, as_list, distinct, group_by, pluck) on any route (/api/resource, /api/v1/resource,
+    /api/v2/document, frappe.client.get_list, frappe.client.get_value, frappe.desk.reportview.get); reading his own
+    invoices one row each stays open (owner decision D-026 #2)."""
+    flt = json.dumps([["pos_profile", "=", P1], ["docstatus", "=", 1]])
+    t = {}
+    for name, spec in AGG_SPECS.items():
+        q = dict(spec, filters=flt)
+        t[f"{name} /api/resource"] = route(C1, "GET", "/api/resource/Sales Invoice", q)
+        t[f"{name} /api/v1/resource"] = route(C1, "GET", "/api/v1/resource/Sales Invoice", q)
+        t[f"{name} /api/v2/document"] = route(C1, "GET", "/api/v2/document/Sales Invoice", q)
+        t[f"{name} frappe.client.get_list"] = route(C1, "POST", "/api/method/frappe.client.get_list", dict(q, doctype="Sales Invoice"))
+        gv = {k: v for k, v in q.items() if k != "fields"}
+        gv["fieldname"] = spec.get("fields")
+        t[f"{name} frappe.client.get_value"] = route(C1, "POST", "/api/method/frappe.client.get_value", dict(gv, doctype="Sales Invoice"))
+        t[f"{name} frappe.desk.reportview.get"] = route(C1, "POST", "/api/method/frappe.desk.reportview.get", dict(q, doctype="Sales Invoice"))
+    t["own invoices one row each (open)"] = route(C1, "GET", "/api/resource/Sales Invoice", {"fields": json.dumps(["name", "grand_total"]), "filters": flt})
+    info(f"I08 {t}")
+    R.check("I08_aggregates_in_any_syntax_on_any_route", t, {k: ("ok" if k.startswith("own") else "BLIND_COUNT") for k in t})
+
+
+@test
+def I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role():
+    """Review 5 F2: a user listed on a POS Profile without the PARIS Cashier role (an older-style cashier) holds no
+    ledger / chain-wide / owner role (Auditor, PARIS Owner, Accounts ..., Stock Manager ...): listing such a user is
+    refused, and a listed user cannot get such a role later. A legacy branch cashier and the owner may still be listed."""
+    tag = secrets.token_hex(3)
+    users = {}
+    for k, roles in (("aud", ["Sales User", "Auditor"]), ("legacy", ["Sales User", "Stock User"]), ("own", ["System Manager"])):
+        u = f"aud.listed.{k}.{tag}@test.example"
+        try_setup(f"listed {k}", lambda u=u, roles=roles: ensure_user(u, roles, PW[AC1]))
+        users[k] = u
+    t = {}
+    for k in ("aud", "legacy", "own"):
+        prof = f"TEST AUDIT LIST {k} {tag}"
+        try:
+            ensure_profile(prof, W, [users[k]], users[k])
+            t[f"list {k}"] = "ok"
+        except RuntimeError as e:
+            m = re.search(r"\[([A-Z_]{3,})\]", str(e))
+            t[f"list {k}"] = m.group(1) if m else "refused"
+    t["listed legacy cashier gets Auditor"] = code_r(OWN.put(f"{URL}/api/resource/User/{users['legacy']}", timeout=120,
+                                                             json={"roles": [{"role": "Sales User"}, {"role": "Stock User"}, {"role": "Auditor"}]}))
+    info(f"I09 {t}")
+    R.check("I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role", t, {
+        "list aud": "CASHIER_ROLES", "list legacy": "ok", "list own": "ok", "listed legacy cashier gets Auditor": "CASHIER_ROLES"})
+
+
 # =============================================================== closing check last (state after all attacks)
 @test
 def Z01_ledger_and_drawer_integrity_after_the_attacks():

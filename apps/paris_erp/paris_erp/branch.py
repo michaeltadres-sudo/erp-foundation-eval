@@ -282,6 +282,9 @@ def _in_list(values):
 
 
 def _query(doctype, column, user):
+    from paris_erp import blind          # review 5 F1b: aggregates refused at the query for a blind cashier
+
+    blind.guard_aggregate_query(doctype)
     user = user or frappe.session.user
     if not is_restricted(user):
         return ""
