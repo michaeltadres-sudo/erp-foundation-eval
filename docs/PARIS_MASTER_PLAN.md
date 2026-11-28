@@ -1,0 +1,183 @@
+# PARIS ERP: the master plan (live record)
+
+**Owner:** Michael. **Created:** 28 Nov 2026 (task 1, documentation only, approved by Michael 06:44 Cairo).
+**Repository:** github.com/michaeltadres-sudo/erp-foundation-eval (owned by Michael's account).
+
+This file is the single reference for the project: rules, decisions, requirements, priorities, dependencies and the conditions for going live. Every other document is an appendix to it (section 8).
+
+## How this file is kept
+1. **History is never deleted.** A changed decision gets a new number that states which decision it replaces. The old one stays, marked "replaced by …". Git history keeps every edit.
+2. **Nothing is "done" without evidence.** Evidence means a GitHub Actions run number containing the test's CHECK line, or a recorded test by Michael himself. A changed piece of code is not evidence.
+3. **Requirement status:**
+   - **Proposed:** written down, not approved.
+   - **Approved:** Michael agreed.
+   - **In progress:** being worked on.
+   - **Implemented, not proven:** the code is there but no test proves it.
+   - **Proven:** with a run number.
+   - **Deferred**, or **Replaced**.
+4. **Decision status:** proposed / approved in principle (planning only) / approved for execution / executed / proven / replaced.
+5. **Who made it:** every decision names its owner: Michael (M), or a lead proposal (Lead) that Michael has not explicitly approved.
+6. Any new requirement is added here first as "Proposed", then assessed, then waits for Michael's explicit approval.
+
+---
+
+## 1. Permanent rules (apply to every phase and every feature)
+| # | Rule | Source |
+|---|---|---|
+| P1 | Isolation between company, activity and branch is a **permanent requirement**. No new report, API, dashboard, export or notification is accepted until it passes leak tests (distinct canary numbers per branch must not appear to an unauthorised user), and these tests are rerun at every phase | D-017 |
+| P2 | No fix counts as done until there is a test that fails before it and passes after it, with a run number | D-017 |
+| P3 | Every phase reruns all previous tests (regression); one failure stops the phase | D-017 |
+| P4 | An independent review that checks the evidence itself, not the developer's words | D-005, D-017 |
+| P5 | **No changes to ERPNext/Frappe core.** Everything uses official extension points (separate app `paris_erp`, hooks, custom fields, our own doctypes, page scripts). No replacing or copying ERPNext code. If a requirement can only be met by changing core, it goes to Michael as a decision with alternatives | D-005, D-017 |
+| P6 | Nothing new is implemented without Michael's explicit approval | D-016, D-017 |
+| P7 | No real data, no paid service, no contact with production or the old PARIS systems (paris-stores, paris-stores-test, Supabase) without Michael's approval; zero cost during exploration and development | D-002 |
+| P8 | Merging into main and any going live need Michael's approval | D-005 |
+
+---
+
+## 2. Decision register
+| No. | Date | Decision | Owner | Reason | Status | Evidence / reference |
+|---|---|---|---|---|---|---|
+| D-001 | 25 Nov 2026 | A study comparing ERPNext and Odoo Community (Community only) as the foundation, in a separate repo with fake data | M | Own the code and data and be able to sell later | Executed | docs/PHASE2_PLAN.md; runs 45641323657, 45711066899, 45711066549 |
+| D-002 | 25 Nov 2026 | Exploration at zero cost: no paid VPS, no card, no subscription | M | Cost control | Approved, in force | — |
+| D-003 | 26 Nov 2026 | Phase 3: Michael tries the 3 cashier screens himself and records his own times and ratings | M | A real human test | Partly executed (native, Odoo, POS Awesome) | docs/PHASE3_TRIAL.md |
+| D-004 | 28 Nov 2026 | **ERPNext is the foundation** | M | Fully free, protects stock, can be extended without touching core | Executed (recorded) | commit 7c4618a; docs/PHASE3_TRIAL.md |
+| D-005 | 28 Nov 2026 | Our features go in a separate app `paris_erp`; work on branches with PRs, independent review, merge with Michael's approval | M (approved the plan) | Upgradable, quality | In force | docs/PARIS_APP_PLAN.md |
+| D-006 | 28 Nov 2026 | Cashier screen requirements: multiple invoices (tabs), number pad, model pictures, returns by looking up the invoice, cash in/out with a reason, notes, loyalty points, gift cards, **working without internet is essential** | M | Daily work in the shop; the internet sometimes drops | Approved, in progress | PARIS_APP_PLAN.md (branch paris-erp-app, commit c5495c8) |
+| D-007 | 28 Nov 2026 | Send the invoice on WhatsApp after purchase; customer name and phone on the invoice; **on credit, name and phone are mandatory** (enforced on the server) | M | Customer follow-up and credit control | Approved; WhatsApp is queued only | PARIS_APP_PLAN.md (commit ebf9f6c) |
+| D-008 | 28 Nov 2026 | **Credit sales are allowed offline**, with a screen showing the customer's balance and limit ("last updated" when offline); exceeding the limit warns but does not block, and is logged for review | M | Keep working when the internet drops | Implemented; review NOT READY | P35–P37 in run 46101573118 (before the review fixes) |
+| D-009 | 28 Nov 2026 | Target: cashier screen in about a week | M | Speed | In progress; not met yet | — |
+| D-010 | 28 Nov 2026 | Priorities: follow-up from the mobile, periodic reports and alerts (mobile/WhatsApp), customer website and virtual try-on, AI reports as a full management team | M | The owner's vision | Approved as a direction | docs/PARIS_ROADMAP.md |
+| D-011 | 28 Nov 2026 | Cashier defaults: (1) a new customer's credit limit is 0; (2) the branch manager reviews sync issues every day and Michael gets a summary; (3) discount limit by role (cashier lower, manager higher); (4) cash-out reasons are a fixed list; (5) loyalty points require name and phone; (6) gift cards: no expiry, and a return refunds to the original payment method (provisional) | M ("go with your suggestions") | Control and accounting accuracy | Approved, being implemented | PARIS_ROADMAP.md commit 39fc53a |
+| D-012 | 28 Nov 2026 | Cash out above **500 EGP** per transaction needs a manager's approval | Lead (default, told to Michael, not explicitly approved) | Stops a cashier hiding a shortage | Proposed, being implemented as a configurable setting | PR #2 review |
+| D-013 | 28 Nov 2026 | An offline sale is **never dropped**: if it arrives late it is saved as a draft for review with its original date | Lead (default, told to Michael) | Don't lose a sale; avoid false shortages and excesses | Proposed, being implemented | PR #2 review |
+| D-014 | Pending | The accountant's opinion: the cash difference account (currently Indirect Expenses) and how gift cards are booked (currently a Bank-type liability) | The accountant via M | Accounting accuracy | **Pending** (blocks going live) | — |
+| D-015 | 28 Nov 2026 | The 9 additional requirements (exchange, salesperson, branch expenses, inter-branch reservation, backup, seasonal markdowns, price labels, supplier returns and dues, WhatsApp marketing consent): **assessment only**, after the current cashier work | M | Don't disrupt the current work | Approved for assessment | PARIS_ROADMAP.md commit cd36dda |
+| D-016 | 28 Nov 2026 | The AI management team is built on ERPNext; the old system only supplies ideas and features; "what exists isn't built; what's missing is developed" | M | Avoid building an accounting program from scratch | Approved | docs/PARIS_INTELLIGENCE_AUDIT.md |
+| D-017 | 28 Nov 2026 | Permanent rules P1–P6 + the master file + decision register + expanded backup + vendor-independence test + regression at every phase | M | Control and sustainability | Approved (planning) | This file |
+| D-018 | 28 Nov 2026 | Mission 01 (alert center + daily report, without AI or paid services): **approved in principle for planning only**; proposals D1–D14 in its plan approved in principle | M | First piece of the smart assistant | Approved in principle; **execution not approved** | docs/MISSION01_ALERTS_PLAN.md |
+| D-019 | 28 Nov 2026 | Architecture requirements A1–A10 (upgradability, ownership, source of truth, isolation, duplicate prevention, failure handling, backup, upgrades, go-live register, approvals) | M | Sustainability and vendor independence | Approved (planning) | docs/PARIS_ARCHITECTURE_REQUIREMENTS.md |
+| D-020 | 28 Nov 2026 | Task 1: create this file (documentation only) | M | Keep requirements from getting lost | Executed | this file |
+| D-021 | 28 Nov 2026 | The "Not found" message in POS Awesome is caused by stale data in the iPhone's Chrome, not by the server | Lead (diagnosis) | Michael's Incognito test + a test with no 404s | Diagnosis with evidence (not a system defect) | Michael's Incognito report; run 46098722411 (`api calls by status: {200: 91}`) |
+
+---
+
+## 3. Requirements register
+### 3.1 Cashier and foundation (in progress)
+| No. | Requirement | Status | Evidence | Open notes |
+|---|---|---|---|---|
+| R-01 | Post the cash shortage/excess to the ledger when the shift closes (amount computed on the server, posted once, cancelled with the shift) | **Proven on the branch, not merged** | run 46103627394: `paris pass=22 fail=0 not_tested=1`, `erpnext pass=31 fail=0`; red run 46103418612 | Review READY WITH NOTES. Not tested: frozen period, consolidation retry, cancelling from a real browser, closing shifts in different branches at the same time (possible lock between branches) |
+| R-02 | Self-heal of the app after a system restart | **Proven** | run 46104399369 (`paris_erp_survives_restart=PASS`) | — |
+| R-03 | Cashier server API (barcode, colour×size, split payment, credit, discount, returns, cash moves, loyalty, gift cards, offline sync, WhatsApp queue) | **Implemented; review NOT READY** | run 46101573118 (37/37) before review | 2 blockers (return refunded as cash when paid by card/points; offline price trusted from the client) + majors; **being fixed** |
+| R-04 | The cashier screen itself (UI, offline, tabs, ...) | **In progress** | none yet | — |
+| R-05 | Cashier tests run as a real cashier with limited permissions (not Administrator) | Partial | CD11 in run 46103627394 (cash difference only) | Missing from the API tests |
+| R-06 | Discount limit enforced on the server, by role | In progress | cashier limit P12 (run 46101573118) | Manager limit in progress |
+
+### 3.2 The 9 additional requirements (assessment only, D-015)
+| No. | Requirement | Initial status (from the audit, to be confirmed) |
+|---|---|---|
+| R-10 | Fast exchange | Return and sale exist separately in ERPNext; combined screen missing |
+| R-11 | Salesperson separate from the cashier, commissions, targets | Exists in ERPNext (Sales Team); **our API doesn't set it** (audit) |
+| R-12 | Branch expenses and real profitability | Exists (cost centers); needs correct setup |
+| R-13 | Reserving a piece from another branch | Partial; needs assessment |
+| R-14 | Backup and disaster recovery | Not done (see A7) |
+| R-15 | Seasonal markdowns | Pricing rules exist; smart suggestions missing |
+| R-16 | Reprinting price labels | Partial |
+| R-17 | Supplier returns and dues | Exists in ERPNext; needs setup |
+| R-18 | WhatsApp marketing consent | Missing |
+
+### 3.3 The smart assistant and owner follow-up
+| No. | Requirement | Status |
+|---|---|---|
+| R-20 | Alert center (shortage, discount, returns) + daily closing report at 23:45 | Plan ready (MISSION01_ALERTS_PLAN.md); execution not approved |
+| R-21 | Owner's mobile page | Proposed |
+| R-22 | Daily, weekly and monthly reports and instant alerts (in-app, then WhatsApp) | Proposed; WhatsApp needs cost approval |
+| R-23 | 11 smart managers (sales, stock, finance, purchasing, production, HR, customers, marketing, risk, strategy, executive) | Designed (audit); not done |
+| R-24 | Trust layer: numbers from ERPNext only, AI writes the text only, every number checked | Designed; not done |
+| R-25 | Frappe "Flow" tool for "Ask PARIS" | Needs a trial (runs as Administrator by default) |
+
+### 3.4 Website
+| No. | Requirement | Status |
+|---|---|---|
+| R-30 | Customer website on the same database; web orders become a branch invoice | Proposed; what shows on the site not decided |
+| R-31 | Virtual try-on | Proposed; needs a quality and cost test first |
+
+### 3.5 Architecture (A1–A10, details in PARIS_ARCHITECTURE_REQUIREMENTS.md)
+| No. | Requirement | Status |
+|---|---|---|
+| A1 | Upgradable without touching core (+ a list of dependencies on ERPNext internals) | Partial |
+| A2 | Michael owns code, data, backups, hosting and documentation | Partial (code and documentation in his account; no hosting yet) |
+| A3 | Source of truth for each data item | Defined; reservations not designed |
+| A4 | Isolation of company/activity/branch (permanent rule P1) | **Not done; blocks the pilot** |
+| A5 | One standard against duplicate operations | Partial |
+| A6 | Handling failed/incomplete operations + daily integrity check | Partial |
+| A7 | Backup: database + files + attachments + code version + startup settings, full restore test in a separate environment | Not done |
+| A8 | Upgrading ERPNext without breaking our features (compatibility test on the newer version) | Partial |
+| A9 | Go-live register | This file, section 6 |
+| A10 | Nothing new without approval | Rule P6 |
+| A11 | **Vendor-independence test:** someone who didn't work on the project rebuilds the program on a new server from the repo, the backup and the written guide only, without asking the current developer; all tests must pass | Not done (before the pilot, then yearly) |
+| A12 | **Extensibility without changing core:** every new requirement is assessed against Frappe's official extension points before it is approved | Rule P5; reviewed for each requirement |
+
+---
+
+## 4. Execution order and dependencies
+| # | Task | Depends on | Status / approval |
+|---|---|---|---|
+| 0 | Current work: cashier API fixes, cashier screen, independent review | — | In progress (approved) |
+| 1 | This file + decision register | — | **Done** (D-020) |
+| 2 | Merge PR #1 then PR #2 (after READY) into one branch + index on pos_opening_entry | 0 | Needs Michael's merge approval |
+| 3 | Assessment of the 9 requirements (especially exchange and salesperson before the cashier screen is final) | 2 | Approved as assessment |
+| 4 | Foundation: permissions and isolation + cashier roles + test factory company + leak tests | 2 | Needs approval |
+| 5 | Mission 01: alerts + daily report | 4 | Approved in principle; execution needs approval |
+| 6 | Daily integrity check (stock/ledger, gift cards/ledger) | 5 | Needs approval |
+| 7 | Compatibility test with the new ERPNext version | 2 | Needs approval |
+| 8 | Server, backup, restore test, rebuild guide | Michael's cost decision | Needs approval |
+| 9 | Vendor-independence test | 8 | Needs approval |
+| 10 | Pilot in one branch | All of section 6 | Needs approval |
+
+## 5. What's pending from Michael
+- Approval of the next task (see section 9).
+- The accountant's opinion (D-014).
+- WhatsApp numbers and provider, with its cost.
+- The real name of the factory company.
+- Who is the branch manager at Mall Paris.
+- The server decision and its cost (when we get there).
+- What appears on the customer website.
+
+## 6. Conditions for a pilot in one branch (nothing ticked without evidence)
+| # | Condition | Status |
+|---|---|---|
+| G1 | PR #1 and PR #2 merged after an independent review marked READY | Not met |
+| G2 | Company/activity/branch isolation tests PASS across every interface | Not met |
+| G3 | Cashier tests as a cashier with limited permissions | Partial |
+| G4 | Offline sync: no sale dropped, server price, review of drafts | Not met (being fixed) |
+| G5 | Returns refunded to the original payment method | Not met (being fixed) |
+| G6 | Cash-out limit and approval | Not met (being fixed) |
+| G7 | Salesperson on the invoice | Not assessed |
+| G8 | Company structure (shops / factory) | Not decided |
+| G9 | Server in Michael's name + full restore test + rebuild guide | Not met |
+| G10 | Accountant's approval of the accounts | Not met |
+| G11 | Sahl data imported and reconciled | Not met |
+| G12 | Compatibility test with the newer ERPNext green | Not met |
+| G13 | Daily integrity checks running | Not met |
+| G14 | Thermal invoice printing 80/58 mm | Not met |
+| G15 | Vendor-independence test passed | Not met |
+| G16 | Full regression of all tests green on the pilot version | Not met |
+
+## 7. Change log of this file
+| Date | Change | Approval |
+|---|---|---|
+| 28 Nov 2026 | File created from all previous decisions and plans | D-020 |
+
+## 8. Appendices (detailed documents)
+- docs/PHASE2_PLAN.md: the ERPNext/Odoo comparison, POS Awesome and ETA.
+- docs/PHASE3_TRIAL.md: the human trial and the ERPNext decision.
+- docs/PARIS_APP_PLAN.md: the `paris_erp` design (the cashier requirements section is on branch paris-erp-app).
+- docs/PARIS_ROADMAP.md: Michael's priorities, the additional requirements, the cashier decisions.
+- docs/PARIS_INTELLIGENCE_AUDIT.md: audit and design of the smart management team.
+- docs/MISSION01_ALERTS_PLAN.md: the Mission 01 plan.
+- docs/PARIS_ARCHITECTURE_REQUIREMENTS.md: A1–A10.
+- docs/PARIS_POS_API.md (branch paris-pos-api): the cashier API contract.
+
+## 9. The next task awaiting Michael's approval
+**Task 2:** merge PR #1 (cash difference) into main after a final regression check. Then PR #2 once its independent review marks it READY.
