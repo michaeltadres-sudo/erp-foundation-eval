@@ -205,6 +205,25 @@ This file is the single reference for the project: rules, decisions, requirement
 | C07 | Medium | The 500 cash-out approval limit is per move only (3×499 without approval) | Decided (D-025 #5), being implemented | C07 |
 | — | Low | No blind count at shift close; no gift card ceiling; customer data visible across the chain; Accounts Manager can cancel an approved cash move (code review only) | Open: decisions | static review / G07 |
 
+**Implementation of D-025 (developer D, `paris-audit` @ b7a9db9), not yet independently reviewed:**
+- Red: 46148919161 (40 pass / 21 fail). Stage runs: 46148935956 → 46148967509.
+- Green on b7a9db9:
+  - audit 46149875165 (61/0/4)
+  - paris-erp 46149877267 (erpnext 31/0/3, CD 22/0/1, CC 9/0)
+  - pos-api 46149879305 (55/0)
+  - pos-ui 46149880880 (25/0)
+  - static 46149876129
+- Status: AUD-1, AUD-9, AUD-10, A04 and C07, plus the blind count and the gift card ceiling, are **implemented with evidence from the developer's runs**. Independent review (`paris-review2`) is under way. **Nothing is marked done until the review is complete.**
+- Questions for Michael (from the implementer):
+  - Q1: confirm the 1,500 EGP per-shift limit.
+  - Q2: the cashier can still infer the expected amount by summing his invoices or through ERPNext's `get_invoices`. Closing this changes the closing flow (security architecture decision).
+  - Q3: Sales Invoice isolation uses permission hooks instead of User Permissions, because the cross-branch return needs read access to the original. Confirm.
+  - Q4: who counts as branch-bound, and cashiers must not hold Accounts User.
+  - Q5: exceptions only for Accounts Manager and System Manager.
+  - Q6: only the receiving branch manager approves a cross-branch return (not the owner); the return keeps the original branch's cost center.
+  - Q7: gift card redemption/top-up and customers stay chain-wide.
+  - Q8: only System Manager changes the limits.
+
 **Not tested:** stock transfers, damage and adjustments (standard ERPNext, not exposed through PARIS); device restart and local database corruption; offline cash moves (no offline path exists).
 
 ### 3.5 Architecture (A1–A10, details in PARIS_ARCHITECTURE_REQUIREMENTS.md)
