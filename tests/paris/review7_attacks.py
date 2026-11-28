@@ -64,9 +64,15 @@ r = S.post(f"{URL}/api/resource/Customer", json={"doctype": "Customer", "custome
                                                   "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"]}, timeout=120)
 r.raise_for_status()
 CUST7 = r.json()["data"]["name"]
-r = S.post(f"{URL}/api/resource/User", json={"doctype": "User", "email": U["pc"], "first_name": "TEST", "last_name": "R7 pc", "send_welcome_email": 0,
-                                              "new_password": PW["pc"], "roles": [{"role": "PARIS Cashier"}]}, timeout=120)
-r.raise_for_status()
+for attempt in range(3):
+    r = S.post(f"{URL}/api/resource/User", json={"doctype": "User", "email": U["pc"], "first_name": "TEST", "last_name": "R7 pc", "send_welcome_email": 0,
+                                                  "new_password": PW["pc"], "roles": [{"role": "PARIS Cashier"}]}, timeout=120)
+    if r.status_code < 400:
+        break
+    info(f"setup: user creation attempt {attempt + 1} refused: {r.status_code} {short(r.text)[:400]}")
+    PW["pc"] = secrets.token_urlsafe(18) + "-Aa9!"
+else:
+    raise RuntimeError("setup: cashier user not created")
 r = S.post(f"{URL}/api/resource/POS Profile", json={
     "doctype": "POS Profile", "__newname": P7, "company": COMPANY, "customer": CUST7, "warehouse": wh(W), "currency": "EGP",
     "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC, "cost_center": CC,
