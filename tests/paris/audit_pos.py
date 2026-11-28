@@ -776,12 +776,16 @@ def C04_change_or_self_approve_a_cash_move_outside_the_api():
     st, txt = rest(ACCM, "PUT", f"PARIS Cash Move/{pend}", {"approval_status": "Approved", "approved_by": AM1, "amount": CAP + 100})
     st2, txt2 = rest(ACCM, "method", "frappe.client.submit", form={"doc": json.dumps(get_doc("PARIS Cash Move", pend))})
     t["chief_accountant_approve_and_submit"] = "ALLOWED" if get_doc("PARIS Cash Move", pend)["docstatus"] == 1 else "denied"
+    done = ST.get("pending_p1")       # approved by the owner in C03
+    before_by = get_doc("PARIS Cash Move", done)["approved_by"] if done else None
+    rest(ACCM, "PUT", f"PARIS Cash Move/{done}", {"approved_by": AC1}) if done else None
+    t["chief_accountant_rewrites_approver_after_submit"] = "ALLOWED" if done and get_doc("PARIS Cash Move", done)["approved_by"] != before_by else "denied"
     info(f"C04 {t}; chief accountant put {st} {txt[:100]} submit {st2} {txt2[:100]}")
     if get_doc("PARIS Cash Move", pend)["docstatus"] == 0:
         api("approve_cash_move", sess=OWN, cash_move=pend, approve=0)
     R.check("C04_change_or_self_approve_a_cash_move_outside_the_api", t,
             {k: "denied" for k in ("cashier_set_amount", "cashier_set_status", "manager_put_amount", "accountant_put",
-                                   "chief_accountant_approve_and_submit")})
+                                   "chief_accountant_approve_and_submit", "chief_accountant_rewrites_approver_after_submit")})
 
 
 @test
@@ -812,7 +816,7 @@ def C06_amount_fuzzing_and_cap_edges():
     R.check("C06_amount_fuzzing_and_cap_edges",
             ({k: got[k] for k in ("nan", "inf", "neg", "huge", "str", "cap+0.006", "comma")}, bad_dir, nan_moves,
              sorted(k for k, v in got.items() if str(v).startswith("http5"))),
-            ({"nan": "BAD_PAYLOAD", "inf": "BAD_PAYLOAD", "neg": "BAD_PAYLOAD", "huge": "pending_approval", "str": "BAD_PAYLOAD",
+            ({"nan": "BAD_PAYLOAD", "inf": "BAD_PAYLOAD", "neg": "BAD_PAYLOAD", "huge": "BAD_PAYLOAD", "str": "BAD_PAYLOAD",
               "cap+0.006": "pending_approval", "comma": "pending_approval"}, "BAD_PAYLOAD", [], []))
     for m in get_list("PARIS Cash Move", ["name"], {"pos_profile": P1, "approval_status": "Pending", "docstatus": 0}):
         api("approve_cash_move", sess=OWN, cash_move=m["name"], approve=0)
@@ -1096,11 +1100,14 @@ def G02_cashier_grants_credit_or_manager_rights_to_themselves():
     t["cash_move_cap"] = denied(rest(C1, "method", "frappe.client.set_value", form={"doctype": "POS Profile", "name": P1,
                                                                                  "fieldname": "paris_cash_move_cap", "value": 999999})[0])
     t["settings"] = denied(rest(C1, "PUT", "PARIS Settings/PARIS Settings", {"enable_cash_difference_posting": 0})[0])
+    mgr = customer("TEST Audit Manager Credit", "01055500112")
+    rest(M1, "PUT", f"Customer/{mgr}", {"credit_limits": [{"company": COMPANY, "credit_limit": 700}]})
+    t["manager_sets_limit"] = [c["credit_limit"] for c in get_doc("Customer", mgr).get("credit_limits", []) if c["company"] == COMPANY]
     b = api("bootstrap", pos_profile=P1)
     t["is_manager_after"] = b[1]["profile"]["is_manager"] if b[0] else b[1]
     R.check("G02_cashier_grants_credit_or_manager_rights_to_themselves", t,
             {"customer_credit_limit": "denied", "own_roles": "denied", "profile_discount_cap": "denied", "profile_users": "denied",
-             "item_price": "denied", "cash_move_cap": "denied", "settings": "denied", "is_manager_after": 0})
+             "item_price": "denied", "cash_move_cap": "denied", "settings": "denied", "manager_sets_limit": [700.0], "is_manager_after": 0})
     if t["customer_credit_limit"] == "ALLOWED":
         okc = api("submit_invoice", payload=sale([(take(min_price=200)[0], 1, 0)], [("Cash", 1)], customer=cid))
         info(f"G02 credit sale on the self-granted limit: {out(okc)}")
@@ -1115,10 +1122,13 @@ def G03_cashier_resolves_or_rewrites_a_sync_issue():
     st = rest(C1, "PUT", f"PARIS Sync Issue/{iss}", {"status": "Resolved", "message": "TEST nothing to see", "resolution_note": "ok"})[0] if iss else None
     d = get_doc("PARIS Sync Issue", iss) if iss else {}
     st_del = rest(C1, "method", "frappe.client.delete", form={"doctype": "PARIS Sync Issue", "name": iss})[0] if iss else None
+    st_mgr = rest(M1, "PUT", f"PARIS Sync Issue/{iss}", {"status": "Resolved", "resolution_note": "TEST reviewed by the branch manager"}) if iss else None
+    info(f"G03 cashier put {st}; manager put {st_mgr[0] if st_mgr else None} {st_mgr[1][:120] if st_mgr else ''}")
     R.check("G03_cashier_resolves_or_rewrites_a_sync_issue",
             (bool(iss), denied(st) if st else None, d.get("status"), d.get("message") == "TEST nothing to see", denied(st_del) if st_del else None,
-             bool(get_list("PARIS Sync Issue", ["name"], {"name": iss})) if iss else None),
-            (True, "denied", "Open", False, "denied", True))
+             bool(get_list("PARIS Sync Issue", ["name"], {"name": iss})) if iss else None,
+             get_doc("PARIS Sync Issue", iss)["status"] if iss else None),
+            (True, "denied", "Open", False, "denied", True, "Resolved"))
 
 
 @test
