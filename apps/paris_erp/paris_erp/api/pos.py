@@ -593,6 +593,19 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                              _discount_cap(profile))
     if errs:
         fail("DISCOUNT_OVER_LIMIT", "; ".join(errs))
+    # D-029 #1: any discount above the CASHIER cap (only a manager's cap allows it) needs a clear reason, judged like
+    # every exception reason; the cashier's own cap above stays absolute (no reason lifts it).
+    cashier_cap = flt(profile.get("paris_max_discount_percent"))
+    net_after = net_total * (1 - inv_disc / 100.0)
+    above_cashier = L.discount_errors([r["discount_percentage"] for r in rows], inv_disc, list_total, net_after, cashier_cap)
+    discount_reason = cstr(data.get("discount_reason")).strip()
+    if above_cashier:
+        if len(discount_reason) < 10:
+            fail("DISCOUNT_REASON_REQUIRED", f"a discount above the cashier cap ({cashier_cap:g}%) needs a clear reason (at least 10 characters): "
+                 + "; ".join(above_cashier))
+        bad = RQ.verdict(discount_reason, 10)
+        if bad:
+            fail(bad[0], f"discount above the cashier cap: {bad[1]}")
 
     stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
     short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
@@ -690,16 +703,20 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             _check_credit(customer, profile.company, s["unpaid"])
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
-    # D-027 B: a discount above the cashier cap (allowed only by the manager cap) is an exceptional discount for the
-    # owner's daily report. The cashier screen asks no reason for it today (an optional discount_reason is recorded).
-    cashier_cap = flt(profile.get("paris_max_discount_percent"))
-    over = {r["item_code"]: r["discount_percentage"] for r in rows if flt(r["discount_percentage"]) > cashier_cap + 1e-9}
-    if over or inv_disc > cashier_cap + 1e-9:
-        log("exceptional_discount", SI, doc.name, reason=cstr(data.get("discount_reason")).strip() or None, pos_profile=profile.name,
+    # D-027 B / D-029 #1: a discount above the cashier cap is an exceptional discount in the owner's daily report:
+    # employee (the user), the discount (per line, invoice, amount, effective %), the caps at that time, the approving
+    # user (the manager whose role allowed it: the one who made the sale) and the reason.
+    if above_cashier:
+        over = {r["item_code"]: r["discount_percentage"] for r in rows if flt(r["discount_percentage"]) > cashier_cap + 1e-9}
+        amount = L.money(list_total - net_after)
+        manager_cap = profile.get("paris_max_discount_percent_manager")
+        log("exceptional_discount", SI, doc.name, reason=discount_reason, pos_profile=profile.name,
             details={"cashier_cap": cashier_cap, "applied_cap": _discount_cap(profile), "lines_over_cap": over, "invoice_discount": inv_disc,
-                     "offline": cint(offline), "before": {"list_total": L.money(list_total), "cashier_cap_percent": cashier_cap},
-                     "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over,
-                               "invoice_discount": inv_disc}})
+                     "offline": cint(offline), "approved_by": frappe.session.user, "approver_role": APPROVER_ROLE if _is_manager() else None,
+                     "before": {"list_total": L.money(list_total), "cashier_cap_percent": cashier_cap,
+                                "manager_cap_percent": None if manager_cap in (None, "") else flt(manager_cap)},
+                     "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over, "invoice_discount": inv_disc,
+                               "discount_amount": amount, "effective_percent": round(amount * 100.0 / list_total, 2) if list_total else 0.0}})
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)
@@ -1491,7 +1508,8 @@ _KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline 
          "CREDIT_LIMIT": "Credit", "CREDIT_PHONE_REQUIRED": "Credit", "CREDIT_NOT_ALLOWED": "Credit", "BAD_PHONE": "Credit",
          "NO_OPEN_SHIFT": "Session", "OTHER_DAY": "Session", "OTHER_USER": "Session", "BEFORE_SHIFT": "Session",
          "OFFLINE_TIME": "Timestamp", "INSUFFICIENT_STOCK": "Stock",
-         "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "PAYMENT_TOO_HIGH": "Payment",
+         "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "DISCOUNT_REASON_REQUIRED": "Price",
+         "REASON_QUALITY": "Price", "REASON_REPEATED": "Price", "PAYMENT_TOO_HIGH": "Payment",
          "UNKNOWN_ITEM": "Item", "NO_PRICE": "Item"}
 
 

@@ -38,6 +38,24 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decisions D-029, 28 Nov 2026 17:37 — implementation on `paris-audit`
+1. **A discount above the cashier cap needs a clear reason**, a manager's included. `submit_invoice` /
+   `sync_offline` take `discount_reason`; above the cashier cap (any line, the invoice discount or the effective
+   total) it is required (`[DISCOUNT_REASON_REQUIRED]`) and judged like every exception reason (`[REASON_QUALITY]`,
+   `[REASON_REPEATED]`). Offline, a refused sale becomes a review draft (Sync Issue, never lost). The cashier's own
+   cap stays absolute: no reason lifts it (`[DISCOUNT_OVER_LIMIT]`). The `exceptional_discount` log row records the
+   employee, the discount (per line, invoice, amount, effective %), the cashier and manager caps at that time, the
+   approving user and role (the manager who made the sale) and the reason. The payment dialog shows a reason box
+   when the discount is above the cashier cap and refuses to send without one.
+2. **Offline customer list: unchanged**, deferred to the independent offline design (recorded only).
+3. **The chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded**: each list /
+   count / report / get_value (permission query hook) and each row opened (has_permission hook) by any user but
+   Administrator leaves a **PARIS Audit Log Access** row (user, roles, time, list or row, request path and filters),
+   written and committed at the end of the request (`after_request`). Nobody creates, changes or deletes a log row
+   or an access row (read-only permissions and the controllers). Access rows are read by the owner (System Manager)
+   only. Not recorded: reads by Administrator, and server code reading with `ignore_permissions` (the exceptions
+   report, reason checks).
+
 ## Owner decisions D-027 and independent review 2 — implementation on `paris-audit`
 Test environment only; nothing merged, deployed or run on real data.
 
@@ -82,8 +100,7 @@ Test environment only; nothing merged, deployed or run on real data.
 
 **Open questions for the owner**
 1. The offline bootstrap still sends the whole customer list to every cashier screen (kept as is, D-026 #4).
-2. The cashier screen asks no reason for a manager's discount above the cashier cap; it is logged as
-   `exceptional_discount` (an optional `discount_reason` in the payload is recorded). Should a reason be required?
+2. (Closed by D-029 #1: a reason is now required for a discount above the cashier cap.)
 
 ## Owner decisions D-026, 28 Nov 2026 15:45 (Michael) — implementation on `paris-audit`
 1. **Per-shift cash-out limit 1,500 EGP** (PARIS Settings, System Manager only), as D-025 #5.

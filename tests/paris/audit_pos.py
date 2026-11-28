@@ -2090,11 +2090,17 @@ def owner_session():
     return H["owner"]
 
 
-def online_sale(sess=None, profile=P1, warehouse=W, disc=0):
-    sku, p = take(warehouse=warehouse)
+def online_sale(sess=None, profile=P1, warehouse=W, disc=0, reason=None, sku=None):
+    """(invoice, sku) when accepted, else (None, refusal code). reason: the discount_reason of D-029 #1."""
+    sku, p = (sku, PRICE[sku]) if sku else take(warehouse=warehouse)
     paid = round(p * (1 - disc / 100), 2)
-    ok, r = api("submit_invoice", sess=sess, payload=sale([(sku, 1, disc)], [("Cash", paid)], profile=profile))
+    extra = {"discount_reason": reason} if reason is not None else {}
+    ok, r = api("submit_invoice", sess=sess, payload=sale([(sku, 1, disc)], [("Cash", paid)], profile=profile, **extra))
     return (r["invoice"], sku) if ok else (None, r)
+
+
+def inv_count_item(sku):
+    return len(get_list("Sales Invoice Item", ["name"], {"item_code": sku, "docstatus": 1}, parent="Sales Invoice"))
 
 
 def cancel_as(sess, invoice, reason):
@@ -2162,7 +2168,7 @@ def H02_every_exception_kind_is_in_the_owners_report():
     cross-branch actions, authority grants, cash limit approvals), each row with employee, branch, transaction, action,
     value before and after, reason and timestamp."""
     disc = MAX_DISC + 5
-    inv, sku = online_sale(sess=M1, profile=PM, disc=disc)
+    inv, sku = online_sale(sess=M1, profile=PM, disc=disc, reason="TEST H02 regular customer, a button is missing on the shirt")
     r = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
     rows = r.json().get("message", {}).get("rows", []) if r.status_code < 400 else []
     t = {"http": r.status_code}
@@ -2193,6 +2199,112 @@ def H02_every_exception_kind_is_in_the_owners_report():
         "exceptional discount": [(AM1, wh(W), {sku: disc}, MAX_DISC)] if inv else "sale refused",
         "limit change": [(AOWN, float(CAP), 610.0)], "settings change": [(AOWN, SHIFT_LIMIT_DEFAULT, True)], "closing cancel": True,
         "pos exception": [(AACM, wh(W), "submitted", "cancelled"), (AACM2, wh(W), "submitted", "cancelled")]})
+
+
+@test
+def H05_discount_above_the_cashier_cap_needs_a_reason():
+    """D-029 #1: any discount above the cashier's cap (a manager's included) needs a clear reason, judged by the server
+    like every exception reason; the sale is logged with employee, discount (percent, amount, caps at the time),
+    time, the approving user and the reason, and appears in the daily digest; the log row cannot be changed or deleted.
+    A cashier never goes above his cap, even with a reason. A discount within the cashier cap needs no reason."""
+    disc = MAX_DISC + 5
+    t = {}
+    sku, p = take()
+    t["manager without reason"] = online_sale(sess=M1, profile=PM, disc=disc, sku=sku)[1]
+    t["manager blank reason"] = online_sale(sess=M1, profile=PM, disc=disc, sku=sku, reason="   ")[1]
+    t["manager placeholder aaaaaaaaaa"] = online_sale(sess=M1, profile=PM, disc=disc, sku=sku, reason="aaaaaaaaaa")[1]
+    t["manager placeholder test test"] = online_sale(sess=M1, profile=PM, disc=disc, sku=sku, reason="test test test")[1]
+    t["nothing posted while refused"] = inv_count_item(sku)
+    good = "TEST H05 loyal customer, last piece with a small stain"
+    inv, _ = online_sale(sess=M1, profile=PM, disc=disc, sku=sku, reason=good)
+    t["manager good reason"] = "created" if inv else _
+    t["same reason again, other sale"] = online_sale(sess=M1, profile=PM, disc=disc, reason=good)[1]
+    t["manager within the cashier cap, no reason"] = "created" if online_sale(sess=M1, profile=PM, disc=MAX_DISC)[0] else "refused"
+    t["cashier above his cap with a reason"] = online_sale(sess=C1, profile=P1, disc=disc, reason="TEST H05 cashier tries a bigger discount")[1]
+    s2, p2 = take()
+    t["cashier invoice discount above his cap with a reason"] = out(api("submit_invoice", payload=sale(
+        [(s2, 1, 0)], [("Cash", p2)], discount_percentage=disc, discount_reason="TEST H05 cashier tries an invoice discount")))
+    s3, p3 = take(warehouse=W)
+    off = api("sync_offline", sess=M1, batch=[offline([(s3, 1, disc)], [("Cash", round(p3 * (1 - disc / 100), 2))], profile=PM)])
+    res0 = (off[1] or {}).get("results", [{}])[0] if off[0] else {}
+    t["offline without reason"] = (res0.get("status"), res0.get("code")) if off[0] else off[1]
+    rows = audit_logs(reference_name=inv or "-", event="exceptional_discount")
+    lg = rows[0] if rows else {}
+    det = json.loads(lg.get("details") or "{}") if lg else {}
+    after, before = det.get("after") or {}, det.get("before") or {}
+    t["log"] = (len(rows), lg.get("user"), lg.get("branch"), lg.get("reason"), det.get("approved_by"), det.get("approver_role"))
+    t["discount recorded"] = (after.get("discounts"), after.get("discount_amount"), after.get("effective_percent"),
+                              before.get("cashier_cap_percent"), before.get("manager_cap_percent"))
+    rep_ = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    logs = (rep_.json().get("message") or {}).get("logs", []) if rep_.status_code < 400 else []
+    dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if rep_.status_code < 400 else {}
+    drow = next((x for x in json.loads(dg.get("rows") or "[]") if x.get("log") == lg.get("name")), {}) if lg else {}
+    t["in the daily digest with every field"] = (lg.get("name") in logs, sorted(k for k in ROW_KEYS if drow.get(k) in (None, "", {})),
+                                                 drow.get("employee"), drow.get("reason"))
+    name = lg.get("name") or "-"
+    for who, sess in (("owner", OWN), ("chief accountant", ACCM)):
+        t[f"{who} edits the row"] = denied(rest(sess, "PUT", f"PARIS Audit Log/{name}", {"reason": "TEST rewritten afterwards"})[0])
+        t[f"{who} set_value"] = denied(rest(sess, "method", "frappe.client.set_value", form={"doctype": "PARIS Audit Log", "name": name,
+                                                                                             "fieldname": "details", "value": "{}"})[0])
+        t[f"{who} deletes the row"] = denied(rest(sess, "method", "frappe.client.delete", form={"doctype": "PARIS Audit Log", "name": name})[0])
+    t["row unchanged"] = (get_doc("PARIS Audit Log", name).get("reason"), json.loads(get_doc("PARIS Audit Log", name).get("details") or "{}") == det) if lg else None
+    info(f"H05 {t}")
+    amount = round(p * disc / 100, 2)
+    R.check("H05_discount_above_the_cashier_cap_needs_a_reason", t, {
+        "manager without reason": "DISCOUNT_REASON_REQUIRED", "manager blank reason": "DISCOUNT_REASON_REQUIRED",
+        "manager placeholder aaaaaaaaaa": "REASON_QUALITY", "manager placeholder test test": "REASON_QUALITY", "nothing posted while refused": 0,
+        "manager good reason": "created", "same reason again, other sale": "REASON_REPEATED", "manager within the cashier cap, no reason": "created",
+        "cashier above his cap with a reason": "DISCOUNT_OVER_LIMIT", "cashier invoice discount above his cap with a reason": "DISCOUNT_OVER_LIMIT",
+        "offline without reason": ("review", "DISCOUNT_REASON_REQUIRED"),
+        "log": (1, AM1, wh(W), good, AM1, APPROVER_ROLE),
+        "discount recorded": ({sku: disc}, amount, float(disc), MAX_DISC, MAX_DISC_MANAGER),
+        "in the daily digest with every field": (True, [], AM1, good),
+        "owner edits the row": "denied", "owner set_value": "denied", "owner deletes the row": "denied",
+        "chief accountant edits the row": "denied", "chief accountant set_value": "denied", "chief accountant deletes the row": "denied",
+        "row unchanged": (good, True)})
+
+
+@test
+def H06_chief_accountant_reads_the_log_read_only_and_each_read_is_recorded():
+    """D-029 #3: the chief accountant (Accounts Manager) reads the detailed PARIS Audit Log (list and form); every read
+    by him leaves a PARIS Audit Log Access record; he (and everyone else) cannot create, change or delete a log row; a
+    cashier or a branch manager cannot read it; nobody but the owner reads the access records, and nobody changes them."""
+    def accesses():
+        return get_list("PARIS Audit Log Access", ["name", "user", "access_type", "reference_name"], {"user": AACM})
+    name = (get_list("PARIS Audit Log", ["name"], {"event": "pos_exception"}) or [{}])[0].get("name") or "-"
+    n0 = len(accesses())
+    t = {}
+    r = ACCM.get(f"{URL}/api/resource/PARIS Audit Log", params={"fields": '["name","event","user","reason"]', "limit_page_length": 5}, timeout=120)
+    t["he lists"] = (r.status_code, len(r.json().get("data", [])) > 0 if r.status_code < 400 else r.text[:80])
+    t["he opens one"] = rest(ACCM, "GET", f"PARIS Audit Log/{name}")[0]
+    t["he lists by frappe.client"] = "read" if hidden(ACCM, "frappe.client.get_list", doctype="PARIS Audit Log", fields='["name"]') != "hidden" else "hidden"
+    new = accesses()
+    kinds = {x["access_type"] for x in new}
+    t["his reads are recorded"] = (len(new) - n0 >= 3, "list" in kinds, any(x["access_type"] == "read" and x["reference_name"] == name for x in new))
+    t["he creates a row"] = denied(rest(ACCM, "POST", "PARIS Audit Log", {"event": "pos_exception", "user": AACM, "reason": "TEST forged by him"})[0])
+    t["he edits a row"] = denied(rest(ACCM, "PUT", f"PARIS Audit Log/{name}", {"reason": "TEST rewritten by him"})[0])
+    t["he set_value"] = denied(rest(ACCM, "method", "frappe.client.set_value", form={"doctype": "PARIS Audit Log", "name": name,
+                                                                                    "fieldname": "reason", "value": "TEST rewritten by him"})[0])
+    t["he deletes a row"] = denied(rest(ACCM, "method", "frappe.client.delete", form={"doctype": "PARIS Audit Log", "name": name})[0])
+    t["owner creates / edits / deletes"] = (denied(rest(OWN, "POST", "PARIS Audit Log", {"event": "pos_exception", "user": AOWN})[0]),
+                                            denied(rest(OWN, "PUT", f"PARIS Audit Log/{name}", {"reason": "TEST rewritten by the owner"})[0]),
+                                            denied(rest(OWN, "method", "frappe.client.delete", form={"doctype": "PARIS Audit Log", "name": name})[0]))
+    for who, sess in (("cashier", C1), ("branch manager", M1), ("accountant", ACCS)):
+        t[f"{who} lists"] = hidden(sess, "frappe.client.get_list", doctype="PARIS Audit Log", fields='["name"]')
+        t[f"{who} opens one"] = denied(rest(sess, "GET", f"PARIS Audit Log/{name}")[0])
+    acc = (accesses() or [{}])[0].get("name") or "-"
+    t["he reads the access records"] = hidden(ACCM, "frappe.client.get_list", doctype="PARIS Audit Log Access", fields='["name"]')
+    t["owner reads the access records"] = rest(OWN, "GET", f"PARIS Audit Log Access/{acc}")[0]
+    t["owner edits / deletes an access record"] = (denied(rest(OWN, "PUT", f"PARIS Audit Log Access/{acc}", {"access_type": "nothing"})[0]),
+                                                   denied(rest(OWN, "method", "frappe.client.delete", form={"doctype": "PARIS Audit Log Access", "name": acc})[0]))
+    info(f"H06 {t}")
+    R.check("H06_chief_accountant_reads_the_log_read_only_and_each_read_is_recorded", t, {
+        "he lists": (200, True), "he opens one": 200, "he lists by frappe.client": "read", "his reads are recorded": (True, True, True),
+        "he creates a row": "denied", "he edits a row": "denied", "he set_value": "denied", "he deletes a row": "denied",
+        "owner creates / edits / deletes": ("denied", "denied", "denied"),
+        "cashier lists": "hidden", "cashier opens one": "denied", "branch manager lists": "hidden", "branch manager opens one": "denied",
+        "accountant lists": "hidden", "accountant opens one": "denied",
+        "he reads the access records": "hidden", "owner reads the access records": 200, "owner edits / deletes an access record": ("denied", "denied")})
 
 
 @test

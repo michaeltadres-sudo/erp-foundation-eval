@@ -44,6 +44,9 @@
 		RETURN_QTY: "الكمية المرتجعة أكبر من المتاح للإرجاع.",
 		LOYALTY_POINTS_USED: "لا يمكن إرجاع هذه الفاتورة: نقاط الولاء التي كسبها العميل منها استُخدمت في فاتورة أخرى. راجع المدير.",
 		REASON_REQUIRED: "اكتب سبب إدخال أو إخراج النقدية.",
+		DISCOUNT_REASON_REQUIRED: "الخصم أعلى من حد الكاشير: اكتب سببًا واضحًا للخصم (10 أحرف على الأقل).",
+		REASON_QUALITY: "السبب غير واضح (حروف مكررة أو كلمة واحدة أو نص تجريبي). اكتب ما حدث ولماذا.",
+		REASON_REPEATED: "كتبت نفس السبب اليوم لعملية أخرى. اكتب سبب هذه العملية.",
 		DUPLICATE_IN_PROGRESS: "الفاتورة قيد الحفظ الآن. أعد المحاولة بعد لحظات.",
 		PRICE_UNKNOWN: "لا يوجد سعر معروف لهذا الصنف وقت البيع. الفاتورة للمراجعة.",
 		PRICE_MISMATCH: "سعر الصنف تغيّر والمبلغ المدفوع لا يطابق السعر على الخادم. الفاتورة للمراجعة.",
@@ -204,6 +207,13 @@
 	const maxDisc = () => {
 		const p = (S.boot && S.boot.profile) || {};
 		return Number((p.max_discount_percent_for_me != null ? p.max_discount_percent_for_me : p.max_discount_percent) || 0);
+	};
+	// D-029 #1: the cashier cap of this POS Profile; a discount above it (a manager's) needs a written reason
+	const cashierCap = () => Number(((S.boot && S.boot.profile) || {}).max_discount_percent || 0);
+	const aboveCashierCap = (c, t) => {
+		const cap = cashierCap();
+		const eff = t && t.list ? ((t.list - t.grand) * 100) / t.list : 0;
+		return c.lines.some((l) => (l.disc || 0) > cap + 1e-9) || (c.invDisc || 0) > cap + 1e-9 || eff > cap + 0.01;
 	};
 	const cart = () => S.carts.find((c) => c.id === S.activeId) || S.carts[0];
 	const cashModes = () => ((S.boot && S.boot.payment_modes) || []).filter((m) => m.type === "Cash").map((m) => m.mode_of_payment);
@@ -1233,6 +1243,11 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
   <div class="pp-payrow pp-redeem"><span>نقاط الولاء</span><input id="pp-loy-points" inputmode="numeric" placeholder="عدد النقاط"><span id="pp-loy-available" class="pp-muted"></span></div>
   <div id="pp-redeem-offline-note" class="pp-note-off pp-hidden">${esc(REDEEM_OFFLINE_NOTE)}</div>
   <label class="pp-wa"><input type="checkbox" id="pp-pay-whatsapp"> إرسال الفاتورة على واتساب</label>
+  ${
+		aboveCashierCap(c, t)
+			? `<label class="pp-payrow pp-discreason"><span>سبب الخصم (أعلى من حد الكاشير ${fmt(cashierCap())}%)</span><textarea id="pp-disc-reason" rows="2" maxlength="500" placeholder="مثال: آخر قطعة وبها عيب بسيط"></textarea></label>`
+			: ""
+  }
  </div>
  <div class="pp-paysum">
   <div><span>المدفوع</span><b id="pp-pay-paid">0</b></div>
@@ -1307,6 +1322,8 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			gift_card: !offline && s.gcCode && s.gcAmt > 0 ? { card_code: s.gcCode, amount: s.gcAmt } : null,
 			send_whatsapp: document.getElementById("pp-pay-whatsapp").checked ? 1 : 0,
 		};
+		const dr = document.getElementById("pp-disc-reason");
+		if (dr && dr.value.trim()) p.discount_reason = dr.value.trim();
 		if (c.customer) {
 			if (c.customer.customer) p.customer = c.customer.customer;
 			p.customer_name = c.customer.customer_name;
@@ -1323,6 +1340,11 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		const bad = c.lines.find((l) => (l.disc || 0) > max + 1e-9) || (c.invDisc || 0) > max + 1e-9;
 		const eff = t.list ? ((t.list - t.grand) * 100) / t.list : 0;
 		if (bad || eff > max + 0.01) return { code: "DISCOUNT_OVER_LIMIT", detail: `${fmt(eff)}% > ${fmt(max)}%` };
+		if (aboveCashierCap(c, t)) {
+			// the server judges the reason (D-029 #1); here only that one was written
+			const dr = document.getElementById("pp-disc-reason");
+			if (!dr || dr.value.trim().length < 10) return { code: "DISCOUNT_REASON_REQUIRED", detail: `${fmt(eff)}% > ${fmt(cashierCap())}%` };
+		}
 		if (s.pays.some((p) => p.amount < 0)) return { code: "BAD_PAYLOAD", detail: "negative amount" };
 		if (s.tooHigh) return { code: "PAYMENT_TOO_HIGH", detail: `${fmt(s.change)} > ${fmt(s.cash)}` };
 		if (s.gcCode && !(s.gcAmt > 0) && !offline) return { code: "BAD_PAYLOAD", detail: "مبلغ كارت الهدية" };
