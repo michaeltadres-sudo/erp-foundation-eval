@@ -96,6 +96,10 @@ def _aggregate(fd):
     return False
 
 
+# Review 2 #11 (Q03, Sales Analytics / Item-wise Sales History / Stock Ledger): a branch user (cashier or branch
+# manager) runs no query / script report except these. Empty: the cashier works on the cashier screen only.
+REPORT_ALLOW = set()
+
 # Review 2 #4 (Q02): ERPNext's whitelisted closing helpers read any shift; a branch user may use them only for a POS
 # Profile of his own branch (a blind cashier gets none of them at all, BLOCKED_METHODS).
 CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
@@ -160,6 +164,8 @@ def before_request():
         frappe.throw(_("[PERMISSION] The PARIS limits of a POS Profile are set by the owner (System Manager) only."), frappe.PermissionError)
     if not B.is_restricted(user):
         return
+    if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
+        _refuse(_("Report {0}").format(fd.get("report_name")))
     if cmd in CLOSING_HELPERS:
         prof = fd.get("pos_profile")
         if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
