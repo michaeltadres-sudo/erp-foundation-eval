@@ -18,8 +18,24 @@ LOYAL, LOYAL_MOBILE = "TEST Loyal Customer", "01099990001"
 CREDIT, CREDIT_MOBILE, CREDIT_LIMIT = "TEST UI Credit Customer", "01099990002", 1000
 MOVE_REASON_OUT, MOVE_REASON_IN = "TEST UI Supplies", "TEST UI Float"
 MAX_DISC = 15
-# ERPNext 16 lets only Sales Manager open/close a POS shift and only Accounts User create POS sales (same as the trial).
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Accounts User", "Stock User"]
+# Least privilege, as PR #1 (CD11), PR #2 (P42) and the audit: ERPNext 16 lets only Sales Manager open/close a POS shift;
+# a TEST role grants Sales Invoice read/write/create/submit + POS Profile read (instead of Accounts User). Owner decision
+# D-025 #6 makes the accountants (Accounts User) readers of the expected drawer amount, so a cashier holding Accounts
+# User would not have a blind count: the screen's cashier must be a plain cashier.
+CASHIER_ROLE = "TEST PARIS Cashier"
+CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]
+CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
+
+
+def ensure_cashier_role():
+    if not get_list("Role", ["name"], {"name": CASHIER_ROLE}):
+        insert({"doctype": "Role", "role_name": CASHIER_ROLE, "desk_access": 1})
+    pm = "frappe.core.page.permission_manager.permission_manager."
+    for dt, ptypes in CASHIER_ROLE_PERMS.items():
+        if not get_list("Custom DocPerm", ["name"], {"parent": dt, "role": CASHIER_ROLE, "permlevel": 0}):
+            call(pm + "add", parent=dt, role=CASHIER_ROLE, permlevel=0)
+        for ptype in ptypes:
+            call(pm + "update", doctype=dt, role=CASHIER_ROLE, permlevel=0, ptype=ptype, value=1)
 
 
 def test_png(w=48, h=48, rgb=(30, 60, 120)):
@@ -95,12 +111,17 @@ def ensure_model_picture(template="TEST-M01"):
     return url
 
 
-def ensure_cashier(cashier, password):
+def ensure_cashier(cashier, password, roles=None):
+    ensure_cashier_role()
+    roles = roles or CASHIER_ROLES
+    for r in roles:
+        if not get_list("Role", ["name"], {"name": r}):
+            insert({"doctype": "Role", "role_name": r, "desk_access": 1})
     if not get_list("User", ["name"], {"name": cashier}):
         insert({"doctype": "User", "email": cashier, "first_name": "TEST", "last_name": "Cashier", "send_welcome_email": 0,
-                "new_password": password, "roles": [{"role": r} for r in CASHIER_ROLES]})
+                "new_password": password, "roles": [{"role": r} for r in roles]})
     else:
-        put(f"User/{cashier}", {"new_password": password})
+        put(f"User/{cashier}", {"new_password": password, "roles": [{"role": r} for r in roles]})
 
 
 def ensure_profile(profile, branch_wh, cashier, comp):

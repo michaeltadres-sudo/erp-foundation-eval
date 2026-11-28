@@ -20,7 +20,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from common import EVID, Report  # noqa: E402
 from erp_api import COMPANY, URL, call, get_doc, get_list, onhand  # noqa: E402
-from pos_ui_setup import CREDIT, CREDIT_LIMIT, CREDIT_MOBILE, LOYAL, MAX_DISC, MOVE_REASON_OUT, ensure_paris_pos  # noqa: E402
+from pos_ui_setup import (CASHIER_ROLES, CREDIT, CREDIT_LIMIT, CREDIT_MOBILE, LOYAL, MAX_DISC, MOVE_REASON_OUT, ensure_cashier,  # noqa: E402
+                          ensure_paris_pos, insert, put)
+
+
+def put_profile_users(profile, users):
+    put(f"POS Profile/{profile}", {"applicable_for_users": [{"user": u, "default": 1 if u == CASHIER else 0} for u in users]})
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else URL
 R = Report("paris_pos_ui")
@@ -672,7 +677,78 @@ def U18_offline_credit_over_limit_warns_and_logs(pg):
 
 
 @step
+def U18c_return_of_another_branch_with_manager_approval(pg):
+    """Owner decision D-025 #2 on the screen: a sale of another branch (TEST-WH-BR4) is not found; the cashier asks this
+    branch's manager; after the manager approves, the cashier loads that one sale by the approval number and returns a
+    piece: the stock comes back into this branch (BR3) and the refund is in this shift."""
+    other_wh, other_profile = "TEST-WH-BR4", "TEST POS UI OTHER"
+    other, mgr = "pos.ui.other@test.example", "pos.ui.manager@test.example"
+    pw2 = "Test-UI-" + uuid.uuid4().hex[:10]
+    ensure_cashier(other, pw2)
+    ensure_cashier(mgr, pw2, roles=CASHIER_ROLES + ["PARIS Branch Manager"])
+    comp = get_doc("Company", COMPANY)
+    cash_acc = call("erpnext.accounts.doctype.sales_invoice.sales_invoice.get_bank_cash_account", mode_of_payment="Cash", company=COMPANY)["account"]
+    if not get_list("POS Profile", ["name"], {"name": other_profile}):
+        insert({"doctype": "POS Profile", "__newname": other_profile, "company": COMPANY, "customer": "TEST Walk-in Customer",
+                "warehouse": f"{other_wh} - {comp['abbr']}", "currency": "EGP", "selling_price_list": "TEST RETAIL",
+                "write_off_account": comp["write_off_account"], "write_off_cost_center": comp["cost_center"], "cost_center": comp["cost_center"],
+                "account_for_change_amount": cash_acc, "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0}],
+                "applicable_for_users": [{"user": other, "default": 1}]})
+    users = [u["user"] for u in get_doc("POS Profile", PROFILE)["applicable_for_users"]]
+    if mgr not in users:      # the manager of THIS branch: listed on its POS Profile (D-025 #3)
+        put_profile_users(PROFILE, users + [mgr])
+    so = requests.Session()
+    so.post(BASE + "/api/method/login", data={"usr": other, "pwd": pw2}, timeout=60).raise_for_status()
+    so.post(f"{BASE}/api/resource/POS Opening Entry", json={"doctype": "POS Opening Entry", "period_start_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                                            "posting_date": datetime.date.today().isoformat(), "company": COMPANY, "pos_profile": other_profile,
+                                                            "user": other, "docstatus": 1,
+                                                            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]}, timeout=120)
+    bins = get_list("Bin", ["item_code", "actual_qty"], {"warehouse": f"{other_wh} - {comp['abbr']}", "actual_qty": [">=", 1]})
+    sku = next(b["item_code"] for b in sorted(bins, key=lambda b: b["item_code"]) if b["item_code"] in PRICE and b["item_code"] not in USED)
+    USED.add(sku)
+    r = so.post(f"{BASE}/api/method/{API}submit_invoice", data={"payload": json.dumps({
+        "client_uuid": str(uuid.uuid4()), "pos_profile": other_profile, "items": [{"item_code": sku, "qty": 1, "discount_percentage": 0}],
+        "payments": [{"mode_of_payment": "Cash", "amount": PRICE[sku]}]})}, timeout=300)
+    sold = (r.json().get("message") or {}).get("invoice") if r.ok else None
+    info(f"U18c other-branch sale: http {r.status_code} {sold or r.text[:200]}")
+    here0, there0 = onhand(sku, BRANCH), onhand(sku, other_wh)
+    pg.click("#pp-return-btn")
+    pg.wait_for_selector("#pp-ret.open", timeout=T)
+    pg.fill("#pp-ret-inv", sold or "x")
+    pg.click("#pp-ret-find")
+    pg.wait_for_selector("#pp-ret-request", timeout=T)
+    found_before = pg.locator(".pp-ret-invoice").count()
+    pg.fill("#pp-ret-req-reason", "TEST customer bought it in BR4")
+    pg.click("#pp-ret-request")
+    pg.wait_for_selector("#pp-ret-result[data-approval]", timeout=T)
+    approval = pg.get_attribute("#pp-ret-result", "data-approval")
+    sm = requests.Session()
+    sm.post(BASE + "/api/method/login", data={"usr": mgr, "pwd": pw2}, timeout=60).raise_for_status()
+    d = sm.post(f"{BASE}/api/method/{API}decide_return_approval", data={"approval": approval, "approve": 1, "note": "TEST receipt seen"}, timeout=120)
+    info(f"U18c manager decision: http {d.status_code} {d.text[:200]}")
+    pg.click("#pp-ret-load")
+    pg.wait_for_selector(f".pp-ret-invoice[data-invoice='{sold}']", timeout=T)
+    pg.click(f".pp-ret-invoice[data-invoice='{sold}']")
+    row = pg.get_attribute(".pp-ret-qty", "data-row")
+    pg.fill(f".pp-ret-qty[data-row='{row}']", "1")
+    pg.click("#pp-ret-submit")
+    pg.wait_for_selector("#pp-ret-result[data-return], #pp-ret-error[data-code]", timeout=T)
+    ret = pg.get_attribute("#pp-ret-result", "data-return")
+    shot(pg, "18c_cross_branch_return")
+    page_text(pg, "U18c_cross_branch_return")
+    pg.click("#pp-ret-close")
+    rdoc = get_doc("Sales Invoice", ret) if ret else {}
+    ap = get_doc("PARIS Return Approval", approval) if approval else {}
+    R.check("U18c_return_of_another_branch_with_manager_approval",
+            (bool(sold), found_before, d.status_code, rdoc.get("return_against"), rdoc.get("pos_profile"), onhand(sku, BRANCH) - here0, onhand(sku, other_wh) - there0,
+             (ap.get("status"), ap.get("decided_by"), ap.get("requested_by"), ap.get("return_invoice") == ret)),
+            (True, 0, 200, sold, PROFILE, 1, 0, ("Used", mgr, CASHIER, True)))
+
+
+@step
 def U19_close_shift(pg):
+    """Blind count (owner decision D-025 #6): the closing screen asks for the counted cash first and shows no expected
+    amount; after the closing it shows the expected amount and the difference, as the server recorded them."""
     shift = ST["shift"]
     start = get_doc("POS Opening Entry", shift["name"])["period_start_date"]
     end = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
@@ -685,19 +761,24 @@ def U19_close_shift(pg):
     expected = round(OPENING_CASH + paid_cash + moves + gift, 2)
     pg.click("#pp-close-btn")
     pg.wait_for_selector("#pp-close.open .pp-close-count[data-mode='Cash']", timeout=T)
-    shown = float(pg.get_attribute("#pp-close-expected-Cash", "data-value"))
+    before = {"expected_element": pg.locator("#pp-close-expected-Cash").count(), "blind_note": pg.locator("#pp-close-blind").count(),
+              "expected_in_text": any(x in pg.inner_text("#pp-close") for x in {f"{expected:g}", f"{expected:,.2f}".rstrip("0").rstrip("."),
+                                                                                      f"{expected:,.0f}" if expected == int(expected) else "-"})}
+    page_text(pg, "U19_before_count")
     pg.fill(".pp-close-count[data-mode='Cash']", str(expected - 20))
     pg.click("#pp-close-submit")
     pg.wait_for_selector("#pp-close-result[data-closing]", timeout=60000)
     name = pg.get_attribute("#pp-close-result", "data-closing")
+    shown = float(pg.get_attribute("#pp-close-expected-Cash", "data-value"))
+    shown_diff = float(pg.get_attribute("#pp-close-diff-Cash", "data-value"))
     shot(pg, "19_closed")
     page_text(pg, "U19_closed")
     cl = get_doc("POS Closing Entry", name) if name else {}
     cash_row = next((r for r in cl.get("payment_reconciliation", []) if r["mode_of_payment"] == "Cash"), {})
     R.check("U19_close_shift_expected_and_counted",
-            (shown, cl.get("docstatus"), cash_row.get("expected_amount"), cash_row.get("closing_amount"), cash_row.get("difference"),
+            (before, shown, shown_diff, cl.get("docstatus"), cash_row.get("expected_amount"), cash_row.get("closing_amount"), cash_row.get("difference"),
              bool(cl.get("paris_cash_difference_je")), get_doc("POS Opening Entry", shift["name"])["status"], open_shift()),
-            (expected, 1, expected, expected - 20, -20.0, True, "Closed", None))
+            ({"expected_element": 0, "blind_note": 1, "expected_in_text": False}, expected, -20.0, 1, expected, expected - 20, -20.0, True, "Closed", None))
 
 
 def main():

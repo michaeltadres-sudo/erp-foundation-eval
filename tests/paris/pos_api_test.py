@@ -218,7 +218,9 @@ ensure_user(CASHIER, CASHIER_ROLES, PW[CASHIER])
 ensure_user(CASHIER2, CASHIER_ROLES, PW[CASHIER2])
 # The manager sells in a shift of their own (P48), so they also hold the cashier roles; APPROVER_ROLE is what makes them a manager.
 ensure_user(MANAGER, CASHIER_ROLES + [APPROVER_ROLE], PW[MANAGER])
-ensure_profile(PROFILE, W, [CASHIER, CASHIER2], default_user=CASHIER)
+# Owner decision D-025 #3: a manager approves only in a branch whose POS Profile lists him, so the manager (who approves
+# PROFILE's cash moves and cancels its gift cards in P39/P40) is listed on PROFILE (branch BR4) as well as on PROFILE_B.
+ensure_profile(PROFILE, W, [CASHIER, CASHIER2, MANAGER], default_user=CASHIER)
 ensure_profile(PROFILE_B, W2, [CASHIER2, MANAGER], default_user=MANAGER)    # ERPNext: one open shift per user
 C = login(CASHIER, PW[CASHIER])
 C2 = login(CASHIER2, PW[CASHIER2])
@@ -776,6 +778,9 @@ def P32_direct_gift_card_payment_blocked():
         "doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 0, "pos_profile": PROFILE,
         "update_stock": 1, "posting_date": today, "set_warehouse": wh(W), "selling_price_list": "TEST RETAIL", "currency": "EGP",
         "taxes": [], "docstatus": 1, "account_for_change_amount": ACC["Cash"],
+        # D-025 #1: without a written reason the POS guard refuses it first (POS_API_ONLY); with one it is an allowed,
+        # logged exception, so what is left to refuse it is the gift card guard this test is about.
+        "paris_exception_reason": "TEST P32 direct invoice with a gift card payment",
         "items": [{"item_code": sku, "qty": 1, "price_list_rate": p, "rate": p, "warehouse": wh(W)}],
         "payments": [{"mode_of_payment": "Gift Card", "amount": p, "account": GC_ACC}]})
     R.check("P32_direct_gift_card_payment_blocked", (r.status_code >= 400, "GIFT_CARD_API_ONLY" in r.text), (True, True))
@@ -890,8 +895,8 @@ def P39_gift_card_cancel_and_reconcile():
     sku, p = take(min_price=200)
     ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 60)], gift_card={"card_code": code, "amount": 60}))
     after_sale = card_balance(code)
-    try:
-        call("frappe.client.cancel", doctype="Sales Invoice", name=r["invoice"])      # admin cancels the sale
+    try:   # admin cancels the sale: D-025 #1, only as a logged exception with a reason
+        call("paris_erp.pos_guard.exception_action", invoice=r["invoice"], action="cancel", reason="TEST P39 admin cancels the sale")
         cancel_sale = "cancelled"
     except Exception as e:
         cancel_sale = "refused: " + str(e)[:150]
@@ -937,16 +942,22 @@ def P41_close_shift_endpoint():
     sku, p = take(warehouse=W2)
     ok, r = api("submit_invoice", sess=C2, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=PROFILE_B))
     okm, mv = api("cash_move", sess=C2, pos_profile=PROFILE_B, direction="out", amount=50, reason=REASON_OUT)
+    # D-025 #6 blind count: the cashier's preview has no expected amount; the closing answer shows it after the count.
+    # The server's expected figure before the count is read as the branch manager (shift_summary).
     okp, pre = api("close_shift", sess=C2, pos_profile=PROFILE_B, preview=1)
-    cash_exp = next((x["expected_amount"] for x in pre["modes"] if x["mode_of_payment"] == "Cash"), None) if okp else pre
+    oks, summ = api("shift_summary", sess=M, pos_profile=PROFILE_B)
+    cash_exp = next((x["expected_amount"] for x in summ["modes"] if x["mode_of_payment"] == "Cash"), None) if oks else summ
+    blind = (pre.get("blind"), "expected_amount" in json.dumps(pre)) if okp else pre
     okc, cl = api("close_shift", sess=C2, pos_profile=PROFILE_B, counted={"Cash": OPENING_CASH + p - 50 - 20, "TEST Card": 0, "Gift Card": 0})
     doc = get_doc("POS Closing Entry", cl["closing"]) if okc else {}
     row = next((x for x in doc.get("payment_reconciliation", []) if x["mode_of_payment"] == "Cash"), {})
     R.check("P41_close_shift_endpoint",
-            (ok and okm, cash_exp, [m["name"] for m in pre["moves"]] if okp else None, doc.get("docstatus"), row.get("expected_amount"),
-             row.get("difference"), bool(doc.get("paris_cash_difference_je")), (mv or {}).get("cash_move", "?") in (doc.get("paris_cash_moves") or ""),
+            (ok and okm, cash_exp, blind, [m["name"] for m in pre["moves"]] if okp else None, doc.get("docstatus"), row.get("expected_amount"),
+             row.get("difference"), (cl or {}).get("expected", {}).get("Cash") if okc else cl, (cl or {}).get("differences", {}).get("Cash") if okc else cl,
+             bool(doc.get("paris_cash_difference_je")), (mv or {}).get("cash_move", "?") in (doc.get("paris_cash_moves") or ""),
              get_doc("POS Opening Entry", opening["name"])["status"]),
-            (True, float(OPENING_CASH + p - 50), [(mv or {}).get("cash_move")], 1, float(OPENING_CASH + p - 50), -20.0, True, True, "Closed"))
+            (True, float(OPENING_CASH + p - 50), (1, False), [(mv or {}).get("cash_move")], 1, float(OPENING_CASH + p - 50), -20.0,
+             float(OPENING_CASH + p - 50), -20.0, True, True, "Closed"))
 
 
 @test
@@ -1119,7 +1130,7 @@ def P34_desk_closing_after_cash_moves():
     """Finding 3: the native desk closing sends expected = opening + invoice payments (it does not know the cash moves and
     gift-card cash). The server overwrites it with its own figure; a tampered expected amount is still refused."""
     end = (datetime.datetime.now() + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
-    sess = api("close_shift", pos_profile=PROFILE, preview=1)
+    sess = api("shift_summary", sess=S, pos_profile=PROFILE)      # D-025 #6: the cashier's preview is blind; Administrator reads it
     sess_inv = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=OPENING["period_start_date"], end=end,
                     pos_profile=PROFILE, user=CASHIER)
     paid = {p["mode_of_payment"]: p["amount"] for p in sess_inv["payments"]}

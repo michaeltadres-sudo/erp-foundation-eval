@@ -122,3 +122,24 @@ def test_PU19_offline_time_checks():
     assert L.offline_time_problem("2026-11-27 23:00:00", now, None) == "other_day"
     assert L.offline_time_problem(None, now, start) == "missing"
     assert L.offline_time_problem("not a date", now, start) == "missing"
+
+
+def test_PU20_refund_goes_back_to_the_original_modes_in_proportion():
+    """Owner decision D-025 #4: card 100 + cash 200 refunded in three parts gives back exactly 100 by card, 200 cash."""
+    paid = {"Card": 100, "Cash": 200}
+    done = {}
+    for amount in (100, 100, 100):
+        part = L.refund_by_mode(paid, done, amount)
+        assert round(sum(part.values()), 2) == amount
+        for m, v in part.items():
+            done[m] = round(done.get(m, 0) + v, 2)
+    assert done == {"Card": 100.0, "Cash": 200.0}
+
+
+def test_PU21_refund_by_mode_never_exceeds_what_a_mode_paid():
+    assert L.refund_by_mode({"Card": 100}, {}, 40) == {"Card": 40.0}
+    assert L.refund_by_mode({"Card": 100, "Cash": 200}, {"Cash": 200}, 100) == {"Card": 100.0}
+    assert L.refund_by_mode({"Card": 100, "Cash": 50}, {}, 0) == {}
+    assert L.refund_by_mode({}, {}, 10) == {}
+    # above what every mode can give back (should not happen): the rest goes to the largest payment, nothing is lost
+    assert L.refund_by_mode({"Card": 30, "Cash": 10}, {"Card": 30, "Cash": 10}, 5) == {"Card": 5.0}

@@ -101,14 +101,35 @@ def item_source(warehouse):
 ITEMS = {}
 
 
+# Owner decision D-025 #1: with paris_erp installed, a POS sale is made only through the PARIS cashier API, or as a
+# logged exception by an Accounts Manager / System Manager with a written reason. A cashier's sale here therefore goes
+# through paris_erp.api.pos.submit_invoice (same item, price, mode and amount, in the cashier's own shift, so the closing
+# tests see exactly the same invoice and payment as before); Administrator's sales carry the exception reason.
+EXCEPTION_REASON = "TEST cash difference scenario (CI only)"
+
+
+def app_installed():
+    if "app" not in ITEMS:
+        ITEMS["app"] = bool(get_list("DocType", ["name"], {"name": "PARIS Audit Log"}))
+    return ITEMS["app"]
+
+
 def sell(profile, warehouse, mode, sess=S):
     """One piece, paid in full with one mode of payment. Returns the amount."""
     if warehouse not in ITEMS:
         ITEMS[warehouse] = item_source(warehouse)
     sku, price = next(ITEMS[warehouse])
+    if sess is not S and app_installed():
+        payload = {"client_uuid": "cd-" + secrets.token_hex(12), "pos_profile": profile, "items": [{"item_code": sku, "qty": 1, "discount_percentage": 0}],
+                   "payments": [{"mode_of_payment": mode, "amount": price}]}
+        res = call_as(sess, "paris_erp.api.pos.submit_invoice", payload=json.dumps(payload))
+        if (res or {}).get("status") != "created" or abs(float(res.get("grand_total") or 0) - float(price)) > 0.005:
+            raise RuntimeError(f"cashier API sale not created as expected: {res}")
+        return price
     insert_as(sess, {"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile,
                      "update_stock": 1, "posting_date": today, "set_warehouse": wh(warehouse), "selling_price_list": "TEST RETAIL",
                      "currency": "EGP", "taxes": [], "docstatus": 1, "account_for_change_amount": ACC["Cash"],
+                     "paris_exception_reason": EXCEPTION_REASON,
                      "items": [{"item_code": sku, "qty": 1, "price_list_rate": price, "rate": price, "warehouse": wh(warehouse)}],
                      "payments": [{"mode_of_payment": mode, "amount": price, "account": ACC[mode]}]})
     return price
