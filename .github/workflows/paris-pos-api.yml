@@ -2,7 +2,7 @@ name: paris-pos-api
 # Cashier screen server API of the paris_erp app (docs/PARIS_POS_API.md).
 #   static       ruff + the unit tests on pos_logic.py (PU*) and cash_logic.py (U*), no ERPNext
 #   integration  pinned frappe_docker + ERPNext 16.60.0 (same pin as paris-erp.yml / demo_up.sh), install the app at
-#                runtime, load the TEST dataset, then tests/paris/pos_api_test.py (P01-P34). Manual dispatch only.
+#                runtime, load the TEST dataset, then tests/paris/pos_api_test.py (P01-P37). Manual dispatch only.
 # Synthetic TEST data only; nothing here talks to any PARIS system, to WhatsApp or to any paid service.
 on:
   workflow_dispatch:
@@ -77,7 +77,7 @@ jobs:
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
-      - name: Cashier API integration tests P01-P34 (branch 4)
+      - name: Cashier API integration tests P01-P37 (branch 4)
         if: always()
         run: python3 tests/paris/pos_api_test.py
       - name: Server errors

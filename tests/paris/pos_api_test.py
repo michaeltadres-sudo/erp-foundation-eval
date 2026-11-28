@@ -613,6 +613,59 @@ def P33_user_not_on_profile_refused():
 
 
 @test
+def P35_customer_balance_endpoint_and_cache():
+    cust, unpaid = ST.get("credit_customer"), ST.get("credit_unpaid")
+    if not cust:
+        return R.check("P35_customer_balance_endpoint_and_cache", "(P10 failed: no credit customer)", "balance")
+    ok, b = api("customer_balance", customer=cust, pos_profile=PROFILE)
+    ok2, boot = api("bootstrap", pos_profile=PROFILE)
+    row = next((c for c in boot["customers"] if c["customer"] == cust), {}) if ok2 else {}
+    R.check("P35_customer_balance_endpoint_and_cache",
+            ((b["outstanding"], b["credit_limit"], b["available_credit"], bool(b["balance_as_of"])) if ok else b,
+             (row.get("outstanding"), row.get("credit_limit"), bool(row.get("balance_as_of"))) if ok2 else boot),
+            ((float(unpaid), float(DEFAULT_CREDIT), float(DEFAULT_CREDIT - unpaid), True), (float(unpaid), float(DEFAULT_CREDIT), True)))
+
+
+@test
+def P36_offline_credit_accepted_at_sync():
+    sku, p = take(min_price=200)
+    x = sale([(sku, 1, 0)], [("Cash", 50)], customer_name="TEST Offline Credit", customer_phone="01555555555", offline_created_at=now())
+    x["items"][0]["price"] = p
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
+    R.check("P36_offline_credit_accepted_at_sync",
+            (res["status"], inv.get("docstatus"), inv.get("outstanding_amount"), inv.get("paris_customer_phone"),
+             len(get_list("PARIS Sync Issue", ["name"], {"client_uuid": x["client_uuid"]})) if ok else None),
+            ("created", 1, float(p - 50), "01555555555", 0))
+
+
+@test
+def P37_offline_credit_over_limit_posted_and_logged():
+    cust = ST.get("credit_customer")
+    if not cust:
+        return R.check("P37_offline_credit_over_limit_posted_and_logged", "(P10 failed: no credit customer)", "posted")
+    ok0, b = api("customer_balance", customer=cust, pos_profile=PROFILE)
+    before = b["outstanding"] if ok0 else 0
+    lines, total = [], 0
+    while before + total <= DEFAULT_CREDIT:
+        sku, p = take(min_qty=2)
+        lines.append((sku, 2, 0))
+        total += 2 * p
+    x = sale(lines, [("Cash", 0)], customer_name="TEST Credit Buyer", customer_phone="01022222222", offline_created_at=now())
+    for ln in x["items"]:
+        ln["price"] = PRICE[ln["item_code"]]
+    ok, r = api("sync_offline", batch=[x])
+    res = r["results"][0] if ok else {"status": r}
+    inv = get_doc("Sales Invoice", res["invoice"]) if res.get("invoice") else {}
+    ok2, after = api("customer_balance", customer=cust, pos_profile=PROFILE)
+    R.check("P37_offline_credit_over_limit_posted_and_logged",
+            (res["status"], res.get("code"), inv.get("docstatus"), inv.get("customer"), inv.get("outstanding_amount"),
+             len(sync_issues(x["client_uuid"], "credit_limit_exceeded")), after["outstanding"] if ok2 else after),
+            ("created", "CREDIT_LIMIT_EXCEEDED", 1, cust, float(total), 1, float(before + total)))
+
+
+@test
 def P34_closing_counts_cash_moves_and_gift_cards():
     """Close the shift with the counted cash exactly equal to opening + sales cash + cash moves + gift-card cash:
     the PARIS closing check must accept it and post no cash difference."""
