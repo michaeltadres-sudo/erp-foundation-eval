@@ -147,6 +147,7 @@ def cached_item(pg, code):
 
 
 def queue(pg):
+    """The queue as stored in IndexedDB (read from the database, not from the screen's memory)."""
     return pg.evaluate("() => window.parisPOS.queueAll()")
 
 
@@ -527,6 +528,7 @@ def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
         pg.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
     except Exception as e:  # noqa: BLE001
         reload_ok, err = False, str(e)[:300]
+    info("offline reload served by: " + str(pg.evaluate("() => navigator.serviceWorker && navigator.serviceWorker.controller ? 'service worker ' + navigator.serviceWorker.controller.scriptURL : 'no service worker'") if reload_ok else "-"))
     shot(pg, "17_offline_reloaded")
     page_text(pg, "U17_offline_reloaded")
     q2 = [x for x in queue(pg) if x["client_uuid"] == u] if reload_ok else []
@@ -535,15 +537,17 @@ def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
             ("queued", ["pending"], 0, True, ["pending"], ""))
     ctx.set_offline(False)
     pg.wait_for_selector("#pp-net[data-online='1']", timeout=60000)
-    pg.wait_for_function("(u) => window.parisPOS.queueAll().then(q => q.some(x => x.client_uuid === u && x.status === 'synced'))",
+    pg.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced')",
                          arg=u, timeout=60000, polling=1000)
     # A lost answer: the screen did not hear back and sends the same invoice again. The server must not create a second one.
     pg.evaluate("(u) => window.parisPOS.markPendingForRetry(u)", u)
     pg.click("#pp-sync-btn")
-    pg.wait_for_function("(u) => window.parisPOS.queueAll().then(q => q.some(x => x.client_uuid === u && x.status === 'synced' && x.attempts >= 2))",
+    pg.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced' && x.attempts >= 2)",
                          arg=u, timeout=60000, polling=1000)
     rows = invoices({"paris_client_uuid": u})
     shot(pg, "17_synced")
+    if pg.locator("#pp-sync-close").count():
+        pg.click("#pp-sync-close")
     R.check("U17c_offline_invoice_synced_exactly_once", ([(r["docstatus"], r["grand_total"]) for r in rows],
                                                           [x["status"] for x in queue(pg) if x["client_uuid"] == u]),
             ([(1, float(PRICE[sku]))], ["synced"]))
@@ -581,7 +585,7 @@ def U18_offline_credit_over_limit_warns_and_logs(pg):
     pg.click("#pp-done-new")
     ctx.set_offline(False)
     pg.wait_for_selector("#pp-net[data-online='1']", timeout=60000)
-    pg.wait_for_function("(u) => window.parisPOS.queueAll().then(q => q.some(x => x.client_uuid === u && x.status !== 'pending'))",
+    pg.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status !== 'pending')",
                          arg=u, timeout=60000, polling=1000)
     q = [x for x in queue(pg) if x["client_uuid"] == u][0]
     pg.click("#pp-sync-btn")

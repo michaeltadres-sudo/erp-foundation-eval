@@ -1,5 +1,5 @@
 """Prepare ERPNext for the hands-on cashier trial: one POS profile on branch 1 and one limited cashier account.
-Usage: trial_erpnext.py native|posawesome   (password comes from the CASHIER_PW environment variable)
+Usage: trial_erpnext.py native|posawesome|paris   (password comes from the CASHIER_PW environment variable)
 Creates no sales and opens no shift, so the person testing starts from the same stock in every system."""
 import os
 import sys
@@ -11,13 +11,41 @@ from erp_setup import ensure_pos_masters
 
 MODE, PW = sys.argv[1], os.environ["CASHIER_PW"]
 CASHIER, CUST = "cashier@test.example", "TEST Walk-in Customer"
+
 # ERPNext 16 lets only Sales Manager open/close a POS shift and only Accounts User create POS sales.
 ROLES = ["Sales User", "Sales Manager", "Accounts User", "Stock User"]
-PROFILE = "TEST POS BR1" if MODE == "native" else "TEST PA BR1"
+PROFILE = "TEST POS BR1" if MODE == "native" else "TEST PA BR1"   # paris: TEST PARIS BR1 (paris_trial below)
 
 
 def check(name, actual, want):
     print(f"CHECK trial {name}={'PASS' if actual == want else 'FAIL'} expected={want} actual={actual}", flush=True)
+
+
+def paris_trial():
+    """trial/TARGET = paris: the PARIS cashier screen (paris_erp app) on branch 1."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "paris"))
+    from pos_ui_setup import ensure_paris_pos
+
+    out = ensure_paris_pos("TEST PARIS BR1", "TEST-WH-BR1", CASHIER, PW)
+    print(f"INFO trial paris setup: {out}", flush=True)
+    c = requests.Session()
+    r = c.post(URL + "/api/method/login", data={"usr": CASHIER, "pwd": PW}, timeout=60)
+    check("cashier_can_log_in", r.status_code, 200)
+    roles = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": CASHIER, "parenttype": "User"}, parent="User"))
+    check("cashier_is_not_an_administrator", [x for x in roles if x in ("System Manager", "Administrator")], [])
+    b = c.post(URL + "/api/method/paris_erp.api.pos.bootstrap", data={"pos_profile": "TEST PARIS BR1"}, timeout=300)
+    items = len((b.json().get("message") or {}).get("items", [])) if b.ok else 0
+    check("cashier_bootstrap_has_items", (b.status_code, items > 0), (200, True))
+    sw = c.get(URL + "/paris-pos-sw.js", timeout=60)
+    check("service_worker_served", (sw.status_code, "javascript" in sw.headers.get("content-type", "")), (200, True))
+    check("cashier_page_paris-pos_opens", c.get(URL + "/desk/paris-pos", timeout=120).status_code, 200)
+    stock = sum(b["actual_qty"] for b in get_list("Bin", ["actual_qty"], {"warehouse": wh("TEST-WH-BR1")}))
+    check("branch_1_stock_untouched", int(stock), 1060)
+
+
+if MODE == "paris":
+    paris_trial()
+    sys.exit(0)
 
 
 ensure_pos_masters(CUST)
