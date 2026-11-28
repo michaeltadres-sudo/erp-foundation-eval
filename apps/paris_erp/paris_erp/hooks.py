@@ -66,7 +66,14 @@ doc_events = {
     },
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
     "POS Profile": {
+        "validate": "paris_erp.roles.validate_pos_profile",       # D-026 #5: a cashier is never an accountant
         "on_update": "paris_erp.branch.on_pos_profile_change",
+    },
+    "User": {
+        "validate": "paris_erp.roles.validate_user",
+    },
+    "Role Profile": {
+        "validate": "paris_erp.roles.validate_role_profile",
     },
 }
 
