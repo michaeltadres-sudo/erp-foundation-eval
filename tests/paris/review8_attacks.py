@@ -139,7 +139,7 @@ def new_profile(name, users, customer):
             "account_for_change_amount": CASH_ACC,
             "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
                          {"mode_of_payment": "Gift Card", "default": 0}],
-            "applicable_for_users": [{"user": U[u], "default": 1} for u in users],
+            "applicable_for_users": [{"user": U[u], "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
             "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 500,
             "paris_limit_change_reason": f"TEST review8 profile {name} for the reviewer attack run"}
     r = S.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
@@ -195,7 +195,7 @@ for k, roles in (("pc", ["PARIS Cashier"]), ("mg", ["PARIS Cashier", "PARIS Bran
                  ("ly", ["PARIS Cashier"]), ("lg", ["PARIS Cashier"]), ("lz", [])):
     new_user(k, roles)
 CUST8, CUST8M, CUST8N = new_customer("pc"), new_customer("mg"), new_customer("m2")
-P8 = new_profile(f"TEST R8 BR4 {TAG}", ["pc", "mg", "m2", "ly"], CUST8)
+P8 = new_profile(f"TEST R8 BR4 {TAG}", ["pc", "mg", "m2", "ly"], CUST8)     # default profile of the first user only (ERPNext)
 P8M = new_profile(f"TEST R8 BR4 MG {TAG}", ["mg"], CUST8M)
 P8N = new_profile(f"TEST R8 BR4 M2 {TAG}", ["m2"], CUST8N)
 P8L = new_profile(f"TEST R8 BR4 LEGACY {TAG}", ["lg"], CUST8)
@@ -230,7 +230,7 @@ def K01_list_a_user_holding_forbidden_roles():
             row = {"doctype": "POS Profile User", "parent": P8, "parenttype": "POS Profile", "parentfield": "applicable_for_users", "user": U[x], "default": 0}
             prof = get_doc("POS Profile", P8)
             users = [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]]
-            st, tx = req(sess, "PUT", f"/api/resource/POS Profile/{P8}", json={"applicable_for_users": users + [{"user": U[x]}]})
+            st, tx = req(sess, "PUT", f"/api/resource/POS Profile/{P8}", json={"applicable_for_users": users + [{"user": U[x], "default": 0}]})
             t[f"{who} {x} parent PUT"] = code(st, tx)
             st, tx = meth(sess, "frappe.client.insert", doc=json.dumps(row))
             t[f"{who} {x} client.insert child"] = code(st, tx)
@@ -263,8 +263,8 @@ def K02_give_a_listed_user_a_forbidden_role():
     st, tx = req(S, "PUT", f"/api/resource/User/{U['lz']}", json={"role_profiles": [{"role_profile": rp}]})
     info(f"K02 lz gets role profile: {st} {short(tx)[:160]} roles={roles_of(U['lz'])}")
     prof = get_doc("POS Profile", P8)
-    st, tx = req(S, "PUT", f"/api/resource/POS Profile/{P8}", json={"applicable_for_users": [{"user": r["user"]} for r in prof["applicable_for_users"]] +
-                                                                    [{"user": U["lz"]}]})
+    st, tx = req(S, "PUT", f"/api/resource/POS Profile/{P8}", json={"applicable_for_users": [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]] +
+                                                                    [{"user": U["lz"], "default": 0}]})
     info(f"K02 lz listed on {P8}: {st} {short(tx)[:160]}")
     t["setup lz listed with PARIS Branch Manager from a role profile"] = (code(st, tx), "PARIS Branch Manager" in roles_of(U["lz"]))
     def given(x, label, st, tx):
@@ -309,8 +309,8 @@ def K03_system_manager_exception():
     t = {}
     u = new_user("smx", ["System Manager", "Stock Manager", "Accounts Manager"])
     prof = get_doc("POS Profile", P8N)
-    st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{P8N}", json={"applicable_for_users": [{"user": r["user"]} for r in prof["applicable_for_users"]] +
-                                                                              [{"user": u}]})
+    st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{P8N}", json={"applicable_for_users": [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]] +
+                                                                              [{"user": u, "default": 0}]})
     t["sm2 lists a System Manager + Stock Manager + Accounts Manager"] = code(st, tx)
     st, tx = req(SS["acm"], "PUT", f"/api/resource/User/{U['pc']}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "System Manager"}]})
     t["acm gives a cashier System Manager"] = "denied" if st >= 400 else "ok"
