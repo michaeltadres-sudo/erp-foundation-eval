@@ -21,6 +21,13 @@ from common import EVID, Report  # noqa: E402
 from erp_api import S, URL, call, get_doc, get_list  # noqa: E402
 
 R = Report("paris_review3rt")
+# Review 6: a keep-alive connection the server closed between two polls ("RemoteDisconnected", run 46180621750) is retried
+# instead of ending K01; any retry is printed, so a real server restart would still show in the log.
+from requests.adapters import HTTPAdapter  # noqa: E402
+from urllib3.util.retry import Retry  # noqa: E402
+
+S.mount(URL, HTTPAdapter(max_retries=Retry(total=3, connect=3, read=3, other=3, status=0, allowed_methods=None, backoff_factor=1,
+                                           raise_on_status=False)))
 COMPOSE = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split()
 JOB_METHOD = "paris_erp.exceptions_report.scheduled_digest"
 TAG = secrets.token_hex(3).upper()
