@@ -284,7 +284,8 @@ ensure_profile(PM, W, [AM1], AM1)
 ensure_profile(PL1, W, [AC4], AC4)
 ensure_profile(PL2, W, [AC6], AC6)
 ensure_profile(PL3, W, [AC7], AC7)
-try_setup("PL2 own shift limit", lambda: put(f"POS Profile/{PL2}", {"paris_cash_out_shift_cap": PL2_LIMIT}))
+try_setup("PL2 own shift limit", lambda: put(f"POS Profile/{PL2}", {"paris_cash_out_shift_cap": PL2_LIMIT,     # D-027 B: a change needs a reason
+                                                                      "paris_limit_change_reason": "TEST BR4 L2 gets its own lower shift limit"}))
 C1, C2, C3, M1 = (login(u, PW[u]) for u in (AC1, AC2, AC3, AM1))
 ACCS, ACCM, OWN = (login(u, PW[u]) for u in (AACC, AACM, AOWN))
 C4, C6, C7 = (login(u, PW[u]) for u in (AC4, AC6, AC7))
@@ -1292,9 +1293,9 @@ def C13_shift_limit_default_and_owner_configuration():
     """D-026 #1: the per-shift cash-out limit is 1,500 by default and the owner (System Manager) changes it centrally;
     the change reaches the cashier screen (C12: nobody else can change it)."""
     b0 = api("bootstrap", pos_profile=P1)
-    st = put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": 1600})
+    st = put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": 1600, "limit_change_reason": "TEST C13 owner raises the shift limit for the sale week"})
     b1 = api("bootstrap", pos_profile=P1)
-    put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": SHIFT_LIMIT_DEFAULT})
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": SHIFT_LIMIT_DEFAULT, "limit_change_reason": "TEST C13 sale week over, shift limit back to default"})
     b2 = api("bootstrap", pos_profile=P1)
     lim = lambda b: b[1]["profile"].get("cash_out_shift_limit") if b[0] else b[1]  # noqa: E731
     R.check("C13_shift_limit_default_and_owner_configuration", (lim(b0), st, lim(b1), lim(b2)), (SHIFT_LIMIT_DEFAULT, 200, 1600.0, SHIFT_LIMIT_DEFAULT))
@@ -1397,9 +1398,9 @@ def C15_profile_limits_are_owner_only():
         t[f"chief_accountant_set_value {f}"] = denied(rest(ACCM, "method", "frappe.client.set_value", form={"doctype": "POS Profile", "name": PL1,
                                                                                                          "fieldname": f, "value": v})[0])
     t["unchanged"] = {k: get_doc("POS Profile", PL1).get(k) for k in before} == before
-    st = put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": 450})
+    st = put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": 450, "paris_limit_change_reason": "TEST C15 owner lowers the BR4 L1 cash move cap"})
     t["owner_changes"] = (st, get_doc("POS Profile", PL1).get("paris_cash_move_cap"))
-    put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": before["paris_cash_move_cap"]})
+    put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": before["paris_cash_move_cap"], "paris_limit_change_reason": "TEST C15 BR4 L1 cash move cap restored"})
     R.check("C15_profile_limits_are_owner_only", t, dict({k: "denied" for k in t if k.startswith("chief")}, unchanged=True, owner_changes=(200, 450.0)))
 
 
@@ -1559,10 +1560,10 @@ def E06_gift_card_maximum():
     res = parallel([lambda x=x, pr=pr: api("gift_card_topup", sess=x, pos_profile=pr, card_code=code2, amount=60)
                     for x, pr in ((login(AC1, PW[AC1]), P1), (login(AC3, PW[AC3]), P1T2), (login(AC1, PW[AC1]), P1))])
     t["parallel_topups"] = (sorted(out(x) for x in res), card(code2))
-    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": 6000})
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": 6000, "limit_change_reason": "TEST E06 owner raises the gift card maximum for the holidays"})
     c3, r3 = issue(5500)
     t["owner_raised_max"] = out((bool(c3), r3)) if c3 else r3
-    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX})
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX, "limit_change_reason": "TEST E06 gift card maximum back to the default"})
     t["back_to_default"] = out(api("gift_card_issue", pos_profile=P1, amount=5500, mode_of_payment="Cash"))
     t["ledger"] = reconcile_bad()
     info(f"E06 {t}")
@@ -2057,6 +2058,190 @@ def G07_customer_data_is_chain_wide():
     R.check("G07_customer_data_is_chain_wide_observed",
             (LOYAL_A in names and CRED in names, lb, cb[1].get("credit_limit") if cb[0] else cb[1]),
             (True, "ok", 500.0))
+
+
+# =============================================================== H. Owner's daily exceptions report (D-027 B)
+AOWNER = "aud.parisowner@test.example"        # holds PARIS Owner only (no System Manager)
+EXC = "paris_erp.exceptions_report."
+H = {}
+KINDS = ("pos_exception", "limit_change", "exceptional_discount", "refund_mode_override", "return_approval", "return_approval_used",
+         "cross_branch_approval", "authority_change", "cash_limit_approval")
+ROW_KEYS = {"log", "timestamp", "employee", "branch", "transaction", "action", "before", "after", "reason"}
+
+
+def code_of(sess, verb, path, body=None, form=None):
+    """'ok' when accepted, else the PARIS [CODE] of the refusal (or http<status>)."""
+    if verb == "method":
+        r = sess.post(f"{URL}/api/method/{path}", data=form or {}, timeout=300)
+    else:
+        r = sess.request(verb, f"{URL}/api/resource/{path}", json=body, timeout=300)
+    if r.status_code < 400:
+        return "ok"
+    m = re.search(r"\[([A-Z_]{3,})\]", r.text)
+    return m.group(1) if m else f"http{r.status_code}"
+
+
+def owner_session():
+    if "owner" not in H:
+        pw = "Test-" + secrets.token_hex(8)
+        try_setup("PARIS Owner user", lambda: ensure_user(AOWNER, ["PARIS Owner"], pw))
+        H["owner"] = login(AOWNER, pw)
+    return H["owner"]
+
+
+def online_sale(sess=None, profile=P1, warehouse=W, disc=0):
+    sku, p = take(warehouse=warehouse)
+    paid = round(p * (1 - disc / 100), 2)
+    ok, r = api("submit_invoice", sess=sess, payload=sale([(sku, 1, disc)], [("Cash", paid)], profile=profile))
+    return (r["invoice"], sku) if ok else (None, r)
+
+
+def cancel_as(sess, invoice, reason):
+    return code_of(sess, "method", "paris_erp.pos_guard.exception_action", form={"invoice": invoice, "action": "cancel", "reason": reason})
+
+
+@test
+def H01_reasons_are_judged_by_the_server():
+    """D-027 B: an exception reason is refused when it is a repeated character or a short pattern, a placeholder, one
+    word, or the very same reason the same person already gave today for another document; a real reason passes. The
+    same applies to return approval requests, limit changes (which also need a NEW reason each time) and branch
+    authorities."""
+    t = {}
+    s1, _ = online_sale()
+    for label, txt in (("repeated_char", "aaaaaaaaaa"), ("dots", ".........."), ("pattern", "abcabcabcabc"), ("placeholder", "test test test"),
+                       ("one_word", "cancellation"), ("too_short", "wrong")):
+        t[f"exception {label}"] = cancel_as(ACCM, s1, txt)
+    good = "TEST H01 customer paid twice at the till, sale cancelled"
+    t["exception good reason"] = cancel_as(ACCM, s1, good)
+    s2, _ = online_sale()
+    t["same reason, same person, other sale"] = cancel_as(ACCM, s2, good)
+    t["same words, other person"] = cancel_as(OWN, s2, good)
+    # return approval request (cashier)
+    o1, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
+    o2, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
+    t["return request placeholder"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason="xxxxxxxxxx"))
+    t["return request one word"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason="exchange"))
+    rr = "TEST H01 customer bought it in BR5, wrong size"
+    t["return request good"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason=rr))
+    t["return request repeated"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o2, reason=rr))
+    H["return_request"] = (o1, rr)
+    # limit change on a configured profile (owner)
+    cap0 = get_doc("POS Profile", PL3).get("paris_cash_move_cap")
+    t["limit without reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610})
+    t["limit placeholder reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610, "paris_limit_change_reason": "aaaaaaaaaa"})
+    lr = "TEST H01 BR4 terminal 3 pays the supplier in cash this week"
+    t["limit good reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610, "paris_limit_change_reason": lr})
+    t["limit value"] = get_doc("POS Profile", PL3).get("paris_cash_move_cap")
+    t["limit again with the old reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 620})
+    t["limit restored"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": cap0,
+                                                                   "paris_limit_change_reason": "TEST H01 supplier week over, cap back to normal"})
+    H["limit"] = (PL3, cap0, lr)
+    t["settings without reason"] = code_of(OWN, "PUT", "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX + 1})
+    t["settings unchanged"] = settings().get("gift_card_max_balance")
+    # branch authority
+    t["authority placeholder reason"] = code_of(OWN, "POST", "PARIS Branch Authority", {"user": AM1, "warehouse": wh(W2), "reason": "aaaaaaaaaa"})
+    info(f"H01 {t}")
+    R.check("H01_reasons_are_judged_by_the_server", t, {
+        "exception repeated_char": "REASON_QUALITY", "exception dots": "REASON_QUALITY", "exception pattern": "REASON_QUALITY",
+        "exception placeholder": "REASON_QUALITY", "exception one_word": "REASON_QUALITY", "exception too_short": "EXCEPTION_REASON_REQUIRED",
+        "exception good reason": "ok", "same reason, same person, other sale": "REASON_REPEATED", "same words, other person": "ok",
+        "return request placeholder": "REASON_QUALITY", "return request one word": "REASON_QUALITY", "return request good": "pending_approval",
+        "return request repeated": "REASON_REPEATED",
+        "limit without reason": "LIMIT_REASON_REQUIRED", "limit placeholder reason": "REASON_QUALITY", "limit good reason": "ok", "limit value": 610.0,
+        "limit again with the old reason": "LIMIT_REASON_REQUIRED", "limit restored": "ok",
+        "settings without reason": "LIMIT_REASON_REQUIRED", "settings unchanged": GIFT_MAX,
+        "authority placeholder reason": "REASON_QUALITY"})
+
+
+@test
+def H02_every_exception_kind_is_in_the_owners_report():
+    """D-027 B: the owner's report for the day lists every kind of out-of-policy action of this run (POS exceptions incl.
+    a closing cancel, limit changes, an exceptional discount, a refund mode override, return approvals and their use,
+    cross-branch actions, authority grants, cash limit approvals), each row with employee, branch, transaction, action,
+    value before and after, reason and timestamp."""
+    disc = MAX_DISC + 5
+    inv, sku = online_sale(sess=M1, profile=PM, disc=disc)
+    r = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    rows = r.json().get("message", {}).get("rows", []) if r.status_code < 400 else []
+    t = {"http": r.status_code}
+    kinds = {x.get("event") for x in rows}
+    t["kinds missing"] = sorted(k for k in KINDS if k not in kinds)
+    t["rows missing a column"] = [x.get("log") for x in rows if not ROW_KEYS <= set(x)][:5]
+    t["rows without before/after"] = [(x.get("event"), x.get("log")) for x in rows if x.get("before") is None or x.get("after") is None][:5]
+    t["rows without timestamp or employee"] = [x.get("log") for x in rows if not x.get("timestamp") or not x.get("employee")][:5]
+    t["no duplicate rows"] = len({x.get("log") for x in rows}) == len(rows)
+    t["every log of today is a row"] = sorted(x["name"] for x in get_list("PARIS Audit Log", ["name"], {"logged_at": [">=", f"{today} 00:00:00"]})) == sorted(
+        x.get("log") for x in rows)
+    dsc = [x for x in rows if x.get("event") == "exceptional_discount" and x.get("reference_name") == inv]
+    t["exceptional discount"] = [(x["employee"], x["branch"], (x["after"] or {}).get("discounts"), (x["before"] or {}).get("cashier_cap_percent")) for x in dsc]
+    pl, cap0, lr = H.get("limit", (PL3, None, None))
+    lim = [x for x in rows if x.get("event") == "limit_change" and x.get("reference_name") == pl and x.get("reason") == lr]
+    t["limit change"] = [(x["employee"], (x["before"] or {}).get("paris_cash_move_cap"), (x["after"] or {}).get("paris_cash_move_cap")) for x in lim]
+    st = [x for x in rows if x.get("event") == "limit_change" and x.get("reference_doctype") == "PARIS Settings"
+          and (x.get("after") or {}).get("cash_out_shift_limit") == 1600]
+    t["settings change"] = [(x["employee"], (x["before"] or {}).get("cash_out_shift_limit"), bool(x.get("reason"))) for x in st]
+    t["closing cancel"] = any(x.get("event") == "pos_exception" and x.get("reference_doctype") == "POS Closing Entry" and "cancel" in (x.get("action") or "")
+                              and (x.get("after") or {}).get("state") == "cancelled" for x in rows)
+    exc = [x for x in rows if x.get("event") == "pos_exception" and x.get("reason") == "TEST H01 customer paid twice at the till, sale cancelled"]
+    t["pos exception"] = [(x["employee"], x["branch"], (x["before"] or {}).get("state"), (x["after"] or {}).get("state")) for x in exc]
+    info(f"H02 {t}")
+    R.check("H02_every_exception_kind_is_in_the_owners_report", t, {
+        "http": 200, "kinds missing": [], "rows missing a column": [], "rows without before/after": [], "rows without timestamp or employee": [],
+        "no duplicate rows": True, "every log of today is a row": True,
+        "exceptional discount": [(AM1, wh(W), {sku: disc}, MAX_DISC)] if inv else "sale refused",
+        "limit change": [(AOWN, float(CAP), 610.0)], "settings change": [(AOWN, SHIFT_LIMIT_DEFAULT, True)], "closing cancel": True,
+        "pos exception": [(AACM, wh(W), "submitted", "cancelled"), (AOWN, wh(W), "submitted", "cancelled")]})
+
+
+@test
+def H03_the_report_is_for_the_owner_only():
+    """D-027 B: only the owner (System Manager or PARIS Owner) reads the daily report and the digests; a cashier, a branch
+    manager, an accountant and the chief accountant cannot; nobody writes or deletes a digest by hand."""
+    own2 = owner_session()
+    t = {}
+    for who, sess in (("cashier", C1), ("branch manager", M1), ("accountant", ACCS), ("chief accountant", ACCM), ("guest", GUEST)):
+        t[f"{who} report"] = denied(rest(sess, "method", f"{EXC}daily_exceptions", form={"day": today})[0])
+        t[f"{who} digest list"] = hidden(sess, "frappe.client.get_list", doctype="PARIS Exceptions Digest", fields='["name"]')
+        t[f"{who} builds digest"] = denied(rest(sess, "method", f"{EXC}run_daily_digest", form={"day": today})[0])
+    t["System Manager report"] = rest(OWN, "method", f"{EXC}daily_exceptions", form={"day": today})[0]
+    t["PARIS Owner report"] = rest(own2, "method", f"{EXC}daily_exceptions", form={"day": today})[0]
+    t["PARIS Owner builds digest"] = rest(own2, "method", f"{EXC}run_daily_digest", form={"day": today})[0]
+    name = f"EXC-{today}"
+    t["PARIS Owner reads digest"] = rest(own2, "GET", f"PARIS Exceptions Digest/{name}")[0]
+    t["owner writes digest"] = denied(rest(OWN, "PUT", f"PARIS Exceptions Digest/{name}", {"row_count": 0})[0])
+    t["owner creates digest"] = denied(rest(OWN, "POST", "PARIS Exceptions Digest", {"day": "2001-01-01", "row_count": 0})[0])
+    t["owner deletes digest"] = denied(rest(OWN, "method", "frappe.client.delete", form={"doctype": "PARIS Exceptions Digest", "name": name})[0])
+    info(f"H03 {t}")
+    exp = {k: ("hidden" if k.endswith("digest list") else "denied") for k in t if not k.startswith(("System", "PARIS", "owner"))}
+    exp.update({"System Manager report": 200, "PARIS Owner report": 200, "PARIS Owner builds digest": 200, "PARIS Owner reads digest": 200,
+                "owner writes digest": "denied", "owner creates digest": "denied", "owner deletes digest": "denied"})
+    R.check("H03_the_report_is_for_the_owner_only", t, exp)
+
+
+@test
+def H04_daily_digest_covers_exactly_one_day_once():
+    """D-027 B: the scheduled digest (same code as run_daily_digest) holds exactly the log rows of its day, once each; a
+    second run rewrites the same digest (no second digest, no duplicate row); the day before holds none of today's rows;
+    a future day is refused."""
+    def run(day):
+        r = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": day}, timeout=300)
+        return r.json().get("message") if r.status_code < 400 else {"error": r.status_code}
+    yday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    a, b = run(today), run(today)
+    y = run(yday)
+    rep = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    rows = rep.json().get("message", {}).get("rows", []) if rep.status_code < 400 else []
+    logs_today = sorted(x["name"] for x in get_list("PARIS Audit Log", ["name"], {"logged_at": [">=", f"{today} 00:00:00"]}))
+    t = {"same digest": (a.get("digest"), b.get("digest")), "no duplicate": len(set(b.get("logs") or [])) == len(b.get("logs") or []),
+         "exactly today's logs": sorted(b.get("logs") or []) == logs_today, "row_count": b.get("row_count") == len(logs_today) == len(rows),
+         "one digest for today": len(get_list("PARIS Exceptions Digest", ["name"], {"day": today})),
+         "yesterday has none of today's": not (set(y.get("logs") or []) & set(logs_today)), "yesterday digest": y.get("digest"),
+         "future refused": "error" in run(tomorrow)}
+    info(f"H04 {t} ({len(logs_today)} rows today)")
+    R.check("H04_daily_digest_covers_exactly_one_day_once", t, {
+        "same digest": (f"EXC-{today}", f"EXC-{today}"), "no duplicate": True, "exactly today's logs": True, "row_count": True,
+        "one digest for today": 1, "yesterday has none of today's": True, "yesterday digest": f"EXC-{yday}", "future refused": True})
 
 
 # =============================================================== closing check last (state after all attacks)

@@ -269,18 +269,23 @@ def P03_audit_log_cannot_be_changed_or_deleted():
 
 @test
 def P04_exception_path_is_logged():
-    """Accounts Manager posts a POS sale by REST with a 10-character reason (allowed by design): it must be logged."""
+    """Accounts Manager posts a POS sale by REST with a 10-character reason (allowed by design): it must be logged.
+    Updated for D-027 B (owner decision after this review): a placeholder reason such as 'aaaaaaaaaa' is now refused by
+    the server; the exception path itself is checked with a real reason and must still be logged."""
     s4, p4 = take(W)
     before = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
     si = {"doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "is_pos": 1, "pos_profile": P4, "update_stock": 1, "set_warehouse": wh(W),
           "currency": "EGP", "selling_price_list": "TEST RETAIL", "docstatus": 1, "paris_exception_reason": "aaaaaaaaaa",
           "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}],
           "payments": [{"mode_of_payment": "Cash", "amount": 1, "account": CASH_ACC}], "account_for_change_amount": CASH_ACC}
-    st, tx = res(SS["acm"], "POST", "Sales Invoice", si)
+    st0, tx0 = res(SS["acm"], "POST", "Sales Invoice", si)
+    mid = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
+    st, tx = res(SS["acm"], "POST", "Sales Invoice", dict(si, paris_exception_reason="reviewer P04: head office keys in a paper receipt"))
     after = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
-    info(f"P04 accountant REST sale at 1 EGP with reason 'aaaaaaaaaa': {st} {short(tx)}; logs {before}->{after}")
-    R.check("P04_exception_path_is_logged", {"accountant_rest_sale_at_1_egp": word(st), "logged": after - before >= 1},
-            {"accountant_rest_sale_at_1_egp": "ALLOWED", "logged": True})
+    info(f"P04 accountant REST sale at 1 EGP with reason 'aaaaaaaaaa': {st0} {short(tx0)}; with a real reason: {st} {short(tx)}; logs {before}->{mid}->{after}")
+    R.check("P04_exception_path_is_logged", {"placeholder_reason": word(st0), "placeholder_not_logged": mid == before,
+                                             "accountant_rest_sale_at_1_egp": word(st), "logged": after - mid >= 1},
+            {"placeholder_reason": "denied", "placeholder_not_logged": True, "accountant_rest_sale_at_1_egp": "ALLOWED", "logged": True})
 
 
 @test

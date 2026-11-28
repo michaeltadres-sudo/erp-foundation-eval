@@ -174,13 +174,14 @@ def closing_doc(opening, sess=S, counted=None, client_diff=None, expected_bump=N
            "pos_invoices": [{"pos_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"], "grand_total": i["grand_total"],
                              "is_return": i["is_return"], "return_against": i["return_against"]} for i in inv if i["doctype"] == "POS Invoice"],
            # D-026 #2: outside the PARIS close_shift, a closing is a logged exception of the owner (ignored without the app)
-           "paris_exception_reason": CLOSING_REASON}
+           "paris_exception_reason": f"{CLOSING_REASON}, closing {next(_CLOSING_NO)}"}
     if amended_from:
         doc["amended_from"] = amended_from
     return doc, expected
 
 
 CLOSING_REASON = "TEST cash difference closing scenario (CI only)"
+_CLOSING_NO = iter(range(1, 10**6))     # D-027 B: one reason per closing (the same reason twice a day is refused)
 ADMIN_FOR = {}
 
 

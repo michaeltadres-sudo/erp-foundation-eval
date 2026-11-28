@@ -154,3 +154,36 @@ def test_PU22_approval_binds_lines_qty_and_amount():
     assert L.approval_violation(approved, {"r2": 2.5}, 10.0, 300.0)[0] == "APPROVAL_LINES"
     assert L.approval_violation(approved, {"r1": 1.0}, 100.02, 100.0)[0] == "APPROVAL_AMOUNT"
     assert L.approval_violation(approved, {"r1": 1.0}, 100.005, 100.0) is None
+
+
+# D-027 B: reason quality and the day of the exceptions report (paris_erp/reason_rules.py, pure)
+def _rules():
+    from paris_erp import reason_rules
+    return reason_rules
+
+
+@pytest.mark.parametrize("text", ["aaaaaaaaaa", "..........", "abababababab", "abcabcabcabc", "test test test", "TEST TEST!!!!!",
+                                  "no reason!!", "n/a n/a n/a", "1234567890", "cancellation", "تجربة تجربة", "-- xxx -- xxx --"])
+def test_PU23_trivial_reasons_are_refused(text):
+    assert _rules().problem(text, 10)[0] == "REASON_QUALITY", text
+
+
+@pytest.mark.parametrize("text", ["", "   ", "short", "wrong it"])
+def test_PU23b_short_reasons_are_refused(text):
+    assert _rules().problem(text, 10)[0] == "REASON_REQUIRED", text
+
+
+@pytest.mark.parametrize("text", ["customer paid twice, sale cancelled", "TEST accountant review of an offline sale",
+                                  "card terminal down, refund in cash", "العميل دفع مرتين والفاتورة ملغاة", "wrong size, BR5 sale"])
+def test_PU24_real_reasons_pass_and_compare_as_the_same(text):
+    R = _rules()
+    assert R.problem(text, 10) is None, text
+    assert R.normalize(text.upper() + "  .") == R.normalize(text)
+
+
+def test_PU25_one_day_is_midnight_to_midnight():
+    R = _rules()
+    assert R.day_bounds("2026-11-28") == ("2026-11-28 00:00:00", "2026-11-29 00:00:00")
+    assert R.day_bounds("2026-12-31") == ("2026-12-31 00:00:00", "2027-01-01 00:00:00")
+    assert R.in_day("2026-11-28 00:00:00", "2026-11-28") and R.in_day("2026-11-28 23:59:59.999999", "2026-11-28")
+    assert not R.in_day("2026-11-29 00:00:00", "2026-11-28") and not R.in_day("2026-11-27 23:59:59", "2026-11-28")
