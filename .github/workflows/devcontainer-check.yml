@@ -106,6 +106,7 @@ jobs:
           echo "INFO browser target http://$IP:8080$PAGE"
           pip install -q playwright > /dev/null 2>&1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
           python3 tests/browser_check.py "http://$IP:8080" "$PAGE" cashier@test.example "$PW" evidence/browser || true
+          if [ "$T" = posawesome ]; then python3 tests/browser_interact.py "http://$IP:8080" cashier@test.example "$PW" evidence/browser_tap "TEST PARIS GROUP" "TEST PA BR1" || true; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
