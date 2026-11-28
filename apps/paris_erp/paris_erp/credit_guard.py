@@ -23,19 +23,36 @@ def validate_customer(doc, method=None):
     old = _limits(before.get("credit_limits")) if before else {}
     if new == old:
         return
-    if user == "Administrator":
-        return _log_change(doc, old, new)
-    roles = set(frappe.get_roles(user))
-    controller = frappe.db.get_single_value("Accounts Settings", "credit_controller")
-    if not (roles & set(MANAGER_ROLES) or (controller and controller in roles)):
-        frappe.throw(_("[PERMISSION] Only a manager sets a customer's credit limit."), frappe.PermissionError)
-    _log_change(doc, old, new)
+    if user != "Administrator":
+        roles = set(frappe.get_roles(user))
+        controller = frappe.db.get_single_value("Accounts Settings", "credit_controller")
+        if not (roles & set(MANAGER_ROLES) or (controller and controller in roles)):
+            frappe.throw(_("[PERMISSION] Only a manager sets a customer's credit limit."), frappe.PermissionError)
+    reason = _reason(doc, before, user)
+    _log_change(doc, old, new, reason)
 
 
-def _log_change(doc, old, new):
+def _reason(doc, before, user):
+    """Lead decision on D-027 B: a credit limit change needs a specific, new reason (paris_credit_limit_reason), judged by
+    the reason rules. The one exception: Administrator creating a customer (data load) needs none; it is still logged."""
+    from paris_erp import reason as RQ
+
+    reason = (doc.get("paris_credit_limit_reason") or "").strip()
+    if before is not None and RQ.normalize(reason) == RQ.normalize(before.get("paris_credit_limit_reason")):
+        reason = ""             # the reason of the previous change, not one for this change
+    if not reason:
+        if user == "Administrator" and doc.is_new():
+            return None
+        frappe.throw(_("[REASON_REQUIRED] A credit limit change needs a new, specific reason (field PARIS reason for the credit limit "
+                       "change)."), frappe.ValidationError, title=_("Reason required"))
+    RQ.check(reason, 10, "credit limit change", "Customer", doc.name)
+    return reason
+
+
+def _log_change(doc, old, new, reason=None):
     """Review 3 F3: every change of a customer's credit limit is a row of the owner's exceptions report."""
     from paris_erp.audit_log import log
 
     fmt = lambda d: {c: {"credit_limit": v[0], "bypass_credit_limit_check": v[1]} for c, v in d.items()}  # noqa: E731
-    log("credit_limit_change", "Customer", doc.name, reason=None,
+    log("credit_limit_change", "Customer", doc.name, reason=reason,
         details={"customer_name": doc.get("customer_name"), "before": fmt(old), "after": fmt(new)})

@@ -1453,7 +1453,7 @@ def gift_card_topup(pos_profile: str, card_code: str, amount: str | float, mode_
 
 
 @frappe.whitelist(methods=["POST"])
-def gift_card_cancel_entry(entry: str):
+def gift_card_cancel_entry(entry: str, reason: str | None = None):
     """A manager cancels a gift card issue or top-up (the money must still be on the card): an 'Issue Cancelled' ledger
     entry and the Journal Entry is cancelled. The cash goes out of the drawer of the profile's open shift, if any."""
     from paris_erp import gift_card
@@ -1463,6 +1463,7 @@ def gift_card_cancel_entry(entry: str):
     if not pos_profile:
         fail("BAD_PAYLOAD", f"{entry} is not a gift card entry")
     auth = _branch_approver(B.branch_of_profile(pos_profile), f"gift card entry {entry}")     # D-025 #3
+    reason = _exception_reason(reason, "gift card cancel", "PARIS Gift Card Entry", entry)      # lead decision on D-027 B
     shift = frappe.db.get_value("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}, "name")
     if shift and lock_open_shift(shift) != "Open":
         shift = None
@@ -1471,10 +1472,49 @@ def gift_card_cancel_entry(entry: str):
     det = {"action": "gift card issue cancelled", "amount": flt(amount), "gift_card": card_code,
            "before": {"entry": "active", "amount": flt(amount)}, "after": {"entry": "cancelled", "card_balance": balance}}
     if auth:
-        log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile, details=dict(det, authority=auth.name))
+        log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=reason, pos_profile=pos_profile,
+            details=dict(det, authority=auth.name, authority_reason=auth.reason))
     else:       # review 3 F3: every gift card cancel is a row of the owner's exceptions report
-        log("gift_card_cancel", "PARIS Gift Card Entry", entry, reason=None, pos_profile=pos_profile, details=det)
+        log("gift_card_cancel", "PARIS Gift Card Entry", entry, reason=reason, pos_profile=pos_profile, details=det)
     return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
+
+
+def _exception_reason(reason, what, reference_doctype=None, reference_name=None):
+    """Lead decision on D-027 B: an exceptional or control action needs a specific reason (the reason-quality rules)."""
+    reason = cstr(reason).strip()
+    if len(reason) < 10:
+        fail("REASON_REQUIRED", f"{what}: write the reason (at least 10 characters)")
+    bad = RQ.verdict(reason, 10, reference_doctype=reference_doctype, reference_name=reference_name)
+    if bad:
+        fail(bad[0], f"{what}: {bad[1]}")
+    return reason
+
+
+CANCEL_MOVE_ROLES = ("Accounts Manager", "System Manager")
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_cash_move(cash_move: str, reason: str | None = None):
+    """Lead decision on D-027 B: a posted cash move is cancelled only with a specific reason, by the chief accountant or
+    the owner (the roles that may cancel it). The reason is stored on the move (paris_cancel_reason) and logged as
+    cash_move_cancel with before / after. (From the desk: write the reason on the move, then Cancel.)"""
+    try:
+        frappe.only_for(CANCEL_MOVE_ROLES)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", "a cash move is cancelled by the chief accountant or the owner only")
+    if not cash_move or not isinstance(cash_move, str) or not frappe.db.exists("PARIS Cash Move", cash_move):
+        fail("BAD_PAYLOAD", f"{cash_move} is not a cash move")
+    reason = _exception_reason(reason, "cash move cancel", "PARIS Cash Move", cash_move)
+    doc = frappe.get_doc("PARIS Cash Move", cash_move)
+    if doc.docstatus != 1:
+        fail("BAD_PAYLOAD", f"{cash_move} is not a posted cash move")
+    doc.check_permission("cancel")
+    doc.flags.paris_cancel_reason = reason
+    doc.paris_cancel_reason = reason
+    doc.db_set("paris_cancel_reason", reason, update_modified=False)
+    doc.cancel()
+    return {"status": "cancelled", "cash_move": doc.name, "journal_entry": doc.journal_entry}
 
 
 @frappe.whitelist(methods=["POST", "GET"])

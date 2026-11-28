@@ -10,6 +10,7 @@
   "amount",
   "reason",
   "note",
+  "paris_cancel_reason",
   "account",
   "approval_status",
   "approved_by",
@@ -52,6 +53,15 @@
    "fieldname": "note",
    "fieldtype": "Small Text",
    "label": "Note"
+  },
+  {
+   "fieldname": "paris_cancel_reason",
+   "fieldtype": "Small Text",
+   "label": "PARIS cancel reason",
+   "allow_on_submit": 1,
+   "no_copy": 1,
+   "depends_on": "eval:doc.docstatus>0",
+   "description": "Required to cancel a posted cash move: a specific reason (logged for the owner's daily exceptions report)."
   },
   {
    "fieldname": "account",
@@ -151,7 +161,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-28 20:00:00.000000",
+ "modified": "2026-11-28 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Cash Move",

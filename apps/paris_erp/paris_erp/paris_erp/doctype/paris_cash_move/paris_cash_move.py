@@ -95,11 +95,25 @@ class PARISCashMove(Document):
         je.submit()
         self.db_set("journal_entry", je.name)
 
+    def before_cancel(self):
+        """Lead decision on D-027 B: a cancel needs a specific reason: from paris_erp.api.pos.cancel_cash_move, or written
+        on the posted move (paris_cancel_reason, allow on submit) before the desk Cancel; judged by the reason rules."""
+        from paris_erp import reason as RQ
+
+        reason = (self.flags.get("paris_cancel_reason") or self.get("paris_cancel_reason") or "").strip()
+        if len(reason) < 10:
+            frappe.throw(_("[REASON_REQUIRED] Write the reason for cancelling this cash move (field PARIS cancel reason, at least 10 "
+                           "characters), or use paris_erp.api.pos.cancel_cash_move."), frappe.ValidationError, title=_("Reason required"))
+        bad = RQ.verdict(reason, 10, reference_doctype=self.doctype, reference_name=self.name)
+        if bad:
+            frappe.throw(_("[{0}] Cash move cancel: {1}").format(bad[0], bad[1]), frappe.ValidationError, title=_("Reason required"))
+        self.paris_cancel_reason = reason
+
     def on_cancel(self):
         # review 3 F3: cancelling a posted cash move is an exception in the owner's report (who, amount, before / after)
         from paris_erp.audit_log import log
 
-        log("cash_move_cancel", self.doctype, self.name, reason=self.get("note") or None, pos_profile=self.pos_profile,
+        log("cash_move_cancel", self.doctype, self.name, reason=self.paris_cancel_reason, pos_profile=self.pos_profile,
             details={"direction": self.direction, "amount": self.amount, "cash_reason": self.reason, "requested_by": self.owner,
                      "before": {"status": "posted", "amount": self.amount, "journal_entry": self.journal_entry},
                      "after": {"status": "cancelled", "journal_entry": self.journal_entry}})
