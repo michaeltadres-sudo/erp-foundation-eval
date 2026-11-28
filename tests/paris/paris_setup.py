@@ -29,9 +29,22 @@ def ensure_account():
     print(f"INFO paris_setup company {COMPANY} PARIS Cash Difference Account = {stored}", flush=True)
 
 
+def drop_default_profile(name):
+    """ERPNext allows one default POS Profile per user and company. tests/erpnext_pos.py makes its profile the
+    Administrator's default, so a second run on another branch needs the first profile's default flag cleared."""
+    prof = get_doc("POS Profile", name)
+    for u in prof.get("applicable_for_users", []):
+        u["default"] = 0
+    r = S.put(f"{URL}/api/resource/POS Profile/{name}", json={"applicable_for_users": prof["applicable_for_users"]}, timeout=120)
+    r.raise_for_status()
+    print(f"INFO paris_setup POS Profile {name}: default flag cleared for {[u['user'] for u in prof['applicable_for_users']]}", flush=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--feature":
         set_feature(sys.argv[2] == "on")
+    elif len(sys.argv) == 3 and sys.argv[1] == "--no-default-profile":
+        drop_default_profile(sys.argv[2])
     else:
         ensure_account()
         set_feature(True)

@@ -231,9 +231,9 @@ def main():
         je = jes[0]["name"] if len(jes) == 1 else None
         rows = gl_rows(je) if je else []
         actual = {"jes": len(jes), "gl": gl_set(je) if je else [], "je_posting_date": jes[0]["posting_date"] if je else None,
-                  "gl_dates": sorted({g["posting_date"] for g in rows}), "cost_centers": sorted({g["cost_center"] for g in rows}),
+                  "gl_dates": sorted({g["posting_date"] for g in rows}), "diff_line_cost_centers": sorted({g["cost_center"] for g in rows if g["account"] == DIFF_ACC}),
                   "closing_links_je": cl.get("paris_cash_difference_je") == je and je is not None, "je_voucher_type": jes[0]["voucher_type"] if je else None}
-        want = {"jes": 1, "gl": shortage(20), "je_posting_date": cl["posting_date"], "gl_dates": [cl["posting_date"]], "cost_centers": [CC],
+        want = {"jes": 1, "gl": shortage(20), "je_posting_date": cl["posting_date"], "gl_dates": [cl["posting_date"]], "diff_line_cost_centers": [CC],
                 "closing_links_je": True, "je_voucher_type": "Cash Entry"}
         R.check("CD1_shortage_posts_one_je", actual, want)
         STATE["cd1"] = (op, cl, je)

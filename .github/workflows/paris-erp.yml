@@ -112,6 +112,7 @@ jobs:
           POS_WH: TEST-WH-BR3
           POS_NO_STOCK: TEST-M10-BLK-M
         run: |
+          python3 tests/paris/paris_setup.py --no-default-profile "TEST POS BR1"
           python3 tests/paris/paris_setup.py --feature off
           python3 tests/erpnext_pos.py > /tmp/off.log 2>&1; rc=$?
           python3 tests/paris/paris_setup.py --feature on
