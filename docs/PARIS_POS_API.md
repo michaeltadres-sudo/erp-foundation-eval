@@ -38,6 +38,37 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Independent review 7 fixes (R7-1, R7-2, chart creators) — implementation on `paris-audit`
+Scans re-run on the exact versions CI runs: frappe **v16.60.2**, erpnext **v16.60.0** (`paris_erp/guarded_methods.py`).
+- **R7-1 form onload.** `doc_events["*"]["onload"] = blind.strip_onload` removes money aggregates from a form's
+  `__onload` for a blind cashier, after the controller's onload, on every route (desk getdoc v1 / v2). `set_onload`
+  scan (76 calls) classified: **money aggregates, removed** — `dashboard_info` (Customer, Supplier, Sales Person, from
+  `erpnext.accounts.party.get_dashboard_info`: billing this year, total unpaid; a `get_all` SUM outside permissions),
+  `opening_invoices_summary` (Opening Invoice Creation Tool), `activity_summary` (Project hours / costing);
+  **no money total** — settings flags and booleans (`make_payment_via_journal_entry`, `allow_to_make_qc_after_submission`,
+  `backflush_*`, `can_update_items`, `has_reserved_stock`, `apply_tds`, `can_freeze_account`, `stock_exists`,
+  work order / job card / BOM / production plan / subcontracting quantities and flags, item valuation method),
+  address / contact lists, print / email / user / version / dashboard / module helpers. A blind cashier opens a
+  Customer form only (his permissions); the rule is generic for every doctype.
+- **R7-2 balances.** Refused to a blind cashier (any route; `blind.SERVER_AGGREGATE_METHODS`, wrappers generated in
+  `overrides.py`): `erpnext.accounts.utils.get_account_balances`, `get_account_balances_coa`,
+  `bank_reconciliation_tool.get_account_balance`, `bank_account.get_closing_balance_as_per_statement`,
+  `account_balance_timeline.get` (chart source), `journal_entry.get_default_bank_cash_account` (returns the balance),
+  `journal_entry.get_average_exchange_rate`, `journal_entry.get_outstanding`,
+  `payment_entry.get_outstanding_reference_documents`, `payment_entry.get_reference_details`,
+  `invoice_discounting.get_invoices`, `stock_value_by_item_group.get` (chart source),
+  `quick_stock_balance.get_stock_item_details`, `sales_funnel.get_funnel_data`. Found by a second scan: whitelisted
+  methods whose name or body is about balance / total / outstanding / value / chart / stats / count, or that call
+  `get_balance_on`, `get_account_balance(s)`, `get_outstanding*`, `get_stock_value`, `get_stock_balance`. Not guarded:
+  `get_balance_on` and `get_dashboard_info` (not whitelisted in these versions), stock **quantity** helpers
+  (`get_stock_balance`, `stock_reconciliation.get_items` / `get_stock_balance_for`, `pick_list.get_item_details`,
+  `get_latest_stock_qty`: quantities a cashier already sees for his branch), methods on a document (`self`), account
+  / party / company lookups without amounts, counts (`get_count`, `get_reconciled_count` ...).
+- **Chart / card creators** (`create_dashboard_chart`, `create_report_chart`, `add_chart_to_dashboard`,
+  `create_number_card`, `create_report_number_card`, `add_card_to_dashboard`) insert with ignore_permissions: refused
+  to every branch user (`[PERMISSION]`).
+- Residual: a future version may add other server-side totals; re-run the two scans on each upgrade.
+
 ## Independent review 6 fixes (R6-1, R6-3) — implementation on `paris-audit`
 - **R6-1 aggregates built on the server.** Frappe 16 offers no supported hook at query execution that sees the
   executed fields: `permission_query_conditions` (the only per-query hook, in both `frappe.model.db_query` and
@@ -45,9 +76,9 @@ is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is 
   we do not do), the request-side check (fields / fieldname / pluck / group_by / distinct, every route) and the
   money-doctype query hook stay, and the whitelisted methods that build an aggregate **on the server** are guarded at
   the method (`blind.SERVER_AGGREGATE_METHODS`, refused to a blind cashier; `override_whitelisted_methods` →
-  `paris_erp/overrides.py`, every route). They were found by an AST scan of the frappe and erpnext version-16 sources
-  (16.61.0; the CI runs 16.60.x) for `@frappe.whitelist` methods taking a doctype / chart / card and an aggregate,
-  field or group-by input (43 hits). Guarded now:
+  `paris_erp/overrides.py`, every route). They were found by an AST scan of the frappe v16.60.2 and erpnext v16.60.0
+  sources (the exact versions CI runs; re-run in review 7) for `@frappe.whitelist` methods taking a doctype / chart /
+  card and an aggregate, field or group-by input (43 hits). Guarded now:
   `frappe.desk.doctype.number_card.number_card.get_result`, `...number_card.get_percentage_difference`,
   `frappe.desk.doctype.dashboard_chart.dashboard_chart.get`, `frappe.desk.reportview.get_stats`,
   `frappe.desk.reportview.get_filter_dashboard_data`, `frappe.workflow.doctype.workflow.workflow.get_workflow_state_count`,

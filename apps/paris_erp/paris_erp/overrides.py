@@ -8,6 +8,7 @@ import frappe
 from frappe import _
 
 from paris_erp import blind
+from paris_erp import guarded_methods as G
 
 GUARDED = (
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
@@ -150,3 +151,17 @@ WRAPPERS = dict(zip(GUARDED, ("closing_get_invoices", "closing_make_from_opening
                               "query_report_run", "query_report_export_query", "prepared_report_make", "prepared_report_queued",
                               "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count",
                               "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value")))
+
+
+def _make_wrapper(original):
+    def wrapper(**kwargs):
+        return _guarded_original(original, kwargs)
+    wrapper.__name__ = G.wrapper_name(original)
+    wrapper.__qualname__ = wrapper.__name__
+    wrapper.__module__ = __name__
+    return frappe.whitelist(methods=["GET", "POST"])(wrapper)
+
+
+# Review 7: the balance methods and the chart / card creators, one wrapper each (names from guarded_methods.wrapper_name)
+for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS:
+    globals()[G.wrapper_name(_m)] = _make_wrapper(_m)

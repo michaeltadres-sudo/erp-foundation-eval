@@ -155,3 +155,10 @@ override_whitelisted_methods = {
     "frappe.core.doctype.data_import.data_import.get_export_count": "paris_erp.overrides.data_import_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get": "paris_erp.overrides.erpnext_warehouse_stock_value",
 }
+
+# Review 7 R7-2 / chart creators: wrappers generated in paris_erp.overrides from paris_erp.guarded_methods
+from paris_erp import guarded_methods as _G  # noqa: E402
+
+override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
+# Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
+doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
