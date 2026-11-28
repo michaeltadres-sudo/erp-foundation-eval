@@ -1081,6 +1081,29 @@ def P49_loyalty_only_with_name_and_phone():
     R.check("P49_loyalty_only_with_name_and_phone", (lpe(r1) if ok1 else r1, lpe(r2) if ok2 else r2), (0, 0))
 
 @test
+def P50_return_after_earned_points_were_redeemed():
+    """Lead (UI e2e U15b): a return of a loyalty sale whose earned points were already spent must go through (ERPNext's
+    own return path refuses it with "Loyalty Points earned has been redeemed"); the earned points are taken back."""
+    a, pa = take(min_price=200)
+    ok, sa = api("submit_invoice", payload=sale([(a, 1, 0)], [("Cash", pa)], customer=LOYAL_ID))
+    if not ok:
+        return R.check("P50_return_after_earned_points_were_redeemed", sa, "sale created")
+    earned = get_list("Loyalty Point Entry", ["name", "loyalty_points"], {"invoice": sa["invoice"], "loyalty_points": [">", 0]})
+    pts = loyalty_points()
+    b, pb = take(min_qty=4, min_price=200)
+    qty = max(1, min(4, -(-(pts + 1) // int(pb))))
+    okb, sb = api("submit_invoice", payload=sale([(b, qty, 0)], [("Cash", qty * pb - pts)], customer=LOYAL_ID, redeem_loyalty_points=pts))
+    spent = len(get_list("Loyalty Point Entry", ["name"], {"redeem_against": earned[0]["name"]})) if earned else 0
+    before = loyalty_points()
+    row = api("find_invoice_for_return", pos_profile=PROFILE, invoice=sa["invoice"])[1]["invoices"][0]["lines"][0]["row"]
+    okr, rr = api("submit_return", payload={"client_uuid": new_uuid(), "pos_profile": PROFILE, "original_invoice": sa["invoice"],
+                                            "lines": [{"row": row, "qty": 1}]})
+    info(f"P50 earned {earned}, redeemed {pts} in {(sb or {}).get('invoice') if okb else sb}, entries spent against it {spent}, return {rr}")
+    R.check("P50_return_after_earned_points_were_redeemed",
+            (okb, spent > 0, (rr or {}).get("status") if okr else rr, loyalty_points() - before if okr else None),
+            (True, True, "created", -int(earned[0]["loyalty_points"]) if earned else "(no points earned)"))
+
+@test
 def P34_desk_closing_after_cash_moves():
     """Finding 3: the native desk closing sends expected = opening + invoice payments (it does not know the cash moves and
     gift-card cash). The server overwrites it with its own figure; a tampered expected amount is still refused."""
