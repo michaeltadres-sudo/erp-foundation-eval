@@ -16,14 +16,20 @@
   "cross_branch",
   "refund_mode",
   "reason",
+  "lines",
+  "qty",
+  "amount",
   "requested_by",
   "requested_on",
   "decided_by",
+  "approver_role",
   "decided_on",
   "decision_note",
   "return_invoice",
   "used_by",
-  "used_on"
+  "used_on",
+  "return_qty",
+  "return_amount"
  ],
  "fields": [
   {
@@ -107,6 +113,25 @@
    "read_only": 1
   },
   {
+   "fieldname": "lines",
+   "fieldtype": "Code",
+   "label": "Approved lines (row, item, qty, rate)",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Approved quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Approved amount",
+   "read_only": 1
+  },
+  {
    "fieldname": "requested_by",
    "fieldtype": "Link",
    "label": "Requested By",
@@ -125,6 +150,14 @@
    "label": "Approved / Rejected By",
    "options": "User",
    "read_only": 1
+  },
+  {
+   "fieldname": "approver_role",
+   "fieldtype": "Select",
+   "label": "Approved / Rejected As",
+   "options": "\nBranch Manager\nOwner",
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "decided_on",
@@ -148,7 +181,7 @@
   {
    "fieldname": "used_by",
    "fieldtype": "Link",
-   "label": "Used By",
+   "label": "Executed By (never the approver)",
    "options": "User",
    "read_only": 1
   },
@@ -157,11 +190,23 @@
    "fieldtype": "Datetime",
    "label": "Used On",
    "read_only": 1
+  },
+  {
+   "fieldname": "return_qty",
+   "fieldtype": "Float",
+   "label": "Returned quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_amount",
+   "fieldtype": "Currency",
+   "label": "Returned amount",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-28 16:00:00.000000",
+ "modified": "2026-11-28 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Return Approval",

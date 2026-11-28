@@ -47,14 +47,20 @@ R.lap("open_session")
 # With the paris_erp app installed, a POS sale outside the PARIS cashier screen is refused unless it is a logged exception
 # by an Accounts Manager / System Manager with a written reason (owner decision D-025 #1). This scenario drives ERPNext's
 # own POS documents as Administrator on purpose, so every document carries that reason (ignored on a site without the app).
-EXCEPTION = {"paris_exception_reason": "TEST native ERPNext POS scenario (CI only)"}
+_EXC_NO = iter(range(1, 10**6))
+_RUN = __import__("secrets").token_hex(3)       # this file runs more than once a day (feature off / on)
+
+
+def exception():
+    """D-027 B: one reason per document (the same reason twice in a day by one person is refused)."""
+    return {"paris_exception_reason": f"TEST native ERPNext POS scenario (CI only), run {_RUN} document {next(_EXC_NO)}"}
 
 
 def sale(lines, pays, docstatus=1):
     """lines: (sku, qty, price, discount%) ; pays: (mode, amount)"""
     return insert({"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": PROFILE, "update_stock": 1,
                    "posting_date": today, "set_warehouse": wh(W), "selling_price_list": "TEST RETAIL", "currency": "EGP",
-                   "taxes": [], "docstatus": docstatus, **EXCEPTION,
+                   "taxes": [], "docstatus": docstatus, **exception(),
                    "items": [{"item_code": s, "qty": q, "price_list_rate": p, "discount_percentage": d, "rate": round(p * (1 - d / 100), 2),
                               "warehouse": wh(W)} for s, q, p, d in lines],
                    "account_for_change_amount": ACC["Cash"],
@@ -65,7 +71,7 @@ def give_back(source, keep, pays):
     doc = call(MOD + ".make_sales_return", source_name=source)
     doc["items"] = [i for i in doc["items"] if i["item_code"] in keep]
     doc["payments"] = [{"mode_of_payment": m, "amount": a, "account": ACC[m]} for m, a in pays]
-    doc.update({"docstatus": 1, "taxes": [], "is_created_using_pos": 1, **EXCEPTION})
+    doc.update({"docstatus": 1, "taxes": [], "is_created_using_pos": 1, **exception()})
     return insert({k: v for k, v in doc.items() if not k.startswith("__")})
 
 
@@ -134,7 +140,7 @@ for b in opening["balance_details"]:
     # the closing screen computes the difference in the browser; the server stores what it is sent
     recon.append({"mode_of_payment": b["mode_of_payment"], "opening_amount": b["opening_amount"], "expected_amount": exp_amt,
                   "closing_amount": close_amt, "difference": close_amt - exp_amt})
-cl = insert({"doctype": "POS Closing Entry", "pos_opening_entry": opening["name"], "period_start_date": opening["period_start_date"],
+cl = insert({**exception(), "doctype": "POS Closing Entry", "pos_opening_entry": opening["name"], "period_start_date": opening["period_start_date"],
              "period_end_date": end, "posting_date": today, "company": COMPANY, "pos_profile": PROFILE, "user": "Administrator",
              "grand_total": sum(i["grand_total"] for i in sess["invoices"]), "net_total": sum(i["net_total"] for i in sess["invoices"]),
              "total_quantity": sum(i["total_qty"] for i in sess["invoices"]), "payment_reconciliation": recon, "docstatus": 1,

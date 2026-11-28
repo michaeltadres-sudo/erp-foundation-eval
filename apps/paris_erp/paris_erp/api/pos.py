@@ -16,6 +16,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 
 from paris_erp import branch as B
 from paris_erp import pos_logic as L
+from paris_erp import reason as RQ
 from paris_erp.audit_log import log
 from paris_erp.drawer import lock_open_shift, shift_cash_out, shift_cash_out_limit
 from paris_erp.gift_card import GIFT_CARD_MODE, add_entry, lock_card
@@ -126,9 +127,17 @@ def _require_manager():
         fail("PERMISSION", f"this needs the {APPROVER_ROLE} role")
 
 
+OWNER_ROLE = "PARIS Owner"
+
+
 def _is_owner(user=None):
+    """The owner: System Manager or PARIS Owner (owner decision D-026 #3), and Administrator."""
     user = user or frappe.session.user
-    return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+    roles = frappe.get_roles(user)
+    return user == "Administrator" or "System Manager" in roles or OWNER_ROLE in roles
+
+
+MANAGER_OR_OWNER = (APPROVER_ROLE, "System Manager", OWNER_ROLE)
 
 
 def _branch_approver(branch, what, allow_authority=True):
@@ -681,6 +690,16 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             _check_credit(customer, profile.company, s["unpaid"])
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
+    # D-027 B: a discount above the cashier cap (allowed only by the manager cap) is an exceptional discount for the
+    # owner's daily report. The cashier screen asks no reason for it today (an optional discount_reason is recorded).
+    cashier_cap = flt(profile.get("paris_max_discount_percent"))
+    over = {r["item_code"]: r["discount_percentage"] for r in rows if flt(r["discount_percentage"]) > cashier_cap + 1e-9}
+    if over or inv_disc > cashier_cap + 1e-9:
+        log("exceptional_discount", SI, doc.name, reason=cstr(data.get("discount_reason")).strip() or None, pos_profile=profile.name,
+            details={"cashier_cap": cashier_cap, "applied_cap": _discount_cap(profile), "lines_over_cap": over, "invoice_discount": inv_disc,
+                     "offline": cint(offline), "before": {"list_total": L.money(list_total), "cashier_cap_percent": cashier_cap},
+                     "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over,
+                               "invoice_discount": inv_disc}})
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)
@@ -750,7 +769,7 @@ def _approval_row(name, lock=False):
     if not name or not isinstance(name, str):
         return None
     rows = frappe.db.sql("""select name, status, company, original_invoice, original_pos_profile, original_branch, receiving_pos_profile,
-                            receiving_branch, cross_branch, refund_mode, reason, requested_by, decided_by, return_invoice
+                            receiving_branch, cross_branch, refund_mode, reason, requested_by, decided_by, return_invoice, `lines`, qty, amount
                             from `tabPARIS Return Approval` where name=%s""" + (" for update" if lock else ""), (name,), as_dict=True)
     return rows[0] if rows else None
 
@@ -769,7 +788,7 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
         inv = frappe.db.get_value(SI, a.original_invoice, ["name", "posting_date", "grand_total", "rounded_total"], as_dict=True)
         return {"invoices": [{"invoice": inv.name, "posting_date": str(inv.posting_date), "grand_total": flt(inv.rounded_total or inv.grand_total),
                               "approval": a.name, "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode,
-                              "lines": _invoice_lines(inv.name)}]}
+                              "lines": _approved_view(a)}]}
     filters = {"docstatus": 1, "is_return": 0, "company": profile.company, "is_pos": 1,
                "pos_profile": ["in", B.profiles_of_branches([branch]) or [profile.name]]}
     if invoice:
@@ -789,8 +808,54 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
 
 
 # ---------------------------------------------------------------- return approvals (owner decision D-025 #2 and #4)
+def _approved_lines(a):
+    try:
+        return {x["row"]: flt(x["qty"]) for x in json.loads(a.lines or "[]")}
+    except (ValueError, KeyError, TypeError):
+        return {}
+
+
+def _approved_view(a):
+    """The sale's lines limited to what the approval covers (review 2 #8)."""
+    ok = _approved_lines(a)
+    out = []
+    for ln in _invoice_lines(a.original_invoice):
+        if ln["row"] in ok:
+            out.append(dict(ln, approved_qty=ok[ln["row"]], returnable_qty=min(ln["returnable_qty"], ok[ln["row"]])))
+    return out
+
+
+def _bind_lines(inv_name, asked):
+    """Review 2 #8 / D-027 A: the lines, quantities and amount an approval covers. asked: [{"item_code" or "row", "qty"}]
+    (the cashier names the pieces brought back); none = every line still returnable."""
+    lines = _invoice_lines(inv_name)
+    if not asked:
+        bound = [{"row": ln["row"], "item_code": ln["item_code"], "qty": ln["returnable_qty"], "rate": ln["rate"]}
+                 for ln in lines if ln["returnable_qty"] > 0]
+    else:
+        left = {ln["row"]: ln["returnable_qty"] for ln in lines}
+        bound = []
+        for x in _rows(asked, "lines"):
+            qty = _num(x.get("qty"), "qty")
+            cands = [ln for ln in lines if ln["row"] == x.get("row") or (not x.get("row") and ln["item_code"] == x.get("item_code"))]
+            if qty <= 0 or not cands:
+                fail("BAD_PAYLOAD", f"{x.get('row') or x.get('item_code')!r} is not a line of {inv_name}")
+            for ln in cands:
+                take = min(qty, left[ln["row"]])
+                if take > 0:
+                    bound.append({"row": ln["row"], "item_code": ln["item_code"], "qty": take, "rate": ln["rate"]})
+                    left[ln["row"]] -= take
+                    qty -= take
+            if qty > 1e-9:
+                fail("BAD_PAYLOAD", f"{x.get('row') or x.get('item_code')}: more than can still be returned")
+    if not bound:
+        fail("RETURN_QTY", f"nothing of {inv_name} can still be returned")
+    return bound, flt(sum(b["qty"] for b in bound), 6), flt(sum(b["qty"] * b["rate"] for b in bound), 2)
+
+
 @frappe.whitelist(methods=["POST"])
-def request_return_approval(pos_profile: str, original_invoice: str, reason: str, refund_mode: str | None = None):
+def request_return_approval(pos_profile: str, original_invoice: str, reason: str, refund_mode: str | None = None,
+                            lines: str | None = None):
     """A cashier asks the manager of HIS branch to approve one return: of a sale made in another branch (D-025 #2), and/or
     a refund to another payment method than the original (D-025 #4). Nothing about the other branch's sale is shown
     until the manager approves."""
@@ -798,6 +863,9 @@ def request_return_approval(pos_profile: str, original_invoice: str, reason: str
     reason = cstr(reason).strip()
     if len(reason) < 5:
         fail("REASON_REQUIRED", "write the reason for the return approval (at least 5 characters)")
+    bad = RQ.problem(reason, 5)          # D-027 B: a real reason, judged by the server
+    if bad:
+        fail(bad[0], f"return approval: {bad[1]}")
     orig = frappe.db.get_value(SI, original_invoice, ["name", "docstatus", "is_return", "is_pos", "company", "pos_profile"], as_dict=True) \
         if original_invoice and isinstance(original_invoice, str) else None
     if not orig or orig.docstatus != 1 or orig.is_return or not cint(orig.is_pos) or orig.company != profile.company or not orig.pos_profile:
@@ -810,14 +878,18 @@ def request_return_approval(pos_profile: str, original_invoice: str, reason: str
             fail("BAD_PAYLOAD", f"refund mode {refund_mode!r} is not allowed")
     if not cross and not refund_mode:
         fail("NO_APPROVAL_NEEDED", f"{orig.name} was sold in this branch; return it directly")
+    bound, bqty, bamount = _bind_lines(orig.name, _json(lines, "lines", kind=list) if lines else None)
     for a in frappe.get_all(APPROVAL, filters={"original_invoice": orig.name, "receiving_branch": recv, "status": ["in", ["Pending", "Approved"]],
                                                "refund_mode": refund_mode or ["is", "not set"]}, fields=["name", "status"]):
         return {"status": "pending_approval" if a.status == "Pending" else "approved", "approval": a.name, "cross_branch": cint(cross),
                 "refund_mode": refund_mode or None}
+    if RQ.repeated(reason):
+        fail("REASON_REPEATED", "return approval: you already gave this very reason today for another document; write the reason for this one")
     with cashier_api():
         doc = frappe.get_doc({"doctype": APPROVAL, "status": "Pending", "company": profile.company, "original_invoice": orig.name,
                               "original_pos_profile": orig.pos_profile, "original_branch": origin, "receiving_pos_profile": profile.name,
                               "receiving_branch": recv, "cross_branch": cint(cross), "refund_mode": refund_mode or None, "reason": reason,
+                              "lines": json.dumps(bound), "qty": bqty, "amount": bamount,
                               "requested_by": frappe.session.user, "requested_on": now_datetime()})
         doc.flags.ignore_permissions = True
         doc.insert()
@@ -827,13 +899,18 @@ def request_return_approval(pos_profile: str, original_invoice: str, reason: str
 def _approval_view(a):
     return {"approval": a.name, "status": a.status, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
             "receiving_branch": a.receiving_branch, "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "reason": a.reason,
-            "requested_by": a.requested_by, "lines": _invoice_lines(a.original_invoice)}
+            "requested_by": a.requested_by, "qty": flt(a.qty), "amount": flt(a.amount), "lines": _approved_view(a)}
 
 
 @frappe.whitelist(methods=["POST", "GET"])
 def return_approvals(status: str | None = "Pending"):
-    """A branch manager's list of return approvals of his own branches (with the lines he is asked to approve)."""
-    _require_manager()
+    """A branch manager's list of return approvals of his own branches (with the lines he is asked to approve); the owner
+    sees every branch's."""
+    try:
+        frappe.only_for(MANAGER_OR_OWNER)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", f"this needs the {APPROVER_ROLE} role or the owner")
     filters = {"status": status if status in ("Pending", "Approved", "Rejected", "Used") else "Pending"}
     if not _is_owner():
         filters["receiving_branch"] = ["in", B.user_branches() or ["-"]]
@@ -843,14 +920,23 @@ def return_approvals(status: str | None = "Pending"):
 
 @frappe.whitelist(methods=["POST"])
 def decide_return_approval(approval: str, approve: str | int = 1, note: str | None = None):
-    """Only a PARIS Branch Manager of the RECEIVING branch decides (D-025 #2), never the cashier who asked. The approval
-    gives no read access to the other branch: the API shows the one sale's lines, for this one return."""
-    _require_manager()
+    """A PARIS Branch Manager of the RECEIVING branch (D-025 #2) or the owner (System Manager / PARIS Owner, D-026 #3)
+    decides, never the cashier who asked. The approval records which of the two decided (approver_role) and gives no
+    read access to the other branch: the API shows the one sale's lines, for this one return. Locking read: one decision."""
+    try:
+        frappe.only_for(MANAGER_OR_OWNER)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", f"this needs the {APPROVER_ROLE} role or the owner")
     a = _approval_row(approval, lock=True)
     if not a:
         fail("BAD_PAYLOAD", f"{approval} is not a return approval")
-    if not B.manages_branch(a.receiving_branch):
-        fail("PERMISSION", f"only a branch manager of {a.receiving_branch} decides this return")
+    if B.manages_branch(a.receiving_branch):
+        approver_role = "Branch Manager"
+    elif _is_owner():
+        approver_role = "Owner"
+    else:
+        fail("PERMISSION", f"only a branch manager of {a.receiving_branch} or the owner decides this return")
     if a.requested_by == frappe.session.user:
         fail("PERMISSION", "you cannot approve your own request")
     if a.status != "Pending":
@@ -860,14 +946,18 @@ def decide_return_approval(approval: str, approve: str | int = 1, note: str | No
         doc = frappe.get_doc(APPROVAL, a.name)
         doc.status = "Approved" if ok else "Rejected"
         doc.decided_by, doc.decided_on, doc.decision_note = frappe.session.user, now_datetime(), cstr(note).strip() or None
+        doc.approver_role = approver_role
         doc.flags.ignore_permissions = True
         doc.save()
         log("return_approval", APPROVAL, a.name, reason=a.reason, pos_profile=a.receiving_pos_profile,
-            details={"decision": doc.status, "note": doc.decision_note, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
-                     "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "requested_by": a.requested_by})
-    out = {"status": "approved" if ok else "rejected", "approval": a.name}
+            details={"decision": doc.status, "approver_role": approver_role, "note": doc.decision_note, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
+                     "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "requested_by": a.requested_by,
+                     "before": {"status": "Pending", "qty": flt(a.qty), "amount": flt(a.amount)},
+                     "after": {"status": doc.status, "qty": flt(a.qty), "amount": flt(a.amount), "refund_mode": a.refund_mode}})
+    out = {"status": "approved" if ok else "rejected", "approval": a.name, "approver_role": approver_role}
     if ok:
-        out["lines"] = _invoice_lines(a.original_invoice)
+        out["lines"] = json.loads(a.lines or "[]")      # what was approved: row, item, qty, rate
+        out["qty"], out["amount"] = flt(a.qty), flt(a.amount)
     return out
 
 
@@ -937,6 +1027,9 @@ def _submit_return(data, profile, uuid):
             fail("APPROVAL_USED", f"{approval.name} was already used for return {approval.return_invoice}")
         if approval.status != "Approved":
             fail("APPROVAL_REQUIRED", f"{approval.name} is {approval.status}, not approved")
+        if approval.decided_by == frappe.session.user:
+            # D-027 A: two-person rule, no exception: the user who approved never executes the return.
+            fail("PERMISSION", f"{approval.name} was approved by you: another user must execute the return")
     if cross and not (approval and cint(approval.cross_branch)):
         fail("BRANCH_APPROVAL_REQUIRED", f"{orig.name} was sold in another branch: the manager of this branch must approve the return first")
     sold = {i.name: i for i in orig.items}
@@ -953,6 +1046,10 @@ def _submit_return(data, profile, uuid):
         err = L.return_error(sold[row].qty, back.get(row, 0.0), qty)
         if err:
             fail("RETURN_QTY", f"{sold[row].item_code}: {err}")
+    if approval:
+        bad = L.approval_violation(_approved_lines(approval), wanted, 0.0, flt(approval.amount))
+        if bad:
+            fail(*bad)
     asked_mode = data.get("refund_mode") or None
     if asked_mode is not None and (not isinstance(asked_mode, str) or asked_mode not in types or asked_mode == GIFT_CARD_MODE):
         fail("BAD_PAYLOAD", f"refund mode {asked_mode!r} is not allowed (a gift card share goes back to its card by itself)")
@@ -985,6 +1082,10 @@ def _submit_return(data, profile, uuid):
     ret.insert()
 
     this_total = abs(flt(ret.rounded_total or ret.grand_total))
+    if approval:
+        bad = L.approval_violation(_approved_lines(approval), wanted, this_total, flt(approval.amount))
+        if bad:
+            fail(*bad)
     orig_total = flt(orig.rounded_total or orig.grand_total)
     prev = frappe.get_all(SI, filters={"return_against": orig.name, "docstatus": 1, "name": ["!=", ret.name]},
                           fields=["name", "grand_total", "rounded_total", "paris_loyalty_refund_points"])
@@ -1045,15 +1146,21 @@ def _submit_return(data, profile, uuid):
     if approval:
         doc = frappe.get_doc(APPROVAL, approval.name)
         doc.status, doc.return_invoice, doc.used_by, doc.used_on = "Used", ret.name, frappe.session.user, now_datetime()
+        doc.return_qty, doc.return_amount = flt(sum(wanted.values()), 6), this_total
         doc.flags.ignore_permissions = True
         doc.save()
         log("return_approval_used", SI, ret.name, reason=approval.reason, pos_profile=profile.name,
             details={"approval": approval.name, "original_invoice": orig.name, "original_branch": approval.original_branch,
-                     "receiving_branch": branch, "approved_by": approval.decided_by, "cross_branch": cint(approval.cross_branch),
-                     "refunds": by_mode})
+                     "receiving_branch": branch, "approved_by": approval.decided_by, "executor": frappe.session.user,
+                     "cross_branch": cint(approval.cross_branch), "refunds": by_mode, "approved_lines": json.loads(approval.lines or "[]"),
+                     "approved_amount": flt(approval.amount), "return_lines": wanted, "return_qty": flt(sum(wanted.values()), 6),
+                     "return_amount": this_total,
+                     "before": {"approved_qty": flt(approval.qty), "approved_amount": flt(approval.amount)},
+                     "after": {"returned_qty": flt(sum(wanted.values()), 6), "returned_amount": this_total}})
     if override is not None:
         log("refund_mode_override", SI, ret.name, reason=approval.reason, pos_profile=profile.name,
-            details={"approval": approval.name, "approved_by": approval.decided_by, "original_split": override, "refunded": by_mode})
+            details={"approval": approval.name, "approved_by": approval.decided_by, "original_split": override, "refunded": by_mode,
+                     "before": {"refund_by_mode": override}, "after": {"refund_by_mode": by_mode}})
     return _return_response(ret.name, "created")
 
 
@@ -1136,9 +1243,18 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
         doc.approval_status = "Rejected"
         doc.save()
         out = {"status": "rejected", "cash_move": doc.name, "journal_entry": None}
+    # D-027 B: every decision on a cash move above the limits is in the owner's exceptions report: one row, logged as the
+    # cross-branch use of an authority when one was used, else as a cash limit approval (reason: the move's own reason).
+    profile = frappe.get_cached_doc("POS Profile", doc.pos_profile)
+    limits = {"cash_move_cap": _cash_move_cap(profile), "shift_cash_out_limit": _shift_cash_out_limit(profile)}
+    det = {"decision": out["status"], "amount": flt(doc.amount), "direction": doc.direction, "requested_by": doc.owner,
+           "before": dict(limits, status="Pending", amount=flt(doc.amount)), "after": {"status": out["status"].title(), "amount": flt(doc.amount),
+                                                                                     "journal_entry": out["journal_entry"]}}
     if auth:
-        log("cross_branch_approval", "PARIS Cash Move", doc.name, reason=auth.reason, pos_profile=doc.pos_profile,
-            details={"authority": auth.name, "decision": out["status"], "amount": flt(doc.amount), "direction": doc.direction})
+        log("cross_branch_approval", "PARIS Cash Move", doc.name, reason=auth.reason, pos_profile=doc.pos_profile, details=dict(det, authority=auth.name))
+    else:
+        log("cash_limit_approval", "PARIS Cash Move", doc.name, reason=" / ".join(x for x in (doc.reason, doc.get("note")) if x) or None,
+            pos_profile=doc.pos_profile, details=det)
     return out
 
 
@@ -1206,8 +1322,9 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
                           "sales_invoices": [{"sales_invoice": i.name, "posting_date": i.posting_date, "customer": i.customer,
                                               "grand_total": i.grand_total, "is_return": i.is_return, "return_against": i.return_against}
                                              for i in invoices if i.doctype == SI]})
-    doc.insert()             # the cashier's own POS Closing Entry permission, like the desk
-    doc.submit()
+    with cashier_api():      # D-026 #2: the only path that closes a shift without a logged exception (pos_guard)
+        doc.insert()         # the cashier's own POS Closing Entry permission, like the desk
+        doc.submit()
     return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
             "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
             "expected": {r.mode_of_payment: flt(r.expected_amount) for r in doc.payment_reconciliation},
@@ -1335,7 +1452,8 @@ def gift_card_cancel_entry(entry: str):
     balance = gift_card.cancel_entry(entry, pos_opening_entry=shift)
     if auth:
         log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile,
-            details={"authority": auth.name, "action": "gift card issue cancelled"})
+            details={"authority": auth.name, "action": "gift card issue cancelled", "before": {"entry": "active"},
+                     "after": {"entry": "cancelled", "card_balance": balance}})
     return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
 
 

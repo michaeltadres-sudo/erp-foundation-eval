@@ -152,3 +152,17 @@ def refund_by_mode(net_paid, refunded, amount, precision=2):
     if extra > 0:
         out[top] = money(out.get(top, 0) + extra, precision)
     return {m: v for m, v in out.items() if v > 0}
+
+
+def approval_violation(approved, wanted, this_total, approved_amount, tol=0.01):
+    """Review 2 #8 / D-027 A: a return under an approval stays within it. approved / wanted: {invoice row: qty};
+    this_total: the return's amount; approved_amount: the approved amount. None, or (code, message)."""
+    for row, qty in wanted.items():
+        if row not in approved:
+            return ("APPROVAL_LINES", f"line {row} is not in the approval")
+        if float(qty) > float(approved[row]) + 1e-9:
+            return ("APPROVAL_LINES", f"line {row}: {float(qty):g} asked, {float(approved[row]):g} approved")
+    if float(this_total) > float(approved_amount) + tol:
+        return ("APPROVAL_AMOUNT", f"the return is {float(this_total):g}, the approval covers {float(approved_amount):g}")
+    return None
+

@@ -19,6 +19,7 @@ Invoice: ERPNext's own make_sales_return checks read permission on the original 
 then make the approved cross-branch return (D-025 #2) impossible without changing ERPNext. The has_permission hook
 grants that one read only inside the cashier API, for the original invoice of an approved return (grant_read)."""
 import frappe
+from frappe import _
 from frappe.utils import getdate, today
 
 MANAGER_ROLE = "PARIS Branch Manager"
@@ -83,10 +84,14 @@ def is_chain_wide(user=None):
 
 
 def is_restricted(user=None):
+    """Deny by default (review 2, Q06): every signed-in user is branch-restricted except the explicit chain-wide roles
+    (System Manager, Accounts Manager, Accounts User) and Administrator. A user on no POS Profile has no branch, so he
+    reads no branch document at all and makes no stock document (guard_stock_document). Any future stock / warehouse
+    role that must work across branches has to be added to CHAIN_WIDE_ROLES explicitly (an owner decision)."""
     user = user or frappe.session.user
-    if is_chain_wide(user):
-        return False
-    return bool(profiles_of_user(user)) or MANAGER_ROLE in _roles(user)
+    if user == "Guest":
+        return True
+    return not is_chain_wide(user)
 
 
 def allowed_profiles(user=None):
@@ -136,7 +141,9 @@ def _granted(doc):
 # ---------------------------------------------------------------- the branch of a document
 def profile_of_doc(doc):
     dt = doc.doctype
-    if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue"):
+    if dt == "POS Profile":
+        return doc.name
+    if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue", "PARIS Gift Card Entry"):
         return doc.get("pos_profile")
     if dt == "PARIS Gift Card":
         return frappe.db.get_value("PARIS Gift Card Entry", {"gift_card": doc.name, "entry_type": "Issue"}, "pos_profile") if doc.name else None
@@ -145,6 +152,110 @@ def profile_of_doc(doc):
     if dt == "PARIS Return Approval":
         return doc.get("receiving_pos_profile")
     return None
+
+
+# Stock documents (review 2, P01 / Q01 / Q03): scoped by warehouse for a branch-restricted user.
+WAREHOUSE_FIELDS = {  # doctype: (parent warehouse fields, child table doctype, child warehouse fields)
+    "Stock Ledger Entry": (("warehouse",), None, ()),
+    "Bin": (("warehouse",), None, ()),
+    "Stock Entry": (("from_warehouse", "to_warehouse"), "Stock Entry Detail", ("s_warehouse", "t_warehouse")),
+    "Delivery Note": (("set_warehouse",), "Delivery Note Item", ("warehouse",)),
+    "Sales Order": (("set_warehouse",), "Sales Order Item", ("warehouse",)),
+    "Stock Reconciliation": (("set_warehouse",), "Stock Reconciliation Item", ("warehouse",)),
+}
+
+
+def warehouses_of_doc(doc):
+    pf, child, cf = WAREHOUSE_FIELDS[doc.doctype]
+    out = {doc.get(f) for f in pf}
+    if child:
+        for row in doc.get("items") or []:
+            out.update(row.get(f) for f in cf)
+    return {w for w in out if w}
+
+
+def has_permission_by_warehouse(doc, ptype=None, user=None, **kwargs):
+    """A branch-restricted user touches a stock document only if all its warehouses are in his branches."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return True
+    whs = warehouses_of_doc(doc)
+    return bool(whs) and whs <= set(user_branches(user))
+
+
+def q_by_warehouse(user=None, doctype=None):
+    user = user or frappe.session.user
+    if not doctype or not is_restricted(user):
+        return ""
+    allowed = _in_list(user_branches(user))
+    if not allowed:
+        return "1=0"
+    pf, child, cf = WAREHOUSE_FIELDS[doctype]
+    parent = " and ".join(f"ifnull(`tab{doctype}`.`{f}`, '') in ('', {allowed})" for f in pf)
+    cond = f"({parent})"
+    if child:
+        bad = " or ".join(f"ifnull(c.`{f}`, '') not in ('', {allowed})" for f in cf)
+        cond += (f" and not exists (select 1 from `tab{child}` c where c.parent = `tab{doctype}`.`name` and ({bad}))"
+                 f" and (exists (select 1 from `tab{child}` c2 where c2.parent = `tab{doctype}`.`name`)"
+                 f" or {' or '.join(f'`tab{doctype}`.`{f}` in ({allowed})' for f in pf)})")
+    return cond
+
+
+def guard_stock_document(doc, method=None):
+    """Review 2, P01 / P02 (D-025 #1, D-027 priority): stock leaves a branch only through a sale or a return of the
+    cashier API. A branch-restricted user creates, changes, submits, cancels or deletes no Stock Entry, Delivery Note,
+    Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+        return
+    if is_restricted(frappe.session.user):
+        frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
+                       "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
+
+
+def q_stock_ledger_entry(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Ledger Entry")
+
+
+def q_bin(user=None, doctype=None):
+    return q_by_warehouse(user, "Bin")
+
+
+def q_stock_entry(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Entry")
+
+
+def q_delivery_note(user=None, doctype=None):
+    return q_by_warehouse(user, "Delivery Note")
+
+
+def q_sales_order(user=None, doctype=None):
+    return q_by_warehouse(user, "Sales Order")
+
+
+def q_stock_reconciliation(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Reconciliation")
+
+
+def q_pos_profile(user=None, doctype=None):
+    return _query("POS Profile", "name", user)
+
+
+GUARDED_FILE_DOCTYPES = ("Sales Invoice", "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue",
+                         "PARIS Gift Card", "PARIS Gift Card Entry", "PARIS Return Approval", "PARIS WhatsApp Message", "Stock Entry",
+                         "Delivery Note", "Sales Order", "Stock Reconciliation", "POS Profile", "Purchase Receipt", "Material Request")
+
+
+def q_file(user=None, doctype=None):
+    """Review 2, Q04: a branch-restricted user does not list the attachments of another branch's documents (attachments
+    of the guarded doctypes are listed only for his own branches' Sales Invoices)."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    guarded = _in_list(GUARDED_FILE_DOCTYPES)
+    allowed = _in_list(allowed_profiles(user))
+    own = (f" or (`tabFile`.`attached_to_doctype` = 'Sales Invoice' and `tabFile`.`attached_to_name` in "
+           f"(select si.name from `tabSales Invoice` si where si.pos_profile in ({allowed})))") if allowed else ""
+    return f"(ifnull(`tabFile`.`attached_to_doctype`, '') not in ({guarded}){own})"
 
 
 def has_permission(doc, ptype=None, user=None, **kwargs):
@@ -202,6 +313,10 @@ def q_cash_move(user=None, doctype=None):
 
 def q_sync_issue(user=None, doctype=None):
     return _query("PARIS Sync Issue", "pos_profile", user)
+
+
+def q_gift_card_entry(user=None, doctype=None):
+    return _query("PARIS Gift Card Entry", "pos_profile", user)
 
 
 def q_return_approval(user=None, doctype=None):

@@ -27,10 +27,12 @@ doctype_js = {
 # happens in before_submit and the reversal in before_cancel.
 doc_events = {
     "POS Closing Entry": {
-        # drawer first: it puts the shift's cash moves and gift-card cash into the expected amount the desk sent.
-        "before_submit": ["paris_erp.drawer.closing_before_submit", "paris_erp.cash_difference.before_submit"],
+        # pos_guard first (D-026 #2: closings only through close_shift or a logged exception); then drawer: it puts the
+        # shift's cash moves and gift-card cash into the expected amount the desk sent.
+        "validate": "paris_erp.pos_guard.validate",
+        "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.drawer.closing_before_submit", "paris_erp.cash_difference.before_submit"],
         "on_submit": "paris_erp.cash_difference.on_submit",
-        "before_cancel": "paris_erp.cash_difference.before_cancel",
+        "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.cash_difference.before_cancel"],
         "on_cancel": "paris_erp.cash_difference.on_cancel",
     },
     "Journal Entry": {
@@ -64,9 +66,26 @@ doc_events = {
     },
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
     "POS Profile": {
-        "on_update": "paris_erp.branch.on_pos_profile_change",
+        "validate": ["paris_erp.roles.validate_pos_profile",       # D-026 #5: a cashier is never an accountant
+                     "paris_erp.limits.validate_pos_profile"],     # D-027 B: limit changes need a reason and are logged
+        "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
     },
+    "User": {
+        "validate": "paris_erp.roles.validate_user",
+    },
+    "Role Profile": {
+        "validate": "paris_erp.roles.validate_role_profile",
+    },
+    # review 2, P01 / P02, D-027: no stock document by branch staff (branch.guard_stock_document)
+    **{dt: {ev: "paris_erp.branch.guard_stock_document" for ev in ("validate", "before_submit", "before_cancel", "on_trash")}
+       for dt in ("Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request")},
 }
+
+# Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
+# reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
+before_request = ["paris_erp.blind.before_request"]
+# D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
+scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -82,10 +101,22 @@ permission_query_conditions = {
     "PARIS Cash Move": "paris_erp.branch.q_cash_move",
     "PARIS Sync Issue": "paris_erp.branch.q_sync_issue",
     "PARIS Gift Card": "paris_erp.branch.q_gift_card",
+    # D-026 #4: the gift card ledger is read by the managers (their branches' entries) and the accountants only
+    "PARIS Gift Card Entry": "paris_erp.branch.q_gift_card_entry",
     "PARIS WhatsApp Message": "paris_erp.branch.q_whatsapp",
     "PARIS Return Approval": "paris_erp.branch.q_return_approval",
+    "POS Profile": "paris_erp.branch.q_pos_profile",       # review 2, Q02: another branch's profile is not readable
 }
 has_permission = {dt: "paris_erp.branch.has_permission" for dt in permission_query_conditions}
+# Stock documents by warehouse (review 2, P01 / Q01 / Q03): a branch user sees only his branches' stock.
+permission_query_conditions.update({
+    "Stock Ledger Entry": "paris_erp.branch.q_stock_ledger_entry", "Bin": "paris_erp.branch.q_bin",
+    "Stock Entry": "paris_erp.branch.q_stock_entry", "Delivery Note": "paris_erp.branch.q_delivery_note",
+    "Sales Order": "paris_erp.branch.q_sales_order", "Stock Reconciliation": "paris_erp.branch.q_stock_reconciliation",
+    "File": "paris_erp.branch.q_file",                     # review 2, Q04
+})
+has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt in
+                       ("Stock Ledger Entry", "Bin", "Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation")})
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
 page_renderer = ["paris_erp.sw.ServiceWorkerPage"]

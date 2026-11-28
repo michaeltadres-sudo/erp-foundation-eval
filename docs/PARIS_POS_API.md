@@ -38,6 +38,72 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decisions D-027 and independent review 2 — implementation on `paris-audit`
+Test environment only; nothing merged, deployed or run on real data.
+
+**Review 2 fixes**
+- **#1 (priority) stock gap**: dedicated least-privilege role **PARIS Cashier** (no Sales User, Sales Manager or Stock
+  User); a branch user creates / changes / submits / cancels / deletes no Stock Entry, Delivery Note, Sales Order,
+  Stock Reconciliation, Purchase Receipt or Material Request (`[BRANCH_STOCK_GUARD]`); stock documents and ledgers
+  are read only for the user's own branches.
+- **#3 deny by default** (`branch.is_restricted`): every signed-in user except System Manager, Accounts Manager,
+  Accounts User and Administrator is branch-restricted; a user on no POS Profile reads no branch document.
+  **Rule for the future**: any new stock / warehouse role that must work across branches has to be added to
+  `branch.CHAIN_WIDE_ROLES` explicitly (an owner decision); otherwise it is restricted.
+- **#4** POS Profile and ERPNext's closing helpers are branch-scoped. **#9** File lists hide other branches'
+  attachments. **#11** branch users run no report unless allow-listed (`blind.REPORT_ALLOW`, empty).
+- **#7** POS Profile limits (shift cap, move cap, cashier and manager discount caps) are permission level 1,
+  System Manager only (System Manager also gets POS Profile read/write at level 0, which ERPNext does not give it).
+- **#8 + D-027 A two-person rule**: a return approval binds the approved lines, quantities and amount
+  (`APPROVAL_LINES` / `APPROVAL_AMOUNT`); the person who approved can never execute it (`PERMISSION`, the owner
+  included); the approval records items, quantities, amount, original and receiving branch, executor, approver,
+  reason and times; single use under a locking read.
+- **#13** recorded only (not implemented, as instructed).
+
+**D-027 B: the owner's daily exceptions report** (in the app only; no WhatsApp, no e-mail)
+- Source: PARIS Audit Log. Events: `pos_exception` (incl. closing cancels), `limit_change`, `exceptional_discount`
+  (a discount above the cashier cap, allowed by the manager cap), `refund_mode_override`, `return_approval`,
+  `return_approval_used`, `cross_branch_approval`, `authority_change` (Branch Authority granted / changed /
+  enabled / disabled), `cash_limit_approval` (a cash move above the limits approved or rejected). Each row: employee,
+  branch, transaction, action, value **before** and **after**, reason, timestamp.
+- `paris_erp.exceptions_report.daily_exceptions(day)` — one day (default today). `run_daily_digest(day)` and the
+  scheduler (`cron 15 0 * * *`, `scheduled_digest`, for the day that ended) write one **PARIS Exceptions Digest** per
+  day (`EXC-YYYY-MM-DD`): exactly that day's rows (`[00:00, next 00:00)`), each once; a second run rewrites the same
+  digest. Read by **System Manager and PARIS Owner only**; written by the server only.
+- **Limit changes need a reason**: POS Profile `paris_limit_change_reason`, PARIS Settings `limit_change_reason`
+  (level 1), a new one for each change (`[LIMIT_REASON_REQUIRED]`). The first configuration of a new profile needs
+  none and is logged with `initial = 1`.
+- **Reason quality** (server side, `paris_erp/reason.py`, pure rules in `reason_rules.py`), for exceptions, return
+  approval requests, limit changes and branch authorities: minimum length (10; 5 for a cashier's return request, as
+  before), at least two real words, no repeated character or short pattern (`aaaaaaaaaa`, `..........`,
+  `abcabc...`), no placeholder (`test`, `n/a`, `no reason`, `تجربة` ...) → `[REASON_QUALITY]`; the same reason by the
+  same person on the same day for another document → `[REASON_REPEATED]`.
+- The raw PARIS Audit Log stays readable by Accounts Manager (D-025); the report and digests are owner-only.
+
+**Open questions for the owner**
+1. The offline bootstrap still sends the whole customer list to every cashier screen (kept as is, D-026 #4).
+2. The cashier screen asks no reason for a manager's discount above the cashier cap; it is logged as
+   `exceptional_discount` (an optional `discount_reason` in the payload is recorded). Should a reason be required?
+
+## Owner decisions D-026, 28 Nov 2026 15:45 (Michael) — implementation on `paris-audit`
+1. **Per-shift cash-out limit 1,500 EGP** (PARIS Settings, System Manager only), as D-025 #5.
+2. **Closing only through the cashier screen.** pos_guard also guards POS Closing Entry: created / submitted only
+   by `close_shift` (or a logged exception with a reason); cancelled only by Accounts Manager / System Manager after
+   writing the reason on the closing. `paris_erp/blind.py` (before_request) closes every other route to the
+   expected cash for a cashier (`[BLIND_COUNT]`): ERPNext `pos_closing_entry.get_invoices` and similar, Accounts /
+   Selling / money reports (run, export, prepared), group_by or function fields on money doctypes (frappe.client,
+   /api/resource, reportview, group-by counts, sidebar stats), exports, Mode of Payment / GL / Payment Ledger /
+   Payment Entry / Journal Entry, prints of POS Opening / Closing Entry. **Open**: his own invoices, lines and
+   receipts. **Accepted limit**: he can add up his own receipts by hand (or list them one row each).
+3. **Cross-branch return**: approved by a manager of the receiving branch **or the owner** (System Manager or
+   PARIS Owner); `approver_role` (Branch Manager / Owner) is recorded and logged; single use and all controls stay.
+4. **Gift cards and customers are chain-wide.** Gift card ledger (PARIS Gift Card / Entry) readable by branch
+   managers (their branches) and accountants only. The customer bulk-list limit was not implemented: the offline
+   bootstrap gives the whole customer list to every cashier screen (open question for the owner).
+5. **A cashier is never an accountant** (`paris_erp/roles.py`): User, POS Profile and Role Profile validate hooks
+   refuse `[CASHIER_NOT_ACCOUNTANT]` (cashier = listed on a POS Profile or role PARIS Cashier; accountant = Accounts
+   User / Manager; System Manager and Administrator excluded).
+
 ## Owner decisions D-025, 28 Nov 2026 14:30 (Michael, after the independent cashier audit) — implementation on `paris-audit`
 1. **No POS sale outside the cashier flow** (`paris_erp/pos_guard.py`). Sales Invoice / POS Invoice hooks (validate,
    before_submit, before_cancel, before_update_after_submit, on_trash) refuse any POS document (is_pos,

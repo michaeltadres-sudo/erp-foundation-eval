@@ -152,7 +152,8 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Highest line, invoice and total discount the PARIS cashier API accepts for this profile. Empty means no discount."
+  "description": "Highest line, invoice and total discount the PARIS cashier API accepts for this profile. Empty means no discount.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -197,7 +198,8 @@
   "no_copy": 0,
   "search_index": 0,
   "default": "500",
-  "description": "A PARIS cash in/out above this amount waits for a PARIS Branch Manager's approval before it touches the drawer or the ledger."
+  "description": "A PARIS cash in/out above this amount waits for a PARIS Branch Manager's approval before it touches the drawer or the ledger.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -238,7 +240,8 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Discount cap for a user with the PARIS Branch Manager role (owner decision 28 Nov). Empty means the cashier cap."
+  "description": "Discount cap for a user with the PARIS Branch Manager role (owner decision 28 Nov). Empty means the cashier cap.",
+  "permlevel": 1
  },
  {
   "doctype": "Custom Field",
@@ -282,6 +285,38 @@
   "read_only": 0,
   "no_copy": 0,
   "search_index": 0,
-  "description": "Total cash out of one shift without a branch manager's approval. Empty: PARIS Settings > Cash out limit per shift (default 1,500)."
+  "description": "Total cash out of one shift without a branch manager's approval. Empty: PARIS Settings > Cash out limit per shift (default 1,500).",
+  "permlevel": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "POS Profile-paris_limit_change_reason",
+  "dt": "POS Profile",
+  "module": "PARIS ERP",
+  "fieldname": "paris_limit_change_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS reason for the limit change",
+  "insert_after": "paris_cash_out_shift_cap",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "Required (a new one each time) to change any PARIS limit above once the profile is configured; logged with the values before and after for the owner's daily exceptions report.",
+  "permlevel": 1
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "POS Closing Entry-paris_exception_reason",
+  "dt": "POS Closing Entry",
+  "module": "PARIS ERP",
+  "fieldname": "paris_exception_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS exception reason",
+  "insert_after": "pos_opening_entry",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "print_hide": 1,
+  "allow_on_submit": 1,
+  "description": "Only for an exception outside the PARIS cashier screen (owner decisions D-025 #1 / D-026 #2): an Accounts Manager or System Manager who creates, submits or cancels a closing here must write why (at least 10 characters). Logged in PARIS Audit Log."
  }
 ]

@@ -26,7 +26,9 @@ CASHIER = "cashier@test.example"
 # Least privilege (review finding 2): no Accounts User/Manager, so the cashier cannot create a Journal Entry.
 # ERPNext lets only Accounts User/Manager create Sales Invoices, so a TEST role grants exactly that plus POS Profile read.
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
 CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
 FIELDS = ["Company-paris_cash_difference_account", "POS Closing Entry-paris_cash_difference_je", "Journal Entry-paris_pos_closing_entry"]
 CLOSE = "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices"
@@ -106,6 +108,10 @@ ITEMS = {}
 # through paris_erp.api.pos.submit_invoice (same item, price, mode and amount, in the cashier's own shift, so the closing
 # tests see exactly the same invoice and payment as before); Administrator's sales carry the exception reason.
 EXCEPTION_REASON = "TEST cash difference scenario (CI only)"
+# D-027 B: one reason per document (the same reason by the same person twice a day is refused); the run token keeps
+# them distinct between runs of this file (main, survival, after-uninstall, paris_concurrency) on the same day.
+_RUN = __import__("secrets").token_hex(3)
+_SALE_NO = iter(range(1, 10**6))
 
 
 def app_installed():
@@ -129,7 +135,7 @@ def sell(profile, warehouse, mode, sess=S):
     insert_as(sess, {"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile,
                      "update_stock": 1, "posting_date": today, "set_warehouse": wh(warehouse), "selling_price_list": "TEST RETAIL",
                      "currency": "EGP", "taxes": [], "docstatus": 1, "account_for_change_amount": ACC["Cash"],
-                     "paris_exception_reason": EXCEPTION_REASON,
+                     "paris_exception_reason": f"{EXCEPTION_REASON}, run {_RUN} sale {next(_SALE_NO)}",
                      "items": [{"item_code": sku, "qty": 1, "price_list_rate": price, "rate": price, "warehouse": wh(warehouse)}],
                      "payments": [{"mode_of_payment": mode, "amount": price, "account": ACC[mode]}]})
     return price
@@ -148,7 +154,10 @@ def closing_doc(opening, sess=S, counted=None, client_diff=None, expected_bump=N
     expected_bump: mode -> amount added to the expected amount the client sends (tampering)."""
     counted, client_diff, expected_bump = counted or {}, client_diff or {}, expected_bump or {}
     end = (datetime.datetime.now() + datetime.timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
-    sess_data = call_as(sess, CLOSE, start=opening["period_start_date"], end=end, pos_profile=opening["pos_profile"], user=opening["user"])
+    # D-026 #2: a cashier cannot call ERPNext's get_invoices (it adds up the shift: blind count); the server numbers of the
+    # closing screen are read by Administrator. They are the same numbers for the same opening and user.
+    sess_data = call_as(S if app_installed() else sess, CLOSE, start=opening["period_start_date"], end=end, pos_profile=opening["pos_profile"],
+                        user=opening["user"])
     paid = {p["mode_of_payment"]: p["amount"] for p in sess_data["payments"]}
     recon, expected = [], {}
     for b in opening["balance_details"]:
@@ -167,13 +176,27 @@ def closing_doc(opening, sess=S, counted=None, client_diff=None, expected_bump=N
            "sales_invoices": [{"sales_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"], "grand_total": i["grand_total"],
                                "is_return": i["is_return"], "return_against": i["return_against"]} for i in inv if i["doctype"] == "Sales Invoice"],
            "pos_invoices": [{"pos_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"], "grand_total": i["grand_total"],
-                             "is_return": i["is_return"], "return_against": i["return_against"]} for i in inv if i["doctype"] == "POS Invoice"]}
+                             "is_return": i["is_return"], "return_against": i["return_against"]} for i in inv if i["doctype"] == "POS Invoice"],
+           # D-026 #2: outside the PARIS close_shift, a closing is a logged exception of the owner (ignored without the app)
+           "paris_exception_reason": f"{CLOSING_REASON}, run {_RUN} closing {next(_CLOSING_NO)}"}
     if amended_from:
         doc["amended_from"] = amended_from
     return doc, expected
 
 
+CLOSING_REASON = "TEST cash difference closing scenario (CI only)"
+_CLOSING_NO = iter(range(1, 10**6))
+ADMIN_FOR = {}
+
+
 def submit_closing(doc, sess=S):
+    """Submit a closing built by closing_doc. With paris_erp installed (D-026 #2) a cashier cannot create a POS Closing
+    Entry outside close_shift, so the same document (same opening, user, numbers, tampering) is submitted by
+    Administrator as the logged exception, in its own session (concurrent tests keep one request per thread)."""
+    if sess is not S and app_installed():
+        if id(sess) not in ADMIN_FOR:          # one Administrator session per caller session, made before any timing
+            ADMIN_FOR[id(sess)] = admin_session()
+        sess = ADMIN_FOR[id(sess)]
     try:
         return True, insert_as(sess, doc)
     except RuntimeError as e:
@@ -280,6 +303,17 @@ def ensure_ledger(account_name, group_name, currency=None, account_type=None):
     return name
 
 
+def ensure_cashier_role():
+    if not get_list("Role", ["name"], {"name": CASHIER_ROLE}):
+        insert_as(S, {"doctype": "Role", "role_name": CASHIER_ROLE, "desk_access": 1})
+    pm = "frappe.core.page.permission_manager.permission_manager."
+    for dt, ptypes in CASHIER_ROLE_PERMS.items():
+        if not get_list("Custom DocPerm", ["name"], {"parent": dt, "role": CASHIER_ROLE, "permlevel": 0}):
+            call(pm + "add", parent=dt, role=CASHIER_ROLE, permlevel=0)
+        for p in ptypes:
+            call(pm + "update", doctype=dt, role=CASHIER_ROLE, permlevel=0, ptype=p, value=1)
+
+
 def ensure_cashier(pw):
     if not get_list("Role", ["name"], {"name": CASHIER_ROLE}):
         insert_as(S, {"doctype": "Role", "role_name": CASHIER_ROLE, "desk_access": 1})
@@ -327,12 +361,24 @@ def run(name, fn, cleanup=True):
 STATE = {}
 
 
+def close_through_api(op, sess, counted):
+    """D-026 #2: the cashier closes his own shift through paris_erp.api.pos.close_shift (blind count). The expected
+    amounts are read by Administrator (shift_summary) and the cashier counts expected + the wanted difference."""
+    summ = call("paris_erp.api.pos.shift_summary", pos_profile=op["pos_profile"])
+    count = {m["mode_of_payment"]: round(m["expected_amount"] + counted.get(m["mode_of_payment"], 0), 2) for m in summ["modes"]}
+    res = call_as(sess, "paris_erp.api.pos.close_shift", pos_profile=op["pos_profile"], counted=json.dumps(count))
+    return True, {"name": res["closing"]}
+
+
 def posted(counted, sell_modes=("Cash",), profile=None, warehouse=None, sess=S, user="Administrator"):
     """Open, sell, close with the given counted differences; return (closing doc, linked active JEs)."""
     op = open_session(profile, user=user, sess=sess)
     for m in sell_modes:
         sell(profile, warehouse, m, sess=sess)
-    ok, cl = submit_closing(closing_doc(op, sess=sess, counted=counted)[0], sess=sess)
+    if sess is not S and app_installed():
+        ok, cl = close_through_api(op, sess, counted)
+    else:
+        ok, cl = submit_closing(closing_doc(op, sess=sess, counted=counted)[0], sess=sess)
     if not ok:
         raise RuntimeError(f"closing refused: {cl[:400]}")
     cl = get_doc("POS Closing Entry", cl["name"])

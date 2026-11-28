@@ -43,6 +43,7 @@ jobs:
         run: |
           rc=0; python3 -m pytest -q -p no:cacheprovider tests/paris/test_pos_logic.py tests/paris/test_cash_logic.py > /tmp/u.log 2>&1 || rc=$?
           tail -5 /tmp/u.log; echo "CHECK paris_audit_static unit_tests=$([ $rc = 0 ] && echo PASS || echo FAIL)"
+          exit $rc
       - name: Static security checks
         if: always()
         run: |
@@ -119,9 +120,20 @@ jobs:
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
         run: python3 tests/paris/audit_pos.py
-      - name: Independent review 2 attacks (tests/paris/review2_attacks.py, branch paris-review2 only)
+      - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always()
         run: python3 tests/paris/review2_attacks.py
+      - name: Scheduled exceptions digest (D-027 B; the scheduler's own entry point, run twice)
+        if: always()
+        run: |
+          bx() { $COMPOSE exec -T backend bench --site frontend execute "$@" 2>&1 | tail -1 | tr -d '\r"'; }
+          hook=$($COMPOSE exec -T backend bench --site frontend execute frappe.get_hooks --args "['scheduler_events']" 2>&1 | tr -d '\r' | grep -c "exceptions_report.scheduled_digest" || true)
+          n1=$(bx paris_erp.exceptions_report.scheduled_digest); c1=$(bx frappe.db.count --args "['PARIS Exceptions Digest']")
+          n2=$(bx paris_erp.exceptions_report.scheduled_digest); c2=$(bx frappe.db.count --args "['PARIS Exceptions Digest']")
+          echo "INFO paris_audit scheduled digest: hook=$hook first=$n1 count=$c1 second=$n2 count=$c2"
+          if [ "$hook" -ge 1 ] && [ -n "$n1" ] && [ "$n1" = "$n2" ] && [ "$c1" = "$c2" ] && echo "$n1" | grep -q '^EXC-'; then
+            echo "CHECK paris_audit scheduled_digest_one_per_day=PASS expected=hook registered, same digest twice, no new digest actual=$n1/$n2 count $c1/$c2"
+          else echo "CHECK paris_audit scheduled_digest_one_per_day=FAIL expected=hook registered, same digest twice, no new digest actual=hook=$hook $n1/$n2 count $c1/$c2"; exit 1; fi
       - name: Uninstall paris_erp (the app must leave the site cleanly)
         if: always()
         run: |

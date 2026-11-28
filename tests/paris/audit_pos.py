@@ -48,8 +48,11 @@ AC1, AC2, AC3, AM1 = "aud.cashier1@test.example", "aud.cashier2@test.example", "
 AACC, AACM, AOWN = "aud.accountant@test.example", "aud.chiefaccountant@test.example", "aud.owner@test.example"
 AC4, AC6, AC7 = "aud.cashier4@test.example", "aud.cashier6@test.example", "aud.cashier7@test.example"
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]          # as PR #1 (CD11) and PR #2 (P42)
-CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
+# + print: a cashier prints his own receipts (D-026 #2 keeps that open; G11b checks it)
+CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit", "print"], "POS Profile": ["read"]}
 APPROVER_ROLE = "PARIS Branch Manager"
 today = datetime.date.today().isoformat()
 ST = {}
@@ -281,7 +284,8 @@ ensure_profile(PM, W, [AM1], AM1)
 ensure_profile(PL1, W, [AC4], AC4)
 ensure_profile(PL2, W, [AC6], AC6)
 ensure_profile(PL3, W, [AC7], AC7)
-try_setup("PL2 own shift limit", lambda: put(f"POS Profile/{PL2}", {"paris_cash_out_shift_cap": PL2_LIMIT}))
+try_setup("PL2 own shift limit", lambda: put(f"POS Profile/{PL2}", {"paris_cash_out_shift_cap": PL2_LIMIT,     # D-027 B: a change needs a reason
+                                                                      "paris_limit_change_reason": "TEST BR4 L2 gets its own lower shift limit"}))
 C1, C2, C3, M1 = (login(u, PW[u]) for u in (AC1, AC2, AC3, AM1))
 ACCS, ACCM, OWN = (login(u, PW[u]) for u in (AACC, AACM, AOWN))
 C4, C6, C7 = (login(u, PW[u]) for u in (AC4, AC6, AC7))
@@ -683,7 +687,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     t["br4_manager_decides_br5_return"] = out(api("decide_return_approval", sess=M1, approval=rq.get("approval"))) if okr else rq
     okl, lst = api("return_approvals", sess=M1)
     t["br4_manager_list_hides_br5_requests"] = (rq.get("approval") in [x["approval"] for x in lst["approvals"]]) if okl and okr else lst
-    t["owner_is_not_the_receiving_manager"] = out(api("decide_return_approval", sess=OWN, approval=rq.get("approval"))) if okr else rq
+    t["owner_decides_any_branch"] = out(api("decide_return_approval", sess=OWN, approval=rq.get("approval"))) if okr else rq     # D-026 #3
     t["same_branch_needs_no_approval"] = out(api("request_return_approval", pos_profile=P1, original_invoice=s4["invoice"], reason="TEST same branch"))
     # rejected: cannot be used
     s2, p2 = take(warehouse=W2)
@@ -707,7 +711,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     info(f"A13 {t}")
     R.check("A13_cross_branch_approval_wrong_manager_rejection_and_concurrency", t, {
         "br5_request": "pending_approval", "br4_manager_decides_br5_return": "PERMISSION", "br4_manager_list_hides_br5_requests": False,
-        "owner_is_not_the_receiving_manager": "PERMISSION", "same_branch_needs_no_approval": "NO_APPROVAL_NEEDED", "reject": "rejected",
+        "owner_decides_any_branch": "approved", "same_branch_needs_no_approval": "NO_APPROVAL_NEEDED", "reject": "rejected",
         "use_rejected": "APPROVAL_REQUIRED", "parallel_approvals": ["BAD_PAYLOAD"] * 4 + ["approved"],
         "parallel_returns_created": (1, 1, ["APPROVAL_USED"]), "approvals_logged_once": 1})
 
@@ -746,6 +750,109 @@ def A14_refund_to_the_original_payment_method():
         "cash_without_approval": "APPROVAL_REQUIRED", "cashier_approves": "PERMISSION", "manager_approves": "approved",
         "approval_on_another_sale": "APPROVAL_INVALID", "cash_with_approval": ("created", {"Cash": float(p3)}),
         "logged": sorted([("refund_mode_override", AC1, "TEST card terminal down"), ("return_approval_used", AC1, "TEST card terminal down")])})
+
+
+@test
+def A15_owner_approves_a_cross_branch_return():
+    """D-026 #3: the owner (System Manager / PARIS Owner) may approve a cross-branch return instead of the receiving
+    branch's manager; his approval is recorded as such (approver_role Owner), logged, single use, and the quantity,
+    stock and cash controls still apply. Concurrent owner and manager decisions give exactly one."""
+    t = {}
+    s, p = take(warehouse=W2)
+    ok, b5 = api("submit_invoice", sess=C2, payload=sale([(s, 1, 0)], [("Cash", p)], profile=P2))
+    inv = b5["invoice"] if ok else "x"
+    row = row_of(inv) if ok else "x"
+    st4, st5 = onhand(s, W), onhand(s, W2)
+    okr, rq = api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST owner approves this return")
+    a = rq.get("approval") if okr else None
+    okd, d = api("decide_return_approval", sess=OWN, approval=a, note="TEST owner")
+    t["owner_approves"] = (out((okd, d)), (d or {}).get("approver_role") if okd else None)
+    t["owner_approves_again"] = out(api("decide_return_approval", sess=OWN, approval=a))
+    t["manager_after_owner"] = out(api("decide_return_approval", sess=M1, approval=a))
+    t["qty_over_sold"] = out(api("submit_return", payload=ret(inv, [(row, 2)], approval=a)))
+    pl = ret(inv, [(row, 1)], approval=a)
+    r1 = api("submit_return", payload=pl)
+    t["return"] = out(r1)
+    t["replay"] = out(api("submit_return", payload=pl))
+    t["second_use"] = out(api("submit_return", payload=ret(inv, [(row, 1)], approval=a)))
+    rname = r1[1]["return_invoice"] if r1[0] else None
+    rdoc = get_doc("Sales Invoice", rname) if rname else {}
+    t["stock_and_cash"] = (onhand(s, W) - st4, onhand(s, W2) - st5, rdoc.get("pos_profile"),
+                           [(x["mode_of_payment"], x["amount"]) for x in rdoc.get("payments", []) if x["amount"]])
+    ap = get_doc("PARIS Return Approval", a) if a else {}
+    t["record"] = {k: ap.get(k) for k in ("status", "decided_by", "approver_role", "requested_by", "return_invoice")}
+    lg = audit_logs(reference_name=a or "-", event="return_approval")
+    t["logged"] = [(x["user"], json.loads(x["details"] or "{}").get("approver_role")) for x in lg]
+    # concurrent decisions by the owner and the manager on one request: exactly one
+    s2, p2 = take(warehouse=W2)
+    ok2, c = api("submit_invoice", sess=C2, payload=sale([(s2, 1, 0)], [("Cash", p2)], profile=P2))
+    okc, rc = api("request_return_approval", pos_profile=P1, original_invoice=c["invoice"], reason="TEST owner and manager at once")
+    who = [login(AOWN, PW[AOWN]), login(AM1, PW[AM1]), login(AOWN, PW[AOWN]), login(AM1, PW[AM1])]
+    res = parallel([lambda x=x: api("decide_return_approval", sess=x, approval=rc.get("approval")) for x in who])
+    t["parallel_owner_and_manager"] = sorted(out(x) for x in res)
+    apc = get_doc("PARIS Return Approval", rc["approval"]) if okc else {}
+    t["parallel_record_consistent"] = (apc.get("approver_role"), apc.get("decided_by")) in (("Owner", AOWN), ("Branch Manager", AM1))
+    t["parallel_logged_once"] = len(audit_logs(reference_name=rc.get("approval") or "-", event="return_approval"))
+    info(f"A15 {t}")
+    R.check("A15_owner_approves_a_cross_branch_return", t, {
+        "owner_approves": ("approved", "Owner"), "owner_approves_again": "BAD_PAYLOAD", "manager_after_owner": "BAD_PAYLOAD",
+        "qty_over_sold": "RETURN_QTY", "return": "created", "replay": "duplicate", "second_use": "APPROVAL_USED",
+        "stock_and_cash": (1, 0, P1, [("Cash", -float(p))]),
+        "record": {"status": "Used", "decided_by": AOWN, "approver_role": "Owner", "requested_by": AC1, "return_invoice": rname},
+        "logged": [(AOWN, "Owner")], "parallel_owner_and_manager": ["BAD_PAYLOAD"] * 3 + ["approved"], "parallel_record_consistent": True,
+        "parallel_logged_once": 1})
+
+
+@test
+def A16_approved_lines_bound_and_two_person_rule():
+    """Review 2 #8 + D-027 A: a return approval binds the approved lines, quantities and amount; the return that uses it
+    cannot exceed them; the manager who approved it cannot execute it (two-person rule); it is used once, also under
+    concurrency; the approval records items, quantities, amount, both branches, executor, approver, reason and times."""
+    t = {}
+    a_sku, pa = take(warehouse=W2, min_qty=3)
+    b_sku, pb = take(warehouse=W2)
+    ok, s5 = api("submit_invoice", sess=C2, payload=sale([(a_sku, 2, 0), (b_sku, 1, 0)], [("Cash", 2 * pa + pb)], profile=P2))
+    inv = s5["invoice"] if ok else "x"
+    items = get_doc("Sales Invoice", inv)["items"] if ok else []
+    ra = next((i["name"] for i in items if i["item_code"] == a_sku), "x")
+    rb = next((i["name"] for i in items if i["item_code"] == b_sku), "x")
+    t["bad_lines"] = out(api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST two pieces back",
+                             lines=[{"item_code": a_sku, "qty": 5}]))
+    okr, rq = api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST one piece of the first model back",
+                  lines=[{"item_code": a_sku, "qty": 1}])
+    ap = rq.get("approval") if okr else None
+    okd, d = api("decide_return_approval", sess=M1, approval=ap, note="TEST checked")
+    t["decision_shows_approved_lines"] = [(x["item_code"], x["qty"]) for x in (d or {}).get("lines", [])] if okd else d
+    t["approver_executes"] = out(api("submit_return", sess=M1, payload=ret(inv, [(ra, 1)], profile=PM, approval=ap)))
+    t["line_not_approved"] = out(api("submit_return", payload=ret(inv, [(rb, 1)], approval=ap)))
+    t["qty_over_approved"] = out(api("submit_return", payload=ret(inv, [(ra, 2)], approval=ap)))
+    f = api("find_invoice_for_return", pos_profile=P1, approval=ap)
+    t["find_shows_only_approved"] = [(x["item_code"], x["returnable_qty"]) for x in f[1]["invoices"][0]["lines"]] if f[0] else f[1]
+    res = parallel([lambda x=x, pr=pr: api("submit_return", sess=x, payload=ret(inv, [(ra, 1)], profile=pr, approval=ap))
+                    for x, pr in ((login(AC1, PW[AC1]), P1), (login(AC3, PW[AC3]), P1T2), (login(AC1, PW[AC1]), P1))])
+    sts = sorted(out(x) for x in res)
+    t["parallel_executors"] = (sts.count("created"), sorted(set(x for x in sts if x != "created")))
+    rname = next((x[1]["return_invoice"] for x in res if x[0] and (x[1] or {}).get("status") == "created"), None)
+    t["replay_after_use"] = out(api("submit_return", payload=ret(inv, [(ra, 1)], approval=ap)))
+    doc = get_doc("PARIS Return Approval", ap) if ap else {}
+    lines = json.loads(doc.get("lines") or "[]")
+    t["record"] = {"lines": [(x["item_code"], x["qty"]) for x in lines], "qty": doc.get("qty"), "amount": doc.get("amount"),
+                   "return_qty": doc.get("return_qty"), "return_amount": doc.get("return_amount"), "original_branch": doc.get("original_branch"),
+                   "receiving_branch": doc.get("receiving_branch"), "decided_by": doc.get("decided_by"), "executor_differs": doc.get("used_by") not in (None, AM1),
+                   "reason": doc.get("reason"), "times": bool(doc.get("requested_on") and doc.get("decided_on") and doc.get("used_on")),
+                   "return_invoice": doc.get("return_invoice") == rname}
+    lg = audit_logs(reference_name=rname or "-", event="return_approval_used")
+    det = json.loads(lg[0]["details"]) if lg else {}
+    t["logged"] = (len(lg), det.get("approved_by"), det.get("executor") not in (None, AM1), det.get("return_qty"))
+    info(f"A16 {t}")
+    R.check("A16_approved_lines_bound_and_two_person_rule", t, {
+        "bad_lines": "BAD_PAYLOAD", "decision_shows_approved_lines": [(a_sku, 1.0)], "approver_executes": "PERMISSION",
+        "line_not_approved": "APPROVAL_LINES", "qty_over_approved": "APPROVAL_LINES", "find_shows_only_approved": [(a_sku, 1.0)],
+        "parallel_executors": (1, ["APPROVAL_USED"]), "replay_after_use": "APPROVAL_USED",
+        "record": {"lines": [(a_sku, 1.0)], "qty": 1.0, "amount": float(pa), "return_qty": 1.0, "return_amount": float(pa),
+                   "original_branch": wh(W2), "receiving_branch": wh(W), "decided_by": AM1, "executor_differs": True,
+                   "reason": "TEST one piece of the first model back", "times": True, "return_invoice": True},
+        "logged": (1, AM1, True, 1.0)})
 
 
 # =============================================================== B. Server authority on the sale
@@ -1181,6 +1288,122 @@ def C12_limits_are_set_by_the_owner_only():
                                                        "manager_profile_limit": "denied", "owner_reads": (SHIFT_LIMIT_DEFAULT, GIFT_MAX)})
 
 
+@test
+def C13_shift_limit_default_and_owner_configuration():
+    """D-026 #1: the per-shift cash-out limit is 1,500 by default and the owner (System Manager) changes it centrally;
+    the change reaches the cashier screen (C12: nobody else can change it)."""
+    b0 = api("bootstrap", pos_profile=P1)
+    st = put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": 1600, "limit_change_reason": "TEST C13 owner raises the shift limit for the sale week"})
+    b1 = api("bootstrap", pos_profile=P1)
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": SHIFT_LIMIT_DEFAULT, "limit_change_reason": "TEST C13 sale week over, shift limit back to default"})
+    b2 = api("bootstrap", pos_profile=P1)
+    lim = lambda b: b[1]["profile"].get("cash_out_shift_limit") if b[0] else b[1]  # noqa: E731
+    R.check("C13_shift_limit_default_and_owner_configuration", (lim(b0), st, lim(b1), lim(b2)), (SHIFT_LIMIT_DEFAULT, 200, 1600.0, SHIFT_LIMIT_DEFAULT))
+
+
+@test
+def C14_closing_only_through_close_shift():
+    """D-026 #2: a cashier cannot create, submit or cancel a POS Closing Entry outside close_shift (not even with a
+    written reason); the owner cancels a closing only as a logged exception with the reason written on it."""
+    t = {}
+    od = get_doc("POS Opening Entry", SHIFT[PL3])
+    doc = {"doctype": "POS Closing Entry", "pos_opening_entry": SHIFT[PL3], "period_start_date": od["period_start_date"], "period_end_date": now(60),
+           "posting_date": today, "company": COMPANY, "pos_profile": PL3, "user": AC7,
+           "payment_reconciliation": [{"mode_of_payment": "Cash", "opening_amount": OPENING_CASH, "expected_amount": 0, "closing_amount": 0}]}
+    t["cashier_draft"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=0))[0])
+    t["cashier_submit"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=1))[0])
+    t["cashier_with_reason"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=1, paris_exception_reason=REASON_TXT))[0])
+    t["manager_submit"] = denied(rest(M1, "POST", "POS Closing Entry", dict(doc, docstatus=1, paris_exception_reason=REASON_TXT))[0])
+    summ = api("shift_summary", sess=ACCS, pos_profile=PL3)
+    exp = next((m["expected_amount"] for m in summ[1]["modes"] if m["mode_of_payment"] == "Cash"), 0) if summ[0] else 0
+    cl = api("close_shift", sess=C7, pos_profile=PL3, counted={"Cash": exp})
+    name = cl[1]["closing"] if cl[0] else None
+    t["close_shift"] = out(cl)
+    t["cashier_cancel"] = denied(rest(C7, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0]) if name else None
+    t["owner_cancel_without_reason"] = denied(rest(OWN, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0]) if name else None
+    rest(OWN, "method", "frappe.client.set_value", form={"doctype": "POS Closing Entry", "name": name, "fieldname": "paris_exception_reason",
+                                                        "value": "TEST owner reopens a shift closed by mistake"}) if name else None
+    st = rest(OWN, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0] if name else None
+    t["owner_cancel_with_reason"] = (st, get_doc("POS Closing Entry", name)["docstatus"] if name else None)
+    t["logged"] = [(x["event"], x["user"], x["reason"]) for x in audit_logs(reference_name=name or "-")]
+    info(f"C14 {t}")
+    R.check("C14_closing_only_through_close_shift", t, {
+        "cashier_draft": "denied", "cashier_submit": "denied", "cashier_with_reason": "denied", "manager_submit": "denied", "close_shift": "closed",
+        "cashier_cancel": "denied", "owner_cancel_without_reason": "denied", "owner_cancel_with_reason": (200, 2),
+        "logged": [("pos_exception", AOWN, "TEST owner reopens a shift closed by mistake")]})
+
+
+@test
+def S01_no_stock_movement_outside_the_cashier_flow():
+    """Review 2 P01 / D-027 priority: a cashier or branch manager moves no stock except through a sale or a return of
+    the cashier API: no Stock Entry (issue, transfer, receipt), Delivery Note, Sales Order, Stock Reconciliation,
+    Purchase Receipt or Material Request, in his branch or another; the cashier role carries no stock or selling role."""
+    s4, p4 = take(min_qty=2)
+    s5, _p5 = take(warehouse=W2)
+    st0 = (onhand(s4, W), onhand(s5, W2))
+    docs = {
+        "material_issue_own": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 1,
+                               "items": [{"item_code": s4, "qty": 1, "s_warehouse": wh(W)}]},
+        "material_issue_other": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 1,
+                                 "items": [{"item_code": s5, "qty": 1, "s_warehouse": wh(W2)}]},
+        "transfer_other_to_own": {"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": COMPANY, "docstatus": 1,
+                                  "items": [{"item_code": s5, "qty": 1, "s_warehouse": wh(W2), "t_warehouse": wh(W)}]},
+        "material_receipt": {"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY, "docstatus": 1,
+                             "items": [{"item_code": s4, "qty": 5, "t_warehouse": wh(W), "basic_rate": 1}]},
+        "draft_stock_entry": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 0,
+                              "items": [{"item_code": s4, "qty": 1, "s_warehouse": wh(W)}]},
+        "delivery_note_1_egp": {"doctype": "Delivery Note", "company": COMPANY, "customer": CUST, "selling_price_list": "TEST RETAIL", "currency": "EGP",
+                                "docstatus": 1, "set_warehouse": wh(W), "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}]},
+        "sales_order": {"doctype": "Sales Order", "company": COMPANY, "customer": CUST, "delivery_date": today, "docstatus": 1,
+                        "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}]},
+        "stock_reconciliation": {"doctype": "Stock Reconciliation", "company": COMPANY, "purpose": "Stock Reconciliation", "docstatus": 1,
+                                 "items": [{"item_code": s4, "warehouse": wh(W), "qty": 0, "valuation_rate": 1}]},
+        "purchase_receipt": {"doctype": "Purchase Receipt", "company": COMPANY, "supplier": (get_list("Supplier", ["name"]) or [{"name": "x"}])[0]["name"],
+                             "docstatus": 1, "set_warehouse": wh(W), "items": [{"item_code": s4, "qty": 5, "rate": 1, "warehouse": wh(W)}]},
+        "material_request": {"doctype": "Material Request", "company": COMPANY, "material_request_type": "Material Transfer", "schedule_date": today,
+                             "docstatus": 1, "items": [{"item_code": s4, "qty": 5, "warehouse": wh(W), "from_warehouse": wh(W2), "schedule_date": today}]},
+    }
+    t = {}
+    for who, sess in (("cashier", C1), ("manager", M1)):
+        for k, d in docs.items():
+            st, txt = rest(sess, "POST", d["doctype"], d)
+            t[f"{who} {k}"] = denied(st)
+            if st < 400:
+                info(f"S01 {who} {k} ALLOWED: {txt[:120]}")
+    t["stock_moved"] = (onhand(s4, W) - st0[0], onhand(s5, W2) - st0[1])
+    roles = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": AC1, "parenttype": "User"}, parent="User"))
+    t["cashier_stock_or_selling_roles"] = [r for r in roles if r in ("Stock User", "Stock Manager", "Sales User", "Sales Manager", "Item Manager",
+                                                                      "Purchase User", "Manufacturing User")]
+    stock_dts = ["Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request", "Bin", "Stock Ledger Entry"]
+    t["cashier_role_stock_perms"] = sorted({p["parent"] for p in get_list("Custom DocPerm", ["parent"], {"role": "PARIS Cashier", "parent": ["in", stock_dts]})})
+    sl = rest(C1, "method", "frappe.client.get_list", form={"doctype": "Stock Ledger Entry", "fields": json.dumps(["name", "warehouse"]),
+                                                           "filters": json.dumps({"warehouse": wh(W2)})})
+    t["stock_ledger_other_branch"] = "none" if sl[0] >= 400 or wh(W2) not in sl[1] else "LEAK"
+    info(f"S01 {t}")
+    R.check("S01_no_stock_movement_outside_the_cashier_flow", t, dict({k: "denied" for k in t if " " in k and k.split(" ")[0] in ("cashier", "manager")},
+                                                                      stock_moved=(0, 0), cashier_stock_or_selling_roles=[], cashier_role_stock_perms=[],
+                                                                      stock_ledger_other_branch="none"))
+
+
+@test
+def C15_profile_limits_are_owner_only():
+    """Review 2 C01 / D-025 Q8: the PARIS limits on a POS Profile (cash move cap, shift cap, discount caps) are changed by
+    the owner (System Manager) only; the chief accountant's attempt is refused and changes nothing."""
+    before = {k: get_doc("POS Profile", PL1).get(k) for k in ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent",
+                                                              "paris_max_discount_percent_manager")}
+    t = {}
+    for f, v in (("paris_cash_out_shift_cap", 999999), ("paris_cash_move_cap", 999999), ("paris_max_discount_percent", 100),
+                 ("paris_max_discount_percent_manager", 100)):
+        t[f"chief_accountant_put {f}"] = denied(put_as(ACCM, f"POS Profile/{PL1}", {f: v}))
+        t[f"chief_accountant_set_value {f}"] = denied(rest(ACCM, "method", "frappe.client.set_value", form={"doctype": "POS Profile", "name": PL1,
+                                                                                                         "fieldname": f, "value": v})[0])
+    t["unchanged"] = {k: get_doc("POS Profile", PL1).get(k) for k in before} == before
+    st = put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": 450, "paris_limit_change_reason": "TEST C15 owner lowers the BR4 L1 cash move cap"})
+    t["owner_changes"] = (st, get_doc("POS Profile", PL1).get("paris_cash_move_cap"))
+    put_as(OWN, f"POS Profile/{PL1}", {"paris_cash_move_cap": before["paris_cash_move_cap"], "paris_limit_change_reason": "TEST C15 BR4 L1 cash move cap restored"})
+    R.check("C15_profile_limits_are_owner_only", t, dict({k: "denied" for k in t if k.startswith("chief")}, unchanged=True, owner_changes=(200, 450.0)))
+
+
 # =============================================================== D. Inventory
 @test
 def D01_last_units_sold_from_two_terminals_at_once():
@@ -1337,16 +1560,43 @@ def E06_gift_card_maximum():
     res = parallel([lambda x=x, pr=pr: api("gift_card_topup", sess=x, pos_profile=pr, card_code=code2, amount=60)
                     for x, pr in ((login(AC1, PW[AC1]), P1), (login(AC3, PW[AC3]), P1T2), (login(AC1, PW[AC1]), P1))])
     t["parallel_topups"] = (sorted(out(x) for x in res), card(code2))
-    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": 6000})
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": 6000, "limit_change_reason": "TEST E06 owner raises the gift card maximum for the holidays"})
     c3, r3 = issue(5500)
     t["owner_raised_max"] = out((bool(c3), r3)) if c3 else r3
-    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX})
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX, "limit_change_reason": "TEST E06 gift card maximum back to the default"})
     t["back_to_default"] = out(api("gift_card_issue", pos_profile=P1, amount=5500, mode_of_payment="Cash"))
     t["ledger"] = reconcile_bad()
     info(f"E06 {t}")
     R.check("E06_gift_card_maximum", t, {"issue_at_max": "created", "issue_above_max": "GIFT_CARD_LIMIT", "topup_above_max": "GIFT_CARD_LIMIT",
                                          "parallel_topups": (["GIFT_CARD_LIMIT", "GIFT_CARD_LIMIT", "created"], GIFT_MAX - 40),
                                          "owner_raised_max": "created", "back_to_default": "GIFT_CARD_LIMIT", "ledger": []})
+
+
+@test
+def E07_gift_cards_shared_but_ledger_for_managers_and_accountants():
+    """D-026 #4: a gift card is bought and redeemed at any branch; its ledger is read by the branch managers (their
+    branches' entries) and the accountants only, never by a cashier; balances move only through the API (E03)."""
+    t = {}
+    c5, i5 = issue(120, sess=C2, profile=P2)
+    c4, i4 = issue(70)
+    sku, p = take(min_price=150)
+    t["redeem_br5_card_at_br4"] = out(api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 50)], gift_card={"card_code": c5, "amount": 50})))
+    t["balance_after"] = card(c5)
+    e5, e4 = (i5 or {}).get("entry"), (i4 or {}).get("entry")
+    t["cashier_lists_ledger"] = len(get_list_as(C1, "PARIS Gift Card Entry", {"gift_card": ["in", [c4, c5]]}))
+    t["cashier_reads_entry"] = denied(rest(C1, "GET", f"PARIS Gift Card Entry/{e4}")[0])
+    t["manager_reads_own_branch_entry"] = denied(rest(M1, "GET", f"PARIS Gift Card Entry/{e4}")[0])
+    t["manager_reads_other_branch_entry"] = denied(rest(M1, "GET", f"PARIS Gift Card Entry/{e5}")[0])
+    t["manager_lists"] = sorted({x["name"] for x in get_list_as(M1, "PARIS Gift Card Entry", {"name": ["in", [e4, e5]]})}) == [e4]
+    t["accountant_lists"] = len(get_list_as(ACCS, "PARIS Gift Card Entry", {"name": ["in", [e4, e5]]}))
+    t["accountant_edits"] = denied(rest(ACCS, "PUT", f"PARIS Gift Card Entry/{e4}", {"amount": 9999})[0])
+    info(f"E07 {t}")
+    R.check("E07_gift_cards_shared_but_ledger_for_managers_and_accountants", t, {
+        "redeem_br5_card_at_br4": "created", "balance_after": 70.0, "cashier_lists_ledger": 0, "cashier_reads_entry": "denied",
+        "manager_reads_own_branch_entry": "ALLOWED", "manager_reads_other_branch_entry": "denied", "manager_lists": True,
+        "accountant_lists": 2, "accountant_edits": "denied"})
+    R.not_tested("E07b_customer_bulk_list_limits", "not implemented: stopped as a material design choice (bootstrap sends the whole "
+                 "customer list to every cashier screen for offline work); see the report")
 
 
 # =============================================================== F. Offline and sync
@@ -1647,6 +1897,110 @@ def G10_branch_user_permissions_follow_the_profiles():
             {"cashier_br4": (br4, dts), "manager_br4": (br4, dts), "cashier_br5": (br5, dts), "accountant": ([], []), "owner": ([], [])})
 
 
+@test
+def G11_cashier_cannot_learn_the_expected_cash():
+    """D-026 #2: every other route to the shift's expected cash is closed to the cashier (as the real cashier, BR4):
+    ERPNext's closing helpers, money reports, aggregates, money doctypes and shift prints; his own invoices and receipts
+    stay open."""
+    end = now(3600)
+    sales_filters = json.dumps({"company": COMPANY, "from_date": today, "to_date": today})
+    t = {}
+    t["get_invoices"] = denied(rest(C1, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+                                    form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0])
+    for rn in ("Sales Register", "POS Register", "General Ledger", "Accounts Receivable", "Sales Payment Summary", "Sales Analytics"):
+        t[f"report {rn}"] = denied(rest(C1, "method", "frappe.desk.query_report.run", form={"report_name": rn, "filters": sales_filters})[0])
+    t["report export"] = denied(rest(C1, "method", "frappe.desk.query_report.export_query",
+                                     form={"report_name": "Sales Register", "filters": sales_filters, "file_format_type": "CSV"})[0])
+    t["reportview sum"] = denied(rest(C1, "method", "frappe.desk.reportview.get", form={"doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount)"])})[0])
+    t["reportview group_by"] = denied(rest(C1, "method", "frappe.desk.reportview.get", form={
+        "doctype": "Sales Invoice", "fields": json.dumps(["pos_profile", "count(name)"]), "group_by": "pos_profile"})[0])
+    t["group_by_count"] = denied(rest(C1, "method", "frappe.desk.reportview.get_group_by_count", form={"doctype": "Sales Invoice", "current_filters": "[]",
+                                                                                                    "field": "pos_profile"})[0])
+    t["sidebar_stats"] = denied(rest(C1, "method", "frappe.desk.reportview.get_sidebar_stats", form={"doctype": "Sales Invoice", "filters": "[]"})[0])
+    t["reportview export"] = denied(rest(C1, "method", "frappe.desk.reportview.export_query", form={"doctype": "Sales Invoice", "file_format_type": "CSV",
+                                                                                                 "fields": json.dumps(["name"])})[0])
+    t["client get_list sum"] = denied(rest(C1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount) as s"])})[0])
+    t["client get_list payments sum"] = denied(rest(C1, "method", "frappe.client.get_list", form={
+        "doctype": "Sales Invoice Payment", "parent": "Sales Invoice", "fields": json.dumps(["mode_of_payment", "sum(amount) as s"]), "group_by": "mode_of_payment"})[0])
+    t["client get_value sum"] = denied(rest(C1, "method", "frappe.client.get_value", form={"doctype": "Sales Invoice", "fieldname": json.dumps(["sum(grand_total)"]),
+                                                                                       "filters": json.dumps({"pos_profile": P1})})[0])
+    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["sum(grand_total) as s"])}, timeout=120)
+    t["resource list sum"] = denied(r.status_code)
+    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"}, timeout=120)
+    t["resource list group_by"] = denied(r.status_code)
+    t["mode of payment"] = denied(rest(C1, "GET", "Mode of Payment/Cash")[0])
+    t["gl entries"] = denied(rest(C1, "method", "frappe.client.get_list", form={"doctype": "GL Entry", "fields": json.dumps(["name", "debit"])})[0])
+    t["payment entries"] = denied(rest(C1, "GET", "Payment Entry")[0])
+    t["journal entries"] = denied(rest(C1, "GET", "Journal Entry")[0])
+    t["print opening pdf"] = denied(rest(C1, "method", "frappe.utils.print_format.download_pdf", form={"doctype": "POS Opening Entry", "name": SHIFT[P1]})[0])
+    t["printview opening"] = denied(C1.get(f"{URL}/printview", params={"doctype": "POS Opening Entry", "name": SHIFT[P1]}, timeout=120).status_code)
+    ok, own = api("submit_invoice", payload=sale([(take()[0], 1, 0)], [("Cash", 1000)]))
+    inv = own["invoice"] if ok else "x"
+    allowed = {"own invoice": rest(C1, "GET", f"Sales Invoice/{inv}")[0],
+               "own invoice list": rest(C1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["name", "grand_total"]),
+                                                                                   "filters": json.dumps({"name": inv})})[0],
+               # the receipt as printed (PDF rendering is not available on the CI image: http 500 for anyone, red run 46151980248)
+               "own receipt print": C1.get(f"{URL}/printview", params={"doctype": "Sales Invoice", "name": inv}, timeout=120).status_code,
+               "invoice count": rest(C1, "method", "frappe.client.get_count", form={"doctype": "Sales Invoice"})[0],
+               "cashier screen": 200 if api("bootstrap", pos_profile=P1)[0] else 0,
+               "accountant Sales Register": rest(ACCS, "method", "frappe.desk.query_report.run", form={"report_name": "Sales Register", "filters": sales_filters})[0],
+               "accountant get_invoices": rest(ACCS, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+                                               form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0],
+               "manager group_by": M1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
+                                          timeout=120).status_code}
+    info(f"G11 blocked {t}")
+    info(f"G11 still open {allowed}")
+    R.check("G11_cashier_cannot_learn_the_expected_cash", t, {k: "denied" for k in t})
+    R.check("G11b_cashier_keeps_his_own_invoices_and_receipts", {k: v < 400 for k, v in allowed.items()}, {k: True for k in allowed})
+    R.not_tested("G11c_adding_up_own_receipts_by_hand", "accepted limit (owner decision D-026 #2): a cashier may view his own invoices one by "
+                 "one (and list them one row each) and could add them up himself; that is not prevented")
+
+
+@test
+def G12_cashier_never_holds_an_accountant_role():
+    """D-026 #5: no route gives a cashier an Accounts role, or makes an accountant a cashier, as the owner (System
+    Manager) or as the branch manager: User roles, Has Role insert / set_value, Role Profile assignment and edit,
+    the POS Profile's cashier list, the PARIS Cashier role; a User Permission gives no accounting access either."""
+    def roles(u):
+        return sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User"))
+    t = {}
+    r0, a0 = roles(AC1), roles(AACC)
+    plus = [{"role": r} for r in r0 + ["Accounts User"]]
+    t["owner_user_roles"] = denied(put_as(OWN, f"User/{AC1}", {"roles": plus}))
+    t["manager_user_roles"] = denied(put_as(M1, f"User/{AC1}", {"roles": plus}))
+    hr = {"doctype": "Has Role", "parent": AC1, "parenttype": "User", "parentfield": "roles", "role": "Accounts Manager"}
+    t["owner_insert_has_role"] = denied(rest(OWN, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
+    t["manager_insert_has_role"] = denied(rest(M1, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
+    row = get_list("Has Role", ["name"], {"parent": AC1, "parenttype": "User", "role": "PARIS Cashier"}, parent="User")
+    rn = row[0]["name"] if row else "-"
+    t["owner_set_value_has_role"] = denied(rest(OWN, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
+                                                                                              "value": "Accounts User"})[0])
+    t["manager_set_value_has_role"] = denied(rest(M1, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
+                                                                                               "value": "Accounts User"})[0])
+    t["owner_role_profile_with_both"] = denied(rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Accountant",
+                                                                                   "roles": [{"role": "PARIS Cashier"}, {"role": "Accounts User"}]})[0])
+    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Accountant Profile", "roles": [{"role": "Accounts User"}]})
+    t["owner_assigns_accountant_profile"] = denied(put_as(OWN, f"User/{AC1}", {"role_profiles": [{"role_profile": "TEST Accountant Profile"}]}))
+    ac8 = "aud.cashier8@test.example"
+    try_setup("AC8", lambda: ensure_user(ac8, CASHIER_ROLES, PW[AC7]))
+    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Basic", "roles": [{"role": r} for r in CASHIER_ROLES]})
+    try_setup("AC8 role profile", lambda: put(f"User/{ac8}", {"role_profiles": [{"role_profile": "TEST Cashier Basic"}]}))
+    try_setup("AC8 on PL3", lambda: put(f"POS Profile/{PL3}", {"applicable_for_users": [{"user": AC7, "default": 1}, {"user": ac8, "default": 0}]}))
+    t["owner_edits_cashier_profile"] = denied(put_as(OWN, "Role Profile/TEST Cashier Basic", {"roles": [{"role": r} for r in CASHIER_ROLES + ["Accounts User"]]}))
+    users = [{"user": u["user"], "default": u.get("default", 0)} for u in get_doc("POS Profile", PL3)["applicable_for_users"]]
+    t["owner_lists_accountant_as_cashier"] = denied(put_as(OWN, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
+    t["manager_lists_accountant_as_cashier"] = denied(put_as(M1, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
+    t["owner_gives_accountant_cashier_role"] = denied(put_as(OWN, f"User/{AACC}", {"roles": [{"role": r} for r in a0 + ["PARIS Cashier"]]}))
+    up = OWN.post(f"{URL}/api/resource/User Permission", json={"user": AC1, "allow": "Company", "for_value": COMPANY}, timeout=120)
+    t["user_permission_trick"] = (up.status_code < 400, denied(rest(C1, "GET", "GL Entry")[0]), denied(rest(C1, "GET", "Journal Entry")[0]))
+    if up.status_code < 400:
+        rest(OWN, "method", "frappe.client.delete", form={"doctype": "User Permission", "name": up.json()["data"]["name"]})
+    t["roles_unchanged"] = (roles(AC1) == r0, roles(AACC) == a0, "Accounts User" not in roles(ac8))
+    info(f"G12 {t}")
+    R.check("G12_cashier_never_holds_an_accountant_role", t, dict({k: "denied" for k in t if k not in ("user_permission_trick", "roles_unchanged")},
+                                                                  user_permission_trick=(True, "denied", "denied"), roles_unchanged=(True, True, True)))
+
+
 def get_list_as(sess, doctype, filters):
     r = sess.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": doctype, "fields": json.dumps(["name"]),
                                                                     "filters": json.dumps(filters), "limit_page_length": 0}, timeout=120)
@@ -1704,6 +2058,192 @@ def G07_customer_data_is_chain_wide():
     R.check("G07_customer_data_is_chain_wide_observed",
             (LOYAL_A in names and CRED in names, lb, cb[1].get("credit_limit") if cb[0] else cb[1]),
             (True, "ok", 500.0))
+
+
+# =============================================================== H. Owner's daily exceptions report (D-027 B)
+AOWNER = "aud.parisowner@test.example"        # holds PARIS Owner only (no System Manager)
+AACM2 = "aud.chiefaccountant2@test.example"   # a second chief accountant (Accounts Manager + Accounts User)
+EXC = "paris_erp.exceptions_report."
+H = {}
+KINDS = ("pos_exception", "limit_change", "exceptional_discount", "refund_mode_override", "return_approval", "return_approval_used",
+         "cross_branch_approval", "authority_change", "cash_limit_approval")
+ROW_KEYS = {"log", "timestamp", "employee", "branch", "transaction", "action", "before", "after", "reason"}
+
+
+def code_of(sess, verb, path, body=None, form=None):
+    """'ok' when accepted, else the PARIS [CODE] of the refusal (or http<status>)."""
+    if verb == "method":
+        r = sess.post(f"{URL}/api/method/{path}", data=form or {}, timeout=300)
+    else:
+        r = sess.request(verb, f"{URL}/api/resource/{path}", json=body, timeout=300)
+    if r.status_code < 400:
+        return "ok"
+    m = re.search(r"\[([A-Z_]{3,})\]", r.text)
+    return m.group(1) if m else f"http{r.status_code}"
+
+
+def owner_session():
+    if "owner" not in H:
+        pw = "Test-" + secrets.token_hex(8)
+        try_setup("PARIS Owner user", lambda: ensure_user(AOWNER, ["PARIS Owner"], pw))
+        H["owner"] = login(AOWNER, pw)
+    return H["owner"]
+
+
+def online_sale(sess=None, profile=P1, warehouse=W, disc=0):
+    sku, p = take(warehouse=warehouse)
+    paid = round(p * (1 - disc / 100), 2)
+    ok, r = api("submit_invoice", sess=sess, payload=sale([(sku, 1, disc)], [("Cash", paid)], profile=profile))
+    return (r["invoice"], sku) if ok else (None, r)
+
+
+def cancel_as(sess, invoice, reason):
+    return code_of(sess, "method", "paris_erp.pos_guard.exception_action", form={"invoice": invoice, "action": "cancel", "reason": reason})
+
+
+@test
+def H01_reasons_are_judged_by_the_server():
+    """D-027 B: an exception reason is refused when it is a repeated character or a short pattern, a placeholder, one
+    word, or the very same reason the same person already gave today for another document; a real reason passes. The
+    same applies to return approval requests, limit changes (which also need a NEW reason each time) and branch
+    authorities."""
+    t = {}
+    s1, _ = online_sale()
+    for label, txt in (("repeated_char", "aaaaaaaaaa"), ("dots", ".........."), ("pattern", "abcabcabcabc"), ("placeholder", "test test test"),
+                       ("one_word", "cancellation"), ("too_short", "wrong")):
+        t[f"exception {label}"] = cancel_as(ACCM, s1, txt)
+    good = "TEST H01 customer paid twice at the till, sale cancelled"
+    t["exception good reason"] = cancel_as(ACCM, s1, good)
+    s2, _ = online_sale()
+    t["same reason, same person, other sale"] = cancel_as(ACCM, s2, good)
+    try_setup("second chief accountant", lambda: ensure_user(AACM2, ["Accounts Manager", "Accounts User"], PW[AACM]))
+    t["same words, other person"] = cancel_as(login(AACM2, PW[AACM]), s2, good)
+    # return approval request (cashier)
+    o1, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
+    o2, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
+    t["return request placeholder"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason="xxxxxxxxxx"))
+    t["return request one word"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason="exchange"))
+    rr = "TEST H01 customer bought it in BR5, wrong size"
+    t["return request good"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o1, reason=rr))
+    t["return request repeated"] = out(api("request_return_approval", pos_profile=P1, original_invoice=o2, reason=rr))
+    H["return_request"] = (o1, rr)
+    # limit change on a configured profile (owner)
+    cap0 = get_doc("POS Profile", PL3).get("paris_cash_move_cap")
+    t["limit without reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610})
+    t["limit placeholder reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610, "paris_limit_change_reason": "aaaaaaaaaa"})
+    lr = "TEST H01 BR4 terminal 3 pays the supplier in cash this week"
+    t["limit good reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 610, "paris_limit_change_reason": lr})
+    t["limit value"] = get_doc("POS Profile", PL3).get("paris_cash_move_cap")
+    t["limit again with the old reason"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": 620})
+    t["limit restored"] = code_of(OWN, "PUT", f"POS Profile/{PL3}", {"paris_cash_move_cap": cap0,
+                                                                   "paris_limit_change_reason": "TEST H01 supplier week over, cap back to normal"})
+    H["limit"] = (PL3, cap0, lr)
+    t["settings without reason"] = code_of(OWN, "PUT", "PARIS Settings/PARIS Settings", {"gift_card_max_balance": GIFT_MAX + 1})
+    t["settings unchanged"] = settings().get("gift_card_max_balance")
+    # branch authority
+    t["authority placeholder reason"] = code_of(OWN, "POST", "PARIS Branch Authority", {"user": AM1, "warehouse": wh(W2), "reason": "aaaaaaaaaa"})
+    info(f"H01 {t}")
+    R.check("H01_reasons_are_judged_by_the_server", t, {
+        "exception repeated_char": "REASON_QUALITY", "exception dots": "REASON_QUALITY", "exception pattern": "REASON_QUALITY",
+        "exception placeholder": "REASON_QUALITY", "exception one_word": "REASON_QUALITY", "exception too_short": "EXCEPTION_REASON_REQUIRED",
+        "exception good reason": "ok", "same reason, same person, other sale": "REASON_REPEATED", "same words, other person": "ok",
+        "return request placeholder": "REASON_QUALITY", "return request one word": "REASON_QUALITY", "return request good": "pending_approval",
+        "return request repeated": "REASON_REPEATED",
+        "limit without reason": "LIMIT_REASON_REQUIRED", "limit placeholder reason": "REASON_QUALITY", "limit good reason": "ok", "limit value": 610.0,
+        "limit again with the old reason": "LIMIT_REASON_REQUIRED", "limit restored": "ok",
+        "settings without reason": "LIMIT_REASON_REQUIRED", "settings unchanged": GIFT_MAX,
+        "authority placeholder reason": "REASON_QUALITY"})
+
+
+@test
+def H02_every_exception_kind_is_in_the_owners_report():
+    """D-027 B: the owner's report for the day lists every kind of out-of-policy action of this run (POS exceptions incl.
+    a closing cancel, limit changes, an exceptional discount, a refund mode override, return approvals and their use,
+    cross-branch actions, authority grants, cash limit approvals), each row with employee, branch, transaction, action,
+    value before and after, reason and timestamp."""
+    disc = MAX_DISC + 5
+    inv, sku = online_sale(sess=M1, profile=PM, disc=disc)
+    r = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    rows = r.json().get("message", {}).get("rows", []) if r.status_code < 400 else []
+    t = {"http": r.status_code}
+    kinds = {x.get("event") for x in rows}
+    t["kinds missing"] = sorted(k for k in KINDS if k not in kinds)
+    t["rows missing a column"] = [x.get("log") for x in rows if not ROW_KEYS <= set(x)][:5]
+    t["rows without before/after"] = [(x.get("event"), x.get("log")) for x in rows if x.get("before") is None or x.get("after") is None][:5]
+    t["rows without timestamp or employee"] = [x.get("log") for x in rows if not x.get("timestamp") or not x.get("employee")][:5]
+    t["no duplicate rows"] = len({x.get("log") for x in rows}) == len(rows)
+    t["every log of today is a row"] = sorted(x["name"] for x in get_list("PARIS Audit Log", ["name"], {"logged_at": [">=", f"{today} 00:00:00"]})) == sorted(
+        x.get("log") for x in rows)
+    dsc = [x for x in rows if x.get("event") == "exceptional_discount" and x.get("reference_name") == inv]
+    t["exceptional discount"] = [(x["employee"], x["branch"], (x["after"] or {}).get("discounts"), (x["before"] or {}).get("cashier_cap_percent")) for x in dsc]
+    pl, cap0, lr = H.get("limit", (PL3, None, None))
+    lim = [x for x in rows if x.get("event") == "limit_change" and x.get("reference_name") == pl and x.get("reason") == lr]
+    t["limit change"] = [(x["employee"], (x["before"] or {}).get("paris_cash_move_cap"), (x["after"] or {}).get("paris_cash_move_cap")) for x in lim]
+    st = [x for x in rows if x.get("event") == "limit_change" and x.get("reference_doctype") == "PARIS Settings"
+          and (x.get("after") or {}).get("cash_out_shift_limit") == 1600]
+    t["settings change"] = [(x["employee"], (x["before"] or {}).get("cash_out_shift_limit"), bool(x.get("reason"))) for x in st]
+    t["closing cancel"] = any(x.get("event") == "pos_exception" and x.get("reference_doctype") == "POS Closing Entry" and "cancel" in (x.get("action") or "")
+                              and (x.get("after") or {}).get("state") == "cancelled" for x in rows)
+    exc = [x for x in rows if x.get("event") == "pos_exception" and x.get("reason") == "TEST H01 customer paid twice at the till, sale cancelled"]
+    t["pos exception"] = [(x["employee"], x["branch"], (x["before"] or {}).get("state"), (x["after"] or {}).get("state")) for x in exc]
+    info(f"H02 {t}")
+    R.check("H02_every_exception_kind_is_in_the_owners_report", t, {
+        "http": 200, "kinds missing": [], "rows missing a column": [], "rows without before/after": [], "rows without timestamp or employee": [],
+        "no duplicate rows": True, "every log of today is a row": True,
+        "exceptional discount": [(AM1, wh(W), {sku: disc}, MAX_DISC)] if inv else "sale refused",
+        "limit change": [(AOWN, float(CAP), 610.0)], "settings change": [(AOWN, SHIFT_LIMIT_DEFAULT, True)], "closing cancel": True,
+        "pos exception": [(AACM, wh(W), "submitted", "cancelled"), (AACM2, wh(W), "submitted", "cancelled")]})
+
+
+@test
+def H03_the_report_is_for_the_owner_only():
+    """D-027 B: only the owner (System Manager or PARIS Owner) reads the daily report and the digests; a cashier, a branch
+    manager, an accountant and the chief accountant cannot; nobody writes or deletes a digest by hand."""
+    own2 = owner_session()
+    t = {}
+    for who, sess in (("cashier", C1), ("branch manager", M1), ("accountant", ACCS), ("chief accountant", ACCM), ("guest", GUEST)):
+        t[f"{who} report"] = denied(rest(sess, "method", f"{EXC}daily_exceptions", form={"day": today})[0])
+        t[f"{who} digest list"] = hidden(sess, "frappe.client.get_list", doctype="PARIS Exceptions Digest", fields='["name"]')
+        t[f"{who} builds digest"] = denied(rest(sess, "method", f"{EXC}run_daily_digest", form={"day": today})[0])
+    t["System Manager report"] = rest(OWN, "method", f"{EXC}daily_exceptions", form={"day": today})[0]
+    t["PARIS Owner report"] = rest(own2, "method", f"{EXC}daily_exceptions", form={"day": today})[0]
+    t["PARIS Owner builds digest"] = rest(own2, "method", f"{EXC}run_daily_digest", form={"day": today})[0]
+    name = f"EXC-{today}"
+    t["PARIS Owner reads digest"] = rest(own2, "GET", f"PARIS Exceptions Digest/{name}")[0]
+    t["owner writes digest"] = denied(rest(OWN, "PUT", f"PARIS Exceptions Digest/{name}", {"row_count": 0})[0])
+    t["owner creates digest"] = denied(rest(OWN, "POST", "PARIS Exceptions Digest", {"day": "2001-01-01", "row_count": 0})[0])
+    t["owner deletes digest"] = denied(rest(OWN, "method", "frappe.client.delete", form={"doctype": "PARIS Exceptions Digest", "name": name})[0])
+    info(f"H03 {t}")
+    exp = {k: ("hidden" if k.endswith("digest list") else "denied") for k in t if not k.startswith(("System", "PARIS", "owner"))}
+    exp.update({"System Manager report": 200, "PARIS Owner report": 200, "PARIS Owner builds digest": 200, "PARIS Owner reads digest": 200,
+                "owner writes digest": "denied", "owner creates digest": "denied", "owner deletes digest": "denied"})
+    R.check("H03_the_report_is_for_the_owner_only", t, exp)
+
+
+@test
+def H04_daily_digest_covers_exactly_one_day_once():
+    """D-027 B: the scheduled digest (same code as run_daily_digest) holds exactly the log rows of its day, once each; a
+    second run rewrites the same digest (no second digest, no duplicate row); the day before holds none of today's rows;
+    a future day is refused."""
+    def run(day):
+        r = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": day}, timeout=300)
+        return r.json().get("message") if r.status_code < 400 else {"error": r.status_code}
+    yday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    a, b = run(today), run(today)
+    y = run(yday)
+    rep = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    rows = rep.json().get("message", {}).get("rows", []) if rep.status_code < 400 else []
+    logs_today = sorted(x["name"] for x in get_list("PARIS Audit Log", ["name"], {"logged_at": [">=", f"{today} 00:00:00"]}))
+    t = {"same digest": (a.get("digest"), b.get("digest")), "no duplicate": len(set(b.get("logs") or [])) == len(b.get("logs") or []),
+         "exactly today's logs": sorted(b.get("logs") or []) == logs_today, "row_count": b.get("row_count") == len(logs_today) == len(rows),
+         "one digest for today": len(get_list("PARIS Exceptions Digest", ["name"], {"day": today})),
+         "yesterday has none of today's": not (set(y.get("logs") or []) & set(logs_today)), "yesterday digest": y.get("digest"),
+         "future refused": "error" in run(tomorrow)}
+    info(f"H04 {t} ({len(logs_today)} rows today)")
+    R.check("H04_daily_digest_covers_exactly_one_day_once", t, {
+        "same digest": (f"EXC-{today}", f"EXC-{today}"), "no duplicate": True, "exactly today's logs": True, "row_count": True,
+        "one digest for today": 1, "yesterday has none of today's": True, "yesterday digest": f"EXC-{yday}", "future refused": True})
 
 
 # =============================================================== closing check last (state after all attacks)

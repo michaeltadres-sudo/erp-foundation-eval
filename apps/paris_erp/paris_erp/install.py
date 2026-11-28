@@ -7,7 +7,7 @@ import frappe
 SETTINGS = "PARIS Settings"
 FEATURE_FIELD = "enable_cash_difference_posting"
 _KEEP = ("fieldname", "fieldtype", "label", "options", "description", "insert_after", "read_only", "no_copy",
-         "search_index", "module", "allow_on_submit", "unique", "print_hide", "default")
+         "search_index", "module", "allow_on_submit", "unique", "print_hide", "default", "permlevel")
 
 
 def custom_field_defs():
@@ -64,9 +64,68 @@ def ensure_indexes():
 APPROVER_ROLE = "PARIS Branch Manager"
 
 
+# Owner decision D-026: the owner may approve a cross-branch return (#3); a cashier role that may never be combined with
+# an Accounts role (#5, paris_erp.roles).
+OTHER_ROLES = ("PARIS Owner", "PARIS Cashier")
+
+
 def ensure_roles():
-    if not frappe.db.exists("Role", APPROVER_ROLE):
-        frappe.get_doc({"doctype": "Role", "role_name": APPROVER_ROLE, "desk_access": 1}).insert(ignore_permissions=True)
+    for role in (APPROVER_ROLE,) + OTHER_ROLES:
+        if not frappe.db.exists("Role", role):
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
+
+
+# Review 2 (P01, Q11): the PARIS Cashier is a dedicated least-privilege role: no Sales User, no Stock User, no Sales
+# Manager. It reads and writes only what the cashier API does with the cashier's own permissions (Sales Invoice, the
+# shift documents, a new customer and its contact) and reads the masters ERPNext's sale validation checks.
+CASHIER_ROLE = "PARIS Cashier"
+CASHIER_PERMS = {
+    "Sales Invoice": ("read", "write", "create", "submit", "print"),
+    "POS Opening Entry": ("read", "write", "create", "submit"),
+    "POS Closing Entry": ("read", "write", "create", "submit"),
+    "POS Profile": ("read", "select"),
+    "Customer": ("read", "create", "select"),
+    "Contact": ("read", "create", "write", "select"),
+    "Item": ("read", "select"), "Item Price": ("read",), "Item Group": ("read", "select"), "Price List": ("read", "select"),
+    "Warehouse": ("read", "select"), "Company": ("read", "select"), "Mode of Payment": ("read", "select"), "Account": ("select",),
+    "UOM": ("read", "select"), "Currency": ("read", "select"), "Loyalty Program": ("read", "select"),
+    "Customer Group": ("read", "select"), "Territory": ("read", "select"),
+}
+# A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
+MANAGER_PERMS = {"Customer": ("read", "write", "select")}
+# Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
+# ERPNext gives System Manager no POS Profile permission at level 0, so without it the owner could not save a profile
+# at all (and so not change a limit): read / write at level 0 too (no create, no delete).
+LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 0): ("read", "write"), ("POS Profile", "System Manager", 1): ("read", "write")}
+
+
+def _rules():
+    out = {}
+    for dt, ptypes in CASHIER_PERMS.items():
+        out[(dt, CASHIER_ROLE, 0)] = ptypes
+    for dt, ptypes in MANAGER_PERMS.items():
+        out[(dt, APPROVER_ROLE, 0)] = ptypes
+    out.update(LIMIT_LEVEL_PERMS)
+    return out
+
+
+def ensure_role_perms():
+    from frappe.permissions import add_permission, update_permission_property
+
+    for (dt, role, level), ptypes in _rules().items():
+        if not frappe.db.exists("DocType", dt) or not frappe.db.exists("Role", role):
+            continue
+        if not frappe.db.exists("Custom DocPerm", {"parent": dt, "role": role, "permlevel": level, "if_owner": 0}):
+            add_permission(dt, role, level)
+        for ptype in ptypes:
+            update_permission_property(dt, role, level, ptype, 1, validate=False)
+    frappe.clear_cache()
+
+
+def remove_role_perms():
+    for (dt, role, level), _p in _rules().items():
+        for name in frappe.get_all("Custom DocPerm", filters={"parent": dt, "role": role, "permlevel": level}, pluck="name"):
+            frappe.delete_doc("Custom DocPerm", name, ignore_permissions=True, force=True)
 
 
 def after_install():
@@ -74,10 +133,12 @@ def after_install():
     ensure_settings_default()
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
+    ensure_role_perms()
 
 
 def after_migrate():
     ensure_roles()
+    ensure_role_perms()
     ensure_settings_default()
 
 
@@ -86,6 +147,7 @@ def before_uninstall():
     from paris_erp.branch import remove_user_permissions
 
     remove_user_permissions()
+    remove_role_perms()
 
 
 def after_uninstall():
