@@ -1,0 +1,132 @@
+name: paris-audit
+# INDEPENDENT ADVERSARIAL AUDIT of the PARIS cashier system on the integrated branch paris-audit
+# (paris-erp-app + paris-pos-api + paris-pos-ui). Same pins as paris-pos-api.yml (frappe_docker commit from
+# scripts/demo_up.sh, ERPNext 16.60.0, MariaDB). Manual dispatch only.
+#   static       ruff, the pure unit tests, tests/paris/audit_static.py (allow_guest, SQL text, permission gates)
+#   integration  tests/paris/audit_pos.py as least-privilege TEST users (cashiers, branch manager, accountants, owner)
+# Inputs: app_commit (install the app from another commit: red evidence of a repair) and mutation (break one guard to
+# show that the audit tests catch it). Synthetic TEST data only; nothing talks to any PARIS system or paid service.
+on:
+  workflow_dispatch:
+    inputs:
+      app_commit:
+        description: "Install apps/paris_erp from this full commit id instead of the branch head (red evidence). Tests always come from the branch head."
+        required: false
+        default: ""
+      mutation:
+        description: "Mutation test, comma list: no_profile_check, no_return_qty, no_discount_cap, no_uuid_dedupe, no_stock_check"
+        required: false
+        default: ""
+  push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
+    branches: [paris-audit]
+    paths:
+      - apps/paris_erp/**
+      - tests/paris/**
+      - .github/workflows/paris-audit.yml
+permissions:
+  contents: read
+concurrency:
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
+  cancel-in-progress: true
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint (ruff)
+        run: |
+          pip install -q ruff==0.8.4 pytest==8.3.4
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_audit_static ruff=PASS" || { echo "CHECK paris_audit_static ruff=FAIL"; exit 1; }
+      - name: Unit tests on pos_logic.py and cash_logic.py
+        if: always()
+        run: |
+          rc=0; python3 -m pytest -q -p no:cacheprovider tests/paris/test_pos_logic.py tests/paris/test_cash_logic.py > /tmp/u.log 2>&1 || rc=$?
+          tail -5 /tmp/u.log; echo "CHECK paris_audit_static unit_tests=$([ $rc = 0 ] && echo PASS || echo FAIL)"
+      - name: Static security checks
+        if: always()
+        run: |
+          python3 tests/paris/audit_static.py apps/paris_erp
+          echo "INFO paris_audit_static grep ignore_permissions: $(grep -rn 'ignore_permissions' apps/paris_erp --include=*.py | wc -l) lines"
+          echo "INFO paris_audit_static grep allow_guest: $(grep -rn 'allow_guest' apps/paris_erp --include=*.py | wc -l) lines"
+          grep -rnE 'frappe\.db\.sql\((f"|f\x27|".*"\s*%[^s(]|.*\.format\()' apps/paris_erp --include=*.py | sed 's/^/INFO paris_audit_static sql-format candidate: /' || true
+
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: App code under test
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+          MUTATION: ${{ inputs.mutation }}
+        run: |
+          if [ -n "$APP_COMMIT" ]; then
+            git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
+            rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
+            echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
+          else
+            echo "INFO paris_audit app code and tests from $(git rev-parse --short HEAD)"
+          fi
+          f=apps/paris_erp/paris_erp/api/pos.py
+          mutate() {  # name, sed expression, grep pattern that must match before
+            grep -q -- "$3" $f || { echo "mutation target $1 not found"; exit 1; }
+            sed -i -E "$2" $f; echo "INFO paris_audit MUTATION $1 applied";
+          }
+          case ",$MUTATION," in *,no_profile_check,*) mutate no_profile_check 's/^    if user != "Administrator" and "System Manager"/    if False and user != "Administrator" and "System Manager"/' '^    if user != "Administrator" and "System Manager"';; esac
+          case ",$MUTATION," in *,no_return_qty,*) mutate no_return_qty 's/^        err = L\.return_error\(sold\[row\]\.qty, back\.get\(row, 0\.0\), qty\)$/        err = None/' 'err = L.return_error(sold';; esac
+          case ",$MUTATION," in *,no_discount_cap,*) mutate no_discount_cap 's/^    if errs:$/    if False:/' '^    if errs:$';; esac
+          case ",$MUTATION," in *,no_uuid_dedupe,*) mutate no_uuid_dedupe 's/^(    |        )found = _existing\((.*)\)$/\1found = None/' 'found = _existing(';; esac
+          case ",$MUTATION," in *,no_stock_check,*) mutate no_stock_check 's/^    if short:$/    if False:/' '^    if short:$';; esac
+          git diff --stat -- apps/paris_erp | sed 's/^/INFO paris_audit app diff vs branch: /'
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          # Same pin and image as scripts/demo_up.sh.
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          echo "INFO paris compose image: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Load dataset through the API and verify
+        run: |
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
+          python3 tests/erpnext_load.py
+      - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
+        if: always()
+        run: python3 tests/paris/audit_pos.py
+      - name: Uninstall paris_erp (the app must leave the site cleanly)
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_audit uninstall: /'
+          apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
+          $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_audit installed_apps default: /'
+          if echo "$apps" | grep -q "paris_erp"; then echo "CHECK paris_audit uninstall_app_removed_from_site=FAIL actual=$apps"; exit 1
+          else echo "CHECK paris_audit uninstall_app_removed_from_site=PASS expected=absent actual=$apps"; fi
+      - name: Server errors
+        if: always()
+        run: $COMPOSE logs backend --tail 400 2>&1 | grep -E "Traceback|Error|paris" -A8 | grep -v "GET /api\|POST /api" | tail -80 || true
