@@ -46,15 +46,14 @@ with sync_playwright() as p:
     for n in range(3):
         stage[0] = f"tap item {n+1}"
         try:
-            pg.get_by_text("TEST-M01-BLK-M", exact=False).first.click(timeout=8000) if n == 0 else \
-                pg.get_by_text("TEST-M01-WHT-L", exact=False).first.click(timeout=8000)
+            pg.locator("tr", has_text="TEST-M01-BLK-M" if n == 0 else "TEST-M01-BLK-L").first.click(force=True, timeout=8000)
         except Exception as e:  # noqa: BLE001
             print("INFO tap failed", n + 1, str(e)[:150])
         pg.wait_for_timeout(3500)
         pg.screenshot(path=f"{out}_2_tap{n+1}.png")
     stage[0] = "press PAY"
     try:
-        pg.get_by_text("PAY", exact=True).first.click(timeout=8000)
+        pg.get_by_text("PAY", exact=True).first.click(force=True, timeout=8000)
     except Exception as e:  # noqa: BLE001
         print("INFO PAY click failed", str(e)[:150])
     pg.wait_for_timeout(5000)
