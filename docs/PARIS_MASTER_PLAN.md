@@ -303,6 +303,7 @@ This file is the single reference for the project: rules, decisions, requirement
 | 28 Nov 2026 | D-026: answers to the five implementation questions | D-026 |
 | 28 Nov 2026 | Independent review 2 of b7a9db9: NOT READY (run 46152414873, review2: pass=5 fail=11). Findings forwarded for fixing | — |
 | 28 Nov 2026 | D-027: two-person rule for returns + daily exceptions report + stock gap priority | D-027 |
+| 28 Nov 2026 | D-026 implemented and proven: last verified version 37497a1 (audit 46152959742 68/0/6, paris-erp 46152962147, pos-api 46152964384 55/0, pos-ui 46152966456 25/0; red 46151980248). **Work stopped:** GitHub Actions refuses to run any job since 14:22 UTC ("recent account payments have failed or your spending limit needs to be increased"). ebde9ab (stock gap fix) is untested. Unfinished work saved on branch paris-audit-wip (9948d9a, untested). Not started: #8, D-027 A, D-027 B | Waiting on Michael (billing) |
 
 ## 8. Appendices (detailed documents)
 - docs/PHASE2_PLAN.md: the ERPNext/Odoo comparison, POS Awesome and ETA.
