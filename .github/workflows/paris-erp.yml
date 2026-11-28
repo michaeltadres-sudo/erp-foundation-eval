@@ -12,6 +12,10 @@ on:
         description: "Install apps/paris_erp from this commit instead of the branch head (red evidence: 6c98702 = logic absent). Tests always come from the branch head."
         required: false
         default: ""
+      mutation:
+        description: "Mutation test (red evidence): no_je_ignore_permissions removes ignore_permissions from the generated Journal Entry"
+        required: false
+        default: ""
   push:
     branches: [paris-erp-app]
     paths:
@@ -21,7 +25,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-erp-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}
+  group: paris-erp-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
   cancel-in-progress: true
 jobs:
   static:
@@ -33,12 +37,12 @@ jobs:
         run: |
           pip install -q ruff==0.8.4 pytest==8.3.4
           ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=FAIL"; exit 1; }
-      - name: Unit tests U1-U7 on cash_logic.py
+      - name: Unit tests U1-U11 on cash_logic.py and R1-R2 on the runtime script
         if: always()
         run: |
-          rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py > /tmp/u.log 2>&1 || rc=$?
+          rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py tests/paris/test_runtime_scripts.py > /tmp/u.log 2>&1 || rc=$?
           tail -40 /tmp/u.log
-          sed -nE 's/.*::test_(U[0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=FAIL/'
+          sed -nE 's/.*::test_([UR][0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=FAIL/'
           exit $rc
       - name: Shell syntax of the runtime scripts
         if: always()
@@ -57,6 +61,7 @@ jobs:
       - name: App code under test
         env:
           APP_COMMIT: ${{ inputs.app_commit }}
+          MUTATION: ${{ inputs.mutation }}
         run: |
           if [ -n "$APP_COMMIT" ]; then
             # Needs the full 40-character commit id (a short id cannot be fetched); any failure stops the job.
@@ -66,6 +71,12 @@ jobs:
             echo "INFO paris app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris app code and tests from $(git rev-parse --short HEAD)"
+          fi
+          if [ "$MUTATION" = no_je_ignore_permissions ]; then
+            f=apps/paris_erp/paris_erp/cash_difference.py
+            grep -q "^    je.flags.ignore_permissions = True" $f || { echo "mutation target not found"; exit 1; }
+            sed -i '/^    je.flags.ignore_permissions = True/d' $f
+            echo "INFO paris MUTATION no_je_ignore_permissions applied: $(grep -c 'je.flags.ignore_permissions' $f) ignore_permissions lines left in $f (the cancel path keeps its own)"
           fi
           echo "INFO paris doc_events wired: $(grep -c 'paris_erp.cash_difference' apps/paris_erp/paris_erp/hooks.py); cash_logic stub: $(grep -c NotImplementedError apps/paris_erp/paris_erp/cash_logic.py)"
       - name: Generate dataset
