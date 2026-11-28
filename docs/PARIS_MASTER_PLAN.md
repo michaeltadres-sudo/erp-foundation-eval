@@ -60,6 +60,7 @@ This file is the single reference for the project: rules, decisions, requirement
 | D-020 | 28 Nov 2026 | Task 1: create this file (documentation only) | M | Keep requirements from getting lost | Executed | this file |
 | D-022 | 28 Nov 2026 | **Offline operation and local recovery are a mandatory architectural requirement** (A13): losing the internet must not stop any branch's daily work; safe sync afterwards with nothing lost or duplicated; local backup and restore without internet, onto a replacement server; a precondition for going live | M | Continuity of the branches | Approved as a requirement (planning only); **implementation needs a separate approval after the design review** | Section 3.6 |
 | D-023 | 28 Nov 2026 | The Hybrid architecture (central cloud server + offline-capable branch devices + local backup in the office) is the **preferred direction for further evaluation**, not an approval to implement it. Once the drawer-shortage work is finished and independently reviewed, a detailed design document *Offline Architecture & Disaster Recovery* will be prepared covering 12 areas: (1) the central server; (2) offline POS and local storage; (3) protection of unsynced operations; (4) safe sync; (5) offline shift closing and cash matching; (6) returns and exchanges with restrictions; (7) detection of device-time tampering and operation sequencing; (8) stock conflicts between branches; (9) local backup and full offline restore onto a replacement server; (10) company ownership and independence from the developer; (11) diagram, risks, limits, costs and hardware; (12) a test plan with measurable acceptance criteria. For each capability the design states: what ERPNext/Frappe already does, what we have built, what needs development, and what is unverified | M | Choosing a resilient design before building | Approved for design only, after the current task; no code, purchases or production; implementation needs separate approval | Section 3.6 |
+| D-024 | 28 Nov 2026 | Independent adversarial audit of the cashier system on the integration branch `paris-audit` (commit 54e1959): 7 defects fixed red→green; 3 Critical/High findings open pending Michael's decision (AUD-1 direct invoices via the API, AUD-9 no branch isolation, AUD-10 the branch manager role is chain-wide) | M (asked for the audit) | Find holes before a pilot | Executed; decisions pending | Section 3.7 |
 | D-021 | 28 Nov 2026 | The "Not found" message in POS Awesome is caused by stale data in the iPhone's Chrome, not by the server | Lead (diagnosis) | Michael's Incognito test + a test with no 404s | Diagnosis with evidence (not a system defect) | Michael's Incognito report; run 46098722411 (`api calls by status: {200: 91}`) |
 
 ---
@@ -169,6 +170,42 @@ This file is the single reference for the project: rules, decisions, requirement
 6. The 12 tests.
 7. Pilot.
 
+### 3.7 Independent cashier audit results (D-024)
+**Branch** `paris-audit` @ 54e19597, which integrates PR #1 eddb016, PR #2 6508ce5 and PR #3 89030ee. Database: MariaDB, so there are no PostgreSQL tests.
+
+**Integrated baseline**, all real runs:
+- paris-erp 46139901036
+- paris-pos-api 46139902688 (55/0)
+- paris-pos-ui 46139904469 (24/0)
+
+**After the fixes:**
+- paris-erp 46142816374
+- paris-pos-api 46142818143
+- paris-pos-ui 46142819999
+- audit 46142799134: 43 pass / 7 fail / 3 not tested. The 7 failures are exactly the open findings below.
+
+**Before the fixes:** red run 46142793075.
+
+**Mutation tests:** 46142805017 and 46142810696.
+
+| No. | Severity | Finding | Status | Evidence |
+|---|---|---|---|---|
+| AUD-1 | Critical | The cashier can post invoices directly through the ERPNext API, bypassing the cashier screen's rules. A 220 piece sold for 1 EGP, and a review draft was posted | **Open: Michael's decision** | G01, F04 in run 46142799134 |
+| AUD-9 | High | No branch isolation: a cashier reads another branch's data and refunds another branch's sale from his own drawer | **Open: Michael's decision** (User Permissions + cross-branch refund rule) | G04, A10 |
+| AUD-10 | High | The branch manager role is chain-wide: approves another branch's cash out and cancels its gift card | **Open: Michael's decision** | C02 |
+| AUD-2 | High | `offline:1` on the online channel bypassed the credit limit | Fixed | red 46142793075 → green 46142799134 (B08) |
+| AUD-4 | High | Accounts Manager approves a cash move by himself and edits the approver after submit | Fixed | C04 |
+| AUD-5 | High | Cashier closes his own sync issue and edits its message | Fixed | G03 |
+| AUD-8 | High | Cashier sets any customer's credit limit through REST | Fixed | G02 |
+| AUD-7 | Medium | Refunding a credit sale left a debt / a second partial refund repaid 0 | Fixed (outstanding_amount on the return document is cosmetic) | A07b |
+| AUD-3 | Medium | NaN, Infinity, huge numbers and malformed data not rejected (500 errors) | Fixed | A08, B02–B09, C06, E05, Z01 |
+| AUD-6 | Low | Simultaneous use of the same gift card gave a false "ledger mismatch" message | Fixed | E01b |
+| A04 | Medium | A card sale can be refunded in cash (cashier chooses) | Open: Michael's decision | A04 |
+| C07 | Medium | The 500 cash-out approval limit is per move only (3×499 without approval) | Open: Michael's decision (per-shift limit) | C07 |
+| — | Low | No blind count at shift close; no gift card ceiling; customer data visible across the chain; Accounts Manager can cancel an approved cash move (code review only) | Open: decisions | static review / G07 |
+
+**Not tested:** stock transfers, damage and adjustments (standard ERPNext, not exposed through PARIS); device restart and local database corruption; offline cash moves (no offline path exists).
+
 ### 3.5 Architecture (A1–A10, details in PARIS_ARCHITECTURE_REQUIREMENTS.md)
 | No. | Requirement | Status |
 |---|---|---|
@@ -238,6 +275,7 @@ This file is the single reference for the project: rules, decisions, requirement
 | 28 Nov 2026 | File created from all previous decisions and plans | D-020 |
 | 28 Nov 2026 | Added the mandatory offline and local recovery requirement A13 (section 3.6), G17, D-022 | D-022 (planning only) |
 | 28 Nov 2026 | D-023: Hybrid architecture is the preferred direction; the offline and recovery design task is queued after the drawer-shortage task | D-023 |
+| 28 Nov 2026 | D-024: cashier audit results (section 3.7) | D-024 |
 
 ## 8. Appendices (detailed documents)
 - docs/PHASE2_PLAN.md: the ERPNext/Odoo comparison, POS Awesome and ETA.
