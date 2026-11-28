@@ -59,7 +59,10 @@ jobs:
           APP_COMMIT: ${{ inputs.app_commit }}
         run: |
           if [ -n "$APP_COMMIT" ]; then
-            git fetch -q --depth 1 origin "$APP_COMMIT" && rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp
+            # Needs the full 40-character commit id (a short id cannot be fetched); any failure stops the job.
+            git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
+            rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
+            grep -q NotImplementedError apps/paris_erp/paris_erp/cash_logic.py || { echo "app_commit is not the logic-absent stub"; exit 1; }
             echo "INFO paris app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris app code and tests from $(git rev-parse --short HEAD)"
@@ -114,8 +117,8 @@ jobs:
         run: |
           python3 tests/paris/paris_setup.py --no-default-profile "TEST POS BR1"
           python3 tests/paris/paris_setup.py --feature off
-          python3 tests/erpnext_pos.py > /tmp/off.log 2>&1; rc=$?
-          python3 tests/paris/paris_setup.py --feature on
+          rc=0; python3 tests/erpnext_pos.py > /tmp/off.log 2>&1 || rc=$?
+          python3 tests/paris/paris_setup.py --feature on   # always back on before any assertion below
           grep -E "^CHECK erpnext (F_|K1.9)|^RESULT|^INFO erpnext possible" /tmp/off.log | sed 's/^/INFO paris feature_off: /'
           # On a shared site this run also sees branch 1's sales in the day's ledger, so other F_ totals differ; only the
           # closing-specific checks below are the evidence here.
