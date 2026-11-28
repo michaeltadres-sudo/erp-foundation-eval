@@ -1092,11 +1092,13 @@ def cash_move(pos_profile: str, direction: str | None = None, amount: str | floa
 
 @frappe.whitelist(methods=["POST"])
 def approve_cash_move(cash_move: str, approve: str | int = 1):
-    """A PARIS Branch Manager approves (posts) or rejects a cash move above the cap. Not the cashier who asked."""
+    """A PARIS Branch Manager of the move's branch approves (posts) or rejects a cash move waiting for approval; not the
+    cashier who asked (D-025 #3). Another branch only with an enabled PARIS Branch Authority, and that use is logged."""
     _require_manager()
-    doc = frappe.get_doc("PARIS Cash Move", cash_move) if cash_move and frappe.db.exists("PARIS Cash Move", cash_move) else None
+    doc = frappe.get_doc("PARIS Cash Move", cash_move) if cash_move and isinstance(cash_move, str) and frappe.db.exists("PARIS Cash Move", cash_move) else None
     if not doc or doc.docstatus != 0 or doc.approval_status != "Pending":
         fail("BAD_PAYLOAD", f"{cash_move} is not a cash move waiting for approval")
+    auth = _branch_approver(B.branch_of_profile(doc.pos_profile), f"cash move {doc.name}")
     if doc.owner == frappe.session.user:
         fail("PERMISSION", "you cannot approve your own cash move")
     doc.approved_by = frappe.session.user
@@ -1105,10 +1107,15 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
     if cint(approve):
         doc.approval_status = "Approved"
         doc.submit()
-        return {"status": "approved", "cash_move": doc.name, "journal_entry": doc.journal_entry}
-    doc.approval_status = "Rejected"
-    doc.save()
-    return {"status": "rejected", "cash_move": doc.name, "journal_entry": None}
+        out = {"status": "approved", "cash_move": doc.name, "journal_entry": doc.journal_entry}
+    else:
+        doc.approval_status = "Rejected"
+        doc.save()
+        out = {"status": "rejected", "cash_move": doc.name, "journal_entry": None}
+    if auth:
+        log("cross_branch_approval", "PARIS Cash Move", doc.name, reason=auth.reason, pos_profile=doc.pos_profile,
+            details={"authority": auth.name, "decision": out["status"], "amount": flt(doc.amount), "direction": doc.direction})
+    return out
 
 
 # ---------------------------------------------------------------- shift closing (finding 3)
@@ -1249,13 +1256,17 @@ def gift_card_cancel_entry(entry: str):
     from paris_erp import gift_card
 
     _require_manager()
-    pos_profile = frappe.db.get_value("PARIS Gift Card Entry", entry, "pos_profile")
+    pos_profile = frappe.db.get_value("PARIS Gift Card Entry", entry, "pos_profile") if entry and isinstance(entry, str) else None
     if not pos_profile:
         fail("BAD_PAYLOAD", f"{entry} is not a gift card entry")
+    auth = _branch_approver(B.branch_of_profile(pos_profile), f"gift card entry {entry}")     # D-025 #3
     shift = frappe.db.get_value("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}, "name")
     if shift and lock_open_shift(shift) != "Open":
         shift = None
     balance = gift_card.cancel_entry(entry, pos_opening_entry=shift)
+    if auth:
+        log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile,
+            details={"authority": auth.name, "action": "gift card issue cancelled"})
     return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
 
 
