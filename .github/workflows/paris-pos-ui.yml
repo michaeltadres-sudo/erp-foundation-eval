@@ -1,0 +1,96 @@
+name: paris-pos-ui
+# PARIS cashier screen (desk page /desk/paris-pos, docs/PARIS_POS_UI.md).
+#   static  ruff on tests/paris, `node --check` on the page script and the service worker (seconds, no ERPNext)
+#   e2e     pinned frappe_docker + ERPNext 16.60.0, install paris_erp at runtime, load the TEST dataset, then a real
+#           Chromium (Playwright, pinned) drives the screen as the cashier at 1366x768: tests/paris/pos_ui_e2e.py (U01-U19).
+#           Manual dispatch only (about 30-40 minutes).
+# Synthetic TEST data only; nothing here talks to any PARIS system, to WhatsApp or to any paid service.
+on:
+  workflow_dispatch:
+  push:
+    branches: [paris-pos-ui]
+    paths:
+      - apps/paris_erp/**
+      - tests/paris/**
+      - scripts/app_runtime.sh
+      - .github/workflows/paris-pos-ui.yml
+permissions:
+  contents: read
+concurrency:
+  group: paris-pos-ui-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint (ruff) and syntax of the screen's JavaScript
+        run: |
+          pip install -q ruff==0.8.4
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_ui_static ruff=PASS" || { echo "CHECK paris_pos_ui_static ruff=FAIL"; exit 1; }
+          rc=0
+          for f in apps/paris_erp/paris_erp/paris_erp/page/paris_pos/paris_pos.js apps/paris_erp/paris_erp/public/js/paris_pos_sw.js; do
+            if [ -f "$f" ] && node --check "$f"; then echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=PASS"
+            else echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=FAIL"; rc=1; fi
+          done
+          exit $rc
+
+  e2e:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          # Same pin and image as scripts/demo_up.sh.
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          echo "INFO paris compose image: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Install the browser (Playwright, pinned) while ERPNext finishes
+        run: |
+          pip install -q playwright==1.49.1 requests
+          python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || { tail -20 /tmp/pw.log; exit 1; }
+          python3 -c "import importlib.metadata as m; print('INFO paris playwright', m.version('playwright'))"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Load dataset through the API and verify
+        run: python3 tests/erpnext_load.py
+      - name: Cashier screen end-to-end U01-U19 (Chromium 1366x768, branch 3)
+        if: always()
+        run: timeout 1800 python3 tests/paris/pos_ui_e2e.py http://localhost:8080
+      - name: Server errors
+        if: always()
+        run: $COMPOSE logs backend --tail 400 2>&1 | grep -E "Traceback|Error|paris" -A8 | grep -v "GET /api\|POST /api" | tail -80 || true
+      - name: Screenshots (artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paris-pos-ui-screenshots
+          path: evidence/pos_ui_*.png
+          retention-days: 7
