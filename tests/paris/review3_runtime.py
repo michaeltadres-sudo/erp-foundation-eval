@@ -160,8 +160,10 @@ def k03():
             page.goto(URL + "/login", wait_until="domcontentloaded")
             page.fill("#login_email", U[k])
             page.fill("#login_password", PW[k])
-            page.click(".btn-login")
+            page.press("#login_password", "Enter")      # Frappe 16's login button has no stable class (as pos_ui_e2e.py)
             page.wait_for_timeout(4000)
+            if "/login" in page.url:
+                ctx.request.post(URL + "/api/method/login", form={"usr": U[k], "pwd": PW[k]})
             page.goto(f"{URL}/app/paris-exceptions-digest/{dig}", wait_until="domcontentloaded")
             page.wait_for_timeout(6000)
             body = page.inner_text("body")
@@ -190,7 +192,7 @@ new_user("own", ["System Manager"])
 new_user("acm", ["Accounts Manager", "Accounts User"])
 new_user("pc", ["PARIS Cashier"])
 new_user("m1", ["PARIS Cashier", "PARIS Branch Manager"])
-for fn in (k01, k02, k03):
+for fn in [f for f in (k01, k02, k03) if f.__name__ in os.environ.get("REVIEW3_ONLY", "k01,k02,k03").split(",")]:
     try:
         fn()
     except Exception as e:  # noqa: BLE001

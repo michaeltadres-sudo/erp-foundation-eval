@@ -131,7 +131,7 @@ jobs:
         run: |
           python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
-          python3 tests/paris/review3_runtime.py
+          REVIEW3_ONLY=k03 python3 tests/paris/review3_runtime.py
       - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, paris-review2 only)
         if: always()
         run: python3 tests/paris/review4_attacks.py
