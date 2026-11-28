@@ -82,6 +82,11 @@ def _server_numbers(doc, precision):
     payments = {}
     for p in get_payments(invoices):
         payments[p.mode_of_payment] = flt(payments.get(p.mode_of_payment)) + flt(p.amount)
+    # Cash moves and gift cards sold in the shift are drawer money too (docs/PARIS_POS_API.md, V9).
+    from paris_erp.drawer import drawer_extras
+
+    for mode, amount in drawer_extras(doc.pos_opening_entry).items():
+        payments[mode] = flt(payments.get(mode)) + flt(amount)
     return opening, cash_logic.expected_by_mode(opening, payments, precision)
 
 
