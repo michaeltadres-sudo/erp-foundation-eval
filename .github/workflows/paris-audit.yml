@@ -113,6 +113,8 @@ jobs:
         run: scripts/erpnext_setup.sh
       - name: Install paris_erp at runtime and run the guard checks
         run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Allow the many TEST users the suites create (Frappe throttles user creation at 60 an hour by default)
+        run: $COMPOSE exec -T backend bench --site frontend set-config throttle_user_limit 2000 | tail -1
       - name: Load dataset through the API and verify
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests

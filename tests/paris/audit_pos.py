@@ -417,6 +417,19 @@ def review_draft():
 
 
 TESTS = []
+_SUPER = {}
+
+
+def supervisor():
+    """A branch manager of BR4 who is NOT selling (no shift of his own): he supervises the branch's drawers. (M1 sells
+    on PM all along, so under D-032 (3) he is blind-counted.)"""
+    if "s" not in _SUPER:
+        u = "aud.supervisor@test.example"
+        PW[u] = PW[AC1]
+        try_setup("supervisor", lambda: ensure_user(u, CASHIER_ROLES + [APPROVER_ROLE], PW[u]))
+        try_setup("supervisor profile", lambda: ensure_profile("TEST AUDIT BR4 SUP", W, [u], u))
+        _SUPER["s"] = login(u, PW[u])
+    return _SUPER["s"]
 
 
 def test(fn):
@@ -1956,7 +1969,7 @@ def G11_cashier_cannot_learn_the_expected_cash():
                "accountant Sales Register": rest(ACCS, "method", "frappe.desk.query_report.run", form={"report_name": "Sales Register", "filters": sales_filters})[0],
                "accountant get_invoices": rest(ACCS, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
                                                form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0],
-               "manager group_by": M1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
+               "manager group_by": supervisor().get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
                                           timeout=120).status_code}
     info(f"G11 blocked {t}")
     info(f"G11 still open {allowed}")
@@ -2877,12 +2890,7 @@ def I13_a_manager_selling_is_blind_count_like_a_cashier():
     t["number card"] = route(sess, "POST", f"/api/method/{m}", form)
     st, ol = onload_of(sess, "/api/method/", "Customer", CUST)
     t["customer form totals"] = None if ol is None else ("dashboard_info" in ol)
-    sup = f"aud.mgr.super.{tag}@test.example"
-    PW[sup] = PW[AC1]
-    try_setup("supervising manager", lambda: ensure_user(sup, CASHIER_ROLES + [APPROVER_ROLE], PW[sup]))
-    try_setup("supervising manager profile", lambda: ensure_profile(f"TEST AUDIT SUPMGR {tag}", W, [sup], sup))
-    ssup = login(sup, PW[sup])
-    sm = api("shift_summary", sess=ssup, pos_profile=prof)
+    sm = api("shift_summary", sess=supervisor(), pos_profile=prof)
     t["not-selling manager sees that drawer"] = all("expected_amount" in x for x in sm[1]["modes"]) if sm[0] else sm[1]
     info(f"I13 {t}")
     R.check("I13_a_manager_selling_is_blind_count_like_a_cashier", t, {
