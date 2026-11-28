@@ -106,7 +106,11 @@ jobs:
           echo "INFO browser target http://$IP:8080$PAGE"
           pip install -q playwright > /dev/null 2>&1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
           python3 tests/browser_check.py "http://$IP:8080" "$PAGE" cashier@test.example "$PW" evidence/browser || true
-          if [ "$T" = posawesome ]; then python3 tests/browser_interact.py "http://$IP:8080" cashier@test.example "$PW" evidence/browser_tap "TEST PARIS GROUP" "TEST PA BR1" || true; fi
+          if [ "$T" = posawesome ]; then
+            timeout 900 python3 tests/browser_interact.py "http://$IP:8080" cashier@test.example "$PW" evidence/browser_tap "TEST PARIS GROUP" "TEST PA BR1" 4826 || true
+            echo "--- server side: requests answered 404/5xx (scripts/trial_diag.sh)"
+            devcontainer exec --workspace-folder . bash scripts/trial_diag.sh > /dev/null 2>&1; cat NOT_FOUND_LOG.txt 2>/dev/null | cut -c1-300 | tail -60
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
