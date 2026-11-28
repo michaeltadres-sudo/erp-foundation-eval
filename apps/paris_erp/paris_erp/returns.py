@@ -1,13 +1,14 @@
-"""Loyalty side of a PARIS return (review finding 1).
-ERPNext's own return path cannot be switched off: Sales Invoice.loyalty_program is fetched from the customer
-(fetch_from customer.loyalty_program) on every save, and a return with a loyalty program makes ERPNext delete ALL of the
-original's Loyalty Point Entries (earned and redeemed) and re-create only the earned ones from
-(grand_total - loyalty_amount - returned). So after any return ERPNext has given back every redeemed point, and on a
-full return it even writes a negative earned entry.
-PARIS therefore lets ERPNext run and then writes ONE correcting entry per return ("PARIS return: points adjusted",
-linked to the return), so that the original and its returns together hold exactly:
+"""Loyalty side of a PARIS return (review finding 1; UI e2e U15b).
+ERPNext's own return path for an invoice with a loyalty program deletes ALL of the original's Loyalty Point Entries
+(earned and redeemed) and re-creates only the earned ones: a partial return gives back every redeemed point, a full
+return writes a negative earned entry, and if the earned points were already spent it REFUSES the return ("Loyalty
+Points earned has been redeemed"). Sales Invoice.loyalty_program is fetched from the customer on every save, so it
+cannot be cleared before validation; before_submit (below) clears it on PARIS returns after validation, so ERPNext's
+on_submit path does not run, and PARIS writes ONE correcting entry per return ("PARIS return: points adjusted", linked
+to the return), so that the original and its returns together hold exactly:
     earned  = max(0, int((grand_total - loyalty_amount - returned so far) / collection factor))   (0 without name+phone)
     redeemed = -(points redeemed by the sale - points given back so far)   (pos_logic.refund_split, pro rata)
+Earned points that were already spent are still taken back, so the customer's balance can go below zero (open question).
 The money side of the redeemed share is a Journal Entry against the return (settle_loyalty_share); cancelling the
 return cancels that entry first (before_cancel) and deletes the correcting entry (on_cancel)."""
 import frappe
@@ -68,6 +69,14 @@ def before_cancel(doc, method=None):
         if (je.user_remark or "").startswith(f"PARIS return {doc.name}:"):
             je.flags.ignore_permissions = True
             je.cancel()
+
+
+def before_submit(doc, method=None):
+    """Sales Invoice before_submit: on a return made by the PARIS API, keep ERPNext's loyalty return path from running
+    (see the module docstring). loyalty_program was re-fetched from the customer during validation; clearing it here is
+    what on_submit sees."""
+    if cint(doc.is_return) and doc.flags.get("paris_return"):
+        doc.loyalty_program = None
 
 
 def on_cancel(doc, method=None):

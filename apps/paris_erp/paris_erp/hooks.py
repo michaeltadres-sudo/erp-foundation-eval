@@ -40,7 +40,7 @@ doc_events = {
     },
     # Cashier API (docs/PARIS_POS_API.md): a Gift Card payment is valid only through the API; cancel gives it back.
     "Sales Invoice": {
-        "before_submit": "paris_erp.gift_card.block_direct_gift_card_payment",
+        "before_submit": ["paris_erp.gift_card.block_direct_gift_card_payment", "paris_erp.returns.before_submit"],
         "before_cancel": "paris_erp.returns.before_cancel",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },

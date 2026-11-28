@@ -783,6 +783,7 @@ def submit_return(payload: str):
     ret.flags.paris_gift_card_checked = split["gift"] > TOL
     ret.save()
     ret.flags.paris_gift_card_checked = split["gift"] > TOL
+    ret.flags.paris_return = True          # returns.before_submit: PARIS handles the loyalty side (returns.apply)
     ret.submit()
     if split["gift"] > TOL:
         remaining, card_shares = split["gift"], {}

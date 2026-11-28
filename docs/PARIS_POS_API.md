@@ -183,12 +183,14 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
     and rejected: ERPNext books it against the ORIGINAL invoice, which then shows a false outstanding;
   - the **rest** in cash or card: `refund_mode`, by default the original's main non-gift mode. For a credit sale the
     open debt is reduced first, and only the part above it is paid out.
-- Points: ERPNext's own return processing cannot be switched off (`loyalty_program` is fetched from the customer on
-  every save). It deletes ALL of the original's point entries and re-creates only the earned ones, which gives back
-  every redeemed point and, on a full return, writes a negative earned entry. PARIS lets it run and then writes one
-  correcting entry per return ("PARIS return: points adjusted"), so the sale and its returns together hold exactly the
-  earned points of the kept part (0 without name + phone) minus the redeemed points not yet given back. Cancelling the
-  return cancels its loyalty Journal Entry and deletes the correcting entry (not tested, see the report).
+- Points: ERPNext's own return path deletes ALL of the original's point entries and re-creates only the earned ones
+  (giving back every redeemed point, writing a negative earned entry on a full return) and REFUSES the return when the
+  earned points were already spent ("Loyalty Points earned has been redeemed", UI e2e U15b). `loyalty_program` is
+  fetched from the customer on every save, so PARIS clears it on its own returns in `before_submit` (after validation)
+  and writes one correcting entry per return ("PARIS return: points adjusted"), so the sale and its returns together
+  hold exactly the earned points of the kept part (0 without name + phone) minus the redeemed points not yet given
+  back. Earned points that were already spent are still taken back, so a balance can go below zero (question Q9).
+  Cancelling the return cancels its loyalty Journal Entry and deletes the correcting entry (not tested).
 - Response: `{"status", "return_invoice", "return_against", "grand_total" (negative), "refunds": [{"mode", "amount"}], "refund", "loyalty_points_back"}`.
 
 ### `cash_move(pos_profile, direction, amount, reason, note=None, client_uuid=None)` (review finding 6)
@@ -302,5 +304,7 @@ Open questions for the owner:
 - Q5 Gift card accounting (Bank-type liability clearing account, V5): accountant to confirm. No expiry for now.
 - Q6 (answered 28 Nov 06:20: fixed reason list.) Which reasons and accounts? The cap per move is 500 EGP by default.
 - Q7 WhatsApp provider (Green-API or other): cost and approval before anything is connected.
+- Q9 A return of a sale whose earned points were already spent takes those points back, so the customer's balance can
+  go below zero (blocks redeeming until it is positive again). Keep that, or take the value off the cash refund instead?
 - Q8 (review 14b) The offline cache holds every customer's name, phone and balance in the browser. Keep it, limit it
   (e.g. only customers with credit), or look phones up online only? Not changed until the owner decides.
