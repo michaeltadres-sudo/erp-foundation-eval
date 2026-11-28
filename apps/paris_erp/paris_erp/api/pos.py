@@ -758,7 +758,7 @@ def _approval_row(name, lock=False):
     if not name or not isinstance(name, str):
         return None
     rows = frappe.db.sql("""select name, status, company, original_invoice, original_pos_profile, original_branch, receiving_pos_profile,
-                            receiving_branch, cross_branch, refund_mode, reason, requested_by, decided_by, return_invoice, lines, qty, amount
+                            receiving_branch, cross_branch, refund_mode, reason, requested_by, decided_by, return_invoice, `lines`, qty, amount
                             from `tabPARIS Return Approval` where name=%s""" + (" for update" if lock else ""), (name,), as_dict=True)
     return rows[0] if rows else None
 
