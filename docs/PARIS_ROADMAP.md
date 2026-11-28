@@ -87,3 +87,13 @@ Run the assessment after the current cashier work and its tests finish. Do not i
 - What would force a redesign of the cashier screen, the invoice structure, stock movements or the accounting logic.
 - Priorities and a technical impact assessment.
 - A recommendation: should exchange and salesperson go into the cashier screen before it is finalised?
+
+## Cashier decisions: Michael approved the proposed defaults (28 Nov 2026, 06:20)
+1. Credit limit for a new customer = 0. No credit sales until a manager sets a limit for that customer.
+2. Sync issues and drafts awaiting review: the branch manager reviews them daily, and Michael sees a summary (inside the daily report).
+3. Discount limit by role: the cashier gets a lower limit and the branch manager a higher one. The figures are settings the owner can change.
+4. Reasons for taking cash out are a fixed list (expense, change float, cash deposit, ...), each mapped to an account.
+5. Loyalty points require a customer name and phone number. A walk-in customer without a name does not earn points.
+6. Gift cards — expiry, and whether a return can be refunded onto a card: **provisional** until the accountant's opinion. For now, no expiry, and a return goes back to the original payment method.
+
+**Still pending:** the accountant's opinion on the cash-difference account (currently Indirect Expenses) and on how gift cards are recorded (currently a Bank-type liability account). These are provisional and must be confirmed before live operation.
