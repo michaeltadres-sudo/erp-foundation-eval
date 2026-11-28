@@ -123,6 +123,9 @@ jobs:
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always()
         run: python3 tests/paris/review2_attacks.py
+      - name: Independent review 3 attacks (tests/paris/review3_attacks.py, branch paris-review2 only)
+        if: always()
+        run: python3 tests/paris/review3_attacks.py
       - name: Scheduled exceptions digest (D-027 B; the scheduler's own entry point, run twice)
         if: always()
         run: |
