@@ -58,6 +58,7 @@ This file is the single reference for the project: rules, decisions, requirement
 | D-018 | 28 Nov 2026 | Mission 01 (alert center + daily report, without AI or paid services): **approved in principle for planning only**; proposals D1–D14 in its plan approved in principle | M | First piece of the smart assistant | Approved in principle; **execution not approved** | docs/MISSION01_ALERTS_PLAN.md |
 | D-019 | 28 Nov 2026 | Architecture requirements A1–A10 (upgradability, ownership, source of truth, isolation, duplicate prevention, failure handling, backup, upgrades, go-live register, approvals) | M | Sustainability and vendor independence | Approved (planning) | docs/PARIS_ARCHITECTURE_REQUIREMENTS.md |
 | D-020 | 28 Nov 2026 | Task 1: create this file (documentation only) | M | Keep requirements from getting lost | Executed | this file |
+| D-022 | 28 Nov 2026 | **Offline operation and local recovery are a mandatory architectural requirement** (A13): losing the internet must not stop any branch's daily work; safe sync afterwards with nothing lost or duplicated; local backup and restore without internet, onto a replacement server; a precondition for going live | M | Continuity of the branches | Approved as a requirement (planning only); **implementation needs a separate approval after the design review** | Section 3.6 |
 | D-021 | 28 Nov 2026 | The "Not found" message in POS Awesome is caused by stale data in the iPhone's Chrome, not by the server | Lead (diagnosis) | Michael's Incognito test + a test with no 404s | Diagnosis with evidence (not a system defect) | Michael's Incognito report; run 46098722411 (`api calls by status: {200: 91}`) |
 
 ---
@@ -101,6 +102,71 @@ This file is the single reference for the project: rules, decisions, requirement
 |---|---|---|
 | R-30 | Customer website on the same database; web orders become a branch invoice | Proposed; what shows on the site not decided |
 | R-31 | Virtual try-on | Proposed; needs a quality and cost test first |
+
+### 3.6 Mandatory offline operation and local disaster recovery (A13, D-022)
+**Principle:** losing the internet must not stop any branch's basic daily work. The branch keeps working locally, then syncs safely when the connection returns, with nothing lost or duplicated. **A precondition for going live (G17).** Not complete until proven in practice by the 12 tests below.
+
+| No. | Requirement | Current status | Evidence |
+|---|---|---|---|
+| A13.1 | Offline selling (POS), saving invoices locally | In progress (cashier screen) | none yet |
+| A13.2 | Payments and receipts for the allowed operations, offline | Partial on the server: sync accepts offline payments; loyalty and gift-card redemption refused offline (by design) | P27/P28, run 46101573118 (before review fixes) |
+| A13.3 | Returns and exchanges offline | **Not designed:** today returns go through the server (find_invoice_for_return); exchanges are not done at all | — |
+| A13.4 | Stock movements from offline sales | Stock only moves on sync; a conflict creates a draft for review | P29, run 46101573118 |
+| A13.5 | Customer data, products, prices and stock stored locally | Planned (IndexedDB cache, bootstrap) | in progress |
+| A13.6 | **Closing the shift offline** safely | **Not designed:** closing currently needs the server, because the server computes the expected amount | — |
+| A13.7 | Automatic sync with no duplicates (client uuid), a sync status for each operation, nothing deleted locally before central confirmation, display of unsynced items | Partial on the server (uuid, Sync Issue); the browser side is in progress | P07/P28 |
+| A13.8 | Offline integrity: no duplicate invoices, payments or stock deductions, no permission bypass, no **tampering with an operation's date or identity** | Partial: duplicates prevented, client price no longer trusted (being fixed); **date tampering not addressed:** offline_created_at comes from the device | review of PR #2 |
+| A13.9 | Clear rules for conflicts between branches (central stock, discount limits, permissions) during an outage | Partial: stock conflict creates a draft; discount enforced again on the server at sync | — |
+| A13.10 | Automatic **local** backup, without internet, on storage separate from the operating database | Not done | — |
+| A13.11 | Restore without internet onto a **replacement server**, with documented steps and regular restore tests | Not done | — |
+| A13.12 | Encrypted external copies when internet is available | Not done (see A7) | — |
+| A13.13 | Recovery and running the branches do not depend on the developer, an external provider or a permanent connection; accounts owned by Michael | Not done (see A2, A11) | — |
+
+**Mandatory tests (each with a run number, logs and results):**
+1. Cut the internet during operation.
+2. Selling continues.
+3. Invoices saved locally.
+4. The other offline operations continue.
+5. Reconnect.
+6. Sync everything.
+7. Nothing missing or duplicated.
+8. Concurrent operations across several branches.
+9. Losing the connection **during sync itself**.
+10. Backup and restore without internet.
+11. Restore onto a replacement device.
+12. Evidence of everything.
+
+**Proposed design and the decision it needs (not decided):**
+- **Key decision: where the central server lives.**
+  - (a) **Cloud:**
+    - Strengths: reachable from every branch and from Michael's phone, and easy external backups.
+    - Weaknesses: during an outage the branch works only on what is in the browser. The browser's local storage is less reliable than a server (the user or the system can wipe it), so a local copy on the device is needed.
+  - (b) **A local server in each branch** (a mini PC running ERPNext):
+    - Strengths: the most robust offline, plus local backup and restore.
+    - Weaknesses: ERPNext has **no built-in sync between several servers** (multi-master). Building one is very complex and risky for accounts and stock, and goes against "don't touch the core".
+  - (c) **Hybrid (initial recommendation):**
+    - A central server (cloud).
+    - In every branch: the cashier screen works offline from the browser (PWA + IndexedDB, persistent storage), plus an automatic local copy of unsynced operations on separate storage (a USB drive or the device's disk).
+    - Plus a nightly copy of the central server's backups onto a device in Michael's office, so a full restore is possible without internet and without the developer.
+- **Offline shift closing:** the cashier records the counted amount locally. The shift becomes "awaiting closure" and is closed on the server after sync, with the expected amount recalculated. The shortage is posted after sync.
+- **Returns and exchanges offline:** allowed only for invoices cached on the same device (from the same day/shift) and within the limits; otherwise they wait for the internet. This needs Michael's decision.
+- **Date tampering:** the device has a monotonic counter per shift, the server records receipt time, and an offline_created_at outside the shift window goes to review.
+
+**Risks:**
+- Browser storage being wiped.
+- Device clocks being wrong.
+- The same piece sold in two branches during an outage.
+- Long outages (days) making the cache stale.
+- Hardware cost of the hybrid solution.
+
+**Dependencies and order:**
+1. Fix PR #2 (sync).
+2. The cashier screen (offline).
+3. Design review of A13 (separate approval).
+4. The server decision.
+5. Local and central backup.
+6. The 12 tests.
+7. Pilot.
 
 ### 3.5 Architecture (A1–A10, details in PARIS_ARCHITECTURE_REQUIREMENTS.md)
 | No. | Requirement | Status |
@@ -163,11 +229,13 @@ This file is the single reference for the project: rules, decisions, requirement
 | G14 | Thermal invoice printing 80/58 mm | Not met |
 | G15 | Vendor-independence test passed | Not met |
 | G16 | Full regression of all tests green on the pilot version | Not met |
+| G17 | Offline operation and local recovery (A13) proven by its 12 tests | Not met |
 
 ## 7. Change log of this file
 | Date | Change | Approval |
 |---|---|---|
 | 28 Nov 2026 | File created from all previous decisions and plans | D-020 |
+| 28 Nov 2026 | Added the mandatory offline and local recovery requirement A13 (section 3.6), G17, D-022 | D-022 (planning only) |
 
 ## 8. Appendices (detailed documents)
 - docs/PHASE2_PLAN.md: the ERPNext/Odoo comparison, POS Awesome and ETA.
