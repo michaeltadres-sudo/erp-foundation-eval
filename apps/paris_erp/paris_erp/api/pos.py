@@ -1,6 +1,12 @@
 """PARIS cashier screen API (contract: docs/PARIS_POS_API.md). Every refusal raises PARISPOSError with a message that
 starts with "[CODE]". All checks run before anything is committed; the request transaction makes each call atomic, and
-sync_offline isolates each entry with a savepoint. Sales are ERPNext Sales Invoices (is_pos, is_created_using_pos)."""
+sync_offline isolates each entry with a savepoint. Sales are ERPNext Sales Invoices (is_pos, is_created_using_pos).
+
+Every entry point checks the POS Profile (the caller must be one of its cashiers) BEFORE it reads anything by uuid or
+code (review finding 11). ignore_permissions is used only for documents the cashier role must not write itself:
+the generated Journal Entries (cash moves, gift cards), the gift card and its ledger, PARIS Cash Move, PARIS Sync Issue,
+PARIS WhatsApp Message and the loyalty adjustments of a return. Sales Invoices and Customers are written with the
+cashier's own permissions (review finding 8)."""
 import json
 
 import frappe
@@ -8,7 +14,10 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 
 from paris_erp import pos_logic as L
+from paris_erp.drawer import lock_open_shift
 from paris_erp.gift_card import GIFT_CARD_MODE, add_entry, lock_card
+
+APPROVER_ROLE = "PARIS Branch Manager"
 
 SI = "Sales Invoice"
 UUID_FIELD = "paris_client_uuid"
@@ -67,7 +76,35 @@ def _open_shift(profile, required=True):
             fail("NO_OPEN_SHIFT", f"shift {shift.name} was opened on another day; close it and open a new one")
         if shift.user != frappe.session.user:
             fail("NO_OPEN_SHIFT", f"shift {shift.name} belongs to {shift.user}; open your own shift")
+        if lock_open_shift(shift.name) != "Open":      # serialised with a closing of the same shift (finding 13)
+            fail("NO_OPEN_SHIFT", f"shift {shift.name} has just been closed")
     return shift
+
+
+def _is_manager(user=None):
+    user = user or frappe.session.user
+    roles = frappe.get_roles(user)
+    return user == "Administrator" or APPROVER_ROLE in roles or "System Manager" in roles
+
+
+def _require_manager():
+    if not _is_manager():
+        fail("PERMISSION", f"this needs the {APPROVER_ROLE} role")
+
+
+def _discount_cap(profile):
+    """Owner decision 28 Nov: a PARIS Branch Manager gets the manager cap. Sales Manager does NOT count as a manager here:
+    ERPNext 16 lets only Sales Manager open and close a POS shift, so every cashier holds that role."""
+    cashier = flt(profile.get("paris_max_discount_percent"))
+    manager = profile.get("paris_max_discount_percent_manager")
+    if _is_manager() and manager not in (None, ""):
+        return max(cashier, flt(manager))
+    return cashier
+
+
+def _cash_move_cap(profile):
+    cap = profile.get("paris_cash_move_cap")
+    return 500.0 if cap in (None, "") else flt(cap)
 
 
 def _mode_types(profile):
@@ -189,8 +226,14 @@ def bootstrap(pos_profile: str, since: str | None = None):
     types = _mode_types(profile)
     filters = _profile_item_filters(profile)
     if since:
-        filters["modified"] = [">", since]
-    codes = frappe.get_all("Item", filters=filters, pluck="name")
+        # A price change does not touch the Item, so changed Item Prices of the profile's list count too (finding 14).
+        changed = set(frappe.get_all("Item", filters=dict(filters, modified=[">", since]), pluck="name"))
+        repriced = frappe.get_all("Item Price", filters={"price_list": profile.selling_price_list, "modified": [">", since]}, pluck="item_code")
+        if repriced:
+            changed.update(frappe.get_all("Item", filters=dict(filters, name=["in", repriced]), pluck="name"))
+        codes = list(changed)
+    else:
+        codes = frappe.get_all("Item", filters=filters, pluck="name")
     rows = _item_rows(profile, codes)
     shift = _open_shift(profile, required=False)
     cfilters = {"disabled": 0}
@@ -207,6 +250,8 @@ def bootstrap(pos_profile: str, since: str | None = None):
         "profile": {"name": profile.name, "company": profile.company, "warehouse": profile.warehouse,
                     "price_list": profile.selling_price_list, "currency": profile.currency,
                     "max_discount_percent": flt(profile.get("paris_max_discount_percent")),
+                    "max_discount_percent_for_me": _discount_cap(profile),
+                    "cash_move_cap": _cash_move_cap(profile), "is_manager": cint(_is_manager()),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
                     "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company})))},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
@@ -286,9 +331,10 @@ def _loyalty(customer, company=None):
 
 
 @frappe.whitelist(methods=["POST", "GET"])
-def gift_card_balance(card_code: str):
-    card = frappe.db.get_value("PARIS Gift Card", cstr(card_code).strip(), ["card_code", "balance", "status"], as_dict=True)
-    if not card:
+def gift_card_balance(pos_profile: str, card_code: str):
+    profile = _profile(pos_profile)
+    card = frappe.db.get_value("PARIS Gift Card", cstr(card_code).strip(), ["card_code", "balance", "status", "company"], as_dict=True)
+    if not card or card.company != profile.company:
         fail("GIFT_CARD_UNKNOWN", f"gift card {card_code} does not exist")
     return {"card_code": card.card_code, "balance": flt(card.balance), "status": card.status}
 
@@ -306,17 +352,13 @@ def _limits_all(company):
 
 
 @frappe.whitelist(methods=["POST", "GET"])
-def customer_balance(customer: str, pos_profile: str | None = None):
+def customer_balance(customer: str, pos_profile: str):
     """Live outstanding balance and credit limit of a customer (online)."""
     from erpnext.selling.doctype.customer.customer import get_credit_limit, get_customer_outstanding
 
+    company = _profile(pos_profile).company
     if not customer or not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
-    if pos_profile:
-        company = _profile(pos_profile).company
-    else:
-        frappe.has_permission("Customer", "read", customer, throw=True)
-        company = frappe.defaults.get_user_default("Company") or frappe.db.get_single_value("Global Defaults", "default_company")
     limit = flt(get_credit_limit(customer, company))
     outstanding = flt(get_customer_outstanding(customer, company))
     return {"customer": customer, "company": company, "outstanding": flt(outstanding, 2), "credit_limit": flt(limit, 2),
@@ -324,9 +366,10 @@ def customer_balance(customer: str, pos_profile: str | None = None):
 
 
 # ---------------------------------------------------------------- customers
-def _resolve_customer(profile, data, phone, name):
+def _resolve_customer(profile, data, phone, name, create=True):
     """Returns the Customer id. An explicit id wins; else a phone finds or (with a name) creates the customer;
-    else the profile's walk-in customer."""
+    else the profile's walk-in customer. A new customer has NO credit limit (owner decision 28 Nov / finding 7):
+    credit starts only after a manager sets a limit."""
     if data.get("customer"):
         if not frappe.db.exists("Customer", data["customer"]):
             fail("BAD_PAYLOAD", f"customer {data['customer']} does not exist")
@@ -335,23 +378,34 @@ def _resolve_customer(profile, data, phone, name):
         found = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name")
         if found:
             return found
-        if name:
+        if name and create:
             base = frappe.db.get_value("Customer", profile.customer, ["customer_group", "territory"], as_dict=True) or {}
-            limit = flt(frappe.db.get_single_value("PARIS Settings", "default_credit_limit"))
             doc = frappe.get_doc({"doctype": "Customer", "customer_name": name, "customer_type": "Individual",
                                   "customer_group": base.get("customer_group") or frappe.db.get_value("Customer Group", {"is_group": 0}),
                                   "territory": base.get("territory") or frappe.db.get_value("Territory", {"is_group": 0}),
-                                  "paris_mobile": phone, "mobile_no": phone,
-                                  "credit_limits": [{"company": profile.company, "credit_limit": limit}] if limit > 0 else []})
-            doc.flags.ignore_permissions = True
-            doc.insert()
+                                  "paris_mobile": phone, "mobile_no": phone})
+            doc.insert()                       # with the cashier's own Customer permission (Sales User)
             return doc.name
     return profile.customer
 
 
+def _has_name_and_phone(profile, customer, name, phone):
+    """Owner decision 28 Nov: loyalty points are earned only by a customer with a name and a valid mobile."""
+    if customer == profile.customer:
+        return False
+    c = frappe.db.get_value("Customer", customer, ["customer_name", "paris_mobile"], as_dict=True) or {}
+    return bool(name or c.get("customer_name")) and (L.valid_phone(phone) or L.valid_phone(c.get("paris_mobile")))
+
+
 # ---------------------------------------------------------------- the sale
-def _existing(uuid):
-    return frappe.db.get_value(SI, {UUID_FIELD: uuid}, ["name", "docstatus"], as_dict=True) if uuid else None
+def _existing(uuid, profile=None):
+    """The invoice already saved with this uuid, only if it belongs to the caller's profile (finding 11)."""
+    if not uuid:
+        return None
+    row = frappe.db.get_value(SI, {UUID_FIELD: uuid}, ["name", "docstatus", "pos_profile"], as_dict=True)
+    if row and profile and row.pos_profile != profile.name:
+        fail("BAD_PAYLOAD", "this client_uuid belongs to another POS Profile")
+    return row
 
 
 def _response(name, status):
@@ -368,38 +422,78 @@ def _response(name, status):
             "whatsapp_message": wa}
 
 
-class _Review(Exception):
-    """Raised inside sync_offline when the entry is kept as a draft for review."""
+def _locked_points(customer, program, company):
+    """Live points with the customer row locked and a locking read of the ledger, so two redemptions at the same time
+    are serialised and the second one sees the first (finding 9)."""
+    frappe.db.sql("select name from `tabCustomer` where name=%s for update", (customer,))
+    rows = frappe.db.sql("""select loyalty_points from `tabLoyalty Point Entry` where customer=%s and loyalty_program=%s
+                            and company=%s and expiry_date >= %s for update""", (customer, program, company, today()))
+    return cint(sum(flt(r[0]) for r in rows))
 
-    def __init__(self, code, kind, message, details=None):
-        super().__init__(message)
-        self.code, self.kind, self.message, self.details = code, kind, message, details or {}
+
+def _price_at(profile, codes, when):
+    """Server price of each item at the time `when` (offline sale): the current Item Price if it has not changed since,
+    else the old value from the Item Price's Version history (Item Price tracks changes). None when it cannot be known."""
+    out = {}
+    rows = frappe.get_all("Item Price", filters={"price_list": profile.selling_price_list, "item_code": ["in", list(codes)]},
+                          fields=["name", "item_code", "price_list_rate", "customer", "valid_from", "valid_upto", "creation"])
+    for p in rows:
+        if p.customer:
+            continue
+        d = get_datetime(when)
+        if get_datetime(p.creation) > d:
+            continue
+        if (p.valid_from and get_datetime(p.valid_from).date() > d.date()) or (p.valid_upto and get_datetime(p.valid_upto).date() < d.date()):
+            continue
+        rate = flt(p.price_list_rate)
+        for v in frappe.get_all("Version", filters={"ref_doctype": "Item Price", "docname": p.name, "creation": [">", when]},
+                                fields=["data"], order_by="creation asc"):
+            changed = [c for c in (json.loads(v.data or "{}").get("changed") or []) if c and c[0] == "price_list_rate"]
+            if changed:
+                rate = flt(changed[0][1])
+                break
+        out[p.item_code] = rate
+    return out
 
 
-def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit=None):
-    """The whole sale, rules in the contract's order. Returns the invoice name (submitted, or a draft under review
-    when offline_sync hits a stock shortage, signalled with _Review after the draft is saved)."""
-    conflicts = conflicts if conflicts is not None else []
-    conflicts_credit = conflicts_credit if conflicts_credit is not None else []
+def _build_and_submit(data, profile, offline=False, credit_notes=None):
+    """The whole sale, rules in the contract's order; raises PARISPOSError on any refusal. Returns the invoice name.
+    offline=True is the sync path: redemptions refused, the time and shift checked, prices at the offline time, an
+    over-limit credit posted and noted in credit_notes (owner decision)."""
+    credit_notes = credit_notes if credit_notes is not None else []
     uuid = cstr(data.get("client_uuid")).strip()
     if not uuid or len(uuid) > 64:
         fail("BAD_PAYLOAD", "client_uuid is required (at most 64 characters)")
-    profile = _profile(data.get("pos_profile"))
     _check_invoice_type()
-    offline = offline_sync or cint(data.get("offline"))
     redeem_points = cint(data.get("redeem_loyalty_points"))
     gift = data.get("gift_card") or None
+    offline = offline or cint(data.get("offline"))
     if offline and redeem_points:
         fail("LOYALTY_OFFLINE", "loyalty points can only be redeemed online, with the live balance")
     if offline and gift:
         fail("GIFT_CARD_OFFLINE", "a gift card can only be redeemed online, with the live balance")
-    shift = _open_shift(profile)
+    when = cstr(data.get("offline_created_at")).strip() if offline else None
+    if offline:
+        shift = _open_shift(profile, required=False)
+        problem = L.offline_time_problem(when, str(now_datetime())[:19], str(shift.period_start_date)[:19] if shift else None)
+        if problem in ("missing", "future"):
+            fail("OFFLINE_TIME", f"offline_created_at {when!r} is {problem}")
+        if not shift:
+            fail("NO_OPEN_SHIFT", f"no open shift on {profile.name} to post the offline sale of {when}")
+        if problem == "other_day":
+            fail("OTHER_DAY", f"sold offline on {when[:10]}, not in today's shift")
+        if problem == "before_shift":
+            fail("BEFORE_SHIFT", f"sold offline at {when}, before shift {shift.name} opened")
+        if shift.user != frappe.session.user:
+            fail("OTHER_USER", f"the open shift {shift.name} belongs to {shift.user}")
+        shift = _open_shift(profile)            # same checks plus the lock
+    else:
+        shift = _open_shift(profile)
     types = _mode_types(profile)
 
     phone = L.normalize_phone(data.get("customer_phone"))
     name = cstr(data.get("customer_name")).strip()
-    bad_phone = bool(phone) and not L.valid_phone(phone)
-    if bad_phone and not offline_sync:
+    if phone and not L.valid_phone(phone):
         fail("BAD_PHONE", f"{data.get('customer_phone')!r} is not an Egyptian mobile number (01 then 0/1/2/5, 11 digits)")
 
     lines = data.get("items") or []
@@ -410,7 +504,9 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
     for c in codes:
         if c not in known or cint(known[c].disabled) or cint(known[c].has_variants):
             fail("UNKNOWN_ITEM", f"{c} is not a sellable item")
-    prices = _prices(profile, codes)
+    # Prices always come from the server (finding 2): now online, at the offline time on sync. A client price is ignored.
+    prices = _price_at(profile, codes, when) if offline else _prices(profile, codes)
+    client_price_differs = False
     rows, list_total, net_total, need = [], 0.0, 0.0, {}
     for i, x in enumerate(lines, start=1):
         qty, disc = flt(x.get("qty")), flt(x.get("discount_percentage"))
@@ -418,11 +514,10 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
             fail("BAD_PAYLOAD", f"line {i}: qty must be > 0 and discount between 0 and 100")
         price = prices.get(x["item_code"])
         if price is None:
-            fail("NO_PRICE", f"{x['item_code']} has no price in {profile.selling_price_list}")
-        client_price = x.get("price")
-        if offline_sync and client_price not in (None, "") and abs(flt(client_price) - price) > TOL:
-            conflicts.append({"item_code": x["item_code"], "offline_price": flt(client_price), "server_price": price})
-            price = flt(client_price)      # the customer paid the offline price; the difference is reviewed
+            fail("PRICE_UNKNOWN" if offline else "NO_PRICE", f"{x['item_code']} has no known price in {profile.selling_price_list}"
+                 + (f" at {when}" if offline else ""))
+        if x.get("price") not in (None, "") and abs(flt(x.get("price")) - price) > TOL:
+            client_price_differs = True
         rate = L.money(price * (1 - disc / 100.0))
         list_total += price * qty
         net_total += rate * qty
@@ -433,18 +528,17 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
     if inv_disc < 0 or inv_disc > 100:
         fail("BAD_PAYLOAD", "invoice discount must be between 0 and 100")
     errs = L.discount_errors([r["discount_percentage"] for r in rows], inv_disc, list_total, net_total * (1 - inv_disc / 100.0),
-                             profile.get("paris_max_discount_percent"))
+                             _discount_cap(profile))
     if errs:
         fail("DISCOUNT_OVER_LIMIT", "; ".join(errs))
 
     stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
-    short = [{"item_code": c, "needed": q, "on_hand": stock.get(c, 0.0)} for c, q in need.items()
+    short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
              if cint(known[c].is_stock_item) and q > stock.get(c, 0.0) + 1e-9]
-    if short and not offline_sync:
-        fail("INSUFFICIENT_STOCK", "; ".join(f"{s['item_code']}: {s['needed']:g} wanted, {s['on_hand']:g} on hand" for s in short))
+    if short:
+        fail("INSUFFICIENT_STOCK", "; ".join(short))
 
-    # Offline sale with a bad phone: never create a customer from it; keep the sale as a draft for review below.
-    customer = _resolve_customer(profile, data, "" if bad_phone else phone, name)
+    customer = _resolve_customer(profile, data, phone, name)
 
     payments = []
     for p in data.get("payments") or []:
@@ -453,13 +547,17 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
             fail("BAD_PAYLOAD", f"mode of payment {mode!r} is not allowed here")
         payments.append({"mode_of_payment": mode, "type": types[mode], "amount": flt(p.get("amount"))})
 
+    cust_lp = frappe.db.get_value("Customer", customer, "loyalty_program")
+    if cust_lp and frappe.db.get_value("Loyalty Program", cust_lp, "company") != profile.company:
+        cust_lp = None
     loyalty = None
     if redeem_points:
-        loyalty = _loyalty(customer, profile.company)
-        if not loyalty["loyalty_program"]:
+        if not cust_lp:
             fail("LOYALTY_BALANCE", f"customer {customer} has no loyalty program")
-        if redeem_points < 0 or redeem_points > loyalty["points"]:
-            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {loyalty['points']} available")
+        loyalty = _loyalty(customer, profile.company)
+        live = _locked_points(customer, cust_lp, profile.company)
+        if redeem_points < 0 or redeem_points > live:
+            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {live} available")
 
     gift_amount, card = 0.0, None
     if gift:
@@ -475,22 +573,22 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
             fail("GIFT_CARD_BALANCE", f"gift card {card.card_code} has {flt(card.balance):g} left, {gift_amount:g} asked")
         payments.append({"mode_of_payment": GIFT_CARD_MODE, "type": types[GIFT_CARD_MODE], "amount": gift_amount})
 
-    cash_acc_mode = _cash_mode(profile, types)
     doc = frappe.get_doc({
         "doctype": SI, "company": profile.company, "customer": customer, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile.name,
         "update_stock": 1, "posting_date": today(), "set_warehouse": profile.warehouse, "selling_price_list": profile.selling_price_list,
         "currency": profile.currency, "ignore_pricing_rule": 1, "taxes": [], "items": rows,
         "additional_discount_percentage": inv_disc, "apply_discount_on": "Grand Total",
-        "account_for_change_amount": profile.account_for_change_amount or _payment_account(cash_acc_mode, profile.company),
+        "account_for_change_amount": profile.account_for_change_amount or _payment_account(_cash_mode(profile, types), profile.company),
         "payments": [{"mode_of_payment": p["mode_of_payment"], "amount": p["amount"], "account": _payment_account(p["mode_of_payment"], profile.company)}
                      for p in payments],
         UUID_FIELD: uuid, "paris_customer_name": name or None, "paris_customer_phone": phone or None,
         "paris_invoice_note": cstr(data.get("note")).strip() or None,
-        "paris_offline_created_at": data.get("offline_created_at") if offline_sync else None,
+        "paris_offline_created_at": when if offline else None,
     })
-    cust_lp = frappe.db.get_value("Customer", customer, "loyalty_program")
-    if cust_lp and frappe.db.get_value("Loyalty Program", cust_lp, "company") == profile.company:
-        doc.loyalty_program = cust_lp            # earning (ERPNext only earns when the invoice names the program)
+    if cust_lp:
+        doc.loyalty_program = cust_lp
+        if not _has_name_and_phone(profile, customer, name, phone):
+            doc.dont_create_loyalty_points = 1      # owner decision: no name + phone, no points
     if redeem_points:
         doc.redeem_loyalty_points = 1
         doc.loyalty_points = redeem_points
@@ -502,41 +600,32 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
     except frappe.UniqueValidationError:
         fail("DUPLICATE_IN_PROGRESS", f"another request is saving client_uuid {uuid}; retry to get its invoice")
 
-    if short:   # offline_sync only: keep the sale as a draft for the branch manager
-        raise _Review("INSUFFICIENT_STOCK", "Stock", "stock is short in the branch", {"short": short, "invoice": doc.name})
-
     total = flt(doc.rounded_total or doc.grand_total)
     s = L.settle(total, payments, extra_paid=flt(doc.loyalty_amount))
+    if offline and client_price_differs and (s["code"] or s["unpaid"] > TOL):
+        fail("PRICE_MISMATCH", f"the sale was paid {s['paid']:g} for a total of {total:g} at the server's price; the screen used other prices")
     if s["code"]:
         fail(s["code"], f"payments {s['paid']:g} do not fit the total {total:g} (change is given in cash only)")
     if s["unpaid"] > TOL:
         c_name = name or (frappe.db.get_value("Customer", customer, "customer_name") if customer != profile.customer else "")
         c_phone = phone or (frappe.db.get_value("Customer", customer, "paris_mobile") if customer != profile.customer else "")
-        problem = None
         if not cint(profile.allow_partial_payment):
-            problem = ("CREDIT_NOT_ALLOWED", f"POS Profile {profile.name} does not allow credit sales")
-        elif customer == profile.customer or not c_name or not c_phone:
-            problem = ("CREDIT_PHONE_REQUIRED", "a credit sale needs the customer's name and mobile number")
-        elif not L.valid_phone(c_phone):
-            problem = ("BAD_PHONE", f"{c_phone!r} is not an Egyptian mobile number")
-        if problem and offline_sync:
-            # The goods already left with the customer: keep the sale as a draft for review, never drop it.
-            raise _Review(problem[0], "Credit", problem[1], {"invoice": doc.name, "unpaid": s["unpaid"]})
-        if problem:
-            fail(*problem)
+            fail("CREDIT_NOT_ALLOWED", f"POS Profile {profile.name} does not allow credit sales")
+        if customer == profile.customer or not c_name or not c_phone:
+            fail("CREDIT_PHONE_REQUIRED", "a credit sale needs the customer's name and mobile number")
+        if not L.valid_phone(c_phone):
+            fail("BAD_PHONE", f"{c_phone!r} is not an Egyptian mobile number")
         doc.paris_customer_name, doc.paris_customer_phone = c_name, c_phone
-        if offline_sync:
-            # Owner decision 28 Nov 2026: an offline credit sale is posted even if the limit is now exceeded, and
-            # logged for review. ERPNext's own on_submit credit check would refuse it, so it is skipped for this
-            # document only (instance attribute; the class method is untouched for every other invoice).
+        if offline:
+            # Owner decision 28 Nov 05:08: an offline credit sale is posted even above the limit (or with no limit), and
+            # logged for review. ERPNext's own on_submit credit check would refuse it, so it is skipped for this document
+            # only (instance attribute; the class method is untouched for every other invoice).
             over = _credit_excess(customer, profile.company, s["unpaid"])
             if over:
-                conflicts_credit.append(over)
+                credit_notes.append(over)
                 doc.check_credit_limit = lambda: None
         else:
             _check_credit(customer, profile.company, s["unpaid"])
-    elif bad_phone:   # offline cash sale with a bad phone: kept as a draft so the number can be fixed, then posted
-        raise _Review("BAD_PHONE", "Credit", f"{data.get('customer_phone')!r} is not an Egyptian mobile number", {"invoice": doc.name})
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
     if gift:
@@ -548,46 +637,46 @@ def _build_and_submit(data, offline_sync=False, conflicts=None, conflicts_credit
 
 
 def _credit_excess(customer, company, unpaid):
-    """None when within the limit, else the numbers for the review log."""
+    """None when within the limit, else the numbers for the review log (a limit of 0 means no credit)."""
     from erpnext.selling.doctype.customer.customer import get_credit_limit, get_customer_outstanding
 
     limit = flt(get_credit_limit(customer, company))
     outstanding = flt(get_customer_outstanding(customer, company))
     if limit <= 0 or outstanding + unpaid > limit + TOL:
         return {"customer": customer, "credit_limit": limit, "outstanding_before": outstanding, "unpaid": unpaid,
-                "over_by": flt(outstanding + unpaid - limit, 2)}
+                "over_by": flt(outstanding + unpaid - limit, 2), "reason": "no credit limit" if limit <= 0 else "above the limit"}
     return None
 
 
 def _check_credit(customer, company, unpaid):
-    from erpnext.selling.doctype.customer.customer import get_credit_limit, get_customer_outstanding
-
-    limit = flt(get_credit_limit(customer, company))
-    if limit <= 0:
-        fail("CREDIT_LIMIT", f"customer {customer} has no credit limit; credit sales need one")
-    outstanding = flt(get_customer_outstanding(customer, company))
-    if outstanding + unpaid > limit + TOL:
-        fail("CREDIT_LIMIT", f"customer {customer} would owe {outstanding + unpaid:g}, above the limit {limit:g}")
+    over = _credit_excess(customer, company, unpaid)
+    if over:
+        fail("CREDIT_LIMIT", f"customer {customer}: {over['reason']} (limit {over['credit_limit']:g}, would owe "
+                             f"{over['outstanding_before'] + unpaid:g}); a manager sets the credit limit")
 
 
 @frappe.whitelist(methods=["POST"])
 def submit_invoice(payload: str):
     data = _json(payload)
-    found = _existing(cstr(data.get("client_uuid")).strip())
+    profile = _profile(data.get("pos_profile"))
+    found = _existing(cstr(data.get("client_uuid")).strip(), profile)
     if found:
         return _response(found.name, "duplicate" if found.docstatus else "review")
-    return _response(_build_and_submit(data), "created")
+    return _response(_build_and_submit(data, profile), "created")
 
 
 # ---------------------------------------------------------------- returns
-def _returned_qty(row_names):
+def _returned_qty(row_names, lock=False):
     if not row_names:
         return {}
-    rows = frappe.db.sql("""select sii.sales_invoice_item, sum(sii.qty) from `tabSales Invoice Item` sii
+    rows = frappe.db.sql("""select sii.sales_invoice_item, sii.qty from `tabSales Invoice Item` sii
                             join `tabSales Invoice` si on si.name = sii.parent
-                            where si.docstatus = 1 and si.is_return = 1 and sii.sales_invoice_item in %s
-                            group by sii.sales_invoice_item""", (tuple(row_names),))
-    return {r[0]: abs(flt(r[1])) for r in rows}
+                            where si.docstatus = 1 and si.is_return = 1 and sii.sales_invoice_item in %s""" + (" for update" if lock else ""),
+                         (tuple(row_names),))
+    out = {}
+    for row, qty in rows:
+        out[row] = out.get(row, 0.0) + abs(flt(qty))
+    return out
 
 
 @frappe.whitelist(methods=["POST", "GET"])
@@ -622,25 +711,30 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
 
 @frappe.whitelist(methods=["POST"])
 def submit_return(payload: str):
+    """Return chosen lines of a sale. Each payment share goes back where it came from (finding 1, owner decision 5):
+    the gift card share onto the card, the loyalty share as points, the rest in cash or card (a credit sale's debt is
+    reduced first). The original invoice row is locked, so two returns of the same line are serialised (finding 10)."""
     from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 
+    from paris_erp import returns
+
     data = _json(payload)
+    profile = _profile(data.get("pos_profile"))
     uuid = cstr(data.get("client_uuid")).strip()
     if not uuid or len(uuid) > 64:
         fail("BAD_PAYLOAD", "client_uuid is required (at most 64 characters)")
-    found = _existing(uuid)
+    found = _existing(uuid, profile)
     if found:
         return _return_response(found.name, "duplicate")
-    profile = _profile(data.get("pos_profile"))
     _check_invoice_type()
     _open_shift(profile)
     types = _mode_types(profile)
     orig_name = data.get("original_invoice")
-    orig = frappe.db.get_value(SI, orig_name, ["name", "docstatus", "is_return", "company", "is_pos"], as_dict=True) if orig_name else None
+    locked = frappe.db.sql("select name from `tabSales Invoice` where name=%s for update", (orig_name,)) if orig_name else None
+    orig = frappe.get_doc(SI, orig_name) if locked else None
     if not orig or orig.docstatus != 1 or orig.is_return or orig.company != profile.company:
         fail("BAD_PAYLOAD", f"{orig_name} is not a submitted sale of {profile.company}")
-    sold = {i.name: i for i in frappe.get_all("Sales Invoice Item", filters={"parent": orig.name, "parenttype": SI},
-                                               fields=["name", "item_code", "qty"])}
+    sold = {i.name: i for i in orig.items}
     wanted = {}
     for ln in data.get("lines") or []:
         row = ln.get("row")
@@ -649,14 +743,16 @@ def submit_return(payload: str):
         wanted[row] = wanted.get(row, 0.0) + flt(ln.get("qty"))
     if not wanted:
         fail("BAD_PAYLOAD", "choose at least one line to return")
-    back = _returned_qty(list(wanted))
+    back = _returned_qty(list(sold), lock=True)
     for row, qty in wanted.items():
         err = L.return_error(sold[row].qty, back.get(row, 0.0), qty)
         if err:
             fail("RETURN_QTY", f"{sold[row].item_code}: {err}")
-    refund_mode = data.get("refund_mode") or _cash_mode(profile, types)
+    paid_modes = sorted(((p.mode_of_payment, flt(p.amount)) for p in orig.payments if p.mode_of_payment != GIFT_CARD_MODE and flt(p.amount) > 0),
+                        key=lambda x: -x[1])
+    refund_mode = data.get("refund_mode") or (paid_modes[0][0] if paid_modes else _cash_mode(profile, types))
     if refund_mode not in types or refund_mode == GIFT_CARD_MODE:
-        fail("BAD_PAYLOAD", f"refund mode {refund_mode!r} is not allowed")
+        fail("BAD_PAYLOAD", f"refund mode {refund_mode!r} is not allowed (a gift card share goes back to its card by itself)")
 
     ret = make_sales_return(orig.name)
     ret.items = [i for i in ret.items if i.sales_invoice_item in wanted]
@@ -671,58 +767,185 @@ def submit_return(payload: str):
     ret.paris_invoice_note = cstr(data.get("note")).strip() or None
     ret.payments = []
     ret.redeem_loyalty_points, ret.loyalty_points, ret.loyalty_amount = 0, 0, 0
+    ret.loyalty_program = None              # PARIS writes the loyalty side itself (returns.py)
+    ret.write_off_amount = ret.base_write_off_amount = 0
     ret.insert()
-    total = flt(ret.rounded_total or ret.grand_total)       # negative
-    outstanding = flt(frappe.db.get_value(SI, orig.name, "outstanding_amount"))
-    refund = total if outstanding <= TOL else min(0.0, total + outstanding)   # a credit sale's debt is reduced first
+
+    this_total = abs(flt(ret.rounded_total or ret.grand_total))
+    orig_total = flt(orig.rounded_total or orig.grand_total)
+    prev = frappe.get_all(SI, filters={"return_against": orig.name, "docstatus": 1, "name": ["!=", ret.name]},
+                          fields=["name", "grand_total", "rounded_total", "paris_loyalty_refund_points"])
+    prev_names = [p.name for p in prev]
+    gift_rows = frappe.get_all("PARIS Gift Card Entry", filters={"sales_invoice": orig.name, "entry_type": "Redeem"}, fields=["gift_card", "amount"])
+    gift_paid = sum(-flt(g.amount) for g in gift_rows)
+    prev_gift = flt(frappe.db.sql("select coalesce(sum(amount),0) from `tabPARIS Gift Card Entry` where entry_type='Return' and sales_invoice in %s",
+                                  (tuple(prev_names),))[0][0]) if prev_names else 0.0
+    conversion = flt(frappe.db.get_value("Loyalty Program", orig.loyalty_program, "conversion_factor")) if orig.loyalty_program else 0.0
+    split = L.refund_split(orig_total, gift_paid, cint(orig.loyalty_points) if cint(orig.redeem_loyalty_points) else 0, conversion or 1,
+                           sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev), prev_gift,
+                           sum(cint(p.paris_loyalty_refund_points) for p in prev), this_total)
+    rest = split["rest"]
+    owed = max(0.0, flt(orig.outstanding_amount))
+    cash_back = L.money(max(0.0, rest - owed))           # a credit sale's open debt is reduced before any cash goes out
     ret.set("payments", [])
-    if abs(refund) > TOL:
-        ret.append("payments", {"mode_of_payment": refund_mode, "amount": refund, "account": _payment_account(refund_mode, profile.company)})
+    if cash_back > TOL:
+        ret.append("payments", {"mode_of_payment": refund_mode, "amount": -cash_back, "account": _payment_account(refund_mode, profile.company)})
+    if split["gift"] > TOL:
+        if GIFT_CARD_MODE not in types:
+            fail("BAD_PAYLOAD", f"POS Profile {profile.name} has no {GIFT_CARD_MODE} mode to give the card share back")
+        ret.append("payments", {"mode_of_payment": GIFT_CARD_MODE, "amount": -split["gift"], "account": _payment_account(GIFT_CARD_MODE, profile.company)})
+    if split["loyalty"] > TOL:
+        # Points go back on the ledger below; on the money side the loyalty share is written back to the redemption
+        # (expense) account through the invoice's own write-off line: Dr receivable, Cr redemption account.
+        ret.write_off_amount = ret.base_write_off_amount = -split["loyalty"]
+        ret.write_off_account = orig.loyalty_redemption_account
+        ret.write_off_cost_center = orig.loyalty_redemption_cost_center or profile.cost_center or frappe.get_cached_value("Company", profile.company, "cost_center")
+    ret.paris_loyalty_refund_points = split["points"]
+    ret.flags.paris_gift_card_checked = split["gift"] > TOL
     ret.save()
+    ret.flags.paris_gift_card_checked = split["gift"] > TOL
     ret.submit()
+    if split["gift"] > TOL:
+        remaining, card_shares = split["gift"], {}
+        for g in gift_rows:     # usually one card; several cards are refilled in order
+            take = min(remaining, -flt(g.amount))
+            if take > 0:
+                card_shares[g.gift_card] = card_shares.get(g.gift_card, 0) + take
+                remaining -= take
+        for card, amount in card_shares.items():
+            add_entry(card, "Return", L.money(amount), sales_invoice=ret.name, pos_profile=profile.name, mode_of_payment=GIFT_CARD_MODE)
+    returns.apply(orig, ret.name, split["points"], sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev) + this_total)
     return _return_response(ret.name, "created")
 
 
 def _return_response(name, status):
-    r = frappe.db.get_value(SI, name, ["name", "return_against", "grand_total", "rounded_total", "paid_amount"], as_dict=True)
+    r = frappe.db.get_value(SI, name, ["name", "return_against", "grand_total", "rounded_total", "paid_amount", "paris_loyalty_refund_points"], as_dict=True)
     pay = frappe.get_all("Sales Invoice Payment", filters={"parent": name, "parenttype": SI}, fields=["mode_of_payment", "amount"])
     pay = [p for p in pay if flt(p.amount)]
     return {"status": status, "return_invoice": r.name, "return_against": r.return_against, "grand_total": flt(r.rounded_total or r.grand_total),
-            "refund": {"mode": pay[0].mode_of_payment, "amount": flt(pay[0].amount)} if pay else None}
+            "refunds": [{"mode": p.mode_of_payment, "amount": flt(p.amount)} for p in pay],
+            "refund": {"mode": pay[0].mode_of_payment, "amount": flt(pay[0].amount)} if pay else None,
+            "loyalty_points_back": cint(r.paris_loyalty_refund_points)}
 
 
 # ---------------------------------------------------------------- cash moves
 @frappe.whitelist(methods=["POST"])
 def cash_move(pos_profile: str, direction: str | None = None, amount: str | float | None = None, reason: str | None = None,
-              client_uuid: str | None = None):
+              note: str | None = None, client_uuid: str | None = None):
+    """Cash in/out with a reason from the fixed list (finding 6). Above the profile cap it waits for a manager."""
+    profile = _profile(pos_profile)
     reason = cstr(reason).strip()
     if not reason:
-        fail("REASON_REQUIRED", "a cash in/out needs a written reason")
-    if client_uuid:
-        found = frappe.db.get_value("PARIS Cash Move", {"client_uuid": client_uuid}, ["name", "journal_entry", "direction", "amount"], as_dict=True)
-        if found:
-            return {"status": "duplicate", "cash_move": found.name, "journal_entry": found.journal_entry,
-                    "drawer_effect": flt(found.amount) if found.direction == "In" else -flt(found.amount)}
-    profile = _profile(pos_profile)
+        fail("REASON_REQUIRED", "choose a reason for the cash in/out")
     d = cstr(direction).strip().lower()
     if d not in ("in", "out"):
         fail("BAD_PAYLOAD", "direction must be in or out")
+    r = frappe.db.get_value("PARIS Cash Move Reason", reason, ["enabled", "company", "direction"], as_dict=True)
+    if not r or not cint(r.enabled) or r.company != profile.company or r.direction not in ("Both", d.title(), None, ""):
+        fail("REASON_UNKNOWN", f"{reason!r} is not a cash {d} reason of {profile.company}")
+    if client_uuid:
+        found = frappe.db.get_value("PARIS Cash Move", {"client_uuid": client_uuid}, ["name", "journal_entry", "direction", "amount", "docstatus",
+                                                                                      "pos_profile", "approval_status"], as_dict=True)
+        if found and found.pos_profile == profile.name:
+            return {"status": "duplicate", "cash_move": found.name, "journal_entry": found.journal_entry, "approval_status": found.approval_status,
+                    "drawer_effect": 0.0 if found.docstatus != 1 else (flt(found.amount) if found.direction == "In" else -flt(found.amount))}
     amt = flt(amount)
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
     shift = _open_shift(profile)
     types = _mode_types(profile)
-    doc = frappe.get_doc({"doctype": "PARIS Cash Move", "direction": d.title(), "amount": amt, "reason": reason,
+    pending = amt > _cash_move_cap(profile) + 0.005
+    doc = frappe.get_doc({"doctype": "PARIS Cash Move", "direction": d.title(), "amount": amt, "reason": reason, "note": cstr(note).strip() or None,
                           "mode_of_payment": _cash_mode(profile, types), "pos_profile": profile.name, "pos_opening_entry": shift.name,
-                          "company": profile.company, "posting_date": today(), "user": frappe.session.user, "client_uuid": client_uuid or None})
-    doc.flags.ignore_permissions = True
+                          "company": profile.company, "posting_date": today(), "user": frappe.session.user, "client_uuid": client_uuid or None,
+                          "approval_status": "Pending" if pending else "Not Needed"})
+    doc.flags.ignore_permissions = True        # the cashier has no right to write PARIS Cash Move directly (P42)
     doc.insert()
+    if pending:
+        return {"status": "pending_approval", "cash_move": doc.name, "journal_entry": None, "drawer_effect": 0.0,
+                "approval_status": "Pending", "cap": _cash_move_cap(profile)}
     doc.submit()
-    return {"status": "created", "cash_move": doc.name, "journal_entry": doc.journal_entry, "drawer_effect": amt if d == "in" else -amt}
+    return {"status": "created", "cash_move": doc.name, "journal_entry": doc.journal_entry, "approval_status": "Not Needed",
+            "drawer_effect": amt if d == "in" else -amt}
+
+
+@frappe.whitelist(methods=["POST"])
+def approve_cash_move(cash_move: str, approve: str | int = 1):
+    """A PARIS Branch Manager approves (posts) or rejects a cash move above the cap. Not the cashier who asked."""
+    _require_manager()
+    doc = frappe.get_doc("PARIS Cash Move", cash_move) if cash_move and frappe.db.exists("PARIS Cash Move", cash_move) else None
+    if not doc or doc.docstatus != 0 or doc.approval_status != "Pending":
+        fail("BAD_PAYLOAD", f"{cash_move} is not a cash move waiting for approval")
+    if doc.owner == frappe.session.user:
+        fail("PERMISSION", "you cannot approve your own cash move")
+    doc.approved_by = frappe.session.user
+    doc.flags.ignore_permissions = True
+    if cint(approve):
+        doc.approval_status = "Approved"
+        doc.submit()
+        return {"status": "approved", "cash_move": doc.name, "journal_entry": doc.journal_entry}
+    doc.approval_status = "Rejected"
+    doc.save()
+    return {"status": "rejected", "cash_move": doc.name, "journal_entry": None}
+
+
+# ---------------------------------------------------------------- shift closing (finding 3)
+def _shift_numbers(profile, shift):
+    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_payments, get_session_invoices
+
+    from paris_erp.drawer import drawer_extras, pending_moves, shift_moves
+
+    end = str(frappe.utils.add_to_date(now_datetime(), minutes=1))[:19]
+    invoices = get_session_invoices(shift.period_start_date, end, profile.name, shift.user)
+    paid = {}
+    for p in get_payments(invoices):
+        paid[p.mode_of_payment] = flt(paid.get(p.mode_of_payment)) + flt(p.amount)
+    extras = drawer_extras(shift.name)
+    opening = frappe.get_doc("POS Opening Entry", shift.name)
+    modes = []
+    for b in opening.balance_details:
+        m = b.mode_of_payment
+        modes.append({"mode_of_payment": m, "opening_amount": flt(b.opening_amount), "invoice_payments": flt(paid.get(m), 2),
+                      "drawer_moves": flt(extras.get(m), 2), "expected_amount": flt(flt(b.opening_amount) + flt(paid.get(m)) + flt(extras.get(m)), 2)})
+    return opening, invoices, end, modes, shift_moves(shift.name), pending_moves(shift.name)
+
+
+@frappe.whitelist(methods=["POST", "GET"])
+def close_shift(pos_profile: str, counted: str | None = None, preview: str | int = 0):
+    """preview=1: the server's expected amount per mode (opening + sales + cash moves + gift-card cash) and every move.
+    Otherwise counted = {"Cash": 1234.5, ...} (a mode left out counts as expected) closes the shift with a POS Closing
+    Entry whose expected amounts are the server's, so the PARIS cash difference check posts the real difference."""
+    profile = _profile(pos_profile)
+    shift = _open_shift(profile)
+    opening, invoices, end, modes, moves, pending = _shift_numbers(profile, shift)
+    if cint(preview):
+        return {"shift": shift.name, "modes": modes, "moves": moves, "pending_approval": pending}
+    if pending:
+        fail("APPROVAL_PENDING", f"approve or reject the cash moves waiting for a manager first: {', '.join(pending)}")
+    got = _json(counted, "counted") if counted else {}
+    if not isinstance(got, dict) or "Cash" not in got and any(m["mode_of_payment"] == "Cash" for m in modes):
+        fail("BAD_PAYLOAD", "counted must give at least the counted Cash")
+    recon = [{"mode_of_payment": m["mode_of_payment"], "opening_amount": m["opening_amount"], "expected_amount": m["expected_amount"],
+              "closing_amount": flt(got.get(m["mode_of_payment"], m["expected_amount"])),
+              "difference": flt(flt(got.get(m["mode_of_payment"], m["expected_amount"])) - m["expected_amount"], 2)} for m in modes]
+    doc = frappe.get_doc({"doctype": "POS Closing Entry", "pos_opening_entry": shift.name, "period_start_date": opening.period_start_date,
+                          "period_end_date": end, "posting_date": today(), "company": profile.company, "pos_profile": profile.name,
+                          "user": shift.user, "grand_total": sum(flt(i.grand_total) for i in invoices),
+                          "net_total": sum(flt(i.net_total) for i in invoices), "total_quantity": sum(flt(i.total_qty) for i in invoices),
+                          "payment_reconciliation": recon,
+                          "sales_invoices": [{"sales_invoice": i.name, "posting_date": i.posting_date, "customer": i.customer,
+                                              "grand_total": i.grand_total, "is_return": i.is_return, "return_against": i.return_against}
+                                             for i in invoices if i.doctype == SI]})
+    doc.insert()             # the cashier's own POS Closing Entry permission, like the desk
+    doc.submit()
+    return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
+            "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation}}
 
 
 # ---------------------------------------------------------------- gift cards
 def _gift_card_money(profile, shift, card_code, amount, mode, entry_type, client_uuid):
+    from paris_erp.gift_card import JE_LINK
+
     types = _mode_types(profile)
     if mode not in types or mode == GIFT_CARD_MODE:
         fail("BAD_PAYLOAD", f"mode of payment {mode!r} is not allowed for selling a gift card")
@@ -733,41 +956,42 @@ def _gift_card_money(profile, shift, card_code, amount, mode, entry_type, client
                          "user_remark": _("PARIS gift card {0}: {1}").format(entry_type.lower(), card_code),
                          "accounts": [{"account": _payment_account(mode, profile.company), "debit_in_account_currency": amount, "cost_center": cost_center},
                                       {"account": liability, "credit_in_account_currency": amount, "cost_center": cost_center}]})
-    je.flags.ignore_permissions = True
+    je.flags.ignore_permissions = True       # the cashier has no Journal Entry rights; only this generated entry skips them
     je.insert()
     je.submit()
     entry, balance = add_entry(card_code, entry_type, amount, mode_of_payment=mode, pos_profile=profile.name, pos_opening_entry=shift.name,
                                journal_entry=je.name, client_uuid=client_uuid or None)
+    frappe.db.set_value("Journal Entry", je.name, JE_LINK, entry, update_modified=False)    # blocks a direct cancel (finding 5)
     return {"card_code": card_code, "balance": balance, "entry": entry, "journal_entry": je.name}
 
 
-def _gift_dup(client_uuid):
+def _gift_dup(client_uuid, profile):
     if not client_uuid:
         return None
-    e = frappe.db.get_value("PARIS Gift Card Entry", {"client_uuid": client_uuid}, ["gift_card", "name", "journal_entry"], as_dict=True)
-    if e:
+    e = frappe.db.get_value("PARIS Gift Card Entry", {"client_uuid": client_uuid}, ["gift_card", "name", "journal_entry", "pos_profile"], as_dict=True)
+    if e and e.pos_profile == profile.name:
         return {"status": "duplicate", "card_code": e.gift_card, "entry": e.name, "journal_entry": e.journal_entry,
                 "balance": flt(frappe.db.get_value("PARIS Gift Card", e.gift_card, "balance"))}
 
 
 @frappe.whitelist(methods=["POST"])
-def gift_card_issue(pos_profile: str, card_code: str, amount: str | float, mode_of_payment: str | None = None,
-                    customer: str | None = None, client_uuid: str | None = None):
-    dup = _gift_dup(client_uuid)
+def gift_card_issue(pos_profile: str, amount: str | float, mode_of_payment: str | None = None, customer: str | None = None,
+                    client_uuid: str | None = None):
+    """Sell a new gift card. The server makes a random code (finding 11); a code sent by the client is ignored.
+    No expiry for now (owner decision 28 Nov, provisional until the accountant's review)."""
+    from paris_erp.gift_card import new_card_code
+
+    profile = _profile(pos_profile)
+    dup = _gift_dup(client_uuid, profile)
     if dup:
         return dup
-    profile = _profile(pos_profile)
-    code = cstr(card_code).strip()
-    if not code or len(code) > 64:
-        fail("BAD_PAYLOAD", "card_code is required")
     amt = flt(amount)
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
-    if frappe.db.exists("PARIS Gift Card", code):
-        fail("GIFT_CARD_EXISTS", f"gift card {code} already exists; use top-up")
-    shift = _open_shift(profile)
     if customer and not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
+    shift = _open_shift(profile)
+    code = new_card_code()
     card = frappe.get_doc({"doctype": "PARIS Gift Card", "card_code": code, "company": profile.company, "status": "Active", "balance": 0,
                            "customer": customer or None, "issued_on": today()})
     card.flags.ignore_permissions = True
@@ -779,10 +1003,10 @@ def gift_card_issue(pos_profile: str, card_code: str, amount: str | float, mode_
 @frappe.whitelist(methods=["POST"])
 def gift_card_topup(pos_profile: str, card_code: str, amount: str | float, mode_of_payment: str | None = None,
                     client_uuid: str | None = None):
-    dup = _gift_dup(client_uuid)
+    profile = _profile(pos_profile)
+    dup = _gift_dup(client_uuid, profile)
     if dup:
         return dup
-    profile = _profile(pos_profile)
     code = cstr(card_code).strip()
     card = lock_card(code)
     if not card or card.status != "Active" or card.company != profile.company:
@@ -795,24 +1019,54 @@ def gift_card_topup(pos_profile: str, card_code: str, amount: str | float, mode_
     return dict(out, status="created")
 
 
+@frappe.whitelist(methods=["POST"])
+def gift_card_cancel_entry(entry: str):
+    """A manager cancels a gift card issue or top-up (the money must still be on the card): an 'Issue Cancelled' ledger
+    entry and the Journal Entry is cancelled. The cash goes out of the drawer of the profile's open shift, if any."""
+    from paris_erp import gift_card
+
+    _require_manager()
+    pos_profile = frappe.db.get_value("PARIS Gift Card Entry", entry, "pos_profile")
+    if not pos_profile:
+        fail("BAD_PAYLOAD", f"{entry} is not a gift card entry")
+    shift = frappe.db.get_value("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}, "name")
+    if shift and lock_open_shift(shift) != "Open":
+        shift = None
+    balance = gift_card.cancel_entry(entry, pos_opening_entry=shift)
+    return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
+
+
+@frappe.whitelist(methods=["POST", "GET"])
+def gift_card_reconcile():
+    """Manager check: every card's cached balance against the sum of its ledger entries."""
+    from paris_erp import gift_card
+
+    _require_manager()
+    return gift_card.reconcile()
+
+
 # ---------------------------------------------------------------- offline sync
 def _issue(uuid, kind, message, entry, invoice=None, details=None):
-    """One open PARIS Sync Issue per (uuid, type); a retried batch does not add another."""
+    """One PARIS Sync Issue per (uuid, type); a retried batch does not add another."""
     found = frappe.db.get_value("PARIS Sync Issue", {"client_uuid": uuid, "issue_type": kind}, "name")
     if found:
         return found
     doc = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": kind, "status": "Open", "client_uuid": uuid,
                           "pos_profile": entry.get("pos_profile") if frappe.db.exists("POS Profile", entry.get("pos_profile") or "") else None,
-                          "sales_invoice": invoice, "offline_created_at": entry.get("offline_created_at") or None,
-                          "message": message[:1000], "details": json.dumps(details or {}, default=str, ensure_ascii=False, indent=1),
+                          "sales_invoice": invoice, "offline_created_at": _plausible_dt(entry.get("offline_created_at")),
+                          "message": cstr(message)[:1000], "details": json.dumps(details or {}, default=str, ensure_ascii=False, indent=1),
                           "payload": json.dumps(entry, default=str, ensure_ascii=False, indent=1)})
     doc.flags.ignore_permissions = True
     doc.insert()
     return doc.name
 
 
-_KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline Redemption", "CREDIT_LIMIT": "Credit",
-         "CREDIT_PHONE_REQUIRED": "Credit", "CREDIT_NOT_ALLOWED": "Credit", "BAD_PHONE": "Credit", "NO_OPEN_SHIFT": "Session"}
+_KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline Redemption",
+         "CREDIT_LIMIT": "Credit", "CREDIT_PHONE_REQUIRED": "Credit", "CREDIT_NOT_ALLOWED": "Credit", "BAD_PHONE": "Credit",
+         "NO_OPEN_SHIFT": "Session", "OTHER_DAY": "Session", "OTHER_USER": "Session", "BEFORE_SHIFT": "Session",
+         "OFFLINE_TIME": "Timestamp", "INSUFFICIENT_STOCK": "Stock",
+         "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "PAYMENT_TOO_HIGH": "Payment",
+         "UNKNOWN_ITEM": "Item", "NO_PRICE": "Item"}
 
 
 def _code_of(exc):
@@ -822,45 +1076,121 @@ def _code_of(exc):
     return m.group(1) if m else "ERROR"
 
 
+def _plausible_dt(value):
+    try:
+        d = get_datetime(cstr(value)[:19]) if value else None
+    except Exception:
+        return None
+    return str(d)[:19] if d and d <= get_datetime(now_datetime()) else None
+
+
+def _review_draft(entry, profile):
+    """Never drop an offline sale (owner rule): save what can be saved as a Draft Sales Invoice for review, with its own
+    date and data, outside any shift (is_created_using_pos 0), so nothing is posted to today's ledger or closing.
+    Returns the draft's name, or None when even a draft cannot be made (the Sync Issue then keeps the full payload)."""
+    sp = "paris_draft_" + frappe.generate_hash(length=8)
+    frappe.db.savepoint(sp)
+    try:
+        when = _plausible_dt(entry.get("offline_created_at"))
+        phone = L.normalize_phone(entry.get("customer_phone"))
+        customer = profile.customer
+        if entry.get("customer") and frappe.db.exists("Customer", entry.get("customer")):
+            customer = entry["customer"]
+        elif L.valid_phone(phone):
+            customer = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name") or customer
+        codes = [cstr(x.get("item_code")) for x in entry.get("items") or []]
+        prices = _price_at(profile, codes, when) if when else {}
+        current = _prices(profile, codes)
+        types = _mode_types(profile)
+        items = []
+        for x in entry.get("items") or []:
+            c = cstr(x.get("item_code"))
+            price = prices.get(c, current.get(c))
+            if price is None or not frappe.db.exists("Item", c):
+                continue
+            items.append({"item_code": c, "qty": flt(x.get("qty")) or 1, "price_list_rate": price, "rate": price,
+                          "discount_percentage": flt(x.get("discount_percentage")), "warehouse": profile.warehouse,
+                          "paris_line_note": cstr(x.get("note")).strip() or None})
+        if not items:
+            frappe.db.rollback(save_point=sp)
+            return None
+        doc = frappe.get_doc({
+            "doctype": SI, "company": profile.company, "customer": customer, "is_pos": 1, "is_created_using_pos": 0,
+            "pos_profile": profile.name, "update_stock": 1, "set_posting_time": 1,
+            "posting_date": (when or str(now_datetime()))[:10], "posting_time": (when or str(now_datetime()))[11:19],
+            "set_warehouse": profile.warehouse, "selling_price_list": profile.selling_price_list, "currency": profile.currency,
+            "ignore_pricing_rule": 1, "taxes": [], "items": items, "additional_discount_percentage": flt(entry.get("discount_percentage")),
+            "account_for_change_amount": profile.account_for_change_amount or _payment_account(_cash_mode(profile, types), profile.company),
+            "payments": [{"mode_of_payment": p.get("mode_of_payment"), "amount": flt(p.get("amount")),
+                          "account": _payment_account(p.get("mode_of_payment"), profile.company)}
+                         for p in entry.get("payments") or [] if p.get("mode_of_payment") in types and p.get("mode_of_payment") != GIFT_CARD_MODE],
+            UUID_FIELD: cstr(entry.get("client_uuid")).strip(), "paris_customer_name": cstr(entry.get("customer_name")).strip() or None,
+            "paris_customer_phone": cstr(entry.get("customer_phone")).strip()[:40] or None,
+            "paris_invoice_note": cstr(entry.get("note")).strip() or None, "paris_offline_created_at": when})
+        doc.insert()
+        return doc.name
+    except Exception as e:
+        frappe.db.rollback(save_point=sp)
+        frappe.local.message_log = []
+        frappe.log_error(title="PARIS sync review draft", message=str(e)[:2000])
+        return None
+
+
 def _sync_one(entry):
     uuid = cstr(entry.get("client_uuid")).strip()
     if not uuid:
         return {"client_uuid": None, "status": "refused", "code": "BAD_PAYLOAD", "invoice": None, "issue": None}
-    found = _existing(uuid)
+    try:
+        profile = _profile(entry.get("pos_profile"))
+    except PARISPOSError as e:
+        frappe.local.message_log = []
+        return {"client_uuid": uuid, "status": "refused", "code": _code_of(e), "invoice": None, "issue": None}
+    if not cint(entry.get("offline")):
+        return {"client_uuid": uuid, "status": "refused", "code": "NOT_OFFLINE", "invoice": None, "issue": None,
+                "message": "sync_offline takes only sales made offline; send online sales to submit_invoice"}
+    try:
+        found = _existing(uuid, profile)
+    except PARISPOSError as e:
+        frappe.local.message_log = []
+        return {"client_uuid": uuid, "status": "refused", "code": _code_of(e), "invoice": None, "issue": None}
     if found:
         if found.docstatus == 1:
             return {"client_uuid": uuid, "status": "duplicate", "invoice": found.name, "code": None, "issue": None}
-        issue = frappe.db.get_value("PARIS Sync Issue", {"client_uuid": uuid, "status": "Open"}, ["name", "issue_type"], as_dict=True)
-        return {"client_uuid": uuid, "status": "review", "invoice": found.name, "issue": issue.name if issue else None,
-                "code": "INSUFFICIENT_STOCK" if issue and issue.issue_type == "Stock" else None}
+        issue = frappe.db.get_value("PARIS Sync Issue", {"client_uuid": uuid, "status": "Open"}, ["name", "issue_type", "details"], as_dict=True)
+        code = None
+        if issue:
+            try:
+                code = json.loads(issue.details or "{}").get("code")
+            except ValueError:
+                code = None
+        return {"client_uuid": uuid, "status": "review", "invoice": found.name, "issue": issue.name if issue else None, "code": code}
     sp = "paris_sync_" + frappe.generate_hash(length=8)
     frappe.db.savepoint(sp)
-    conflicts, credit = [], []
+    credit = []
     try:
-        name = _build_and_submit(entry, offline_sync=True, conflicts=conflicts, conflicts_credit=credit)
-    except _Review as r:
-        name = r.details.get("invoice")
-        issue = _issue(uuid, r.kind, r.message, entry, invoice=name, details=r.details)
-        return {"client_uuid": uuid, "status": "review", "invoice": name, "code": r.code, "issue": issue}
+        name = _build_and_submit(entry, profile, offline=True, credit_notes=credit)
     except Exception as e:
         frappe.db.rollback(save_point=sp)
         frappe.local.message_log = []
         code = _code_of(e)
-        kind = _KIND.get(code, "Stock" if code == "INSUFFICIENT_STOCK" else "Error")
-        issue = _issue(uuid, kind, str(e), entry, details={"code": code, "exception": type(e).__name__})
-        return {"client_uuid": uuid, "status": "refused", "invoice": None, "code": code, "issue": issue}
+        if code == "DUPLICATE_IN_PROGRESS":
+            # Another request is saving the same sale right now: tell the client to send it again (finding 12).
+            return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": code, "issue": None}
+        draft = _review_draft(entry, profile)
+        issue = _issue(uuid, _KIND.get(code, "Error"), str(e), entry, invoice=draft, details={"code": code, "exception": type(e).__name__})
+        return {"client_uuid": uuid, "status": "review", "invoice": draft, "code": code, "issue": issue}
     issue, code = None, None
-    if conflicts:
-        issue = _issue(uuid, "Price", "sold offline at a price that has changed since", entry, invoice=name, details={"lines": conflicts})
     if credit:
         code = "CREDIT_LIMIT_EXCEEDED"
-        issue = _issue(uuid, "credit_limit_exceeded", "offline credit sale posted above the customer's credit limit", entry,
-                       invoice=name, details=credit[0])
+        issue = _issue(uuid, "credit_limit_exceeded", f"offline credit sale posted: {credit[0]['reason']}", entry,
+                       invoice=name, details=dict(credit[0], code=code))
     return {"client_uuid": uuid, "status": "created", "invoice": name, "code": code, "issue": issue}
 
 
 @frappe.whitelist(methods=["POST"])
 def sync_offline(batch: str):
+    """Offline sales (each marked offline, with its client_uuid and offline_created_at). Never drops one: anything
+    that cannot be posted as it is becomes a Draft + a PARIS Sync Issue for review (owner rule, finding 4)."""
     entries = _json(batch, "batch")
     if not isinstance(entries, list):
         fail("BAD_PAYLOAD", "batch must be a JSON list")
@@ -894,4 +1224,7 @@ def queue_whatsapp_invoice(invoice: str):
     if not invoice or not frappe.db.exists(SI, invoice):
         fail("BAD_PAYLOAD", f"invoice {invoice} does not exist")
     frappe.has_permission(SI, "read", invoice, throw=True)
+    profile = frappe.db.get_value(SI, invoice, "pos_profile")
+    if profile:
+        _profile(profile)
     return _queue_whatsapp(invoice)

@@ -32,7 +32,7 @@
    "fieldname": "entry_type",
    "fieldtype": "Select",
    "label": "Entry Type",
-   "options": "Issue\nTop Up\nRedeem\nReversal",
+   "options": "Issue\nTop Up\nRedeem\nReversal\nReturn\nIssue Cancelled",
    "reqd": 1,
    "in_list_view": 1
   },

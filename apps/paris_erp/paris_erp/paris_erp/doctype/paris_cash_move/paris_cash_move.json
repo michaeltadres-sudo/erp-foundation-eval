@@ -2,13 +2,17 @@
  "actions": [],
  "autoname": "format:PCM-{#####}",
  "creation": "2026-11-28 12:00:00.000000",
- "description": "Cash put into or taken out of the drawer during a POS shift, with a reason. Posts a Journal Entry and counts in the shift's expected cash.",
+ "description": "Cash put into or taken out of the drawer during a POS shift, with a reason from a fixed list. Above the POS Profile cap it waits for a branch manager's approval. Posts a Journal Entry and counts in the shift's expected cash.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "direction",
   "amount",
   "reason",
+  "note",
+  "account",
+  "approval_status",
+  "approved_by",
   "mode_of_payment",
   "pos_profile",
   "pos_opening_entry",
@@ -38,10 +42,42 @@
   },
   {
    "fieldname": "reason",
-   "fieldtype": "Small Text",
+   "fieldtype": "Link",
    "label": "Reason",
+   "options": "PARIS Cash Move Reason",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note"
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Account",
+   "read_only": 1,
+   "fetch_from": "reason.account"
+  },
+  {
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "label": "Approval",
+   "options": "Not Needed\nPending\nApproved\nRejected",
+   "default": "Not Needed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved / Rejected By",
+   "options": "User",
+   "read_only": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "mode_of_payment",

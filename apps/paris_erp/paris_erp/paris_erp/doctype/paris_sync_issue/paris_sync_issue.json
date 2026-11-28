@@ -22,7 +22,7 @@
    "fieldname": "issue_type",
    "fieldtype": "Select",
    "label": "Issue Type",
-   "options": "Stock\nPrice\nOffline Redemption\nCredit\ncredit_limit_exceeded\nSession\nError",
+   "options": "Stock\nPrice\nPayment\nOffline Redemption\nCredit\ncredit_limit_exceeded\nSession\nTimestamp\nItem\nError",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1

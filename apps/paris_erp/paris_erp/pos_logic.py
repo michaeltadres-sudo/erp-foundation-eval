@@ -80,3 +80,48 @@ def return_error(sold, returned, wanted):
     if wanted > left + 1e-9:
         return f"only {left:g} can still be returned (sold {float(sold):g}, returned {abs(float(returned or 0)):g})"
     return None
+
+
+def refund_split(orig_total, gift_paid, points_redeemed, conversion, prev_returned, prev_gift, prev_points, this_total, precision=2):
+    """How a return of this_total is refunded (review finding 1). The original sale was paid gift_paid on a gift card,
+    points_redeemed loyalty points (worth points * conversion) and the rest in cash/card/credit. Shares are taken pro rata
+    on the cumulative amount returned so far, so several partial returns add up exactly to a full one.
+    Returns {"gift": back onto the card, "points": back as points, "loyalty": their money value, "rest": cash/card}."""
+    orig_total, this_total = float(orig_total), float(this_total)
+    if orig_total <= 0 or this_total <= 0:
+        return {"gift": 0.0, "points": 0, "loyalty": 0.0, "rest": money(max(this_total, 0.0), precision)}
+    ratio = min(1.0, (float(prev_returned) + this_total) / orig_total)
+    gift = money(max(0.0, min(this_total, money(float(gift_paid) * ratio, precision) - float(prev_gift))), precision)
+    pts_target = int(Decimal(str(float(points_redeemed) * ratio)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    points = max(0, pts_target - int(prev_points))
+    loyalty = money(points * float(conversion), precision)
+    if gift + loyalty > this_total:
+        loyalty = money(this_total - gift, precision)
+        points = int(loyalty // float(conversion)) if conversion else 0
+        loyalty = money(points * float(conversion), precision)
+    return {"gift": gift, "points": points, "loyalty": loyalty, "rest": money(this_total - gift - loyalty, precision)}
+
+
+def offline_time_problem(offline_created_at, now, shift_start, future_tolerance_seconds=300):
+    """None when an offline sale's time is plausible for posting into the open shift, else the reason:
+    missing / future / other_day / before_shift. Arguments are 'YYYY-MM-DD HH:MM:SS' strings (site time)."""
+    from datetime import datetime, timedelta
+
+    def parse(v):
+        try:
+            return datetime.strptime(str(v)[:19], "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            return None
+    t, n = parse(offline_created_at), parse(now)
+    if t is None or n is None:
+        return "missing"
+    if t > n + timedelta(seconds=future_tolerance_seconds):
+        return "future"
+    if t.date() != n.date():
+        return "other_day"
+    s = parse(shift_start) if shift_start else None
+    if s is None:
+        return "other_day"
+    if t < s:
+        return "before_shift"
+    return None
