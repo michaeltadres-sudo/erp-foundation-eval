@@ -96,6 +96,14 @@ jobs:
       - name: Cashier API integration tests P01-P49 (branch 4)
         if: always()
         run: python3 tests/paris/pos_api_test.py
+      - name: Uninstall paris_erp (the app must leave the site cleanly)
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_pos uninstall: /'
+          apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
+          $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_pos installed_apps default: /'
+          if echo "$apps" | grep -q "paris_erp"; then echo "CHECK paris_pos uninstall_app_removed_from_site=FAIL actual=$apps"; exit 1
+          else echo "CHECK paris_pos uninstall_app_removed_from_site=PASS expected=absent actual=$apps"; fi
       - name: Server errors
         if: always()
         run: $COMPOSE logs backend --tail 400 2>&1 | grep -E "Traceback|Error|paris" -A8 | grep -v "GET /api\|POST /api" | tail -80 || true

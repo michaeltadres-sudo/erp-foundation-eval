@@ -178,16 +178,17 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
   (`pos_logic.refund_split`, so several partial returns add up exactly to a full one):
   - the **gift card** share: a negative `Gift Card` payment row on the return (Dr receivable, Cr the gift card
     liability) and a `Return` ledger entry +amount on the card;
-  - the **loyalty** share: the points go back on the Loyalty Point Entry ledger ("PARIS return: redeemed points back"),
-    and the money side is a Journal Entry Dr receivable (against the return, which keeps its own outstanding) /
-    Cr the redemption (expense) account. A write-off line was tried first and rejected: ERPNext books it against the
-    ORIGINAL invoice, which then shows a false outstanding;
+  - the **loyalty** share: the points go back, and the money side is a Journal Entry Dr receivable (against the
+    return, which keeps its own outstanding) / Cr the redemption (expense) account. A write-off line was tried first
+    and rejected: ERPNext books it against the ORIGINAL invoice, which then shows a false outstanding;
   - the **rest** in cash or card: `refund_mode`, by default the original's main non-gift mode. For a credit sale the
     open debt is reduced first, and only the part above it is paid out.
-- Earned points come down to what the kept part of the sale earns ("PARIS return: earned points taken back").
-  PARIS writes both loyalty adjustments itself and clears `loyalty_program` on the return, because ERPNext's own return
-  path deletes ALL of the original's point entries (giving back every redeemed point on a partial return, and throwing
-  if the earned points were already spent). Cancelling the return removes both adjustments and its gift-card entry.
+- Points: ERPNext's own return processing cannot be switched off (`loyalty_program` is fetched from the customer on
+  every save). It deletes ALL of the original's point entries and re-creates only the earned ones, which gives back
+  every redeemed point and, on a full return, writes a negative earned entry. PARIS lets it run and then writes one
+  correcting entry per return ("PARIS return: points adjusted"), so the sale and its returns together hold exactly the
+  earned points of the kept part (0 without name + phone) minus the redeemed points not yet given back. Cancelling the
+  return cancels its loyalty Journal Entry and deletes the correcting entry (not tested, see the report).
 - Response: `{"status", "return_invoice", "return_against", "grand_total" (negative), "refunds": [{"mode", "amount"}], "refund", "loyalty_points_back"}`.
 
 ### `cash_move(pos_profile, direction, amount, reason, note=None, client_uuid=None)` (review finding 6)

@@ -750,7 +750,6 @@ def submit_return(payload: str):
     ret.paris_invoice_note = cstr(data.get("note")).strip() or None
     ret.payments = []
     ret.redeem_loyalty_points, ret.loyalty_points, ret.loyalty_amount = 0, 0, 0
-    ret.loyalty_program = None              # PARIS writes the loyalty side itself (returns.py)
     ret.write_off_amount = ret.base_write_off_amount = 0
     ret.insert()
 
@@ -799,7 +798,8 @@ def submit_return(payload: str):
         # Dr receivable against this return, Cr the redemption (expense) account, which settles the return's own
         # outstanding (update_outstanding_for_self). A write-off line would be booked against the ORIGINAL invoice.
         returns.settle_loyalty_share(ret, orig, split["loyalty"], profile)
-    returns.apply(orig, ret.name, split["points"], sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev) + this_total)
+    returns.apply(orig, ret.name, sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev) + this_total,
+                  sum(cint(p.paris_loyalty_refund_points) for p in prev) + split["points"])
     return _return_response(ret.name, "created")
 
 
