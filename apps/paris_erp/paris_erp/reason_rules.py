@@ -28,10 +28,15 @@ CONFUSABLES = str.maketrans({
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
 # Filler: words and phrases that say nothing, in English and Arabic, and runs of keys along a keyboard row.
 FILLER_WORDS = {"lorem", "ipsum", "dolor", "sit", "amet", "blah", "bla", "etc", "whatever", "something", "stuff", "nothing", "none",
-                "na", "nil", "null", "xyz", "foo", "bar", "baz", "hello", "hi", "حاجة", "اي", "أي", "كلام"}
-FILLER_PHRASES = ("no clear reason", "no reason at all", "no reason", "without reason", "for no reason", "lorem ipsum",
-                  "بدون سبب واضح", "بدون سبب", "لا يوجد سبب", "مفيش سبب", "من غير سبب")
-KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890")
+                "na", "nil", "null", "xyz", "foo", "bar", "baz", "hello", "hi", "حاجة", "اي", "أي", "اى", "كلام",
+                # review 5 F4: Egyptian / Arabic fillers that carry no reason
+                "ليه", "بقى", "بقي", "كده", "كدا", "عادي", "عادى", "يعني", "اوكي", "تمام", "ماشي", "مفيش", "معرفش", "لا"}
+FILLER_PHRASES = ("no clear reason", "no reason at all", "no reason", "without reason", "for no reason", "lorem ipsum", "i dont know",
+                  "i don t know", "dont know", "no idea", "بدون سبب واضح", "بدون سبب", "لا يوجد سبب", "لا يوجد", "مفيش سبب",
+                  "من غير سبب", "مش عارف", "مش عارفة", "مش عارفه", "معرفش", "اي حاجة", "أي حاجة", "اى حاجة", "ولا حاجة",
+                  "مش مهم", "لا شيء")
+# Latin rows, digits, and the Arabic keyboard rows (review 5 F4: "ضصث شسي ئءؤ")
+KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرلاىةوزظ")
 
 
 def normalize(text):
@@ -70,8 +75,11 @@ def problem(text, min_len=10):
         return ("REASON_QUALITY", "the reason is one character or a short pattern repeated; write what happened and why")
     if norm in PLACEHOLDERS or all(w in PLACEHOLDER_WORDS for w in norm.split()):
         return ("REASON_QUALITY", "the reason is a placeholder; write what happened and why")
+    tokens = norm.split()
+    if all(len([c for c in w if c.isalpha()]) <= 2 for w in tokens):
+        return ("REASON_QUALITY", "the reason is made only of one- or two-letter pieces; write what happened and why")
     rest = f" {norm} "
-    for ph in FILLER_PHRASES:
+    for ph in sorted(FILLER_PHRASES, key=len, reverse=True):
         rest = rest.replace(f" {normalize(ph)} ", " ")
     words = {w for w in rest.split() if real_word(w)}
     if len(words) < MIN_REAL_WORDS:

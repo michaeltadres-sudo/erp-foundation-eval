@@ -38,6 +38,28 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Independent review 5 fixes (F1b, F2, F4) — implementation on `paris-audit`
+- **F1b aggregates in any syntax.** `blind._spec_aggregate` treats as an aggregate any field spec with a function in text
+  (`sum(x)`, `SUM(x) as t`, `distinct x`), any Frappe 16 dict spec (`{"SUM": "x"}`, `{"COUNT": "*"}`, alias dicts),
+  nested or JSON-encoded, in `fields`, `fieldname` or `pluck`, and any `group_by` / `distinct`. Enforced twice: in
+  before_request for every route, and **at the query**: the permission query hook of the money doctypes
+  (`branch._query` → `blind.guard_aggregate_query`) refuses a blind cashier's permission-checked list / value / count
+  query whose request asks for an aggregate, whatever route or syntax reached it.
+- **F2 everyone listed on a POS Profile.** A PARIS Cashier holder: the strict allow-list (PARIS Branch Manager is an
+  allowed combination). A user listed **without** PARIS Cashier (an older-style cashier): none of
+  `roles.LISTED_DENIED_ROLES` (Auditor, PARIS Owner, Accounts User / Manager, Stock / Item / Purchase / Sales Master /
+  Report / Dashboard / Workspace managers, Analytics), at listing time or later. System Manager (the owner opening a
+  shift) may be listed. **Not a full allow-list for older-style cashiers**: the reviewer's own review 3 setup lists a
+  legacy Sales User / Sales Manager / Stock User cashier and the owner; moving every cashier to PARIS Cashier would let
+  the strict allow-list cover everyone (lead to decide).
+- **F4 reasons.** Reasons made only of 1-2 letter pieces are refused; the Arabic keyboard rows count as keyboard runs;
+  Arabic / English "I don't know" and no-reason phrases (مش عارف، معرفش، بدون سبب، لا يوجد، اي حاجة، ولا حاجة ...)
+  and fillers (ليه، بقى، كده، عادي ...) do not count as words. Remaining risk: three real but empty words still pass
+  (e.g. a plausible but false sentence); the owner's daily review of the report remains the control.
+- **Recorded only (owner decision needed):** a branch manager who also sells is not blind-counted; two managers can
+  approve each other's cash-outs; the Administrator data load (first credit limits, first profile limits) is logged
+  without a reason.
+
 ## Independent review 3 / 4 fixes (F1-F6) — implementation on `paris-audit`
 - **F1 every API route.** `blind.method_of` reads the method of `/api/method`, `/api/v1/method`, `/api/v2/method` and
   `/api/v2/method/<doctype>/<method>`; resources of `/api/resource`, `/api/v1/resource`, `/api/v2/document` and

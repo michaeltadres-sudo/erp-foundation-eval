@@ -19,6 +19,7 @@ NOT blocked (owner decision: no needless restriction): his own individual invoic
 their receipts (prints of a Sales Invoice). Accepted limit: a cashier can still add up his own receipts by hand (or
 list his branch's invoices one row each and add them up himself); that is not prevented."""
 import json
+import re
 from urllib.parse import unquote
 
 import frappe
@@ -113,14 +114,51 @@ def _report_blocked(name):
     return bool(r) and (r.module in REPORT_MODULES or r.ref_doctype in MONEY_DOCTYPES)
 
 
-def _aggregate(fd):
-    if fd.get("group_by") or fd.get("aggregate_on_field") or fd.get("aggregate_function"):
+AGG_WORDS = re.compile(r"(?<![\w])(sum|count|avg|min|max|group_concat|distinct|stddev|variance)(?![\w])", re.I)
+
+
+def _spec_aggregate(v):
+    """Review 5 F1b: any aggregate field spec, whatever its syntax: a function in text ("sum(x)", "SUM(x) as t",
+    "distinct x"), a dict spec of Frappe 16 ({"SUM": "x"}, {"COUNT": "*"}, an alias dict), nested in lists, JSON-encoded."""
+    if v is None:
+        return False
+    if isinstance(v, str):
+        s = v.strip()
+        if s[:1] in ("[", "{"):
+            try:
+                return _spec_aggregate(json.loads(s))
+            except ValueError:
+                pass
+        return "(" in s or bool(AGG_WORDS.search(s))
+    if isinstance(v, dict):
         return True
-    for key in ("fields", "fieldname", "order_by"):
-        t = _text(fd.get(key))
-        if "(" in t and key != "order_by":
-            return True
+    if isinstance(v, (list, tuple)):
+        return any(_spec_aggregate(x) for x in v)
     return False
+
+
+def _truthy(v):
+    return v not in (None, "", 0, "0", False, "false", "False", "null")
+
+
+def _aggregate(fd):
+    if any(_truthy(fd.get(k)) for k in ("group_by", "aggregate_on_field", "aggregate_function", "distinct")):
+        return True
+    return any(_spec_aggregate(fd.get(k)) for k in ("fields", "fieldname", "pluck"))
+
+
+def guard_aggregate_query(doctype):
+    """Review 5 F1b, at the query: called from the permission query hook of the money doctypes (branch._query), so every
+    permission-checked list / value / count query of a request (any route, any syntax) by a blind cashier is refused when
+    the request asks for an aggregate. The cashier API's own requests carry no field specs."""
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    if doctype not in MONEY_DOCTYPES or not getattr(frappe.local, "request", None) or not is_blind(user):
+        return
+    if _aggregate(frappe.local.form_dict or {}):
+        _refuse(_("A total or grouping over {0}").format(doctype))
 
 
 # Review 2 #11 (Q03, Sales Analytics / Item-wise Sales History / Stock Ledger): a branch user (cashier or branch
