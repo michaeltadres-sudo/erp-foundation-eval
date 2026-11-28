@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Hands-on cashier trial, ONE system at a time. The system is named in trial/TARGET: native | posawesome | odoo
+# Hands-on cashier trial, ONE system at a time. The system is named in trial/TARGET: native | posawesome | odoo | paris
 #   native      ERPNext 16.60.0 with its own POS screen
 #   posawesome  ERPNext 16.60.0 + POS Awesome 15.36.0
 #   odoo        Odoo Community 19 POS
+#   paris       ERPNext 16.60.0 + the paris_erp app: the PARIS cashier screen /desk/paris-pos (docs/PARIS_POS_UI.md)
 # Synthetic TEST data only. Nothing here talks to any PARIS system, to ETA, or to any paid service.
 # Only the web port of the running system is published (8080 or 8069); databases stay inside Docker.
 set -uo pipefail
@@ -15,7 +16,7 @@ disk() { say "disk free: $(df -h / | awk 'NR==2{print $4}')"; }
 wait_erp() { for i in $(seq 1 "$1"); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && return 0; sleep 10; done; return 1; }
 wait_odoo() { for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login || true)" = "200" ] && return 0; sleep 5; done; return 1; }
 fail() { say "STOP: $*"; echo "SETUP FAILED: $*  (see demo.log)" > DEMO_LOGIN.txt; exit 1; }
-# Apps of this repository (apps/<name>) named in trial/EXTRA_APPS. They are added to the native target only:
+# Apps of this repository (apps/<name>) named in trial/EXTRA_APPS. They are added to the native and paris targets:
 # with POS Awesome they are not tested yet (plan task T4), so that target keeps its earlier behaviour.
 repo_apps() { grep -v '^[[:space:]]*#' trial/EXTRA_APPS 2>/dev/null | tr -d ' \r' | while read -r a; do [ -n "$a" ] && [ -f "apps/$a/pyproject.toml" ] && echo "$a"; done; }
 
@@ -25,7 +26,7 @@ if ! flock -n 9; then say "Another setup is already running; this one stops and 
 # Raise SETUP_REV when a fix needs an already-built system to be set up again from scratch.
 SETUP_REV=2
 READY_TAG="$TARGET@$SETUP_REV"
-case "$TARGET" in native|posawesome|odoo) ;; *) fail "trial/TARGET must be native, posawesome or odoo";; esac
+case "$TARGET" in native|posawesome|odoo|paris) ;; *) fail "trial/TARGET must be native, posawesome, odoo or paris";; esac
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
 docker info >/dev/null 2>&1 || fail "Docker is not available here"
 
@@ -149,7 +150,7 @@ else
     bash scripts/posawesome_runtime.sh || { disk; fail "adding POS Awesome failed"; }
     disk
   fi
-  if [ "$TARGET" = "native" ]; then
+  if [ "$TARGET" = "native" ] || [ "$TARGET" = "paris" ]; then
     for app in $(repo_apps); do
       say "STEP 4 add $app from this repository to the running ERPNext"
       bash scripts/app_runtime.sh "apps/$app" "$app" || { disk; fail "adding $app failed"; }
@@ -174,6 +175,19 @@ Port: 8080   (PORTS tab -> globe icon next to 8080)
 Cashier account   user: cashier@test.example    password: $CASHIER_PW
 Open the cashier: after login, add  /app/point-of-sale  to the end of the address
 POS profile: TEST POS BR1    Warehouse: TEST-WH-BR1    Payment: Cash, TEST Card
+
+Review account (stock/accounting after the trial)   user: Administrator   password: $ADMIN_PW
+TXT
+  elif [ "$TARGET" = "paris" ]; then
+    cat > DEMO_LOGIN.txt <<TXT
+PARIS cashier screen on ERPNext 16   (TEST data only)
+
+Port: 8080   (PORTS tab -> globe icon next to 8080)
+Cashier account   user: cashier@test.example    password: $CASHIER_PW
+Open the cashier: after login, add  /desk/paris-pos  to the end of the address
+POS profile: TEST PARIS BR1    Warehouse: TEST-WH-BR1    Payment: Cash, TEST Card, Gift Card
+Max discount 15%. Credit sales need the customer's name and an Egyptian mobile (default credit limit 1000).
+Without internet: open the screen once online first; then sales are kept on the device and sent when it returns.
 
 Review account (stock/accounting after the trial)   user: Administrator   password: $ADMIN_PW
 TXT

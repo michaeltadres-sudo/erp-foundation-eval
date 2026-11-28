@@ -46,3 +46,6 @@ doc_events = {
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },
 }
+
+# Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
+page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
