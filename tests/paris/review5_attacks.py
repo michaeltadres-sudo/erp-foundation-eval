@@ -282,7 +282,7 @@ def F3_each_control_change_is_a_report_row():
         api("gift_card_cancel_entry", SS["m1"], entry=entry, reason="sold to the wrong customer by mistake today")
     ok, mv = api("cash_move", SS["pc"], pos_profile=P4, direction="out", amount=40, reason="TEST Petty Expenses")
     if ok and mv.get("status") == "created":
-        req(SS["acm"], "POST", "/api/method/frappe.client.cancel", data={"doctype": "PARIS Cash Move", "name": mv["cash_move"]})
+        api("cancel_cash_move", SS["acm"], cash_move=mv["cash_move"], reason="the receipt was for another shift, entered twice")
     c = insert({"doctype": "Customer", "customer_name": f"TEST R5 Credit {TAG}", "customer_type": "Individual",
                 "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
                 "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"]})["name"]
@@ -363,7 +363,7 @@ def N01_normal_cash_outs_are_not_blocked():
     for n in names:                                      # 6 x 200 = 1,200: under the 500 per move cap and the 1,500 shift limit
         ok, r = api("cash_move", SS["c6"], pos_profile=P4C, direction="out", amount=200, reason=n)
         t[n.split(" ", 1)[1].rsplit(" ", 1)[0]] = (r or {}).get("status") if ok else r
-    ok, big = api("cash_move", SS["c6"], pos_profile=P4C, direction="out", amount=250, reason=names[1])     # takes the shift over 1,500
+    ok, big = api("cash_move", SS["c6"], pos_profile=P4C, direction="out", amount=350, reason=names[1])     # 1,200 + 350 = 1,550 > 1,500
     t["over_shift_limit_waits"] = (big or {}).get("status") if ok else big
     if ok and big.get("status") == "pending_approval":
         ok2, ap = api("approve_cash_move", SS["m1"], cash_move=big["cash_move"], approve=1)
@@ -372,7 +372,7 @@ def N01_normal_cash_outs_are_not_blocked():
     t["posted_total"] = posted
     info(f"N01 {t}")
     R.check("N01_normal_cash_outs_are_not_blocked", t, {**{c: "created" for c in CATEGORIES}, "over_shift_limit_waits": "pending_approval",
-                                                        "manager_approves_it": "approved", "posted_total": 1450.0})
+                                                        "manager_approves_it": "approved", "posted_total": 1550.0})
 
 
 # =============================================================== the new reasons: cash move cancel, gift card cancel, credit limit
@@ -449,10 +449,16 @@ def N03_report_rows_are_complete():
             miss.append("reason")
         if not r.get("branch") and r["event"] not in ("credit_limit_change", "control_change_refused", "limit_change", "authority_change"):
             miss.append("branch")
+        first_limit = r["event"] == "credit_limit_change" and r.get("before") == {}
+        if first_limit and "before" in miss:
+            miss.remove("before")                   # a customer's first credit limit: nothing before (value {} is correct)
         if miss:
-            bad.append((r["event"], r["log"], miss))
+            bad.append((r["event"], r["log"], miss, r.get("employee"), (r.get("after") or {}) if r["event"] == "limit_change" else None))
     info(f"N03 rows today {len(rows)} by event {by_event}; incomplete {bad[:12]}")
-    R.check("N03_report_rows_are_complete", {"rows": len(rows) > 0, "incomplete_rows": sorted({(b[0], tuple(b[2])) for b in bad})},
+    raw = {r["log"]: r for r in rows}
+    for b in bad[:6]:
+        info(f"N03 incomplete row {b[1]}: {json.dumps(raw.get(b[1]), default=str)[:400]}")
+    R.check("N03_report_rows_are_complete", {"rows": len(rows) > 0, "incomplete_rows": sorted({(b[0], tuple(b[2]), b[3]) for b in bad})},
             {"rows": True, "incomplete_rows": []})
 
 
