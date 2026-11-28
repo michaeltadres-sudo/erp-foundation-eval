@@ -7,6 +7,11 @@ name: paris-erp
 # Synthetic TEST data only; nothing here talks to any PARIS system or to a paid service.
 on:
   workflow_dispatch:
+    inputs:
+      app_commit:
+        description: "Install apps/paris_erp from this commit instead of the branch head (red evidence: 6c98702 = logic absent). Tests always come from the branch head."
+        required: false
+        default: ""
   push:
     branches: [paris-erp-app]
     paths:
@@ -16,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-erp-${{ github.ref }}-${{ github.event_name }}
+  group: paris-erp-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}
   cancel-in-progress: true
 jobs:
   static:
@@ -49,6 +54,17 @@ jobs:
       TZ: Africa/Cairo
     steps:
       - uses: actions/checkout@v4
+      - name: App code under test
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+        run: |
+          if [ -n "$APP_COMMIT" ]; then
+            git fetch -q --depth 1 origin "$APP_COMMIT" && rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp
+            echo "INFO paris app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
+          else
+            echo "INFO paris app code and tests from $(git rev-parse --short HEAD)"
+          fi
+          echo "INFO paris doc_events wired: $(grep -c 'paris_erp.cash_difference' apps/paris_erp/paris_erp/hooks.py); cash_logic stub: $(grep -c NotImplementedError apps/paris_erp/paris_erp/cash_logic.py)"
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
