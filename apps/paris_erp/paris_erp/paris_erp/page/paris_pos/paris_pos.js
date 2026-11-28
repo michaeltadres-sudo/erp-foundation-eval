@@ -1,0 +1,2094 @@
+/* PARIS cashier screen: Frappe desk page /desk/paris-pos (docs/PARIS_POS_UI.md).
+ * Plain JavaScript, no build step: Frappe serves this file through `getpage` and keeps it in localStorage.
+ * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with ERPNext's own
+ * create_opening_voucher (the contract has no open method) and closed with the contract's close_shift.
+ * Offline: the bootstrap is cached in IndexedDB under a key made of site + server build + app versions + profile;
+ * other keys are deleted on start. Unsent invoices live in their own store, keyed by client UUID, and are never
+ * deleted automatically while not synced. The page itself is kept loadable offline by /paris-pos-sw.js. */
+(function () {
+	"use strict";
+
+	const SCHEMA = "1";
+	const API_POS = "paris_erp.api.pos.";
+	const OPEN_SHIFT = "erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher";
+	const SCAN_MAX_GAP = 60; // ms between keys of a keyboard-wedge scanner
+	const SCAN_MIN_LEN = 4;
+	const PHONE_RE = /^01[0125][0-9]{8}$/;
+
+	// ------------------------------------------------------------------ Arabic messages for the server's codes
+	const AR = {
+		PERMISSION: "ليست لديك صلاحية على نقطة البيع هذه.",
+		POS_SETTINGS_INVOICE_TYPE: "إعدادات نقطة البيع يجب أن تستخدم فاتورة المبيعات (Sales Invoice). راجع مدير النظام.",
+		NO_OPEN_SHIFT: "لا توجد وردية مفتوحة باسمك اليوم. افتح وردية أولاً.",
+		SHIFT_OPEN_ELSEWHERE: "توجد وردية مفتوحة لمستخدم آخر أو من يوم سابق على نقطة البيع هذه. يجب إغلاقها أولاً.",
+		BAD_PAYLOAD: "بيانات ناقصة أو غير صحيحة.",
+		UNKNOWN_ITEM: "الصنف غير معروف أو غير قابل للبيع.",
+		ITEM_NOT_FOUND: "لم يتم العثور على صنف بهذا الباركود أو الكود.",
+		NO_PRICE: "الصنف ليس له سعر في قائمة أسعار الفرع.",
+		DISCOUNT_OVER_LIMIT: "الخصم أكبر من الحد المسموح ({max}%).",
+		PRICE_ABOVE_LIST: "لا يمكن جعل السعر أعلى من سعر القائمة.",
+		CREDIT_NOT_ALLOWED: "البيع الآجل غير مسموح في نقطة البيع هذه.",
+		CREDIT_PHONE_REQUIRED: "البيع الآجل يحتاج اسم العميل ورقم موبايل صحيح. اختر العميل أولاً.",
+		BAD_PHONE: "رقم الموبايل غير صحيح: 11 رقمًا يبدأ بـ 010 أو 011 أو 012 أو 015.",
+		CREDIT_LIMIT: "البيع يتجاوز حد الائتمان المسموح لهذا العميل.",
+		CREDIT_LIMIT_EXCEEDED: "تم ترحيل فاتورة آجلة متجاوزة لحد الائتمان، وهي في قائمة المراجعة.",
+		PAYMENT_TOO_LOW: "المبلغ المدفوع أقل من الإجمالي.",
+		PAYMENT_TOO_HIGH: "المدفوع بالبطاقة أو كارت الهدية أو النقاط أكبر من الإجمالي. الباقي يُرد نقدًا فقط.",
+		INSUFFICIENT_STOCK: "الكمية غير متوفرة في مخزن الفرع.",
+		LOYALTY_OFFLINE: "استبدال نقاط الولاء يحتاج اتصالاً بالإنترنت.",
+		GIFT_CARD_OFFLINE: "استخدام كارت الهدية يحتاج اتصالاً بالإنترنت.",
+		LOYALTY_BALANCE: "رصيد نقاط الولاء غير كافٍ أو العميل ليس في برنامج ولاء.",
+		GIFT_CARD_UNKNOWN: "كارت الهدية غير موجود أو موقوف.",
+		GIFT_CARD_BALANCE: "رصيد كارت الهدية غير كافٍ.",
+		GIFT_CARD_EXISTS: "كارت هدية بهذا الكود موجود بالفعل.",
+		RETURN_QTY: "الكمية المرتجعة أكبر من المتاح للإرجاع.",
+		LOYALTY_POINTS_USED: "لا يمكن إرجاع هذه الفاتورة: نقاط الولاء التي كسبها العميل منها استُخدمت في فاتورة أخرى. راجع المدير.",
+		REASON_REQUIRED: "اكتب سبب إدخال أو إخراج النقدية.",
+		DUPLICATE_IN_PROGRESS: "الفاتورة قيد الحفظ الآن. أعد المحاولة بعد لحظات.",
+		PRICE_UNKNOWN: "لا يوجد سعر معروف لهذا الصنف وقت البيع. الفاتورة للمراجعة.",
+		PRICE_MISMATCH: "سعر الصنف تغيّر والمبلغ المدفوع لا يطابق السعر على الخادم. الفاتورة للمراجعة.",
+		REASON_UNKNOWN: "السبب غير موجود في قائمة أسباب حركة النقدية لهذا الاتجاه.",
+		APPROVAL_REQUIRED: "المبلغ أكبر من الحد المسموح للكاشير ويحتاج موافقة المدير.",
+		APPROVAL_PENDING: "توجد حركة نقدية تنتظر موافقة المدير. لا يمكن إغلاق الوردية قبل الموافقة عليها أو رفضها.",
+		GIFT_CARD_LEDGER_MISMATCH: "رصيد كارت الهدية لا يطابق دفتره. راجع المدير.",
+		GIFT_CARD_API_ONLY: "الدفع بكارت الهدية مسموح فقط من شاشة الكاشير.",
+		GIFT_CARD_JE: "لا يمكن إلغاء قيد كارت الهدية مباشرة.",
+		NOT_OFFLINE: "الفاتورة ليست محفوظة بدون إنترنت.",
+		OFFLINE_TIME: "وقت الفاتورة المحفوظة غير منطقي. الفاتورة للمراجعة.",
+		OTHER_DAY: "الفاتورة محفوظة من يوم آخر. حُفظت كمسودة للمراجعة.",
+		OTHER_USER: "الوردية المفتوحة لكاشير آخر. الفاتورة حُفظت كمسودة للمراجعة.",
+		BEFORE_SHIFT: "الفاتورة أقدم من بداية الوردية المفتوحة. حُفظت كمسودة للمراجعة.",
+		NETWORK: "لا يوجد اتصال بالخادم.",
+		OFFLINE_ONLY_ONLINE: "هذه العملية تحتاج اتصالاً بالإنترنت.",
+		SESSION: "انتهت الجلسة. سجّل الدخول مرة أخرى.",
+		NO_CACHE: "لا توجد بيانات محفوظة على هذا الجهاز. افتح الشاشة والإنترنت متصل مرة واحدة على الأقل.",
+		SELECT_LINE: "اختر سطرًا من الفاتورة أولاً.",
+		EMPTY_CART: "الفاتورة فارغة.",
+		SYNC_FIRST: "توجد فواتير لم تُرسل بعد. زامن الفواتير قبل إغلاق الوردية.",
+		ERROR: "حدث خطأ غير متوقع.",
+	};
+	const REDEEM_OFFLINE_NOTE =
+		"كروت الهدايا ونقاط الولاء تُستخدم فقط والإنترنت متصل، لأن رصيدها قد يكون استُخدم في فرع آخر. يمكن الدفع نقدًا أو بالبطاقة الآن.";
+
+	function arMsg(code, vars) {
+		let t = AR[code] || AR.ERROR;
+		Object.entries(vars || {}).forEach(([k, v]) => (t = t.replace("{" + k + "}", v)));
+		return t;
+	}
+
+	class PPError extends Error {
+		constructor(code, detail, network) {
+			super(detail || code);
+			this.code = code;
+			this.detail = detail || "";
+			this.network = !!network;
+		}
+	}
+
+	// ------------------------------------------------------------------ small helpers
+	const esc = (s) =>
+		String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+	const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+	const fmt = (x) => r2(x).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+	const num = (v) => {
+		const t = String(v == null ? "" : v)
+			.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+			.replace(/[,\s]/g, "");
+		const n = parseFloat(t);
+		return isNaN(n) ? 0 : n;
+	};
+	const normPhone = (p) =>
+		String(p || "")
+			.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+			.replace(/[\s-]/g, "");
+	const nowStr = () => {
+		const d = new Date();
+		const p = (n) => String(n).padStart(2, "0");
+		return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+	};
+	const todayStr = () => nowStr().slice(0, 10);
+	function uuid4() {
+		if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+		const b = new Uint8Array(16);
+		crypto.getRandomValues(b);
+		b[6] = (b[6] & 0x0f) | 0x40;
+		b[8] = (b[8] & 0x3f) | 0x80;
+		const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+		return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+	}
+	function strHash(s) {
+		let h = 5381;
+		for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+		return h.toString(36);
+	}
+	// ERPNext rounds the payable total to a whole pound for EGP (no smallest fraction set): banker's rounding on .5
+	function payable(total) {
+		const t = r2(total);
+		const f = Math.floor(t);
+		const d = r2(t - f);
+		if (d === 0.5) return f % 2 === 0 ? f : f + 1;
+		return Math.round(t);
+	}
+
+	// ------------------------------------------------------------------ IndexedDB
+	const DB = {
+		db: null,
+		open() {
+			return new Promise((resolve, reject) => {
+				const req = indexedDB.open("paris_pos", 1);
+				req.onupgradeneeded = () => {
+					const d = req.result;
+					if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
+					if (!d.objectStoreNames.contains("queue")) d.createObjectStore("queue", { keyPath: "client_uuid" });
+				};
+				req.onsuccess = () => {
+					DB.db = req.result;
+					resolve(DB.db);
+				};
+				req.onerror = () => reject(req.error);
+			});
+		},
+		run(store, mode, fn) {
+			return new Promise((resolve, reject) => {
+				const tx = DB.db.transaction(store, mode);
+				const st = tx.objectStore(store);
+				let out;
+				const r = fn(st);
+				if (r) r.onsuccess = () => (out = r.result);
+				tx.oncomplete = () => resolve(out);
+				tx.onerror = () => reject(tx.error);
+				tx.onabort = () => reject(tx.error);
+			});
+		},
+		get: (k) => DB.run("kv", "readonly", (s) => s.get(k)),
+		set: (k, v) => DB.run("kv", "readwrite", (s) => s.put(v, k)),
+		del: (k) => DB.run("kv", "readwrite", (s) => s.delete(k)),
+		keys: () => DB.run("kv", "readonly", (s) => s.getAllKeys()),
+		qAll: () => DB.run("queue", "readonly", (s) => s.getAll()),
+		qGet: (u) => DB.run("queue", "readonly", (s) => s.get(u)),
+		qPut: (e) => DB.run("queue", "readwrite", (s) => s.put(e)),
+		qDel: (u) => DB.run("queue", "readwrite", (s) => s.delete(u)),
+	};
+
+	// ------------------------------------------------------------------ state
+	const S = {
+		site: "",
+		user: "",
+		build: "",
+		profile: null,
+		boot: null,
+		cacheKey: "",
+		items: new Map(),
+		byBarcode: new Map(),
+		templates: [],
+		customers: new Map(),
+		loyalty: {},
+		online: navigator.onLine,
+		carts: [],
+		activeId: null,
+		sel: null,
+		np: { mode: "qty", buf: "", start: null },
+		queue: [],
+		syncing: false,
+		lastSync: null,
+		root: null,
+		cartSeq: 0,
+	};
+	// the caller's own cap: cashier or PARIS Branch Manager (owner decision 2)
+	const maxDisc = () => {
+		const p = (S.boot && S.boot.profile) || {};
+		return Number((p.max_discount_percent_for_me != null ? p.max_discount_percent_for_me : p.max_discount_percent) || 0);
+	};
+	const cart = () => S.carts.find((c) => c.id === S.activeId) || S.carts[0];
+	const cashModes = () => ((S.boot && S.boot.payment_modes) || []).filter((m) => m.type === "Cash").map((m) => m.mode_of_payment);
+	const GIFT = "Gift Card";
+
+	// ------------------------------------------------------------------ server calls
+	function csrf() {
+		return (window.frappe && frappe.csrf_token) || "";
+	}
+	function serverText(j) {
+		if (!j) return "";
+		let t = "";
+		if (j.exception) t = String(j.exception);
+		if (j._server_messages) {
+			try {
+				t += " " + JSON.parse(j._server_messages).map((m) => {
+					try {
+						return JSON.parse(m).message;
+					} catch (e) {
+						return m;
+					}
+				}).join(" ");
+			} catch (e) {
+				/* ignore */
+			}
+		}
+		if (!t && j.message) t = String(j.message);
+		return t.replace(/<[^>]+>/g, " ").trim();
+	}
+	async function call(method, args, opts) {
+		opts = opts || {};
+		const body = new URLSearchParams();
+		Object.entries(args || {}).forEach(([k, v]) => {
+			if (v === undefined || v === null) return;
+			body.append(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+		});
+		let r;
+		try {
+			r = await fetch("/api/method/" + method, {
+				method: opts.get ? "GET" : "POST",
+				headers: opts.get
+					? { Accept: "application/json" }
+					: { "X-Frappe-CSRF-Token": csrf(), Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+				body: opts.get ? undefined : body,
+				credentials: "same-origin",
+				cache: "no-store",
+			});
+		} catch (e) {
+			setOnline(false);
+			throw new PPError("NETWORK", String(e), true);
+		}
+		let j = null;
+		try {
+			j = await r.json();
+		} catch (e) {
+			/* not json */
+		}
+		if (r.ok) {
+			setOnline(true);
+			return j ? j.message : null;
+		}
+		const text = serverText(j);
+		const m = /\[([A-Z_]+)\]/.exec(text);
+		let code = m ? m[1] : null;
+		// ERPNext's own refusals carry no [CODE]; the known ones get a clear Arabic message too
+		if (!code && /Loyalty Points earned has been redeemed/i.test(text)) code = "LOYALTY_POINTS_USED";
+		if (!code && (r.status === 401 || /SessionExpired|CSRFTokenError/.test(text))) code = "SESSION";
+		if (!code && r.status === 403) code = "PERMISSION";
+		throw new PPError(code || "ERROR", text || "HTTP " + r.status, false);
+	}
+	const pos = (m, a) => call(API_POS + m, a);
+
+	// ------------------------------------------------------------------ online / offline
+	function setOnline(v) {
+		v = !!v && navigator.onLine;
+		const changed = v !== S.online;
+		S.online = v;
+		const el = document.getElementById("pp-net");
+		if (el) {
+			el.dataset.online = v ? "1" : "0";
+			el.textContent = v ? "متصل" : "غير متصل";
+			el.className = "pp-net " + (v ? "on" : "off");
+		}
+		if (changed) {
+			const pay = document.getElementById("pp-pay");
+			if (pay) renderPayRedeem();
+			if (v) onBackOnline();
+		}
+	}
+	async function ping() {
+		if (!navigator.onLine) return setOnline(false);
+		try {
+			const r = await fetch("/api/method/ping", { cache: "no-store", credentials: "same-origin" });
+			setOnline(r.ok);
+		} catch (e) {
+			setOnline(false);
+		}
+	}
+	let reconnecting = false;
+	async function onBackOnline() {
+		if (reconnecting) return;
+		reconnecting = true;
+		try {
+			await loadBootstrap(true);
+			await syncNow();
+		} catch (e) {
+			/* stays offline */
+		} finally {
+			reconnecting = false;
+		}
+	}
+
+	// ------------------------------------------------------------------ messages
+	let msgTimer = null;
+	function showMsg(code, detail, kind, vars) {
+		const el = document.getElementById("pp-msg");
+		if (!el) return;
+		el.dataset.code = code || "";
+		el.className = "pp-msg " + (kind || "err");
+		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${detail ? `<small>${esc(code)}: ${esc(String(detail).slice(0, 180))}</small>` : ""}`;
+		clearTimeout(msgTimer);
+		msgTimer = setTimeout(() => el.classList.add("pp-hidden"), 10000);
+	}
+	function toast(text, kind) {
+		const el = document.getElementById("pp-msg");
+		if (!el) return;
+		el.dataset.code = "INFO";
+		el.className = "pp-msg " + (kind || "ok");
+		el.innerHTML = `<b>${esc(text)}</b>`;
+		clearTimeout(msgTimer);
+		msgTimer = setTimeout(() => el.classList.add("pp-hidden"), 4000);
+	}
+	function boxError(id, err, vars) {
+		const el = document.getElementById(id);
+		if (!el) return;
+		const code = err.code || err;
+		el.dataset.code = code;
+		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${err.detail ? `<small>${esc(code)}: ${esc(String(err.detail).slice(0, 200))}</small>` : ""}`;
+		el.classList.remove("pp-hidden");
+	}
+
+	// ------------------------------------------------------------------ modal helper (created on open, removed on close)
+	function modal(id, title, html, opts) {
+		closeModal(id);
+		const m = document.createElement("div");
+		m.id = id;
+		m.className = "pp-modal open " + ((opts && opts.cls) || "");
+		m.innerHTML = `<div class="pp-dialog"><div class="pp-dlg-head"><h3>${esc(title)}</h3>${
+			opts && opts.noClose ? "" : `<button class="pp-x" data-close="${id}" title="إغلاق">×</button>`
+		}</div><div class="pp-dlg-body">${html}</div></div>`;
+		S.root.appendChild(m);
+		m.addEventListener("click", (e) => {
+			if (e.target.dataset && e.target.dataset.close === id) closeModal(id);
+		});
+		return m;
+	}
+	function closeModal(id) {
+		const m = document.getElementById(id);
+		if (m) m.remove();
+	}
+	const anyModal = () => !!S.root.querySelector(".pp-modal.open");
+
+	// ------------------------------------------------------------------ carts (tabs), persisted per site + user
+	const cartsKey = () => `carts::${S.site}::${S.user}`;
+	function newCart() {
+		S.cartSeq += 1;
+		return { id: "t" + Date.now().toString(36) + Math.floor(Math.random() * 1e4), seq: S.cartSeq, uuid: uuid4(), lines: [], customer: null, invDisc: 0, note: "", created: nowStr() };
+	}
+	// Carts are written to localStorage at once (survives an immediate reload) and to IndexedDB shortly after
+	// (survives a full localStorage); on start the newer copy wins.
+	let saveTimer = null;
+	function cartsSnapshot() {
+		return { carts: S.carts, activeId: S.activeId, seq: S.cartSeq, ts: Date.now() };
+	}
+	function saveCarts() {
+		const snap = cartsSnapshot();
+		try {
+			localStorage.setItem(cartsKey(), JSON.stringify(snap));
+		} catch (e) {
+			/* full: IndexedDB below still has it */
+		}
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(() => DB.set(cartsKey(), snap).catch(() => {}), 120);
+	}
+	function saveCartsNow() {
+		saveCarts();
+		clearTimeout(saveTimer);
+		return DB.set(cartsKey(), cartsSnapshot());
+	}
+	async function loadCarts() {
+		let a = null,
+			b = null;
+		try {
+			a = JSON.parse(localStorage.getItem(cartsKey()) || "null");
+		} catch (e) {
+			a = null;
+		}
+		b = await DB.get(cartsKey()).catch(() => null);
+		const best = [a, b].filter((x) => x && x.carts && x.carts.length).sort((x, y) => (y.ts || 0) - (x.ts || 0))[0];
+		return best || null;
+	}
+	function cartTotals(c) {
+		let list = 0,
+			net = 0,
+			qty = 0;
+		c.lines.forEach((l) => {
+			const rate = r2(l.price * (1 - (l.disc || 0) / 100));
+			l.amount = r2(rate * l.qty);
+			list += l.price * l.qty;
+			net += l.amount;
+			qty += l.qty;
+		});
+		net = r2(net);
+		const discAmt = r2((net * (c.invDisc || 0)) / 100);
+		const grand = r2(net - discAmt);
+		return { list: r2(list), net, discAmt, grand, payable: payable(grand), qty };
+	}
+
+	// ------------------------------------------------------------------ bootstrap cache
+	function computeCacheKey(profile) {
+		const versions = (window.frappe && frappe.boot && frappe.boot.versions) || {};
+		const apps = Object.keys(versions)
+			.sort()
+			.map((k) => k + "=" + versions[k])
+			.join(",");
+		return `boot::${S.site}::${S.build}::${strHash(apps)}::${SCHEMA}::${profile}`;
+	}
+	async function wipeOldCaches() {
+		const keys = (await DB.keys()) || [];
+		const old = keys.filter((k) => typeof k === "string" && k.startsWith("boot::") && k !== S.cacheKey);
+		await Promise.all(old.map((k) => DB.del(k)));
+		if (old.length) console.info("PARIS POS: removed old offline caches", old);
+		return old.length;
+	}
+	function applyBoot(b) {
+		S.boot = b;
+		S.items = new Map();
+		S.byBarcode = new Map();
+		(b.items || []).forEach((it) => {
+			S.items.set(it.item_code, it);
+			(it.barcodes || []).forEach((bc) => S.byBarcode.set(String(bc), it.item_code));
+		});
+		S.templates = b.templates || [];
+		S.customers = new Map((b.customers || []).map((c) => [c.customer, c]));
+	}
+	let bootSaveTimer = null;
+	function saveBoot() {
+		clearTimeout(bootSaveTimer);
+		bootSaveTimer = setTimeout(() => {
+			if (!S.boot) return;
+			S.boot.items = [...S.items.values()];
+			S.boot.customers = [...S.customers.values()];
+			DB.set(S.cacheKey, { saved_at: nowStr(), data: S.boot }).catch(() => {});
+		}, 300);
+	}
+	async function loadBootstrap(refreshOnly) {
+		let fresh = null;
+		try {
+			fresh = await pos("bootstrap", { pos_profile: S.profile });
+		} catch (e) {
+			if (!e.network) {
+				if (e.code === "PERMISSION" || e.code === "BAD_PAYLOAD") {
+					localStorage.removeItem(profileKey());
+					await DB.del(S.cacheKey).catch(() => {});
+				}
+				throw e;
+			}
+		}
+		if (fresh) {
+			applyBoot(fresh);
+			await DB.set(S.cacheKey, { saved_at: nowStr(), data: fresh });
+			S.bootFrom = "server";
+		} else if (!refreshOnly) {
+			const cached = await DB.get(S.cacheKey);
+			if (!cached) throw new PPError("NO_CACHE", S.cacheKey, true);
+			applyBoot(cached.data);
+			S.bootFrom = "cache " + cached.saved_at;
+		}
+		if (S.root && S.boot) {
+			renderHeader();
+			renderModels();
+			renderCart();
+		}
+	}
+
+	// ------------------------------------------------------------------ profile choice
+	const profileKey = () => `paris_pos.profile::${S.site}::${S.user}`;
+	async function chooseProfile() {
+		const fromUrl = new URLSearchParams(location.search).get("profile");
+		if (fromUrl) {
+			localStorage.setItem(profileKey(), fromUrl);
+			return fromUrl;
+		}
+		const saved = localStorage.getItem(profileKey());
+		if (saved) return saved;
+		const list = await call(
+			"frappe.client.get_list?doctype=POS%20Profile&fields=" + encodeURIComponent('["name"]') + "&filters=" + encodeURIComponent('{"disabled":0}') + "&limit_page_length=50",
+			{},
+			{ get: true }
+		);
+		const names = (list || []).map((p) => p.name);
+		if (names.length === 1) {
+			localStorage.setItem(profileKey(), names[0]);
+			return names[0];
+		}
+		if (!names.length) throw new PPError("PERMISSION", "no POS Profile for " + S.user);
+		return new Promise((resolve) => {
+			const m = modal(
+				"pp-profile",
+				"اختر نقطة البيع",
+				names.map((n) => `<button class="pp-btn pp-big pp-profile-choice" data-profile="${esc(n)}">${esc(n)}</button>`).join(""),
+				{ noClose: true }
+			);
+			m.querySelectorAll(".pp-profile-choice").forEach((b) =>
+				b.addEventListener("click", () => {
+					localStorage.setItem(profileKey(), b.dataset.profile);
+					closeModal("pp-profile");
+					resolve(b.dataset.profile);
+				})
+			);
+		});
+	}
+
+	// ------------------------------------------------------------------ layout
+	function skeleton(wrapper) {
+		const root = document.createElement("div");
+		root.id = "pp-root";
+		root.dir = "rtl";
+		root.lang = "ar";
+		root.dataset.ready = "0";
+		root.innerHTML = `
+<header class="pp-head">
+  <div class="pp-brand">PARIS <span>نقطة البيع</span></div>
+  <div class="pp-headinfo"><span id="pp-profile-name"></span><span id="pp-shift-name"></span><span id="pp-user"></span></div>
+  <div class="pp-headbtns">
+    <button class="pp-btn" id="pp-return-btn">مرتجع</button>
+    <button class="pp-btn" id="pp-cash-btn">نقدية داخل/خارج</button>
+    <button class="pp-btn" id="pp-close-btn">إغلاق الوردية</button>
+    <button class="pp-btn" id="pp-sync-btn">مزامنة <span id="pp-sync" data-pending="0" data-review="0"></span></button>
+    <span id="pp-net" class="pp-net" data-online="${navigator.onLine ? 1 : 0}">${navigator.onLine ? "متصل" : "غير متصل"}</span>
+    <a class="pp-btn pp-exit" href="/desk" title="خروج من شاشة الكاشير">خروج</a>
+  </div>
+</header>
+<div id="pp-msg" class="pp-msg pp-hidden" data-code=""></div>
+<main class="pp-main">
+  <section class="pp-cartcol">
+    <div class="pp-tabs" id="pp-tabs"></div>
+    <div class="pp-custbar"><button class="pp-btn" id="pp-cust-btn">العميل</button><div id="pp-cust-info"></div></div>
+    <div class="pp-cart" id="pp-cart"></div>
+    <div class="pp-cartfoot">
+      <textarea id="pp-inv-note" rows="1" placeholder="ملاحظة على الفاتورة"></textarea>
+      <div class="pp-totals" id="pp-totals"></div>
+      <button class="pp-btn pp-pay" id="pp-pay-btn">الدفع</button>
+    </div>
+  </section>
+  <section class="pp-padcol">
+    <div class="pp-np-modes">
+      <button class="pp-np-mode" data-mode="qty">الكمية</button>
+      <button class="pp-np-mode" data-mode="disc">خصم %</button>
+      <button class="pp-np-mode" data-mode="price">السعر</button>
+      <button class="pp-np-mode" data-mode="inv_disc">خصم الفاتورة %</button>
+    </div>
+    <div class="pp-np-display" id="pp-np-display"></div>
+    <div class="pp-np-keys">
+      ${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"].map((k) => `<button class="pp-np-key" data-key="${k}">${k === "back" ? "⌫" : k}</button>`).join("")}
+      <button class="pp-np-key pp-np-c" data-key="C">C</button>
+      <button class="pp-np-key pp-np-del" data-key="del">حذف السطر</button>
+    </div>
+  </section>
+  <section class="pp-catcol">
+    <div class="pp-searchbox"><input id="pp-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الكود أو الباركود"><div id="pp-results"></div></div>
+    <div class="pp-models" id="pp-models"></div>
+  </section>
+</main>
+<div id="pp-receipt" class="pp-receipt" data-width="80mm"></div>`;
+		wrapper.innerHTML = "";
+		wrapper.appendChild(root);
+		S.root = root;
+		bindStatic();
+	}
+
+	function renderHeader() {
+		const b = S.boot;
+		document.getElementById("pp-profile-name").textContent = b ? `${b.profile.name} — ${b.profile.warehouse}` : S.profile || "";
+		const sh = b && b.open_shift;
+		const el = document.getElementById("pp-shift-name");
+		if (sh && sh.user === S.user) {
+			el.dataset.shift = sh.name;
+			el.textContent = "وردية " + sh.name;
+		} else {
+			delete el.dataset.shift;
+			el.textContent = "لا توجد وردية مفتوحة";
+		}
+		document.getElementById("pp-user").textContent = S.user;
+	}
+
+	// No picture yet: a coloured tile with the model code (TEST-M02-BLK-S -> M02), same colour for the same model.
+	function placeholder(code) {
+		const n = String(code || "?").replace(/^TEST-?/i, "").split("-")[0] || "?";
+		const hue = parseInt(strHash(n), 36) % 360;
+		return `<div class="pp-ph" style="background:hsl(${hue},45%,82%)">${esc(n.slice(0, 4).toUpperCase())}</div>`;
+	}
+	const picture = (src, name) => (src ? `<img src="${esc(src)}" alt="${esc(name)}" loading="lazy">` : placeholder(name));
+
+	function renderModels() {
+		const el = document.getElementById("pp-models");
+		const stockBy = {};
+		const priceBy = {};
+		S.items.forEach((it) => {
+			if (!it.template) return;
+			stockBy[it.template] = (stockBy[it.template] || 0) + Math.max(0, Number(it.stock || 0));
+			const p = priceBy[it.template] || [Infinity, 0];
+			priceBy[it.template] = [Math.min(p[0], it.price), Math.max(p[1], it.price)];
+		});
+		el.innerHTML = S.templates
+			.map((t) => {
+				const p = priceBy[t.template] || [0, 0];
+				const st = stockBy[t.template] || 0;
+				return `<button class="pp-model ${st ? "" : "pp-nostock"}" data-template="${esc(t.template)}">
+  <div class="pp-pic">${picture(t.image, t.template)}</div>
+  <div class="pp-mname">${esc(t.item_name || t.template)}</div>
+  <div class="pp-mmeta"><span>${p[0] === p[1] ? fmt(p[0]) : fmt(p[0]) + "–" + fmt(p[1])}</span><span>مخزون ${fmt(st)}</span></div></button>`;
+			})
+			.join("");
+	}
+
+	function attrText(it) {
+		return Object.values((it && it.attributes) || {}).join(" / ");
+	}
+
+	function renderTabs() {
+		const el = document.getElementById("pp-tabs");
+		el.innerHTML =
+			S.carts
+				.map((c) => {
+					const n = c.lines.reduce((a, l) => a + l.qty, 0);
+					return `<div class="pp-tab ${c.id === S.activeId ? "active" : ""}" data-tab="${c.id}">فاتورة ${c.seq}${n ? ` <small>(${n})</small>` : ""}<span class="pp-tab-x" data-tabx="${c.id}" title="إغلاق">×</span></div>`;
+				})
+				.join("") + `<button class="pp-tab pp-tab-new" id="pp-tab-new" title="فاتورة جديدة (الحالية تبقى معلقة)">+ جديدة</button>`;
+	}
+
+	function renderCust() {
+		const c = cart();
+		const el = document.getElementById("pp-cust-info");
+		if (!c || !c.customer) {
+			el.innerHTML = `<span class="pp-muted">عميل نقدي</span>`;
+			return;
+		}
+		const cu = c.customer;
+		const rec = cu.customer ? S.customers.get(cu.customer) : null;
+		let html = `<b>${esc(cu.customer_name)}</b> <span class="pp-phone">${esc(cu.mobile || "بدون موبايل")}</span>`;
+		if (cu.isNew) html += ` <span class="pp-muted">(عميل جديد، يُسجل مع الفاتورة)</span>`;
+		if (rec) {
+			const live = rec._live && S.online;
+			const pend = pendingCreditFor(rec.customer);
+			html += ` <span class="pp-bal">الرصيد: <b id="pp-cust-balance" data-value="${r2(rec.outstanding || 0)}" data-live="${live ? 1 : 0}">${fmt(rec.outstanding || 0)}</b></span>`;
+			html += ` <span class="pp-bal">حد الائتمان: <b id="pp-cust-limit" data-value="${r2(rec.credit_limit || 0)}">${rec.credit_limit ? fmt(rec.credit_limit) : "لا يوجد"}</b></span>`;
+			if (pend) html += ` <span class="pp-warn-t">آجل غير مُرسل: ${fmt(pend)}</span>`;
+			html += ` <span class="pp-asof ${live ? "" : "stale"}" id="pp-cust-asof" data-asof="${esc(rec.balance_as_of || "")}">${live ? "محدث الآن" : "آخر تحديث: " + esc(rec.balance_as_of || "غير معروف")}</span>`;
+			const lp = S.loyalty[rec.customer];
+			if (rec.loyalty_program) html += ` <span class="pp-bal">نقاط: ${fmt(lp ? lp.points : rec.loyalty_points || 0)}</span>`;
+		}
+		el.innerHTML = html;
+	}
+
+	function renderCart() {
+		const c = cart();
+		renderTabs();
+		renderCust();
+		const el = document.getElementById("pp-cart");
+		if (!c) return;
+		const t = cartTotals(c);
+		el.innerHTML = c.lines.length
+			? c.lines
+					.map((l) => {
+						const it = S.items.get(l.item_code) || {};
+						return `<div class="pp-line ${S.sel === l.item_code ? "sel" : ""}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" ${l.note ? `data-note="${esc(l.note)}"` : ""}>
+  <div class="pp-lpic">${picture(it.image, it.template || l.item_code)}</div>
+  <div class="pp-linfo"><div class="pp-lname">${esc(l.item_code)}</div><div class="pp-lattr">${esc(attrText(it))}${l.note ? ` — <i>${esc(l.note)}</i>` : ""}</div></div>
+  <div class="pp-lnums"><span class="pp-qty">${fmt(l.qty)} ×</span> <span>${fmt(l.price)}</span>${l.disc ? ` <span class="pp-disc">-${fmt(l.disc)}%</span>` : ""}</div>
+  <div class="pp-amount">${fmt(l.amount)}</div>
+  <button class="pp-line-note-btn" title="ملاحظة">✎</button></div>`;
+					})
+					.join("")
+			: `<div class="pp-empty">امسح باركود أو اختر موديلاً</div>`;
+		document.getElementById("pp-totals").innerHTML = `
+<div><span>عدد القطع</span><b>${fmt(t.qty)}</b></div>
+<div><span>قبل الخصم</span><b>${fmt(t.list)}</b></div>
+${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-${fmt(t.discAmt)}</b></div>` : ""}
+<div class="pp-grand"><span>الإجمالي</span><b id="pp-total" data-value="${t.payable}">${fmt(t.payable)}</b></div>`;
+		const note = document.getElementById("pp-inv-note");
+		if (document.activeElement !== note) note.value = c.note || "";
+		renderNp();
+		saveCarts();
+	}
+
+	function renderNp() {
+		S.root.querySelectorAll(".pp-np-mode").forEach((b) => b.classList.toggle("active", b.dataset.mode === S.np.mode));
+		const c = cart();
+		const l = c && c.lines.find((x) => x.item_code === S.sel);
+		const labels = { qty: "الكمية", disc: "خصم %", price: "السعر", inv_disc: "خصم الفاتورة %" };
+		let cur = "";
+		if (S.np.mode === "inv_disc") cur = fmt(c ? c.invDisc : 0);
+		else if (l) cur = S.np.mode === "qty" ? fmt(l.qty) : S.np.mode === "disc" ? fmt(l.disc || 0) : fmt(r2(l.price * (1 - (l.disc || 0) / 100)));
+		document.getElementById("pp-np-display").innerHTML = `<span>${labels[S.np.mode]}${l ? " — " + esc(l.item_code) : ""}</span><b>${esc(S.np.buf || cur || "—")}</b>`;
+	}
+
+	// ------------------------------------------------------------------ items: add, scan, search
+	function lineQty(code) {
+		const l = cart().lines.find((x) => x.item_code === code);
+		return l ? l.qty : 0;
+	}
+	async function liveStock(code) {
+		try {
+			const r = await pos("scan_barcode", { pos_profile: S.profile, barcode: code });
+			if (r && r.item) {
+				S.items.set(code, Object.assign(S.items.get(code) || {}, r.item));
+				return Number(r.item.stock || 0);
+			}
+		} catch (e) {
+			/* use the cached value */
+		}
+		return null;
+	}
+	async function addItem(code, qty) {
+		qty = qty || 1;
+		const it = S.items.get(code);
+		if (!it) return showMsg("ITEM_NOT_FOUND", code);
+		const want = lineQty(code) + qty;
+		let stock = Number(it.stock || 0);
+		if (want > stock) {
+			if (S.online) {
+				const live = await liveStock(code);
+				if (live !== null) stock = live;
+				if (want > stock) return showMsg("INSUFFICIENT_STOCK", `${code}: ${fmt(stock)}`);
+			} else {
+				toast(`تنبيه: المخزون المسجل لـ ${code} هو ${fmt(stock)}. سيُراجع عند المزامنة.`, "warn");
+			}
+		}
+		const c = cart();
+		let l = c.lines.find((x) => x.item_code === code);
+		if (l) l.qty += qty;
+		else {
+			l = { item_code: code, qty, price: Number(it.price), disc: 0, note: "" };
+			c.lines.push(l);
+		}
+		S.sel = code;
+		S.np = { mode: "qty", buf: "", start: l.qty };
+		renderCart();
+	}
+	async function onScan(code) {
+		code = String(code).trim();
+		let item = S.byBarcode.get(code) || (S.items.has(code) ? code : null);
+		if (!item && S.online) {
+			try {
+				const r = await pos("scan_barcode", { pos_profile: S.profile, barcode: code });
+				if (r && r.item) {
+					S.items.set(r.item.item_code, r.item);
+					(r.item.barcodes || []).forEach((bc) => S.byBarcode.set(String(bc), r.item.item_code));
+					item = r.item.item_code;
+					saveBoot();
+				}
+			} catch (e) {
+				return showMsg(e.code, e.detail);
+			}
+		}
+		if (!item) return showMsg("ITEM_NOT_FOUND", code);
+		const grid = document.getElementById("pp-grid");
+		if (anyModal() && !grid) return showMsg("ERROR", "أغلق النافذة المفتوحة ثم امسح مرة أخرى: " + code);
+		await addItem(item, 1);
+	}
+
+	const SCAN = { buf: "", last: 0, maxGap: 0, target: null, startVal: null };
+	function isField(el) {
+		return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.readOnly;
+	}
+	function onKeyDown(e) {
+		// only while the cashier screen is the visible desk page
+		if (!S.root || !document.body.contains(S.root) || S.root.dataset.ready !== "1" || !S.root.getClientRects().length) return;
+		const now = performance.now();
+		if (e.key === "Enter") {
+			const fast = SCAN.buf.length >= SCAN_MIN_LEN && now - SCAN.last < 150 && SCAN.maxGap < SCAN_MAX_GAP;
+			if (fast) {
+				e.preventDefault();
+				e.stopPropagation();
+				const code = SCAN.buf;
+				if (isField(SCAN.target) && SCAN.startVal !== null) {
+					SCAN.target.value = SCAN.startVal;
+					SCAN.target.dispatchEvent(new Event("input", { bubbles: true }));
+				}
+				SCAN.buf = "";
+				onScan(code);
+				return;
+			}
+			SCAN.buf = "";
+			return;
+		}
+		if (e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+			if (SCAN.buf && now - SCAN.last < SCAN_MAX_GAP * 2) {
+				SCAN.maxGap = Math.max(SCAN.maxGap, now - SCAN.last);
+				SCAN.buf += e.key;
+			} else {
+				SCAN.buf = e.key;
+				SCAN.maxGap = 0;
+				SCAN.target = e.target;
+				SCAN.startVal = isField(e.target) ? e.target.value : null;
+			}
+			SCAN.last = now;
+		}
+	}
+
+	function searchLocal(q) {
+		q = q.trim().toLowerCase();
+		if (!q) return [];
+		const tnames = {};
+		S.templates.forEach((t) => (tnames[t.template] = (t.item_name || "").toLowerCase()));
+		const out = [];
+		for (const it of S.items.values()) {
+			const hay = [it.item_code, it.item_name, it.template, tnames[it.template], ...(it.barcodes || [])].join(" ").toLowerCase();
+			if (hay.includes(q)) out.push(it);
+			if (out.length >= 40) break;
+		}
+		return out;
+	}
+	let searchTimer = null;
+	function onSearchInput() {
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(async () => {
+			const q = document.getElementById("pp-search").value;
+			let res = searchLocal(q);
+			if (!res.length && q.trim().length >= 3 && S.online) {
+				try {
+					const r = await pos("search_items", { pos_profile: S.profile, query: q.trim(), limit: 30 });
+					res = (r && r.items) || [];
+					res.forEach((it) => S.items.set(it.item_code, it));
+				} catch (e) {
+					/* keep local result */
+				}
+			}
+			renderResults(res, q);
+		}, 120);
+	}
+	function renderResults(res, q) {
+		const el = document.getElementById("pp-results");
+		if (!q || !q.trim()) {
+			el.innerHTML = "";
+			el.classList.remove("open");
+			return;
+		}
+		el.classList.add("open");
+		el.innerHTML = res.length
+			? res
+					.map(
+						(it) =>
+							`<button class="pp-result" data-item="${esc(it.item_code)}" ${Number(it.stock) > 0 ? "" : 'data-nostock="1"'}><span>${esc(it.item_code)}</span><span>${esc(attrText(it))}</span><span>${fmt(it.price)}</span><span class="pp-muted">مخزون ${fmt(it.stock)}</span></button>`
+					)
+					.join("")
+			: `<div class="pp-muted pp-noresult">لا توجد نتائج</div>`;
+	}
+
+	// ------------------------------------------------------------------ variant grid
+	async function openGrid(template) {
+		let g = null;
+		if (S.online) {
+			try {
+				g = await pos("variant_grid", { pos_profile: S.profile, template });
+				(g.cells || []).forEach((c) => {
+					const it = S.items.get(c.item_code);
+					if (it) it.stock = c.stock;
+				});
+				saveBoot();
+			} catch (e) {
+				if (!e.network) return showMsg(e.code, e.detail);
+			}
+		}
+		if (!g) {
+			const t = S.templates.find((x) => x.template === template) || { colors: [], sizes: [] };
+			const cells = [];
+			S.items.forEach((it) => {
+				if (it.template !== template) return;
+				const a = it.attributes || {};
+				const color = Object.keys(a).find((k) => /colou?r/i.test(k));
+				const size = Object.keys(a).find((k) => /size/i.test(k));
+				cells.push({ color: color ? a[color] : null, size: size ? a[size] : null, item_code: it.item_code, price: it.price, stock: it.stock, image: it.image });
+			});
+			g = { template, item_name: t.item_name, image: t.image, colors: t.colors, sizes: t.sizes, cells };
+		}
+		const cellOf = (c, s) => g.cells.find((x) => x.color === c && x.size === s);
+		const rows = (g.colors || [])
+			.map(
+				(c) =>
+					`<tr><th>${esc(c)}</th>${(g.sizes || [])
+						.map((s) => {
+							const x = cellOf(c, s);
+							if (!x) return `<td><button class="pp-cell" disabled>—</button></td>`;
+							const st = Number(x.stock || 0);
+							return `<td><button class="pp-cell" data-item="${esc(x.item_code)}" data-stock="${st}" ${st > 0 ? "" : "disabled"}><b>${fmt(st)}</b><small>${fmt(x.price)}</small></button></td>`;
+						})
+						.join("")}</tr>`
+			)
+			.join("");
+		const m = modal(
+			"pp-grid",
+			g.item_name || template,
+			`<div class="pp-gridhead"><div class="pp-pic big">${picture(g.image, template)}</div><div>${esc(template)}<br><span class="pp-muted">${
+				S.online ? "مخزون الفرع الآن" : "مخزون آخر تحديث (بدون إنترنت)"
+			}</span></div></div>
+<table class="pp-gridtable"><thead><tr><th>اللون \\ المقاس</th>${(g.sizes || []).map((s) => `<th>${esc(s)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>
+<div class="pp-actions"><button class="pp-btn" id="pp-grid-close" data-close="pp-grid">إغلاق</button></div>`,
+			{ cls: "pp-wide" }
+		);
+		m.querySelectorAll(".pp-cell[data-item]").forEach((b) =>
+			b.addEventListener("click", async () => {
+				await addItem(b.dataset.item, 1);
+				toast("أضيف " + b.dataset.item);
+			})
+		);
+	}
+
+	// ------------------------------------------------------------------ numpad
+	function npStart() {
+		const c = cart();
+		const l = c.lines.find((x) => x.item_code === S.sel);
+		if (S.np.mode === "inv_disc") S.np.start = c.invDisc || 0;
+		else if (l) S.np.start = S.np.mode === "qty" ? l.qty : l.disc || 0;
+		S.np.buf = "";
+	}
+	function npRevert(l, c) {
+		if (S.np.mode === "inv_disc") c.invDisc = S.np.start || 0;
+		else if (S.np.mode === "qty") l.qty = S.np.start || l.qty;
+		else l.disc = S.np.start || 0;
+		S.np.buf = "";
+	}
+	function npKey(key) {
+		const c = cart();
+		const l = c.lines.find((x) => x.item_code === S.sel);
+		if (key === "del") {
+			if (!l) return showMsg("SELECT_LINE");
+			c.lines = c.lines.filter((x) => x !== l);
+			S.sel = c.lines.length ? c.lines[c.lines.length - 1].item_code : null;
+			npStart();
+			return renderCart();
+		}
+		if (S.np.mode !== "inv_disc" && !l) return showMsg("SELECT_LINE");
+		if (key === "C") {
+			npStart();
+			return renderNp();
+		}
+		if (key === "back") S.np.buf = S.np.buf.slice(0, -1);
+		else if (key === "." && S.np.buf.includes(".")) return;
+		else S.np.buf += key;
+		const b = S.np.buf;
+		if (!b || b === ".") return renderNp();
+		const v = num(b);
+		const max = maxDisc();
+		if (S.np.mode === "qty") {
+			const q = Math.floor(v);
+			if (q <= 0) return renderNp();
+			const it = S.items.get(l.item_code) || {};
+			if (S.online && q > Number(it.stock || 0)) {
+				npRevert(l, c);
+				showMsg("INSUFFICIENT_STOCK", `${l.item_code}: ${fmt(it.stock || 0)}`);
+				return renderCart();
+			}
+			l.qty = q;
+		} else if (S.np.mode === "disc") {
+			if (v > max + 1e-9) {
+				npRevert(l, c);
+				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)}% > ${fmt(max)}%`);
+				return renderCart();
+			}
+			l.disc = r2(v);
+		} else if (S.np.mode === "price") {
+			if (v > l.price + 1e-9) {
+				npRevert(l, c);
+				showMsg("PRICE_ABOVE_LIST", `${fmt(v)} > ${fmt(l.price)}`);
+				return renderCart();
+			}
+			const d = r2(((l.price - v) / l.price) * 100);
+			if (d > max + 1e-9) {
+				// typing a price digit by digit passes through low values: refuse only when the entry looks finished
+				if (b.length >= String(Math.floor(l.price)).length) {
+					npRevert(l, c);
+					showMsg("DISCOUNT_OVER_LIMIT", `${fmt(d)}% > ${fmt(max)}%`);
+					return renderCart();
+				}
+				return renderNp();
+			}
+			l.disc = d;
+		} else if (S.np.mode === "inv_disc") {
+			if (v > max + 1e-9) {
+				npRevert(l, c);
+				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)}% > ${fmt(max)}%`);
+				return renderCart();
+			}
+			c.invDisc = r2(v);
+		}
+		renderCart();
+	}
+
+	// ------------------------------------------------------------------ notes
+	function openNote(code) {
+		const l = cart().lines.find((x) => x.item_code === code);
+		if (!l) return;
+		const m = modal(
+			"pp-note",
+			"ملاحظة على " + code,
+			`<textarea id="pp-note-text" rows="3">${esc(l.note || "")}</textarea><div class="pp-actions"><button class="pp-btn pp-primary" id="pp-note-save">حفظ</button></div>`
+		);
+		m.querySelector("#pp-note-text").focus();
+		m.querySelector("#pp-note-save").addEventListener("click", () => {
+			l.note = m.querySelector("#pp-note-text").value.trim();
+			closeModal("pp-note");
+			renderCart();
+		});
+	}
+
+	// ------------------------------------------------------------------ customers
+	function pendingCreditFor(customer) {
+		return r2(
+			S.queue.filter((e) => e.status === "pending" && e.meta && e.meta.customer === customer).reduce((a, e) => a + Number(e.meta.unpaid || 0), 0)
+		);
+	}
+	async function refreshCustomer(id) {
+		const rec = S.customers.get(id);
+		if (!rec || !S.online) return renderCust();
+		try {
+			const b = await pos("customer_balance", { customer: id, pos_profile: S.profile });
+			Object.assign(rec, { outstanding: b.outstanding, credit_limit: b.credit_limit, balance_as_of: b.balance_as_of, _live: true });
+			saveBoot();
+		} catch (e) {
+			/* show the cached value */
+		}
+		if (rec.loyalty_program) {
+			try {
+				const lp = await pos("loyalty_balance", { customer: id });
+				S.loyalty[id] = lp;
+				rec.loyalty_points = lp.points;
+			} catch (e) {
+				/* ignore */
+			}
+		}
+		renderCust();
+	}
+	function openCustomer() {
+		const c = cart();
+		const m = modal(
+			"pp-cust",
+			"العميل",
+			`<input id="pp-cust-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الموبايل">
+<div id="pp-cust-list" class="pp-list"></div>
+<button class="pp-btn" id="pp-cust-walkin">عميل نقدي (بدون اسم)</button>
+<fieldset class="pp-newcust"><legend>عميل جديد</legend>
+  <input id="pp-cust-new-name" placeholder="الاسم">
+  <input id="pp-cust-new-phone" inputmode="tel" placeholder="الموبايل 01xxxxxxxxx">
+  <button class="pp-btn pp-primary" id="pp-cust-new-use">استخدام</button>
+  <div id="pp-cust-error" class="pp-err pp-hidden"></div>
+</fieldset>`
+		);
+		const list = m.querySelector("#pp-cust-list");
+		const render = () => {
+			const q = m.querySelector("#pp-cust-search").value.trim().toLowerCase();
+			const qp = normPhone(q);
+			const rows = [];
+			for (const cu of S.customers.values()) {
+				if (S.boot && cu.customer === S.boot.profile.default_customer) continue;
+				const hay = [cu.customer, cu.customer_name, cu.mobile].join(" ").toLowerCase();
+				if (!q || hay.includes(q) || (qp && String(cu.mobile || "").includes(qp))) rows.push(cu);
+				if (rows.length >= 30) break;
+			}
+			list.innerHTML = rows
+				.map(
+					(cu) =>
+						`<button class="pp-cust-row" data-customer="${esc(cu.customer)}" data-name="${esc(cu.customer_name)}"><b>${esc(cu.customer_name)}</b><span>${esc(cu.mobile || "")}</span><span class="pp-muted">رصيد ${fmt(
+							cu.outstanding || 0
+						)} / حد ${cu.credit_limit ? fmt(cu.credit_limit) : "—"}</span></button>`
+				)
+				.join("");
+		};
+		render();
+		m.querySelector("#pp-cust-search").addEventListener("input", render);
+		m.querySelector("#pp-cust-search").focus();
+		list.addEventListener("click", (e) => {
+			const b = e.target.closest(".pp-cust-row");
+			if (!b) return;
+			const cu = S.customers.get(b.dataset.customer);
+			c.customer = { customer: cu.customer, customer_name: cu.customer_name, mobile: cu.mobile || "" };
+			closeModal("pp-cust");
+			renderCart();
+			refreshCustomer(cu.customer);
+		});
+		m.querySelector("#pp-cust-walkin").addEventListener("click", () => {
+			c.customer = null;
+			closeModal("pp-cust");
+			renderCart();
+		});
+		m.querySelector("#pp-cust-new-use").addEventListener("click", () => {
+			const name = m.querySelector("#pp-cust-new-name").value.trim();
+			const phone = normPhone(m.querySelector("#pp-cust-new-phone").value);
+			if (!name) return boxError("pp-cust-error", { code: "BAD_PAYLOAD", detail: "الاسم مطلوب" });
+			if (!PHONE_RE.test(phone)) return boxError("pp-cust-error", { code: "BAD_PHONE", detail: phone });
+			const known = [...S.customers.values()].find((x) => x.mobile === phone);
+			c.customer = known
+				? { customer: known.customer, customer_name: known.customer_name, mobile: phone }
+				: { customer: null, customer_name: name, mobile: phone, isNew: true };
+			closeModal("pp-cust");
+			renderCart();
+			if (known) refreshCustomer(known.customer);
+		});
+	}
+
+	// ------------------------------------------------------------------ payment
+	function modeLabel(m) {
+		if (m.type === "Cash") return "نقدي";
+		if (m.type === "Bank") return "بطاقة — " + m.mode_of_payment;
+		return m.mode_of_payment;
+	}
+	function payState() {
+		const c = cart();
+		const t = cartTotals(c);
+		const m = document.getElementById("pp-pay");
+		const pays = [];
+		m.querySelectorAll(".pp-pay-amt").forEach((i) => pays.push({ mode_of_payment: i.dataset.mode, type: i.dataset.type, amount: r2(num(i.value)) }));
+		const gcCode = (m.querySelector("#pp-gc-code") || {}).value || "";
+		const gcAmt = S.online ? r2(num((m.querySelector("#pp-gc-amt") || {}).value)) : 0;
+		const pts = S.online ? Math.floor(num((m.querySelector("#pp-loy-points") || {}).value)) : 0;
+		const cu = c.customer && c.customer.customer;
+		const cf = cu && S.loyalty[cu] ? Number(S.loyalty[cu].conversion_factor || 0) : 0;
+		const loyAmt = r2(pts * cf);
+		const paid = r2(pays.reduce((a, p) => a + p.amount, 0) + (gcCode.trim() ? gcAmt : 0) + loyAmt);
+		const cash = r2(pays.filter((p) => p.type === "Cash").reduce((a, p) => a + p.amount, 0));
+		const total = t.payable;
+		const change = paid > total ? r2(paid - total) : 0;
+		const unpaid = paid < total ? r2(total - paid) : 0;
+		return { c, t, total, pays, gcCode: gcCode.trim(), gcAmt, pts, loyAmt, paid, cash, change, unpaid, tooHigh: change > cash + 0.005 };
+	}
+	function renderPayRedeem() {
+		const m = document.getElementById("pp-pay");
+		if (!m) return;
+		const c = cart();
+		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
+		const lp = cu ? S.loyalty[cu.customer] : null;
+		const off = !S.online;
+		["#pp-gc-code", "#pp-gc-check", "#pp-gc-amt"].forEach((s) => {
+			const e = m.querySelector(s);
+			if (e) e.disabled = off;
+		});
+		const lpIn = m.querySelector("#pp-loy-points");
+		if (lpIn) lpIn.disabled = off || !lp || !lp.points;
+		const av = m.querySelector("#pp-loy-available");
+		if (av) {
+			if (lp && !off) {
+				av.dataset.points = lp.points;
+				av.textContent = `المتاح ${fmt(lp.points)} نقطة (النقطة = ${fmt(lp.conversion_factor)})`;
+			} else {
+				delete av.dataset.points;
+				av.textContent = cu && cu.loyalty_program ? (off ? "" : "جاري قراءة الرصيد...") : "اختر عميلاً مشتركًا في برنامج الولاء";
+			}
+		}
+		const note = m.querySelector("#pp-redeem-offline-note");
+		if (note) note.classList.toggle("pp-hidden", !off);
+		updatePay();
+	}
+	function updatePay() {
+		const m = document.getElementById("pp-pay");
+		if (!m) return;
+		const s = payState();
+		const ch = m.querySelector("#pp-pay-change");
+		ch.dataset.value = s.change;
+		ch.textContent = fmt(s.change);
+		const rem = m.querySelector("#pp-pay-remaining");
+		rem.dataset.value = s.unpaid;
+		rem.textContent = fmt(s.unpaid);
+		m.querySelector("#pp-pay-paid").textContent = fmt(s.paid);
+		m.querySelector("#pp-pay-kind").textContent = s.unpaid > 0 ? "بيع آجل: المتبقي على العميل" : "";
+		const warn = m.querySelector("#pp-credit-warn");
+		const cu = s.c.customer && s.c.customer.customer ? S.customers.get(s.c.customer.customer) : null;
+		let over = false,
+			txt = "";
+		if (s.unpaid > 0 && cu) {
+			const owed = r2(Number(cu.outstanding || 0) + pendingCreditFor(cu.customer) + s.unpaid);
+			const limit = Number(cu.credit_limit || 0);
+			if (!limit || owed > limit + 0.005) {
+				over = true;
+				txt = `تحذير: رصيد العميل بعد هذه الفاتورة ${fmt(owed)} وحد الائتمان ${limit ? fmt(limit) : "غير محدد"}${
+					S.online ? "." : ` (حسب آخر تحديث ${cu.balance_as_of || ""}). يمكن إتمام البيع وسيُراجع عند المزامنة.`
+				}`;
+			}
+		} else if (s.unpaid > 0 && s.c.customer && s.c.customer.isNew) {
+			// owner decision 1: a new customer has no credit until a manager sets a limit
+			over = true;
+			txt = S.online
+				? "تحذير: العميل الجديد ليس له حد ائتمان حتى يحدده المدير، والخادم سيرفض البيع الآجل."
+				: "تحذير: العميل الجديد ليس له حد ائتمان. يمكن إتمام البيع بدون إنترنت وسيُراجع عند المزامنة.";
+		}
+		warn.dataset.over = over ? "1" : "0";
+		warn.textContent = txt;
+		warn.classList.toggle("pp-hidden", !txt);
+		const wa = m.querySelector("#pp-pay-whatsapp");
+		wa.disabled = !(s.c.customer && s.c.customer.mobile);
+	}
+	function openPay() {
+		const c = cart();
+		if (!c.lines.length) return showMsg("EMPTY_CART");
+		const t = cartTotals(c);
+		const modes = (S.boot.payment_modes || []).filter((x) => x.mode_of_payment !== GIFT);
+		const hasGift = (S.boot.payment_modes || []).some((x) => x.mode_of_payment === GIFT);
+		const m = modal(
+			"pp-pay",
+			"الدفع",
+			`<div class="pp-paytotal">الإجمالي <b>${fmt(t.payable)}</b></div>
+<div class="pp-paygrid">
+ <div class="pp-payrows">
+  ${modes
+		.map(
+			(x) =>
+				`<label class="pp-payrow"><span>${esc(modeLabel(x))}</span><input class="pp-pay-amt" data-mode="${esc(x.mode_of_payment)}" data-type="${esc(x.type || "")}" inputmode="decimal" value="${
+					x.type === "Cash" && cashModes()[0] === x.mode_of_payment ? t.payable : 0
+				}"><button class="pp-btn pp-fill" data-fill="${esc(x.mode_of_payment)}">الباقي</button></label>`
+		)
+		.join("")}
+  ${
+		hasGift
+			? `<div class="pp-payrow pp-redeem"><span>كارت هدية</span><input id="pp-gc-code" placeholder="كود الكارت"><button class="pp-btn" id="pp-gc-check">رصيد</button><span id="pp-gc-balance"></span><input id="pp-gc-amt" inputmode="decimal" placeholder="المبلغ"></div>`
+			: ""
+  }
+  <div class="pp-payrow pp-redeem"><span>نقاط الولاء</span><input id="pp-loy-points" inputmode="numeric" placeholder="عدد النقاط"><span id="pp-loy-available" class="pp-muted"></span></div>
+  <div id="pp-redeem-offline-note" class="pp-note-off pp-hidden">${esc(REDEEM_OFFLINE_NOTE)}</div>
+  <label class="pp-wa"><input type="checkbox" id="pp-pay-whatsapp"> إرسال الفاتورة على واتساب</label>
+ </div>
+ <div class="pp-paysum">
+  <div><span>المدفوع</span><b id="pp-pay-paid">0</b></div>
+  <div><span>الباقي للعميل (فكة)</span><b id="pp-pay-change" class="pp-change">0</b></div>
+  <div><span>المتبقي (آجل)</span><b id="pp-pay-remaining">0</b></div>
+  <div id="pp-pay-kind" class="pp-muted"></div>
+  <div id="pp-credit-warn" class="pp-warnbox pp-hidden" data-over="0"></div>
+  <div class="pp-minipad">${["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ".", "back"].map((k) => `<button class="pp-mk" data-k="${k}">${k === "back" ? "⌫" : k}</button>`).join("")}</div>
+ </div>
+</div>
+<div id="pp-pay-error" class="pp-err pp-hidden"></div>
+<div class="pp-actions"><button class="pp-btn" id="pp-pay-cancel" data-close="pp-pay">رجوع</button><button class="pp-btn pp-primary pp-big" id="pp-pay-confirm">إتمام البيع</button></div>`,
+			{ cls: "pp-wide" }
+		);
+		let lastInput = m.querySelector(".pp-pay-amt");
+		m.addEventListener("focusin", (e) => {
+			if (e.target.tagName === "INPUT" && e.target.type !== "checkbox") lastInput = e.target;
+		});
+		m.addEventListener("input", updatePay);
+		m.querySelectorAll(".pp-fill").forEach((b) =>
+			b.addEventListener("click", () => {
+				const inp = m.querySelector(`.pp-pay-amt[data-mode="${CSS.escape(b.dataset.fill)}"]`);
+				inp.value = 0;
+				const s = payState();
+				inp.value = r2(Math.max(0, s.total - s.paid));
+				updatePay();
+			})
+		);
+		m.querySelectorAll(".pp-mk").forEach((b) =>
+			b.addEventListener("click", () => {
+				if (!lastInput) return;
+				lastInput.value = b.dataset.k === "back" ? lastInput.value.slice(0, -1) : (lastInput.value === "0" ? "" : lastInput.value) + b.dataset.k;
+				updatePay();
+			})
+		);
+		const gcCheck = m.querySelector("#pp-gc-check");
+		if (gcCheck)
+			gcCheck.addEventListener("click", async () => {
+				const code = m.querySelector("#pp-gc-code").value.trim();
+				const out = m.querySelector("#pp-gc-balance");
+				try {
+					const r = await pos("gift_card_balance", { pos_profile: S.profile, card_code: code });
+					out.dataset.balance = r.balance;
+					out.textContent = `الرصيد ${fmt(r.balance)}${r.status !== "Active" ? " (" + r.status + ")" : ""}`;
+				} catch (e) {
+					delete out.dataset.balance;
+					boxError("pp-pay-error", e);
+				}
+			});
+		m.querySelector("#pp-pay-confirm").addEventListener("click", () => doPay(m));
+		renderPayRedeem();
+		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
+		if (cu && cu.loyalty_program && S.online && !S.loyalty[cu.customer]) refreshCustomer(cu.customer).then(renderPayRedeem);
+	}
+
+	function buildPayload(s, offline) {
+		const c = s.c;
+		const pays = s.pays.filter((p) => p.amount > 0).map((p) => ({ mode_of_payment: p.mode_of_payment, amount: p.amount }));
+		if (!pays.length) {
+			const cm = cashModes()[0] || "Cash";
+			pays.push({ mode_of_payment: cm, amount: 0 });
+		}
+		const p = {
+			client_uuid: c.uuid,
+			pos_profile: S.profile,
+			offline: offline ? 1 : 0,
+			items: c.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, discount_percentage: l.disc || 0, note: l.note || "", price: l.price })),
+			discount_percentage: c.invDisc || 0,
+			note: (c.note || "").trim(),
+			payments: pays,
+			redeem_loyalty_points: offline ? 0 : s.pts || 0,
+			gift_card: !offline && s.gcCode && s.gcAmt > 0 ? { card_code: s.gcCode, amount: s.gcAmt } : null,
+			send_whatsapp: document.getElementById("pp-pay-whatsapp").checked ? 1 : 0,
+		};
+		if (c.customer) {
+			if (c.customer.customer) p.customer = c.customer.customer;
+			p.customer_name = c.customer.customer_name;
+			if (c.customer.mobile) p.customer_phone = c.customer.mobile;
+		}
+		if (offline) p.offline_created_at = nowStr();
+		return p;
+	}
+
+	function localChecks(s, offline) {
+		const c = s.c;
+		const max = maxDisc();
+		const t = s.t;
+		const bad = c.lines.find((l) => (l.disc || 0) > max + 1e-9) || (c.invDisc || 0) > max + 1e-9;
+		const eff = t.list ? ((t.list - t.grand) * 100) / t.list : 0;
+		if (bad || eff > max + 0.01) return { code: "DISCOUNT_OVER_LIMIT", detail: `${fmt(eff)}% > ${fmt(max)}%` };
+		if (s.pays.some((p) => p.amount < 0)) return { code: "BAD_PAYLOAD", detail: "negative amount" };
+		if (s.tooHigh) return { code: "PAYMENT_TOO_HIGH", detail: `${fmt(s.change)} > ${fmt(s.cash)}` };
+		if (s.gcCode && !(s.gcAmt > 0) && !offline) return { code: "BAD_PAYLOAD", detail: "مبلغ كارت الهدية" };
+		if (c.customer && c.customer.mobile && !PHONE_RE.test(c.customer.mobile)) return { code: "BAD_PHONE", detail: c.customer.mobile };
+		if (offline) {
+			// the server cannot answer now: apply its credit rules here (owner decision 28 Nov: offline credit allowed)
+			if (s.unpaid > 0) {
+				if (!S.boot.profile.allow_credit) return { code: "CREDIT_NOT_ALLOWED" };
+				if (!c.customer || !c.customer.customer_name || !c.customer.mobile) return { code: "CREDIT_PHONE_REQUIRED" };
+			}
+		}
+		return null;
+	}
+
+	let paying = false;
+	async function doPay(m) {
+		if (paying) return;
+		const s = payState();
+		const errBox = m.querySelector("#pp-pay-error");
+		errBox.classList.add("pp-hidden");
+		const offlineNow = !S.online;
+		const pre = localChecks(s, offlineNow);
+		if (pre) return boxError("pp-pay-error", pre);
+		if (offlineNow && (s.pts || (s.gcCode && s.gcAmt))) return boxError("pp-pay-error", { code: s.pts ? "LOYALTY_OFFLINE" : "GIFT_CARD_OFFLINE" });
+		paying = true;
+		m.querySelector("#pp-pay-confirm").disabled = true;
+		try {
+			if (!offlineNow) {
+				try {
+					const r = await pos("submit_invoice", { payload: JSON.stringify(buildPayload(s, false)) });
+					return afterSale(s, r, null);
+				} catch (e) {
+					if (!e.network) return boxError("pp-pay-error", e);
+					if (s.pts || (s.gcCode && s.gcAmt)) return boxError("pp-pay-error", { code: s.pts ? "LOYALTY_OFFLINE" : "GIFT_CARD_OFFLINE", detail: e.detail });
+					const again = localChecks(s, true);
+					if (again) return boxError("pp-pay-error", again);
+				}
+			}
+			const payload = buildPayload(s, true);
+			const entry = {
+				client_uuid: payload.client_uuid,
+				status: "pending",
+				created_at: nowStr(),
+				attempts: 0,
+				payload,
+				meta: {
+					total: s.total,
+					unpaid: s.unpaid,
+					change: s.change,
+					customer: payload.customer || null,
+					customer_name: payload.customer_name || "",
+					customer_phone: payload.customer_phone || "",
+				},
+			};
+			await DB.qPut(entry);
+			S.queue = await DB.qAll();
+			afterSale(s, null, entry);
+		} finally {
+			paying = false;
+			const b = document.getElementById("pp-pay-confirm");
+			if (b) b.disabled = false;
+		}
+	}
+
+	async function afterSale(s, res, entry) {
+		const c = s.c;
+		// local stock and customer cache follow the sale
+		c.lines.forEach((l) => {
+			const it = S.items.get(l.item_code);
+			if (it) it.stock = Number(it.stock || 0) - l.qty;
+		});
+		if (res && res.customer && S.boot && res.customer !== S.boot.profile.default_customer) {
+			const rec = S.customers.get(res.customer) || { customer: res.customer, loyalty_points: 0, outstanding: 0, credit_limit: 0 };
+			rec.customer_name = res.customer_name || rec.customer_name;
+			if (res.customer_phone) rec.mobile = res.customer_phone;
+			rec.outstanding = r2(Number(rec.outstanding || 0) + Number(res.outstanding_amount || 0));
+			rec.balance_as_of = nowStr();
+			S.customers.set(res.customer, rec);
+		}
+		saveBoot();
+		const receipt = {
+			invoice: res ? res.invoice : null,
+			uuid: c.uuid,
+			status: res ? "created" : "queued",
+			dup: res && res.status === "duplicate",
+			date: nowStr(),
+			lines: c.lines.map((l) => ({ ...l, attrs: attrText(S.items.get(l.item_code)) })),
+			totals: s.t,
+			invDisc: c.invDisc,
+			payments: s.pays.filter((p) => p.amount > 0),
+			gift: s.gcCode && s.gcAmt ? s.gcAmt : 0,
+			loyalty: s.loyAmt,
+			change: res ? Number(res.change_amount || 0) : s.change,
+			unpaid: res ? Number(res.outstanding_amount || 0) : s.unpaid,
+			total: res ? Number(res.grand_total || s.total) : s.total,
+			customer_name: (res && res.customer_name) || (c.customer && c.customer.customer_name) || "",
+			customer_phone: (res && res.customer_phone) || (c.customer && c.customer.mobile) || "",
+			note: c.note || "",
+			whatsapp: res && res.whatsapp_message,
+		};
+		// the sold tab is closed; the other (parked) tabs stay as they are
+		S.carts = S.carts.filter((x) => x.id !== c.id);
+		if (!S.carts.length) S.carts.push(newCart());
+		S.activeId = S.carts[S.carts.length - 1].id;
+		S.sel = null;
+		await saveCartsNow().catch(() => {});
+		closeModal("pp-pay");
+		renderCart();
+		renderSyncBadge();
+		showDone(receipt);
+	}
+
+	function showDone(rc) {
+		S.lastReceipt = rc;
+		const m = modal(
+			"pp-done",
+			rc.status === "created" ? "تم البيع" : "تم الحفظ بدون إنترنت",
+			`<div class="pp-donebig">${
+				rc.status === "created"
+					? `فاتورة <b>${esc(rc.invoice)}</b>${rc.dup ? " (مسجلة من قبل)" : ""}`
+					: `محفوظة على هذا الجهاز وستُرسل تلقائيًا عند عودة الإنترنت<br><small>رقم مؤقت ${esc(rc.uuid.slice(0, 8))}</small>`
+			}</div>
+<div class="pp-donegrid"><div>الإجمالي<b>${fmt(rc.total)}</b></div><div>الباقي للعميل<b id="pp-done-change">${fmt(rc.change)}</b></div><div>آجل<b>${fmt(rc.unpaid)}</b></div></div>
+<div class="pp-actions">
+  <button class="pp-btn pp-big" id="pp-done-print">طباعة</button>
+  <button class="pp-btn pp-big" id="pp-done-whatsapp" ${rc.invoice && rc.customer_phone ? "" : "disabled"} title="${
+				rc.invoice ? (rc.customer_phone ? "" : "لا يوجد موبايل") : "تُرسل بعد المزامنة إذا اخترت واتساب عند الدفع"
+			}">واتساب</button>
+  <button class="pp-btn pp-primary pp-big" id="pp-done-new">فاتورة جديدة</button>
+</div>`,
+			{ noClose: true }
+		);
+		m.dataset.status = rc.status;
+		m.dataset.change = rc.change;
+		m.dataset.uuid = rc.uuid;
+		if (rc.invoice) m.dataset.invoice = rc.invoice;
+		if (rc.dup) m.dataset.dup = "1";
+		fillReceipt(rc);
+		m.querySelector("#pp-done-print").addEventListener("click", () => printReceipt(rc));
+		m.querySelector("#pp-done-new").addEventListener("click", () => {
+			closeModal("pp-done");
+			const empty = S.carts.find((x) => !x.lines.length);
+			if (empty) S.activeId = empty.id;
+			else {
+				const n = newCart();
+				S.carts.push(n);
+				S.activeId = n.id;
+			}
+			renderCart();
+			document.getElementById("pp-search").blur();
+		});
+		const wa = m.querySelector("#pp-done-whatsapp");
+		wa.addEventListener("click", async () => {
+			try {
+				const r = await pos("queue_whatsapp_invoice", { invoice: rc.invoice });
+				wa.dataset.status = r.status;
+				wa.textContent = r.created ? "تم تجهيز رسالة واتساب" : "رسالة واتساب مجهزة من قبل";
+				toast("رسالة الواتساب في قائمة الانتظار (لا توجد خدمة إرسال متصلة بعد).");
+			} catch (e) {
+				showMsg(e.code, e.detail);
+			}
+		});
+	}
+
+	// ------------------------------------------------------------------ 80 mm receipt
+	function fillReceipt(rc) {
+		const el = document.getElementById("pp-receipt");
+		const b = S.boot || { profile: {} };
+		el.dataset.invoice = rc.invoice || "";
+		el.dataset.uuid = rc.uuid;
+		el.innerHTML = `
+<div class="rc-head"><b>PARIS</b><div>${esc(b.profile.name || "")}</div></div>
+<div>${rc.invoice ? "فاتورة رقم " + esc(rc.invoice) : "فاتورة غير مُرحّلة — رقم مؤقت " + esc(rc.uuid.slice(0, 8))}</div>
+<div>${esc(rc.date)} — ${esc(S.user)}</div>
+${rc.customer_name || rc.customer_phone ? `<div class="rc-cust">العميل: ${esc(rc.customer_name)} ${esc(rc.customer_phone)}</div>` : ""}
+<table class="rc-lines">${rc.lines
+			.map(
+				(l) =>
+					`<tr><td>${esc(l.item_code)}<br><small>${esc(l.attrs)}${l.note ? " — " + esc(l.note) : ""}</small></td><td>${fmt(l.qty)}×${fmt(r2(l.price * (1 - (l.disc || 0) / 100)))}${
+						l.disc ? `<br><small>خصم ${fmt(l.disc)}%</small>` : ""
+					}</td><td>${fmt(l.amount)}</td></tr>`
+			)
+			.join("")}</table>
+${rc.invDisc ? `<div class="rc-row"><span>خصم الفاتورة ${fmt(rc.invDisc)}%</span><span>-${fmt(rc.totals.discAmt)}</span></div>` : ""}
+<div class="rc-row rc-total"><span>الإجمالي</span><span>${fmt(rc.total)}</span></div>
+${rc.payments.map((p) => `<div class="rc-row"><span>${esc(p.mode_of_payment)}</span><span>${fmt(p.amount)}</span></div>`).join("")}
+${rc.gift ? `<div class="rc-row"><span>كارت هدية</span><span>${fmt(rc.gift)}</span></div>` : ""}
+${rc.loyalty ? `<div class="rc-row"><span>نقاط ولاء</span><span>${fmt(rc.loyalty)}</span></div>` : ""}
+${rc.change ? `<div class="rc-row"><span>الباقي</span><span>${fmt(rc.change)}</span></div>` : ""}
+${rc.unpaid ? `<div class="rc-row"><span>آجل على العميل</span><span>${fmt(rc.unpaid)}</span></div>` : ""}
+${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
+<div class="rc-foot">شكرًا لزيارتكم</div>`;
+	}
+	function printReceipt(rc) {
+		fillReceipt(rc);
+		document.body.classList.add("pp-printing");
+		try {
+			window.print();
+		} finally {
+			setTimeout(() => document.body.classList.remove("pp-printing"), 500);
+		}
+	}
+
+	// ------------------------------------------------------------------ returns
+	function needOnline() {
+		if (S.online) return true;
+		showMsg("OFFLINE_ONLY_ONLINE");
+		return false;
+	}
+	function openReturn() {
+		if (!needOnline()) return;
+		const st = { uuid: null, inv: null };
+		const m = modal(
+			"pp-ret",
+			"مرتجع",
+			`<div class="pp-retfind"><input id="pp-ret-inv" placeholder="رقم الفاتورة"><input id="pp-ret-date" type="date"><input id="pp-ret-phone" placeholder="موبايل (اختياري)" inputmode="tel"><button class="pp-btn pp-primary" id="pp-ret-find">بحث</button></div>
+<div id="pp-ret-list" class="pp-list"></div><div id="pp-ret-lines"></div>
+<div id="pp-ret-error" class="pp-err pp-hidden"></div><div id="pp-ret-result"></div>
+<div class="pp-actions"><button class="pp-btn" id="pp-ret-close" data-close="pp-ret">إغلاق</button></div>`,
+			{ cls: "pp-wide" }
+		);
+		const err = m.querySelector("#pp-ret-error");
+		m.querySelector("#pp-ret-find").addEventListener("click", async () => {
+			err.classList.add("pp-hidden");
+			m.querySelector("#pp-ret-lines").innerHTML = "";
+			m.querySelector("#pp-ret-list").innerHTML = `<div class="pp-muted">جاري البحث...</div>`;
+			const args = { pos_profile: S.profile };
+			const inv = m.querySelector("#pp-ret-inv").value.trim();
+			const date = m.querySelector("#pp-ret-date").value;
+			const phone = normPhone(m.querySelector("#pp-ret-phone").value);
+			if (inv) args.invoice = inv;
+			if (date) args.date = date;
+			if (phone) args.phone = phone;
+			if (!inv && !date) args.date = todayStr();
+			try {
+				const r = await pos("find_invoice_for_return", args);
+				st.list = r.invoices || [];
+				m.querySelector("#pp-ret-list").innerHTML = st.list.length
+					? st.list
+							.map(
+								(x) =>
+									`<button class="pp-ret-invoice" data-invoice="${esc(x.invoice)}"><b>${esc(x.invoice)}</b><span>${esc(x.posting_date)}</span><span>${esc(x.customer_name || "")} ${esc(
+										x.customer_phone || ""
+									)}</span><span>${fmt(x.grand_total)}</span></button>`
+							)
+							.join("")
+					: `<div class="pp-muted">لا توجد فواتير</div>`;
+			} catch (e) {
+				boxError("pp-ret-error", e);
+			}
+		});
+		m.querySelector("#pp-ret-list").addEventListener("click", (e) => {
+			const b = e.target.closest(".pp-ret-invoice");
+			if (!b) return;
+			const x = st.list.find((i) => i.invoice === b.dataset.invoice);
+			st.inv = x;
+			st.uuid = uuid4();
+			m.querySelectorAll(".pp-ret-invoice").forEach((y) => y.classList.toggle("sel", y === b));
+			const modes = cashModes();
+			m.querySelector("#pp-ret-lines").innerHTML = `<table class="pp-rettable"><tr><th></th><th>الصنف</th><th>المباع</th><th>مرتجع سابقًا</th><th>يمكن إرجاعه</th><th>السعر</th><th>الكمية المرتجعة</th></tr>
+${x.lines
+	.map(
+		(l) =>
+			`<tr><td class="pp-lpic">${picture(l.image, l.item_code)}</td><td>${esc(l.item_code)}</td><td>${fmt(l.qty)}</td><td>${fmt(l.returned_qty)}</td><td>${fmt(l.returnable_qty)}</td><td>${fmt(
+				l.rate
+			)}</td><td><input class="pp-ret-qty" data-row="${esc(l.row)}" inputmode="numeric" value="0" ${l.returnable_qty > 0 ? "" : "disabled"}></td></tr>`
+	)
+	.join("")}</table>
+<div class="pp-retopts"><label>رد المبلغ <select id="pp-ret-mode">${modes.map((x) => `<option>${esc(x)}</option>`).join("")}</select></label><input id="pp-ret-note" placeholder="سبب الإرجاع / ملاحظة"><button class="pp-btn pp-primary" id="pp-ret-submit">تأكيد المرتجع</button></div>`;
+			m.querySelector("#pp-ret-submit").addEventListener("click", async () => {
+				err.classList.add("pp-hidden");
+				const lines = [...m.querySelectorAll(".pp-ret-qty")].map((i) => ({ row: i.dataset.row, qty: num(i.value) })).filter((l) => l.qty > 0);
+				if (!lines.length) return boxError("pp-ret-error", { code: "BAD_PAYLOAD", detail: "اختر كمية لسطر واحد على الأقل" });
+				try {
+					const r = await pos("submit_return", {
+						payload: JSON.stringify({
+							client_uuid: st.uuid,
+							pos_profile: S.profile,
+							original_invoice: st.inv.invoice,
+							lines,
+							refund_mode: m.querySelector("#pp-ret-mode").value,
+							note: m.querySelector("#pp-ret-note").value.trim(),
+						}),
+					});
+					const out = m.querySelector("#pp-ret-result");
+					out.dataset.return = r.return_invoice;
+					const refunds = (r.refunds && r.refunds.length ? r.refunds : r.refund ? [r.refund] : [])
+						.map((x) => `${fmt(Math.abs(x.amount))} (${esc(x.mode)})`)
+						.join(" + ");
+					out.innerHTML = `<div class="pp-okbox">تم المرتجع <b>${esc(r.return_invoice)}</b> — رد ${refunds || "0"}${
+						r.loyalty_points_back ? ` — نقاط ولاء رجعت: ${fmt(r.loyalty_points_back)}` : ""
+					}</div>`;
+					st.inv.lines.forEach((l) => {
+						const back = lines.find((x) => x.row === l.row);
+						const it = back && S.items.get(l.item_code);
+						if (it) it.stock = Number(it.stock || 0) + back.qty;
+					});
+					saveBoot();
+					st.uuid = uuid4();
+				} catch (e) {
+					boxError("pp-ret-error", e);
+				}
+			});
+		});
+	}
+
+	// ------------------------------------------------------------------ cash in / out (reasons are a fixed list, owner decision 3)
+	async function loadReasons() {
+		const filters = encodeURIComponent(JSON.stringify({ enabled: 1, company: S.boot.profile.company }));
+		const fields = encodeURIComponent(JSON.stringify(["name", "reason_name", "direction"]));
+		return (
+			(await call(`frappe.client.get_list?doctype=PARIS%20Cash%20Move%20Reason&fields=${fields}&filters=${filters}&limit_page_length=100`, {}, { get: true })) || []
+		);
+	}
+	async function openCash() {
+		if (!needOnline()) return;
+		let reasons = [];
+		try {
+			reasons = await loadReasons();
+		} catch (e) {
+			return showMsg(e.code, e.detail);
+		}
+		let cu = uuid4();
+		const cap = Number(S.boot.profile.cash_move_cap || 0);
+		const m = modal(
+			"pp-cashm",
+			"إدخال / إخراج نقدية",
+			`<div class="pp-dir"><label><input type="radio" name="pp-dir" value="in"> إدخال للدرج</label><label><input type="radio" name="pp-dir" value="out" checked> إخراج من الدرج</label></div>
+<input id="pp-cash-amt" inputmode="decimal" placeholder="المبلغ">
+<label>السبب (إلزامي) <select id="pp-cash-reason"></select></label>
+<textarea id="pp-cash-note" rows="2" placeholder="ملاحظة (اختياري)"></textarea>
+${cap ? `<div class="pp-muted">أكبر من ${fmt(cap)} يحتاج موافقة المدير قبل أن يُسجل.</div>` : ""}
+<div id="pp-cash-error" class="pp-err pp-hidden"></div><div id="pp-cash-result"></div>
+<div class="pp-actions"><button class="pp-btn" id="pp-cash-close" data-close="pp-cashm">إغلاق</button><button class="pp-btn pp-primary" id="pp-cash-submit">تسجيل</button></div>`
+		);
+		const fill = () => {
+			const dir = (m.querySelector("input[name=pp-dir]:checked") || {}).value;
+			const sel = m.querySelector("#pp-cash-reason");
+			const ok = reasons.filter((r) => !r.direction || r.direction === "Both" || r.direction.toLowerCase() === dir);
+			sel.innerHTML = `<option value="">— اختر السبب —</option>` + ok.map((r) => `<option value="${esc(r.name)}">${esc(r.reason_name || r.name)}</option>`).join("");
+		};
+		fill();
+		m.querySelectorAll("input[name=pp-dir]").forEach((r) => r.addEventListener("change", fill));
+		m.querySelector("#pp-cash-submit").addEventListener("click", async () => {
+			m.querySelector("#pp-cash-error").classList.add("pp-hidden");
+			const dir = (m.querySelector("input[name=pp-dir]:checked") || {}).value;
+			const amount = num(m.querySelector("#pp-cash-amt").value);
+			if (!(amount > 0)) return boxError("pp-cash-error", { code: "BAD_PAYLOAD", detail: "المبلغ يجب أن يكون أكبر من صفر" });
+			try {
+				const r = await pos("cash_move", {
+					pos_profile: S.profile,
+					direction: dir,
+					amount,
+					reason: m.querySelector("#pp-cash-reason").value,
+					note: m.querySelector("#pp-cash-note").value.trim(),
+					client_uuid: cu,
+				});
+				m.dataset.done = r.cash_move;
+				m.dataset.status = r.status;
+				m.querySelector("#pp-cash-result").innerHTML =
+					r.status === "pending_approval"
+						? `<div class="pp-warnbox">${fmt(amount)} أكبر من الحد (${fmt(r.cap || cap)}): الحركة ${esc(r.cash_move)} تنتظر موافقة المدير ولم تُسجل بعد.</div>`
+						: `<div class="pp-okbox">تم تسجيل ${dir === "in" ? "إدخال" : "إخراج"} ${fmt(amount)} — ${esc(r.cash_move)}</div>`;
+				cu = uuid4();
+			} catch (e) {
+				boxError("pp-cash-error", e);
+			}
+		});
+	}
+
+	// ------------------------------------------------------------------ shift
+	function openShiftDialog() {
+		if (document.getElementById("pp-shift-open")) return;
+		const sh = S.boot && S.boot.open_shift;
+		const other = sh && !shiftOk();
+		const m = modal(
+			"pp-shift-open",
+			"فتح وردية",
+			`${other ? `<div class="pp-warnbox">${esc(arMsg("SHIFT_OPEN_ELSEWHERE"))} (${esc(sh.name)} — ${esc(sh.user)} — ${esc(String(sh.period_start_date).slice(0, 16))})</div>` : ""}
+<label>النقدية في الدرج عند البداية <input id="pp-open-cash" inputmode="decimal" value="0"></label>
+<div id="pp-open-error" class="pp-err pp-hidden"></div>
+<div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-open-btn" ${other ? "disabled" : ""}>فتح الوردية</button></div>`,
+			{ noClose: true }
+		);
+		m.querySelector("#pp-open-btn").addEventListener("click", async () => {
+			if (!S.online) return boxError("pp-open-error", { code: "OFFLINE_ONLY_ONLINE" });
+			const cash = num(m.querySelector("#pp-open-cash").value);
+			if (cash < 0) return boxError("pp-open-error", { code: "BAD_PAYLOAD", detail: "المبلغ لا يكون سالبًا" });
+			const cm = cashModes()[0];
+			try {
+				const r = await call(OPEN_SHIFT, {
+					pos_profile: S.profile,
+					company: S.boot.profile.company,
+					balance_details: JSON.stringify((S.boot.payment_modes || []).map((x) => ({ mode_of_payment: x.mode_of_payment, opening_amount: x.mode_of_payment === cm ? cash : 0 }))),
+				});
+				S.boot.open_shift = { name: r.name, period_start_date: r.period_start_date, user: r.user || S.user };
+				saveBoot();
+				closeModal("pp-shift-open");
+				renderHeader();
+				toast("تم فتح الوردية " + r.name);
+			} catch (e) {
+				boxError("pp-open-error", e);
+			}
+		});
+	}
+	function shiftOk() {
+		const sh = S.boot && S.boot.open_shift;
+		return !!(sh && sh.user === S.user && String(sh.period_start_date).slice(0, 10) === todayStr());
+	}
+	async function openClose() {
+		if (!needOnline()) return;
+		const pend = S.queue.filter((e) => e.status === "pending").length;
+		let sum;
+		try {
+			sum = await pos("close_shift", { pos_profile: S.profile, preview: 1 });
+		} catch (e) {
+			return showMsg(e.code, e.detail);
+		}
+		const types = {};
+		(S.boot.payment_modes || []).forEach((x) => (types[x.mode_of_payment] = x.type));
+		const idOf = (x) => x.replace(/[^A-Za-z0-9_-]/g, "_");
+		const waiting = sum.pending_approval || [];
+		const exp = {};
+		(sum.modes || []).forEach((x) => (exp[x.mode_of_payment] = x.expected_amount));
+		const m = modal(
+			"pp-close",
+			"إغلاق الوردية " + sum.shift,
+			`${pend ? `<div class="pp-warnbox">${esc(arMsg("SYNC_FIRST"))} (${pend})</div>` : ""}
+${waiting.length ? `<div class="pp-warnbox">${esc(arMsg("APPROVAL_PENDING"))} (${waiting.map(esc).join("، ")})</div>` : ""}
+<table class="pp-closetable"><tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المبيعات</th><th>حركات الدرج</th><th>المتوقع</th><th>المعدود</th></tr>
+${(sum.modes || [])
+	.map((x) => {
+		const cash = types[x.mode_of_payment] === "Cash";
+		return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${fmt(x.invoice_payments)}</td><td>${fmt(x.drawer_moves)}</td><td><b id="pp-close-expected-${idOf(
+			x.mode_of_payment
+		)}" data-value="${r2(x.expected_amount)}">${fmt(x.expected_amount)}</b></td><td>${
+			cash
+				? `<input class="pp-close-count" data-mode="${esc(x.mode_of_payment)}" inputmode="decimal" placeholder="المبلغ المعدود">`
+				: `<span class="pp-muted">${fmt(x.expected_amount)}</span>`
+		}</td></tr>`;
+	})
+	.join("")}</table>
+<div id="pp-close-diff" class="pp-muted"></div>
+<div id="pp-close-error" class="pp-err pp-hidden"></div><div id="pp-close-result"></div>
+<div class="pp-actions"><button class="pp-btn" id="pp-close-cancel" data-close="pp-close">رجوع</button><button class="pp-btn pp-primary pp-big" id="pp-close-submit" ${
+				pend || waiting.length ? "disabled" : ""
+			}>إغلاق الوردية</button></div>`,
+			{ cls: "pp-wide" }
+		);
+		m.addEventListener("input", () => {
+			const parts = [...m.querySelectorAll(".pp-close-count")].map((i) => {
+				const d = r2(num(i.value) - exp[i.dataset.mode]);
+				return `${i.dataset.mode}: ${d > 0 ? "زيادة " + fmt(d) : d < 0 ? "عجز " + fmt(-d) : "مطابق"}`;
+			});
+			m.querySelector("#pp-close-diff").textContent = parts.join(" — ");
+		});
+		m.querySelector("#pp-close-submit").addEventListener("click", async () => {
+			const counted = {};
+			let missing = false;
+			m.querySelectorAll(".pp-close-count").forEach((i) => {
+				if (i.value.trim() === "") missing = true;
+				counted[i.dataset.mode] = r2(num(i.value));
+			});
+			if (missing) return boxError("pp-close-error", { code: "BAD_PAYLOAD", detail: "اكتب المبلغ المعدود" });
+			m.querySelector("#pp-close-submit").disabled = true;
+			try {
+				const r = await pos("close_shift", { pos_profile: S.profile, counted: JSON.stringify(counted) });
+				const out = m.querySelector("#pp-close-result");
+				out.dataset.closing = r.closing;
+				out.innerHTML = `<div class="pp-okbox">تم إغلاق الوردية — ${esc(r.closing)}<br>${Object.entries(r.differences || {})
+					.map(([k, v]) => `${esc(k)}: فرق ${fmt(v)}`)
+					.join("<br>")}${r.journal_entry ? `<br>قيد الفرق: ${esc(r.journal_entry)}` : ""}</div>
+<button class="pp-btn pp-primary" id="pp-close-done">تم</button>`;
+				S.boot.open_shift = null;
+				saveBoot();
+				renderHeader();
+				out.querySelector("#pp-close-done").addEventListener("click", () => {
+					closeModal("pp-close");
+					openShiftDialog();
+				});
+			} catch (e) {
+				m.querySelector("#pp-close-submit").disabled = false;
+				boxError("pp-close-error", e);
+			}
+		});
+	}
+
+	// ------------------------------------------------------------------ offline queue sync
+	function renderSyncBadge() {
+		const el = document.getElementById("pp-sync");
+		if (!el) return;
+		const pending = S.queue.filter((e) => e.status === "pending").length;
+		const review = S.queue.filter((e) => e.status === "review" || e.status === "refused" || (e.status === "synced" && e.code)).length;
+		el.dataset.pending = pending;
+		el.dataset.review = review;
+		el.innerHTML = `${pending ? `<b class="pp-badge">${pending} معلقة</b>` : ""}${review ? `<b class="pp-badge warn">${review} للمراجعة</b>` : ""}`;
+		const panel = document.getElementById("pp-sync-panel");
+		if (panel) renderSyncPanel(panel);
+	}
+	const STATUS_AR = { pending: "لم تُرسل", synced: "تم الترحيل", review: "مسودة للمراجعة", refused: "مرفوضة — للمراجعة" };
+	function renderSyncPanel(m) {
+		const list = S.queue
+			.filter((e) => e.status !== "synced" || e.code || Date.now() - Date.parse(String(e.last_try || e.created_at).replace(" ", "T")) < 86400000)
+			.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+		m.querySelector(".pp-dlg-body .pp-qlist").innerHTML = list.length
+			? list
+					.map(
+						(e) => `<div class="pp-q ${esc(e.status)}" data-uuid="${esc(e.client_uuid)}" data-status="${esc(e.status)}" data-code="${esc(e.code || "")}">
+<b>${esc(STATUS_AR[e.status] || e.status)}</b> <span>${esc(e.created_at)}</span> <span>${esc(e.meta.customer_name || "عميل نقدي")}</span> <span>${fmt(e.meta.total)}</span>
+${e.invoice ? `<span>فاتورة ${esc(e.invoice)}</span>` : ""}${e.code ? `<div class="pp-qcode">${esc(arMsg(e.code))} <small>${esc(e.code)}${e.issue ? " — " + esc(e.issue) : ""}</small></div>` : ""}
+${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(e.client_uuid)}">إعادة المحاولة</button>` : ""}</div>`
+					)
+					.join("")
+			: `<div class="pp-muted">لا توجد فواتير بدون إنترنت</div>`;
+		m.querySelector(".pp-synclast").textContent = S.lastSync ? "آخر مزامنة: " + S.lastSync : "";
+	}
+	function openSyncPanel() {
+		let m = document.getElementById("pp-sync-panel");
+		if (!m) {
+			m = modal(
+				"pp-sync-panel",
+				"الفواتير المحفوظة بدون إنترنت",
+				`<div class="pp-synclast pp-muted"></div><div class="pp-qlist"></div><div class="pp-actions"><button class="pp-btn" id="pp-sync-close" data-close="pp-sync-panel">إغلاق</button></div>`,
+				{ cls: "pp-wide" }
+			);
+			m.addEventListener("click", async (e) => {
+				const u = e.target.dataset && e.target.dataset.retry;
+				if (!u) return;
+				await markPendingForRetry(u);
+				syncNow();
+			});
+		}
+		renderSyncPanel(m);
+	}
+	async function markPendingForRetry(u) {
+		const e = await DB.qGet(u);
+		if (!e) return false;
+		e.status = "pending";
+		await DB.qPut(e);
+		S.queue = await DB.qAll();
+		renderSyncBadge();
+		return true;
+	}
+	async function syncNow() {
+		if (S.syncing || !S.online) return;
+		S.syncing = true;
+		try {
+			const pending = (await DB.qAll()).filter((e) => e.status === "pending");
+			for (let i = 0; i < pending.length; i += 50) {
+				const chunk = pending.slice(i, i + 50);
+				chunk.forEach((e) => (e.attempts = (e.attempts || 0) + 1));
+				let res;
+				try {
+					res = await pos("sync_offline", { batch: JSON.stringify(chunk.map((e) => e.payload)) });
+				} catch (err) {
+					if (err.network) break;
+					chunk.forEach((e) => {
+						e.last_error = err.code + ": " + err.detail;
+						e.last_try = nowStr();
+					});
+					await Promise.all(chunk.map((e) => DB.qPut(e)));
+					showMsg(err.code, err.detail);
+					break;
+				}
+				for (const r of (res && res.results) || []) {
+					const e = chunk.find((x) => x.client_uuid === r.client_uuid);
+					if (!e) continue;
+					// "retry": the same uuid was being saved by another request; it stays pending and is sent again
+					e.status = r.status === "created" || r.status === "duplicate" ? "synced" : r.status === "retry" ? "pending" : r.status;
+					e.code = r.code || null;
+					e.invoice = r.invoice || null;
+					e.issue = r.issue || null;
+					e.result = r.status;
+					e.last_try = nowStr();
+					await DB.qPut(e);
+				}
+			}
+			S.lastSync = nowStr();
+		} finally {
+			S.syncing = false;
+			S.queue = await DB.qAll();
+			renderSyncBadge();
+			renderCust();
+		}
+	}
+	async function pruneQueue() {
+		// synced invoices without any review code are kept for 3 days, then removed; anything else stays
+		const all = await DB.qAll();
+		const old = all.filter((e) => e.status === "synced" && !e.code && Date.now() - Date.parse(String(e.last_try || e.created_at).replace(" ", "T")) > 3 * 86400000);
+		await Promise.all(old.map((e) => DB.qDel(e.client_uuid)));
+	}
+
+	// ------------------------------------------------------------------ service worker (page loads without internet)
+	function registerSW() {
+		S.sw = { state: "none" };
+		if (!("serviceWorker" in navigator) || !window.isSecureContext) {
+			S.sw.state = "unsupported";
+			console.warn("PARIS POS: no service worker here (needs https or localhost); the page itself will not reload offline");
+			return;
+		}
+		const v = encodeURIComponent(S.build + "." + SCHEMA);
+		S.sw.state = "registering";
+		navigator.serviceWorker
+			.register("/paris-pos-sw.js?v=" + v, { scope: "/desk/paris-pos" })
+			.then((reg) => {
+				S.sw.state = "registered";
+				S.sw.scope = reg.scope;
+				const send = (w) => {
+					const urls = [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name), "/api/method/frappe.desk.form.load.getdoctype?doctype=Page&with_parent=1"];
+					document.querySelectorAll("script[src],link[rel=stylesheet][href],img[src]").forEach((e) => urls.push(e.src || e.href));
+					w.postMessage({ type: "paris-pos-precache", urls: [...new Set(urls)] });
+				};
+				const w = reg.active || reg.waiting || reg.installing;
+				if (reg.active) send(reg.active);
+				else if (w)
+					w.addEventListener("statechange", () => {
+						if (w.state === "activated") send(w);
+					});
+			})
+			.catch((e) => {
+				S.sw.state = "failed";
+				S.sw.error = String(e);
+				console.warn("PARIS POS: service worker not registered", String(e));
+			});
+		navigator.serviceWorker.addEventListener("message", (e) => {
+			if (e.data && e.data.type === "paris-pos-precached") {
+				S.sw.cache = e.data.cache;
+				S.sw.precached = e.data.count;
+			}
+		});
+	}
+
+	// ------------------------------------------------------------------ events
+	function bindStatic() {
+		const R = S.root;
+		R.addEventListener("click", (e) => {
+			const t = e.target;
+			const tab = t.closest(".pp-tab[data-tab]");
+			const x = t.dataset && t.dataset.tabx;
+			if (x) {
+				e.stopPropagation();
+				const c = S.carts.find((y) => y.id === x);
+				if (c && c.lines.length && !window.confirm("إغلاق الفاتورة " + c.seq + " وحذف أصنافها؟")) return;
+				S.carts = S.carts.filter((y) => y.id !== x);
+				if (!S.carts.length) S.carts.push(newCart());
+				if (S.activeId === x) S.activeId = S.carts[S.carts.length - 1].id;
+				S.sel = null;
+				return renderCart();
+			}
+			if (tab) {
+				S.activeId = tab.dataset.tab;
+				S.sel = null;
+				return renderCart();
+			}
+			if (t.id === "pp-tab-new") {
+				const n = newCart();
+				S.carts.push(n);
+				S.activeId = n.id;
+				S.sel = null;
+				return renderCart();
+			}
+			const noteBtn = t.closest(".pp-line-note-btn");
+			if (noteBtn) return openNote(noteBtn.closest(".pp-line").dataset.item);
+			const line = t.closest(".pp-line");
+			if (line) {
+				S.sel = line.dataset.item;
+				npStart();
+				return renderCart();
+			}
+			const mode = t.closest(".pp-np-mode");
+			if (mode) {
+				S.np.mode = mode.dataset.mode;
+				npStart();
+				return renderNp();
+			}
+			const key = t.closest(".pp-np-key");
+			if (key) return npKey(key.dataset.key);
+			const model = t.closest(".pp-model");
+			if (model) return openGrid(model.dataset.template);
+			const res = t.closest(".pp-result");
+			if (res) {
+				addItem(res.dataset.item, 1);
+				return;
+			}
+		});
+		R.querySelector("#pp-search").addEventListener("input", onSearchInput);
+		R.querySelector("#pp-search").addEventListener("keydown", (e) => {
+			if (e.key === "Escape") {
+				e.target.value = "";
+				renderResults([], "");
+			}
+			if (e.key === "Enter" && !e.defaultPrevented) {
+				const res = searchLocal(e.target.value);
+				if (res.length === 1) addItem(res[0].item_code, 1);
+			}
+		});
+		R.querySelector("#pp-inv-note").addEventListener("input", (e) => {
+			cart().note = e.target.value;
+			saveCarts();
+		});
+		R.querySelector("#pp-cust-btn").addEventListener("click", openCustomer);
+		R.querySelector("#pp-pay-btn").addEventListener("click", () => {
+			if (S.online && !shiftOk()) {
+				showMsg("NO_OPEN_SHIFT");
+				return openShiftDialog();
+			}
+			openPay();
+		});
+		R.querySelector("#pp-return-btn").addEventListener("click", openReturn);
+		R.querySelector("#pp-cash-btn").addEventListener("click", openCash);
+		R.querySelector("#pp-close-btn").addEventListener("click", openClose);
+		R.querySelector("#pp-sync-btn").addEventListener("click", () => {
+			openSyncPanel();
+			syncNow();
+		});
+	}
+
+	// ------------------------------------------------------------------ start
+	async function start(wrapper) {
+		S.site = (frappe.boot && (frappe.boot.sitename || (frappe.boot.sysdefaults && frappe.boot.sysdefaults.sitename))) || location.host;
+		S.user = (frappe.session && frappe.session.user) || (frappe.boot && frappe.boot.user && frappe.boot.user.name) || "";
+		S.build = String(window._version_number || (frappe.boot && frappe.boot.build_version) || "0");
+		skeleton(wrapper);
+		window.parisPOS = {
+			state: S,
+			item: (c) => S.items.get(c) || null,
+			queueAll: () => DB.qAll(),
+			activeCart: () => cart(),
+			markPendingForRetry,
+			syncNow,
+			cacheKey: () => S.cacheKey,
+			sw: () => S.sw,
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("online", () => ping());
+		window.addEventListener("offline", () => setOnline(false));
+		try {
+			await DB.open();
+			const saved = await loadCarts();
+			if (saved && saved.carts && saved.carts.length) {
+				S.carts = saved.carts;
+				S.activeId = saved.activeId;
+				S.cartSeq = saved.seq || saved.carts.length;
+			} else {
+				S.carts = [newCart()];
+				S.activeId = S.carts[0].id;
+			}
+			await pruneQueue();
+			S.queue = await DB.qAll();
+			S.profile = await chooseProfile().catch((e) => {
+				const p = localStorage.getItem(profileKey());
+				if (p) return p;
+				throw e;
+			});
+			S.cacheKey = computeCacheKey(S.profile);
+			await wipeOldCaches();
+			await loadBootstrap(false);
+			renderSyncBadge();
+			if (S.online && !shiftOk()) openShiftDialog();
+			S.root.dataset.ready = "1";
+			if (!S.sw) registerSW();
+			setInterval(ping, 20000);
+			setInterval(() => S.queue.some((e) => e.status === "pending") && syncNow(), 20000);
+			if (S.online) syncNow();
+		} catch (e) {
+			console.error(e);
+			showMsg(e.code || "ERROR", e.detail || String(e));
+			S.root.dataset.ready = "1";
+		}
+	}
+
+	frappe.pages["paris-pos"].on_page_load = function (wrapper) {
+		start(wrapper);
+	};
+})();
