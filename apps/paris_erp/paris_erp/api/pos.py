@@ -23,6 +23,8 @@ from paris_erp.pos_guard import cashier_api
 
 APPROVER_ROLE = "PARIS Branch Manager"
 APPROVAL = "PARIS Return Approval"
+# Owner decision D-025 #6: who may see the expected drawer amount (blind count for everyone else).
+EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 
 SI = "Sales Invoice"
 UUID_FIELD = "paris_client_uuid"
@@ -1151,16 +1153,32 @@ def _shift_numbers(profile, shift):
     return opening, invoices, end, modes, shift_moves(shift.name), pending_moves(shift.name)
 
 
+def _sees_expected(profile):
+    """Owner decision D-025 #6 (blind count): the expected drawer amount is shown to the branch's managers and to the
+    accountants / owner only, never to a cashier before he has submitted what he counted."""
+    roles = set(frappe.get_roles())
+    return (frappe.session.user == "Administrator" or bool(roles & set(EXPECTED_READERS))
+            or B.manages_branch(B.branch_of_profile(profile.name)))
+
+
+def _blind(modes):
+    return [{"mode_of_payment": m["mode_of_payment"], "opening_amount": m["opening_amount"]} for m in modes]
+
+
 @frappe.whitelist(methods=["POST", "GET"])
 def close_shift(pos_profile: str, counted: str | None = None, preview: str | int = 0):
-    """preview=1: the server's expected amount per mode (opening + sales + cash moves + gift-card cash) and every move.
+    """preview=1: the shift's modes, moves and pending approvals; the server's expected amount per mode (opening + sales
+    + cash moves + gift-card cash) only for a manager of the branch or an accountant (blind count, D-025 #6).
     Otherwise counted = {"Cash": 1234.5, ...} (a mode left out counts as expected) closes the shift with a POS Closing
-    Entry whose expected amounts are the server's, so the PARIS cash difference check posts the real difference."""
+    Entry whose expected amounts are the server's, so the PARIS cash difference check posts the real difference; the
+    answer then shows the expected amount and the difference of each mode."""
     profile = _profile(pos_profile)
     shift = _open_shift(profile)
     opening, invoices, end, modes, moves, pending = _shift_numbers(profile, shift)
     if cint(preview):
-        return {"shift": shift.name, "modes": modes, "moves": moves, "pending_approval": pending}
+        if _sees_expected(profile):
+            return {"shift": shift.name, "modes": modes, "moves": moves, "pending_approval": pending, "blind": 0}
+        return {"shift": shift.name, "modes": _blind(modes), "moves": moves, "pending_approval": pending, "blind": 1}
     if pending:
         fail("APPROVAL_PENDING", f"approve or reject the cash moves waiting for a manager first: {', '.join(pending)}")
     got = _json(counted, "counted") if counted else {}
@@ -1181,7 +1199,30 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
     doc.insert()             # the cashier's own POS Closing Entry permission, like the desk
     doc.submit()
     return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
-            "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation}}
+            "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
+            "expected": {r.mode_of_payment: flt(r.expected_amount) for r in doc.payment_reconciliation},
+            "counted": {r.mode_of_payment: flt(r.closing_amount) for r in doc.payment_reconciliation}}
+
+
+@frappe.whitelist(methods=["POST", "GET"])
+def shift_summary(pos_profile: str):
+    """The open shift of a POS Profile with the server's expected amounts (D-025 #6): for a branch manager of that
+    branch, an accountant or the owner. A cashier gets PERMISSION (blind count)."""
+    try:
+        frappe.only_for((APPROVER_ROLE,) + EXPECTED_READERS)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", "the expected drawer amount is for the branch manager and the accountants")
+    if not pos_profile or not isinstance(pos_profile, str) or not frappe.db.exists("POS Profile", pos_profile):
+        fail("BAD_PAYLOAD", f"POS Profile {pos_profile!r} does not exist")
+    profile = frappe.get_doc("POS Profile", pos_profile)
+    if not _sees_expected(profile):
+        fail("PERMISSION", f"{frappe.session.user} is not a branch manager of {B.branch_of_profile(profile.name)}")
+    shift = _open_shift(profile, required=False)
+    if not shift:
+        fail("NO_OPEN_SHIFT", f"no open POS shift for {profile.name}")
+    _opening, _invoices, _end, modes, moves, pending = _shift_numbers(profile, shift)
+    return {"shift": shift.name, "user": shift.user, "modes": modes, "moves": moves, "pending_approval": pending, "blind": 0}
 
 
 # ---------------------------------------------------------------- gift cards

@@ -1802,24 +1802,33 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 		(S.boot.payment_modes || []).forEach((x) => (types[x.mode_of_payment] = x.type));
 		const idOf = (x) => x.replace(/[^A-Za-z0-9_-]/g, "_");
 		const waiting = sum.pending_approval || [];
+		// D-025 #6 blind count: a cashier's preview carries no expected amount (sum.blind = 1); he types what he counted,
+		// and only the answer of the closing shows the expected amount and the difference. A manager sees both before.
+		const blind = !!sum.blind;
 		const exp = {};
 		(sum.modes || []).forEach((x) => (exp[x.mode_of_payment] = x.expected_amount));
+		const head = blind
+			? `<tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المعدود</th></tr>`
+			: `<tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المبيعات</th><th>حركات الدرج</th><th>المتوقع</th><th>المعدود</th></tr>`;
 		const m = modal(
 			"pp-close",
 			"إغلاق الوردية " + sum.shift,
 			`${pend ? `<div class="pp-warnbox">${esc(arMsg("SYNC_FIRST"))} (${pend})</div>` : ""}
 ${waiting.length ? `<div class="pp-warnbox">${esc(arMsg("APPROVAL_PENDING"))} (${waiting.map(esc).join("، ")})</div>` : ""}
-<table class="pp-closetable"><tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المبيعات</th><th>حركات الدرج</th><th>المتوقع</th><th>المعدود</th></tr>
+${blind ? `<div class="pp-muted" id="pp-close-blind">عُدّ النقدية في الدرج واكتب المبلغ. المتوقع والفرق يظهران بعد الإغلاق.</div>` : ""}
+<table class="pp-closetable">${head}
 ${(sum.modes || [])
 	.map((x) => {
 		const cash = types[x.mode_of_payment] === "Cash";
+		const count = cash
+			? `<input class="pp-close-count" data-mode="${esc(x.mode_of_payment)}" inputmode="decimal" placeholder="المبلغ المعدود">`
+			: blind
+			? `<span class="pp-muted">يُحسب من الفواتير</span>`
+			: `<span class="pp-muted">${fmt(x.expected_amount)}</span>`;
+		if (blind) return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${count}</td></tr>`;
 		return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${fmt(x.invoice_payments)}</td><td>${fmt(x.drawer_moves)}</td><td><b id="pp-close-expected-${idOf(
 			x.mode_of_payment
-		)}" data-value="${r2(x.expected_amount)}">${fmt(x.expected_amount)}</b></td><td>${
-			cash
-				? `<input class="pp-close-count" data-mode="${esc(x.mode_of_payment)}" inputmode="decimal" placeholder="المبلغ المعدود">`
-				: `<span class="pp-muted">${fmt(x.expected_amount)}</span>`
-		}</td></tr>`;
+		)}" data-value="${r2(x.expected_amount)}">${fmt(x.expected_amount)}</b></td><td>${count}</td></tr>`;
 	})
 	.join("")}</table>
 <div id="pp-close-diff" class="pp-muted"></div>
@@ -1829,13 +1838,15 @@ ${(sum.modes || [])
 			}>إغلاق الوردية</button></div>`,
 			{ cls: "pp-wide" }
 		);
-		m.addEventListener("input", () => {
-			const parts = [...m.querySelectorAll(".pp-close-count")].map((i) => {
-				const d = r2(num(i.value) - exp[i.dataset.mode]);
-				return `${i.dataset.mode}: ${d > 0 ? "زيادة " + fmt(d) : d < 0 ? "عجز " + fmt(-d) : "مطابق"}`;
+		if (!blind) {
+			m.addEventListener("input", () => {
+				const parts = [...m.querySelectorAll(".pp-close-count")].map((i) => {
+					const d = r2(num(i.value) - exp[i.dataset.mode]);
+					return `${i.dataset.mode}: ${d > 0 ? "زيادة " + fmt(d) : d < 0 ? "عجز " + fmt(-d) : "مطابق"}`;
+				});
+				m.querySelector("#pp-close-diff").textContent = parts.join(" — ");
 			});
-			m.querySelector("#pp-close-diff").textContent = parts.join(" — ");
-		});
+		}
 		m.querySelector("#pp-close-submit").addEventListener("click", async () => {
 			const counted = {};
 			let missing = false;
@@ -1849,8 +1860,14 @@ ${(sum.modes || [])
 				const r = await pos("close_shift", { pos_profile: S.profile, counted: JSON.stringify(counted) });
 				const out = m.querySelector("#pp-close-result");
 				out.dataset.closing = r.closing;
+				const expd = r.expected || {};
 				out.innerHTML = `<div class="pp-okbox">تم إغلاق الوردية — ${esc(r.closing)}<br>${Object.entries(r.differences || {})
-					.map(([k, v]) => `${esc(k)}: فرق ${fmt(v)}`)
+					.map(
+						([k, v]) =>
+							`${esc(k)}: المتوقع <b id="pp-close-expected-${idOf(k)}" data-value="${r2(expd[k])}">${fmt(expd[k])}</b> — المعدود ${fmt(
+								(r.counted || {})[k]
+							)} — فرق <b id="pp-close-diff-${idOf(k)}" data-value="${r2(v)}">${fmt(v)}</b>`
+					)
 					.join("<br>")}${r.journal_entry ? `<br>قيد الفرق: ${esc(r.journal_entry)}` : ""}</div>
 <button class="pp-btn pp-primary" id="pp-close-done">تم</button>`;
 				S.boot.open_shift = null;
