@@ -94,7 +94,9 @@ CASHIER_PERMS = {
 # A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
 MANAGER_PERMS = {"Customer": ("read", "write", "select")}
 # Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
-LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 1): ("read", "write")}
+# ERPNext gives System Manager no POS Profile permission at level 0, so without it the owner could not save a profile
+# at all (and so not change a limit): read / write at level 0 too (no create, no delete).
+LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 0): ("read", "write"), ("POS Profile", "System Manager", 1): ("read", "write")}
 
 
 def _rules():
