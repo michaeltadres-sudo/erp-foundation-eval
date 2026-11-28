@@ -96,6 +96,13 @@ def _aggregate(fd):
     return False
 
 
+# Review 2 #4 (Q02): ERPNext's whitelisted closing helpers read any shift; a branch user may use them only for a POS
+# Profile of his own branch (a blind cashier gets none of them at all, BLOCKED_METHODS).
+CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+                   "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening",
+                   "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_cashiers"}
+
+
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
     try:
@@ -108,10 +115,16 @@ def before_request():
     path = (getattr(request, "path", "") or "") if request else ""
     if not (path.startswith("/api/") or path.startswith("/printview")):
         return
-    if not is_blind(user):
-        return
     fd = frappe.local.form_dict or {}
     cmd = path[len("/api/method/"):] if path.startswith("/api/method/") else (fd.get("cmd") or "")
+    if not B.is_restricted(user):
+        return
+    if cmd in CLOSING_HELPERS:
+        prof = fd.get("pos_profile")
+        if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
+            _refuse(cmd)
+    if not is_blind(user):
+        return
     if cmd in BLOCKED_METHODS:
         _refuse(cmd)
     if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):

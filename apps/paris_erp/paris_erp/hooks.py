@@ -102,6 +102,7 @@ permission_query_conditions = {
     "PARIS Gift Card Entry": "paris_erp.branch.q_gift_card_entry",
     "PARIS WhatsApp Message": "paris_erp.branch.q_whatsapp",
     "PARIS Return Approval": "paris_erp.branch.q_return_approval",
+    "POS Profile": "paris_erp.branch.q_pos_profile",       # review 2, Q02: another branch's profile is not readable
 }
 has_permission = {dt: "paris_erp.branch.has_permission" for dt in permission_query_conditions}
 # Stock documents by warehouse (review 2, P01 / Q01 / Q03): a branch user sees only his branches' stock.

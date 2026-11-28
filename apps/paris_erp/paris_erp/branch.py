@@ -141,6 +141,8 @@ def _granted(doc):
 # ---------------------------------------------------------------- the branch of a document
 def profile_of_doc(doc):
     dt = doc.doctype
+    if dt == "POS Profile":
+        return doc.name
     if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue", "PARIS Gift Card Entry"):
         return doc.get("pos_profile")
     if dt == "PARIS Gift Card":
@@ -232,6 +234,10 @@ def q_sales_order(user=None, doctype=None):
 
 def q_stock_reconciliation(user=None, doctype=None):
     return q_by_warehouse(user, "Stock Reconciliation")
+
+
+def q_pos_profile(user=None, doctype=None):
+    return _query("POS Profile", "name", user)
 
 
 def has_permission(doc, ptype=None, user=None, **kwargs):
