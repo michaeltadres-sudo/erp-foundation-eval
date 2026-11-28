@@ -746,6 +746,53 @@ def U18c_return_of_another_branch_with_manager_approval(pg):
 
 
 @step
+def U18d_manager_discount_above_the_cashier_cap_needs_a_reason(pg):
+    """D-029 #1 in the screen: for a user with the manager cap, a discount above the cashier cap opens a reason box in
+    the payment dialog; paying without a clear reason is refused on the screen, with one it is posted and the reason is
+    the one in the owner's exceptions log. (The screen's user is made a branch manager for this step only.)"""
+    put(f"User/{CASHIER}", {"roles": [{"role": r} for r in CASHIER_ROLES + ["PARIS Branch Manager"]]})
+    put(f"POS Profile/{PROFILE}", {"paris_max_discount_percent_manager": MAX_DISC + 10,
+                                   "paris_limit_change_reason": "TEST U18d the screen user gets the manager discount cap"})
+    reason = "TEST U18d long-time customer, last piece in her size"
+    try:
+        pg.reload()
+        pg.wait_for_function(f"() => window.parisPOS && window.parisPOS.state.boot && window.parisPOS.state.boot.profile.max_discount_percent_for_me > {MAX_DISC}",
+                             timeout=60000)
+        new_sale_ready(pg)
+        sku = pick_variant("TEST-M09", USED, need=1)
+        scan(pg, BARCODE[sku])
+        pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+        pg.click(f"#pp-cart .pp-line[data-item='{sku}']")
+        disc = MAX_DISC + 5
+        numpad(pg, "disc", disc)
+        pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}'][data-disc='{disc}']", timeout=T)
+        pg.click("#pp-pay-btn")
+        pg.wait_for_selector("#pp-pay.open", timeout=T)
+        box = pg.is_visible("#pp-disc-reason")
+        pg.click("#pp-pay-confirm")
+        pg.wait_for_selector("#pp-pay-error:not(.pp-hidden)", timeout=T)
+        refused = pg.get_attribute("#pp-pay-error", "data-code")
+        pg.fill("#pp-disc-reason", "aaaaaaaaaa")
+        pg.click("#pp-pay-confirm")
+        pg.wait_for_function("() => ['REASON_QUALITY'].includes(document.querySelector('#pp-pay-error').dataset.code)", timeout=T)
+        placeholder = pg.get_attribute("#pp-pay-error", "data-code")
+        shot(pg, "18d_discount_reason")
+        pg.fill("#pp-disc-reason", reason)
+        pg.click("#pp-pay-confirm")
+        pg.wait_for_selector("#pp-done.open[data-status='created']", timeout=T)
+        done = pg.evaluate("() => ({...document.querySelector('#pp-done').dataset})")
+        inv = done.get("invoice")
+        logs = get_list("PARIS Audit Log", ["user", "reason", "event"], {"reference_name": inv or "-", "event": "exceptional_discount"})
+        pg.click("#pp-done-new")
+    finally:
+        put(f"User/{CASHIER}", {"roles": [{"role": r} for r in CASHIER_ROLES]})
+        pg.reload()
+        pg.wait_for_function("() => window.parisPOS && window.parisPOS.state.boot", timeout=60000)
+    R.check("U18d_manager_discount_above_the_cashier_cap_needs_a_reason", (box, refused, placeholder, bool(inv), [(x["user"], x["reason"]) for x in logs]),
+            (True, "DISCOUNT_REASON_REQUIRED", "REASON_QUALITY", True, [(CASHIER, reason)]))
+
+
+@step
 def U19_close_shift(pg):
     """Blind count (owner decision D-025 #6): the closing screen asks for the counted cash first and shows no expected
     amount; after the closing it shows the expected amount and the difference, as the server recorded them."""

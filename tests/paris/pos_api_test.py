@@ -1072,16 +1072,24 @@ def P47_concurrent_returns_of_one_line():
 
 @test
 def P48_discount_cap_by_role():
-    """Owner decision 2: the cashier cap (15) applies to a cashier; a PARIS Branch Manager gets the manager cap (25)."""
+    """Owner decision 2: the cashier cap (15) applies to a cashier; a PARIS Branch Manager gets the manager cap (25).
+    D-029 #1: above the cashier cap the manager must give a clear reason (refused without one, or with a placeholder);
+    a cashier never goes above his cap, even with a reason."""
     sku, p = take(warehouse=W2)
-    cashier = api("submit_invoice", payload=sale([(sku, 1, MAX_DISC + 5)], [("Cash", p)], profile=PROFILE))[1]
+    cashier = api("submit_invoice", payload=sale([(sku, 1, MAX_DISC + 5)], [("Cash", p)], profile=PROFILE,
+                                                 discount_reason="TEST P48 cashier asks for more than his cap"))[1]
     opening = try_setup("manager shift on profile B", lambda: open_shift(PROFILE_B, M, user=MANAGER))
     disc = MAX_DISC + 5
-    ok, r = api("submit_invoice", sess=M, payload=sale([(sku, 1, disc)], [("Cash", round(p * (1 - disc / 100), 2))], profile=PROFILE_B))
-    over = api("submit_invoice", sess=M, payload=sale([(sku, 1, MAX_DISC_MANAGER + 5)], [("Cash", p)], profile=PROFILE_B))[1]
+    pay = [("Cash", round(p * (1 - disc / 100), 2))]
+    no_reason = api("submit_invoice", sess=M, payload=sale([(sku, 1, disc)], pay, profile=PROFILE_B))[1]
+    placeholder = api("submit_invoice", sess=M, payload=sale([(sku, 1, disc)], pay, profile=PROFILE_B, discount_reason="xxxxxxxxxx"))[1]
+    ok, r = api("submit_invoice", sess=M, payload=sale([(sku, 1, disc)], pay, profile=PROFILE_B,
+                                                       discount_reason="TEST P48 manager: end of line piece, small mark on the sleeve"))
+    over = api("submit_invoice", sess=M, payload=sale([(sku, 1, MAX_DISC_MANAGER + 5)], [("Cash", p)], profile=PROFILE_B,
+                                                      discount_reason="TEST P48 manager above his own cap"))[1]
     inv = get_doc("Sales Invoice", r["invoice"]) if ok else {}
-    R.check("P48_discount_cap_by_role", (cashier, bool(opening), (inv.get("docstatus"), inv.get("grand_total")) if ok else r, over),
-            ("DISCOUNT_OVER_LIMIT", True, (1, round(p * (1 - disc / 100), 2)), "DISCOUNT_OVER_LIMIT"))
+    R.check("P48_discount_cap_by_role", (cashier, bool(opening), no_reason, placeholder, (inv.get("docstatus"), inv.get("grand_total")) if ok else r, over),
+            ("DISCOUNT_OVER_LIMIT", True, "DISCOUNT_REASON_REQUIRED", "REASON_QUALITY", (1, round(p * (1 - disc / 100), 2)), "DISCOUNT_OVER_LIMIT"))
 
 
 @test
