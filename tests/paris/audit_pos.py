@@ -4,7 +4,7 @@ Runs on the throwaway CI site (ERPNext 16.60.0 on MariaDB) through REST, as real
   AC3  TEST cashier, POS Profile "TEST AUDIT BR4 T2"  (same warehouse: a second terminal of the same branch)
   AC2  TEST cashier, POS Profile "TEST AUDIT BR5"     (warehouse TEST-WH-BR5: another branch)
   AM1  TEST branch manager of BR4 (cashier roles + PARIS Branch Manager), own profile "TEST AUDIT BR4 M"
-  AACC TEST accountant (Accounts User), AACM TEST chief accountant (Accounts Manager), AOWN TEST owner (System Manager)
+  AACC TEST accountant (Accounts User), AACM TEST chief accountant (Accounts Manager + Accounts User), AOWN TEST owner (System Manager)
   AC4, AC6, AC7 TEST cashiers of BR4 on their own profiles (fresh shifts for the cash-out limit tests, D-025 #5)
 Administrator only prepares TEST masters and reads results. Synthetic TEST data only.
 Owner decisions D-025 (#1 no POS sale outside the cashier flow, #2 branch separation and approved cross-branch returns,
@@ -272,7 +272,7 @@ for u in (AC1, AC2, AC3, AC4, AC6, AC7):
     ensure_user(u, CASHIER_ROLES, PW[u])
 ensure_user(AM1, CASHIER_ROLES + [APPROVER_ROLE], PW[AM1])
 ensure_user(AACC, ["Accounts User"], PW[AACC])
-ensure_user(AACM, ["Accounts Manager"], PW[AACM])
+ensure_user(AACM, ["Accounts Manager", "Accounts User"], PW[AACM])   # as ERPNext gives a chief accountant (a pure Accounts Manager cannot post a stock sale)
 ensure_user(AOWN, ["System Manager"], PW[AOWN])
 ensure_profile(P1, W, [AC1, AM1], AC1)      # AM1 is listed on BR4's main profile as its branch manager
 ensure_profile(P1T2, W, [AC3], AC3)
@@ -1040,7 +1040,7 @@ def C07_cash_out_limit_per_shift():
     lim1.append(out(api("cash_move", sess=C4, pos_profile=PL1, direction="out", amount=3, reason=REASON_OUT)))         # 1500.00: at the limit
     over = api("cash_move", sess=C4, pos_profile=PL1, direction="out", amount=1, reason=REASON_OUT)                     # 1501
     lim1.append(out(over))
-    lim1.append(out(api("cash_move", sess=C4, pos_profile=PL1, direction="in", amount=1000, reason=REASON_IN)))
+    lim1.append(out(api("cash_move", sess=C4, pos_profile=PL1, direction="in", amount=400, reason=REASON_IN)))        # under the per-move cap
     lim1.append(out(api("cash_move", sess=C4, pos_profile=PL1, direction="out", amount=1, reason=REASON_OUT)))
     own = [out(api("cash_move", sess=C6, pos_profile=PL2, direction="out", amount=CAP - 1, reason=REASON_OUT)) for _ in range(3)]
     third = get_list("PARIS Cash Move", ["name"], {"pos_profile": PL2, "approval_status": "Pending", "docstatus": 0})
@@ -1086,8 +1086,9 @@ def C09_cross_branch_approval_only_with_an_explicit_authority():
     ok, mv = api("cash_move", sess=C2, pos_profile=P2, direction="out", amount=CAP + 20, reason=REASON_OUT)
     name = mv["cash_move"] if ok else None
     t["without_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
-    st, txt = rest(OWN, "POST", "PARIS Branch Authority", {"user": AM1, "warehouse": wh(W2), "reason": "TEST covering BR5 this week"})
-    auth = json.loads(txt)["data"]["name"] if st < 400 else None
+    ra = OWN.post(f"{URL}/api/resource/PARIS Branch Authority", json={"user": AM1, "warehouse": wh(W2), "reason": "TEST covering BR5 this week"}, timeout=120)
+    st, txt = ra.status_code, ra.text[:300]
+    auth = ra.json()["data"]["name"] if st < 400 else None
     t["owner_creates_it_disabled"] = (st, get_doc("PARIS Branch Authority", auth)["enabled"] if auth else txt[:120])
     t["disabled_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
     t["owner_enables"] = put_as(OWN, f"PARIS Branch Authority/{auth}", {"enabled": 1}) if auth else None
@@ -1333,7 +1334,7 @@ def E06_gift_card_maximum():
     t["issue_above_max"] = out(api("gift_card_issue", pos_profile=P1, amount=GIFT_MAX + 0.01, mode_of_payment="Cash"))
     t["topup_above_max"] = out(api("gift_card_topup", pos_profile=P1, card_code=code, amount=0.01)) if code else r
     code2, _r2 = issue(GIFT_MAX - 100)
-    res = parallel([lambda x=x: api("gift_card_topup", sess=x, pos_profile=pr, card_code=code2, amount=60)
+    res = parallel([lambda x=x, pr=pr: api("gift_card_topup", sess=x, pos_profile=pr, card_code=code2, amount=60)
                     for x, pr in ((login(AC1, PW[AC1]), P1), (login(AC3, PW[AC3]), P1T2), (login(AC1, PW[AC1]), P1))])
     t["parallel_topups"] = (sorted(out(x) for x in res), card(code2))
     put_as(OWN, "PARIS Settings/PARIS Settings", {"gift_card_max_balance": 6000})
@@ -1591,7 +1592,7 @@ def G09_logged_exception_for_the_chief_accountant():
     t["accountant_user_exception"] = denied(rest(ACCS, "method", "paris_erp.pos_guard.exception_action", form={"invoice": draft, "action": "submit",
                                                                                                            "reason": REASON_TXT})[0]) if draft else None
     st, txt = rest(ACCM, "method", "paris_erp.pos_guard.exception_action", form={"invoice": draft, "action": "submit", "reason": REASON_TXT}) if draft else (0, "")
-    info(f"G09 exception submit: http {st} {txt[:200]}")
+    info(f"G09 exception submit: http {st} {txt[:160]}")
     t["exception_submit"] = (st, get_doc("Sales Invoice", draft)["docstatus"] if draft else None)
     logs = audit_logs(reference_name=draft or "-", event="pos_exception")
     lg = logs[0] if logs else {}
@@ -1603,9 +1604,18 @@ def G09_logged_exception_for_the_chief_accountant():
             "account_for_change_amount": ACC["Cash"], "docstatus": 1, "paris_exception_reason": "TEST manual sale keyed in by head office",
             "items": [{"item_code": s, "qty": 1, "price_list_rate": p, "rate": p, "warehouse": wh(W)}],
             "payments": [{"mode_of_payment": "Cash", "amount": p, "account": ACC["Cash"]}]}
-    st2, txt2 = rest(ACCM, "POST", "Sales Invoice", body)
-    name2 = json.loads(txt2)["data"]["name"] if st2 < 400 else None
-    info(f"G09 REST sale with reason: http {st2} {txt2[:160]}")
+    r2 = ACCM.post(f"{URL}/api/resource/Sales Invoice", json=body, timeout=300)
+    st2 = r2.status_code
+    name2 = r2.json()["data"]["name"] if st2 < 400 else None
+    info(f"G09 REST sale with reason: http {st2} {' '.join(r2.text.split())[:300]}")
+    # Observation only (no check): what a chief accountant holding ONLY Accounts Manager meets in ERPNext itself
+    pure = "aud.puream@test.example"
+    try_setup("pure Accounts Manager", lambda: ensure_user(pure, ["Accounts Manager"], PW[AACM]))
+    s3, p3 = take()
+    r3 = login(pure, PW[AACM]).post(f"{URL}/api/resource/Sales Invoice", timeout=300, json=dict(body, items=[{"item_code": s3, "qty": 1, "price_list_rate": p3,
+                                                                                                         "rate": p3, "warehouse": wh(W)}],
+                                                                                          payments=[{"mode_of_payment": "Cash", "amount": p3, "account": ACC["Cash"]}]))
+    info(f"G09 observation, Accounts Manager without Accounts User: http {r3.status_code} {' '.join(re.sub(r'<[^>]+>', '', r3.text).split())[:600]}")
     t["rest_sale_with_reason"] = (st2, [(x["event"], x["user"], x["reason"]) for x in audit_logs(reference_name=name2 or "-")])
     lname = lg.get("name") or "-"
     t["chief_accountant_edits_log"] = denied(rest(ACCM, "PUT", f"PARIS Audit Log/{lname}", {"reason": "TEST nothing"})[0])
