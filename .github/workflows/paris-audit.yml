@@ -147,6 +147,11 @@ jobs:
       - name: Independent review 7 attacks (tests/paris/review7_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review7_attacks.py
+      - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bash -c 'cd /home/frappe/frappe-bench/apps && python3 - . frappe erpnext' < tests/paris/scan_aggregates.py > /tmp/scan.json || true
+          python3 tests/paris/aggregate_scan_check.py /tmp/scan.json
       - name: Review 3 screenshots
         if: always()
         uses: actions/upload-artifact@v4
