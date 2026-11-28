@@ -19,6 +19,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
         "branch": branch or (frappe.db.get_value("POS Profile", pos_profile, "warehouse") if pos_profile else None), "reason": cstr(reason)[:2000] or None,
         "logged_at": now_datetime(), "details": json.dumps(details or {}, default=str, ensure_ascii=False, indent=1)})
     doc.flags.ignore_permissions = True
+    doc.flags.ignore_links = True       # the logged document may be one being inserted in this same transaction
     doc.flags.paris_audit_log = True
     doc.insert()
     return doc.name
