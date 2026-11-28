@@ -21,6 +21,15 @@ GUARDED = (
     "frappe.desk.reportview.export_query",
     "frappe.desk.reportview.get_sidebar_stats",
     "frappe.desk.listview.get_group_by_count",
+    "frappe.desk.doctype.number_card.number_card.get_result",
+    "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+    "frappe.desk.reportview.get_stats",
+    "frappe.desk.reportview.get_filter_dashboard_data",
+    "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count",
+    "frappe.desk.notifications.get_open_count",
+    "frappe.core.doctype.data_import.data_import.get_export_count",
+    "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
 )
 
 
@@ -92,6 +101,52 @@ def listview_group_by_count(**kwargs):
     return _guarded_original(GUARDED[10], kwargs)
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def number_card_get_result(**kwargs):
+    return _guarded_original(GUARDED[11], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def number_card_percentage_difference(**kwargs):
+    return _guarded_original(GUARDED[12], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def dashboard_chart_get(**kwargs):
+    return _guarded_original(GUARDED[13], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def reportview_get_stats(**kwargs):
+    return _guarded_original(GUARDED[14], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def reportview_filter_dashboard_data(**kwargs):
+    return _guarded_original(GUARDED[15], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def workflow_state_count(**kwargs):
+    return _guarded_original(GUARDED[16], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def notifications_open_count(**kwargs):
+    return _guarded_original(GUARDED[17], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def data_import_export_count(**kwargs):
+    return _guarded_original(GUARDED[18], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def erpnext_warehouse_stock_value(**kwargs):
+    return _guarded_original(GUARDED[19], kwargs)
+
+
 WRAPPERS = dict(zip(GUARDED, ("closing_get_invoices", "closing_make_from_opening", "closing_get_cashiers", "merge_log_get_pos_invoices",
                               "query_report_run", "query_report_export_query", "prepared_report_make", "prepared_report_queued",
-                              "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count")))
+                              "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count",
+                              "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value")))

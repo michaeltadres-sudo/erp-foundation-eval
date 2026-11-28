@@ -26,6 +26,8 @@ CONFUSABLES = str.maketrans({
     "ω": "w", "γ": "y", "μ": "u",
 })
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
+# Review 6 R6-3: Arabic tatweel (U+0640) and diacritics (U+064B-U+065F, U+0670) are removed too.
+ZERO_WIDTH.update(dict.fromkeys([0x0640, 0x0670, *range(0x064B, 0x0660)], None))
 # Filler: words and phrases that say nothing, in English and Arabic, and runs of keys along a keyboard row.
 FILLER_WORDS = {"lorem", "ipsum", "dolor", "sit", "amet", "blah", "bla", "etc", "whatever", "something", "stuff", "nothing", "none",
                 "na", "nil", "null", "xyz", "foo", "bar", "baz", "hello", "hi", "حاجة", "اي", "أي", "اى", "كلام",

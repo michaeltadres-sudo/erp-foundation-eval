@@ -38,6 +38,37 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Independent review 6 fixes (R6-1, R6-3) — implementation on `paris-audit`
+- **R6-1 aggregates built on the server.** Frappe 16 offers no supported hook at query execution that sees the
+  executed fields: `permission_query_conditions` (the only per-query hook, in both `frappe.model.db_query` and
+  `frappe.database.query.Engine`) receives the user and doctype only. Without editing core (or monkey-patching it, which
+  we do not do), the request-side check (fields / fieldname / pluck / group_by / distinct, every route) and the
+  money-doctype query hook stay, and the whitelisted methods that build an aggregate **on the server** are guarded at
+  the method (`blind.SERVER_AGGREGATE_METHODS`, refused to a blind cashier; `override_whitelisted_methods` →
+  `paris_erp/overrides.py`, every route). They were found by an AST scan of the frappe and erpnext version-16 sources
+  (16.61.0; the CI runs 16.60.x) for `@frappe.whitelist` methods taking a doctype / chart / card and an aggregate,
+  field or group-by input (43 hits). Guarded now:
+  `frappe.desk.doctype.number_card.number_card.get_result`, `...number_card.get_percentage_difference`,
+  `frappe.desk.doctype.dashboard_chart.dashboard_chart.get`, `frappe.desk.reportview.get_stats`,
+  `frappe.desk.reportview.get_filter_dashboard_data`, `frappe.workflow.doctype.workflow.workflow.get_workflow_state_count`,
+  `frappe.desk.notifications.get_open_count`, `frappe.core.doctype.data_import.data_import.get_export_count`,
+  `erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get` (in addition to
+  review 3: closing helpers, query_report run / export, prepared reports, reportview export / sidebar stats, listview
+  group-by count). Other scan hits are already covered or carry no money aggregate: `frappe.client.get_list` /
+  `get_value` / `frappe.desk.calendar.get_events` / `frappe.www.list.get_list_data` (field specs in the request: request
+  check and query hook), `frappe.client.get_count` (a count, open by design), link-search queries of
+  `erpnext.controllers.queries` and of account / journal entry / RFQ / material request (search results, no totals),
+  `payment_entry.get_payment_entry` / `get_reference_details`, `journal_entry.get_payment_entry_against_order`,
+  `unreconcile_payment.*`, `production_plan.get_items_for_material_requests` (need accounting / manufacturing rights a
+  cashier lacks), form / print / customize helpers (`save_report`, `download_multi_pdf`, `create_custom_format`,
+  `grid_import.*`, `get_data_for_custom_field`, `customize_form.*`, `global_search_settings.*`,
+  `automation_engine.get_param_options`, `client.get_password` / `get_single_value` / `set_value`). **Residual:** a new
+  Frappe / ERPNext whitelisted method that builds an aggregate on the server would need adding to the list; the scan
+  script is the check to repeat on each upgrade.
+- **R6-3** tatweel (U+0640) and Arabic diacritics (U+064B-U+065F, U+0670) are removed before the reason rules.
+- **R6-2 recorded only (owner decision pending):** allow-list versus deny-list for users listed on a POS Profile
+  without the PARIS Cashier role (review 6 F2c: HR Manager, Purchase User, Website Manager are not on the deny-list).
+
 ## Independent review 5 fixes (F1b, F2, F4) — implementation on `paris-audit`
 - **F1b aggregates in any syntax.** `blind._spec_aggregate` treats as an aggregate any field spec with a function in text
   (`sum(x)`, `SUM(x) as t`, `distinct x`), any Frappe 16 dict spec (`{"SUM": "x"}`, `{"COUNT": "*"}`, alias dicts),

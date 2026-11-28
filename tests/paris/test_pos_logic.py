@@ -215,3 +215,12 @@ def test_PU27_two_letter_pieces_arabic_keyboard_and_arabic_no_reason_phrases(tex
                                   "customer brought the receipt and the tag is still on"])
 def test_PU27b_real_reasons_with_common_words_pass(text):
     assert _rules().problem(text, 5) is None, text
+
+
+@pytest.mark.parametrize("text", ["مـش عـارف لـيـه",
+                                  "مُش عَارِف ليه بقى"])
+def test_PU28_tatweel_and_diacritics_do_not_hide_a_filler(text):
+    """Review 6 R6-3: tatweel (U+0640) and Arabic diacritics (U+064B-U+065F, U+0670) are removed before the rules."""
+    R = _rules()
+    assert R.problem(text, 5)[0] == "REASON_QUALITY", text
+    assert "ـ" not in R.normalize(text) and not any("ً" <= c <= "ٟ" or c == "ٰ" for c in R.normalize(text))

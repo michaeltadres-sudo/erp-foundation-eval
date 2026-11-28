@@ -141,9 +141,12 @@ jobs:
       - name: Independent review 5 attacks (tests/paris/review5_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review5_attacks.py
-      - name: Independent review 6 attacks (F1b query guard, F2 deny-list, Arabic reasons; tests/paris/review6_attacks.py, paris-review2 only)
+      - name: Independent review 6 attacks (tests/paris/review6_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review6_attacks.py
+      - name: Independent review 7 attacks (dashboard chart payloads, server-side aggregates, scan-derived routes; paris-review2 only)
+        if: always()
+        run: python3 tests/paris/review7_attacks.py
       - name: Review 3 screenshots
         if: always()
         uses: actions/upload-artifact@v4
