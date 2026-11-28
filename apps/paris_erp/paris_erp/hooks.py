@@ -12,3 +12,17 @@ after_install = "paris_erp.install.after_install"
 # Exported/imported with `bench export-fixtures` / install / migrate.
 # Every field carries module "PARIS ERP", so `uninstall-app` removes it again.
 fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
+
+# POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting
+# happens in before_submit and the reversal in before_cancel.
+doc_events = {
+    "POS Closing Entry": {
+        "before_submit": "paris_erp.cash_difference.before_submit",
+        "on_submit": "paris_erp.cash_difference.on_submit",
+        "before_cancel": "paris_erp.cash_difference.before_cancel",
+        "on_cancel": "paris_erp.cash_difference.on_cancel",
+    },
+    "Journal Entry": {
+        "before_cancel": "paris_erp.cash_difference.block_direct_je_cancel",
+    },
+}

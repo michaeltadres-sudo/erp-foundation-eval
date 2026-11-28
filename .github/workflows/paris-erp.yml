@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-erp-${{ github.ref }}
+  group: paris-erp-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   static:
