@@ -201,3 +201,17 @@ def test_PU26_filler_homoglyphs_keyboard_runs_and_two_words_are_refused(text):
 @pytest.mark.parametrize("text", ["customer changed mind 1", "last piece, small stain on the sleeve", "العميل دفع مرتين والفاتورة ملغاة"])
 def test_PU26b_real_reasons_still_pass(text):
     assert _rules().problem(text, 5) is None, text
+
+
+@pytest.mark.parametrize("text", ["ab cd ef gh", "ضصث شسي ئءؤ", "مش عارف ليه بقى",
+                                  "اي حاجة وخلاص", "i dont know why"])
+def test_PU27_two_letter_pieces_arabic_keyboard_and_arabic_no_reason_phrases(text):
+    """Review 5 F4: reasons made only of 1-2 letter pieces, Arabic keyboard runs and Arabic / English 'I don't know'
+    phrases are refused. (Residual: three real but empty words still pass; the owner's daily review is the control.)"""
+    assert _rules().problem(text, 5)[0] in ("REASON_QUALITY", "REASON_REQUIRED"), text
+
+
+@pytest.mark.parametrize("text", ["لا يوجد مكان في المخزن للبضاعة",
+                                  "customer brought the receipt and the tag is still on"])
+def test_PU27b_real_reasons_with_common_words_pass(text):
+    assert _rules().problem(text, 5) is None, text

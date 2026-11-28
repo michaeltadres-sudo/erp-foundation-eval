@@ -345,7 +345,12 @@ def E01_control_changes_are_exceptions():
     if ok:
         entry = get_list("PARIS Gift Card Entry", ["name"], {"gift_card": g["card_code"], "entry_type": "Issue"})[0]["name"]
         n0 = len(audit_rows(reference_name=entry))
-        ok2, c = api("gift_card_cancel_entry", SS["m1"], entry=entry)
+        bal0 = get_doc("PARIS Gift Card", g["card_code"])["balance"]
+        okn, cn = api("gift_card_cancel_entry", SS["m1"], entry=entry)          # no reason: refused, nothing changes (D-027 B lead decision)
+        t["cancel_without_reason_refused_unchanged"] = (not okn) and get_doc("PARIS Gift Card", g["card_code"])["balance"] == bal0 \
+            and len(audit_rows(reference_name=entry)) == n0
+        info(f"E01 gift card cancel without a reason: {cn}")
+        ok2, c = api("gift_card_cancel_entry", SS["m1"], entry=entry, reason="sold to the wrong customer, card never handed over")
         t["manager_cancels_gift_card_issue"] = "ALLOWED" if ok2 else c
         t["gift_card_cancel_logged"] = len(audit_rows(reference_name=entry)) > n0
     # an accountant cancels a posted cash move by REST
@@ -362,8 +367,8 @@ def E01_control_changes_are_exceptions():
     t["manager_sets_credit_limit"] = word(r.status_code)
     t["credit_limit_logged"] = len(audit_rows(reference_name=CANARY)) > n0 if r.status_code < 400 else True
     info(f"E01 {t} (customer had {cust.get('credit_limits')})")
-    R.check("E01_control_changes_are_exceptions", {k: v for k, v in t.items() if k.endswith("logged")},
-            {k: True for k in t if k.endswith("logged")})
+    R.check("E01_control_changes_are_exceptions", {k: v for k, v in t.items() if k.endswith("logged") or k.endswith("unchanged")},
+            {k: True for k in t if k.endswith("logged") or k.endswith("unchanged")})
 
 
 @test
@@ -413,7 +418,8 @@ def E03_reason_quality_bypasses():
     t = {}
     for k, txt in REASONS.items():
         ok, a = api("request_return_approval", SS["pc"], pos_profile=P4, original_invoice=INV5B, reason=txt)
-        t[k] = "accepted" if ok else a
+        t[k] = "accepted" if ok else "refused"      # (review 5: the refusal code was compared with the word "refused"; test fix)
+        info(f"E03 {k}: {'accepted' if ok else a}")
     info(f"E03 {t}")
     R.check("E03_reason_quality_bypasses", t, {k: ("accepted" if k.startswith("numbered_repeat") else "refused") for k in t})
 
