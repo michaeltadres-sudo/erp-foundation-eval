@@ -26,7 +26,9 @@ CASHIER = "cashier@test.example"
 # Least privilege (review finding 2): no Accounts User/Manager, so the cashier cannot create a Journal Entry.
 # ERPNext lets only Accounts User/Manager create Sales Invoices, so a TEST role grants exactly that plus POS Profile read.
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
 CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
 FIELDS = ["Company-paris_cash_difference_account", "POS Closing Entry-paris_cash_difference_je", "Journal Entry-paris_pos_closing_entry"]
 CLOSE = "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices"

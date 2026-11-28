@@ -41,7 +41,9 @@ REASON_OUT, REASON_IN = "TEST Petty Expenses", "TEST Change Float"
 OPENING_CASH = 500.0
 CASHIER, CASHIER2, MANAGER = "pos.cashier@test.example", "pos.cashier2@test.example", "pos.manager@test.example"
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]          # as PR #1 (CD11)
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
 CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
 APPROVER_ROLE = "PARIS Branch Manager"
 today = datetime.date.today().isoformat()

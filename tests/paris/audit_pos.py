@@ -48,7 +48,9 @@ AC1, AC2, AC3, AM1 = "aud.cashier1@test.example", "aud.cashier2@test.example", "
 AACC, AACM, AOWN = "aud.accountant@test.example", "aud.chiefaccountant@test.example", "aud.owner@test.example"
 AC4, AC6, AC7 = "aud.cashier4@test.example", "aud.cashier6@test.example", "aud.cashier7@test.example"
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]          # as PR #1 (CD11) and PR #2 (P42)
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
 # + print: a cashier prints his own receipts (D-026 #2 keeps that open; G11b checks it)
 CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit", "print"], "POS Profile": ["read"]}
 APPROVER_ROLE = "PARIS Branch Manager"
@@ -1897,7 +1899,7 @@ def G12_cashier_never_holds_an_accountant_role():
     hr = {"doctype": "Has Role", "parent": AC1, "parenttype": "User", "parentfield": "roles", "role": "Accounts Manager"}
     t["owner_insert_has_role"] = denied(rest(OWN, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
     t["manager_insert_has_role"] = denied(rest(M1, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
-    row = get_list("Has Role", ["name"], {"parent": AC1, "parenttype": "User", "role": "Stock User"}, parent="User")
+    row = get_list("Has Role", ["name"], {"parent": AC1, "parenttype": "User", "role": "PARIS Cashier"}, parent="User")
     rn = row[0]["name"] if row else "-"
     t["owner_set_value_has_role"] = denied(rest(OWN, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
                                                                                               "value": "Accounts User"})[0])

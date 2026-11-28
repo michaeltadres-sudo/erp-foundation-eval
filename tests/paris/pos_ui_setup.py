@@ -23,7 +23,9 @@ MAX_DISC = 15
 # D-025 #6 makes the accountants (Accounts User) readers of the expected drawer amount, so a cashier holding Accounts
 # User would not have a blind count: the screen's cashier must be a plain cashier.
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]
+# Review 2 P01 / D-027: the dedicated least-privilege PARIS Cashier role (permissions set by the app's install); no Sales
+# User, Sales Manager or Stock User, which let a cashier move stock without a sale.
+CASHIER_ROLES = ["PARIS Cashier"]
 CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
 
 

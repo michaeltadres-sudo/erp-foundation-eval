@@ -19,6 +19,7 @@ Invoice: ERPNext's own make_sales_return checks read permission on the original 
 then make the approved cross-branch return (D-025 #2) impossible without changing ERPNext. The has_permission hook
 grants that one read only inside the cashier API, for the original invoice of an approved return (grant_read)."""
 import frappe
+from frappe import _
 from frappe.utils import getdate, today
 
 MANAGER_ROLE = "PARIS Branch Manager"
@@ -145,6 +146,88 @@ def profile_of_doc(doc):
     if dt == "PARIS Return Approval":
         return doc.get("receiving_pos_profile")
     return None
+
+
+# Stock documents (review 2, P01 / Q01 / Q03): scoped by warehouse for a branch-restricted user.
+WAREHOUSE_FIELDS = {  # doctype: (parent warehouse fields, child table doctype, child warehouse fields)
+    "Stock Ledger Entry": (("warehouse",), None, ()),
+    "Bin": (("warehouse",), None, ()),
+    "Stock Entry": (("from_warehouse", "to_warehouse"), "Stock Entry Detail", ("s_warehouse", "t_warehouse")),
+    "Delivery Note": (("set_warehouse",), "Delivery Note Item", ("warehouse",)),
+    "Sales Order": (("set_warehouse",), "Sales Order Item", ("warehouse",)),
+    "Stock Reconciliation": (("set_warehouse",), "Stock Reconciliation Item", ("warehouse",)),
+}
+
+
+def warehouses_of_doc(doc):
+    pf, child, cf = WAREHOUSE_FIELDS[doc.doctype]
+    out = {doc.get(f) for f in pf}
+    if child:
+        for row in doc.get("items") or []:
+            out.update(row.get(f) for f in cf)
+    return {w for w in out if w}
+
+
+def has_permission_by_warehouse(doc, ptype=None, user=None, **kwargs):
+    """A branch-restricted user touches a stock document only if all its warehouses are in his branches."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return True
+    whs = warehouses_of_doc(doc)
+    return bool(whs) and whs <= set(user_branches(user))
+
+
+def q_by_warehouse(user=None, doctype=None):
+    user = user or frappe.session.user
+    if not doctype or not is_restricted(user):
+        return ""
+    allowed = _in_list(user_branches(user))
+    if not allowed:
+        return "1=0"
+    pf, child, cf = WAREHOUSE_FIELDS[doctype]
+    parent = " and ".join(f"ifnull(`tab{doctype}`.`{f}`, '') in ('', {allowed})" for f in pf)
+    cond = f"({parent})"
+    if child:
+        bad = " or ".join(f"ifnull(c.`{f}`, '') not in ('', {allowed})" for f in cf)
+        cond += (f" and not exists (select 1 from `tab{child}` c where c.parent = `tab{doctype}`.`name` and ({bad}))"
+                 f" and (exists (select 1 from `tab{child}` c2 where c2.parent = `tab{doctype}`.`name`)"
+                 f" or {' or '.join(f'`tab{doctype}`.`{f}` in ({allowed})' for f in pf)})")
+    return cond
+
+
+def guard_stock_document(doc, method=None):
+    """Review 2, P01 / P02 (D-025 #1, D-027 priority): stock leaves a branch only through a sale or a return of the
+    cashier API. A branch-restricted user creates, changes, submits, cancels or deletes no Stock Entry, Delivery Note,
+    Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+        return
+    if is_restricted(frappe.session.user):
+        frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
+                       "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
+
+
+def q_stock_ledger_entry(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Ledger Entry")
+
+
+def q_bin(user=None, doctype=None):
+    return q_by_warehouse(user, "Bin")
+
+
+def q_stock_entry(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Entry")
+
+
+def q_delivery_note(user=None, doctype=None):
+    return q_by_warehouse(user, "Delivery Note")
+
+
+def q_sales_order(user=None, doctype=None):
+    return q_by_warehouse(user, "Sales Order")
+
+
+def q_stock_reconciliation(user=None, doctype=None):
+    return q_by_warehouse(user, "Stock Reconciliation")
 
 
 def has_permission(doc, ptype=None, user=None, **kwargs):

@@ -75,15 +75,65 @@ def ensure_roles():
             frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 
 
+# Review 2 (P01, Q11): the PARIS Cashier is a dedicated least-privilege role: no Sales User, no Stock User, no Sales
+# Manager. It reads and writes only what the cashier API does with the cashier's own permissions (Sales Invoice, the
+# shift documents, a new customer and its contact) and reads the masters ERPNext's sale validation checks.
+CASHIER_ROLE = "PARIS Cashier"
+CASHIER_PERMS = {
+    "Sales Invoice": ("read", "write", "create", "submit", "print"),
+    "POS Opening Entry": ("read", "write", "create", "submit"),
+    "POS Closing Entry": ("read", "write", "create", "submit"),
+    "POS Profile": ("read", "select"),
+    "Customer": ("read", "create", "select"),
+    "Contact": ("read", "create", "write", "select"),
+    "Item": ("read", "select"), "Item Price": ("read",), "Item Group": ("read", "select"), "Price List": ("read", "select"),
+    "Warehouse": ("read", "select"), "Company": ("read", "select"), "Mode of Payment": ("read", "select"), "Account": ("select",),
+    "UOM": ("read", "select"), "Currency": ("read", "select"), "Loyalty Program": ("read", "select"),
+    "Customer Group": ("read", "select"), "Territory": ("read", "select"),
+}
+# A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
+MANAGER_PERMS = {"Customer": ("read", "write", "select")}
+
+
+def _rules():
+    out = {}
+    for dt, ptypes in CASHIER_PERMS.items():
+        out[(dt, CASHIER_ROLE, 0)] = ptypes
+    for dt, ptypes in MANAGER_PERMS.items():
+        out[(dt, APPROVER_ROLE, 0)] = ptypes
+    return out
+
+
+def ensure_role_perms():
+    from frappe.permissions import add_permission, update_permission_property
+
+    for (dt, role, level), ptypes in _rules().items():
+        if not frappe.db.exists("DocType", dt) or not frappe.db.exists("Role", role):
+            continue
+        if not frappe.db.exists("Custom DocPerm", {"parent": dt, "role": role, "permlevel": level, "if_owner": 0}):
+            add_permission(dt, role, level)
+        for ptype in ptypes:
+            update_permission_property(dt, role, level, ptype, 1, validate=False)
+    frappe.clear_cache()
+
+
+def remove_role_perms():
+    for (dt, role, level), _p in _rules().items():
+        for name in frappe.get_all("Custom DocPerm", filters={"parent": dt, "role": role, "permlevel": level}, pluck="name"):
+            frappe.delete_doc("Custom DocPerm", name, ignore_permissions=True, force=True)
+
+
 def after_install():
     ensure_custom_fields()
     ensure_settings_default()
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
+    ensure_role_perms()
 
 
 def after_migrate():
     ensure_roles()
+    ensure_role_perms()
     ensure_settings_default()
 
 
@@ -92,6 +142,7 @@ def before_uninstall():
     from paris_erp.branch import remove_user_permissions
 
     remove_user_permissions()
+    remove_role_perms()
 
 
 def after_uninstall():

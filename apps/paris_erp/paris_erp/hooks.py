@@ -75,6 +75,9 @@ doc_events = {
     "Role Profile": {
         "validate": "paris_erp.roles.validate_role_profile",
     },
+    # review 2, P01 / P02, D-027: no stock document by branch staff (branch.guard_stock_document)
+    **{dt: {ev: "paris_erp.branch.guard_stock_document" for ev in ("validate", "before_submit", "before_cancel", "on_trash")}
+       for dt in ("Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request")},
 }
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
@@ -101,6 +104,14 @@ permission_query_conditions = {
     "PARIS Return Approval": "paris_erp.branch.q_return_approval",
 }
 has_permission = {dt: "paris_erp.branch.has_permission" for dt in permission_query_conditions}
+# Stock documents by warehouse (review 2, P01 / Q01 / Q03): a branch user sees only his branches' stock.
+permission_query_conditions.update({
+    "Stock Ledger Entry": "paris_erp.branch.q_stock_ledger_entry", "Bin": "paris_erp.branch.q_bin",
+    "Stock Entry": "paris_erp.branch.q_stock_entry", "Delivery Note": "paris_erp.branch.q_delivery_note",
+    "Sales Order": "paris_erp.branch.q_sales_order", "Stock Reconciliation": "paris_erp.branch.q_stock_reconciliation",
+})
+has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt in
+                       ("Stock Ledger Entry", "Bin", "Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation")})
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
 page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
