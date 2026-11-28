@@ -1,0 +1,45 @@
+[
+ {
+  "doctype": "Custom Field",
+  "name": "Company-paris_cash_difference_account",
+  "dt": "Company",
+  "module": "PARIS ERP",
+  "fieldname": "paris_cash_difference_account",
+  "fieldtype": "Link",
+  "options": "Account",
+  "label": "PARIS Cash Difference Account",
+  "description": "Ledger account that receives POS closing cash shortages (debit) and excesses (credit). Required while PARIS Settings > Post POS cash difference is on.",
+  "insert_after": "write_off_account",
+  "read_only": 0,
+  "no_copy": 0,
+  "search_index": 0
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "POS Closing Entry-paris_cash_difference_je",
+  "dt": "POS Closing Entry",
+  "module": "PARIS ERP",
+  "fieldname": "paris_cash_difference_je",
+  "fieldtype": "Link",
+  "options": "Journal Entry",
+  "label": "PARIS Cash Difference Journal Entry",
+  "insert_after": "pos_opening_entry",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Journal Entry-paris_pos_closing_entry",
+  "dt": "Journal Entry",
+  "module": "PARIS ERP",
+  "fieldname": "paris_pos_closing_entry",
+  "fieldtype": "Link",
+  "options": "POS Closing Entry",
+  "label": "PARIS POS Closing Entry",
+  "insert_after": "voucher_type",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 1
+ }
+]

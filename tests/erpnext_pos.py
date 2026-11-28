@@ -154,9 +154,26 @@ inc = {a["name"] for a in get_list("Account", ["name"], {"root_type": "Income", 
 R.check("F_session_journal_entry_posted", len(gl) > 0, True)
 R.check("F_entry_balanced", round(sum(g["debit"] - g["credit"] for g in gl), 2), 0.0)
 R.check("F_income_equals_net_sales", round(sum(g["credit"] - g["debit"] for g in gl if g["account"] in inc), 2), float(P.NET_SALES + extra))
-short = [g for g in gl if "ifference" in g["account"] or "rite" in g["account"] or g["voucher_type"] == "Journal Entry"]
-print("INFO erpnext possible cash shortage postings: " + str([(g["account"], g["debit"], g["credit"], g["voucher_type"]) for g in short])[:400])
-R.check("F_cash_shortage_booked", len(short) > 0, True)
+LINK = "Journal Entry-paris_pos_closing_entry"   # custom field of the paris_erp app
+if get_list("Custom Field", ["name"], {"name": LINK}):
+    # Strict: exactly one submitted Journal Entry linked to THIS closing, whose ledger rows are exactly
+    # {Cash Difference Dr 20, cash Cr 20}; the closing must link back to it.
+    diff_acc = comp.get("paris_cash_difference_account") or get_doc("Company", COMPANY).get("paris_cash_difference_account")
+    jes = get_list("Journal Entry", ["name"], {"paris_pos_closing_entry": cl["name"], "docstatus": 1})
+    je_gl = get_list("GL Entry", ["account", "debit", "credit"], {"voucher_type": "Journal Entry", "is_cancelled": 0,
+                                                                  "voucher_no": ["in", [j["name"] for j in jes]]}) if jes else []
+    got = sorted((g["account"], g["debit"], g["credit"]) for g in je_gl)
+    want = sorted([(diff_acc or "(PARIS Cash Difference Account not set)", float(P.COUNTED_SHORT), 0.0),
+                   (ACC["Cash"], 0.0, float(P.COUNTED_SHORT))])
+    print(f"INFO erpnext cash shortage journal entries linked to {cl['name']}: {[j['name'] for j in jes]} ledger rows: {got}")
+    R.check("F_cash_shortage_booked", (len(jes), got), (1, want))
+    R.check("F_cash_shortage_linked_to_closing", (len(jes) == 1 and cl.get("paris_cash_difference_je") == jes[0]["name"]), True)
+else:
+    # Fallback, only while the custom field does not exist (stock ERPNext): the original check, unchanged.
+    short = [g for g in gl if "ifference" in g["account"] or "rite" in g["account"] or g["voucher_type"] == "Journal Entry"]
+    print("INFO erpnext possible cash shortage postings: " + str([(g["account"], g["debit"], g["credit"], g["voucher_type"]) for g in short])[:400])
+    R.check("F_cash_shortage_booked", len(short) > 0, True)
+    R.check("F_cash_shortage_linked_to_closing", f"custom field {LINK} absent", "linked")
 R.check("K1_final_stock", delta(list(P.FINAL_STOCK_DELTA)), P.FINAL_STOCK_DELTA)
 R.not_tested("F_return_effect_on_profit", "cost of goods sold per order was not read in this run")
 R.not_tested("K1.8_connection_loss", "needs a person on the POS screen; an API run cannot cut the cashier's connection")
