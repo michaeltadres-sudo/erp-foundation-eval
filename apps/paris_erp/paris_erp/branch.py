@@ -84,10 +84,14 @@ def is_chain_wide(user=None):
 
 
 def is_restricted(user=None):
+    """Deny by default (review 2, Q06): every signed-in user is branch-restricted except the explicit chain-wide roles
+    (System Manager, Accounts Manager, Accounts User) and Administrator. A user on no POS Profile has no branch, so he
+    reads no branch document at all and makes no stock document (guard_stock_document). Any future stock / warehouse
+    role that must work across branches has to be added to CHAIN_WIDE_ROLES explicitly (an owner decision)."""
     user = user or frappe.session.user
-    if is_chain_wide(user):
-        return False
-    return bool(profiles_of_user(user)) or MANAGER_ROLE in _roles(user)
+    if user == "Guest":
+        return True
+    return not is_chain_wide(user)
 
 
 def allowed_profiles(user=None):
