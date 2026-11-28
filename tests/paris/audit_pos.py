@@ -313,6 +313,13 @@ def ret(invoice, lines, profile=P1, **extra):
                  "lines": [{"row": r, "qty": q} for r, q in lines]}, **extra)
 
 
+def party_net(invoice):
+    """Receivable left by a sale and all its returns (GL debit - credit of every voucher), 0.0 when settled."""
+    names = [invoice] + [r["name"] for r in returns_of(invoice)]
+    gl = get_list("GL Entry", ["debit", "credit"], {"voucher_no": ["in", names], "party_type": "Customer", "is_cancelled": 0})
+    return round(sum(g["debit"] - g["credit"] for g in gl), 2)
+
+
 def returns_of(invoice):
     return get_list("Sales Invoice", ["name", "grand_total"], {"return_against": invoice, "docstatus": 1})
 
@@ -456,7 +463,7 @@ def A07_credit_sale_refund_pays_back_only_what_was_paid():
     r = api("submit_return", payload=ret(s["invoice"], [(row, 1)])) if row else (False, s)
     R.check("A07_credit_sale_refund_pays_back_only_what_was_paid",
             (out((ok, s)), out(r), refunded(s["invoice"]) if ok else None, get_doc("Sales Invoice", s["invoice"])["outstanding_amount"] if ok else None,
-             get_doc("Sales Invoice", r[1]["return_invoice"])["outstanding_amount"] if r[0] else None),
+             party_net(s["invoice"]) if ok else None),
             ("created", "created", {"Cash": 100.0}, 0.0, 0.0))
 
 
@@ -466,11 +473,10 @@ def A07b_credit_sale_partial_refunds_reduce_the_debt_first():
     ok, s = api("submit_invoice", payload=sale([(sku, 2, 0)], [("Cash", 200)], customer=CRED))
     row = rows_of(s["invoice"])[0] if ok else None
     res = [out(api("submit_return", payload=ret(s["invoice"], [(row, 1)]))) for _ in range(2)] if row else [s]
-    rets = returns_of(s["invoice"]) if ok else []
     R.check("A07b_credit_sale_partial_refunds_reduce_the_debt_first",
             (res, refunded(s["invoice"]) if ok else None, get_doc("Sales Invoice", s["invoice"])["outstanding_amount"] if ok else None,
-             sorted(get_doc("Sales Invoice", r["name"])["outstanding_amount"] for r in rets)),
-            (["created", "created"], {"Cash": 200.0}, 0.0, [0.0, 0.0]))
+             party_net(s["invoice"]) if ok else None),
+            (["created", "created"], {"Cash": 200.0}, 0.0, 0.0))
 
 
 @test
@@ -680,10 +686,13 @@ def B07_loyalty_redemption_tampering():
 def B08_credit_limit_cannot_be_bypassed_with_the_offline_flag_online():
     """submit_invoice is the online path. A client that adds "offline": 1 to an online sale must not get the offline
     credit exemption (over-limit credit posted with no Sync Issue)."""
+    cust = customer("TEST Audit Credit B08", "01055500004")
+    set_limit(cust, 500)
     a, pa = take(min_qty=3)
-    unpaid = 3 * pa
-    online = out(api("submit_invoice", payload=sale([(a, 3, 0)], [("Cash", 1)], customer=CRED)))
-    pl = sale([(a, 3, 0)], [("Cash", 1)], customer=CRED, offline=1, offline_created_at=now())
+    a2, _ = take(min_qty=3)
+    unpaid = 3 * pa - 1
+    online = out(api("submit_invoice", payload=sale([(a, 3, 0)], [("Cash", 1)], customer=cust)))
+    pl = sale([(a2, 3, 0)], [("Cash", 1)], customer=cust, offline=1, offline_created_at=now())
     flagged = out(api("submit_invoice", payload=pl))
     b, pb = take(min_qty=3)
     pl2 = sale([(b, 3, 0)], [("Cash", 1)], customer_name="TEST Audit Nolimit", customer_phone="01055500999", offline=1, offline_created_at=now())
@@ -993,7 +1002,9 @@ def E05_gift_card_issue_fuzzing_and_cancel_after_spend():
 @test
 def F01_out_of_order_online_offline_race_and_clock_skew():
     (a, pa), (b, pb), (c, pc) = take(), take(), take()
-    late, early = offline([(a, 1, 0)], [("Cash", pa)], offline_created_at=now(-5)), offline([(b, 1, 0)], [("Cash", pb)], offline_created_at=now(-20))
+    start = datetime.datetime.strptime(str(get_doc("POS Opening Entry", SHIFT[P1])["period_start_date"])[:19], "%Y-%m-%d %H:%M:%S")
+    early_t = (start + datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")      # inside the shift, before "late"
+    late, early = offline([(a, 1, 0)], [("Cash", pa)], offline_created_at=now()), offline([(b, 1, 0)], [("Cash", pb)], offline_created_at=early_t)
     order = api("sync_offline", batch=[late, early])
     pl = sale([(c, 1, 0)], [("Cash", pc)])
     off = dict(pl, offline=1, offline_created_at=now())
