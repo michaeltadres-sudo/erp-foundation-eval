@@ -75,10 +75,13 @@ def api(method, sess=None, **data):
     if m and r.status_code < 500:
         return False, m.group(1)
     try:
-        et = r.json().get("exc_type") or ""
+        j = r.json()
+        et = j.get("exc_type") or ""
+        msg = " ".join(re.sub(r"<[^>]+>", " ", str(j.get("_server_messages") or j.get("exception") or "")).split())
+        msg = re.sub(r'[\\"\[\]{}]|message:|title:|indicator:|raise_exception: *\d|, *red', " ", msg)
     except ValueError:
-        et = ""
-    return False, f"http{r.status_code}:{et or ' '.join(r.text.split())[:60]}"
+        et, msg = "", " ".join(r.text.split())
+    return False, f"http{r.status_code}:{et}|{' '.join(msg.split())[:110]}"
 
 
 def refused(res):
@@ -452,8 +455,22 @@ def A07_credit_sale_refund_pays_back_only_what_was_paid():
     row = rows_of(s["invoice"])[0] if ok else None
     r = api("submit_return", payload=ret(s["invoice"], [(row, 1)])) if row else (False, s)
     R.check("A07_credit_sale_refund_pays_back_only_what_was_paid",
-            (out((ok, s)), out(r), refunded(s["invoice"]) if ok else None, get_doc("Sales Invoice", s["invoice"])["outstanding_amount"] if ok else None),
-            ("created", "created", {"Cash": 100.0}, 0.0))
+            (out((ok, s)), out(r), refunded(s["invoice"]) if ok else None, get_doc("Sales Invoice", s["invoice"])["outstanding_amount"] if ok else None,
+             get_doc("Sales Invoice", r[1]["return_invoice"])["outstanding_amount"] if r[0] else None),
+            ("created", "created", {"Cash": 100.0}, 0.0, 0.0))
+
+
+@test
+def A07b_credit_sale_partial_refunds_reduce_the_debt_first():
+    sku, p = take(min_qty=2, min_price=200)
+    ok, s = api("submit_invoice", payload=sale([(sku, 2, 0)], [("Cash", 200)], customer=CRED))
+    row = rows_of(s["invoice"])[0] if ok else None
+    res = [out(api("submit_return", payload=ret(s["invoice"], [(row, 1)]))) for _ in range(2)] if row else [s]
+    rets = returns_of(s["invoice"]) if ok else []
+    R.check("A07b_credit_sale_partial_refunds_reduce_the_debt_first",
+            (res, refunded(s["invoice"]) if ok else None, get_doc("Sales Invoice", s["invoice"])["outstanding_amount"] if ok else None,
+             sorted(get_doc("Sales Invoice", r["name"])["outstanding_amount"] for r in rets)),
+            (["created", "created"], {"Cash": 200.0}, 0.0, [0.0, 0.0]))
 
 
 @test
@@ -560,6 +577,11 @@ def _fuzz_lines(name, variants, key, base_ok_code):
     created = sorted(k for k, v in got.items() if v == "created")
     five = sorted(k for k, v in got.items() if str(v).startswith("http5"))
     info(f"{name} codes {got}")
+    for u in uuids:
+        for d in get_list("Sales Invoice", ["name", "grand_total", "paid_amount", "change_amount", "outstanding_amount", "discount_amount"],
+                          {"paris_client_uuid": u}):
+            it = get_doc("Sales Invoice", d["name"])["items"][0]
+            info(f"{name} created {d} line rate={it['rate']} price_list_rate={it['price_list_rate']} discount%={it['discount_percentage']}")
     return got, created, five, onhand(sku, W) - st0, sum(inv_count(u) for u in uuids)
 
 
@@ -660,11 +682,11 @@ def B08_credit_limit_cannot_be_bypassed_with_the_offline_flag_online():
     credit exemption (over-limit credit posted with no Sync Issue)."""
     a, pa = take(min_qty=3)
     unpaid = 3 * pa
-    online = out(api("submit_invoice", payload=sale([(a, 3, 0)], [], customer=CRED)))
-    pl = sale([(a, 3, 0)], [], customer=CRED, offline=1, offline_created_at=now())
+    online = out(api("submit_invoice", payload=sale([(a, 3, 0)], [("Cash", 1)], customer=CRED)))
+    pl = sale([(a, 3, 0)], [("Cash", 1)], customer=CRED, offline=1, offline_created_at=now())
     flagged = out(api("submit_invoice", payload=pl))
     b, pb = take(min_qty=3)
-    pl2 = sale([(b, 3, 0)], [], customer_name="TEST Audit Nolimit", customer_phone="01055500999", offline=1, offline_created_at=now())
+    pl2 = sale([(b, 3, 0)], [("Cash", 1)], customer_name="TEST Audit Nolimit", customer_phone="01055500999", offline=1, offline_created_at=now())
     newcust = out(api("submit_invoice", payload=pl2))
     issues = len(get_list("PARIS Sync Issue", ["name"], {"client_uuid": ["in", [pl["client_uuid"], pl2["client_uuid"]]]}))
     R.check("B08_credit_limit_cannot_be_bypassed_with_the_offline_flag_online",
@@ -882,6 +904,8 @@ def E01_concurrent_gift_card_use():
     redeems = get_list("PARIS Gift Card Entry", ["amount"], {"gift_card": code, "entry_type": "Redeem"})
     R.check("E01_concurrent_gift_card_use", (n <= 3, card(code), round(300 - 100 * n, 2), len(redeems) == n, reconcile_bad()),
             (True, round(300 - 100 * n, 2), card(code), True, []))
+    R.check("E01b_concurrent_gift_card_use_not_refused_as_ledger_mismatch",
+            (n, sorted(set(x for x in sts if x != "created"))), (3, ["GIFT_CARD_BALANCE"]))
     info(f"E01 statuses {sorted(sts)}")
 
 
@@ -1078,7 +1102,7 @@ def G02_cashier_grants_credit_or_manager_rights_to_themselves():
             {"customer_credit_limit": "denied", "own_roles": "denied", "profile_discount_cap": "denied", "profile_users": "denied",
              "item_price": "denied", "cash_move_cap": "denied", "settings": "denied", "is_manager_after": 0})
     if t["customer_credit_limit"] == "ALLOWED":
-        okc = api("submit_invoice", payload=sale([(take(min_price=200)[0], 1, 0)], [], customer=cid))
+        okc = api("submit_invoice", payload=sale([(take(min_price=200)[0], 1, 0)], [("Cash", 1)], customer=cid))
         info(f"G02 credit sale on the self-granted limit: {out(okc)}")
 
 
