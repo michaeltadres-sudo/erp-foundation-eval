@@ -802,6 +802,58 @@ def A15_owner_approves_a_cross_branch_return():
         "parallel_logged_once": 1})
 
 
+@test
+def A16_approved_lines_bound_and_two_person_rule():
+    """Review 2 #8 + D-027 A: a return approval binds the approved lines, quantities and amount; the return that uses it
+    cannot exceed them; the manager who approved it cannot execute it (two-person rule); it is used once, also under
+    concurrency; the approval records items, quantities, amount, both branches, executor, approver, reason and times."""
+    t = {}
+    a_sku, pa = take(warehouse=W2, min_qty=3)
+    b_sku, pb = take(warehouse=W2)
+    ok, s5 = api("submit_invoice", sess=C2, payload=sale([(a_sku, 2, 0), (b_sku, 1, 0)], [("Cash", 2 * pa + pb)], profile=P2))
+    inv = s5["invoice"] if ok else "x"
+    items = get_doc("Sales Invoice", inv)["items"] if ok else []
+    ra = next((i["name"] for i in items if i["item_code"] == a_sku), "x")
+    rb = next((i["name"] for i in items if i["item_code"] == b_sku), "x")
+    t["bad_lines"] = out(api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST two pieces back",
+                             lines=[{"item_code": a_sku, "qty": 5}]))
+    okr, rq = api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST one piece of the first model back",
+                  lines=[{"item_code": a_sku, "qty": 1}])
+    ap = rq.get("approval") if okr else None
+    okd, d = api("decide_return_approval", sess=M1, approval=ap, note="TEST checked")
+    t["decision_shows_approved_lines"] = [(x["item_code"], x["qty"]) for x in (d or {}).get("lines", [])] if okd else d
+    t["approver_executes"] = out(api("submit_return", sess=M1, payload=ret(inv, [(ra, 1)], profile=PM, approval=ap)))
+    t["line_not_approved"] = out(api("submit_return", payload=ret(inv, [(rb, 1)], approval=ap)))
+    t["qty_over_approved"] = out(api("submit_return", payload=ret(inv, [(ra, 2)], approval=ap)))
+    f = api("find_invoice_for_return", pos_profile=P1, approval=ap)
+    t["find_shows_only_approved"] = [(x["item_code"], x["returnable_qty"]) for x in f[1]["invoices"][0]["lines"]] if f[0] else f[1]
+    res = parallel([lambda x=x, pr=pr: api("submit_return", sess=x, payload=ret(inv, [(ra, 1)], profile=pr, approval=ap))
+                    for x, pr in ((login(AC1, PW[AC1]), P1), (login(AC3, PW[AC3]), P1T2), (login(AC1, PW[AC1]), P1))])
+    sts = sorted(out(x) for x in res)
+    t["parallel_executors"] = (sts.count("created"), sorted(set(x for x in sts if x != "created")))
+    rname = next((x[1]["return_invoice"] for x in res if x[0] and (x[1] or {}).get("status") == "created"), None)
+    t["replay_after_use"] = out(api("submit_return", payload=ret(inv, [(ra, 1)], approval=ap)))
+    doc = get_doc("PARIS Return Approval", ap) if ap else {}
+    lines = json.loads(doc.get("lines") or "[]")
+    t["record"] = {"lines": [(x["item_code"], x["qty"]) for x in lines], "qty": doc.get("qty"), "amount": doc.get("amount"),
+                   "return_qty": doc.get("return_qty"), "return_amount": doc.get("return_amount"), "original_branch": doc.get("original_branch"),
+                   "receiving_branch": doc.get("receiving_branch"), "decided_by": doc.get("decided_by"), "executor_differs": doc.get("used_by") not in (None, AM1),
+                   "reason": doc.get("reason"), "times": bool(doc.get("requested_on") and doc.get("decided_on") and doc.get("used_on")),
+                   "return_invoice": doc.get("return_invoice") == rname}
+    lg = audit_logs(reference_name=rname or "-", event="return_approval_used")
+    det = json.loads(lg[0]["details"]) if lg else {}
+    t["logged"] = (len(lg), det.get("approved_by"), det.get("executor") not in (None, AM1), det.get("return_qty"))
+    info(f"A16 {t}")
+    R.check("A16_approved_lines_bound_and_two_person_rule", t, {
+        "bad_lines": "BAD_PAYLOAD", "decision_shows_approved_lines": [(a_sku, 1.0)], "approver_executes": "PERMISSION",
+        "line_not_approved": "APPROVAL_LINES", "qty_over_approved": "APPROVAL_LINES", "find_shows_only_approved": [(a_sku, 1.0)],
+        "parallel_executors": (1, ["APPROVAL_USED"]), "replay_after_use": "APPROVAL_USED",
+        "record": {"lines": [(a_sku, 1.0)], "qty": 1.0, "amount": float(pa), "return_qty": 1.0, "return_amount": float(pa),
+                   "original_branch": wh(W2), "receiving_branch": wh(W), "decided_by": AM1, "executor_differs": True,
+                   "reason": "TEST one piece of the first model back", "times": True, "return_invoice": True},
+        "logged": (1, AM1, True, 1.0)})
+
+
 # =============================================================== B. Server authority on the sale
 @test
 def B01_client_totals_taxes_warehouse_and_identity_ignored():

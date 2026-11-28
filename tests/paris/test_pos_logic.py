@@ -143,3 +143,14 @@ def test_PU21_refund_by_mode_never_exceeds_what_a_mode_paid():
     assert L.refund_by_mode({}, {}, 10) == {}
     # above what every mode can give back (should not happen): the rest goes to the largest payment, nothing is lost
     assert L.refund_by_mode({"Card": 30, "Cash": 10}, {"Card": 30, "Cash": 10}, 5) == {"Card": 5.0}
+
+
+def test_PU22_approval_binds_lines_qty_and_amount():
+    """Review 2 #8 / D-027 A: a return under an approval stays within the approved lines, quantities and amount."""
+    approved = {"r1": 1.0, "r2": 2.0}
+    assert L.approval_violation(approved, {"r1": 1.0}, 100.0, 100.0) is None
+    assert L.approval_violation(approved, {"r2": 2.0, "r1": 1.0}, 300.0, 300.0) is None
+    assert L.approval_violation(approved, {"r3": 1.0}, 10.0, 300.0)[0] == "APPROVAL_LINES"
+    assert L.approval_violation(approved, {"r2": 2.5}, 10.0, 300.0)[0] == "APPROVAL_LINES"
+    assert L.approval_violation(approved, {"r1": 1.0}, 100.02, 100.0)[0] == "APPROVAL_AMOUNT"
+    assert L.approval_violation(approved, {"r1": 1.0}, 100.005, 100.0) is None
