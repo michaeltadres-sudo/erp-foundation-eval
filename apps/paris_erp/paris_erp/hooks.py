@@ -1,0 +1,35 @@
+app_name = "paris_erp"
+app_title = "PARIS ERP"
+app_publisher = "PARIS (TEST)"
+app_description = "PARIS ERP: custom app for the PARIS clothing stores on ERPNext 16"
+app_email = "test.admin@example.com"
+app_license = "Proprietary, internal use only (see docs/PARIS_APP_PLAN.md, licence note)"
+
+required_apps = ["erpnext"]
+
+after_install = "paris_erp.install.after_install"
+
+# Exported/imported with `bench export-fixtures` / install / migrate.
+# Every field carries module "PARIS ERP", so `uninstall-app` removes it again.
+fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
+
+# Form code added after ERPNext's own (see the comments in each file): keeps the desk Cancel buttons consistent
+# with the cancel rules in cash_difference.py.
+doctype_js = {
+    "POS Closing Entry": "public/js/pos_closing_entry.js",
+    "Journal Entry": "public/js/journal_entry.js",
+}
+
+# POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting
+# happens in before_submit and the reversal in before_cancel.
+doc_events = {
+    "POS Closing Entry": {
+        "before_submit": "paris_erp.cash_difference.before_submit",
+        "on_submit": "paris_erp.cash_difference.on_submit",
+        "before_cancel": "paris_erp.cash_difference.before_cancel",
+        "on_cancel": "paris_erp.cash_difference.on_cancel",
+    },
+    "Journal Entry": {
+        "before_cancel": "paris_erp.cash_difference.block_direct_je_cancel",
+    },
+}

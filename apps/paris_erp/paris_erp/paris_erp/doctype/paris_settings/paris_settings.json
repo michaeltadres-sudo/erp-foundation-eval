@@ -1,0 +1,43 @@
+{
+ "actions": [],
+ "creation": "2026-11-28 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "enable_cash_difference_posting"
+ ],
+ "fields": [
+  {
+   "default": "1",
+   "description": "When on, submitting a POS Closing Entry recalculates the expected amounts on the server and posts every cash shortage or excess to the Company's PARIS Cash Difference Account in one Journal Entry. When off, ERPNext's own behaviour applies and nothing is posted.",
+   "fieldname": "enable_cash_difference_posting",
+   "fieldtype": "Check",
+   "label": "Post POS cash difference to the ledger"
+  }
+ ],
+ "hide_toolbar": 0,
+ "icon": "settings",
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

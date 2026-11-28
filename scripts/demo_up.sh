@@ -15,6 +15,9 @@ disk() { say "disk free: $(df -h / | awk 'NR==2{print $4}')"; }
 wait_erp() { for i in $(seq 1 "$1"); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && return 0; sleep 10; done; return 1; }
 wait_odoo() { for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8069/web/login || true)" = "200" ] && return 0; sleep 5; done; return 1; }
 fail() { say "STOP: $*"; echo "SETUP FAILED: $*  (see demo.log)" > DEMO_LOGIN.txt; exit 1; }
+# Apps of this repository (apps/<name>) named in trial/EXTRA_APPS. They are added to the native target only:
+# with POS Awesome they are not tested yet (plan task T4), so that target keeps its earlier behaviour.
+repo_apps() { grep -v '^[[:space:]]*#' trial/EXTRA_APPS 2>/dev/null | tr -d ' \r' | while read -r a; do [ -n "$a" ] && [ -f "apps/$a/pyproject.toml" ] && echo "$a"; done; }
 
 # Only one setup at a time: a second start (for example the editor reconnecting) must not run alongside the first.
 exec 9>/tmp/erp_trial_setup.lock
@@ -41,10 +44,30 @@ if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$READY_TAG" ]; then
         --kwargs "{'user': 'cashier@test.example', 'pwd': 'Test2026pos', 'logout_all_sessions': True}" > /dev/null 2>&1 \
         && sed -i -E 's#(cashier@test.example +password: )[^ ]+#\1Test2026pos#' DEMO_LOGIN.txt && say "Cashier password set to the fixed trial password"
     fi
-    if [ "$TARGET" = "posawesome" ] && [ "$ok" = yes ]; then
+    if [ "$ok" = yes ]; then
+      # The configurator rewrites sites/apps.txt on every start and drops the apps copied into the containers
+      # (POS Awesome, paris_erp). Without the entry their hooks silently stop loading. Put them back.
       for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
-      bash scripts/posawesome_appstxt.sh --restart; ok=no; wait_erp 60 && ok=yes
+      bash scripts/apps_txt.sh --restart; ok=no; wait_erp 60 && ok=yes
+    fi
+    if [ "$TARGET" = "posawesome" ] && [ "$ok" = yes ]; then
       $COMPOSE exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^posawesome" && say "POS Awesome is active on the site" || { say "POS Awesome is NOT active after restart"; ok=no; }
+    fi
+    if [ "$ok" = yes ]; then
+      for app in $(repo_apps); do
+        if ! $COMPOSE exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^$app\b"; then
+          say "$app is not installed on this site (set up before it was added); left as is"; continue
+        fi
+        if bash scripts/app_runtime.sh --guards "$app" > /tmp/app_guards.log 2>&1; then
+          say "$app is active: $(grep -c '=PASS' /tmp/app_guards.log) guard checks pass"
+        else
+          # Self-heal: a recreated container has lost the copied app; copy and install it again.
+          say "self-heal: $app guard failed ($(grep '=FAIL' /tmp/app_guards.log | cut -c1-160 | tr '\n' ' ')); running app_runtime.sh again"
+          bash scripts/app_runtime.sh "apps/$app" "$app" 2>&1 | tail -5 && bash scripts/app_runtime.sh --guards "$app" > /tmp/app_guards.log 2>&1 \
+            && say "self-heal: $app active again" || { say "self-heal: $app still failing"; ok=no; }
+          wait_erp 60 || ok=no
+        fi
+      done
     fi
   fi
   if [ "$ok" = "yes" ]; then say "READY ($TARGET). Logins are in DEMO_LOGIN.txt"; exit 0; fi
@@ -126,11 +149,21 @@ else
     bash scripts/posawesome_runtime.sh || { disk; fail "adding POS Awesome failed"; }
     disk
   fi
+  if [ "$TARGET" = "native" ]; then
+    for app in $(repo_apps); do
+      say "STEP 4 add $app from this repository to the running ERPNext"
+      bash scripts/app_runtime.sh "apps/$app" "$app" || { disk; fail "adding $app failed"; }
+    done
+  fi
   $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.get_encryption_key > /dev/null 2>&1
   $COMPOSE restart backend frontend websocket queue-short queue-long scheduler 2>&1 | tail -1
   wait_erp 60 || fail "ERPNext did not come back after restart"
   say "STEP 5 load TEST data"; python3 tests/erpnext_load.py > load.log 2>&1; grep -E "^RESULT|^FAILED" load.log || { tail -6 load.log | cut -c1-400; fail "loading TEST data failed"; }
   say "STEP 6 POS profile and cashier account"; python3 tests/trial_erpnext.py "$TARGET" || fail "ERPNext trial setup failed"
+  if repo_apps | grep -qx paris_erp && [ "$TARGET" = "native" ]; then
+    # With paris_erp on, a closing is refused until the company has a PARIS Cash Difference Account (TEST account here).
+    say "STEP 6 paris_erp: TEST Cash Difference account"; python3 tests/paris/paris_setup.py || fail "paris_erp setup failed"
+  fi
   say "STEP 7 replace the default administrator password"
   $COMPOSE exec -T backend bench --site frontend set-admin-password "$ADMIN_PW" > /dev/null 2>&1 || fail "could not replace the administrator password"
   if [ "$TARGET" = "native" ]; then
