@@ -120,3 +120,9 @@ has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
 page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
+
+# D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
+# form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
+permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
+has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
+after_request = ["paris_erp.audit_access.after_request"]
