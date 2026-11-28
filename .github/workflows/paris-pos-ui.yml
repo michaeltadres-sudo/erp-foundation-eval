@@ -50,6 +50,8 @@ jobs:
       TZ: Africa/Cairo
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
@@ -88,10 +90,13 @@ jobs:
         run: scripts/erpnext_setup.sh
       - name: Install paris_erp at runtime and run the guard checks
         run: |
-          if [ -n "${{ inputs.app_commit }}" ]; then
-            git fetch -q origin "${{ inputs.app_commit }}" && rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp
-            echo "INFO paris_pos_ui app installed from commit ${{ inputs.app_commit }} (red evidence); tests from $(git rev-parse --short HEAD)"
-            git status --short apps/paris_erp | head -20
+          c="${{ inputs.app_commit }}"
+          if [ -n "$c" ]; then
+            # fail hard: a commit that cannot be resolved must never fall back to the branch head
+            git cat-file -e "$c^{commit}" || { echo "CHECK paris_pos_ui app_commit_resolved=FAIL commit=$c"; exit 1; }
+            rm -rf apps/paris_erp && git checkout -q "$c" -- apps/paris_erp || exit 1
+            echo "INFO paris_pos_ui app installed from commit $(git rev-parse --short "$c") (red evidence); tests from $(git rev-parse --short HEAD)"
+            if [ -d apps/paris_erp/paris_erp/paris_erp/page/paris_pos ]; then echo "INFO paris_pos_ui screen files present"; else echo "INFO paris_pos_ui screen files absent"; fi
           fi
           bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: Load dataset through the API and verify

@@ -41,6 +41,7 @@
 		GIFT_CARD_BALANCE: "رصيد كارت الهدية غير كافٍ.",
 		GIFT_CARD_EXISTS: "كارت هدية بهذا الكود موجود بالفعل.",
 		RETURN_QTY: "الكمية المرتجعة أكبر من المتاح للإرجاع.",
+		LOYALTY_POINTS_USED: "لا يمكن إرجاع هذه الفاتورة: نقاط الولاء التي كسبها العميل منها استُخدمت في فاتورة أخرى. راجع المدير.",
 		REASON_REQUIRED: "اكتب سبب إدخال أو إخراج النقدية.",
 		DUPLICATE_IN_PROGRESS: "الفاتورة قيد الحفظ الآن. أعد المحاولة بعد لحظات.",
 		NETWORK: "لا يوجد اتصال بالخادم.",
@@ -243,6 +244,8 @@
 		const text = serverText(j);
 		const m = /\[([A-Z_]+)\]/.exec(text);
 		let code = m ? m[1] : null;
+		// ERPNext's own refusals carry no [CODE]; the known ones get a clear Arabic message too
+		if (!code && /Loyalty Points earned has been redeemed/i.test(text)) code = "LOYALTY_POINTS_USED";
 		if (!code && (r.status === 401 || /SessionExpired|CSRFTokenError/.test(text))) code = "SESSION";
 		if (!code && r.status === 403) code = "PERMISSION";
 		throw new PPError(code || "ERROR", text || "HTTP " + r.status, false);

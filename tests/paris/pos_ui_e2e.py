@@ -449,10 +449,50 @@ def U14_customer_balance_shown(pg):
 
 
 @step
-def U15_return_by_invoice_number(pg):
-    inv_b = ST["inv_b"]
-    sku = inv_items(inv_b)[0]["item_code"]
+def U15_return_by_invoice_number_and_date(pg):
+    """A walk-in cash sale, then one piece of it comes back: found by number, then today's list by date."""
+    sku = pick_variant("TEST-M07", USED)
+    scan(pg, BARCODE[sku])
+    pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+    if pg.locator("#pp-cust-info .pp-phone").count():      # the cart may still carry the customer picked in U14
+        pg.click("#pp-cust-btn")
+        pg.wait_for_selector("#pp-cust.open", timeout=T)
+        pg.click("#pp-cust-walkin")
+    done = pay(pg, {"Cash": PRICE[sku]})
+    sold = done.get("invoice")
+    pg.click("#pp-done-new")
     stock_before = onhand(sku, BRANCH)
+    pg.click("#pp-return-btn")
+    pg.wait_for_selector("#pp-ret.open", timeout=T)
+    pg.fill("#pp-ret-inv", sold)
+    pg.click("#pp-ret-find")
+    pg.wait_for_selector(f".pp-ret-invoice[data-invoice='{sold}']", timeout=T)
+    pg.click(f".pp-ret-invoice[data-invoice='{sold}']")
+    row = pg.get_attribute(".pp-ret-qty", "data-row")
+    pg.fill(f".pp-ret-qty[data-row='{row}']", "1")
+    pg.click("#pp-ret-submit")
+    pg.wait_for_selector("#pp-ret-result[data-return]", timeout=T)
+    ret = pg.get_attribute("#pp-ret-result", "data-return")
+    shot(pg, "15_return")
+    r = invoices({"name": ret})[0] if ret else {}
+    items = [(i["item_code"], i["qty"]) for i in inv_items(ret)] if r else []
+    pg.fill("#pp-ret-inv", "")
+    pg.fill("#pp-ret-date", datetime.date.today().isoformat())
+    pg.click("#pp-ret-find")
+    pg.wait_for_selector(".pp-ret-invoice", timeout=T)
+    by_date = pg.locator(".pp-ret-invoice").count()
+    pg.click("#pp-ret-close")
+    R.check("U15_return_by_invoice_number_and_date",
+            (r.get("docstatus"), r.get("is_return"), r.get("return_against"), items, onhand(sku, BRANCH) - stock_before, by_date >= 4),
+            (1, 1, sold, [(sku, -1.0)], 1, True))
+
+
+@step
+def U15b_return_refused_reason_shown(pg):
+    """Invoice B earned loyalty points that U10 redeemed; ERPNext then refuses a return of B. The screen must say why
+    in Arabic and nothing may be created on the server."""
+    inv_b = ST["inv_b"]
+    before = invoices({"return_against": inv_b})
     pg.click("#pp-return-btn")
     pg.wait_for_selector("#pp-ret.open", timeout=T)
     pg.fill("#pp-ret-inv", inv_b)
@@ -462,21 +502,15 @@ def U15_return_by_invoice_number(pg):
     row = pg.get_attribute(".pp-ret-qty", "data-row")
     pg.fill(f".pp-ret-qty[data-row='{row}']", "1")
     pg.click("#pp-ret-submit")
-    pg.wait_for_selector("#pp-ret-result[data-return]", timeout=T)
-    ret = pg.get_attribute("#pp-ret-result", "data-return")
-    shot(pg, "15_return")
-    r = invoices({"name": ret})[0] if ret else {}
-    items = [(i["item_code"], i["qty"]) for i in inv_items(ret)] if r else []
-    # by date: today's invoices of this profile are listed
-    pg.fill("#pp-ret-inv", "")
-    pg.fill("#pp-ret-date", datetime.date.today().isoformat())
-    pg.click("#pp-ret-find")
-    pg.wait_for_selector(".pp-ret-invoice", timeout=T)
-    by_date = pg.locator(".pp-ret-invoice").count()
+    pg.wait_for_selector("#pp-ret-error[data-code]", timeout=T)
+    code = pg.get_attribute("#pp-ret-error", "data-code")
+    err = " ".join(pg.inner_text("#pp-ret-error").split())
+    shot(pg, "15b_return_refused")
     pg.click("#pp-ret-close")
-    R.check("U15_return_by_invoice_number_and_date",
-            (r.get("docstatus"), r.get("is_return"), r.get("return_against"), items, onhand(sku, BRANCH) - stock_before, by_date >= 3),
-            (1, 1, inv_b, [(sku, -1.0)], 1, True))
+    info(f"return refusal shown: {err}")
+    R.check("U15b_return_after_points_redeemed_refused_with_reason",
+            (code, bool(re.search("[\u0600-\u06FF]", err)), len(invoices({"return_against": inv_b})) - len(before)),
+            ("LOYALTY_POINTS_USED", True, 0))
 
 
 @step
@@ -668,6 +702,11 @@ def main():
                 R.check(fn.__name__, f"exception: {type(e).__name__}: {str(e)[:300]}", "no exception")
                 if pg.context and fn.__name__.startswith(("U17", "U18")):
                     pg.context.set_offline(False)
+                # leave the screen as the next step expects it: no dialog open (the failure itself is already recorded)
+                try:
+                    pg.evaluate("() => document.querySelectorAll('#pp-root .pp-modal').forEach(m => m.id !== 'pp-shift-open' && m.remove())")
+                except Exception:  # noqa: BLE001
+                    pass
             info(f"{fn.__name__} took {time.time() - t0:.1f}s")
         b.close()
     R.summary = {"profile": PROFILE, "branch": BRANCH, "cashier": CASHIER, "state": {k: v for k, v in ST.items() if isinstance(v, (str, int, float))}}
