@@ -31,6 +31,13 @@ function isShellGet(url) {
 	);
 }
 
+// jQuery adds "_=<timestamp>" to desk GET calls (cache: false); the cache key leaves it out.
+function apiKey(u) {
+	const url = new URL(u, self.location.origin);
+	url.searchParams.delete("_");
+	return url.pathname + "?" + url.searchParams.toString();
+}
+
 async function put(key, response) {
 	// a redirect (for example to /login after the session ended) is never kept as the screen
 	if (response && response.ok && !response.redirected && response.type !== "opaque") {
@@ -80,7 +87,7 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 	if (url.pathname.startsWith("/api/")) {
-		if (isShellGet(url)) event.respondWith(networkFirst(request));
+		if (isShellGet(url)) event.respondWith(networkFirst(request, apiKey(url)));
 		return;
 	}
 	if (isShellGet(url)) event.respondWith(cacheFirst(request));
@@ -102,7 +109,8 @@ self.addEventListener("message", (event) => {
 		caches.open(CACHE).then((cache) =>
 			Promise.all(
 				urls.map((u) => {
-					const key = new URL(u, self.location.origin).pathname === PAGE ? PAGE : u;
+					const url = new URL(u, self.location.origin);
+					const key = url.pathname === PAGE ? PAGE : url.pathname.startsWith("/api/") ? apiKey(url) : u;
 					return fetch(u, { credentials: "same-origin" })
 						.then((r) => (r.ok ? cache.put(key, r) : null))
 						.catch(() => null);

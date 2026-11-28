@@ -7,6 +7,11 @@ name: paris-pos-ui
 # Synthetic TEST data only; nothing here talks to any PARIS system, to WhatsApp or to any paid service.
 on:
   workflow_dispatch:
+    inputs:
+      app_commit:
+        description: "Install apps/paris_erp from this commit instead of the branch head (red evidence: d736ac2 = no screen yet). Tests always come from the branch head."
+        required: false
+        default: ""
   push:
     branches: [paris-pos-ui]
     paths:
@@ -17,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-pos-ui-${{ github.ref }}-${{ github.event_name }}
+  group: paris-pos-ui-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}
   cancel-in-progress: true
 jobs:
   static:
@@ -82,7 +87,13 @@ jobs:
       - name: Complete setup for the test company
         run: scripts/erpnext_setup.sh
       - name: Install paris_erp at runtime and run the guard checks
-        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+        run: |
+          if [ -n "${{ inputs.app_commit }}" ]; then
+            git fetch -q origin "${{ inputs.app_commit }}" && rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp
+            echo "INFO paris_pos_ui app installed from commit ${{ inputs.app_commit }} (red evidence); tests from $(git rev-parse --short HEAD)"
+            git status --short apps/paris_erp | head -20
+          fi
+          bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: Load dataset through the API and verify
         run: python3 tests/erpnext_load.py
       - name: Cashier screen end-to-end U01-U19 (Chromium 1366x768, branch 3)

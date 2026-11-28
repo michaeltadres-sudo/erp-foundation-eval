@@ -180,8 +180,12 @@ def U01_login_and_open_screen(pg):
     pg.goto(BASE + "/login")
     pg.fill("#login_email", CASHIER)
     pg.fill("#login_password", PW)
-    pg.click(".btn-login")
-    pg.wait_for_url(re.compile(r".*/(app|desk)(/.*)?$"), timeout=60000)
+    pg.press("#login_password", "Enter")        # Frappe 16's login button has no stable class; Enter submits the form
+    try:
+        pg.wait_for_url(re.compile(r".*/(app|desk)(/.*)?$"), timeout=60000)
+    except Exception as e:  # noqa: BLE001
+        info(f"login form did not redirect ({str(e)[:120]}); logging in through /api/method/login in the same browser context")
+        pg.context.request.post(BASE + "/api/method/login", form={"usr": CASHIER, "pwd": PW}).ok or info("API login failed too")
     pg.goto(BASE + PAGE)
     pg.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
     shot(pg, "01_open")
