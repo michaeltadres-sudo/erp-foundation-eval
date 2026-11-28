@@ -103,6 +103,43 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
                    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_cashiers"}
 
 
+# Review 2 #7 (C01) / D-025 Q8: the PARIS limits on a POS Profile are permission level 1 (System Manager). Frappe drops
+# a lower-level write of them silently; a request that would change one is refused explicitly instead.
+LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
+
+
+def _limit_change(path, fd):
+    from frappe.utils import flt
+
+    dt = _doctype_of(path, fd)
+    values, name = {}, None
+    doc = fd.get("doc")
+    if isinstance(doc, str):
+        try:
+            doc = json.loads(doc)
+        except ValueError:
+            doc = None
+    if isinstance(doc, dict):
+        dt, name, values = doc.get("doctype") or dt, doc.get("name"), doc
+    elif fd.get("fieldname"):
+        fn = fd.get("fieldname")
+        if isinstance(fn, str) and fn.startswith("{"):
+            try:
+                fn = json.loads(fn)
+            except ValueError:
+                pass
+        values = fn if isinstance(fn, dict) else {fn: fd.get("value")}
+        name = fd.get("name")
+    else:
+        values = fd
+        parts = path.split("/")
+        name = unquote(parts[4]) if path.startswith("/api/resource/") and len(parts) > 4 else fd.get("name")
+    if dt != "POS Profile" or not any(f in values for f in LIMIT_FIELDS):
+        return False
+    stored = frappe.db.get_value("POS Profile", name, list(LIMIT_FIELDS), as_dict=True) if name and frappe.db.exists("POS Profile", name) else {}
+    return any(f in values and (not stored or abs(flt(values.get(f)) - flt(stored.get(f))) > 1e-9) for f in LIMIT_FIELDS)
+
+
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
     try:
@@ -117,6 +154,10 @@ def before_request():
         return
     fd = frappe.local.form_dict or {}
     cmd = path[len("/api/method/"):] if path.startswith("/api/method/") else (fd.get("cmd") or "")
+    if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
+            and _limit_change(path, fd)):
+        frappe.local.message_log = []
+        frappe.throw(_("[PERMISSION] The PARIS limits of a POS Profile are set by the owner (System Manager) only."), frappe.PermissionError)
     if not B.is_restricted(user):
         return
     if cmd in CLOSING_HELPERS:

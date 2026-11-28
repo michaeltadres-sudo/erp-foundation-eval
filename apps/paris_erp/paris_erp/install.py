@@ -7,7 +7,7 @@ import frappe
 SETTINGS = "PARIS Settings"
 FEATURE_FIELD = "enable_cash_difference_posting"
 _KEEP = ("fieldname", "fieldtype", "label", "options", "description", "insert_after", "read_only", "no_copy",
-         "search_index", "module", "allow_on_submit", "unique", "print_hide", "default")
+         "search_index", "module", "allow_on_submit", "unique", "print_hide", "default", "permlevel")
 
 
 def custom_field_defs():
@@ -93,6 +93,8 @@ CASHIER_PERMS = {
 }
 # A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
 MANAGER_PERMS = {"Customer": ("read", "write", "select")}
+# Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
+LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 1): ("read", "write")}
 
 
 def _rules():
@@ -101,6 +103,7 @@ def _rules():
         out[(dt, CASHIER_ROLE, 0)] = ptypes
     for dt, ptypes in MANAGER_PERMS.items():
         out[(dt, APPROVER_ROLE, 0)] = ptypes
+    out.update(LIMIT_LEVEL_PERMS)
     return out
 
 
