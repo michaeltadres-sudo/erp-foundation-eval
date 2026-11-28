@@ -36,6 +36,11 @@ if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$READY_TAG" ]; then
     ok=no; wait_odoo && ok=yes
   else
     $COMPOSE start 2>&1 | tail -1; ok=no; wait_erp 60 && ok=yes
+    if [ "$ok" = yes ]; then
+      $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.update_password \
+        --kwargs "{'user': 'cashier@test.example', 'pwd': 'Test2026pos', 'logout_all_sessions': True}" > /dev/null 2>&1 \
+        && sed -i -E 's#(cashier@test.example +password: )[^ ]+#\1Test2026pos#' DEMO_LOGIN.txt && say "Cashier password set to the fixed trial password"
+    fi
     if [ "$TARGET" = "posawesome" ] && [ "$ok" = yes ]; then
       for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
       bash scripts/posawesome_appstxt.sh --restart; ok=no; wait_erp 60 && ok=yes
@@ -72,7 +77,9 @@ python3 data/generate.py > /dev/null && mkdir -p evidence
 python3 -c "import requests" 2>/dev/null || pip install -q requests >/dev/null 2>&1 || pip install -q --break-system-packages requests >/dev/null 2>&1 \
   || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq python3-requests >/dev/null 2>&1; }
 python3 -c "import requests" 2>/dev/null || fail "Python 'requests' could not be installed"
-CASHIER_PW="c$(openssl rand -hex 4)"; ADMIN_PW="A$(openssl rand -hex 8)"; export CASHIER_PW ADMIN_PW
+# Fixed, easy-to-type cashier password for the hands-on trial: the account is a limited test user on
+# synthetic data, reachable only through the owner's private Codespace port. The review (admin) password stays random.
+CASHIER_PW="Test2026pos"; ADMIN_PW="A$(openssl rand -hex 8)"; export CASHIER_PW ADMIN_PW
 
 if [ "$TARGET" = "odoo" ]; then
   say "STEP 2 Odoo Community 19: download and start"
