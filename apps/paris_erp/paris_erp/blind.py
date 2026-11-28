@@ -44,6 +44,22 @@ BLOCKED_METHODS = {
     "frappe.desk.reportview.export_query",
     "frappe.desk.query_report.export_query",
 }
+# Review 6 R6-1: whitelisted Frappe / ERPNext methods that build an aggregate ON THE SERVER from a user-supplied doctype
+# (no field spec in the request, so neither the request check nor the query hook sees it). Found by scanning the
+# frappe and erpnext v16 sources for @frappe.whitelist methods taking a doctype / chart / card and building SUM / COUNT /
+# group-by queries (see docs/PARIS_POS_API.md, review 6). A blind cashier gets none of them; every one is also routed
+# through paris_erp/overrides.py, so the rule holds at the method on every route.
+SERVER_AGGREGATE_METHODS = {
+    "frappe.desk.doctype.number_card.number_card.get_result",
+    "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.get",
+    "frappe.desk.reportview.get_stats",
+    "frappe.desk.reportview.get_filter_dashboard_data",
+    "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count",
+    "frappe.desk.notifications.get_open_count",
+    "frappe.core.doctype.data_import.data_import.get_export_count",
+    "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
+}
 REPORT_METHODS = {"frappe.desk.query_report.run", "frappe.desk.query_report.background_enqueue_run", "frappe.desk.query_report.export_query",
                   "frappe.desk.query_report.get_prepared_report_result", "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state",
                   "frappe.core.doctype.prepared_report.prepared_report.make_prepared_report"}
@@ -255,7 +271,7 @@ def check_method(cmd, fd, user=None):
             _refuse(cmd)
     if not is_blind(user):
         return
-    if cmd in BLOCKED_METHODS:
+    if cmd in BLOCKED_METHODS or cmd in SERVER_AGGREGATE_METHODS:
         _refuse(cmd)
     if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
         _refuse(_("Report {0}").format(fd.get("report_name")))

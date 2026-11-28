@@ -144,4 +144,14 @@ override_whitelisted_methods = {
     "frappe.desk.reportview.export_query": "paris_erp.overrides.reportview_export_query",
     "frappe.desk.reportview.get_sidebar_stats": "paris_erp.overrides.reportview_sidebar_stats",
     "frappe.desk.listview.get_group_by_count": "paris_erp.overrides.listview_group_by_count",
+    # review 6 R6-1: methods that build aggregates on the server from a user-supplied doctype
+    "frappe.desk.doctype.number_card.number_card.get_result": "paris_erp.overrides.number_card_get_result",
+    "frappe.desk.doctype.number_card.number_card.get_percentage_difference": "paris_erp.overrides.number_card_percentage_difference",
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.get": "paris_erp.overrides.dashboard_chart_get",
+    "frappe.desk.reportview.get_stats": "paris_erp.overrides.reportview_get_stats",
+    "frappe.desk.reportview.get_filter_dashboard_data": "paris_erp.overrides.reportview_filter_dashboard_data",
+    "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count": "paris_erp.overrides.workflow_state_count",
+    "frappe.desk.notifications.get_open_count": "paris_erp.overrides.notifications_open_count",
+    "frappe.core.doctype.data_import.data_import.get_export_count": "paris_erp.overrides.data_import_export_count",
+    "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get": "paris_erp.overrides.erpnext_warehouse_stock_value",
 }
