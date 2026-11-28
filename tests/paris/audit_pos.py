@@ -2621,6 +2621,39 @@ def I06_cancels_and_credit_limits_need_a_reason():
         "report: cash move cancel (desk)": (d_reason, True), "report: credit limit change": (l_reason, True)})
 
 
+@test
+def I07_normal_cash_outs_work_exactly_as_before():
+    """Owner clarification: a normal cash out (petty cash, goods, expenses, electricity, shipping, transport, any approved
+    reason category) needs nothing beyond its reason category and posts as before, within the same caps and approvals;
+    only cancelling a cash move that happened needs a specific reason. Checked for EVERY enabled cash-out reason category
+    of the company, on a fresh shift."""
+    prof, cashier = "TEST AUDIT BR4 L4", "aud.cashier8@test.example"
+    PW[cashier] = PW.get(cashier) or "Test-" + secrets.token_hex(8)
+    try_setup("cashier 8", lambda: ensure_user(cashier, CASHIER_ROLES, PW[cashier]))
+    try_setup("profile L4", lambda: ensure_profile(prof, W, [cashier], cashier))
+    sess = login(cashier, PW[cashier])
+    try_setup("shift L4", lambda: open_shift(prof, sess, cashier))
+    reasons = [r for r in get_list("PARIS Cash Move Reason", ["name", "direction", "enabled", "company"], {"company": COMPANY, "enabled": 1})
+               if (r.get("direction") or "Both") in ("Out", "Both")]
+    t = {"reason categories found": len(reasons) > 0}
+    for r in reasons:
+        ok, mv = api("cash_move", sess=sess, pos_profile=prof, direction="out", amount=20, reason=r["name"])
+        doc = get_doc("PARIS Cash Move", mv["cash_move"]) if ok and mv.get("cash_move") else {}
+        je = doc.get("journal_entry")
+        t[f"out: {r['name']}"] = (out((ok, mv)), doc.get("docstatus"), bool(je) and get_doc("Journal Entry", je)["docstatus"] == 1,
+                                  doc.get("paris_cancel_reason") or None,
+                                  len(audit_logs(reference_name=doc.get("name") or "-")))
+    first = reasons[0]["name"] if reasons else REASON_OUT
+    ok, big = api("cash_move", sess=sess, pos_profile=prof, direction="out", amount=CAP + 1, reason=first)
+    t["above the move cap: waits for the manager, as before"] = out((ok, big))
+    t["manager approves it, no extra reason"] = out(api("approve_cash_move", sess=M1, cash_move=big["cash_move"])) if ok and big.get("cash_move") else big
+    info(f"I07 {t}")
+    exp = {k: ("created", 1, True, None, 0) for k in t if k.startswith("out: ")}
+    exp.update({"reason categories found": True, "above the move cap: waits for the manager, as before": "pending_approval",
+                "manager approves it, no extra reason": "approved"})
+    R.check("I07_normal_cash_outs_work_exactly_as_before", t, exp)
+
+
 # =============================================================== closing check last (state after all attacks)
 @test
 def Z01_ledger_and_drawer_integrity_after_the_attacks():
