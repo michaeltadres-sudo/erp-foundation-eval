@@ -1813,14 +1813,15 @@ def G11_cashier_cannot_learn_the_expected_cash():
     allowed = {"own invoice": rest(C1, "GET", f"Sales Invoice/{inv}")[0],
                "own invoice list": rest(C1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["name", "grand_total"]),
                                                                                    "filters": json.dumps({"name": inv})})[0],
-               "own receipt pdf": rest(C1, "method", "frappe.utils.print_format.download_pdf", form={"doctype": "Sales Invoice", "name": inv})[0],
+               # the receipt as printed (PDF rendering is not available on the CI image: http 500 for anyone, red run 46151980248)
+               "own receipt print": C1.get(f"{URL}/printview", params={"doctype": "Sales Invoice", "name": inv}, timeout=120).status_code,
                "invoice count": rest(C1, "method", "frappe.client.get_count", form={"doctype": "Sales Invoice"})[0],
                "cashier screen": 200 if api("bootstrap", pos_profile=P1)[0] else 0,
                "accountant Sales Register": rest(ACCS, "method", "frappe.desk.query_report.run", form={"report_name": "Sales Register", "filters": sales_filters})[0],
                "accountant get_invoices": rest(ACCS, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
                                                form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0],
-               "manager group_by": rest(M1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["pos_profile", "count(name) as n"]),
-                                                                                    "group_by": "pos_profile"})[0]}
+               "manager group_by": M1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
+                                          timeout=120).status_code}
     info(f"G11 blocked {t}")
     info(f"G11 still open {allowed}")
     R.check("G11_cashier_cannot_learn_the_expected_cash", t, {k: "denied" for k in t})

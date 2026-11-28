@@ -19,6 +19,7 @@ NOT blocked (owner decision: no needless restriction): his own individual invoic
 their receipts (prints of a Sales Invoice). Accepted limit: a cashier can still add up his own receipts by hand (or
 list his branch's invoices one row each and add them up himself); that is not prevented."""
 import json
+from urllib.parse import unquote
 
 import frappe
 from frappe import _
@@ -74,7 +75,7 @@ def _doctype_of(path, fd):
     dt = fd.get("doctype") or fd.get("ref_doctype")
     for prefix in ("/api/resource/", "/api/v2/document/", "/api/v2/doctype/"):
         if path.startswith(prefix):
-            dt = frappe.utils.unquote(path[len(prefix):].split("/")[0])
+            dt = unquote(path[len(prefix):].split("/")[0])
     return dt if isinstance(dt, str) else None
 
 
