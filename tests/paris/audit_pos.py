@@ -2726,6 +2726,45 @@ def I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role():
         "list aud": "CASHIER_ROLES", "list legacy": "ok", "list own": "ok", "listed legacy cashier gets Auditor": "CASHIER_ROLES"})
 
 
+# Review 6 R6-1: whitelisted Frappe / ERPNext methods that build aggregates on the server from a user-supplied doctype
+# (found by scanning the frappe and erpnext sources for @frappe.whitelist methods with a doctype + aggregate input).
+SI_CARD = {"document_type": "Sales Invoice", "function": "Sum", "aggregate_function_based_on": "paid_amount", "type": "Document Type"}
+SI_CHART = {"chart_type": "Sum", "document_type": "Sales Invoice", "based_on": "posting_date", "value_based_on": "paid_amount", "type": "Line",
+            "timespan": "Last Week", "time_interval": "Daily", "filters_json": "[]", "chart_name": "TEST I10 chart"}
+SERVER_AGGREGATES = {
+    "number_card.get_result": ("frappe.desk.doctype.number_card.number_card.get_result", {"doc": json.dumps(SI_CARD), "filters": "[]"}),
+    "number_card.get_percentage_difference": ("frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+                                              {"doc": json.dumps(SI_CARD), "filters": "[]", "result": 0}),
+    "dashboard_chart.get (Sum)": ("frappe.desk.doctype.dashboard_chart.dashboard_chart.get", {"chart": json.dumps(SI_CHART), "refresh": 1}),
+    "dashboard_chart.get (Group By)": ("frappe.desk.doctype.dashboard_chart.dashboard_chart.get", {"chart": json.dumps(dict(
+        SI_CHART, chart_type="Group By", group_by_type="Sum", group_by_based_on="pos_profile", aggregate_function_based_on="paid_amount")), "refresh": 1}),
+    "reportview.get_stats": ("frappe.desk.reportview.get_stats", {"doctype": "Sales Invoice", "stats": '["pos_profile"]', "filters": "[]"}),
+    "reportview.get_filter_dashboard_data": ("frappe.desk.reportview.get_filter_dashboard_data",
+                                             {"doctype": "Sales Invoice", "stats": json.dumps([{"name": "pos_profile", "type": "Link"}]), "filters": "[]"}),
+    "workflow.get_workflow_state_count": ("frappe.workflow.doctype.workflow.workflow.get_workflow_state_count",
+                                          {"doctype": "Sales Invoice", "workflow_state_field": "status", "states": '["Paid"]'}),
+    "notifications.get_open_count": ("frappe.desk.notifications.get_open_count", {"doctype": "Customer", "name": CUST}),
+    "data_import.get_export_count": ("frappe.core.doctype.data_import.data_import.get_export_count", {"doctype": "Sales Invoice", "filters": "[]"}),
+    "erpnext warehouse_wise_stock_value.get": ("erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
+                                               {"chart": json.dumps({"chart_name": "x"}), "filters": "{}"}),
+}
+
+
+@test
+def I10_server_built_aggregates_are_refused_to_a_blind_cashier():
+    """Review 6 R6-1: Number Card, Dashboard Chart, list stats, workflow / open / export counts and chart sources build
+    the aggregate on the server (no field spec in the request); each is refused to a blind cashier on /api/method and
+    /api/v2/method, and still reaches Frappe for the owner."""
+    t = {}
+    for label, (m, form) in SERVER_AGGREGATES.items():
+        t[f"cashier {label}"] = route(C1, "POST", f"/api/method/{m}", form)
+        t[f"cashier {label} v2"] = route(C1, "POST", f"/api/v2/method/{m}", form)
+    t["owner number card not refused by PARIS"] = route(OWN, "POST", f"/api/method/{SERVER_AGGREGATES['number_card.get_result'][0]}",
+                                                        SERVER_AGGREGATES["number_card.get_result"][1]) != "BLIND_COUNT"
+    info(f"I10 {t}")
+    R.check("I10_server_built_aggregates_are_refused_to_a_blind_cashier", t, {k: (True if k.startswith("owner") else "BLIND_COUNT") for k in t})
+
+
 # =============================================================== closing check last (state after all attacks)
 @test
 def Z01_ledger_and_drawer_integrity_after_the_attacks():
