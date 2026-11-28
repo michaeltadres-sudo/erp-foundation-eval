@@ -169,7 +169,8 @@ The PARIS closing check includes these moves in the expected cash.
 Each entry is processed independently (one bad entry never blocks the rest) and returns one result:
 | Case | Result | Stored |
 |---|---|---|
-| UUID already synced | `duplicate` + invoice | nothing new |
+| UUID already synced and submitted | `duplicate` + invoice | nothing new |
+| UUID already synced as a Draft under review | `review` + the same draft invoice + code of its open issue | nothing new |
 | Loyalty or gift-card redemption in the batch | `refused`, code `LOYALTY_OFFLINE`/`GIFT_CARD_OFFLINE` | PARIS Sync Issue (`Offline Redemption`) with the payload |
 | Stock now short in the branch | `review`, invoice saved as **Draft** with the UUID | PARIS Sync Issue (`Stock`) with item, needed, on hand |
 | Price changed since the cache | `created` at the **offline price** (what the customer paid) | PARIS Sync Issue (`Price`) with old/new price |
