@@ -5,6 +5,18 @@ source (shallow clones of `frappe/erpnext@v16.60.0` and `frappe/frappe@v16.60.2`
 developer builds against. Part 3 lists the tests (`tests/paris/pos_api_test.py`) and the decisions the owner must take.
 TEST data only. No paid service. Nothing here talks to WhatsApp.
 
+## Owner decision, 28 Nov 2026 05:08 (Michael): credit sales are allowed offline
+- **Credit sales are allowed while offline.** They still need the customer's name and a valid Egyptian mobile.
+- The cashier screen **shows the customer's current balance** (outstanding receivable) and **credit limit**.
+  `bootstrap` caches both per customer with a `balance_as_of` time; `customer_balance` returns the live values online.
+- Offline, the client shows the cached balance labelled with its "as of" time and **warns, but does not block**, when
+  cached balance + the sale exceeds the limit.
+- `sync_offline` **posts** an offline credit invoice even if the limit is now exceeded and logs a PARIS Sync Issue of
+  type `credit_limit_exceeded` for review. An offline credit invoice already handed to the customer is never dropped or
+  refused: if its name/phone is missing or invalid it is kept as a **Draft** with a `Credit` Sync Issue.
+- Online credit sales keep the server-side credit limit check (`CREDIT_LIMIT`).
+- This replaces open question Q2.
+
 ## Part 1. VERIFY findings (ERPNext v16.60.0 source)
 
 | # | Question | Finding (file) | Consequence for PARIS |
@@ -15,7 +27,7 @@ TEST data only. No paid service. Nothing here talks to WhatsApp.
 | V4 | Gift cards | **No prepaid gift card.** `Coupon Code.coupon_type` has `Promotional` / `Gift Card`, but a "Gift Card" coupon is only a coupon bound to one customer (`pricing_rule/utils.py validate_coupon_code`: "This Gift Card cannot be used by this customer") that applies a **Pricing Rule discount**; it has no stored balance, no top-up, no partial use. | Minimal custom design (below): doctype **PARIS Gift Card** (unique `card_code`, `balance`) + ledger **PARIS Gift Card Entry**; Mode of Payment **Gift Card** whose account is a liability-side account; issue/top-up post a Journal Entry Dr cash, Cr gift card liability. |
 | V5 | Mode of Payment account | `ModeOfPayment.validate_accounts`: the default account must be a ledger of type **Bank, Cash or Receivable**. | The gift card account is `TEST Gift Card Liability` under Current Liabilities with `account_type = Bank` (a clearing account). The accountant should confirm the account (owner question Q5). |
 | V6 | Credit sale on POS (`is_pos` with an unpaid part) | `validate_full_payment`: if paid + write-off < total, the submit is refused ("Partial Payment in POS Transactions are not allowed.") **unless `POS Profile.allow_partial_payment = 1`**. The rest is posted to the customer's receivable (`outstanding_amount`). | The PARIS profile must set `allow_partial_payment=1`. The API adds the PARIS rules on top (name + Egyptian mobile, credit limit) because ERPNext checks neither. |
-| V7 | Customer credit limit | `Customer.credit_limits` (child `Customer Credit Limit`: company, credit_limit, bypass). `SalesInvoice.on_submit -> check_credit_limit` (non-returns) throws "Credit limit has been crossed" unless the user has the `Accounts Settings.credit_controller` role; **a limit of 0 means no limit** (`customer.py check_credit_limit: if not credit_limit: return`). | The API checks before inserting: outstanding (ERPNext `get_customer_outstanding`) + this unpaid amount must be ≤ limit. A customer with **no limit (0) gets no credit** in PARIS (safer reading; owner question Q1). |
+| V7 | Customer credit limit | `Customer.credit_limits` (child `Customer Credit Limit`: company, credit_limit, bypass). `SalesInvoice.on_submit -> check_credit_limit` (non-returns) throws "Credit limit has been crossed" unless the user has the `Accounts Settings.credit_controller` role; **a limit of 0 means no limit** (`customer.py check_credit_limit: if not credit_limit: return`). | The API checks before inserting: outstanding (ERPNext `get_customer_outstanding`) + this unpaid amount must be ≤ limit. A customer with **no limit (0) gets no credit** in PARIS (safer reading; owner question Q1). For an offline credit sale posted above the limit at sync (owner decision), ERPNext's own check is skipped for that one document only (instance attribute) and a `credit_limit_exceeded` Sync Issue is logged. |
 | V8 | Discount limit | `POS Profile` has **no maximum-discount field** in v16.60.0, only `allow_discount_change` / `allow_rate_change`, and these are enforced **only in the browser** (no server code reads them). `Item.max_discount` exists and is checked server-side per line (`selling_controller.validate_max_discount`). | New custom field `POS Profile.paris_max_discount_percent`. The API enforces it on every line, on the invoice discount, and on the effective total discount. Prices come from the server's Item Price, never from the client. |
 | V9 | Cash in/out during a shift | **Not built in.** POS Opening Entry has only opening balances; POS Closing Entry expected = opening + invoice payments − change (`pos_closing_entry.py get_payments`). | Custom doctype **PARIS Cash Move** (In/Out, amount, reason required) posting a Journal Entry; the PARIS closing check (`cash_difference._server_numbers`) adds the shift's cash moves and gift-card cash to the expected amount, so a cash move is not booked as a shortage. |
 | V10 | Item image | `Item.image` (Attach Image). Variants have their own `image`; when empty the template's image is the fallback. | `bootstrap`/`search`/`variant_grid` return `image` (variant, else template) as a site-relative URL. |
@@ -66,10 +78,15 @@ the brackets. Codes:
  "items": [{"item_code": "TEST-M01-BLK-M", "item_name": "...", "template": "TEST-M01", "attributes": {"TEST Color": "BLK", "TEST Size": "M"},
             "barcodes": ["2901..."], "price": 220.0, "stock": 4, "image": "/files/x.jpg" | null}],
  "templates": [{"template": "TEST-M01", "item_name": "...", "image": null, "colors": ["BLK", ...], "sizes": ["S", ...]}],
- "customers": [{"customer": "...", "customer_name": "...", "mobile": "01012345678", "loyalty_points": 120, "loyalty_program": "..."}]}
+ "customers": [{"customer": "...", "customer_name": "...", "mobile": "01012345678", "loyalty_points": 120, "loyalty_program": "...",
+                "outstanding": 350.0, "credit_limit": 1000.0, "balance_as_of": "2026-11-28 10:00:00"}]}
 ```
 `since` (datetime) limits `items`/`customers` to rows modified after it (delta refresh); stock and price are always
 current values. Gift-card balances are **not** cached (online only).
+
+### `customer_balance(customer, pos_profile=None)` → live balance (online)
+`{"customer", "company", "outstanding", "credit_limit", "available_credit", "balance_as_of"}`. `outstanding` is
+ERPNext's `get_customer_outstanding` (ledger-based); `credit_limit` 0 means the customer has no credit.
 
 ### `search_items(pos_profile, query, limit=20)` → `{"items": [<item rows as in bootstrap>]}`
 Matches item code, item name, template and barcode (LIKE `%query%`), variants only, enabled items only.
@@ -174,7 +191,9 @@ Each entry is processed independently (one bad entry never blocks the rest) and 
 | Loyalty or gift-card redemption in the batch | `refused`, code `LOYALTY_OFFLINE`/`GIFT_CARD_OFFLINE` | PARIS Sync Issue (`Offline Redemption`) with the payload |
 | Stock now short in the branch | `review`, invoice saved as **Draft** with the UUID | PARIS Sync Issue (`Stock`) with item, needed, on hand |
 | Price changed since the cache | `created` at the **offline price** (what the customer paid) | PARIS Sync Issue (`Price`) with old/new price |
-| Credit over limit / no shift open / other validation error | `review` (draft when possible) or `refused` | PARIS Sync Issue (`Credit` / `Session` / `Error`) with the message |
+| Credit sale, limit now exceeded (owner decision) | `created` (posted), code `CREDIT_LIMIT_EXCEEDED` | PARIS Sync Issue (`credit_limit_exceeded`) with limit, outstanding before, unpaid, over-by |
+| Credit sale without name / valid mobile, or profile without credit | `review`, invoice kept as **Draft** | PARIS Sync Issue (`Credit`) |
+| No shift open / other validation error | `refused` | PARIS Sync Issue (`Session` / `Error`) with the full payload |
 | Otherwise | `created` | invoice |
 Response: `{"results": [{"client_uuid", "status": "created"|"duplicate"|"review"|"refused", "invoice", "code", "issue"}]}`.
 A retried batch returns the same invoices and does not create a second Sync Issue for the same UUID and type.
@@ -199,7 +218,7 @@ Pure rules (phone, discount, payment/change maths) are unit-tested in `tests/par
 
 Open questions for the owner:
 - Q1 Credit limit for new customers: PARIS gives no credit to a customer with no limit. What default limit?
-- Q2 Credit sales while offline: accept and review at sync (current design), or forbid credit offline?
+- Q2 (answered 28 Nov: offline credit allowed, posted at sync, over-limit logged.)
 - Q3 Offline sale that syncs after the shift is closed: kept as a Draft + review item. Who reviews, and how fast?
 - Q4 Discount limit: one percentage per POS Profile (current), or per role (cashier vs branch manager)?
 - Q5 Gift card accounting: liability clearing account (Bank type, V5); confirm with the accountant. Expiry? Refund of a return to a gift card?
