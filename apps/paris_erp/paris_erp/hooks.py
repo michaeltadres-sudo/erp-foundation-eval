@@ -68,6 +68,10 @@ doc_events = {
     },
 }
 
+# PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
+# is itself logged). Rows are never deleted (the doctype refuses it).
+ignore_links_on_delete = ["PARIS Audit Log"]
+
 # Branch separation (branch.py, owner decision D-025 #2): a branch-restricted user (cashier / branch manager) reads only
 # the documents of their own branches, in lists and one by one.
 permission_query_conditions = {
