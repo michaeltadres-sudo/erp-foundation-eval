@@ -1152,20 +1152,28 @@ def P34_desk_closing_after_cash_moves():
                 "sales_invoices": [{"sales_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"],
                                     "grand_total": i["grand_total"], "is_return": i["is_return"], "return_against": i["return_against"]}
                                    for i in inv if i["doctype"] == "Sales Invoice"]}
+    # D-026 #2: the cashier cannot submit a desk closing at all any more; the same desk closing is checked as the owner's
+    # logged exception (same opening, user, numbers), so the drawer / cash-difference checks below are unchanged.
     try:
-        insert_as(C, closing(bump=100))
+        insert_as(C, closing())
+        cashier_desk = "accepted"
+    except RuntimeError as e:
+        cashier_desk = "POS_API_ONLY" if "POS_API_ONLY" in str(e) else "refused: " + str(e)[:120]
+    reason = {"paris_exception_reason": "TEST P34 desk closing as the owner's exception"}
+    try:
+        insert_as(S, dict(closing(bump=100), **reason))
         tampered = "accepted"
     except RuntimeError as e:
         tampered = "refused" if "mismatch" in str(e).lower() or "do not match" in str(e) else "refused: " + str(e)[:120]
     try:
-        cl = get_doc("POS Closing Entry", insert_as(C, closing())["name"])
+        cl = get_doc("POS Closing Entry", insert_as(S, dict(closing(), **reason))["name"])
         cash = next(x for x in cl["payment_reconciliation"] if x["mode_of_payment"] == "Cash")
         got = (cl["docstatus"], cash["expected_amount"], cash["difference"], cl.get("paris_cash_difference_je") or None,
                "cash out" in (cl.get("paris_cash_moves") or "") and "gift card issue" in (cl.get("paris_cash_moves") or ""))
     except RuntimeError as e:
         got = "refused: " + str(e)[:300]
-    R.check("P34_desk_closing_after_cash_moves", (tampered, got),
-            ("refused", (1, server.get("Cash"), 0.0, None, True) if server else "(close_shift preview failed)"))
+    R.check("P34_desk_closing_after_cash_moves", (cashier_desk, tampered, got),
+            ("POS_API_ONLY", "refused", (1, server.get("Cash"), 0.0, None, True) if server else "(close_shift preview failed)"))
 
 
 for fn in TESTS:

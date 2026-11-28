@@ -49,7 +49,8 @@ AACC, AACM, AOWN = "aud.accountant@test.example", "aud.chiefaccountant@test.exam
 AC4, AC6, AC7 = "aud.cashier4@test.example", "aud.cashier6@test.example", "aud.cashier7@test.example"
 CASHIER_ROLE = "TEST PARIS Cashier"
 CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]          # as PR #1 (CD11) and PR #2 (P42)
-CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit"], "POS Profile": ["read"]}
+# + print: a cashier prints his own receipts (D-026 #2 keeps that open; G11b checks it)
+CASHIER_ROLE_PERMS = {"Sales Invoice": ["read", "write", "create", "submit", "print"], "POS Profile": ["read"]}
 APPROVER_ROLE = "PARIS Branch Manager"
 today = datetime.date.today().isoformat()
 ST = {}
@@ -683,7 +684,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     t["br4_manager_decides_br5_return"] = out(api("decide_return_approval", sess=M1, approval=rq.get("approval"))) if okr else rq
     okl, lst = api("return_approvals", sess=M1)
     t["br4_manager_list_hides_br5_requests"] = (rq.get("approval") in [x["approval"] for x in lst["approvals"]]) if okl and okr else lst
-    t["owner_is_not_the_receiving_manager"] = out(api("decide_return_approval", sess=OWN, approval=rq.get("approval"))) if okr else rq
+    t["owner_decides_any_branch"] = out(api("decide_return_approval", sess=OWN, approval=rq.get("approval"))) if okr else rq     # D-026 #3
     t["same_branch_needs_no_approval"] = out(api("request_return_approval", pos_profile=P1, original_invoice=s4["invoice"], reason="TEST same branch"))
     # rejected: cannot be used
     s2, p2 = take(warehouse=W2)
@@ -707,7 +708,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     info(f"A13 {t}")
     R.check("A13_cross_branch_approval_wrong_manager_rejection_and_concurrency", t, {
         "br5_request": "pending_approval", "br4_manager_decides_br5_return": "PERMISSION", "br4_manager_list_hides_br5_requests": False,
-        "owner_is_not_the_receiving_manager": "PERMISSION", "same_branch_needs_no_approval": "NO_APPROVAL_NEEDED", "reject": "rejected",
+        "owner_decides_any_branch": "approved", "same_branch_needs_no_approval": "NO_APPROVAL_NEEDED", "reject": "rejected",
         "use_rejected": "APPROVAL_REQUIRED", "parallel_approvals": ["BAD_PAYLOAD"] * 4 + ["approved"],
         "parallel_returns_created": (1, 1, ["APPROVAL_USED"]), "approvals_logged_once": 1})
 
@@ -746,6 +747,57 @@ def A14_refund_to_the_original_payment_method():
         "cash_without_approval": "APPROVAL_REQUIRED", "cashier_approves": "PERMISSION", "manager_approves": "approved",
         "approval_on_another_sale": "APPROVAL_INVALID", "cash_with_approval": ("created", {"Cash": float(p3)}),
         "logged": sorted([("refund_mode_override", AC1, "TEST card terminal down"), ("return_approval_used", AC1, "TEST card terminal down")])})
+
+
+@test
+def A15_owner_approves_a_cross_branch_return():
+    """D-026 #3: the owner (System Manager / PARIS Owner) may approve a cross-branch return instead of the receiving
+    branch's manager; his approval is recorded as such (approver_role Owner), logged, single use, and the quantity,
+    stock and cash controls still apply. Concurrent owner and manager decisions give exactly one."""
+    t = {}
+    s, p = take(warehouse=W2)
+    ok, b5 = api("submit_invoice", sess=C2, payload=sale([(s, 1, 0)], [("Cash", p)], profile=P2))
+    inv = b5["invoice"] if ok else "x"
+    row = row_of(inv) if ok else "x"
+    st4, st5 = onhand(s, W), onhand(s, W2)
+    okr, rq = api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST owner approves this return")
+    a = rq.get("approval") if okr else None
+    okd, d = api("decide_return_approval", sess=OWN, approval=a, note="TEST owner")
+    t["owner_approves"] = (out((okd, d)), (d or {}).get("approver_role") if okd else None)
+    t["owner_approves_again"] = out(api("decide_return_approval", sess=OWN, approval=a))
+    t["manager_after_owner"] = out(api("decide_return_approval", sess=M1, approval=a))
+    t["qty_over_sold"] = out(api("submit_return", payload=ret(inv, [(row, 2)], approval=a)))
+    pl = ret(inv, [(row, 1)], approval=a)
+    r1 = api("submit_return", payload=pl)
+    t["return"] = out(r1)
+    t["replay"] = out(api("submit_return", payload=pl))
+    t["second_use"] = out(api("submit_return", payload=ret(inv, [(row, 1)], approval=a)))
+    rname = r1[1]["return_invoice"] if r1[0] else None
+    rdoc = get_doc("Sales Invoice", rname) if rname else {}
+    t["stock_and_cash"] = (onhand(s, W) - st4, onhand(s, W2) - st5, rdoc.get("pos_profile"),
+                           [(x["mode_of_payment"], x["amount"]) for x in rdoc.get("payments", []) if x["amount"]])
+    ap = get_doc("PARIS Return Approval", a) if a else {}
+    t["record"] = {k: ap.get(k) for k in ("status", "decided_by", "approver_role", "requested_by", "return_invoice")}
+    lg = audit_logs(reference_name=a or "-", event="return_approval")
+    t["logged"] = [(x["user"], json.loads(x["details"] or "{}").get("approver_role")) for x in lg]
+    # concurrent decisions by the owner and the manager on one request: exactly one
+    s2, p2 = take(warehouse=W2)
+    ok2, c = api("submit_invoice", sess=C2, payload=sale([(s2, 1, 0)], [("Cash", p2)], profile=P2))
+    okc, rc = api("request_return_approval", pos_profile=P1, original_invoice=c["invoice"], reason="TEST owner and manager at once")
+    who = [login(AOWN, PW[AOWN]), login(AM1, PW[AM1]), login(AOWN, PW[AOWN]), login(AM1, PW[AM1])]
+    res = parallel([lambda x=x: api("decide_return_approval", sess=x, approval=rc.get("approval")) for x in who])
+    t["parallel_owner_and_manager"] = sorted(out(x) for x in res)
+    apc = get_doc("PARIS Return Approval", rc["approval"]) if okc else {}
+    t["parallel_record_consistent"] = (apc.get("approver_role"), apc.get("decided_by")) in (("Owner", AOWN), ("Branch Manager", AM1))
+    t["parallel_logged_once"] = len(audit_logs(reference_name=rc.get("approval") or "-", event="return_approval"))
+    info(f"A15 {t}")
+    R.check("A15_owner_approves_a_cross_branch_return", t, {
+        "owner_approves": ("approved", "Owner"), "owner_approves_again": "BAD_PAYLOAD", "manager_after_owner": "BAD_PAYLOAD",
+        "qty_over_sold": "RETURN_QTY", "return": "created", "replay": "duplicate", "second_use": "APPROVAL_USED",
+        "stock_and_cash": (1, 0, P1, [("Cash", -float(p))]),
+        "record": {"status": "Used", "decided_by": AOWN, "approver_role": "Owner", "requested_by": AC1, "return_invoice": rname},
+        "logged": [(AOWN, "Owner")], "parallel_owner_and_manager": ["BAD_PAYLOAD"] * 3 + ["approved"], "parallel_record_consistent": True,
+        "parallel_logged_once": 1})
 
 
 # =============================================================== B. Server authority on the sale
@@ -1181,6 +1233,51 @@ def C12_limits_are_set_by_the_owner_only():
                                                        "manager_profile_limit": "denied", "owner_reads": (SHIFT_LIMIT_DEFAULT, GIFT_MAX)})
 
 
+@test
+def C13_shift_limit_default_and_owner_configuration():
+    """D-026 #1: the per-shift cash-out limit is 1,500 by default and the owner (System Manager) changes it centrally;
+    the change reaches the cashier screen (C12: nobody else can change it)."""
+    b0 = api("bootstrap", pos_profile=P1)
+    st = put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": 1600})
+    b1 = api("bootstrap", pos_profile=P1)
+    put_as(OWN, "PARIS Settings/PARIS Settings", {"cash_out_shift_limit": SHIFT_LIMIT_DEFAULT})
+    b2 = api("bootstrap", pos_profile=P1)
+    lim = lambda b: b[1]["profile"].get("cash_out_shift_limit") if b[0] else b[1]  # noqa: E731
+    R.check("C13_shift_limit_default_and_owner_configuration", (lim(b0), st, lim(b1), lim(b2)), (SHIFT_LIMIT_DEFAULT, 200, 1600.0, SHIFT_LIMIT_DEFAULT))
+
+
+@test
+def C14_closing_only_through_close_shift():
+    """D-026 #2: a cashier cannot create, submit or cancel a POS Closing Entry outside close_shift (not even with a
+    written reason); the owner cancels a closing only as a logged exception with the reason written on it."""
+    t = {}
+    od = get_doc("POS Opening Entry", SHIFT[PL3])
+    doc = {"doctype": "POS Closing Entry", "pos_opening_entry": SHIFT[PL3], "period_start_date": od["period_start_date"], "period_end_date": now(60),
+           "posting_date": today, "company": COMPANY, "pos_profile": PL3, "user": AC7,
+           "payment_reconciliation": [{"mode_of_payment": "Cash", "opening_amount": OPENING_CASH, "expected_amount": 0, "closing_amount": 0}]}
+    t["cashier_draft"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=0))[0])
+    t["cashier_submit"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=1))[0])
+    t["cashier_with_reason"] = denied(rest(C7, "POST", "POS Closing Entry", dict(doc, docstatus=1, paris_exception_reason=REASON_TXT))[0])
+    t["manager_submit"] = denied(rest(M1, "POST", "POS Closing Entry", dict(doc, docstatus=1, paris_exception_reason=REASON_TXT))[0])
+    summ = api("shift_summary", sess=ACCS, pos_profile=PL3)
+    exp = next((m["expected_amount"] for m in summ[1]["modes"] if m["mode_of_payment"] == "Cash"), 0) if summ[0] else 0
+    cl = api("close_shift", sess=C7, pos_profile=PL3, counted={"Cash": exp})
+    name = cl[1]["closing"] if cl[0] else None
+    t["close_shift"] = out(cl)
+    t["cashier_cancel"] = denied(rest(C7, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0]) if name else None
+    t["owner_cancel_without_reason"] = denied(rest(OWN, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0]) if name else None
+    rest(OWN, "method", "frappe.client.set_value", form={"doctype": "POS Closing Entry", "name": name, "fieldname": "paris_exception_reason",
+                                                        "value": "TEST owner reopens a shift closed by mistake"}) if name else None
+    st = rest(OWN, "method", "frappe.client.cancel", form={"doctype": "POS Closing Entry", "name": name})[0] if name else None
+    t["owner_cancel_with_reason"] = (st, get_doc("POS Closing Entry", name)["docstatus"] if name else None)
+    t["logged"] = [(x["event"], x["user"], x["reason"]) for x in audit_logs(reference_name=name or "-")]
+    info(f"C14 {t}")
+    R.check("C14_closing_only_through_close_shift", t, {
+        "cashier_draft": "denied", "cashier_submit": "denied", "cashier_with_reason": "denied", "manager_submit": "denied", "close_shift": "closed",
+        "cashier_cancel": "denied", "owner_cancel_without_reason": "denied", "owner_cancel_with_reason": (200, 2),
+        "logged": [("pos_exception", AOWN, "TEST owner reopens a shift closed by mistake")]})
+
+
 # =============================================================== D. Inventory
 @test
 def D01_last_units_sold_from_two_terminals_at_once():
@@ -1347,6 +1444,33 @@ def E06_gift_card_maximum():
     R.check("E06_gift_card_maximum", t, {"issue_at_max": "created", "issue_above_max": "GIFT_CARD_LIMIT", "topup_above_max": "GIFT_CARD_LIMIT",
                                          "parallel_topups": (["GIFT_CARD_LIMIT", "GIFT_CARD_LIMIT", "created"], GIFT_MAX - 40),
                                          "owner_raised_max": "created", "back_to_default": "GIFT_CARD_LIMIT", "ledger": []})
+
+
+@test
+def E07_gift_cards_shared_but_ledger_for_managers_and_accountants():
+    """D-026 #4: a gift card is bought and redeemed at any branch; its ledger is read by the branch managers (their
+    branches' entries) and the accountants only, never by a cashier; balances move only through the API (E03)."""
+    t = {}
+    c5, i5 = issue(120, sess=C2, profile=P2)
+    c4, i4 = issue(70)
+    sku, p = take(min_price=150)
+    t["redeem_br5_card_at_br4"] = out(api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p - 50)], gift_card={"card_code": c5, "amount": 50})))
+    t["balance_after"] = card(c5)
+    e5, e4 = (i5 or {}).get("entry"), (i4 or {}).get("entry")
+    t["cashier_lists_ledger"] = len(get_list_as(C1, "PARIS Gift Card Entry", {"gift_card": ["in", [c4, c5]]}))
+    t["cashier_reads_entry"] = denied(rest(C1, "GET", f"PARIS Gift Card Entry/{e4}")[0])
+    t["manager_reads_own_branch_entry"] = denied(rest(M1, "GET", f"PARIS Gift Card Entry/{e4}")[0])
+    t["manager_reads_other_branch_entry"] = denied(rest(M1, "GET", f"PARIS Gift Card Entry/{e5}")[0])
+    t["manager_lists"] = sorted({x["name"] for x in get_list_as(M1, "PARIS Gift Card Entry", {"name": ["in", [e4, e5]]})}) == [e4]
+    t["accountant_lists"] = len(get_list_as(ACCS, "PARIS Gift Card Entry", {"name": ["in", [e4, e5]]}))
+    t["accountant_edits"] = denied(rest(ACCS, "PUT", f"PARIS Gift Card Entry/{e4}", {"amount": 9999})[0])
+    info(f"E07 {t}")
+    R.check("E07_gift_cards_shared_but_ledger_for_managers_and_accountants", t, {
+        "redeem_br5_card_at_br4": "created", "balance_after": 70.0, "cashier_lists_ledger": 0, "cashier_reads_entry": "denied",
+        "manager_reads_own_branch_entry": "ALLOWED", "manager_reads_other_branch_entry": "denied", "manager_lists": True,
+        "accountant_lists": 2, "accountant_edits": "denied"})
+    R.not_tested("E07b_customer_bulk_list_limits", "not implemented: stopped as a material design choice (bootstrap sends the whole "
+                 "customer list to every cashier screen for offline work); see the report")
 
 
 # =============================================================== F. Offline and sync
@@ -1645,6 +1769,109 @@ def G10_branch_user_permissions_follow_the_profiles():
     R.check("G10_branch_user_permissions_follow_the_profiles",
             {"cashier_br4": ups(AC1), "manager_br4": ups(AM1), "cashier_br5": ups(AC2), "accountant": ups(AACC), "owner": ups(AOWN)},
             {"cashier_br4": (br4, dts), "manager_br4": (br4, dts), "cashier_br5": (br5, dts), "accountant": ([], []), "owner": ([], [])})
+
+
+@test
+def G11_cashier_cannot_learn_the_expected_cash():
+    """D-026 #2: every other route to the shift's expected cash is closed to the cashier (as the real cashier, BR4):
+    ERPNext's closing helpers, money reports, aggregates, money doctypes and shift prints; his own invoices and receipts
+    stay open."""
+    end = now(3600)
+    sales_filters = json.dumps({"company": COMPANY, "from_date": today, "to_date": today})
+    t = {}
+    t["get_invoices"] = denied(rest(C1, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+                                    form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0])
+    for rn in ("Sales Register", "POS Register", "General Ledger", "Accounts Receivable", "Sales Payment Summary", "Sales Analytics"):
+        t[f"report {rn}"] = denied(rest(C1, "method", "frappe.desk.query_report.run", form={"report_name": rn, "filters": sales_filters})[0])
+    t["report export"] = denied(rest(C1, "method", "frappe.desk.query_report.export_query",
+                                     form={"report_name": "Sales Register", "filters": sales_filters, "file_format_type": "CSV"})[0])
+    t["reportview sum"] = denied(rest(C1, "method", "frappe.desk.reportview.get", form={"doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount)"])})[0])
+    t["reportview group_by"] = denied(rest(C1, "method", "frappe.desk.reportview.get", form={
+        "doctype": "Sales Invoice", "fields": json.dumps(["pos_profile", "count(name)"]), "group_by": "pos_profile"})[0])
+    t["group_by_count"] = denied(rest(C1, "method", "frappe.desk.reportview.get_group_by_count", form={"doctype": "Sales Invoice", "current_filters": "[]",
+                                                                                                    "field": "pos_profile"})[0])
+    t["sidebar_stats"] = denied(rest(C1, "method", "frappe.desk.reportview.get_sidebar_stats", form={"doctype": "Sales Invoice", "filters": "[]"})[0])
+    t["reportview export"] = denied(rest(C1, "method", "frappe.desk.reportview.export_query", form={"doctype": "Sales Invoice", "file_format_type": "CSV",
+                                                                                                 "fields": json.dumps(["name"])})[0])
+    t["client get_list sum"] = denied(rest(C1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount) as s"])})[0])
+    t["client get_list payments sum"] = denied(rest(C1, "method", "frappe.client.get_list", form={
+        "doctype": "Sales Invoice Payment", "parent": "Sales Invoice", "fields": json.dumps(["mode_of_payment", "sum(amount) as s"]), "group_by": "mode_of_payment"})[0])
+    t["client get_value sum"] = denied(rest(C1, "method", "frappe.client.get_value", form={"doctype": "Sales Invoice", "fieldname": json.dumps(["sum(grand_total)"]),
+                                                                                       "filters": json.dumps({"pos_profile": P1})})[0])
+    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["sum(grand_total) as s"])}, timeout=120)
+    t["resource list sum"] = denied(r.status_code)
+    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"}, timeout=120)
+    t["resource list group_by"] = denied(r.status_code)
+    t["mode of payment"] = denied(rest(C1, "GET", "Mode of Payment/Cash")[0])
+    t["gl entries"] = denied(rest(C1, "method", "frappe.client.get_list", form={"doctype": "GL Entry", "fields": json.dumps(["name", "debit"])})[0])
+    t["payment entries"] = denied(rest(C1, "GET", "Payment Entry")[0])
+    t["journal entries"] = denied(rest(C1, "GET", "Journal Entry")[0])
+    t["print opening pdf"] = denied(rest(C1, "method", "frappe.utils.print_format.download_pdf", form={"doctype": "POS Opening Entry", "name": SHIFT[P1]})[0])
+    t["printview opening"] = denied(C1.get(f"{URL}/printview", params={"doctype": "POS Opening Entry", "name": SHIFT[P1]}, timeout=120).status_code)
+    ok, own = api("submit_invoice", payload=sale([(take()[0], 1, 0)], [("Cash", 1000)]))
+    inv = own["invoice"] if ok else "x"
+    allowed = {"own invoice": rest(C1, "GET", f"Sales Invoice/{inv}")[0],
+               "own invoice list": rest(C1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["name", "grand_total"]),
+                                                                                   "filters": json.dumps({"name": inv})})[0],
+               "own receipt pdf": rest(C1, "method", "frappe.utils.print_format.download_pdf", form={"doctype": "Sales Invoice", "name": inv})[0],
+               "invoice count": rest(C1, "method", "frappe.client.get_count", form={"doctype": "Sales Invoice"})[0],
+               "cashier screen": 200 if api("bootstrap", pos_profile=P1)[0] else 0,
+               "accountant Sales Register": rest(ACCS, "method", "frappe.desk.query_report.run", form={"report_name": "Sales Register", "filters": sales_filters})[0],
+               "accountant get_invoices": rest(ACCS, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+                                               form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0],
+               "manager group_by": rest(M1, "method", "frappe.client.get_list", form={"doctype": "Sales Invoice", "fields": json.dumps(["pos_profile", "count(name) as n"]),
+                                                                                    "group_by": "pos_profile"})[0]}
+    info(f"G11 blocked {t}")
+    info(f"G11 still open {allowed}")
+    R.check("G11_cashier_cannot_learn_the_expected_cash", t, {k: "denied" for k in t})
+    R.check("G11b_cashier_keeps_his_own_invoices_and_receipts", {k: v < 400 for k, v in allowed.items()}, {k: True for k in allowed})
+    R.not_tested("G11c_adding_up_own_receipts_by_hand", "accepted limit (owner decision D-026 #2): a cashier may view his own invoices one by "
+                 "one (and list them one row each) and could add them up himself; that is not prevented")
+
+
+@test
+def G12_cashier_never_holds_an_accountant_role():
+    """D-026 #5: no route gives a cashier an Accounts role, or makes an accountant a cashier, as the owner (System
+    Manager) or as the branch manager: User roles, Has Role insert / set_value, Role Profile assignment and edit,
+    the POS Profile's cashier list, the PARIS Cashier role; a User Permission gives no accounting access either."""
+    def roles(u):
+        return sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User"))
+    t = {}
+    r0, a0 = roles(AC1), roles(AACC)
+    plus = [{"role": r} for r in r0 + ["Accounts User"]]
+    t["owner_user_roles"] = denied(put_as(OWN, f"User/{AC1}", {"roles": plus}))
+    t["manager_user_roles"] = denied(put_as(M1, f"User/{AC1}", {"roles": plus}))
+    hr = {"doctype": "Has Role", "parent": AC1, "parenttype": "User", "parentfield": "roles", "role": "Accounts Manager"}
+    t["owner_insert_has_role"] = denied(rest(OWN, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
+    t["manager_insert_has_role"] = denied(rest(M1, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
+    row = get_list("Has Role", ["name"], {"parent": AC1, "parenttype": "User", "role": "Stock User"}, parent="User")
+    rn = row[0]["name"] if row else "-"
+    t["owner_set_value_has_role"] = denied(rest(OWN, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
+                                                                                              "value": "Accounts User"})[0])
+    t["manager_set_value_has_role"] = denied(rest(M1, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
+                                                                                               "value": "Accounts User"})[0])
+    t["owner_role_profile_with_both"] = denied(rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Accountant",
+                                                                                   "roles": [{"role": "PARIS Cashier"}, {"role": "Accounts User"}]})[0])
+    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Accountant Profile", "roles": [{"role": "Accounts User"}]})
+    t["owner_assigns_accountant_profile"] = denied(put_as(OWN, f"User/{AC1}", {"role_profiles": [{"role_profile": "TEST Accountant Profile"}]}))
+    ac8 = "aud.cashier8@test.example"
+    try_setup("AC8", lambda: ensure_user(ac8, CASHIER_ROLES, PW[AC7]))
+    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Basic", "roles": [{"role": r} for r in CASHIER_ROLES]})
+    try_setup("AC8 role profile", lambda: put(f"User/{ac8}", {"role_profiles": [{"role_profile": "TEST Cashier Basic"}]}))
+    try_setup("AC8 on PL3", lambda: put(f"POS Profile/{PL3}", {"applicable_for_users": [{"user": AC7, "default": 1}, {"user": ac8, "default": 0}]}))
+    t["owner_edits_cashier_profile"] = denied(put_as(OWN, "Role Profile/TEST Cashier Basic", {"roles": [{"role": r} for r in CASHIER_ROLES + ["Accounts User"]]}))
+    users = [{"user": u["user"], "default": u.get("default", 0)} for u in get_doc("POS Profile", PL3)["applicable_for_users"]]
+    t["owner_lists_accountant_as_cashier"] = denied(put_as(OWN, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
+    t["manager_lists_accountant_as_cashier"] = denied(put_as(M1, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
+    t["owner_gives_accountant_cashier_role"] = denied(put_as(OWN, f"User/{AACC}", {"roles": [{"role": r} for r in a0 + ["PARIS Cashier"]]}))
+    up = OWN.post(f"{URL}/api/resource/User Permission", json={"user": AC1, "allow": "Company", "for_value": COMPANY}, timeout=120)
+    t["user_permission_trick"] = (up.status_code < 400, denied(rest(C1, "GET", "GL Entry")[0]), denied(rest(C1, "GET", "Journal Entry")[0]))
+    if up.status_code < 400:
+        rest(OWN, "method", "frappe.client.delete", form={"doctype": "User Permission", "name": up.json()["data"]["name"]})
+    t["roles_unchanged"] = (roles(AC1) == r0, roles(AACC) == a0, "Accounts User" not in roles(ac8))
+    info(f"G12 {t}")
+    R.check("G12_cashier_never_holds_an_accountant_role", t, dict({k: "denied" for k in t if k not in ("user_permission_trick", "roles_unchanged")},
+                                                                  user_permission_trick=(True, "denied", "denied"), roles_unchanged=(True, True, True)))
 
 
 def get_list_as(sess, doctype, filters):

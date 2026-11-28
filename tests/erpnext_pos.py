@@ -134,7 +134,7 @@ for b in opening["balance_details"]:
     # the closing screen computes the difference in the browser; the server stores what it is sent
     recon.append({"mode_of_payment": b["mode_of_payment"], "opening_amount": b["opening_amount"], "expected_amount": exp_amt,
                   "closing_amount": close_amt, "difference": close_amt - exp_amt})
-cl = insert({"doctype": "POS Closing Entry", "pos_opening_entry": opening["name"], "period_start_date": opening["period_start_date"],
+cl = insert({**EXCEPTION, "doctype": "POS Closing Entry", "pos_opening_entry": opening["name"], "period_start_date": opening["period_start_date"],
              "period_end_date": end, "posting_date": today, "company": COMPANY, "pos_profile": PROFILE, "user": "Administrator",
              "grand_total": sum(i["grand_total"] for i in sess["invoices"]), "net_total": sum(i["net_total"] for i in sess["invoices"]),
              "total_quantity": sum(i["total_qty"] for i in sess["invoices"]), "payment_reconciliation": recon, "docstatus": 1,

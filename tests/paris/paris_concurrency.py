@@ -30,7 +30,9 @@ from erp_api import URL, get_doc, get_list  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "frappe_docker/pwd.yml")]
 R = Report("paris_cc")
-ROLES = ["Sales User", "Sales Manager", "Accounts User", "Stock User"]   # as tests/trial_erpnext.py
+# Least-privilege cashiers (as PR #1's CD11 and the audit): owner decision D-026 #5 refuses an accountant role (Accounts
+# User) to a user listed on a POS Profile, so the branch users here no longer hold it.
+ROLES = H.CASHIER_ROLES
 BR = {  # profile: (warehouse, user)
     "TEST PARIS CC BR1": ("TEST-WH-BR1", "paris.cc.br1@test.example"),
     "TEST PARIS CC BR2": ("TEST-WH-BR2", "paris.cc.br2@test.example"),
@@ -59,18 +61,26 @@ def login(user, pw):
     return s
 
 
+REASON_OUT = "TEST CC Petty Cash"
+
+
 def setup():
+    H.ensure_cashier_role()
+    if not get_list("PARIS Cash Move Reason", ["name"], {"name": REASON_OUT}):
+        H.insert_as(H.S, {"doctype": "PARIS Cash Move Reason", "reason_name": REASON_OUT, "company": H.COMPANY,
+                          "account": H.ensure_ledger("TEST Cash In Out", "Indirect Expenses"), "direction": "Out", "enabled": 1})
     sess = {}
     for prof, (wh, user) in BR.items():
         pw = "T" + secrets.token_hex(10)
         if get_list("User", ["name"], {"name": user}):
-            H.put(f"User/{user}", {"new_password": pw})
+            H.put(f"User/{user}", {"new_password": pw, "roles": [{"role": r} for r in ROLES]})
         else:
             H.insert_as(H.S, {"doctype": "User", "email": user, "first_name": "TEST", "last_name": prof[-3:], "send_welcome_email": 0,
                               "new_password": pw, "roles": [{"role": r} for r in ROLES]})
         H.ensure_profile(prof, wh, user=user)
         H.ensure_closed(user)
         sess[prof] = login(user, pw)
+        H.ADMIN_FOR[id(sess[prof])] = H.admin_session()     # D-026 #2: the closings are submitted as the logged exception
     H.set_account(H.DIFF_ACC)
     H.set_feature(True)
     return sess
@@ -116,13 +126,9 @@ def main(sess):
         op3 = open_and_sell(P3, sess)   # the third shift stays open while the closings run
         d1 = H.closing_doc(op1, sess=sess[P1], counted={"Cash": -20})[0]
         d2 = H.closing_doc(op2, sess=sess[P2], counted={"Cash": 15})[0]
-        petty = H.ensure_ledger("TEST Petty Cash", "Cash In Hand", account_type="Cash")
-
         def cash_move():
-            return H.insert_as(sess[P3], {"doctype": "Journal Entry", "voucher_type": "Cash Entry", "company": H.COMPANY, "posting_date": H.today,
-                                          "docstatus": 1, "user_remark": "TEST cash move to petty cash",
-                                          "accounts": [{"account": petty, "debit_in_account_currency": 50, "cost_center": H.CC},
-                                                       {"account": H.ACC["Cash"], "credit_in_account_currency": 50, "cost_center": H.CC}]})["name"]
+            # the cashier's own cash out, through the PARIS cashier API (a least-privilege cashier has no Journal Entry right)
+            return H.call_as(sess[P3], "paris_erp.api.pos.cash_move", pos_profile=P3, direction="out", amount=50, reason=REASON_OUT)["journal_entry"]
         jobs = [lambda: timed_submit(d1, sess[P1]), lambda: timed_submit(d2, sess[P2]),
                 lambda: H.sell(P3, BR[P3][0], "Cash", sess=sess[P3]), cash_move]
         t0 = time.monotonic()
