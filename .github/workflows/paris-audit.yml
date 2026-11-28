@@ -144,6 +144,9 @@ jobs:
       - name: Independent review 6 attacks (tests/paris/review6_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review6_attacks.py
+      - name: Independent review 7 attacks (tests/paris/review7_attacks.py, copied unchanged from paris-review2)
+        if: always()
+        run: python3 tests/paris/review7_attacks.py
       - name: Review 3 screenshots
         if: always()
         uses: actions/upload-artifact@v4

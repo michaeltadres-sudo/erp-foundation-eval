@@ -2765,6 +2765,87 @@ def I10_server_built_aggregates_are_refused_to_a_blind_cashier():
     R.check("I10_server_built_aggregates_are_refused_to_a_blind_cashier", t, {k: (True if k.startswith("owner") else "BLIND_COUNT") for k in t})
 
 
+def onload_of(sess, prefix, doctype, name):
+    """(status, the __onload dict of desk getdoc) through /api/method, /api/v1/method or /api/v2/method."""
+    r = sess.get(f"{URL}{prefix}frappe.desk.form.load.getdoc", params={"doctype": doctype, "name": name}, timeout=120)
+    if r.status_code >= 400:
+        return r.status_code, None
+    try:
+        body = r.json()
+        docs = body.get("docs") or (body.get("message") or {}).get("docs") or (body.get("data") or {}).get("docs") or []
+        return r.status_code, docs[0].get("__onload") or {}
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return r.status_code, None
+
+
+@test
+def I11_form_onload_carries_no_money_aggregate_for_a_blind_cashier():
+    """Review 7 R7-1: the desk form of a Customer (and Supplier / Sales Person / Project / Opening Invoice Creation Tool)
+    gets totals in __onload (dashboard_info: billing this year, unpaid; built by a get_all SUM, outside permissions).
+    For a blind cashier they are removed by an onload hook, on every API version; the form itself still opens. The
+    owner still gets them."""
+    t = {}
+    for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"):
+        st, ol = onload_of(C1, prefix, "Customer", CUST)
+        t[f"cashier Customer form {prefix}"] = (st, None if ol is None else sorted(k for k in ("dashboard_info", "opening_invoices_summary",
+                                                                                           "activity_summary") if k in ol))
+    from erp_api import S as ADMIN
+    st, ol = onload_of(ADMIN, "/api/method/", "Customer", CUST)
+    t["Administrator still gets dashboard_info"] = bool(ol) and "dashboard_info" in ol
+    info(f"I11 {t}")
+    R.check("I11_form_onload_carries_no_money_aggregate_for_a_blind_cashier", t, dict(
+        {k: (200, []) for k in t if k.startswith("cashier")}, **{"Administrator still gets dashboard_info": True}))
+
+
+# Review 7 R7-2: balance / outstanding / value methods that take no doctype (scan of frappe 16.60.2 / erpnext 16.60.0)
+BALANCE_METHODS = {
+    "erpnext.accounts.utils.get_account_balances": {"accounts": json.dumps([{"value": ACC["Cash"], "account_currency": "EGP"}]), "company": COMPANY},
+    "erpnext.accounts.utils.get_account_balances_coa": {"company": COMPANY},
+    "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_balance": {"bank_account": "x", "till_date": today,
+                                                                                                      "company": COMPANY},
+    "erpnext.accounts.doctype.bank_account.bank_account.get_closing_balance_as_per_statement": {"bank_account": "x", "date": today},
+    "erpnext.accounts.dashboard_chart_source.account_balance_timeline.account_balance_timeline.get": {"chart": json.dumps({"chart_name": "x"})},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account": {"company": COMPANY, "account_type": "Cash"},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_average_exchange_rate": {"account": ACC["Cash"]},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding": {"args": json.dumps({"doctype": "Sales Invoice", "docname": "x"})},
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents": {"args": json.dumps({"company": COMPANY})},
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_reference_details": {"reference_doctype": "Sales Invoice", "reference_name": "x",
+                                                                                  "party_account_currency": "EGP"},
+    "erpnext.accounts.doctype.invoice_discounting.invoice_discounting.get_invoices": {"filters": "{}"},
+    "erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get": {"chart": json.dumps({"chart_name": "x"})},
+    "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details": {"warehouse": wh(W2), "date": today},
+    "erpnext.selling.page.sales_funnel.sales_funnel.get_funnel_data": {"from_date": today, "to_date": today, "company": COMPANY},
+}
+CHART_CREATORS = {
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.create_dashboard_chart": {"args": json.dumps({"chart_name": "TEST I12", "document_type":
+                                                                                                        "Sales Invoice", "chart_type": "Sum"})},
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.create_report_chart": {"args": json.dumps({"chart_name": "TEST I12 r"})},
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.add_chart_to_dashboard": {"args": json.dumps({"chart_name": "x", "dashboard": "x"})},
+    "frappe.desk.doctype.number_card.number_card.create_number_card": {"args": json.dumps({"label": "TEST I12", "document_type": "Sales Invoice"})},
+    "frappe.desk.doctype.number_card.number_card.create_report_number_card": {"args": json.dumps({"label": "TEST I12 r"})},
+    "frappe.desk.doctype.number_card.number_card.add_card_to_dashboard": {"args": json.dumps({"number_card_name": "x", "dashboard": "x"})},
+}
+
+
+@test
+def I12_balances_refused_and_branch_staff_create_no_charts():
+    """Review 7 R7-2: account balances, outstanding amounts, stock values and chart sources are refused to a blind
+    cashier (any route); branch staff (cashier and manager) create no Dashboard Chart / Number Card (the creators insert
+    them with ignore_permissions)."""
+    t = {}
+    for m, form in BALANCE_METHODS.items():
+        short_m = m.rsplit(".", 2)[-2] + "." + m.rsplit(".", 1)[-1]
+        t[f"cashier {short_m}"] = route(C1, "POST", f"/api/method/{m}", form)
+        t[f"cashier {short_m} v2"] = route(C1, "POST", f"/api/v2/method/{m}", form)
+    for m, form in CHART_CREATORS.items():
+        short_m = m.rsplit(".", 1)[-1]
+        t[f"cashier creates {short_m}"] = route(C1, "POST", f"/api/method/{m}", form)
+        t[f"manager creates {short_m} v2"] = route(M1, "POST", f"/api/v2/method/{m}", form)
+    info(f"I12 {t}")
+    R.check("I12_balances_refused_and_branch_staff_create_no_charts", t,
+            {k: ("PERMISSION" if " creates " in k else "BLIND_COUNT") for k in t})
+
+
 # =============================================================== closing check last (state after all attacks)
 @test
 def Z01_ledger_and_drawer_integrity_after_the_attacks():
