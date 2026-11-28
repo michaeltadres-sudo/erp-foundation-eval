@@ -123,16 +123,19 @@ jobs:
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always()
         run: python3 tests/paris/review2_attacks.py
-      - name: Independent review 3 attacks (tests/paris/review3_attacks.py, branch paris-review2 only)
+      - name: Independent review 3 attacks (tests/paris/review3_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review3_attacks.py
-      - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; paris-review2 only)
+      - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; copied unchanged from paris-review2)
         if: always()
         run: |
           python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
-          REVIEW3_ONLY=k03 python3 tests/paris/review3_runtime.py
-      - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, paris-review2 only)
+          for k in $($COMPOSE exec -T redis-queue redis-cli --scan --pattern 'rq:queue:*' | tr -d '\r'); do
+            echo "INFO paris_audit before review3 runtime: $k length $($COMPOSE exec -T redis-queue redis-cli LLEN "$k" | tr -d '\r')"; done
+          echo "INFO paris_audit before review3 runtime: rq workers $($COMPOSE exec -T redis-queue redis-cli SMEMBERS rq:workers | tr -d '\r' | tr '\n' ' ')"
+          python3 tests/paris/review3_runtime.py
+      - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review4_attacks.py
       - name: Review 3 screenshots
@@ -156,6 +159,15 @@ jobs:
       - name: Uninstall paris_erp (the app must leave the site cleanly)
         if: always()
         run: |
+          # the background queue after the runs (review 3 runtime enables and drives the scheduler): shown, then the
+          # pending jobs are purged so that uninstall-app (which enqueues a job) is not refused with QueueOverloaded
+          # (RQ counts job ids left in a queue list after their jobs expired: show-pending-jobs / purge-jobs see none of them)
+          echo "INFO paris_audit rq workers: $($COMPOSE exec -T redis-queue redis-cli SMEMBERS rq:workers | tr -d '\r' | tr '\n' ' ')"
+          for k in $($COMPOSE exec -T redis-queue redis-cli --scan --pattern 'rq:queue:*' | tr -d '\r'); do
+            n=$($COMPOSE exec -T redis-queue redis-cli LLEN "$k" | tr -d '\r'); echo "INFO paris_audit queue $k length $n"
+            if [ "${n:-0}" -ge 400 ] 2>/dev/null; then $COMPOSE exec -T redis-queue redis-cli DEL "$k" > /dev/null && echo "INFO paris_audit queue $k emptied (CI only)"; fi
+          done
+          $COMPOSE exec -T backend bench --site frontend purge-jobs 2>&1 | tail -3 | sed 's/^/INFO paris_audit purge-jobs: /' || true
           $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_audit uninstall: /'
           apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
           $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_audit installed_apps default: /'

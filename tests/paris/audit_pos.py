@@ -629,7 +629,7 @@ def A12_cross_branch_return_only_with_the_receiving_managers_approval():
     a = rq.get("approval") if okr else None
     t["request"] = out((okr, rq))
     t["request_answer_has_no_sale_data"] = sorted(rq) if okr else rq
-    t["request_again_same_approval"] = (api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST again")[1] or {}).get("approval") == a
+    t["request_again_same_approval"] = (api("request_return_approval", pos_profile=P1, original_invoice=inv, reason="TEST the customer asks again")[1] or {}).get("approval") == a
     t["find_while_pending"] = out(api("find_invoice_for_return", pos_profile=P1, approval=a))
     t["use_while_pending"] = out(api("submit_return", payload=ret(inv, [(row, 1)], approval=a)))
     t["cashier_approves_own"] = out(api("decide_return_approval", approval=a))
@@ -688,7 +688,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     okl, lst = api("return_approvals", sess=M1)
     t["br4_manager_list_hides_br5_requests"] = (rq.get("approval") in [x["approval"] for x in lst["approvals"]]) if okl and okr else lst
     t["owner_decides_any_branch"] = out(api("decide_return_approval", sess=OWN, approval=rq.get("approval"))) if okr else rq     # D-026 #3
-    t["same_branch_needs_no_approval"] = out(api("request_return_approval", pos_profile=P1, original_invoice=s4["invoice"], reason="TEST same branch"))
+    t["same_branch_needs_no_approval"] = out(api("request_return_approval", pos_profile=P1, original_invoice=s4["invoice"], reason="TEST same branch sale returned"))
     # rejected: cannot be used
     s2, p2 = take(warehouse=W2)
     ok2, b = api("submit_invoice", sess=C2, payload=sale([(s2, 1, 0)], [("Cash", p2)], profile=P2))
@@ -698,7 +698,7 @@ def A13_cross_branch_approval_wrong_manager_rejection_and_concurrency():
     # concurrency: five approvals of one request at the same moment, then four returns with the one approval
     s3, p3 = take(warehouse=W2)
     ok3, c = api("submit_invoice", sess=C2, payload=sale([(s3, 1, 0)], [("Cash", p3)], profile=P2))
-    okc, rc = api("request_return_approval", pos_profile=P1, original_invoice=c["invoice"], reason="TEST concurrent approvals")
+    okc, rc = api("request_return_approval", pos_profile=P1, original_invoice=c["invoice"], reason="TEST concurrent approvals of one return")
     sessions = [login(AM1, PW[AM1]) for _ in range(5)]
     res = parallel([lambda x=x: api("decide_return_approval", sess=x, approval=rc.get("approval")) for x in sessions])
     t["parallel_approvals"] = sorted(out(x) for x in res)
@@ -2356,6 +2356,212 @@ def H04_daily_digest_covers_exactly_one_day_once():
     R.check("H04_daily_digest_covers_exactly_one_day_once", t, {
         "same digest": (f"EXC-{today}", f"EXC-{today}"), "no duplicate": True, "exactly today's logs": True, "row_count": True,
         "one digest for today": 1, "yesterday has none of today's": True, "yesterday digest": f"EXC-{yday}", "future refused": True})
+
+
+# =============================================================== I. Review 3 fixes (F1-F6)
+GI_M = "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices"
+
+
+def route(sess, verb, path, form=None):
+    """Any route: 'ok' when accepted, else the PARIS [CODE] (or http<status>)."""
+    if verb == "GET":
+        r = sess.get(URL + path, params=form or {}, timeout=300)
+    else:
+        r = sess.request(verb, URL + path, data=form or {}, timeout=300)
+    if r.status_code < 400:
+        return "ok"
+    m = re.search(r"\[([A-Z_]{3,})\]", r.text)
+    return m.group(1) if m else f"http{r.status_code}"
+
+
+def code_r(r):
+    """'ok' for an accepted requests.Response, else its PARIS [CODE] (or http<status>)."""
+    if r.status_code < 400:
+        return "ok"
+    m = re.search(r"\[([A-Z_]{3,})\]", r.text)
+    return m.group(1) if m else f"http{r.status_code}"
+
+
+def method_routes(m):
+    """The same whitelisted method through every API version (review 3 F1)."""
+    out_ = {"/api/method": f"/api/method/{m}", "/api/v1/method": f"/api/v1/method/{m}", "/api/v2/method": f"/api/v2/method/{m}"}
+    mod, fn = m.rsplit(".", 1)
+    if ".doctype." in mod:
+        dt = mod.split(".doctype.")[1].split(".")[0]
+        out_["/api/v2/method/<doctype>/<method>"] = "/api/v2/method/" + " ".join(w.capitalize() if w not in ("pos",) else "POS" for w in dt.split("_")) + "/" + fn
+    return out_
+
+
+@test
+def I01_every_api_route_is_guarded():
+    """Review 3 F1: the blind count, the closing helpers, the report allow-list and the aggregate / no-read rules hold on
+    /api/method, /api/v1/method, /api/v2/method, /api/v2/method/<doctype>/<method> and on the /api/resource,
+    /api/v1/resource and /api/v2/document routes; the owner still uses them."""
+    t = {}
+    form = {"start": f"{today} 00:00:00", "end": now(3600), "pos_profile": P1, "user": AC1}
+    for label, path in method_routes(GI_M).items():
+        t[f"cashier closing helper {label}"] = route(C1, "POST", path, form)
+    t["accountant closing helper /api/v2/method not refused by PARIS"] = route(ACCM, "POST", f"/api/v2/method/{GI_M}", form) != "BLIND_COUNT"
+    rep_ = {"report_name": "Stock Ledger", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}
+    for label, path in method_routes("frappe.desk.query_report.run").items():
+        t[f"cashier report {label}"] = route(C1, "POST", path, rep_)
+        t[f"manager report {label}"] = route(M1, "POST", path, rep_)
+    t["accountant report /api/v2/method not refused by PARIS"] = route(ACCS, "POST", "/api/v2/method/frappe.desk.query_report.run", {
+        "report_name": "General Ledger", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today,
+                                                                 "group_by": "Group by Voucher (Consolidated)"})}) != "BLIND_COUNT"
+    t["manager report export /api/v2/method"] = route(M1, "POST", "/api/v2/method/frappe.desk.query_report.export_query",
+                                                      dict(rep_, file_format_type="CSV"))
+    gb = {"doctype": "Sales Invoice", "current_filters": "[]", "field": "pos_profile"}
+    for label, path in method_routes("frappe.desk.listview.get_group_by_count").items():
+        t[f"cashier group-by count {label}"] = route(C1, "POST", path, gb)
+    agg = {"fields": json.dumps(["sum(paid_amount) as paid"]), "filters": json.dumps([["pos_profile", "=", P1]])}
+    for label, path in (("/api/resource", "/api/resource/Sales Invoice"), ("/api/v1/resource", "/api/v1/resource/Sales Invoice"),
+                        ("/api/v2/document", "/api/v2/document/Sales Invoice")):
+        t[f"cashier aggregate {label}"] = route(C1, "GET", path, agg)
+    for label, path in (("/api/v1/resource", "/api/v1/resource/GL Entry"), ("/api/v2/document", "/api/v2/document/GL Entry")):
+        t[f"cashier GL Entry {label}"] = route(C1, "GET", path, {"fields": '["name","debit"]'})
+    info(f"I01 {t}")
+    exp = {k: (True if k.startswith("accountant") else "BLIND_COUNT") for k in t}
+    R.check("I01_every_api_route_is_guarded", t, exp)
+
+
+@test
+def I02_cashier_role_combines_only_with_the_allow_list():
+    """Review 3 F2: a PARIS Cashier holds no other role than PARIS Branch Manager, whichever way the role arrives: a new
+    User, a role added to the User (REST v1 / v2), a Has Role row inserted / set_value'd / PUT on its own, a Role
+    Profile; the owner (System Manager) cannot do it either."""
+    tag = secrets.token_hex(3)
+    t = {}
+
+    def new_user(roles):
+        u = f"aud.combo.{tag}.{secrets.token_hex(2)}@test.example"
+        return u, code_r(OWN.post(f"{URL}/api/resource/User", json={"doctype": "User", "email": u, "first_name": "TEST", "send_welcome_email": 0,
+                                                                    "roles": [{"role": r} for r in roles]}, timeout=120))
+    for extra in ("Auditor", "PARIS Owner", "Stock Manager", "Sales Manager", "Accounts User", "System Manager", "Sales User"):
+        t[f"new cashier + {extra}"] = new_user(["PARIS Cashier", extra])[1]
+    _, t["new cashier + PARIS Branch Manager"] = new_user(["PARIS Cashier", "PARIS Branch Manager"])
+    _, t["new cashier alone"] = new_user(["PARIS Cashier"])
+    u, st = new_user(["PARIS Cashier", "PARIS Branch Manager"])     # the attempts below change its second row
+    t["PUT User adds Auditor"] = code_r(OWN.put(f"{URL}/api/resource/User/{u}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]},
+                                                timeout=120))
+    OWN.patch(f"{URL}/api/v2/document/User/{u}/", timeout=120, json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Owner"}]})
+    roles_now = {x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User")}
+    t["v2 PATCH User never combines PARIS Owner"] = not {"PARIS Cashier", "PARIS Owner"} <= roles_now
+    t["Has Role insert"] = route(OWN, "POST", "/api/method/frappe.client.insert", {"doc": json.dumps(
+        {"doctype": "Has Role", "parent": u, "parenttype": "User", "parentfield": "roles", "role": "Auditor"})})
+    row = (get_list("Has Role", ["name"], {"parent": u, "parenttype": "User", "role": "PARIS Branch Manager"}, parent="User") or [{}])[0].get("name")
+    t["Has Role set_value"] = route(OWN, "POST", "/api/method/frappe.client.set_value",
+                                    {"doctype": "Has Role", "name": row or "-", "fieldname": "role", "value": "PARIS Owner"})
+    t["Has Role PUT"] = (lambda r: "ok" if r.status_code < 400 else "refused")(OWN.put(f"{URL}/api/resource/Has Role/{row}", json={"role": "Auditor"}, timeout=120))
+    rp = f"TEST Combo {tag}"
+    t["Role Profile cashier + Auditor"] = code_r(OWN.post(f"{URL}/api/resource/Role Profile", timeout=120,
+                                                          json={"role_profile": rp, "roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]}))
+    t["cashier roles after the attempts"] = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User"))
+    rp2 = f"TEST Auditor {tag}"
+    OWN.post(f"{URL}/api/resource/Role Profile", json={"role_profile": rp2, "roles": [{"role": "Auditor"}]}, timeout=120)
+    OWN.put(f"{URL}/api/resource/User/{u}", json={"role_profile_name": rp2}, timeout=120)
+    roles = {x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User")}
+    t["Role Profile Auditor on the cashier never combines"] = not {"PARIS Cashier", "Auditor"} <= roles
+    info(f"I02 {t}")
+    exp = {k: "CASHIER_ROLES" for k in t if k.startswith("new cashier + ")}
+    exp.update({"new cashier + PARIS Branch Manager": "ok", "new cashier alone": "ok", "PUT User adds Auditor": "CASHIER_ROLES",
+                "v2 PATCH User never combines PARIS Owner": True, "Has Role insert": "CASHIER_ROLES", "Has Role set_value": "CASHIER_ROLES",
+                "Has Role PUT": "refused", "Role Profile cashier + Auditor": "CASHIER_ROLES",
+                "cashier roles after the attempts": ["PARIS Branch Manager", "PARIS Cashier"], "Role Profile Auditor on the cashier never combines": True})
+    R.check("I02_cashier_role_combines_only_with_the_allow_list", t, exp)
+
+
+def _today_rows():
+    r = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    return r.json().get("message", {}).get("rows", []) if r.status_code < 400 else []
+
+
+@test
+def I03_control_changes_reach_the_owners_report():
+    """Review 3 F3: the cash difference posting flag is an owner control (permission level 1): the chief accountant's
+    attempt is refused and logged; the owner changes it only with a new reason, logged with before / after. A gift card
+    cancel, a cancelled posted cash move and a credit limit change are rows of the owner's daily report."""
+    t = {}
+    r = ACCM.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"enable_cash_difference_posting": 0}, timeout=120)
+    t["chief accountant switches posting off"] = denied(r.status_code)
+    t["flag still on"] = settings().get("enable_cash_difference_posting")
+    r = OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"enable_cash_difference_posting": 0}, timeout=120)
+    t["owner without a reason"] = code_r(r)
+    off_reason = "TEST I03 owner pauses cash difference posting for the audit"
+    t["owner with a reason"] = OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120, json={
+        "enable_cash_difference_posting": 0, "limit_change_reason": off_reason}).status_code
+    OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120, json={
+        "enable_cash_difference_posting": 1, "limit_change_reason": "TEST I03 audit over, cash difference posting back on"})
+    t["flag back on"] = settings().get("enable_cash_difference_posting")
+    code, iss = issue(40)
+    entry = iss.get("entry") if code else None
+    t["manager cancels a gift card issue"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry)) if entry else iss
+    ok, mv = api("cash_move", pos_profile=P1, direction="in", amount=30, reason=REASON_IN)       # posted at once (no limit on a cash in)
+    mvn = mv.get("cash_move") if ok else None
+    st_c = rest(ACCM, "method", "frappe.client.cancel", form={"doctype": "PARIS Cash Move", "name": mvn or "-"})[0]
+    canceller = AACM
+    if st_c >= 400 and mvn:          # the chief accountant may hold no cancel right on it: the cancel itself is what is logged
+        call("frappe.client.cancel", doctype="PARIS Cash Move", name=mvn)
+        canceller = "Administrator"
+    t["posted cash move cancelled"] = get_doc("PARIS Cash Move", mvn)["docstatus"] if mvn else mv
+    cid = customer(f"TEST I03 Credit {secrets.token_hex(2)}", "0105" + str(secrets.randbelow(10**7)).zfill(7))
+    t["manager sets a credit limit"] = put_as(M1, f"Customer/{cid}", {"credit_limits": [{"company": COMPANY, "credit_limit": 777}]})
+    rows = _today_rows()
+
+    def row(event, ref):
+        x = next((x for x in rows if x.get("event") == event and x.get("reference_name") == ref), None)
+        return (x.get("employee"), x.get("before"), x.get("after")) if x else None
+    refused = next((x for x in rows if x.get("event") == "control_change_refused" and x.get("employee") == AACM
+                    and (x.get("after") or {}).get("enable_cash_difference_posting") in (0, "0")), None)
+    t["refused attempt in the report"] = (refused or {}).get("before")
+    lim = next((x for x in rows if x.get("event") == "limit_change" and x.get("reason") == off_reason), None)
+    t["owner change in the report"] = (lim["employee"], lim["before"], lim["after"]) if lim else None
+    t["gift card cancel in the report"] = (row("gift_card_cancel", entry) or (None,))[0]
+    t["cash move cancel in the report"] = (row("cash_move_cancel", mvn) or (None,))[0]
+    cl = row("credit_limit_change", cid)
+    t["credit limit change in the report"] = (cl[0], (cl[2] or {}).get(COMPANY, {}).get("credit_limit")) if cl else None
+    info(f"I03 {t}")
+    R.check("I03_control_changes_reach_the_owners_report", t, {
+        "chief accountant switches posting off": "denied", "flag still on": 1, "owner without a reason": "LIMIT_REASON_REQUIRED",
+        "owner with a reason": 200, "flag back on": 1, "manager cancels a gift card issue": "cancelled",
+        "posted cash move cancelled": 2, "manager sets a credit limit": 200,
+        "refused attempt in the report": {"enable_cash_difference_posting": 1},
+        "owner change in the report": (AOWN, {"enable_cash_difference_posting": 1.0}, {"enable_cash_difference_posting": 0.0}),
+        "gift card cancel in the report": AM1, "cash move cancel in the report": canceller, "credit limit change in the report": (AM1, 777.0)})
+
+
+@test
+def I04_branch_staff_make_no_pricing_rule_or_pick_list():
+    """Review 3 F5: a cashier and a branch manager create no Pricing Rule and no Pick List, through any route."""
+    sku, _p = take()
+    t = {}
+    for who, sess in (("cashier", C1), ("manager", M1)):
+        t[f"{who} Pricing Rule"] = denied(sess.post(f"{URL}/api/resource/Pricing Rule", json={
+            "doctype": "Pricing Rule", "title": f"TEST I04 {who} {secrets.token_hex(2)}", "apply_on": "Item Code", "items": [{"item_code": sku}],
+            "selling": 1, "rate_or_discount": "Rate", "rate": 1, "company": COMPANY}, timeout=120).status_code)
+        t[f"{who} Pricing Rule v2"] = denied(sess.post(f"{URL}/api/v2/document/Pricing Rule", json={
+            "title": f"TEST I04 {who} v2 {secrets.token_hex(2)}", "apply_on": "Item Code", "items": [{"item_code": sku}], "selling": 1,
+            "rate_or_discount": "Rate", "rate": 1, "company": COMPANY}, timeout=120).status_code)
+        t[f"{who} Pick List"] = denied(sess.post(f"{URL}/api/resource/Pick List", json={
+            "doctype": "Pick List", "company": COMPANY, "purpose": "Delivery", "locations": [{"item_code": sku, "qty": 1, "warehouse": wh(W)}]},
+            timeout=120).status_code)
+    t["no pricing rule for the item"] = len(get_list("Pricing Rule Item Code", ["parent"], {"item_code": sku}, parent="Pricing Rule"))
+    info(f"I04 {t}")
+    R.check("I04_branch_staff_make_no_pricing_rule_or_pick_list", t, dict({k: "denied" for k in t if k != "no pricing rule for the item"},
+                                                                          **{"no pricing rule for the item": 0}))
+
+
+@test
+def I05_concurrent_digest_builds_one_digest_no_error():
+    """Review 3 F6: four simultaneous builds of one day's digest all succeed (no deadlock 500) and leave one digest."""
+    day = "2026-11-21"
+    sessions = [login(AOWN, PW[AOWN]) for _ in range(4)]
+    res = parallel([lambda s=s: s.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": day}, timeout=300) for s in sessions])
+    codes = [getattr(x, "status_code", str(x)[:80]) for x in res]
+    names = {(x.json().get("message") or {}).get("digest") for x in res if getattr(x, "status_code", 500) < 400}
+    t = {"statuses": codes, "same digest": sorted(names), "digests for the day": len(get_list("PARIS Exceptions Digest", ["name"], {"day": day}))}
+    info(f"I05 {t}")
+    R.check("I05_concurrent_digest_builds_one_digest_no_error", t, {"statuses": [200] * 4, "same digest": [f"EXC-{day}"], "digests for the day": 1})
 
 
 # =============================================================== closing check last (state after all attacks)

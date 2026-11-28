@@ -63,7 +63,10 @@ def now():
 
 
 def set_feature(on):
-    put("PARIS Settings/PARIS Settings", {"enable_cash_difference_posting": 1 if on else 0})
+    # review 3 F3: the flag is an owner control; each change carries a new reason (logged for the owner's report)
+    put("PARIS Settings/PARIS Settings", {"enable_cash_difference_posting": 1 if on else 0,
+                                          "limit_change_reason": f"TEST cash difference scenario switches the posting {'on' if on else 'off'}, "
+                                                                 f"run {_RUN} step {next(_SALE_NO)}"})
 
 
 def set_account(acc):

@@ -7,13 +7,34 @@ is Accounts User or Accounts Manager. No user may be both, whichever way the rol
 - POS Profile validate: listing a user who already holds an accountant role;
 - Role Profile validate: a profile that gives an accountant role to a cashier who uses it, or that holds both kinds.
 Users holding System Manager (and Administrator) are outside this rule: they are the owner / administrators.
-Refusals: [CASHIER_NOT_ACCOUNTANT] (HTTP 403)."""
+Refusals: [CASHIER_NOT_ACCOUNTANT] (HTTP 403).
+
+Review 3 F2: a holder of the PARIS Cashier role may combine it ONLY with the roles in CASHIER_ALLOWED_ROLES (an
+allow-list; no System Manager exemption here): Auditor, PARIS Owner, Stock / Sales / Accounts / System managers and any
+other role that reads or acts chain-wide are refused, through every route: the User (direct, frappe.client, /api/v1,
+/api/v2), a Has Role row saved on its own (insert, set_value, PUT / PATCH), a Role Profile, and the POS Profile
+listing. PARIS Branch Manager is on the list on purpose: a branch manager sells and approves through the cashier
+screen of his own branches (D-025 #2 / #3), and the role is branch-restricted (branch.is_restricted).
+Refusals: [CASHIER_ROLES] (HTTP 403)."""
 import frappe
 from frappe import _
 
 ACCOUNTS_ROLES = ("Accounts User", "Accounts Manager")
 CASHIER_ROLE = "PARIS Cashier"
 EXEMPT_ROLES = ("System Manager",)
+CASHIER_ALLOWED_ROLES = {"PARIS Cashier", "PARIS Branch Manager", "All", "Guest", "Desk User"}
+
+
+def _refuse_roles(user, extra):
+    frappe.throw(_("[CASHIER_ROLES] {0} holds the PARIS Cashier role, which combines only with {1}; refused: {2}.").format(
+        user, ", ".join(sorted(CASHIER_ALLOWED_ROLES - {"All", "Guest"})), ", ".join(sorted(extra))), frappe.PermissionError,
+        title=_("Cashier roles"))
+
+
+def _check_cashier_roles(user, roles):
+    roles = set(roles)
+    if user != "Administrator" and CASHIER_ROLE in roles and roles - CASHIER_ALLOWED_ROLES:
+        _refuse_roles(user, roles - CASHIER_ALLOWED_ROLES)
 
 
 def _refuse(msg):
@@ -36,6 +57,7 @@ def validate_user(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate:
         return
     roles = {r.role for r in (doc.get("roles") or [])}
+    _check_cashier_roles(doc.name, roles)
     if _exempt(doc.name, roles) or not roles & set(ACCOUNTS_ROLES):
         return
     if CASHIER_ROLE in roles:
@@ -51,14 +73,38 @@ def validate_pos_profile(doc, method=None):
         if not row.user:
             continue
         roles = frappe.get_roles(row.user)
+        _check_cashier_roles(row.user, roles)
         if not _exempt(row.user, roles) and set(roles) & set(ACCOUNTS_ROLES):
             _refuse(_("{0} holds an accountant role and cannot be a cashier of {1}.").format(row.user, doc.name))
+
+
+def _profile_users(name):
+    users = set(frappe.get_all("User Role Profile", filters={"role_profile": name, "parenttype": "User"}, pluck="parent"))
+    users.update(frappe.get_all("User", filters={"role_profile_name": name}, pluck="name"))
+    return users
+
+
+def validate_has_role(doc, method=None):
+    """A Has Role row saved on its own (insert / set_value / PUT / PATCH of the child, not through its User)."""
+    if frappe.flags.in_install or frappe.flags.in_migrate or doc.parenttype != "User" or not doc.parent:
+        return
+    others = set(frappe.get_all("Has Role", filters={"parent": doc.parent, "parenttype": "User", "name": ["!=", doc.name or ""]}, pluck="role"))
+    roles = others | {doc.role}
+    _check_cashier_roles(doc.parent, roles)
+    if not _exempt(doc.parent, roles) and roles & set(ACCOUNTS_ROLES) and (CASHIER_ROLE in roles or _listed_on_profile(doc.parent)):
+        _refuse(_("{0} is a cashier and cannot get an accountant role.").format(doc.parent))
 
 
 def validate_role_profile(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate:
         return
     roles = {r.role for r in (doc.get("roles") or [])}
+    if CASHIER_ROLE in roles and roles - CASHIER_ALLOWED_ROLES:
+        _refuse_roles(_("Role Profile {0}").format(doc.name), roles - CASHIER_ALLOWED_ROLES)
+    if roles - CASHIER_ALLOWED_ROLES and doc.name and frappe.db.exists("Role Profile", doc.name):
+        for user in _profile_users(doc.name):
+            if user != "Administrator" and CASHIER_ROLE in frappe.get_roles(user):
+                _refuse_roles(user, roles - CASHIER_ALLOWED_ROLES)
     if not roles & set(ACCOUNTS_ROLES):
         return
     if CASHIER_ROLE in roles:

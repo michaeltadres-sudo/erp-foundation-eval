@@ -1,0 +1,97 @@
+"""Review 3 F1: the closing helpers and the report / export / aggregate methods are guarded AT THE METHOD, whatever
+route reaches it (/api/method, /api/v1/method, /api/v2/method, /api/v2/method/<doctype>/<method>, desk calls).
+hooks.override_whitelisted_methods points each original to a wrapper here; Frappe resolves the override in every API
+version (frappe.override_whitelisted_method in frappe.handler and frappe.api.v2). Each wrapper runs blind.check_method
+(the same rules as the before_request hook), then the original, which must itself be whitelisted for the request's
+HTTP method (a wrapper never exposes more than the original did)."""
+import frappe
+from frappe import _
+
+from paris_erp import blind
+
+GUARDED = (
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening",
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_cashiers",
+    "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.get_pos_invoices",
+    "frappe.desk.query_report.run",
+    "frappe.desk.query_report.export_query",
+    "frappe.core.doctype.prepared_report.prepared_report.make_prepared_report",
+    "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state",
+    "frappe.desk.reportview.export_query",
+    "frappe.desk.reportview.get_sidebar_stats",
+    "frappe.desk.listview.get_group_by_count",
+)
+
+
+def _guarded_original(original, kwargs):
+    kwargs = {k: v for k, v in (kwargs or {}).items() if k != "cmd"}
+    fd = dict(frappe.local.form_dict or {}, **kwargs)
+    blind.check_method(original, fd)
+    fn = frappe.get_attr(original)
+    frappe.is_whitelisted(fn)
+    allowed = getattr(frappe, "allowed_http_methods_for_whitelisted_func", {}).get(fn)
+    req = getattr(frappe.local, "request", None)
+    if allowed and req is not None and req.method not in allowed:
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    return frappe.call(fn, **kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def closing_get_invoices(**kwargs):
+    return _guarded_original(GUARDED[0], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def closing_make_from_opening(**kwargs):
+    return _guarded_original(GUARDED[1], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def closing_get_cashiers(**kwargs):
+    return _guarded_original(GUARDED[2], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def merge_log_get_pos_invoices(**kwargs):
+    return _guarded_original(GUARDED[3], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def query_report_run(**kwargs):
+    return _guarded_original(GUARDED[4], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def query_report_export_query(**kwargs):
+    return _guarded_original(GUARDED[5], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def prepared_report_make(**kwargs):
+    return _guarded_original(GUARDED[6], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def prepared_report_queued(**kwargs):
+    return _guarded_original(GUARDED[7], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def reportview_export_query(**kwargs):
+    return _guarded_original(GUARDED[8], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def reportview_sidebar_stats(**kwargs):
+    return _guarded_original(GUARDED[9], kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def listview_group_by_count(**kwargs):
+    return _guarded_original(GUARDED[10], kwargs)
+
+
+WRAPPERS = dict(zip(GUARDED, ("closing_get_invoices", "closing_make_from_opening", "closing_get_cashiers", "merge_log_get_pos_invoices",
+                              "query_report_run", "query_report_export_query", "prepared_report_make", "prepared_report_queued",
+                              "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count")))

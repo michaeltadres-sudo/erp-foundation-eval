@@ -96,6 +96,13 @@ class PARISCashMove(Document):
         self.db_set("journal_entry", je.name)
 
     def on_cancel(self):
+        # review 3 F3: cancelling a posted cash move is an exception in the owner's report (who, amount, before / after)
+        from paris_erp.audit_log import log
+
+        log("cash_move_cancel", self.doctype, self.name, reason=self.get("note") or None, pos_profile=self.pos_profile,
+            details={"direction": self.direction, "amount": self.amount, "cash_reason": self.reason, "requested_by": self.owner,
+                     "before": {"status": "posted", "amount": self.amount, "journal_entry": self.journal_entry},
+                     "after": {"status": "cancelled", "journal_entry": self.journal_entry}})
         if self.journal_entry and frappe.db.get_value("Journal Entry", self.journal_entry, "docstatus") == 1:
             je = frappe.get_doc("Journal Entry", self.journal_entry)
             je.flags.ignore_permissions = True

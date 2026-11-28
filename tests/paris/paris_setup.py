@@ -12,7 +12,10 @@ ACCOUNT = f"TEST Cash Difference - {ABBR}"
 
 
 def set_feature(on):
-    r = S.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"enable_cash_difference_posting": 1 if on else 0}, timeout=120)
+    import secrets      # review 3 F3: an owner control; each change carries a new reason (logged for the owner's report)
+    r = S.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120, json={
+        "enable_cash_difference_posting": 1 if on else 0,
+        "limit_change_reason": f"TEST setup switches the cash difference posting {'on' if on else 'off'}, run {secrets.token_hex(3)}"})
     print(f"INFO paris_setup feature {'on' if on else 'off'}: http {r.status_code} "
           f"stored={(r.json().get('data') or {}).get('enable_cash_difference_posting') if r.ok else r.text[:200]}", flush=True)
     r.raise_for_status()
