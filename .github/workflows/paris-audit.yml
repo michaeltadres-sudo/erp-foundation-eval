@@ -119,6 +119,9 @@ jobs:
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
         run: python3 tests/paris/audit_pos.py
+      - name: Independent review 2 attacks (tests/paris/review2_attacks.py, branch paris-review2 only)
+        if: always()
+        run: python3 tests/paris/review2_attacks.py
       - name: Uninstall paris_erp (the app must leave the site cleanly)
         if: always()
         run: |
