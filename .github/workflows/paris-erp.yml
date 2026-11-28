@@ -21,6 +21,11 @@ on:
     paths:
       - apps/paris_erp/**
       - tests/paris/**
+      - tests/erpnext_pos.py
+      - tests/erp_api.py
+      - tests/common.py
+      - scripts/**
+      - trial/EXTRA_APPS
       - .github/workflows/paris-erp.yml
 permissions:
   contents: read

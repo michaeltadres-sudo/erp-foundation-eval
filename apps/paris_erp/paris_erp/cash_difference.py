@@ -46,11 +46,26 @@ def _difference_account(company):
         frappe.throw(_("Set the {0} on Company {1} before closing a POS session, or switch off "
                        "PARIS Settings > Post POS cash difference to the ledger.").format(ACCOUNT_LABEL, frappe.bold(company)),
                      title=_("Missing {0}").format(ACCOUNT_LABEL))
-    acc = frappe.db.get_value("Account", account, ["company", "is_group", "disabled"], as_dict=True)
+    acc = frappe.db.get_value("Account", account, ["company", "is_group", "disabled", "root_type", "account_currency"], as_dict=True)
     if not acc or acc.company != company or cint(acc.is_group) or cint(acc.disabled):
         frappe.throw(_("The {0} {1} must be an enabled ledger (not a group) account of company {2}.").format(
             ACCOUNT_LABEL, frappe.bold(account), frappe.bold(company)), title=_("Invalid {0}").format(ACCOUNT_LABEL))
+    if acc.root_type != "Expense":
+        # Shortages are a cost and excesses reduce it; an Income, Asset or Liability account would misstate the books.
+        frappe.throw(_("PARIS ERP: the {0} {1} is a {2} account; it must be an Expense account.").format(
+            ACCOUNT_LABEL, frappe.bold(account), acc.root_type), title=_("Invalid {0}").format(ACCOUNT_LABEL))
+    _check_account_currency(account, acc.account_currency, company, ACCOUNT_LABEL)
     return account
+
+
+def _check_account_currency(account, account_currency, company, what):
+    """A Journal Entry on an account in another currency would be converted at some exchange rate: refuse instead."""
+    company_currency = frappe.get_cached_value("Company", company, "default_currency")
+    if (account_currency or company_currency) != company_currency:
+        frappe.throw(_("PARIS ERP: the {0} {1} is in {2} but company {3} keeps its books in {4}. Cash differences are posted "
+                       "only to accounts in the company currency.").format(what, frappe.bold(account), account_currency,
+                                                                         frappe.bold(company), company_currency),
+                     title=_("Currency not supported"))
 
 
 def _check_currency(doc):
@@ -101,7 +116,10 @@ def _checked_rows(doc):
 
 
 def _active_jes(closing_name):
-    return frappe.get_all("Journal Entry", filters={JE_LINK: closing_name, "docstatus": 1}, pluck="name", order_by="creation")
+    """Submitted entries linked to the closing. A locking read (FOR UPDATE): under MariaDB's REPEATABLE READ a plain
+    read could miss an entry that a concurrent request committed after this transaction's snapshot was taken."""
+    return [r[0] for r in frappe.db.sql(
+        "select name from `tabJournal Entry` where `{0}`=%s and docstatus=1 order by creation for update".format(JE_LINK), closing_name)]
 
 
 def _post(doc, account, precision, rows):
@@ -119,6 +137,8 @@ def _post(doc, account, precision, rows):
         cash_account = None
         if mode_type == "Cash" and abs(flt(r["difference"])) >= half:
             cash_account = get_bank_cash_account(r["mode_of_payment"], doc.company)["account"]
+            _check_account_currency(cash_account, frappe.db.get_value("Account", cash_account, "account_currency"), doc.company,
+                                    _("cash account of {0}").format(r["mode_of_payment"]))
         plan_rows.append({"mode_of_payment": r["mode_of_payment"], "mode_type": mode_type, "account": cash_account, "difference": r["difference"]})
     plan = cash_logic.plan_postings(plan_rows, account, precision)
     if not plan["lines"]:
@@ -143,9 +163,22 @@ def _post(doc, account, precision, rows):
 
 
 # ---------------- POS Closing Entry hooks ----------------
+def _lock_session(doc):
+    """Serialise closings of one POS session. ERPNext's own check that the opening is still Open is a plain read, so two
+    concurrent closings of the same opening could both pass it. Lock the opening row, then re-read with locking reads."""
+    status = frappe.db.get_value("POS Opening Entry", doc.pos_opening_entry, "status", for_update=True)
+    others = frappe.db.sql("select name from `tabPOS Closing Entry` where pos_opening_entry=%s and docstatus=1 and name!=%s for update",
+                           (doc.pos_opening_entry, doc.name))
+    if status != "Open" or others:
+        frappe.throw(_("PARIS ERP: POS Opening Entry {0} is already closed{1}.").format(
+            frappe.bold(doc.pos_opening_entry), (" " + _("by {0}").format(frappe.bold(others[0][0]))) if others else ""),
+            title=_("Session already closed"))
+
+
 def before_submit(doc, method=None):
     if not feature_enabled():
         return
+    _lock_session(doc)
     account, precision, corrected = _checked_rows(doc)
     for row, fixed in zip(doc.payment_reconciliation, corrected):
         row.opening_amount = fixed["opening_amount"]
@@ -207,6 +240,8 @@ def repost_cash_difference(closing):
     """Post the cash difference of a submitted closing that has none (e.g. closed while the feature was off).
     Idempotent: if an active entry exists it is returned and nothing new is posted."""
     frappe.only_for(("System Manager", "Accounts Manager"))
+    # Serialise reposts of one closing; _active_jes below then sees an entry a concurrent repost committed meanwhile.
+    frappe.db.get_value("POS Closing Entry", closing, "name", for_update=True)
     doc = frappe.get_doc("POS Closing Entry", closing)
     if doc.docstatus != 1:
         frappe.throw(_("Only a submitted POS Closing Entry can be posted."))

@@ -32,7 +32,12 @@ guards() {  # app
   return $bad
 }
 
-if [ "${1:-}" = "--guards" ]; then guards "$2"; exit $?; fi
+# The script runs "rm -rf apps/<app_name>" inside every container: never for the framework, ERPNext or POS Awesome.
+refuse_reserved() {
+  case "$1" in frappe|erpnext|posawesome|"") echo "app_runtime: app name '$1' refused (reserved; this script only installs this repository's own apps)"; exit 2;; esac
+}
+if [ "${1:-}" = "--guards" ]; then refuse_reserved "${2:-}"; guards "$2"; exit $?; fi
+refuse_reserved "${2:-}"
 
 APP_DIR=${1:?usage: app_runtime.sh <app_dir> <app_name>}
 APP=${2:?usage: app_runtime.sh <app_dir> <app_name>}

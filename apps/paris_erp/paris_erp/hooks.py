@@ -13,6 +13,13 @@ after_install = "paris_erp.install.after_install"
 # Every field carries module "PARIS ERP", so `uninstall-app` removes it again.
 fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
 
+# Form code added after ERPNext's own (see the comments in each file): keeps the desk Cancel buttons consistent
+# with the cancel rules in cash_difference.py.
+doctype_js = {
+    "POS Closing Entry": "public/js/pos_closing_entry.js",
+    "Journal Entry": "public/js/journal_entry.js",
+}
+
 # POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting
 # happens in before_submit and the reversal in before_cancel.
 doc_events = {
