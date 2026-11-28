@@ -1,0 +1,185 @@
+{
+ "actions": [],
+ "autoname": "format:PRA-{#####}",
+ "creation": "2026-11-28 16:00:00.000000",
+ "description": "A branch manager's approval of one return (D-025 #2 and #4): a return of a sale made in another branch, and/or a refund to another payment method than the original. Written only by the PARIS cashier API.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "company",
+  "original_invoice",
+  "original_pos_profile",
+  "original_branch",
+  "receiving_pos_profile",
+  "receiving_branch",
+  "cross_branch",
+  "refund_mode",
+  "reason",
+  "requested_by",
+  "requested_on",
+  "decided_by",
+  "decided_on",
+  "decision_note",
+  "return_invoice",
+  "used_by",
+  "used_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nApproved\nRejected\nUsed",
+   "default": "Pending",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "original_invoice",
+   "fieldtype": "Link",
+   "label": "Original Sales Invoice",
+   "options": "Sales Invoice",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "original_pos_profile",
+   "fieldtype": "Link",
+   "label": "Original POS Profile",
+   "options": "POS Profile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "original_branch",
+   "fieldtype": "Link",
+   "label": "Original Branch (warehouse)",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receiving_pos_profile",
+   "fieldtype": "Link",
+   "label": "Receiving POS Profile",
+   "options": "POS Profile",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "receiving_branch",
+   "fieldtype": "Link",
+   "label": "Receiving Branch (warehouse)",
+   "options": "Warehouse",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "cross_branch",
+   "fieldtype": "Check",
+   "label": "Cross-branch return",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_mode",
+   "fieldtype": "Link",
+   "label": "Refund to (override of the original payment method)",
+   "options": "Mode of Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_on",
+   "fieldtype": "Datetime",
+   "label": "Requested On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Approved / Rejected By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_invoice",
+   "fieldtype": "Link",
+   "label": "Return Invoice",
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "used_by",
+   "fieldtype": "Link",
+   "label": "Used By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "used_on",
+   "fieldtype": "Datetime",
+   "label": "Used On",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-11-28 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Return Approval",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "title_field": "original_invoice"
+}

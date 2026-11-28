@@ -1,0 +1,296 @@
+"""Branch separation (owner decision D-025 #2 and #3).
+
+A branch is the stock location of a POS Profile (POS Profile.warehouse): two terminals of one shop share a warehouse and
+so a branch. A user's branches are the warehouses of the POS Profiles that list the user (POS Profile > Applicable for
+Users). A branch manager is a user with the PARIS Branch Manager role; he manages the branches he is listed on, and only
+those. Any other branch needs an explicit PARIS Branch Authority (System Manager only, logged, off unless enabled).
+
+Who is branch-restricted: a user listed on a POS Profile or holding PARIS Branch Manager, unless they hold a chain-wide
+role (System Manager, Accounts Manager, Accounts User) or are Administrator. A branch-restricted user reads only the
+documents of their own branches (Sales Invoice, POS Opening / Closing Entry, PARIS Cash Move, PARIS Sync Issue, PARIS
+Gift Card, PARIS WhatsApp Message), through two official Frappe extension points:
+- permission_query_conditions: every list (frappe.client.get_list / get_value / get_count, /api/resource lists, desk);
+- has_permission: every single document (frappe.client.get, /api/resource/<doctype>/<name>, desk form, print).
+A document without a branch (e.g. a Sales Invoice without a POS Profile) is not readable by a branch-restricted user.
+
+ERPNext User Permission records are also kept in step (sync_user_permissions) for the POS documents that are never read
+across branches (POS Opening Entry, POS Closing Entry, PARIS Cash Move, PARIS Sync Issue). They are NOT used for Sales
+Invoice: ERPNext's own make_sales_return checks read permission on the original invoice, and a User Permission would
+then make the approved cross-branch return (D-025 #2) impossible without changing ERPNext. The has_permission hook
+grants that one read only inside the cashier API, for the original invoice of an approved return (grant_read)."""
+import frappe
+from frappe.utils import getdate, today
+
+MANAGER_ROLE = "PARIS Branch Manager"
+CHAIN_WIDE_ROLES = ("System Manager", "Accounts Manager", "Accounts User")
+UP_DOCTYPES = ("POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue")
+SI = "Sales Invoice"
+
+
+def _cache():
+    c = getattr(frappe.local, "paris_branch_cache", None)
+    if c is None:
+        c = frappe.local.paris_branch_cache = {}
+    return c
+
+
+def clear_cache():
+    frappe.local.paris_branch_cache = {}
+
+
+def profiles_of_user(user):
+    """POS Profiles that list the user (enabled ones only)."""
+    key = ("profiles", user)
+    c = _cache()
+    if key not in c:
+        names = frappe.get_all("POS Profile User", filters={"user": user, "parenttype": "POS Profile"}, pluck="parent")
+        c[key] = sorted(set(frappe.get_all("POS Profile", filters={"name": ["in", names], "disabled": 0}, pluck="name"))) if names else []
+    return c[key]
+
+
+def branch_of_profile(pos_profile):
+    if not pos_profile:
+        return None
+    key = ("branch", pos_profile)
+    c = _cache()
+    if key not in c:
+        c[key] = frappe.db.get_value("POS Profile", pos_profile, "warehouse")
+    return c[key]
+
+
+def user_branches(user=None):
+    user = user or frappe.session.user
+    return sorted({b for b in (branch_of_profile(p) for p in profiles_of_user(user)) if b})
+
+
+def profiles_of_branches(branches):
+    if not branches:
+        return []
+    return sorted(frappe.get_all("POS Profile", filters={"warehouse": ["in", list(branches)]}, pluck="name"))
+
+
+def _roles(user):
+    key = ("roles", user)
+    c = _cache()
+    if key not in c:
+        c[key] = set(frappe.get_roles(user))
+    return c[key]
+
+
+def is_chain_wide(user=None):
+    user = user or frappe.session.user
+    return user == "Administrator" or bool(_roles(user) & set(CHAIN_WIDE_ROLES))
+
+
+def is_restricted(user=None):
+    user = user or frappe.session.user
+    if is_chain_wide(user):
+        return False
+    return bool(profiles_of_user(user)) or MANAGER_ROLE in _roles(user)
+
+
+def allowed_profiles(user=None):
+    """POS Profiles whose documents the user may read: every profile of the user's branches."""
+    user = user or frappe.session.user
+    return profiles_of_branches(user_branches(user))
+
+
+def manages_branch(branch, user=None):
+    """True when the user is a PARIS Branch Manager listed on a profile of that branch (no other way, D-025 #3)."""
+    user = user or frappe.session.user
+    return bool(branch) and MANAGER_ROLE in _roles(user) and branch in user_branches(user)
+
+
+def authority_for(branch, user=None):
+    """The enabled, unexpired PARIS Branch Authority that lets this manager approve in another branch, or None."""
+    user = user or frappe.session.user
+    if not branch or MANAGER_ROLE not in _roles(user) or not frappe.db.table_exists("PARIS Branch Authority"):
+        return None
+    for a in frappe.get_all("PARIS Branch Authority", filters={"user": user, "warehouse": branch, "enabled": 1},
+                            fields=["name", "valid_until", "reason"]):
+        if not a.valid_until or getdate(a.valid_until) >= getdate(today()):
+            return a
+    return None
+
+
+# ---------------------------------------------------------------- read grant inside the cashier API only
+def grant_read(doctype, name):
+    """Allow the current request to read one document of another branch (the original invoice of an approved
+    cross-branch return, read by ERPNext's make_sales_return). frappe.flags lives for one request and cannot be set
+    by a client; revoke_read() ends it."""
+    grants = frappe.flags.paris_branch_grants or set()
+    grants.add((doctype, name))
+    frappe.flags.paris_branch_grants = grants
+
+
+def revoke_read(doctype, name):
+    grants = frappe.flags.paris_branch_grants or set()
+    grants.discard((doctype, name))
+    frappe.flags.paris_branch_grants = grants
+
+
+def _granted(doc):
+    return (doc.doctype, doc.name) in (frappe.flags.paris_branch_grants or set())
+
+
+# ---------------------------------------------------------------- the branch of a document
+def profile_of_doc(doc):
+    dt = doc.doctype
+    if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue"):
+        return doc.get("pos_profile")
+    if dt == "PARIS Gift Card":
+        return frappe.db.get_value("PARIS Gift Card Entry", {"gift_card": doc.name, "entry_type": "Issue"}, "pos_profile") if doc.name else None
+    if dt == "PARIS WhatsApp Message":
+        return frappe.db.get_value(SI, doc.get("sales_invoice"), "pos_profile") if doc.get("sales_invoice") else None
+    if dt == "PARIS Return Approval":
+        return doc.get("receiving_pos_profile")
+    return None
+
+
+def has_permission(doc, ptype=None, user=None, **kwargs):
+    """has_permission hook: a branch-restricted user may only touch documents of their own branches. Can only deny."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return True
+    if ptype in ("read", "select", "print", "email") and _granted(doc):
+        return True
+    profile = profile_of_doc(doc)
+    if not profile and ptype == "create" and doc.is_new():
+        # ERPNext's make_sales_return checks "create" on the still-empty return before the cashier API sets its POS
+        # Profile; the insert is checked again with the profile set. Outside the API a branch user creates nothing
+        # without a branch (e.g. no non-POS Sales Invoice through REST).
+        from paris_erp.pos_guard import in_cashier_api
+
+        return in_cashier_api()
+    branch = branch_of_profile(profile)
+    return bool(branch) and branch in user_branches(user)
+
+
+def _in_list(values):
+    return ", ".join(frappe.db.escape(v) for v in values) if values else None
+
+
+def _query(doctype, column, user):
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    allowed = _in_list(allowed_profiles(user))
+    if not allowed:
+        return "1=0"
+    return f"`tab{doctype}`.`{column}` in ({allowed})"
+
+
+def q_sales_invoice(user=None, doctype=None):
+    return _query(SI, "pos_profile", user)
+
+
+def q_pos_invoice(user=None, doctype=None):
+    return _query("POS Invoice", "pos_profile", user)
+
+
+def q_pos_opening(user=None, doctype=None):
+    return _query("POS Opening Entry", "pos_profile", user)
+
+
+def q_pos_closing(user=None, doctype=None):
+    return _query("POS Closing Entry", "pos_profile", user)
+
+
+def q_cash_move(user=None, doctype=None):
+    return _query("PARIS Cash Move", "pos_profile", user)
+
+
+def q_sync_issue(user=None, doctype=None):
+    return _query("PARIS Sync Issue", "pos_profile", user)
+
+
+def q_return_approval(user=None, doctype=None):
+    return _query("PARIS Return Approval", "receiving_pos_profile", user)
+
+
+def q_gift_card(user=None, doctype=None):
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    allowed = _in_list(allowed_profiles(user))
+    if not allowed:
+        return "1=0"
+    return ("`tabPARIS Gift Card`.`name` in (select e.gift_card from `tabPARIS Gift Card Entry` e "
+            f"where e.entry_type = 'Issue' and e.pos_profile in ({allowed}))")
+
+
+def q_whatsapp(user=None, doctype=None):
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    allowed = _in_list(allowed_profiles(user))
+    if not allowed:
+        return "1=0"
+    return ("`tabPARIS WhatsApp Message`.`sales_invoice` in (select si.name from `tabSales Invoice` si "
+            f"where si.pos_profile in ({allowed}))")
+
+
+# ---------------------------------------------------------------- ERPNext User Permissions (defence in depth)
+def _desired(user):
+    if is_chain_wide(user) or not profiles_of_user(user):
+        return set()
+    return {(p, dt) for p in allowed_profiles(user) for dt in UP_DOCTYPES}
+
+
+def _current(user):
+    return {(r.for_value, r.applicable_for): r.name for r in frappe.get_all(
+        "User Permission", filters={"user": user, "allow": "POS Profile", "apply_to_all_doctypes": 0, "applicable_for": ["in", list(UP_DOCTYPES)]},
+        fields=["name", "for_value", "applicable_for"])}
+
+
+def sync_user_permissions(users):
+    """Make each user's User Permission rows (allow POS Profile, applicable for UP_DOCTYPES) equal to their branches."""
+    clear_cache()
+    for user in sorted(set(u for u in users if u and u not in ("Administrator", "Guest"))):
+        if not frappe.db.exists("User", user):
+            continue
+        want, have = _desired(user), _current(user)
+        for key, name in have.items():
+            if key not in want:
+                frappe.delete_doc("User Permission", name, ignore_permissions=True, force=True)
+        for p, dt in sorted(want - set(have)):
+            frappe.get_doc({"doctype": "User Permission", "user": user, "allow": "POS Profile", "for_value": p, "apply_to_all_doctypes": 0,
+                            "applicable_for": dt, "is_default": 0}).insert(ignore_permissions=True)
+    clear_cache()
+
+
+def _profile_users(doc):
+    return [r.user for r in (doc.get("applicable_for_users") or []) if r.user]
+
+
+def on_pos_profile_change(doc, method=None):
+    """POS Profile on_update: everyone listed before or after, and everyone on a profile of the same branch (their
+    branch gained or lost a profile), gets their User Permissions recomputed."""
+    if frappe.flags.in_install or frappe.flags.in_migrate:
+        return
+    users = set(_profile_users(doc))
+    before = doc.get_doc_before_save()
+    if before:
+        users.update(_profile_users(before))
+    branches = {doc.get("warehouse")} | ({before.get("warehouse")} if before else set())
+    for p in profiles_of_branches([b for b in branches if b]):
+        users.update(frappe.get_all("POS Profile User", filters={"parent": p, "parenttype": "POS Profile"}, pluck="user"))
+    sync_user_permissions(users)
+
+
+@frappe.whitelist(methods=["POST"])
+def resync_user_permissions():
+    """System Manager: recompute the PARIS User Permissions of every user listed on a POS Profile."""
+    frappe.only_for("System Manager")
+    users = set(frappe.get_all("POS Profile User", filters={"parenttype": "POS Profile"}, pluck="user"))
+    users.update(frappe.get_all("User Permission", filters={"allow": "POS Profile", "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="user"))
+    sync_user_permissions(users)
+    return {"users": len(users)}
+
+
+def remove_user_permissions():
+    """before_uninstall: the rows this module made go with the app."""
+    for name in frappe.get_all("User Permission", filters={"allow": "POS Profile", "apply_to_all_doctypes": 0,
+                                                           "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="name"):
+        frappe.delete_doc("User Permission", name, ignore_permissions=True, force=True)
+

@@ -9,6 +9,7 @@ required_apps = ["erpnext"]
 
 after_install = "paris_erp.install.after_install"
 after_migrate = "paris_erp.install.after_migrate"
+before_uninstall = "paris_erp.install.before_uninstall"
 after_uninstall = "paris_erp.install.after_uninstall"
 
 # Exported/imported with `bench export-fixtures` / install / migrate.
@@ -61,7 +62,26 @@ doc_events = {
         "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
         "on_trash": "paris_erp.pos_guard.on_trash",
     },
+    # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
+    "POS Profile": {
+        "on_update": "paris_erp.branch.on_pos_profile_change",
+    },
 }
+
+# Branch separation (branch.py, owner decision D-025 #2): a branch-restricted user (cashier / branch manager) reads only
+# the documents of their own branches, in lists and one by one.
+permission_query_conditions = {
+    "Sales Invoice": "paris_erp.branch.q_sales_invoice",
+    "POS Invoice": "paris_erp.branch.q_pos_invoice",
+    "POS Opening Entry": "paris_erp.branch.q_pos_opening",
+    "POS Closing Entry": "paris_erp.branch.q_pos_closing",
+    "PARIS Cash Move": "paris_erp.branch.q_cash_move",
+    "PARIS Sync Issue": "paris_erp.branch.q_sync_issue",
+    "PARIS Gift Card": "paris_erp.branch.q_gift_card",
+    "PARIS WhatsApp Message": "paris_erp.branch.q_whatsapp",
+    "PARIS Return Approval": "paris_erp.branch.q_return_approval",
+}
+has_permission = {dt: "paris_erp.branch.has_permission" for dt in permission_query_conditions}
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
 page_renderer = ["paris_erp.sw.ServiceWorkerPage"]

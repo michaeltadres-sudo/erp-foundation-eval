@@ -125,3 +125,30 @@ def offline_time_problem(offline_created_at, now, shift_start, future_tolerance_
     if t < s:
         return "before_shift"
     return None
+
+
+def refund_by_mode(net_paid, refunded, amount, precision=2):
+    """Owner decision D-025 #4: a refund goes back to the payment methods the sale was paid with.
+    net_paid: {mode: what the sale was paid in that mode (cash net of change)}; refunded: {mode: given back so far};
+    amount: this refund. Returns {mode: amount} summing to amount, shared in proportion to what each mode can still give
+    back (paid - refunded), never more than that; the rounding goes on the largest share. Anything above what all modes
+    can give back (should not happen) goes to the mode with the largest payment."""
+    amount = money(amount, precision)
+    if amount <= 0 or not net_paid:
+        return {}
+    room = {m: money(max(0.0, float(v) - float(refunded.get(m, 0) or 0)), precision) for m, v in net_paid.items() if float(v) > 0}
+    room = {m: v for m, v in room.items() if v > 0}
+    top = max(net_paid, key=lambda m: (float(net_paid[m]), m))
+    if not room:
+        return {top: amount}
+    total = sum(room.values())
+    give = min(amount, money(total, precision))
+    order = sorted(room, key=lambda m: (-room[m], m))
+    out = {}
+    for m in order[1:]:
+        out[m] = min(room[m], money(give * room[m] / total, precision))
+    out[order[0]] = money(give - sum(out.values()), precision)
+    extra = money(amount - give, precision)
+    if extra > 0:
+        out[top] = money(out.get(top, 0) + extra, precision)
+    return {m: v for m, v in out.items() if v > 0}

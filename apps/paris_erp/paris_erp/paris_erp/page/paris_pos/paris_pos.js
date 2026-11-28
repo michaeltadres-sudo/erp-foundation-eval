@@ -48,7 +48,13 @@
 		PRICE_UNKNOWN: "لا يوجد سعر معروف لهذا الصنف وقت البيع. الفاتورة للمراجعة.",
 		PRICE_MISMATCH: "سعر الصنف تغيّر والمبلغ المدفوع لا يطابق السعر على الخادم. الفاتورة للمراجعة.",
 		REASON_UNKNOWN: "السبب غير موجود في قائمة أسباب حركة النقدية لهذا الاتجاه.",
-		APPROVAL_REQUIRED: "المبلغ أكبر من الحد المسموح للكاشير ويحتاج موافقة المدير.",
+		APPROVAL_REQUIRED: "هذه العملية تحتاج موافقة مدير الفرع أولاً.",
+		BRANCH_APPROVAL_REQUIRED: "الفاتورة من فرع آخر: المرتجع يحتاج موافقة مدير هذا الفرع أولاً.",
+		APPROVAL_USED: "هذه الموافقة استُخدمت بالفعل في مرتجع آخر.",
+		APPROVAL_INVALID: "رقم الموافقة لا يخص هذه الفاتورة أو هذا الفرع.",
+		NO_APPROVAL_NEEDED: "الفاتورة من نفس الفرع ولا تحتاج موافقة: أرجعها مباشرة.",
+		GIFT_CARD_LIMIT: "رصيد كارت الهدية لا يمكن أن يتجاوز الحد الأقصى المسموح.",
+		POS_API_ONLY: "البيع مسموح فقط من شاشة الكاشير.",
 		APPROVAL_PENDING: "توجد حركة نقدية تنتظر موافقة المدير. لا يمكن إغلاق الوردية قبل الموافقة عليها أو رفضها.",
 		GIFT_CARD_LEDGER_MISMATCH: "رصيد كارت الهدية لا يطابق دفتره. راجع المدير.",
 		GIFT_CARD_API_ONLY: "الدفع بكارت الهدية مسموح فقط من شاشة الكاشير.",
@@ -1533,6 +1539,7 @@ ${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
 			"pp-ret",
 			"مرتجع",
 			`<div class="pp-retfind"><input id="pp-ret-inv" placeholder="رقم الفاتورة"><input id="pp-ret-date" type="date"><input id="pp-ret-phone" placeholder="موبايل (اختياري)" inputmode="tel"><button class="pp-btn pp-primary" id="pp-ret-find">بحث</button></div>
+<div class="pp-retfind"><input id="pp-ret-approval" placeholder="رقم موافقة المدير (فاتورة من فرع آخر)"><button class="pp-btn" id="pp-ret-load">تحميل بالموافقة</button></div>
 <div id="pp-ret-list" class="pp-list"></div><div id="pp-ret-lines"></div>
 <div id="pp-ret-error" class="pp-err pp-hidden"></div><div id="pp-ret-result"></div>
 <div class="pp-actions"><button class="pp-btn" id="pp-ret-close" data-close="pp-ret">إغلاق</button></div>`,
@@ -1553,17 +1560,58 @@ ${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
 			if (!inv && !date) args.date = todayStr();
 			try {
 				const r = await pos("find_invoice_for_return", args);
-				st.list = r.invoices || [];
-				m.querySelector("#pp-ret-list").innerHTML = st.list.length
-					? st.list
-							.map(
-								(x) =>
-									`<button class="pp-ret-invoice" data-invoice="${esc(x.invoice)}"><b>${esc(x.invoice)}</b><span>${esc(x.posting_date)}</span><span>${esc(x.customer_name || "")} ${esc(
-										x.customer_phone || ""
-									)}</span><span>${fmt(x.grand_total)}</span></button>`
-							)
-							.join("")
-					: `<div class="pp-muted">لا توجد فواتير</div>`;
+				showList(r.invoices || [], inv);
+			} catch (e) {
+				boxError("pp-ret-error", e);
+			}
+		});
+		// D-025 #2: a sale of another branch is not found here; the cashier asks this branch's manager to approve the
+		// return, then loads that one sale with the approval number.
+		function showList(list, inv) {
+			st.list = list;
+			m.querySelector("#pp-ret-list").innerHTML = st.list.length
+				? st.list
+						.map(
+							(x) =>
+								`<button class="pp-ret-invoice" data-invoice="${esc(x.invoice)}"><b>${esc(x.invoice)}</b><span>${esc(x.posting_date)}</span><span>${esc(x.customer_name || "")} ${esc(
+									x.customer_phone || ""
+								)}</span><span>${fmt(x.grand_total)}</span>${x.approval ? `<span class="pp-muted">موافقة ${esc(x.approval)}</span>` : ""}</button>`
+						)
+						.join("")
+				: `<div class="pp-muted">لا توجد فواتير في هذا الفرع</div>${
+						inv
+							? `<div class="pp-retreq"><input id="pp-ret-req-reason" placeholder="سبب المرتجع (فاتورة من فرع آخر)"><button class="pp-btn" id="pp-ret-request" data-invoice="${esc(
+									inv
+							  )}">طلب موافقة مدير الفرع</button></div>`
+							: ""
+				  }`;
+		}
+		async function requestApproval(invoice, refundMode, reason) {
+			err.classList.add("pp-hidden");
+			const args = { pos_profile: S.profile, original_invoice: invoice, reason: String(reason || "").trim() };
+			if (refundMode) args.refund_mode = refundMode;
+			try {
+				const r = await pos("request_return_approval", args);
+				const out = m.querySelector("#pp-ret-result");
+				out.dataset.approval = r.approval;
+				out.innerHTML = `<div class="pp-warnbox">طلب الموافقة ${esc(r.approval)} أُرسل لمدير الفرع. بعد الموافقة اكتب رقمها واضغط تحميل.</div>`;
+				m.querySelector("#pp-ret-approval").value = r.approval;
+			} catch (e) {
+				boxError("pp-ret-error", e);
+			}
+		}
+		m.addEventListener("click", (e) => {
+			const b = e.target.closest("#pp-ret-request");
+			if (b) requestApproval(b.dataset.invoice, null, (m.querySelector("#pp-ret-req-reason") || {}).value);
+		});
+		m.querySelector("#pp-ret-load").addEventListener("click", async () => {
+			err.classList.add("pp-hidden");
+			m.querySelector("#pp-ret-lines").innerHTML = "";
+			const approval = m.querySelector("#pp-ret-approval").value.trim();
+			if (!approval) return boxError("pp-ret-error", { code: "BAD_PAYLOAD", detail: "اكتب رقم الموافقة" });
+			try {
+				const r = await pos("find_invoice_for_return", { pos_profile: S.profile, approval });
+				showList(r.invoices || [], null);
 			} catch (e) {
 				boxError("pp-ret-error", e);
 			}
@@ -1573,6 +1621,7 @@ ${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
 			if (!b) return;
 			const x = st.list.find((i) => i.invoice === b.dataset.invoice);
 			st.inv = x;
+			st.approval = x.approval || null;
 			st.uuid = uuid4();
 			m.querySelectorAll(".pp-ret-invoice").forEach((y) => y.classList.toggle("sel", y === b));
 			const modes = cashModes();
@@ -1585,7 +1634,15 @@ ${x.lines
 			)}</td><td><input class="pp-ret-qty" data-row="${esc(l.row)}" inputmode="numeric" value="0" ${l.returnable_qty > 0 ? "" : "disabled"}></td></tr>`
 	)
 	.join("")}</table>
-<div class="pp-retopts"><label>رد المبلغ <select id="pp-ret-mode">${modes.map((x) => `<option>${esc(x)}</option>`).join("")}</select></label><input id="pp-ret-note" placeholder="سبب الإرجاع / ملاحظة"><button class="pp-btn pp-primary" id="pp-ret-submit">تأكيد المرتجع</button></div>`;
+<div class="pp-retopts"><label>رد المبلغ <select id="pp-ret-mode"><option value="">نفس طريقة الدفع الأصلية</option>${modes
+				.map((x) => `<option>${esc(x)}</option>`)
+				.join("")}</select></label><input id="pp-ret-note" placeholder="سبب الإرجاع / ملاحظة"><button class="pp-btn" id="pp-ret-mode-request">طلب موافقة لطريقة رد أخرى</button><button class="pp-btn pp-primary" id="pp-ret-submit">تأكيد المرتجع</button></div>
+<div class="pp-muted">الرد يكون بنفس طريقة الدفع الأصلية. طريقة أخرى (مثل نقدي لفاتورة بطاقة) تحتاج موافقة مدير الفرع.</div>`;
+			m.querySelector("#pp-ret-mode-request").addEventListener("click", () => {
+				const mode = m.querySelector("#pp-ret-mode").value;
+				if (!mode) return boxError("pp-ret-error", { code: "BAD_PAYLOAD", detail: "اختر طريقة الرد المطلوبة" });
+				requestApproval(st.inv.invoice, mode, m.querySelector("#pp-ret-note").value);
+			});
 			m.querySelector("#pp-ret-submit").addEventListener("click", async () => {
 				err.classList.add("pp-hidden");
 				const lines = [...m.querySelectorAll(".pp-ret-qty")].map((i) => ({ row: i.dataset.row, qty: num(i.value) })).filter((l) => l.qty > 0);
@@ -1597,7 +1654,8 @@ ${x.lines
 							pos_profile: S.profile,
 							original_invoice: st.inv.invoice,
 							lines,
-							refund_mode: m.querySelector("#pp-ret-mode").value,
+							refund_mode: m.querySelector("#pp-ret-mode").value || undefined,
+							approval: st.approval || m.querySelector("#pp-ret-approval").value.trim() || undefined,
 							note: m.querySelector("#pp-ret-note").value.trim(),
 						}),
 					});

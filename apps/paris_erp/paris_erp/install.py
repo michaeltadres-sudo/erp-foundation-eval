@@ -75,6 +75,13 @@ def after_migrate():
     ensure_roles()
 
 
+def before_uninstall():
+    """The User Permission rows that paris_erp.branch made go with the app (they would keep restricting the users)."""
+    from paris_erp.branch import remove_user_permissions
+
+    remove_user_permissions()
+
+
 def after_uninstall():
     """Rebuild the "Installed Applications" table once the removal is committed. Frappe rebuilds it inside the uninstall
     transaction from the cached `installed_apps` default; a worker that re-reads the old (still committed) value into the
