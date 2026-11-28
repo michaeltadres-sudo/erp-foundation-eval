@@ -38,6 +38,25 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decisions D-026, 28 Nov 2026 15:45 (Michael) — implementation on `paris-audit`
+1. **Per-shift cash-out limit 1,500 EGP** (PARIS Settings, System Manager only), as D-025 #5.
+2. **Closing only through the cashier screen.** pos_guard also guards POS Closing Entry: created / submitted only
+   by `close_shift` (or a logged exception with a reason); cancelled only by Accounts Manager / System Manager after
+   writing the reason on the closing. `paris_erp/blind.py` (before_request) closes every other route to the
+   expected cash for a cashier (`[BLIND_COUNT]`): ERPNext `pos_closing_entry.get_invoices` and similar, Accounts /
+   Selling / money reports (run, export, prepared), group_by or function fields on money doctypes (frappe.client,
+   /api/resource, reportview, group-by counts, sidebar stats), exports, Mode of Payment / GL / Payment Ledger /
+   Payment Entry / Journal Entry, prints of POS Opening / Closing Entry. **Open**: his own invoices, lines and
+   receipts. **Accepted limit**: he can add up his own receipts by hand (or list them one row each).
+3. **Cross-branch return**: approved by a manager of the receiving branch **or the owner** (System Manager or
+   PARIS Owner); `approver_role` (Branch Manager / Owner) is recorded and logged; single use and all controls stay.
+4. **Gift cards and customers are chain-wide.** Gift card ledger (PARIS Gift Card / Entry) readable by branch
+   managers (their branches) and accountants only. The customer bulk-list limit was not implemented: the offline
+   bootstrap gives the whole customer list to every cashier screen (open question for the owner).
+5. **A cashier is never an accountant** (`paris_erp/roles.py`): User, POS Profile and Role Profile validate hooks
+   refuse `[CASHIER_NOT_ACCOUNTANT]` (cashier = listed on a POS Profile or role PARIS Cashier; accountant = Accounts
+   User / Manager; System Manager and Administrator excluded).
+
 ## Owner decisions D-025, 28 Nov 2026 14:30 (Michael, after the independent cashier audit) — implementation on `paris-audit`
 1. **No POS sale outside the cashier flow** (`paris_erp/pos_guard.py`). Sales Invoice / POS Invoice hooks (validate,
    before_submit, before_cancel, before_update_after_submit, on_trash) refuse any POS document (is_pos,
