@@ -69,10 +69,24 @@ for attempt in range(3):
                                                   "new_password": PW["pc"], "roles": [{"role": "PARIS Cashier"}]}, timeout=120)
     if r.status_code < 400:
         break
-    info(f"setup: user creation attempt {attempt + 1} refused: {r.status_code} {short(r.text)[:400]}")
+    info(f"setup: user creation attempt {attempt + 1} refused: {r.status_code} {short(r.text)[:160]}")
+    if "Throttled" in r.text:
+        break
     PW["pc"] = secrets.token_urlsafe(18) + "-Aa9!"
-else:
-    raise RuntimeError("setup: cashier user not created")
+if r.status_code >= 400:
+    # Frappe throttles User creation per hour (the suites before this one create many users): reuse a TEST user that holds
+    # PARIS Cashier and nothing else, with no open shift, under a new random password set by the Administrator.
+    holders = {h["parent"] for h in get_list("Has Role", ["parent"], {"role": "PARIS Cashier", "parenttype": "User"}, parent="User")}
+    busy = {o["user"] for o in get_list("POS Opening Entry", ["user"], {"status": "Open", "docstatus": 1})}
+    others = {h["parent"] for h in get_list("Has Role", ["parent", "role"], {"parenttype": "User", "parent": ["in", sorted(holders)],
+                                                                            "role": ["not in", ["PARIS Cashier", "All", "Guest", "Desk User"]]}, parent="User")}
+    pick = sorted(u for u in holders - busy - others if u.endswith("@test.example"))
+    if not pick:
+        raise RuntimeError("setup: cashier user not created and none to reuse")
+    U["pc"], PW["pc"] = pick[-1], "Test-" + secrets.token_hex(10)
+    r = S.put(f"{URL}/api/resource/User/{U['pc']}", json={"new_password": PW["pc"], "enabled": 1}, timeout=120)
+    r.raise_for_status()
+    info(f"setup: reusing TEST cashier {U['pc']} (PARIS Cashier only, no open shift), new random password")
 r = S.post(f"{URL}/api/resource/POS Profile", json={
     "doctype": "POS Profile", "__newname": P7, "company": COMPANY, "customer": CUST7, "warehouse": wh(W), "currency": "EGP",
     "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC, "cost_center": CC,
