@@ -261,6 +261,14 @@ try_setup("company cash difference account", lambda: put(f"Company/{COMPANY}", {
 for rname, direction in ((REASON_OUT, "Out"), (REASON_IN, "In")):
     try_setup(f"reason {rname}", lambda rname=rname, direction=direction: get_list("PARIS Cash Move Reason", ["name"], {"name": rname}) or insert(
         {"doctype": "PARIS Cash Move Reason", "reason_name": rname, "company": COMPANY, "account": MOVE_ACC, "direction": direction, "enabled": 1}))
+# The owner's cash-out categories (I07): each a TEST reason on its own TEST expense account.
+OWNER_CASH_OUT = {"TEST Petty Cash نثريات": "TEST Petty Cash", "TEST Goods Purchases": "TEST Goods Purchases",
+                  "TEST Operating Expenses": "TEST Operating Expenses", "TEST Electricity": "TEST Electricity",
+                  "TEST Shipping": "TEST Shipping", "TEST Transport": "TEST Transport", "TEST Other Approved": "TEST Other Approved Expenses"}
+for rname, acc_name in OWNER_CASH_OUT.items():
+    try_setup(f"reason {rname}", lambda rname=rname, acc_name=acc_name: get_list("PARIS Cash Move Reason", ["name"], {"name": rname}) or insert(
+        {"doctype": "PARIS Cash Move Reason", "reason_name": rname, "company": COMPANY, "direction": "Out", "enabled": 1,
+         "account": account(acc_name, "Indirect Expenses", None, "Expense")}))
 if not get_list("Loyalty Program", ["name"], {"name": "TEST Loyalty"}):
     insert({"doctype": "Loyalty Program", "loyalty_program_name": "TEST Loyalty", "loyalty_program_type": "Single Tier Program",
             "from_date": today, "company": COMPANY, "conversion_factor": 1, "expense_account": LOY_EXP, "cost_center": CC,
@@ -2619,6 +2627,40 @@ def I06_cancels_and_credit_limits_need_a_reason():
         "credit limit again with the old reason": "REASON_REQUIRED", "credit limit now": [900.0],
         "report: gift card cancel": (g_reason, True), "report: cash move cancel (API)": (c_reason, True),
         "report: cash move cancel (desk)": (d_reason, True), "report: credit limit change": (l_reason, True)})
+
+
+@test
+def I07_normal_cash_outs_work_exactly_as_before():
+    """Owner clarification: a normal cash out (petty cash, goods, expenses, electricity, shipping, transport, any approved
+    reason category) needs nothing beyond its reason category and posts as before, within the same caps and approvals;
+    only cancelling a cash move that happened needs a specific reason. Checked for EVERY enabled cash-out reason category
+    of the company, on a fresh shift."""
+    prof, cashier = "TEST AUDIT BR4 L4", "aud.cashier8@test.example"
+    PW[cashier] = PW.get(cashier) or "Test-" + secrets.token_hex(8)
+    try_setup("cashier 8", lambda: ensure_user(cashier, CASHIER_ROLES, PW[cashier]))
+    try_setup("profile L4", lambda: ensure_profile(prof, W, [cashier], cashier))
+    sess = login(cashier, PW[cashier])
+    try_setup("shift L4", lambda: open_shift(prof, sess, cashier))
+    reasons = [r for r in get_list("PARIS Cash Move Reason", ["name", "direction", "enabled", "company"], {"company": COMPANY, "enabled": 1})
+               if (r.get("direction") or "Both") in ("Out", "Both")]
+    t = {"reason categories found": len(reasons) > 0,
+         "every owner category is set up": sorted(set(OWNER_CASH_OUT) - {r["name"] for r in reasons})}
+    for r in reasons:
+        ok, mv = api("cash_move", sess=sess, pos_profile=prof, direction="out", amount=20, reason=r["name"])
+        doc = get_doc("PARIS Cash Move", mv["cash_move"]) if ok and mv.get("cash_move") else {}
+        je = doc.get("journal_entry")
+        t[f"out: {r['name']}"] = (out((ok, mv)), doc.get("docstatus"), bool(je) and get_doc("Journal Entry", je)["docstatus"] == 1,
+                                  doc.get("paris_cancel_reason") or None,
+                                  len(audit_logs(reference_name=doc.get("name") or "-")))
+    first = reasons[0]["name"] if reasons else REASON_OUT
+    ok, big = api("cash_move", sess=sess, pos_profile=prof, direction="out", amount=CAP + 1, reason=first)
+    t["above the move cap: waits for the manager, as before"] = out((ok, big))
+    t["manager approves it, no extra reason"] = out(api("approve_cash_move", sess=M1, cash_move=big["cash_move"])) if ok and big.get("cash_move") else big
+    info(f"I07 {t}")
+    exp = {k: ("created", 1, True, None, 0) for k in t if k.startswith("out: ")}
+    exp.update({"reason categories found": True, "every owner category is set up": [], "above the move cap: waits for the manager, as before": "pending_approval",
+                "manager approves it, no extra reason": "approved"})
+    R.check("I07_normal_cash_outs_work_exactly_as_before", t, exp)
 
 
 # =============================================================== closing check last (state after all attacks)
