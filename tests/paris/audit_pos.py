@@ -2062,6 +2062,7 @@ def G07_customer_data_is_chain_wide():
 
 # =============================================================== H. Owner's daily exceptions report (D-027 B)
 AOWNER = "aud.parisowner@test.example"        # holds PARIS Owner only (no System Manager)
+AACM2 = "aud.chiefaccountant2@test.example"   # a second chief accountant (Accounts Manager + Accounts User)
 EXC = "paris_erp.exceptions_report."
 H = {}
 KINDS = ("pos_exception", "limit_change", "exceptional_discount", "refund_mode_override", "return_approval", "return_approval_used",
@@ -2115,7 +2116,8 @@ def H01_reasons_are_judged_by_the_server():
     t["exception good reason"] = cancel_as(ACCM, s1, good)
     s2, _ = online_sale()
     t["same reason, same person, other sale"] = cancel_as(ACCM, s2, good)
-    t["same words, other person"] = cancel_as(OWN, s2, good)
+    try_setup("second chief accountant", lambda: ensure_user(AACM2, ["Accounts Manager", "Accounts User"], PW[AACM]))
+    t["same words, other person"] = cancel_as(login(AACM2, PW[AACM]), s2, good)
     # return approval request (cashier)
     o1, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
     o2, _ = online_sale(sess=C2, profile=P2, warehouse=W2)
@@ -2190,7 +2192,7 @@ def H02_every_exception_kind_is_in_the_owners_report():
         "no duplicate rows": True, "every log of today is a row": True,
         "exceptional discount": [(AM1, wh(W), {sku: disc}, MAX_DISC)] if inv else "sale refused",
         "limit change": [(AOWN, float(CAP), 610.0)], "settings change": [(AOWN, SHIFT_LIMIT_DEFAULT, True)], "closing cancel": True,
-        "pos exception": [(AACM, wh(W), "submitted", "cancelled"), (AOWN, wh(W), "submitted", "cancelled")]})
+        "pos exception": [(AACM, wh(W), "submitted", "cancelled"), (AACM2, wh(W), "submitted", "cancelled")]})
 
 
 @test

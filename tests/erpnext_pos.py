@@ -48,11 +48,12 @@ R.lap("open_session")
 # by an Accounts Manager / System Manager with a written reason (owner decision D-025 #1). This scenario drives ERPNext's
 # own POS documents as Administrator on purpose, so every document carries that reason (ignored on a site without the app).
 _EXC_NO = iter(range(1, 10**6))
+_RUN = __import__("secrets").token_hex(3)       # this file runs more than once a day (feature off / on)
 
 
 def exception():
     """D-027 B: one reason per document (the same reason twice in a day by one person is refused)."""
-    return {"paris_exception_reason": f"TEST native ERPNext POS scenario (CI only), document {next(_EXC_NO)}"}
+    return {"paris_exception_reason": f"TEST native ERPNext POS scenario (CI only), run {_RUN} document {next(_EXC_NO)}"}
 
 
 def sale(lines, pays, docstatus=1):

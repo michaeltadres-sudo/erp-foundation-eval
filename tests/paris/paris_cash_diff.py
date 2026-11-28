@@ -108,6 +108,10 @@ ITEMS = {}
 # through paris_erp.api.pos.submit_invoice (same item, price, mode and amount, in the cashier's own shift, so the closing
 # tests see exactly the same invoice and payment as before); Administrator's sales carry the exception reason.
 EXCEPTION_REASON = "TEST cash difference scenario (CI only)"
+# D-027 B: one reason per document (the same reason by the same person twice a day is refused); the run token keeps
+# them distinct between runs of this file (main, survival, after-uninstall, paris_concurrency) on the same day.
+_RUN = __import__("secrets").token_hex(3)
+_SALE_NO = iter(range(1, 10**6))
 
 
 def app_installed():
@@ -131,7 +135,7 @@ def sell(profile, warehouse, mode, sess=S):
     insert_as(sess, {"doctype": DT, "company": COMPANY, "customer": CUST, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile,
                      "update_stock": 1, "posting_date": today, "set_warehouse": wh(warehouse), "selling_price_list": "TEST RETAIL",
                      "currency": "EGP", "taxes": [], "docstatus": 1, "account_for_change_amount": ACC["Cash"],
-                     "paris_exception_reason": EXCEPTION_REASON,
+                     "paris_exception_reason": f"{EXCEPTION_REASON}, run {_RUN} sale {next(_SALE_NO)}",
                      "items": [{"item_code": sku, "qty": 1, "price_list_rate": price, "rate": price, "warehouse": wh(warehouse)}],
                      "payments": [{"mode_of_payment": mode, "amount": price, "account": ACC[mode]}]})
     return price
@@ -174,14 +178,14 @@ def closing_doc(opening, sess=S, counted=None, client_diff=None, expected_bump=N
            "pos_invoices": [{"pos_invoice": i["name"], "posting_date": i["posting_date"], "customer": i["customer"], "grand_total": i["grand_total"],
                              "is_return": i["is_return"], "return_against": i["return_against"]} for i in inv if i["doctype"] == "POS Invoice"],
            # D-026 #2: outside the PARIS close_shift, a closing is a logged exception of the owner (ignored without the app)
-           "paris_exception_reason": f"{CLOSING_REASON}, closing {next(_CLOSING_NO)}"}
+           "paris_exception_reason": f"{CLOSING_REASON}, run {_RUN} closing {next(_CLOSING_NO)}"}
     if amended_from:
         doc["amended_from"] = amended_from
     return doc, expected
 
 
 CLOSING_REASON = "TEST cash difference closing scenario (CI only)"
-_CLOSING_NO = iter(range(1, 10**6))     # D-027 B: one reason per closing (the same reason twice a day is refused)
+_CLOSING_NO = iter(range(1, 10**6))
 ADMIN_FOR = {}
 
 
