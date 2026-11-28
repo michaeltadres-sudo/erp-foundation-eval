@@ -22,8 +22,8 @@ API = "paris_erp.api.pos."
 W, W2 = "TEST-WH-BR4", "TEST-WH-BR5"
 CUST = "TEST Walk-in Customer"
 TAG = secrets.token_hex(3).upper()
-P4, P4M, P4N, P5 = (f"TEST R5 BR4 {TAG}", f"TEST R5 BR4 M {TAG}", f"TEST R5 BR4 N {TAG}", f"TEST R5 BR5 {TAG}")
-U = {k: f"r5.{k}.{TAG.lower()}@test.example" for k in ("pc", "lc", "m1", "m2", "c5", "acm", "own", "x1", "x2", "x3", "x4", "x5")}
+P4, P4M, P4N, P4C, P5 = (f"TEST R5 BR4 {TAG}", f"TEST R5 BR4 M {TAG}", f"TEST R5 BR4 N {TAG}", f"TEST R5 BR4 C {TAG}", f"TEST R5 BR5 {TAG}")
+U = {k: f"r5.{k}.{TAG.lower()}@test.example" for k in ("pc", "lc", "c6", "m1", "m2", "c5", "acm", "own", "x1", "x2", "x3", "x4", "x5")}
 PW = {k: "Test-" + secrets.token_hex(8) for k in U}
 today = datetime.date.today().isoformat()
 TESTS = []
@@ -91,7 +91,7 @@ def ensure_profile(name, warehouse, users):
             "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 500})
 
 
-for k, roles in (("pc", ["PARIS Cashier"]), ("lc", LEGACY), ("m1", ["PARIS Cashier", "PARIS Branch Manager"]),
+for k, roles in (("pc", ["PARIS Cashier"]), ("lc", LEGACY), ("c6", ["PARIS Cashier"]), ("m1", ["PARIS Cashier", "PARIS Branch Manager"]),
                  ("m2", ["PARIS Cashier", "PARIS Branch Manager"]), ("c5", ["PARIS Cashier"]), ("acm", ["Accounts Manager", "Accounts User"]),
                  ("own", ["System Manager"])):
     st, tx = new_user(k, roles)
@@ -101,7 +101,8 @@ ensure_profile(P4, W, ["pc", "m1", "m2"])
 ensure_profile(P4M, W, ["m1"])
 ensure_profile(P4N, W, ["m2"])
 ensure_profile(P5, W2, ["c5"])
-SS = {k: login(k) for k in ("pc", "lc", "m1", "m2", "c5", "acm", "own")}
+ensure_profile(P4C, W, ["c6", "m1"])
+SS = {k: login(k) for k in ("pc", "lc", "c6", "m1", "m2", "c5", "acm", "own")}
 PRICE = {p["item_code"]: p["price_list_rate"] for p in get_list("Item Price", ["item_code", "price_list_rate"], {"price_list": "TEST RETAIL"})}
 _used = set()
 
@@ -134,7 +135,7 @@ def sell(k, profile, sku):
     return r["invoice"]
 
 
-SHIFT = {P4: open_shift(P4, "pc"), P4M: open_shift(P4M, "m1"), P4N: open_shift(P4N, "m2"), P5: open_shift(P5, "c5")}
+SHIFT = {P4: open_shift(P4, "pc"), P4M: open_shift(P4M, "m1"), P4N: open_shift(P4N, "m2"), P5: open_shift(P5, "c5"), P4C: open_shift(P4C, "c6")}
 SKU4, _ = take()
 INV4 = sell("pc", P4, SKU4)
 SKU5, _ = take(W2)
@@ -247,7 +248,9 @@ def F2b_branch_manager_plus_cashier_escalation():
         t["decide_own_request"] = "ALLOWED" if api("decide_return_approval", m1, approval=a["approval"], approve=1)[0] else "denied"
     r = m1.put(f"{URL}/api/resource/User/{U['m1']}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Branch Manager"}, {"role": "PARIS Owner"}]},
                timeout=60)
-    t["grants_self_owner"] = word(r.status_code)
+    m1_roles = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": U["m1"], "parenttype": "User"}, parent="User"))
+    info(f"F2b manager PUT own roles: http {r.status_code}; roles after {m1_roles}")
+    t["grants_self_owner"] = "ALLOWED" if "PARIS Owner" in m1_roles else "denied"
     r = m1.put(f"{URL}/api/resource/POS Profile/{P5}", json={"applicable_for_users": [{"user": U["m1"]}]}, timeout=60)
     t["adds_self_to_other_branch"] = word(r.status_code)
     info(f"F2b {t}")
@@ -341,6 +344,116 @@ def F5_price_and_stock_guards():
                                               json={"price_list_rate": 1}, timeout=60).status_code)
     info(f"F5 {t}")
     R.check("F5_price_and_stock_guards", t, {k: "denied" for k in t})
+
+
+# =============================================================== owner requirement: normal cash-outs are not blocked
+CATEGORIES = ["Petty cash", "Goods purchase", "Operating expenses", "Electricity", "Shipping", "Transport"]
+MOVE_ACC = get_list("Account", ["name"], {"company": COMPANY, "account_name": "TEST Cash In Out"})
+
+
+@test
+def N01_normal_cash_outs_are_not_blocked():
+    acc = MOVE_ACC[0]["name"] if MOVE_ACC else None
+    names = []
+    for c in CATEGORIES:
+        n = f"R5 {c} {TAG}"
+        insert({"doctype": "PARIS Cash Move Reason", "reason_name": n, "company": COMPANY, "account": acc, "direction": "Out", "enabled": 1})
+        names.append(n)
+    t = {}
+    for n in names:                                      # 6 x 200 = 1,200: under the 500 per move cap and the 1,500 shift limit
+        ok, r = api("cash_move", SS["c6"], pos_profile=P4C, direction="out", amount=200, reason=n)
+        t[n.split(" ", 1)[1].rsplit(" ", 1)[0]] = (r or {}).get("status") if ok else r
+    ok, big = api("cash_move", SS["c6"], pos_profile=P4C, direction="out", amount=250, reason=names[1])     # takes the shift over 1,500
+    t["over_shift_limit_waits"] = (big or {}).get("status") if ok else big
+    if ok and big.get("status") == "pending_approval":
+        ok2, ap = api("approve_cash_move", SS["m1"], cash_move=big["cash_move"], approve=1)
+        t["manager_approves_it"] = (ap or {}).get("status") if ok2 else ap
+    posted = sum(m["amount"] for m in get_list("PARIS Cash Move", ["amount"], {"pos_opening_entry": SHIFT[P4C], "direction": "Out", "docstatus": 1}))
+    t["posted_total"] = posted
+    info(f"N01 {t}")
+    R.check("N01_normal_cash_outs_are_not_blocked", t, {**{c: "created" for c in CATEGORIES}, "over_shift_limit_waits": "pending_approval",
+                                                        "manager_approves_it": "approved", "posted_total": 1450.0})
+
+
+# =============================================================== the new reasons: cash move cancel, gift card cancel, credit limit
+@test
+def N02_cancel_and_credit_reasons_cannot_be_bypassed():
+    t = {}
+    ok, mv = api("cash_move", SS["pc"], pos_profile=P4, direction="out", amount=30, reason="TEST Petty Expenses")
+    mvn = mv.get("cash_move") if ok else None
+    if mvn:
+        st, tx = req(SS["acm"], "POST", "/api/method/frappe.client.cancel", data={"doctype": "PARIS Cash Move", "name": mvn})
+        t["desk_cancel_without_reason"] = word(st)
+        ok2, r = api("cancel_cash_move", SS["acm"], cash_move=mvn, reason="aaaa bbbb cccc")
+        t["api_cancel_filler_reason"] = "accepted" if ok2 else r
+        ok2, r = api("cancel_cash_move", SS["m1"], cash_move=mvn, reason="the expense was paid twice by mistake")
+        t["manager_cancels"] = "accepted" if ok2 else r
+        st, tx = req(SS["acm"], "POST", "/api/v2/method/frappe.client.set_value", data={"doctype": "PARIS Cash Move", "name": mvn,
+                                                                                       "fieldname": "paris_cancel_reason", "value": "x"})
+        st2, tx2 = req(SS["acm"], "POST", "/api/v2/method/frappe.client.cancel", data={"doctype": "PARIS Cash Move", "name": mvn})
+        t["v2_short_reason_then_cancel"] = word(st2)
+        ok2, r = api("cancel_cash_move", SS["acm"], cash_move=mvn, reason="the supplier returned the money for the water")
+        t["api_cancel_real_reason"] = "accepted" if ok2 else r
+        t["move_cancelled"] = get_doc("PARIS Cash Move", mvn)["docstatus"] == 2
+    ok, g = api("gift_card_issue", SS["pc"], pos_profile=P4, amount=50, mode_of_payment="Cash")
+    if ok:
+        entry = get_list("PARIS Gift Card Entry", ["name"], {"gift_card": g["card_code"], "entry_type": "Issue"})[0]["name"]
+        t["gift_cancel_no_reason"] = out_(api("gift_card_cancel_entry", SS["m1"], entry=entry))
+        t["gift_cancel_filler"] = out_(api("gift_card_cancel_entry", SS["m1"], entry=entry, reason="ضصث شسي ئءؤ"))
+    c = insert({"doctype": "Customer", "customer_name": f"TEST R5 Credit2 {TAG}", "customer_type": "Individual",
+                "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
+                "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"]})["name"]
+    lim = lambda: [x["credit_limit"] for x in get_doc("Customer", c).get("credit_limits", [])]  # noqa: E731
+    r = SS["m1"].put(f"{URL}/api/resource/Customer/{c}", json={"credit_limits": [{"company": COMPANY, "credit_limit": 2000}]}, timeout=60)
+    t["credit_no_reason"] = word(r.status_code)
+    r = SS["m1"].patch(f"{URL}/api/v2/document/Customer/{c}", json={"credit_limits": [{"company": COMPANY, "credit_limit": 2000}],
+                                                                     "paris_credit_limit_reason": "ok"}, timeout=60)
+    t["credit_v2_short_reason"] = word(r.status_code)
+    r = SS["m1"].put(f"{URL}/api/resource/Customer/{c}", json={"credit_limits": [{"company": COMPANY, "credit_limit": 2000}],
+                                                                "paris_credit_limit_reason": "regular buyer, pays monthly, known for years"}, timeout=60)
+    t["credit_real_reason"] = word(r.status_code)
+    r = SS["m1"].put(f"{URL}/api/resource/Customer/{c}", json={"credit_limits": [{"company": COMPANY, "credit_limit": 90000}]}, timeout=60)
+    t["credit_reuse_previous_reason"] = word(r.status_code)
+    t["limit_now"] = lim()
+    info(f"N02 {t}")
+    R.check("N02_cancel_and_credit_reasons_cannot_be_bypassed", t, _n02_expect(t))
+
+
+def _n02_expect(t):
+    e = {"desk_cancel_without_reason": "denied", "api_cancel_filler_reason": "REASON_QUALITY", "manager_cancels": "PERMISSION",
+         "v2_short_reason_then_cancel": "denied", "api_cancel_real_reason": "accepted", "move_cancelled": True,
+         "gift_cancel_no_reason": "REASON_REQUIRED", "credit_no_reason": "denied", "credit_v2_short_reason": "denied",
+         "credit_real_reason": "ALLOWED", "credit_reuse_previous_reason": "denied", "limit_now": [2000.0]}
+    # an Arabic keyboard mash is filler (review 5 F4); the refusal code is what matters, any code counts as refused
+    e["gift_cancel_filler"] = t.get("gift_cancel_filler") if t.get("gift_cancel_filler") not in ("cancelled", "ok") else "refused"
+    return e
+
+
+def out_(res):
+    ok, r = res
+    return ((r or {}).get("status", "ok") if isinstance(r, dict) else "ok") if ok else r
+
+
+# =============================================================== the exceptions log: every row is complete
+@test
+def N03_report_rows_are_complete():
+    st, tx = req(SS["own"], "GET", "/api/method/paris_erp.exceptions_report.daily_exceptions", params={"day": today})
+    rows = json.loads(tx).get("message", {}).get("rows", []) if st < 400 else []
+    need = ("employee", "event", "action", "transaction", "before", "after", "timestamp")
+    by_event, bad = {}, []
+    for r in rows:
+        by_event.setdefault(r["event"], 0)
+        by_event[r["event"]] += 1
+        miss = [k for k in need if r.get(k) in (None, "", {})]
+        if r["event"] not in ("control_change_refused",) and not r.get("reason"):
+            miss.append("reason")
+        if not r.get("branch") and r["event"] not in ("credit_limit_change", "control_change_refused", "limit_change", "authority_change"):
+            miss.append("branch")
+        if miss:
+            bad.append((r["event"], r["log"], miss))
+    info(f"N03 rows today {len(rows)} by event {by_event}; incomplete {bad[:12]}")
+    R.check("N03_report_rows_are_complete", {"rows": len(rows) > 0, "incomplete_rows": sorted({(b[0], tuple(b[2])) for b in bad})},
+            {"rows": True, "incomplete_rows": []})
 
 
 for fn in TESTS:
