@@ -70,9 +70,13 @@ jobs:
           echo "CREATE_SITE_STATE=$st"
           $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
           $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Python 3.12 for the test tools (the runner's default 3.14 cannot build Playwright's greenlet)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install the browser (Playwright, pinned) while ERPNext finishes
         run: |
-          pip install -q playwright==1.49.1 requests
+          pip install -q playwright==1.49.1 requests==2.32.3
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || { tail -20 /tmp/pw.log; exit 1; }
           python3 -c "import importlib.metadata as m; print('INFO paris playwright', m.version('playwright'))"
       - name: Complete setup for the test company
