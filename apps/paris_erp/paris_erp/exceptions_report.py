@@ -22,7 +22,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate, now_datetime, nowdate
+from frappe.utils import add_days, cint, getdate, now_datetime, nowdate
 
 from paris_erp.reason_rules import day_bounds
 
@@ -79,7 +79,34 @@ def row(log, names=None):
             "transaction": f"{log.reference_doctype} {log.reference_name}" if log.reference_name else None,
             "reference_doctype": log.reference_doctype, "reference_name": log.reference_name,
             "action": _action(log.event, det, log.reference_doctype), "before": det.get("before"), "after": det.get("after"),
-            "reason": log.reason}
+            "reason": log.reason, "requested_by": det.get("requested_by"),
+            "amount": det.get("amount") if det.get("amount") is not None else (det.get("after") or {}).get("amount")}
+
+
+APPROVAL_EVENTS = ("cash_limit_approval", "cross_branch_approval", "return_approval")
+
+
+def mutual_approvals(rows):
+    """Owner decision D-032 (4): approvals two people gave EACH OTHER on the same day (A approved B's request and B
+    approved A's): both parties, every operation each way with its amount and reason. Shown for monitoring; no block."""
+    edges = {}
+    for r in rows:
+        approver, requester = r.get("employee"), r.get("requested_by")
+        if r.get("event") in APPROVAL_EVENTS and approver and requester and approver != requester:
+            edges.setdefault((approver, requester), []).append(
+                {"log": r["log"], "event": r["event"], "transaction": r["transaction"], "amount": r.get("amount"), "reason": r.get("reason"),
+                 "branch": r.get("branch"), "timestamp": r["timestamp"], "approved_by": approver, "requested_by": requester})
+    out, seen = [], set()
+    for (a, b) in sorted(edges):
+        if (b, a) in edges and frozenset((a, b)) not in seen:
+            seen.add(frozenset((a, b)))
+            ops = sorted(edges[(a, b)] + edges[(b, a)], key=lambda x: x["timestamp"])
+            out.append({"parties": sorted([a, b]), "operations": ops, "count": len(ops),
+                        "amount_total": round(sum(float(x["amount"] or 0) for x in ops), 2)})
+    logs = {o["log"] for m in out for o in m["operations"]}
+    for r in rows:
+        r["mutual_approval"] = r["log"] in logs
+    return out
 
 
 def collect(day):
@@ -98,12 +125,16 @@ def daily_exceptions(day: str | None = None):
     frappe.only_for(READERS) if is_reader() else _only_owner()
     d = getdate(day or nowdate())
     rows = collect(d)
-    return {"day": str(d), "count": len(rows), "rows": rows}
+    mutual = mutual_approvals(rows)
+    return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual,
+            "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode"))}
 
 
 def _write_digest(d):
     rows = collect(d)
+    mutual = mutual_approvals(rows)
     values = {"rows": json.dumps(rows, default=str, ensure_ascii=False, indent=1), "row_count": len(rows),
+              "mutual_approvals": json.dumps(mutual, default=str, ensure_ascii=False, indent=1), "mutual_count": len(mutual),
               "generated_on": now_datetime(), "generated_by": frappe.session.user}
     name = frappe.db.get_value(DIGEST, {"day": d}, "name", for_update=True)
     doc = frappe.get_doc(DIGEST, name) if name else frappe.get_doc(dict(values, doctype=DIGEST, day=d))

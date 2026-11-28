@@ -417,6 +417,19 @@ def review_draft():
 
 
 TESTS = []
+_SUPER = {}
+
+
+def supervisor():
+    """A branch manager of BR4 who is NOT selling (no shift of his own): he supervises the branch's drawers. (M1 sells
+    on PM all along, so under D-032 (3) he is blind-counted.)"""
+    if "s" not in _SUPER:
+        u = "aud.supervisor@test.example"
+        PW[u] = PW[AC1]
+        try_setup("supervisor", lambda: ensure_user(u, CASHIER_ROLES + [APPROVER_ROLE], PW[u]))
+        try_setup("supervisor profile", lambda: ensure_profile("TEST AUDIT BR4 SUP", W, [u], u))
+        _SUPER["s"] = login(u, PW[u])
+    return _SUPER["s"]
 
 
 def test(fn):
@@ -1269,7 +1282,7 @@ def C11_blind_count():
     info(f"C11 {t}")
     R.check("C11_blind_count", t, {
         "cashier_preview_keys": ["mode_of_payment", "opening_amount"], "cashier_preview_blind": 1, "cashier_preview_mentions_expected": False,
-        "cashier_preview_string_flag": "BAD_PAYLOAD", "manager_own_preview": (0, True), "manager_summary_own_branch": True,
+        "cashier_preview_string_flag": "BAD_PAYLOAD", "manager_own_preview": (1, False), "manager_summary_own_branch": True,
         "manager_summary_other_branch": "PERMISSION", "accountant_summary": True, "cashier_summary": "PERMISSION",
         "other_terminal_cashier_summary": "PERMISSION", "guest_summary": True})
     R.not_tested("C11b_blind_count_other_channels", "the cashier can still add up his own shift's sales (Sales Invoice list of his branch, "
@@ -1956,7 +1969,7 @@ def G11_cashier_cannot_learn_the_expected_cash():
                "accountant Sales Register": rest(ACCS, "method", "frappe.desk.query_report.run", form={"report_name": "Sales Register", "filters": sales_filters})[0],
                "accountant get_invoices": rest(ACCS, "method", "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices",
                                                form={"start": now(-86400), "end": end, "pos_profile": P1, "user": AC1})[0],
-               "manager group_by": M1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
+               "manager group_by": supervisor().get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"},
                                           timeout=120).status_code}
     info(f"G11 blocked {t}")
     info(f"G11 still open {allowed}")
@@ -2700,18 +2713,21 @@ def I08_aggregates_in_any_syntax_on_any_route():
 
 
 @test
-def I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role():
-    """Review 5 F2: a user listed on a POS Profile without the PARIS Cashier role (an older-style cashier) holds no
-    ledger / chain-wide / owner role (Auditor, PARIS Owner, Accounts ..., Stock Manager ...): listing such a user is
-    refused, and a listed user cannot get such a role later. A legacy branch cashier and the owner may still be listed."""
+def I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles():
+    """Owner decision D-032 (2) (review 5 F2, review 6 F2c): anyone listed on a POS Profile (a sales screen) holds only
+    the allowed roles (PARIS Cashier, PARIS Branch Manager; the owner, System Manager, may be listed): an older-style
+    cashier (Sales User / Stock User), or one with Auditor, HR Manager, Purchase User or Website Manager, cannot be
+    listed, and a listed user cannot get another role later."""
     tag = secrets.token_hex(3)
     users = {}
-    for k, roles in (("aud", ["Sales User", "Auditor"]), ("legacy", ["Sales User", "Stock User"]), ("own", ["System Manager"])):
+    for k, roles in (("aud", ["Sales User", "Auditor"]), ("legacy", ["Sales User", "Stock User"]), ("hr", ["Sales User", "HR Manager"]),
+                     ("purchase", ["Sales User", "Purchase User"]), ("web", ["Sales User", "Website Manager"]),
+                     ("paris", ["PARIS Cashier", "PARIS Branch Manager"]), ("own", ["System Manager"])):
         u = f"aud.listed.{k}.{tag}@test.example"
         try_setup(f"listed {k}", lambda u=u, roles=roles: ensure_user(u, roles, PW[AC1]))
         users[k] = u
     t = {}
-    for k in ("aud", "legacy", "own"):
+    for k in users:
         prof = f"TEST AUDIT LIST {k} {tag}"
         try:
             ensure_profile(prof, W, [users[k]], users[k])
@@ -2719,11 +2735,12 @@ def I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role():
         except RuntimeError as e:
             m = re.search(r"\[([A-Z_]{3,})\]", str(e))
             t[f"list {k}"] = m.group(1) if m else "refused"
-    t["listed legacy cashier gets Auditor"] = code_r(OWN.put(f"{URL}/api/resource/User/{users['legacy']}", timeout=120,
-                                                             json={"roles": [{"role": "Sales User"}, {"role": "Stock User"}, {"role": "Auditor"}]}))
+    t["listed PARIS manager gets HR Manager"] = code_r(OWN.put(f"{URL}/api/resource/User/{users['paris']}", timeout=120, json={
+        "roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Branch Manager"}, {"role": "HR Manager"}]}))
     info(f"I09 {t}")
-    R.check("I09_everyone_listed_on_a_pos_profile_holds_no_ledger_or_owner_role", t, {
-        "list aud": "CASHIER_ROLES", "list legacy": "ok", "list own": "ok", "listed legacy cashier gets Auditor": "CASHIER_ROLES"})
+    R.check("I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles", t, {
+        "list aud": "CASHIER_ROLES", "list legacy": "CASHIER_ROLES", "list hr": "CASHIER_ROLES", "list purchase": "CASHIER_ROLES",
+        "list web": "CASHIER_ROLES", "list paris": "ok", "list own": "ok", "listed PARIS manager gets HR Manager": "CASHIER_ROLES"})
 
 
 # Review 6 R6-1: whitelisted Frappe / ERPNext methods that build aggregates on the server from a user-supplied doctype
@@ -2763,6 +2780,192 @@ def I10_server_built_aggregates_are_refused_to_a_blind_cashier():
                                                         SERVER_AGGREGATES["number_card.get_result"][1]) != "BLIND_COUNT"
     info(f"I10 {t}")
     R.check("I10_server_built_aggregates_are_refused_to_a_blind_cashier", t, {k: (True if k.startswith("owner") else "BLIND_COUNT") for k in t})
+
+
+def onload_of(sess, prefix, doctype, name):
+    """(status, the __onload dict of desk getdoc) through /api/method, /api/v1/method or /api/v2/method."""
+    r = sess.get(f"{URL}{prefix}frappe.desk.form.load.getdoc", params={"doctype": doctype, "name": name}, timeout=120)
+    if r.status_code >= 400:
+        return r.status_code, None
+    try:
+        body = r.json()
+        docs = body.get("docs") or (body.get("message") or {}).get("docs") or (body.get("data") or {}).get("docs") or []
+        return r.status_code, docs[0].get("__onload") or {}
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return r.status_code, None
+
+
+@test
+def I11_form_onload_carries_no_money_aggregate_for_a_blind_cashier():
+    """Review 7 R7-1: the desk form of a Customer (and Supplier / Sales Person / Project / Opening Invoice Creation Tool)
+    gets totals in __onload (dashboard_info: billing this year, unpaid; built by a get_all SUM, outside permissions).
+    For a blind cashier they are removed by an onload hook, on every API version; the form itself still opens. The
+    owner still gets them."""
+    t = {}
+    for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"):
+        st, ol = onload_of(C1, prefix, "Customer", CUST)
+        t[f"cashier Customer form {prefix}"] = (st, None if ol is None else sorted(k for k in ("dashboard_info", "opening_invoices_summary",
+                                                                                           "activity_summary") if k in ol))
+    from erp_api import S as ADMIN
+    st, ol = onload_of(ADMIN, "/api/method/", "Customer", CUST)
+    t["Administrator still gets dashboard_info"] = bool(ol) and "dashboard_info" in ol
+    info(f"I11 {t}")
+    R.check("I11_form_onload_carries_no_money_aggregate_for_a_blind_cashier", t, dict(
+        {k: (200, []) for k in t if k.startswith("cashier")}, **{"Administrator still gets dashboard_info": True}))
+
+
+# Review 7 R7-2: balance / outstanding / value methods that take no doctype (scan of frappe 16.60.2 / erpnext 16.60.0)
+BALANCE_METHODS = {
+    "erpnext.accounts.utils.get_account_balances": {"accounts": json.dumps([{"value": ACC["Cash"], "account_currency": "EGP"}]), "company": COMPANY},
+    "erpnext.accounts.utils.get_account_balances_coa": {"company": COMPANY},
+    "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_balance": {"bank_account": "x", "till_date": today,
+                                                                                                      "company": COMPANY},
+    "erpnext.accounts.doctype.bank_account.bank_account.get_closing_balance_as_per_statement": {"bank_account": "x", "date": today},
+    "erpnext.accounts.dashboard_chart_source.account_balance_timeline.account_balance_timeline.get": {"chart": json.dumps({"chart_name": "x"})},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account": {"company": COMPANY, "account_type": "Cash"},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_average_exchange_rate": {"account": ACC["Cash"]},
+    "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding": {"args": json.dumps({"doctype": "Sales Invoice", "docname": "x"})},
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents": {"args": json.dumps({"company": COMPANY})},
+    "erpnext.accounts.doctype.payment_entry.payment_entry.get_reference_details": {"reference_doctype": "Sales Invoice", "reference_name": "x",
+                                                                                  "party_account_currency": "EGP"},
+    "erpnext.accounts.doctype.invoice_discounting.invoice_discounting.get_invoices": {"filters": "{}"},
+    "erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get": {"chart": json.dumps({"chart_name": "x"})},
+    "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details": {"warehouse": wh(W2), "date": today},
+    "erpnext.selling.page.sales_funnel.sales_funnel.get_funnel_data": {"from_date": today, "to_date": today, "company": COMPANY},
+}
+CHART_CREATORS = {
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.create_dashboard_chart": {"args": json.dumps({"chart_name": "TEST I12", "document_type":
+                                                                                                        "Sales Invoice", "chart_type": "Sum"})},
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.create_report_chart": {"args": json.dumps({"chart_name": "TEST I12 r"})},
+    "frappe.desk.doctype.dashboard_chart.dashboard_chart.add_chart_to_dashboard": {"args": json.dumps({"chart_name": "x", "dashboard": "x"})},
+    "frappe.desk.doctype.number_card.number_card.create_number_card": {"args": json.dumps({"label": "TEST I12", "document_type": "Sales Invoice"})},
+    "frappe.desk.doctype.number_card.number_card.create_report_number_card": {"args": json.dumps({"label": "TEST I12 r"})},
+    "frappe.desk.doctype.number_card.number_card.add_card_to_dashboard": {"args": json.dumps({"number_card_name": "x", "dashboard": "x"})},
+}
+
+
+@test
+def I12_balances_refused_and_branch_staff_create_no_charts():
+    """Review 7 R7-2: account balances, outstanding amounts, stock values and chart sources are refused to a blind
+    cashier (any route); branch staff (cashier and manager) create no Dashboard Chart / Number Card (the creators insert
+    them with ignore_permissions)."""
+    t = {}
+    for m, form in BALANCE_METHODS.items():
+        short_m = m.rsplit(".", 2)[-2] + "." + m.rsplit(".", 1)[-1]
+        t[f"cashier {short_m}"] = route(C1, "POST", f"/api/method/{m}", form)
+        t[f"cashier {short_m} v2"] = route(C1, "POST", f"/api/v2/method/{m}", form)
+    for m, form in CHART_CREATORS.items():
+        short_m = m.rsplit(".", 1)[-1]
+        t[f"cashier creates {short_m}"] = route(C1, "POST", f"/api/method/{m}", form)
+        t[f"manager creates {short_m} v2"] = route(M1, "POST", f"/api/v2/method/{m}", form)
+    info(f"I12 {t}")
+    R.check("I12_balances_refused_and_branch_staff_create_no_charts", t,
+            {k: ("PERMISSION" if " creates " in k else "BLIND_COUNT") for k in t})
+
+
+def selling_manager(tag, k, profile_suffix):
+    """A new PARIS Cashier + PARIS Branch Manager listed on a new BR4 profile, with his own open shift."""
+    u, prof = f"aud.mgr.{k}.{tag}@test.example", f"TEST AUDIT {profile_suffix} {tag}"
+    PW[u] = PW[AC1]
+    ensure_user(u, CASHIER_ROLES + [APPROVER_ROLE], PW[u])
+    ensure_profile(prof, W, [u], u)
+    sess = login(u, PW[u])
+    open_shift(prof, sess, u)
+    return u, prof, sess
+
+
+@test
+def I13_a_manager_selling_is_blind_count_like_a_cashier():
+    """Owner decision D-032 (3): a branch manager with his own open shift (the sales context) gets no expected amount
+    and no total: closing preview and shift summary of his own profile, aggregate routes, Number Card, the Customer
+    form's totals. A branch manager who is not selling still supervises the other drawers of his branch."""
+    tag = secrets.token_hex(3)
+    t = {}
+    u, prof, sess = selling_manager(tag, "seller", "SELLMGR")
+    pre = api("close_shift", sess=sess, pos_profile=prof, preview=1)
+    t["own preview is blind"] = (pre[1].get("blind"), any("expected_amount" in m for m in pre[1]["modes"])) if pre[0] else pre[1]
+    t["own shift summary"] = out(api("shift_summary", sess=sess, pos_profile=prof))
+    t["aggregate route"] = route(sess, "GET", "/api/resource/Sales Invoice", dict(AGG_SPECS["dict SUM"], filters=json.dumps([["pos_profile", "=", prof]])))
+    m, form = SERVER_AGGREGATES["number_card.get_result"]
+    t["number card"] = route(sess, "POST", f"/api/method/{m}", form)
+    st, ol = onload_of(sess, "/api/method/", "Customer", CUST)
+    t["customer form totals"] = None if ol is None else ("dashboard_info" in ol)
+    sm = api("shift_summary", sess=supervisor(), pos_profile=prof)
+    t["not-selling manager sees that drawer"] = all("expected_amount" in x for x in sm[1]["modes"]) if sm[0] else sm[1]
+    info(f"I13 {t}")
+    R.check("I13_a_manager_selling_is_blind_count_like_a_cashier", t, {
+        "own preview is blind": (1, False), "own shift summary": "PERMISSION", "aggregate route": "BLIND_COUNT", "number card": "BLIND_COUNT",
+        "customer form totals": False, "not-selling manager sees that drawer": True})
+
+
+@test
+def I14_initial_setup_load_mode():
+    """Owner decision D-032 (5): the initial data load needs no typed reason only while the owner keeps PARIS Settings
+    'Initial setup load in progress' on (on after a fresh install); each such row is logged ([SETUP_LOAD], who, what,
+    when). Switching it is an owner control (reason, logged; nobody else). Off, the same loads need a reason; on, it
+    never covers a change of an existing credit limit (nor cancels, approvals: their own tests)."""
+    from erp_api import S as ADMIN
+    tag = secrets.token_hex(3)
+    t = {"mode on after install": settings().get("setup_load_mode")}
+    t["chief accountant switches it"] = denied(ACCM.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"setup_load_mode": 0},
+                                                        timeout=120).status_code)
+    t["owner off without reason"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"setup_load_mode": 0}, timeout=120))
+    off_reason = f"TEST I14 initial load finished, setup mode closed {tag}"
+    t["owner off with reason"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120,
+                                                json={"setup_load_mode": 0, "limit_change_reason": off_reason}))
+    cust = {"doctype": "Customer", "customer_type": "Individual", "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
+            "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"], "credit_limits": [{"company": COMPANY, "credit_limit": 1234}]}
+    t["mode off: data load customer with credit limit, no reason"] = code_r(ADMIN.post(f"{URL}/api/resource/Customer", timeout=120,
+                                                                                        json=dict(cust, customer_name=f"TEST I14 off {tag}")))
+    on_reason = f"TEST I14 second branch opening, setup load again {tag}"
+    t["owner on with reason"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120,
+                                               json={"setup_load_mode": 1, "limit_change_reason": on_reason}))
+    r = ADMIN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST I14 on {tag}"), timeout=120)
+    t["mode on: data load customer with credit limit"] = code_r(r)
+    cid = r.json()["data"]["name"] if r.status_code < 400 else "-"
+    lg = (audit_logs(reference_name=cid, event="credit_limit_change") or [{}])[0]
+    t["logged with [SETUP_LOAD], who"] = ((lg.get("reason") or "").startswith("[SETUP_LOAD]"), lg.get("user"))
+    t["mode on: changing that limit still needs a reason"] = code_r(ADMIN.put(f"{URL}/api/resource/Customer/{cid}", timeout=120,
+                                                                               json={"credit_limits": [{"company": COMPANY, "credit_limit": 99999}]}))
+    rows = _today_rows()
+    t["switches in the report"] = sorted((x.get("reason"), (x.get("after") or {}).get("setup_load_mode")) for x in rows
+                                         if x.get("event") == "limit_change" and x.get("reason") in (off_reason, on_reason))
+    info(f"I14 {t}")
+    R.check("I14_initial_setup_load_mode", t, {
+        "mode on after install": 1, "chief accountant switches it": "denied", "owner off without reason": "LIMIT_REASON_REQUIRED",
+        "owner off with reason": "ok", "mode off: data load customer with credit limit, no reason": "REASON_REQUIRED", "owner on with reason": "ok",
+        "mode on: data load customer with credit limit": "ok", "logged with [SETUP_LOAD], who": (True, "Administrator"),
+        "mode on: changing that limit still needs a reason": "REASON_REQUIRED",
+        "switches in the report": sorted([(off_reason, 0.0), (on_reason, 1.0)])})
+
+
+@test
+def I15_mutual_approvals_are_shown_in_the_daily_report():
+    """Owner decision D-032 (4): when two managers approve each other's requests the same day, the owner's report shows
+    the pair: both parties, every operation each way with amount and reason (no block); the daily digest keeps it."""
+    tag = secrets.token_hex(3)
+    ua, pa, sa = selling_manager(tag, "a", "MUTA")
+    ub, pb, sb = selling_manager(tag, "b", "MUTB")
+    oka, ma = api("cash_move", sess=sa, pos_profile=pa, direction="out", amount=CAP + 7, reason=REASON_OUT)
+    okb, mb = api("cash_move", sess=sb, pos_profile=pb, direction="out", amount=CAP + 9, reason=REASON_OUT)
+    t = {"requests wait": (out((oka, ma)), out((okb, mb)))}
+    t["b approves a"] = out(api("approve_cash_move", sess=sb, cash_move=ma["cash_move"])) if oka else ma
+    t["a approves b"] = out(api("approve_cash_move", sess=sa, cash_move=mb["cash_move"])) if okb else mb
+    r = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300)
+    msg = r.json().get("message", {}) if r.status_code < 400 else {}
+    pair = next((x for x in msg.get("mutual_approvals", []) if x.get("parties") == sorted([ua, ub])), None)
+    t["pair shown"] = bool(pair)
+    t["operations each way"] = sorted((o["approved_by"], o["requested_by"], float(o["amount"]), o["reason"]) for o in pair["operations"]) if pair else None
+    t["rows flagged"] = sorted(x["transaction"] for x in msg.get("rows", []) if x.get("mutual_approval") and x.get("employee") in (ua, ub))
+    d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
+    t["digest keeps the pair"] = any(x.get("parties") == sorted([ua, ub]) for x in json.loads(dg.get("mutual_approvals") or "[]"))
+    info(f"I15 {t}")
+    R.check("I15_mutual_approvals_are_shown_in_the_daily_report", t, {
+        "requests wait": ("pending_approval", "pending_approval"), "b approves a": "approved", "a approves b": "approved", "pair shown": True,
+        "operations each way": sorted([(ub, ua, float(CAP + 7), REASON_OUT), (ua, ub, float(CAP + 9), REASON_OUT)]),
+        "rows flagged": sorted([f"PARIS Cash Move {ma.get('cash_move')}", f"PARIS Cash Move {mb.get('cash_move')}"]) if oka and okb else None,
+        "digest keeps the pair": True})
 
 
 # =============================================================== closing check last (state after all attacks)

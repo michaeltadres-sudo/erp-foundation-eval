@@ -26,6 +26,7 @@ import frappe
 from frappe import _
 
 from paris_erp import branch as B
+from paris_erp import guarded_methods as G
 
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
@@ -60,6 +61,7 @@ SERVER_AGGREGATE_METHODS = {
     "frappe.core.doctype.data_import.data_import.get_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
 }
+SERVER_AGGREGATE_METHODS |= set(G.BALANCE_METHODS)          # review 7 R7-2
 REPORT_METHODS = {"frappe.desk.query_report.run", "frappe.desk.query_report.background_enqueue_run", "frappe.desk.query_report.export_query",
                   "frappe.desk.query_report.get_prepared_report_result", "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state",
                   "frappe.core.doctype.prepared_report.prepared_report.make_prepared_report"}
@@ -70,12 +72,24 @@ PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_f
 PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
 
 
+def sells_now(user, pos_profile=None):
+    """True while the user has his own open shift (in the given profile, or any): the cashier / sales context."""
+    f = {"user": user, "status": "Open", "docstatus": 1}
+    if pos_profile:
+        f["pos_profile"] = pos_profile
+    return bool(frappe.db.exists("POS Opening Entry", f))
+
+
 def is_blind(user=None):
+    """A branch user who must not learn a drawer's expected amount: a cashier, and (owner decision D-032 (3)) a branch
+    manager while he is selling himself (has his own open shift)."""
     user = user or frappe.session.user
     if user in ("Administrator", "Guest") or not B.is_restricted(user):
         return False
     roles = set(frappe.get_roles(user))
-    return not (roles & set(EXPECTED_READERS)) and B.MANAGER_ROLE not in roles
+    if roles & set(EXPECTED_READERS):
+        return False
+    return B.MANAGER_ROLE not in roles or sells_now(user)
 
 
 def _refuse(what):
@@ -192,7 +206,7 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 # a lower-level write of them silently; a request that would change one is refused explicitly instead.
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance")
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")
 
 
 def _limit_change(path, fd):
@@ -263,6 +277,9 @@ def check_method(cmd, fd, user=None):
     if not user or user in ("Guest", "Administrator") or not cmd or not B.is_restricted(user):
         return
     fd = fd or {}
+    if cmd in G.BRANCH_REFUSED_METHODS:     # review 7: inserts with ignore_permissions; not for branch staff
+        frappe.local.message_log = []
+        frappe.throw(_("[PERMISSION] {0} is not open to branch staff.").format(cmd), frappe.PermissionError)
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
     if cmd in CLOSING_HELPERS:
@@ -275,6 +292,22 @@ def check_method(cmd, fd, user=None):
         _refuse(cmd)
     if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
         _refuse(_("Report {0}").format(fd.get("report_name")))
+
+
+def strip_onload(doc, method=None):
+    """Review 7 R7-1, doc_events "*" onload: a form's __onload may carry money aggregates computed outside permissions
+    (Customer / Supplier / Sales Person dashboard_info: billing this year, unpaid; Project activity_summary; Opening
+    Invoice Creation Tool summary). For a blind cashier they are removed after the controller's onload, on every route."""
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    if not getattr(frappe.local, "request", None) or not is_blind(user):
+        return
+    onload = doc.get("__onload")
+    if onload:
+        for key in G.MONEY_ONLOAD_KEYS:
+            onload.pop(key, None)
 
 
 def before_request():

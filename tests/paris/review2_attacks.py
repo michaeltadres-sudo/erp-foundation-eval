@@ -25,7 +25,9 @@ API = "paris_erp.api.pos."
 W, W2 = "TEST-WH-BR4", "TEST-WH-BR5"
 CUST = "TEST Walk-in Customer"
 CASHIER_ROLE = "TEST PARIS Cashier"
-CASHIER_ROLES = ["Sales User", "Sales Manager", "Stock User", CASHIER_ROLE]
+# D-032 (2) fixture migration (paris-audit): only the allowed cashier roles may be listed on a POS Profile, so the
+# reviewer's legacy cashier roles (Sales User, Sales Manager, Stock User, TEST PARIS Cashier) became PARIS Cashier.
+CASHIER_ROLES = ["PARIS Cashier"]
 MANAGER_ROLE = "PARIS Branch Manager"
 REASON_OUT = "TEST Petty Expenses"
 TAG = secrets.token_hex(3).upper()

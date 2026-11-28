@@ -115,7 +115,7 @@ for k, roles in (("pc", ["PARIS Cashier"]), ("lc", LEGACY_ROLES), ("c5", ["PARIS
     st, tx = new_user(k, roles)
     if st >= 400:
         raise RuntimeError(f"user {k}: {short(tx)}")
-ensure_profile(P4, W, ["pc", "lc", "m1"])
+ensure_profile(P4, W, ["pc", "m1"])     # D-032 (2) fixture migration (paris-audit): the legacy-role user lc cannot be listed
 ensure_profile(P4M, W, ["m1"])
 ensure_profile(P5, W2, ["c5"])
 ensure_profile(P4O, W, ["own"])

@@ -31,12 +31,9 @@ def _refuse_roles(user, extra):
         title=_("Cashier roles"))
 
 
-# Review 5 F2: a user listed on a POS Profile WITHOUT the PARIS Cashier role (an older-style cashier, or a manager)
-# holds none of these: roles that read the ledgers or the whole chain, or act as the owner. (The strict allow-list
-# above applies to every PARIS Cashier holder; the owner, System Manager, may be listed to open a shift.)
-LISTED_DENIED_ROLES = {"Auditor", "PARIS Owner", "Accounts User", "Accounts Manager", "Stock Manager", "Item Manager",
-                       "Purchase Manager", "Purchase Master Manager", "Sales Master Manager", "Report Manager", "Analytics",
-                       "Dashboard Manager", "Workspace Manager"}
+# Owner decision D-032 (2): an ALLOW-list for everyone on a sales screen (listed on a POS Profile), not a block-list:
+# the cashier roles only. System Manager (the owner, who may open a shift himself) and Administrator are the exceptions.
+LISTED_ALLOWED_ROLES = CASHIER_ALLOWED_ROLES | {"System Manager"}
 
 
 def _check_cashier_roles(user, roles, listed=None):
@@ -45,13 +42,16 @@ def _check_cashier_roles(user, roles, listed=None):
         return
     if CASHIER_ROLE in roles and roles - CASHIER_ALLOWED_ROLES:
         _refuse_roles(user, roles - CASHIER_ALLOWED_ROLES)
-    if "System Manager" in roles or not roles & LISTED_DENIED_ROLES:
+    extra = roles - LISTED_ALLOWED_ROLES
+    if "System Manager" in roles or not extra:
         return
     if listed is None:
         listed = bool(user) and _listed_on_profile(user)
     if listed:
-        frappe.throw(_("[CASHIER_ROLES] {0} is listed on a POS Profile and cannot hold {1}.").format(
-            user, ", ".join(sorted(roles & LISTED_DENIED_ROLES))), frappe.PermissionError, title=_("Cashier roles"))
+        frappe.throw(_("[CASHIER_ROLES] {0} is on a sales screen (listed on a POS Profile): the roles allowed there are {1}; "
+                       "refused: {2}. Give the user the PARIS Cashier role (D-032).").format(
+            user, ", ".join(sorted(LISTED_ALLOWED_ROLES - {"All", "Guest"})), ", ".join(sorted(extra))),
+            frappe.PermissionError, title=_("Cashier roles"))
 
 
 def _refuse(msg):
@@ -136,3 +136,17 @@ def validate_role_profile(doc, method=None):
             continue
         if CASHIER_ROLE in user_roles or _listed_on_profile(user):
             _refuse(_("Role Profile {0} is used by the cashier {1}.").format(doc.name, user))
+
+
+@frappe.whitelist()
+def listed_users_outside_allow_list():
+    """D-032 (2) migration aid for the owner: users listed on a POS Profile who hold a role outside the allow-list
+    (to be moved to PARIS Cashier before they can be listed again)."""
+    frappe.only_for(("System Manager",))
+    out = []
+    for user in sorted(set(frappe.get_all("POS Profile User", filters={"parenttype": "POS Profile"}, pluck="user"))):
+        roles = set(frappe.get_roles(user))
+        extra = roles - LISTED_ALLOWED_ROLES
+        if user != "Administrator" and "System Manager" not in roles and extra:
+            out.append({"user": user, "roles_outside_allow_list": sorted(extra)})
+    return out

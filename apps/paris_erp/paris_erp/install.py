@@ -131,6 +131,9 @@ def remove_role_perms():
 def after_install():
     ensure_custom_fields()
     ensure_settings_default()
+    # D-032 (5): a fresh install starts in the initial setup load mode; the owner switches it off when the setup is done.
+    # (Not on migrate: an existing site never gets it switched on silently.)
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode", 1)
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
     ensure_role_perms()
