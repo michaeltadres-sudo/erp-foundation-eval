@@ -129,7 +129,7 @@ jobs:
       - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; paris-review2 only)
         if: always()
         run: |
-          python3 -m pip install -q --break-system-packages playwright==1.49.1 || python3 -m pip install -q --user playwright==1.49.1 || true
+          python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
           python3 tests/paris/review3_runtime.py
       - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, paris-review2 only)

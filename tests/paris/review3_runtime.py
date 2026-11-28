@@ -78,27 +78,35 @@ def k01():
     info(f"K01 negative control from {t0}: last_execution {cairo_today} 00:16:00, next_execution shown {nxt}")
     time.sleep(150)
     neg_own, neg_any = job_logs(job["name"], t0), any_logs(t0)
-    info(f"K01 negative window: own job logs {len(neg_own)}, all scheduled job logs {len(neg_any)} {[x['scheduled_job_type'] for x in neg_any][:8]}")
+    neg_last = get_doc("Scheduled Job Type", job["name"]).get("last_execution")
+    other_ran = get_list("Scheduled Job Type", ["name", "method", "last_execution"], {"last_execution": [">=", t0]})
+    info(f"K01 negative window: own job logs {len(neg_own)}, all scheduled job logs {len(neg_any)}; own last_execution still {neg_last}; "
+         f"other job types run by the scheduler in the window: {[(x['method'], x['last_execution']) for x in other_ran][:6]}")
     # positive control: last run at 00:14 today -> 00:15 today (Cairo) is due: the scheduler must enqueue it and a worker run it
     call("frappe.client.set_value", doctype="Scheduled Job Type", name=job["name"], fieldname="last_execution", value=f"{cairo_today} 00:14:00")
     t1 = server_now()
     nxt = get_doc("Scheduled Job Type", job["name"]).get("next_execution")
     info(f"K01 positive control from {t1}: last_execution {cairo_today} 00:14:00, next_execution shown {nxt}")
-    fired = []
+    fired, last = [], None
     for _ in range(40):
         fired = job_logs(job["name"], t1)
-        if fired and all(f["status"] in ("Complete", "Failed") for f in fired):
+        last = get_doc("Scheduled Job Type", job["name"]).get("last_execution")
+        if str(last) >= t1:
+            time.sleep(15)          # let the worker finish the digest
             break
         time.sleep(10)
     dig_after = get_list("PARIS Exceptions Digest", ["name", "day", "generated_on", "generated_by", "row_count"], {"day": yday})
     last = get_doc("Scheduled Job Type", job["name"]).get("last_execution")
     info(f"K01 fired {fired}; job last_execution now {last}; digest {yday} before {dig_before} after {dig_after}")
+    # Proof of a scheduler run: only Frappe's scheduler (ScheduledJobType.enqueue) moves last_execution; the digest of the Cairo
+    # yesterday is then rewritten by the worker as Administrator. (Scheduled Job Log rows exist only for failures / create_log.)
     R.check("K01_digest_fired_by_the_real_scheduler",
-            {"time_zone": tz, "not_due_did_not_fire": len(neg_own) == 0, "scheduler_alive_in_window": len(neg_any) > 0,
-             "due_fired_by_scheduler": [f["status"] for f in fired][:1], "digest_for_cairo_yesterday_rewritten":
-             bool(dig_after) and str(dig_after[0]["generated_on"]) >= t1, "written_by_scheduler_user": dig_after[0]["generated_by"] if dig_after else None},
-            {"time_zone": "Africa/Cairo", "not_due_did_not_fire": True, "scheduler_alive_in_window": True, "due_fired_by_scheduler": ["Complete"],
-             "digest_for_cairo_yesterday_rewritten": True, "written_by_scheduler_user": "Administrator"})
+            {"time_zone": tz, "not_due_did_not_fire": str(neg_last) == f"{cairo_today} 00:16:00" and len(neg_own) == 0,
+             "scheduler_alive_in_window": len(other_ran) > 0, "due_job_last_execution_moved_by_scheduler": str(last) >= t1,
+             "digest_for_cairo_yesterday_rewritten": bool(dig_after) and str(dig_after[0]["generated_on"]) >= t1,
+             "written_by_scheduler_user": dig_after[0]["generated_by"] if dig_after else None, "failed_job_logs": [f for f in fired if f["status"] == "Failed"]},
+            {"time_zone": "Africa/Cairo", "not_due_did_not_fire": True, "scheduler_alive_in_window": True, "due_job_last_execution_moved_by_scheduler": True,
+             "digest_for_cairo_yesterday_rewritten": True, "written_by_scheduler_user": "Administrator", "failed_job_logs": []})
 
 
 # =============================================================== users for K02 / K03
