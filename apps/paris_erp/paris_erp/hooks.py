@@ -34,9 +34,14 @@ doc_events = {
     "Journal Entry": {
         "before_cancel": ["paris_erp.cash_difference.block_direct_je_cancel", "paris_erp.gift_card.block_direct_je_cancel"],
     },
+    # Price history for offline sales (pricing.py).
+    "Item Price": {
+        "on_update": "paris_erp.pricing.log_change",
+    },
     # Cashier API (docs/PARIS_POS_API.md): a Gift Card payment is valid only through the API; cancel gives it back.
     "Sales Invoice": {
         "before_submit": "paris_erp.gift_card.block_direct_gift_card_payment",
+        "before_cancel": "paris_erp.returns.before_cancel",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },
 }

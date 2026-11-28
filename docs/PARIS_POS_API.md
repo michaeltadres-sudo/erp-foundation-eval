@@ -179,7 +179,9 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
   - the **gift card** share: a negative `Gift Card` payment row on the return (Dr receivable, Cr the gift card
     liability) and a `Return` ledger entry +amount on the card;
   - the **loyalty** share: the points go back on the Loyalty Point Entry ledger ("PARIS return: redeemed points back"),
-    and the money side is the return's own write-off line to the redemption (expense) account;
+    and the money side is a Journal Entry Dr receivable (against the return, which keeps its own outstanding) /
+    Cr the redemption (expense) account. A write-off line was tried first and rejected: ERPNext books it against the
+    ORIGINAL invoice, which then shows a false outstanding;
   - the **rest** in cash or card: `refund_mode`, by default the original's main non-gift mode. For a credit sale the
     open debt is reduced first, and only the part above it is paid out.
 - Earned points come down to what the kept part of the sale earns ("PARIS return: earned points taken back").
@@ -235,7 +237,8 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
 `batch` = JSON list of `submit_invoice` payloads made offline. Each must carry `"offline": 1`, its `client_uuid` and
 `offline_created_at` (site time, `YYYY-MM-DD HH:MM:SS`). Each entry is processed independently in its own savepoint.
 - **Prices**: a client `price` is ignored. The server uses the price that was valid at `offline_created_at`: the current
-  Item Price if it has not changed since, else the old value from the Item Price's change history (Version). When no
+  Item Price if it has not changed since, else the old rate from the first **PARIS Price Change** logged after that
+time (every Item Price rate change is logged by paris_erp, Item Price on_update). When no
   price can be determined (`PRICE_UNKNOWN`) the sale is kept as a Draft for review. The discount cap is checked against
   that server price.
 - **Plausible time**: `offline_created_at` missing or more than 5 minutes in the future → `OFFLINE_TIME`; on another day
@@ -273,13 +276,13 @@ service is connected; choosing and paying for one needs the owner's approval. `B
   - `POS Profile`: `paris_max_discount_percent` (cashier), `paris_max_discount_percent_manager`, `paris_cash_move_cap` (default 500);
   - `POS Closing Entry.paris_cash_moves`; `Journal Entry.paris_gift_card_entry`.
 - Doctypes: `PARIS Sync Issue`, `PARIS Cash Move` (submittable, approval), `PARIS Cash Move Reason`, `PARIS Gift Card`,
-  `PARIS Gift Card Entry`, `PARIS WhatsApp Message`.
+  `PARIS Gift Card Entry`, `PARIS WhatsApp Message`, `PARIS Price Change`.
 - Role: `PARIS Branch Manager` (created on install and migrate).
 
 ### Where `ignore_permissions` is used (review finding 8)
 Only for documents the cashier role must not write itself (P42 proves the cashier gets 403 on each):
 generated Journal Entries (cash moves, gift cards), `PARIS Gift Card` / `PARIS Gift Card Entry`, `PARIS Cash Move`,
-`PARIS Sync Issue`, `PARIS WhatsApp Message`, and the Loyalty Point Entries of a return (ERPNext writes its own the
+`PARIS Sync Issue`, `PARIS WhatsApp Message`, `PARIS Price Change`, and the Loyalty Point Entries and loyalty Journal Entry of a return (ERPNext writes its own the
 same way). Sales Invoices, returns, Customers and POS Closing Entries are written with the cashier's own permissions.
 
 ## Part 3. Tests and open questions

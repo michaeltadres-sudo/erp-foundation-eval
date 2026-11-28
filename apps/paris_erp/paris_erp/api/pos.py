@@ -432,28 +432,11 @@ def _locked_points(customer, program, company):
 
 
 def _price_at(profile, codes, when):
-    """Server price of each item at the time `when` (offline sale): the current Item Price if it has not changed since,
-    else the old value from the Item Price's Version history (Item Price tracks changes). None when it cannot be known."""
-    out = {}
-    rows = frappe.get_all("Item Price", filters={"price_list": profile.selling_price_list, "item_code": ["in", list(codes)]},
-                          fields=["name", "item_code", "price_list_rate", "customer", "valid_from", "valid_upto", "creation"])
-    for p in rows:
-        if p.customer:
-            continue
-        d = get_datetime(when)
-        if get_datetime(p.creation) > d:
-            continue
-        if (p.valid_from and get_datetime(p.valid_from).date() > d.date()) or (p.valid_upto and get_datetime(p.valid_upto).date() < d.date()):
-            continue
-        rate = flt(p.price_list_rate)
-        for v in frappe.get_all("Version", filters={"ref_doctype": "Item Price", "docname": p.name, "creation": [">", when]},
-                                fields=["data"], order_by="creation asc"):
-            changed = [c for c in (json.loads(v.data or "{}").get("changed") or []) if c and c[0] == "price_list_rate"]
-            if changed:
-                rate = flt(changed[0][1])
-                break
-        out[p.item_code] = rate
-    return out
+    """Server price of each item at the offline time (pricing.price_at: current Item Price unless a PARIS Price Change
+    logged after that time says what it was). None for an item whose price cannot be known."""
+    from paris_erp.pricing import price_at
+
+    return price_at(profile.selling_price_list, codes, when)
 
 
 def _build_and_submit(data, profile, offline=False, credit_notes=None):
@@ -785,8 +768,11 @@ def submit_return(payload: str):
                            sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev), prev_gift,
                            sum(cint(p.paris_loyalty_refund_points) for p in prev), this_total)
     rest = split["rest"]
-    owed = max(0.0, flt(orig.outstanding_amount))
-    cash_back = L.money(max(0.0, rest - owed))           # a credit sale's open debt is reduced before any cash goes out
+    # A credit sale's open debt is reduced before any cash goes out. Only a sale that was not fully paid has such a debt
+    # (paid_amount includes the loyalty amount; the change went back to the customer).
+    unpaid_at_sale = orig_total - (flt(orig.paid_amount) - flt(orig.change_amount))
+    owed = max(0.0, flt(orig.outstanding_amount)) if unpaid_at_sale > TOL else 0.0
+    cash_back = L.money(max(0.0, rest - owed))
     ret.set("payments", [])
     if cash_back > TOL:
         ret.append("payments", {"mode_of_payment": refund_mode, "amount": -cash_back, "account": _payment_account(refund_mode, profile.company)})
@@ -794,12 +780,6 @@ def submit_return(payload: str):
         if GIFT_CARD_MODE not in types:
             fail("BAD_PAYLOAD", f"POS Profile {profile.name} has no {GIFT_CARD_MODE} mode to give the card share back")
         ret.append("payments", {"mode_of_payment": GIFT_CARD_MODE, "amount": -split["gift"], "account": _payment_account(GIFT_CARD_MODE, profile.company)})
-    if split["loyalty"] > TOL:
-        # Points go back on the ledger below; on the money side the loyalty share is written back to the redemption
-        # (expense) account through the invoice's own write-off line: Dr receivable, Cr redemption account.
-        ret.write_off_amount = ret.base_write_off_amount = -split["loyalty"]
-        ret.write_off_account = orig.loyalty_redemption_account
-        ret.write_off_cost_center = orig.loyalty_redemption_cost_center or profile.cost_center or frappe.get_cached_value("Company", profile.company, "cost_center")
     ret.paris_loyalty_refund_points = split["points"]
     ret.flags.paris_gift_card_checked = split["gift"] > TOL
     ret.save()
@@ -814,6 +794,11 @@ def submit_return(payload: str):
                 remaining -= take
         for card, amount in card_shares.items():
             add_entry(card, "Return", L.money(amount), sales_invoice=ret.name, pos_profile=profile.name, mode_of_payment=GIFT_CARD_MODE)
+    if split["loyalty"] > TOL:
+        # The points go back on the ledger (returns.apply); the money side of the loyalty share is a Journal Entry
+        # Dr receivable against this return, Cr the redemption (expense) account, which settles the return's own
+        # outstanding (update_outstanding_for_self). A write-off line would be booked against the ORIGINAL invoice.
+        returns.settle_loyalty_share(ret, orig, split["loyalty"], profile)
     returns.apply(orig, ret.name, split["points"], sum(abs(flt(p.rounded_total or p.grand_total)) for p in prev) + this_total)
     return _return_response(ret.name, "created")
 
