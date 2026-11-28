@@ -66,8 +66,9 @@ doc_events = {
     },
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
     "POS Profile": {
-        "validate": "paris_erp.roles.validate_pos_profile",       # D-026 #5: a cashier is never an accountant
-        "on_update": "paris_erp.branch.on_pos_profile_change",
+        "validate": ["paris_erp.roles.validate_pos_profile",       # D-026 #5: a cashier is never an accountant
+                     "paris_erp.limits.validate_pos_profile"],     # D-027 B: limit changes need a reason and are logged
+        "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
     },
     "User": {
         "validate": "paris_erp.roles.validate_user",
@@ -83,6 +84,8 @@ doc_events = {
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
 before_request = ["paris_erp.blind.before_request"]
+# D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
+scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).

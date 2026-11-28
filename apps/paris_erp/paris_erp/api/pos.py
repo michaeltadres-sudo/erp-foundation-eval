@@ -16,6 +16,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 
 from paris_erp import branch as B
 from paris_erp import pos_logic as L
+from paris_erp import reason as RQ
 from paris_erp.audit_log import log
 from paris_erp.drawer import lock_open_shift, shift_cash_out, shift_cash_out_limit
 from paris_erp.gift_card import GIFT_CARD_MODE, add_entry, lock_card
@@ -689,6 +690,16 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             _check_credit(customer, profile.company, s["unpaid"])
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
+    # D-027 B: a discount above the cashier cap (allowed only by the manager cap) is an exceptional discount for the
+    # owner's daily report. The cashier screen asks no reason for it today (an optional discount_reason is recorded).
+    cashier_cap = flt(profile.get("paris_max_discount_percent"))
+    over = {r["item_code"]: r["discount_percentage"] for r in rows if flt(r["discount_percentage"]) > cashier_cap + 1e-9}
+    if over or inv_disc > cashier_cap + 1e-9:
+        log("exceptional_discount", SI, doc.name, reason=cstr(data.get("discount_reason")).strip() or None, pos_profile=profile.name,
+            details={"cashier_cap": cashier_cap, "applied_cap": _discount_cap(profile), "lines_over_cap": over, "invoice_discount": inv_disc,
+                     "offline": cint(offline), "before": {"list_total": L.money(list_total), "cashier_cap_percent": cashier_cap},
+                     "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over,
+                               "invoice_discount": inv_disc}})
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)
@@ -852,6 +863,9 @@ def request_return_approval(pos_profile: str, original_invoice: str, reason: str
     reason = cstr(reason).strip()
     if len(reason) < 5:
         fail("REASON_REQUIRED", "write the reason for the return approval (at least 5 characters)")
+    bad = RQ.problem(reason, 5)          # D-027 B: a real reason, judged by the server
+    if bad:
+        fail(bad[0], f"return approval: {bad[1]}")
     orig = frappe.db.get_value(SI, original_invoice, ["name", "docstatus", "is_return", "is_pos", "company", "pos_profile"], as_dict=True) \
         if original_invoice and isinstance(original_invoice, str) else None
     if not orig or orig.docstatus != 1 or orig.is_return or not cint(orig.is_pos) or orig.company != profile.company or not orig.pos_profile:
@@ -869,6 +883,8 @@ def request_return_approval(pos_profile: str, original_invoice: str, reason: str
                                                "refund_mode": refund_mode or ["is", "not set"]}, fields=["name", "status"]):
         return {"status": "pending_approval" if a.status == "Pending" else "approved", "approval": a.name, "cross_branch": cint(cross),
                 "refund_mode": refund_mode or None}
+    if RQ.repeated(reason):
+        fail("REASON_REPEATED", "return approval: you already gave this very reason today for another document; write the reason for this one")
     with cashier_api():
         doc = frappe.get_doc({"doctype": APPROVAL, "status": "Pending", "company": profile.company, "original_invoice": orig.name,
                               "original_pos_profile": orig.pos_profile, "original_branch": origin, "receiving_pos_profile": profile.name,
@@ -935,7 +951,9 @@ def decide_return_approval(approval: str, approve: str | int = 1, note: str | No
         doc.save()
         log("return_approval", APPROVAL, a.name, reason=a.reason, pos_profile=a.receiving_pos_profile,
             details={"decision": doc.status, "approver_role": approver_role, "note": doc.decision_note, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
-                     "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "requested_by": a.requested_by})
+                     "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "requested_by": a.requested_by,
+                     "before": {"status": "Pending", "qty": flt(a.qty), "amount": flt(a.amount)},
+                     "after": {"status": doc.status, "qty": flt(a.qty), "amount": flt(a.amount), "refund_mode": a.refund_mode}})
     out = {"status": "approved" if ok else "rejected", "approval": a.name, "approver_role": approver_role}
     if ok:
         out["lines"] = json.loads(a.lines or "[]")      # what was approved: row, item, qty, rate
@@ -1136,10 +1154,13 @@ def _submit_return(data, profile, uuid):
                      "receiving_branch": branch, "approved_by": approval.decided_by, "executor": frappe.session.user,
                      "cross_branch": cint(approval.cross_branch), "refunds": by_mode, "approved_lines": json.loads(approval.lines or "[]"),
                      "approved_amount": flt(approval.amount), "return_lines": wanted, "return_qty": flt(sum(wanted.values()), 6),
-                     "return_amount": this_total})
+                     "return_amount": this_total,
+                     "before": {"approved_qty": flt(approval.qty), "approved_amount": flt(approval.amount)},
+                     "after": {"returned_qty": flt(sum(wanted.values()), 6), "returned_amount": this_total}})
     if override is not None:
         log("refund_mode_override", SI, ret.name, reason=approval.reason, pos_profile=profile.name,
-            details={"approval": approval.name, "approved_by": approval.decided_by, "original_split": override, "refunded": by_mode})
+            details={"approval": approval.name, "approved_by": approval.decided_by, "original_split": override, "refunded": by_mode,
+                     "before": {"refund_by_mode": override}, "after": {"refund_by_mode": by_mode}})
     return _return_response(ret.name, "created")
 
 
@@ -1222,9 +1243,18 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
         doc.approval_status = "Rejected"
         doc.save()
         out = {"status": "rejected", "cash_move": doc.name, "journal_entry": None}
+    # D-027 B: every decision on a cash move above the limits is in the owner's exceptions report: one row, logged as the
+    # cross-branch use of an authority when one was used, else as a cash limit approval (reason: the move's own reason).
+    profile = frappe.get_cached_doc("POS Profile", doc.pos_profile)
+    limits = {"cash_move_cap": _cash_move_cap(profile), "shift_cash_out_limit": _shift_cash_out_limit(profile)}
+    det = {"decision": out["status"], "amount": flt(doc.amount), "direction": doc.direction, "requested_by": doc.owner,
+           "before": dict(limits, status="Pending", amount=flt(doc.amount)), "after": {"status": out["status"].title(), "amount": flt(doc.amount),
+                                                                                     "journal_entry": out["journal_entry"]}}
     if auth:
-        log("cross_branch_approval", "PARIS Cash Move", doc.name, reason=auth.reason, pos_profile=doc.pos_profile,
-            details={"authority": auth.name, "decision": out["status"], "amount": flt(doc.amount), "direction": doc.direction})
+        log("cross_branch_approval", "PARIS Cash Move", doc.name, reason=auth.reason, pos_profile=doc.pos_profile, details=dict(det, authority=auth.name))
+    else:
+        log("cash_limit_approval", "PARIS Cash Move", doc.name, reason=" / ".join(x for x in (doc.reason, doc.get("note")) if x) or None,
+            pos_profile=doc.pos_profile, details=det)
     return out
 
 
@@ -1422,7 +1452,8 @@ def gift_card_cancel_entry(entry: str):
     balance = gift_card.cancel_entry(entry, pos_opening_entry=shift)
     if auth:
         log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile,
-            details={"authority": auth.name, "action": "gift card issue cancelled"})
+            details={"authority": auth.name, "action": "gift card issue cancelled", "before": {"entry": "active"},
+                     "after": {"entry": "cancelled", "card_balance": balance}})
     return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
 
 

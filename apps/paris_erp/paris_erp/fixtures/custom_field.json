@@ -290,6 +290,21 @@
  },
  {
   "doctype": "Custom Field",
+  "name": "POS Profile-paris_limit_change_reason",
+  "dt": "POS Profile",
+  "module": "PARIS ERP",
+  "fieldname": "paris_limit_change_reason",
+  "fieldtype": "Small Text",
+  "label": "PARIS reason for the limit change",
+  "insert_after": "paris_cash_out_shift_cap",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "Required (a new one each time) to change any PARIS limit above once the profile is configured; logged with the values before and after for the owner's daily exceptions report.",
+  "permlevel": 1
+ },
+ {
+  "doctype": "Custom Field",
   "name": "POS Closing Entry-paris_exception_reason",
   "dt": "POS Closing Entry",
   "module": "PARIS ERP",

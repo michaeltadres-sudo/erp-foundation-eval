@@ -75,9 +75,15 @@ def _log_once(doc, action, reason):
     if doc.flags.get(key):
         return
     doc.flags[key] = True
+    stored = None if doc.is_new() else frappe.db.get_value(doc.doctype, doc.name, "docstatus")
+    state = {None: "new", 0: "draft", 1: "submitted", 2: "cancelled"}
+    after = {"create": "draft" if cint(doc.docstatus) == 0 else "submitted", "save": "draft", "submit": "submitted", "cancel": "cancelled",
+             "delete": "deleted", "update after submit": "submitted (changed)"}.get(action, action)
     log("pos_exception", doc.doctype, doc.name, reason=reason, pos_profile=doc.get("pos_profile"),
         details={"action": action, "docstatus": doc.docstatus, "is_return": cint(doc.get("is_return")), "customer": doc.get("customer"),
-                 "grand_total": flt(doc.get("grand_total")), "via": "exception_action" if frappe.flags.paris_exception else "rest"})
+                 "grand_total": flt(doc.get("grand_total")), "via": "exception_action" if frappe.flags.paris_exception else "rest",
+                 "before": {"state": state.get(None if stored is None else cint(stored), stored), "grand_total": flt(doc.get("grand_total"))},
+                 "after": {"state": after, "grand_total": flt(doc.get("grand_total"))}})
 
 
 def _check(doc, action, need_fresh_reason=False):
@@ -101,6 +107,13 @@ def _check(doc, action, need_fresh_reason=False):
                        "(field {1}, at least {2} characters; to submit or cancel an existing one use "
                        "paris_erp.pos_guard.exception_action).").format(action, REASON_FIELD, MIN_REASON),
                      frappe.PermissionError, title=_("PARIS cashier"))
+    if not doc.flags.get(f"paris_exception_logged_{action}"):
+        from paris_erp import reason as RQ      # D-027 B: a real reason, not the same one as for another document today
+
+        v = RQ.verdict(reason, MIN_REASON, reference_doctype=doc.doctype, reference_name=doc.name)
+        if v:
+            frappe.throw(_("[{0}] {1} of a POS document outside the cashier screen: {2}").format(v[0], action, v[1]),
+                         frappe.ValidationError, title=_("PARIS cashier"))
     _log_once(doc, action, reason)
 
 
