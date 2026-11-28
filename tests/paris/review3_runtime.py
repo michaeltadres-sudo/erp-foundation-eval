@@ -163,12 +163,19 @@ def k03():
                                     const j = await r.json().catch(() => ({})); return [r.status, (j.message || {}).count]; }""", day)
             shown = "PAL-" in body
             t[k] = {"form_shows_rows": shown, "api_status": api[0], "api_rows": api[1]}
+            page.goto(f"{URL}/app/paris-audit-log", wait_until="domcontentloaded")
+            page.wait_for_timeout(6000)
+            log_body = page.inner_text("body")
+            page.screenshot(path=str(EVID / f"review3_auditlog_{k}.png"), full_page=True)
+            t[k]["audit_log_list_shows_rows"] = "PAL-" in log_body
             info(f"K03 {k}: form shows rows {shown}; api {api}; page text {' '.join(body.split())[:200]}")
             ctx.close()
         b.close()
-    R.check("K03_report_in_a_real_browser", {k: (v["form_shows_rows"], v["api_status"] < 400) for k, v in t.items()},
-            {"own": (True, True), "acm": (False, False), "pc": (False, False), "m1": (False, False)})
-    info("K03 expectation for 'acm' (chief accountant) is the 0b963b0 rule (owner only); D-029 changes it to read-only access")
+    n_access = len(get_list("PARIS Audit Log Access", ["name"], {"user": U["acm"]}))
+    R.check("K03_report_in_a_real_browser", {k: (v["form_shows_rows"], v["api_status"] < 400, v["audit_log_list_shows_rows"]) for k, v in t.items()},
+            {"own": (True, True, True), "acm": (False, False, True), "pc": (False, False, False), "m1": (False, False, False)})
+    R.check("K03b_chief_accountant_browser_read_is_recorded", n_access > 0, True)
+    info("K03: the digest/report stays owner-only (D-027 B); the chief accountant reads the detailed log read-only (D-029 #3)")
 
 
 new_user("own", ["System Manager"])
