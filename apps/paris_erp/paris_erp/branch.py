@@ -136,7 +136,7 @@ def _granted(doc):
 # ---------------------------------------------------------------- the branch of a document
 def profile_of_doc(doc):
     dt = doc.doctype
-    if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue"):
+    if dt in (SI, "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue", "PARIS Gift Card Entry"):
         return doc.get("pos_profile")
     if dt == "PARIS Gift Card":
         return frappe.db.get_value("PARIS Gift Card Entry", {"gift_card": doc.name, "entry_type": "Issue"}, "pos_profile") if doc.name else None
@@ -202,6 +202,10 @@ def q_cash_move(user=None, doctype=None):
 
 def q_sync_issue(user=None, doctype=None):
     return _query("PARIS Sync Issue", "pos_profile", user)
+
+
+def q_gift_card_entry(user=None, doctype=None):
+    return _query("PARIS Gift Card Entry", "pos_profile", user)
 
 
 def q_return_approval(user=None, doctype=None):

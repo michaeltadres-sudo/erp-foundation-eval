@@ -88,6 +88,8 @@ permission_query_conditions = {
     "PARIS Cash Move": "paris_erp.branch.q_cash_move",
     "PARIS Sync Issue": "paris_erp.branch.q_sync_issue",
     "PARIS Gift Card": "paris_erp.branch.q_gift_card",
+    # D-026 #4: the gift card ledger is read by the managers (their branches' entries) and the accountants only
+    "PARIS Gift Card Entry": "paris_erp.branch.q_gift_card_entry",
     "PARIS WhatsApp Message": "paris_erp.branch.q_whatsapp",
     "PARIS Return Approval": "paris_erp.branch.q_return_approval",
 }
