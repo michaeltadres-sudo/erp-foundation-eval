@@ -98,14 +98,16 @@ def k01():
     dig_after = get_list("PARIS Exceptions Digest", ["name", "day", "generated_on", "generated_by", "row_count"], {"day": yday})
     last = get_doc("Scheduled Job Type", job["name"]).get("last_execution")
     info(f"K01 fired {fired}; job last_execution now {last}; digest {yday} before {dig_before} after {dig_after}")
+    # (review 5: "another job ran in the 150 s window" was a test-design criterion, not a property of the system; replaced by
+    # the scheduler status. The not-due control is the unchanged last_execution, the due control its move by the scheduler.)
     # Proof of a scheduler run: only Frappe's scheduler (ScheduledJobType.enqueue) moves last_execution; the digest of the Cairo
     # yesterday is then rewritten by the worker as Administrator. (Scheduled Job Log rows exist only for failures / create_log.)
     R.check("K01_digest_fired_by_the_real_scheduler",
             {"time_zone": tz, "not_due_did_not_fire": str(neg_last) == f"{cairo_today} 00:16:00" and len(neg_own) == 0,
-             "scheduler_alive_in_window": len(other_ran) > 0, "due_job_last_execution_moved_by_scheduler": str(last) >= t1,
+             "scheduler_enabled": "enabled" in str(st).lower(), "due_job_last_execution_moved_by_scheduler": str(last) >= t1,
              "digest_for_cairo_yesterday_rewritten": bool(dig_after) and str(dig_after[0]["generated_on"]) >= t1,
              "written_by_scheduler_user": dig_after[0]["generated_by"] if dig_after else None, "failed_job_logs": [f for f in fired if f["status"] == "Failed"]},
-            {"time_zone": "Africa/Cairo", "not_due_did_not_fire": True, "scheduler_alive_in_window": True, "due_job_last_execution_moved_by_scheduler": True,
+            {"time_zone": "Africa/Cairo", "not_due_did_not_fire": True, "scheduler_enabled": True, "due_job_last_execution_moved_by_scheduler": True,
              "digest_for_cairo_yesterday_rewritten": True, "written_by_scheduler_user": "Administrator", "failed_job_logs": []})
 
 

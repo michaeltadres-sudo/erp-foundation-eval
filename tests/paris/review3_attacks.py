@@ -413,7 +413,8 @@ def E03_reason_quality_bypasses():
     t = {}
     for k, txt in REASONS.items():
         ok, a = api("request_return_approval", SS["pc"], pos_profile=P4, original_invoice=INV5B, reason=txt)
-        t[k] = "accepted" if ok else a
+        t[k] = "accepted" if ok else "refused"      # (review 5: the refusal code was compared with the word "refused"; test fix)
+        info(f"E03 {k}: {'accepted' if ok else a}")
     info(f"E03 {t}")
     R.check("E03_reason_quality_bypasses", t, {k: ("accepted" if k.startswith("numbered_repeat") else "refused") for k in t})
 
