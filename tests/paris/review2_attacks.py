@@ -273,11 +273,23 @@ def P04_exception_path_is_logged():
     before = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
     si = {"doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "is_pos": 1, "pos_profile": P4, "update_stock": 1, "set_warehouse": wh(W),
           "currency": "EGP", "selling_price_list": "TEST RETAIL", "docstatus": 1, "paris_exception_reason": "aaaaaaaaaa",
-          "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}], "payments": [{"mode_of_payment": "Cash", "amount": 1}]}
+          "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}],
+          "payments": [{"mode_of_payment": "Cash", "amount": 1, "account": CASH_ACC}], "account_for_change_amount": CASH_ACC}
     st, tx = res(SS["acm"], "POST", "Sales Invoice", si)
     after = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
     info(f"P04 accountant REST sale at 1 EGP with reason 'aaaaaaaaaa': {st} {short(tx)}; logs {before}->{after}")
-    R.check("P04_exception_path_is_logged", (word(st), after - before >= 1 if st < 400 else True), (word(st), True))
+    R.check("P04_exception_path_is_logged", {"accountant_rest_sale_at_1_egp": word(st), "logged": after - before >= 1},
+            {"accountant_rest_sale_at_1_egp": "ALLOWED", "logged": True})
+
+
+@test
+def P05_cashier_cancels_own_shift_opening():
+    """A cashier (Sales Manager) cancels his own POS Opening Entry after selling: the shift disappears from any closing."""
+    sku, p = take(W)
+    sell("c4", P4L, [(sku, 1)])
+    st, tx = meth(SS["c4"], "frappe.client.cancel", doctype="POS Opening Entry", name=SHIFT[P4L])
+    info(f"P05 cancel own opening with a sale: {st} {short(tx)}")
+    R.check("P05_cashier_cancels_own_shift_opening", word(st), "denied")
 
 
 # =============================================================== Q. branch isolation (canary: BR5 sale to the canary customer)
