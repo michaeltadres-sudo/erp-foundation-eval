@@ -187,3 +187,17 @@ def test_PU25_one_day_is_midnight_to_midnight():
     assert R.day_bounds("2026-12-31") == ("2026-12-31 00:00:00", "2027-01-01 00:00:00")
     assert R.in_day("2026-11-28 00:00:00", "2026-11-28") and R.in_day("2026-11-28 23:59:59.999999", "2026-11-28")
     assert not R.in_day("2026-11-29 00:00:00", "2026-11-28") and not R.in_day("2026-11-27 23:59:59", "2026-11-28")
+
+
+@pytest.mark.parametrize("text", ["lorem ipsum dolor", "aa bb cc dd ee", "тest test test", "бدون سبب واضح",
+                                  "a​a​a​a​a​a​a​a​a​a", "     ok ok   ", "sdfg hjkl qwer",
+                                  "no clear reason here", "ｔｅｓｔ ｔｅｓｔ ｔｅｓｔ", "wrong size"])
+def test_PU26_filler_homoglyphs_keyboard_runs_and_two_words_are_refused(text):
+    """Review 3 F4: NFKC + look-alike letters, filler words / phrases (English and Arabic), keyboard runs, and at least
+    three real words. (Residual risk: three real but meaningless words pass; the owner's daily review stays the control.)"""
+    assert _rules().problem(text, 5)[0] in ("REASON_QUALITY", "REASON_REQUIRED"), text
+
+
+@pytest.mark.parametrize("text", ["customer changed mind 1", "last piece, small stain on the sleeve", "العميل دفع مرتين والفاتورة ملغاة"])
+def test_PU26b_real_reasons_still_pass(text):
+    assert _rules().problem(text, 5) is None, text

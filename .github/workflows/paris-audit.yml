@@ -123,6 +123,25 @@ jobs:
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always()
         run: python3 tests/paris/review2_attacks.py
+      - name: Independent review 3 attacks (tests/paris/review3_attacks.py, copied unchanged from paris-review2)
+        if: always()
+        run: python3 tests/paris/review3_attacks.py
+      - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; copied unchanged from paris-review2)
+        if: always()
+        run: |
+          python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
+          python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
+          python3 tests/paris/review3_runtime.py
+      - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
+        if: always()
+        run: python3 tests/paris/review4_attacks.py
+      - name: Review 3 screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review3-evidence
+          path: evidence/review3_*.png
+          if-no-files-found: ignore
       - name: Scheduled exceptions digest (D-027 B; the scheduler's own entry point, run twice)
         if: always()
         run: |

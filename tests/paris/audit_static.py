@@ -8,7 +8,9 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "apps/paris_erp")
-GATES = {"_profile", "_require_manager", "has_permission", "only_for", "_sync_one"}
+# _guarded_original (paris_erp/overrides.py, review 3 F1): a wrapper that adds blind.check_method and then runs the
+# original Frappe / ERPNext method, which keeps every permission check of its own (is_whitelisted, HTTP method, doc perms).
+GATES = {"_profile", "_require_manager", "has_permission", "only_for", "_sync_one", "_guarded_original"}
 
 
 def const_text(node):
