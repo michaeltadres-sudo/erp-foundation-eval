@@ -70,6 +70,17 @@ JavaScript needs **no build step and no asset copy**. Chosen: plain JS. `scripts
   the cashier types the counted cash; `close_shift(counted)` closes. The screen blocks the closing while invoices wait
   to sync or a cash move waits for approval.
 
+## Owner decisions D-025 on the screen
+- **Return**: refund "same as the original payment" by default; another method needs the branch manager's approval
+  ("طلب موافقة لطريقة رد أخرى", then the approval number). A sale of another branch is not found by number: the screen
+  offers "طلب موافقة مدير الفرع" with a reason; after the manager approves (API `decide_return_approval`), the cashier
+  types the approval number and presses "تحميل بالموافقة" to see that one sale's lines and return them.
+- **Closing (blind count)**: the cashier sees no expected amount; he types the counted cash first. After the closing the
+  screen shows, per mode, the expected amount (`#pp-close-expected-<mode>`), the counted amount and the difference
+  (`#pp-close-diff-<mode>`). A branch manager on his own shift still sees the expected column before counting.
+- **Cash out**: the dialog states the per-move cap and the shift limit; a move above the shift limit shows that it waits
+  for the manager because of the shift total.
+
 ## Known limits
 - The payable total assumes ERPNext's rounded total (whole pounds, banker's rounding on .5), as on the TEST site.
 - Returns, cash moves, gift card and loyalty need the internet (no offline queue for them in the contract).

@@ -38,6 +38,50 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decisions D-025, 28 Nov 2026 14:30 (Michael, after the independent cashier audit) — implementation on `paris-audit`
+1. **No POS sale outside the cashier flow** (`paris_erp/pos_guard.py`). Sales Invoice / POS Invoice hooks (validate,
+   before_submit, before_cancel, before_update_after_submit, on_trash) refuse any POS document (is_pos,
+   is_created_using_pos or a POS Profile, now or before this save) with `[POS_API_ONLY]` (HTTP 403) unless the request
+   is inside the cashier API (`cashier_api()` sets `frappe.flags.paris_pos_api`, request-local, not settable by a client)
+   or it is a logged exception: an **Accounts Manager or System Manager** with a written reason — the document field
+   `paris_exception_reason` (≥ 10 characters) for a REST create / draft edit / submit / draft delete, or
+   `paris_erp.pos_guard.exception_action(invoice, action=submit|cancel, reason)` for posting a review draft or cancelling
+   a sale (a plain `frappe.client.cancel` is refused even for them). Each exception writes a **PARIS Audit Log** row
+   (event `pos_exception`: user, roles, action, document, branch, reason). A PARIS Branch Manager is not an exception role.
+   A branch-restricted user (below) also cannot create a Sales Invoice without a POS Profile outside the API.
+2. **Branch separation** (`paris_erp/branch.py`). Branch = the POS Profile's warehouse; a user's branches = the
+   warehouses of the POS Profiles that list him. Branch-restricted users (listed on a profile or PARIS Branch Manager,
+   and none of System Manager / Accounts Manager / Accounts User) read only their branches' Sales Invoice, POS Invoice,
+   POS Opening/Closing Entry, PARIS Cash Move, PARIS Sync Issue, PARIS Gift Card, PARIS WhatsApp Message and PARIS
+   Return Approval: Frappe `permission_query_conditions` (every list, get_value, get_count) and `has_permission` (every
+   single document) hooks. ERPNext User Permission rows (allow POS Profile, applicable for POS Opening Entry, POS
+   Closing Entry, PARIS Cash Move, PARIS Sync Issue) are kept equal to the user's branch profiles on every POS Profile
+   save (defence in depth; removed on uninstall). They are not used for Sales Invoice: ERPNext's `make_sales_return`
+   checks read access on the original invoice, which would make the approved cross-branch return impossible.
+   **Cross-branch return**: `request_return_approval` (cashier, receiving branch) → `decide_return_approval` (a PARIS
+   Branch Manager of the RECEIVING branch, not the requester) → `find_invoice_for_return(approval=…)` shows that one
+   sale's lines only (no customer data) → `submit_return(payload with "approval")` (single use; stock into the receiving
+   warehouse, refund in the receiving shift). The **PARIS Return Approval** records the original and receiving branch
+   and profile, the requester, the approving manager, the reason, the return invoice; changes are tracked and logged.
+3. **Branch-scoped approvals**: `approve_cash_move` and `gift_card_cancel_entry` need a PARIS Branch Manager of the
+   document's branch; another branch only with an enabled **PARIS Branch Authority** (System Manager creates it, off by
+   default, tracked); each use is logged (`cross_branch_approval`). The owner (System Manager) stays chain-wide.
+   `gift_card_reconcile` shows a branch manager the cards sold in his branches only.
+4. **Refunds to the original payment method**: the money part of a return is shared over the sale's own modes (cash
+   net of change) in proportion to what each can still give back (`pos_logic.refund_by_mode`). A `refund_mode` that
+   differs needs an approved PARIS Return Approval with that `refund_mode` (same-branch manager) → `[APPROVAL_REQUIRED]`
+   otherwise; the use is logged (`refund_mode_override`).
+5. **Cash-out limit per shift**: besides the per-move cap (POS Profile `paris_cash_move_cap`, default 500), the posted
+   cash outs of one shift may total at most POS Profile `paris_cash_out_shift_cap`, else PARIS Settings
+   `cash_out_shift_limit` (**default 1,500 EGP — proposed, to be confirmed by the owner**). A move above it waits for the
+   branch manager (`why: "shift_limit"`). Locking read under the shift lock: concurrent moves cannot both pass.
+6. **Blind count**: `close_shift(preview=1)` gives a cashier only the modes and opening amounts (`blind: 1`); a branch
+   manager of that branch and the accountants (Accounts User / Manager, System Manager) see the expected amounts, also
+   through `shift_summary(pos_profile)`. The closing answer has `expected`, `counted` and `differences`.
+7. **Gift card maximum**: PARIS Settings `gift_card_max_balance` (default 5,000): an issue above it or a top-up that would
+   take the balance above it is refused `[GIFT_CARD_LIMIT]` (card row locked). The two limits are PARIS Settings fields at
+   permission level 1: only System Manager writes them.
+
 ## Part 1. VERIFY findings (ERPNext v16.60.0 source)
 
 | # | Question | Finding (file) | Consequence for PARIS |
