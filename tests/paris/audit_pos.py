@@ -1278,6 +1278,58 @@ def C14_closing_only_through_close_shift():
         "logged": [("pos_exception", AOWN, "TEST owner reopens a shift closed by mistake")]})
 
 
+@test
+def S01_no_stock_movement_outside_the_cashier_flow():
+    """Review 2 P01 / D-027 priority: a cashier or branch manager moves no stock except through a sale or a return of
+    the cashier API: no Stock Entry (issue, transfer, receipt), Delivery Note, Sales Order, Stock Reconciliation,
+    Purchase Receipt or Material Request, in his branch or another; the cashier role carries no stock or selling role."""
+    s4, p4 = take(min_qty=2)
+    s5, _p5 = take(warehouse=W2)
+    st0 = (onhand(s4, W), onhand(s5, W2))
+    docs = {
+        "material_issue_own": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 1,
+                               "items": [{"item_code": s4, "qty": 1, "s_warehouse": wh(W)}]},
+        "material_issue_other": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 1,
+                                 "items": [{"item_code": s5, "qty": 1, "s_warehouse": wh(W2)}]},
+        "transfer_other_to_own": {"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": COMPANY, "docstatus": 1,
+                                  "items": [{"item_code": s5, "qty": 1, "s_warehouse": wh(W2), "t_warehouse": wh(W)}]},
+        "material_receipt": {"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY, "docstatus": 1,
+                             "items": [{"item_code": s4, "qty": 5, "t_warehouse": wh(W), "basic_rate": 1}]},
+        "draft_stock_entry": {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 0,
+                              "items": [{"item_code": s4, "qty": 1, "s_warehouse": wh(W)}]},
+        "delivery_note_1_egp": {"doctype": "Delivery Note", "company": COMPANY, "customer": CUST, "selling_price_list": "TEST RETAIL", "currency": "EGP",
+                                "docstatus": 1, "set_warehouse": wh(W), "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}]},
+        "sales_order": {"doctype": "Sales Order", "company": COMPANY, "customer": CUST, "delivery_date": today, "docstatus": 1,
+                        "items": [{"item_code": s4, "qty": 1, "rate": 1, "warehouse": wh(W)}]},
+        "stock_reconciliation": {"doctype": "Stock Reconciliation", "company": COMPANY, "purpose": "Stock Reconciliation", "docstatus": 1,
+                                 "items": [{"item_code": s4, "warehouse": wh(W), "qty": 0, "valuation_rate": 1}]},
+        "purchase_receipt": {"doctype": "Purchase Receipt", "company": COMPANY, "supplier": (get_list("Supplier", ["name"]) or [{"name": "x"}])[0]["name"],
+                             "docstatus": 1, "set_warehouse": wh(W), "items": [{"item_code": s4, "qty": 5, "rate": 1, "warehouse": wh(W)}]},
+        "material_request": {"doctype": "Material Request", "company": COMPANY, "material_request_type": "Material Transfer", "schedule_date": today,
+                             "docstatus": 1, "items": [{"item_code": s4, "qty": 5, "warehouse": wh(W), "from_warehouse": wh(W2), "schedule_date": today}]},
+    }
+    t = {}
+    for who, sess in (("cashier", C1), ("manager", M1)):
+        for k, d in docs.items():
+            st, txt = rest(sess, "POST", d["doctype"], d)
+            t[f"{who} {k}"] = denied(st)
+            if st < 400:
+                info(f"S01 {who} {k} ALLOWED: {txt[:120]}")
+    t["stock_moved"] = (onhand(s4, W) - st0[0], onhand(s5, W2) - st0[1])
+    roles = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": AC1, "parenttype": "User"}, parent="User"))
+    t["cashier_stock_or_selling_roles"] = [r for r in roles if r in ("Stock User", "Stock Manager", "Sales User", "Sales Manager", "Item Manager",
+                                                                      "Purchase User", "Manufacturing User")]
+    stock_dts = ["Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request", "Bin", "Stock Ledger Entry"]
+    t["cashier_role_stock_perms"] = sorted({p["parent"] for p in get_list("Custom DocPerm", ["parent"], {"role": "PARIS Cashier", "parent": ["in", stock_dts]})})
+    sl = rest(C1, "method", "frappe.client.get_list", form={"doctype": "Stock Ledger Entry", "fields": json.dumps(["name", "warehouse"]),
+                                                           "filters": json.dumps({"warehouse": wh(W2)})})
+    t["stock_ledger_other_branch"] = "none" if sl[0] >= 400 or wh(W2) not in sl[1] else "LEAK"
+    info(f"S01 {t}")
+    R.check("S01_no_stock_movement_outside_the_cashier_flow", t, dict({k: "denied" for k in t if " " in k and k.split(" ")[0] in ("cashier", "manager")},
+                                                                      stock_moved=(0, 0), cashier_stock_or_selling_roles=[], cashier_role_stock_perms=[],
+                                                                      stock_ledger_other_branch="none"))
+
+
 # =============================================================== D. Inventory
 @test
 def D01_last_units_sold_from_two_terminals_at_once():
