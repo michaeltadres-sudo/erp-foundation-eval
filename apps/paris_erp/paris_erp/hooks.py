@@ -32,4 +32,9 @@ doc_events = {
     "Journal Entry": {
         "before_cancel": "paris_erp.cash_difference.block_direct_je_cancel",
     },
+    # Cashier API (docs/PARIS_POS_API.md): a Gift Card payment is valid only through the API; cancel gives it back.
+    "Sales Invoice": {
+        "before_submit": "paris_erp.gift_card.block_direct_gift_card_payment",
+        "on_cancel": "paris_erp.gift_card.reverse_on_cancel",
+    },
 }

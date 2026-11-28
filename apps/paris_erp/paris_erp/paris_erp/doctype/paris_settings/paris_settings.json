@@ -5,7 +5,9 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
-  "enable_cash_difference_posting"
+  "enable_cash_difference_posting",
+  "pos_section",
+  "default_credit_limit"
  ],
  "fields": [
   {
@@ -14,6 +16,19 @@
    "fieldname": "enable_cash_difference_posting",
    "fieldtype": "Check",
    "label": "Post POS cash difference to the ledger"
+  },
+  {
+   "fieldname": "pos_section",
+   "fieldtype": "Section Break",
+   "label": "Cashier screen"
+  },
+  {
+   "default": "0",
+   "description": "Credit limit given to a customer that the cashier screen creates for a credit sale (company currency). 0 means no credit for new customers: a credit sale needs a customer with a credit limit above 0.",
+   "fieldname": "default_credit_limit",
+   "fieldtype": "Currency",
+   "label": "Default credit limit for new customers",
+   "non_negative": 1
   }
  ],
  "hide_toolbar": 0,
