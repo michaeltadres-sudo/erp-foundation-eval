@@ -187,6 +187,9 @@ account("TEST Cash In Out", "Indirect Expenses", None, "Expense")
 LOY_EXP = account("TEST Loyalty Expense", "Indirect Expenses", None, "Expense")
 DIFF_ACC = account("TEST Cash Difference", "Indirect Expenses", None, "Expense")
 try_setup("company cash difference account", lambda: put(f"Company/{COMPANY}", {"paris_cash_difference_account": DIFF_ACC}))
+# Finding 7: a site set up with the first version of the app may still carry a default credit limit for new customers.
+# It must have no effect: a customer the cashier creates starts with no credit (P10).
+try_setup("old default credit limit setting", lambda: put("PARIS Settings/PARIS Settings", {"default_credit_limit": MANAGER_LIMIT}))
 for rname, direction in ((REASON_OUT, "Out"), (REASON_IN, "In")):
     try_setup(f"cash move reason {rname}", lambda rname=rname, direction=direction: get_list("PARIS Cash Move Reason", ["name"], {"name": rname}) or insert(
         {"doctype": "PARIS Cash Move Reason", "reason_name": rname, "company": COMPANY, "account": MOVE_ACC, "direction": direction, "enabled": 1}))
@@ -216,7 +219,7 @@ ensure_user(CASHIER2, CASHIER_ROLES, PW[CASHIER2])
 # The manager sells in a shift of their own (P48), so they also hold the cashier roles; APPROVER_ROLE is what makes them a manager.
 ensure_user(MANAGER, CASHIER_ROLES + [APPROVER_ROLE], PW[MANAGER])
 ensure_profile(PROFILE, W, [CASHIER, CASHIER2], default_user=CASHIER)
-ensure_profile(PROFILE_B, W2, [CASHIER, MANAGER], default_user=MANAGER)
+ensure_profile(PROFILE_B, W2, [CASHIER2, MANAGER], default_user=MANAGER)    # ERPNext: one open shift per user
 C = login(CASHIER, PW[CASHIER])
 C2 = login(CASHIER2, PW[CASHIER2])
 M = login(MANAGER, PW[MANAGER])
@@ -701,6 +704,8 @@ def P30b_sync_uses_the_price_valid_when_sold_offline():
     ip = get_list("Item Price", ["name"], {"item_code": sku, "price_list": "TEST RETAIL"})[0]["name"]
     put(f"Item Price/{ip}", {"price_list_rate": p + 40})          # the price goes up after the offline sale
     ST["repriced"] = (sku, p + 40)
+    info(f"P30b {sku} sold at {sold_at} for {p}, price now {p + 40}; price log: "
+         + str(try_setup("price log", lambda: get_list("PARIS Price Change", ["old_rate", "new_rate", "creation"], {"item_code": sku}))))
     x = offline([(sku, 1, 0)], [("Cash", p)], offline_created_at=sold_at)
     x["items"][0]["price"] = p + 999                                # ignored
     ok, r = api("sync_offline", batch=[x])
@@ -862,6 +867,9 @@ def P38_return_refunds_gift_card_and_points_not_cash():
         if i == 0:
             mid_card = card_balance(code)
     docs = [get_doc("Sales Invoice", x["return_invoice"]) for x in rets if x.get("return_invoice")]
+    lpe = get_list("Loyalty Point Entry", ["invoice", "loyalty_points", "discretionary_reason"], {"customer": LOYAL_ID,
+                   "invoice": ["in", [r["invoice"]] + [d["name"] for d in docs]]})
+    info(f"P38 points before {pts0}, after {loyalty_points()}; point entries of the sale and its returns: {lpe}; returns: {rets}")
     pays = [sorted((pp["mode_of_payment"], pp["amount"]) for pp in d["payments"] if pp["amount"]) for d in docs]
     half_cash = -float(p - 55)
     R.check("P38_return_refunds_gift_card_and_points_not_cash",
@@ -923,13 +931,13 @@ def P40_cash_out_above_cap_needs_manager_approval():
 @test
 def P41_close_shift_endpoint():
     """Finding 3: close_shift shows the server's expected amount (with cash moves) and takes the counted amount."""
-    opening = open_shift(PROFILE_B, C)
+    opening = open_shift(PROFILE_B, C2, user=CASHIER2)          # cashier 2: cashier 1 already has a shift open on profile A
     sku, p = take(warehouse=W2)
-    ok, r = api("submit_invoice", payload=sale([(sku, 1, 0)], [("Cash", p)], profile=PROFILE_B))
-    okm, mv = api("cash_move", pos_profile=PROFILE_B, direction="out", amount=50, reason=REASON_OUT)
-    okp, pre = api("close_shift", pos_profile=PROFILE_B, preview=1)
+    ok, r = api("submit_invoice", sess=C2, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=PROFILE_B))
+    okm, mv = api("cash_move", sess=C2, pos_profile=PROFILE_B, direction="out", amount=50, reason=REASON_OUT)
+    okp, pre = api("close_shift", sess=C2, pos_profile=PROFILE_B, preview=1)
     cash_exp = next((x["expected_amount"] for x in pre["modes"] if x["mode_of_payment"] == "Cash"), None) if okp else pre
-    okc, cl = api("close_shift", pos_profile=PROFILE_B, counted={"Cash": OPENING_CASH + p - 50 - 20, "TEST Card": 0, "Gift Card": 0})
+    okc, cl = api("close_shift", sess=C2, pos_profile=PROFILE_B, counted={"Cash": OPENING_CASH + p - 50 - 20, "TEST Card": 0, "Gift Card": 0})
     doc = get_doc("POS Closing Entry", cl["closing"]) if okc else {}
     row = next((x for x in doc.get("payment_reconciliation", []) if x["mode_of_payment"] == "Cash"), {})
     R.check("P41_close_shift_endpoint",
