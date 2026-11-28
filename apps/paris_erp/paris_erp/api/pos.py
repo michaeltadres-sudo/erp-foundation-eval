@@ -1300,8 +1300,12 @@ def _sees_expected(profile):
     """Owner decision D-025 #6 (blind count): the expected drawer amount is shown to the branch's managers and to the
     accountants / owner only, never to a cashier before he has submitted what he counted."""
     roles = set(frappe.get_roles())
-    return (frappe.session.user == "Administrator" or bool(roles & set(EXPECTED_READERS))
-            or B.manages_branch(B.branch_of_profile(profile.name)))
+    if frappe.session.user == "Administrator" or roles & set(EXPECTED_READERS):
+        return True
+    # D-032 (3): a branch manager selling on this profile himself (his own open shift) is blind for it, like a cashier
+    from paris_erp.blind import sells_now
+
+    return B.manages_branch(B.branch_of_profile(profile.name)) and not sells_now(frappe.session.user, profile.name)
 
 
 def _blind(modes):

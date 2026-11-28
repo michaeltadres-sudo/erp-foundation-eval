@@ -9,6 +9,7 @@
   "limits_section",
   "cash_out_shift_limit",
   "gift_card_max_balance",
+  "setup_load_mode",
   "limit_change_reason"
  ],
  "fields": [
@@ -43,6 +44,14 @@
    "description": "Largest amount a gift card may hold: an issue above it, or a top-up that would take the balance above it, is refused. Default 5,000 EGP."
   },
   {
+   "fieldname": "setup_load_mode",
+   "fieldtype": "Check",
+   "label": "Initial setup load in progress",
+   "permlevel": 1,
+   "default": "0",
+   "description": "Owner decision D-032 (5): while on, the initial data load (Administrator creating customers with credit limits, the first configuration of a POS Profile's limits) needs no typed reason; each row is still logged with who / what / when and the reason [SETUP_LOAD]. On after a fresh install; the owner switches it off (with a reason) when the setup is done. Never covers cancels, approvals or other financial operations."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -54,7 +63,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-28 22:00:00.000000",
+ "modified": "2026-11-29 01:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

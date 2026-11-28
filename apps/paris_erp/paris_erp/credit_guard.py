@@ -41,8 +41,10 @@ def _reason(doc, before, user):
     if before is not None and RQ.normalize(reason) == RQ.normalize(before.get("paris_credit_limit_reason")):
         reason = ""             # the reason of the previous change, not one for this change
     if not reason:
-        if user == "Administrator" and doc.is_new():
-            return None
+        from paris_erp.limits import SETUP_REASON, setup_load_mode
+
+        if user == "Administrator" and doc.is_new() and setup_load_mode():      # D-032 (5): initial data load only
+            return SETUP_REASON
         frappe.throw(_("[REASON_REQUIRED] A credit limit change needs a new, specific reason (field PARIS reason for the credit limit "
                        "change)."), frappe.ValidationError, title=_("Reason required"))
     RQ.check(reason, 10, "credit limit change", "Customer", doc.name)

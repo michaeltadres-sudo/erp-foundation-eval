@@ -72,12 +72,24 @@ PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_f
 PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
 
 
+def sells_now(user, pos_profile=None):
+    """True while the user has his own open shift (in the given profile, or any): the cashier / sales context."""
+    f = {"user": user, "status": "Open", "docstatus": 1}
+    if pos_profile:
+        f["pos_profile"] = pos_profile
+    return bool(frappe.db.exists("POS Opening Entry", f))
+
+
 def is_blind(user=None):
+    """A branch user who must not learn a drawer's expected amount: a cashier, and (owner decision D-032 (3)) a branch
+    manager while he is selling himself (has his own open shift)."""
     user = user or frappe.session.user
     if user in ("Administrator", "Guest") or not B.is_restricted(user):
         return False
     roles = set(frappe.get_roles(user))
-    return not (roles & set(EXPECTED_READERS)) and B.MANAGER_ROLE not in roles
+    if roles & set(EXPECTED_READERS):
+        return False
+    return B.MANAGER_ROLE not in roles or sells_now(user)
 
 
 def _refuse(what):
@@ -194,7 +206,7 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 # a lower-level write of them silently; a request that would change one is refused explicitly instead.
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance")
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")
 
 
 def _limit_change(path, fd):

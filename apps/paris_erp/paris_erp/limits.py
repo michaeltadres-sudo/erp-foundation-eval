@@ -8,14 +8,14 @@ One case needs no reason: the first configuration of a new POS Profile (its crea
 or the first change of a profile whose limits were never set). It is logged all the same (details.initial = 1)."""
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt
+from frappe.utils import cint, cstr, flt
 
 from paris_erp import reason as RQ
 
 PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance")   # review 3 F3: the posting flag too
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")   # review 3 F3: the posting flag too
 SETTINGS_REASON = "limit_change_reason"
 EVENT = "limit_change"
 
@@ -51,8 +51,21 @@ def _fresh_reason(doc, field, before):
     return reason
 
 
+SETUP_REASON = "[SETUP_LOAD] initial setup load while PARIS Settings 'Initial setup load in progress' is on (D-032 (5))"
+
+
+def setup_load_mode():
+    """D-032 (5): the initial data load is allowed without a typed reason only while the owner keeps this mode on."""
+    return bool(cint(frappe.db.get_single_value(SETTINGS, "setup_load_mode")))
+
+
 def _require(doc, field, changes, before, initial, what):
     reason = _fresh_reason(doc, field, before)
+    if initial and not reason:
+        if setup_load_mode() and (frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles()):
+            doc.flags.paris_limit_change = {"changes": changes, "reason": SETUP_REASON, "initial": 1, "setup_load": 1}
+            return
+        initial = False         # outside the setup mode a first configuration needs a reason like any change
     if not initial and not reason:
         frappe.throw(_("[LIMIT_REASON_REQUIRED] {0}: changing {1} is logged for the owner; write a new reason in the field {2}.").format(
             what, ", ".join(changes), field), frappe.ValidationError, title=_("PARIS limits"))
@@ -70,7 +83,7 @@ def _log(doc, pos_profile=None):
 
     ch = info["changes"]
     log(EVENT, doc.doctype, doc.name, reason=info["reason"], pos_profile=pos_profile,
-        details={"initial": info["initial"], "fields": list(ch), "before": {f: v[0] for f, v in ch.items()}, "after": {f: v[1] for f, v in ch.items()}})
+        details={"initial": info["initial"], "setup_load": info.get("setup_load", 0), "fields": list(ch), "before": {f: v[0] for f, v in ch.items()}, "after": {f: v[1] for f, v in ch.items()}})
 
 
 def validate_pos_profile(doc, method=None):

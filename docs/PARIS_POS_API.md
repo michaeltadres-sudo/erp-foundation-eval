@@ -38,6 +38,35 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decision D-032, 29 Nov 2026 00:14 — implementation on `paris-audit`
+1. **Blind count: strong, not absolute; scan after every update.** `tests/paris/scan_aggregates.py` scans the
+   installed frappe / erpnext (whitelisted methods building aggregates from a doctype / chart / card, balance /
+   outstanding / value methods, every `set_onload` key); `tests/paris/aggregate_scan_check.py` compares it with the
+   reviewed baseline `tests/paris/aggregate_scan_baseline.json` (frappe 16.60.2, erpnext 16.60.0) and with paris_erp's
+   guard lists. paris-audit.yml runs it on every build (`CHECK paris_scan ...`): a new or renamed hit fails until it is
+   reviewed and either guarded or classified (`--baseline` rewrites the baseline after review). Daily monitoring of
+   drawer differences continues (cash difference posting, exceptions report).
+2. **Allow-list for everyone on a sales screen.** A user listed on a POS Profile holds only `roles.LISTED_ALLOWED_ROLES`
+   (PARIS Cashier, PARIS Branch Manager, All / Guest / Desk User; System Manager, the owner, may be listed; Administrator)
+   — checked when listing, and when the user's roles change (User, Has Role, Role Profile). Migration: an older-style
+   cashier (Sales User / Stock User ...) must be given the PARIS Cashier role instead before being listed again;
+   `paris_erp.roles.listed_users_outside_allow_list` (System Manager) lists who still needs it. **Test fixtures:** our
+   suites already use PARIS Cashier; the reviewer's `review3_attacks.py` lists a legacy-role user (`lc`) and needs the
+   same migration on its side.
+3. **A manager who sells is blind-counted.** `blind.is_blind`: a branch manager with his own open shift is blind like a
+   cashier on every route (reports, aggregates, server aggregates, form totals); `_sees_expected`: no expected amount
+   for a profile he is selling on (preview, shift summary). A manager who is not selling still supervises his branch's
+   other drawers.
+4. **Mutual approvals.** `exceptions_report.mutual_approvals`: pairs of people who approved each other's requests that
+   day (cash moves above the limits, cross-branch actions, return approvals): both parties, each operation with amount
+   and reason; rows flagged `mutual_approval`; `daily_exceptions` returns `mutual_approvals`; the digest keeps them
+   (`mutual_approvals`, `mutual_count`). Monitoring only, no block.
+5. **Initial setup load.** PARIS Settings `setup_load_mode` (permission level 1, owner only, a reason for each switch,
+   logged as limit_change; on after a fresh install, never switched on by a migrate). While on, and only then:
+   Administrator may create customers with credit limits, and the owner may configure a new POS Profile's first limits,
+   without a typed reason; each row is logged with who / when and the reason `[SETUP_LOAD] ...`. It never covers a
+   change of an existing limit, cancels, approvals or any other financial operation. The daily report shows the mode.
+
 ## Independent review 7 fixes (R7-1, R7-2, chart creators) — implementation on `paris-audit`
 Scans re-run on the exact versions CI runs: frappe **v16.60.2**, erpnext **v16.60.0** (`paris_erp/guarded_methods.py`).
 - **R7-1 form onload.** `doc_events["*"]["onload"] = blind.strip_onload` removes money aggregates from a form's

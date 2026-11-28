@@ -8,9 +8,11 @@
  "field_order": [
   "day",
   "row_count",
+  "mutual_count",
   "generated_on",
   "generated_by",
-  "rows"
+  "rows",
+  "mutual_approvals"
  ],
  "fields": [
   {
@@ -29,6 +31,13 @@
    "label": "Exceptions",
    "in_list_view": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "mutual_count",
+   "fieldtype": "Int",
+   "label": "Mutual approvals (pairs)",
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "generated_on",
@@ -50,11 +59,19 @@
    "options": "JSON",
    "description": "One row per PARIS Audit Log entry of the day: log, timestamp, employee, branch, transaction, action, before, after, reason.",
    "read_only": 1
+  },
+  {
+   "fieldname": "mutual_approvals",
+   "fieldtype": "Code",
+   "label": "Mutual approvals",
+   "options": "JSON",
+   "read_only": 1,
+   "description": "Owner decision D-032 (4): pairs of people who approved each other's requests that day, every operation each way with amount and reason."
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-28 20:00:00.000000",
+ "modified": "2026-11-29 01:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Exceptions Digest",
