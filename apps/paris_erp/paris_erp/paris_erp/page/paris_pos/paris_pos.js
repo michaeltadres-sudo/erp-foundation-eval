@@ -1833,14 +1833,19 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 
 	// ------------------------------------------------------------------ service worker (page loads without internet)
 	function registerSW() {
+		S.sw = { state: "none" };
 		if (!("serviceWorker" in navigator) || !window.isSecureContext) {
+			S.sw.state = "unsupported";
 			console.warn("PARIS POS: no service worker here (needs https or localhost); the page itself will not reload offline");
 			return;
 		}
 		const v = encodeURIComponent(S.build + "." + SCHEMA);
+		S.sw.state = "registering";
 		navigator.serviceWorker
 			.register("/paris-pos-sw.js?v=" + v, { scope: "/desk/paris-pos" })
 			.then((reg) => {
+				S.sw.state = "registered";
+				S.sw.scope = reg.scope;
 				const send = (w) => {
 					const urls = [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name), "/api/method/frappe.desk.form.load.getdoctype?doctype=Page&with_parent=1"];
 					document.querySelectorAll("script[src],link[rel=stylesheet][href],img[src]").forEach((e) => urls.push(e.src || e.href));
@@ -1853,9 +1858,16 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 						if (w.state === "activated") send(w);
 					});
 			})
-			.catch((e) => console.warn("PARIS POS: service worker not registered", e));
+			.catch((e) => {
+				S.sw.state = "failed";
+				S.sw.error = String(e);
+				console.warn("PARIS POS: service worker not registered", String(e));
+			});
 		navigator.serviceWorker.addEventListener("message", (e) => {
-			if (e.data && e.data.type === "paris-pos-precached") S.swCache = e.data.cache;
+			if (e.data && e.data.type === "paris-pos-precached") {
+				S.sw.cache = e.data.cache;
+				S.sw.precached = e.data.count;
+			}
 		});
 	}
 
@@ -1958,6 +1970,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			markPendingForRetry,
 			syncNow,
 			cacheKey: () => S.cacheKey,
+			sw: () => S.sw,
 		};
 		document.addEventListener("keydown", onKeyDown, true);
 		window.addEventListener("online", () => ping());
@@ -1986,7 +1999,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			renderSyncBadge();
 			if (S.online && !shiftOk()) openShiftDialog();
 			S.root.dataset.ready = "1";
-			registerSW();
+			if (!S.sw) registerSW();
 			setInterval(ping, 20000);
 			setInterval(() => S.queue.some((e) => e.status === "pending") && syncNow(), 20000);
 			if (S.online) syncNow();

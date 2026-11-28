@@ -193,6 +193,10 @@ def U01_login_and_open_screen(pg):
     vp = pg.viewport_size
     rtl = pg.evaluate("() => getComputedStyle(document.querySelector('#pp-root')).direction")
     R.check("U01_login_and_open_screen", (vp["width"], vp["height"], rtl, pg.get_attribute("#pp-net", "data-online")), (1366, 768, "rtl", "1"))
+    sw = pg.evaluate("""async () => { const r = await fetch('/paris-pos-sw.js', {cache: 'no-store'});
+        return {status: r.status, type: r.headers.get('content-type'), redirected: r.redirected, head: (await r.text()).slice(0, 60)}; }""")
+    info(f"service worker script: {sw}")
+    R.check("U01b_service_worker_script_served", (sw["status"], "javascript" in (sw["type"] or ""), sw["redirected"]), (200, True, False))
 
 
 @step
@@ -541,6 +545,17 @@ def U16_cash_out_needs_reason(pg):
 def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
     ctx = pg.context
     sku = pick_variant("TEST-M06", USED)
+    # the page must be controlled by its service worker before the internet goes, or a reload cannot work offline
+    try:
+        pg.wait_for_function("() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)", timeout=30000)
+    except Exception:  # noqa: BLE001
+        pass
+    diag = pg.evaluate("""async () => ({sw: window.parisPOS.sw(), controller: navigator.serviceWorker && navigator.serviceWorker.controller
+        ? navigator.serviceWorker.controller.scriptURL : null,
+        regs: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).map(r => r.scope) : [],
+        caches: await Promise.all((await caches.keys()).map(async k => [k, (await (await caches.open(k)).keys()).length])),
+        page_cached: !!(await caches.match('/desk/paris-pos'))})""")
+    info(f"service worker before going offline: {diag}")
     ctx.set_offline(True)
     pg.wait_for_selector("#pp-net[data-online='0']", timeout=T)
     scan(pg, BARCODE[sku])
