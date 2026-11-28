@@ -181,3 +181,14 @@ Effect on the design (needs a separate review before building):
   - Suggested rule (needs Michael's decision): redeem points and gift cards only while online, and earn them offline.
 - The MVP estimate (3–5 weeks) **goes up** because of offline mode, loyalty and gift cards. Re-estimate after checking what ERPNext already offers (Loyalty Program, Gift Card / Coupon Code) — **VERIFY**.
 - Reference: AE System, which Michael tried before. He liked its detailed screens and its well-organised sales invoice. The screen videos are not in this session; waiting for him to resend them.
+
+### More requirements from Michael (28 Nov 2026)
+10. **Send the invoice to the customer on WhatsApp after the purchase.**
+    - Michael previously wanted to try Green-API with WhatsApp Business.
+    - The final service and its cost need his approval before connecting it (the zero-cost rule applies).
+    - Offline, the message waits and is sent once the internet is back.
+11. **The customer's name and phone number appear on the invoice.**
+12. **Credit sales:** the customer's name and phone number are **mandatory**. The server refuses a credit invoice without them, not only the screen.
+    - Proposed: on a normal cash sale, name and phone are optional.
+    - Phone validation: an Egyptian mobile number, 11 digits starting with 01.
+    - Credit offline: Michael's decision is needed on the credit limit, which cannot be checked without the internet.
