@@ -7,7 +7,8 @@
  "field_order": [
   "enable_cash_difference_posting",
   "limits_section",
-  "cash_out_shift_limit"
+  "cash_out_shift_limit",
+  "gift_card_max_balance"
  ],
  "fields": [
   {
@@ -30,6 +31,14 @@
    "default": "1500",
    "permlevel": 1,
    "description": "Total of the cash taken out of one drawer in one shift without a branch manager's approval. Every cash out that would take the shift's total above it waits for the manager, like a single move above the POS Profile's cap. A POS Profile can set its own (PARIS cash out limit per shift). Default 1,500 EGP (proposed, to be confirmed by the owner)."
+  },
+  {
+   "fieldname": "gift_card_max_balance",
+   "fieldtype": "Currency",
+   "label": "Gift card maximum balance",
+   "default": "5000",
+   "permlevel": 1,
+   "description": "Largest amount a gift card may hold: an issue above it, or a top-up that would take the balance above it, is refused. Default 5,000 EGP."
   }
  ],
  "hide_toolbar": 0,

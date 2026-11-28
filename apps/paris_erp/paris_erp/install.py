@@ -28,7 +28,7 @@ def ensure_custom_fields():
 
 
 # Owner decisions D-025 #5 (1,500: a PROPOSED default) and #7.
-LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500}
+LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000}
 
 
 def ensure_settings_default():

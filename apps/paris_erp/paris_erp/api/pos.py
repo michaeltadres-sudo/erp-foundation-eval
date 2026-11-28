@@ -23,6 +23,8 @@ from paris_erp.pos_guard import cashier_api
 
 APPROVER_ROLE = "PARIS Branch Manager"
 APPROVAL = "PARIS Return Approval"
+# Owner decision D-025 #7 (default; PARIS Settings, System Manager only). The shift cash-out limit is in drawer.py.
+DEFAULT_GIFT_CARD_MAX = 5000.0
 # Owner decision D-025 #6: who may see the expected drawer amount (blind count for everyone else).
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 
@@ -140,10 +142,18 @@ def _branch_approver(branch, what, allow_authority=True):
     fail("PERMISSION", f"{what}: {frappe.session.user} is not a branch manager of {branch}")
 
 
+def _settings_number(field, default):
+    v = flt(frappe.db.get_single_value("PARIS Settings", field))
+    return v if v > 0 else default
+
+
 def _shift_cash_out_limit(profile):
     """Owner decision D-025 #5: POS Profile.paris_cash_out_shift_cap, else PARIS Settings (0 or empty = not set)."""
     return shift_cash_out_limit(profile.name)
 
+
+def _gift_card_max():
+    return _settings_number("gift_card_max_balance", DEFAULT_GIFT_CARD_MAX)
 
 
 def _discount_cap(profile):
@@ -306,7 +316,7 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "max_discount_percent": flt(profile.get("paris_max_discount_percent")),
                     "max_discount_percent_for_me": _discount_cap(profile),
                     "cash_move_cap": _cash_move_cap(profile), "is_manager": cint(_is_manager()),
-                    "cash_out_shift_limit": _shift_cash_out_limit(profile),
+                    "cash_out_shift_limit": _shift_cash_out_limit(profile), "gift_card_max": _gift_card_max(),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
                     "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company})))},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
@@ -1271,6 +1281,9 @@ def gift_card_issue(pos_profile: str, amount: str | float, mode_of_payment: str 
     amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
+    cap = _gift_card_max()
+    if amt > cap + 0.005:
+        fail("GIFT_CARD_LIMIT", f"a gift card holds at most {cap:g}")
     if customer and not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
     shift = _open_shift(profile)
@@ -1297,6 +1310,9 @@ def gift_card_topup(pos_profile: str, card_code: str, amount: str | float, mode_
     amt = _num(amount, "amount")
     if amt <= 0:
         fail("BAD_PAYLOAD", "amount must be more than 0")
+    cap = _gift_card_max()
+    if flt(card.balance) + amt > cap + 0.005:      # card row locked above: two top-ups at once are serialised
+        fail("GIFT_CARD_LIMIT", f"a gift card holds at most {cap:g}; {code} has {flt(card.balance):g}")
     shift = _open_shift(profile)
     out = _gift_card_money(profile, shift, code, amt, mode_of_payment or _cash_mode(profile, _mode_types(profile)), "Top Up", client_uuid)
     return dict(out, status="created")
