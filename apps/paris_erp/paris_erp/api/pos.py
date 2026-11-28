@@ -1466,11 +1466,14 @@ def gift_card_cancel_entry(entry: str):
     shift = frappe.db.get_value("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}, "name")
     if shift and lock_open_shift(shift) != "Open":
         shift = None
+    amount, card_code = frappe.db.get_value("PARIS Gift Card Entry", entry, ["amount", "gift_card"])
     balance = gift_card.cancel_entry(entry, pos_opening_entry=shift)
+    det = {"action": "gift card issue cancelled", "amount": flt(amount), "gift_card": card_code,
+           "before": {"entry": "active", "amount": flt(amount)}, "after": {"entry": "cancelled", "card_balance": balance}}
     if auth:
-        log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile,
-            details={"authority": auth.name, "action": "gift card issue cancelled", "before": {"entry": "active"},
-                     "after": {"entry": "cancelled", "card_balance": balance}})
+        log("cross_branch_approval", "PARIS Gift Card Entry", entry, reason=auth.reason, pos_profile=pos_profile, details=dict(det, authority=auth.name))
+    else:       # review 3 F3: every gift card cancel is a row of the owner's exceptions report
+        log("gift_card_cancel", "PARIS Gift Card Entry", entry, reason=None, pos_profile=pos_profile, details=det)
     return {"status": "cancelled", "entry": entry, "balance": balance, "shift": shift}
 
 

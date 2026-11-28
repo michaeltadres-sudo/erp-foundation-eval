@@ -1,4 +1,4 @@
-"""Pure rules of D-027 B (no Frappe; unit tested by tests/paris/test_pos_logic.py PU23-PU25): what a reason must be,
+"""Pure rules of D-027 B and review 3 F4 (no Frappe; unit tested by tests/paris/test_pos_logic.py PU23-PU26): what a reason must be,
 what "the same reason" means, and which timestamps belong to one day of the owner's exceptions report."""
 import datetime
 import re
@@ -18,14 +18,49 @@ PLACEHOLDER_WORDS = {"test", "tests", "testing", "tst", "asdf", "qwerty", "xxx",
                      "na", "none", "ok", "okay", "abc", "تجربة", "اختبار", "سبب"}
 
 
+# Review 3 F4: look-alike letters (Cyrillic / Greek) count as the Latin letter they imitate, so "тest" is "test".
+CONFUSABLES = str.maketrans({
+    "а": "a", "в": "b", "е": "e", "ё": "e", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p", "с": "c", "т": "t", "у": "y",
+    "х": "x", "і": "i", "ї": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "ɡ": "g", "һ": "h", "ӏ": "l", "ԛ": "q", "ԝ": "w",
+    "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
+    "ω": "w", "γ": "y", "μ": "u",
+})
+ZERO_WIDTH = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"), None)
+# Filler: words and phrases that say nothing, in English and Arabic, and runs of keys along a keyboard row.
+FILLER_WORDS = {"lorem", "ipsum", "dolor", "sit", "amet", "blah", "bla", "etc", "whatever", "something", "stuff", "nothing", "none",
+                "na", "nil", "null", "xyz", "foo", "bar", "baz", "hello", "hi", "حاجة", "اي", "أي", "كلام"}
+FILLER_PHRASES = ("no clear reason", "no reason at all", "no reason", "without reason", "for no reason", "lorem ipsum",
+                  "بدون سبب واضح", "بدون سبب", "لا يوجد سبب", "مفيش سبب", "من غير سبب")
+KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890")
+
+
 def normalize(text):
-    """Lower case, punctuation removed, spaces collapsed: what 'the same reason' compares."""
-    t = re.sub(r"[\W_]+", " ", _s(text).lower(), flags=re.UNICODE)
+    """NFKC, invisible characters removed, case folded, look-alike letters mapped, punctuation removed, spaces
+    collapsed: what 'the same reason' compares and what the rules read."""
+    import unicodedata
+
+    t = unicodedata.normalize("NFKC", _s(text)).translate(ZERO_WIDTH).casefold().translate(CONFUSABLES)
+    t = re.sub(r"[\W_]+", " ", t, flags=re.UNICODE)
     return " ".join(t.split())
 
 
+def _keyboard_run(w):
+    return len(w) >= 3 and any(w in row or w in row[::-1] for row in KEYBOARD_ROWS)
+
+
+def real_word(w):
+    """2+ letters, not one letter repeated, not a placeholder / filler word, not a run of keys along a keyboard row."""
+    letters = [c for c in w if c.isalpha()]
+    return (len(letters) >= 2 and len(set(letters)) >= 2 and w not in PLACEHOLDER_WORDS and w not in FILLER_WORDS
+            and not _keyboard_run(w))
+
+
+MIN_REAL_WORDS = 3
+
+
 def problem(text, min_len=10):
-    """None when the reason is acceptable, else (code, message)."""
+    """None when the reason is acceptable, else (code, message). Residual risk (review 3 F4): a person can still write
+    three real but meaningless words; the owner's daily review of the exceptions report is the real control."""
     raw = _s(text).strip()
     if len(raw) < min_len:
         return ("REASON_REQUIRED", f"write the reason (at least {min_len} characters)")
@@ -35,11 +70,13 @@ def problem(text, min_len=10):
         return ("REASON_QUALITY", "the reason is one character or a short pattern repeated; write what happened and why")
     if norm in PLACEHOLDERS or all(w in PLACEHOLDER_WORDS for w in norm.split()):
         return ("REASON_QUALITY", "the reason is a placeholder; write what happened and why")
-    words = {w for w in norm.split() if len(w) >= 2 and not w.isdigit()}
-    if len(words) < 2:
-        return ("REASON_QUALITY", "the reason needs at least two words; write what happened and why")
-    if len(words - PLACEHOLDER_WORDS) < 1:
-        return ("REASON_QUALITY", "the reason is a placeholder; write what happened and why")
+    rest = f" {norm} "
+    for ph in FILLER_PHRASES:
+        rest = rest.replace(f" {normalize(ph)} ", " ")
+    words = {w for w in rest.split() if real_word(w)}
+    if len(words) < MIN_REAL_WORDS:
+        return ("REASON_QUALITY", f"the reason needs at least {MIN_REAL_WORDS} real words (not filler, placeholders or keyboard runs); "
+                                  "write what happened and why")
     return None
 
 

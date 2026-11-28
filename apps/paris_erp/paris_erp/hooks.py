@@ -76,9 +76,13 @@ doc_events = {
     "Role Profile": {
         "validate": "paris_erp.roles.validate_role_profile",
     },
+    "Has Role": {
+        "validate": "paris_erp.roles.validate_has_role",          # review 3 F2: a role row saved on its own
+    },
     # review 2, P01 / P02, D-027: no stock document by branch staff (branch.guard_stock_document)
     **{dt: {ev: "paris_erp.branch.guard_stock_document" for ev in ("validate", "before_submit", "before_cancel", "on_trash")}
-       for dt in ("Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request")},
+       for dt in ("Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation", "Purchase Receipt", "Material Request",
+                  "Pricing Rule", "Pick List")},                # review 3 F5: prices and picking are not made by branch staff
 }
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
@@ -126,3 +130,18 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
 after_request = ["paris_erp.audit_access.after_request"]
+
+# Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
+override_whitelisted_methods = {
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": "paris_erp.overrides.closing_get_invoices",
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening": "paris_erp.overrides.closing_make_from_opening",
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_cashiers": "paris_erp.overrides.closing_get_cashiers",
+    "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.get_pos_invoices": "paris_erp.overrides.merge_log_get_pos_invoices",
+    "frappe.desk.query_report.run": "paris_erp.overrides.query_report_run",
+    "frappe.desk.query_report.export_query": "paris_erp.overrides.query_report_export_query",
+    "frappe.core.doctype.prepared_report.prepared_report.make_prepared_report": "paris_erp.overrides.prepared_report_make",
+    "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state": "paris_erp.overrides.prepared_report_queued",
+    "frappe.desk.reportview.export_query": "paris_erp.overrides.reportview_export_query",
+    "frappe.desk.reportview.get_sidebar_stats": "paris_erp.overrides.reportview_sidebar_stats",
+    "frappe.desk.listview.get_group_by_count": "paris_erp.overrides.listview_group_by_count",
+}

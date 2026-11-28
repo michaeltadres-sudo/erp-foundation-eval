@@ -38,6 +38,34 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Independent review 3 / 4 fixes (F1-F6) — implementation on `paris-audit`
+- **F1 every API route.** `blind.method_of` reads the method of `/api/method`, `/api/v1/method`, `/api/v2/method` and
+  `/api/v2/method/<doctype>/<method>`; resources of `/api/resource`, `/api/v1/resource`, `/api/v2/document` and
+  `/api/v2/doctype/<dt>/count`. Enforced **at the method** too: `hooks.override_whitelisted_methods` points the ERPNext
+  closing helpers (get_invoices, make_closing_entry_from_opening, get_cashiers, merge-log get_pos_invoices), the report
+  methods (query_report.run / export_query, prepared_report make / queued) and the export / group-by / sidebar methods
+  to `paris_erp/overrides.py`, which applies `blind.check_method` and then runs the original (still whitelisted for the
+  same HTTP methods). Frappe resolves overrides in v1 and v2 alike. A branch user is also refused `/api/v2/mcp` (off by
+  default in Frappe).
+- **F2 cashier roles.** PARIS Cashier combines only with `roles.CASHIER_ALLOWED_ROLES` (PARIS Branch Manager, plus All /
+  Guest / Desk User): User (any route), a Has Role row saved on its own, Role Profile, POS Profile listing →
+  `[CASHIER_ROLES]`. No System Manager exemption for a PARIS Cashier holder. **PARIS Branch Manager is on the list on
+  purpose** (managers sell and approve through the cashier screen; the role is branch-restricted): lead to confirm.
+- **F3 controls in the report.** `enable_cash_difference_posting` is permission level 1 (System Manager), changed only
+  with a new reason and logged as `limit_change` (before / after). A refused attempt by anyone else to change a POS
+  Profile limit or a PARIS Settings control is refused explicitly and logged (`control_change_refused`, committed on its
+  own). New report events: `gift_card_cancel`, `cash_move_cancel`, `credit_limit_change` (no reason is asked for these
+  three today; they are logged with before / after).
+- **F4 reasons.** NFKC, invisible characters removed, Cyrillic / Greek look-alikes mapped to Latin; filler words and
+  phrases (English / Arabic: lorem ipsum, no clear reason, بدون سبب ...), keyboard runs (asdf, qwer, hjkl, sdfg ...), a
+  word of one repeated letter; **at least three real words**. Residual risk: three real but meaningless words still
+  pass; the owner's daily review of the report remains the real control.
+- **F5** Pricing Rule and Pick List are refused to branch staff (`[BRANCH_STOCK_GUARD]`).
+- **F6** digest builds of one day are serialised by a named DB lock held until commit, with a rollback-and-retry on a
+  deadlock / duplicate: concurrent builds give one digest and no error.
+- **Recorded only:** F7 customer bulk list (D-029 #2, offline design); F9 a manager's exceptional discount is
+  self-approved (owner decision needed).
+
 ## Owner decisions D-029, 28 Nov 2026 17:37 — implementation on `paris-audit`
 1. **A discount above the cashier cap needs a clear reason**, a manager's included. `submit_invoice` /
    `sync_offline` take `discount_reason`; above the cashier cap (any line, the invoice discount or the effective

@@ -38,12 +38,14 @@ BLOCKED_METHODS = {
     "erpnext.accounts.doctype.pos_invoice_merge_log.pos_invoice_merge_log.get_pos_invoices",
     "erpnext.accounts.report.pos_register.pos_register.get_pos_invoices",
     "frappe.desk.reportview.get_group_by_count",
+    "frappe.desk.listview.get_group_by_count",
     "frappe.desk.reportview.get_sidebar_stats",
     "frappe.desk.reportview.export_query",
     "frappe.desk.query_report.export_query",
 }
-REPORT_METHODS = {"frappe.desk.query_report.run", "frappe.desk.query_report.background_enqueue_run",
-                  "frappe.desk.query_report.get_prepared_report_result", "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state"}
+REPORT_METHODS = {"frappe.desk.query_report.run", "frappe.desk.query_report.background_enqueue_run", "frappe.desk.query_report.export_query",
+                  "frappe.desk.query_report.get_prepared_report_result", "frappe.core.doctype.prepared_report.prepared_report.get_reports_in_queued_state",
+                  "frappe.core.doctype.prepared_report.prepared_report.make_prepared_report"}
 REPORT_MODULES = {"Accounts", "Selling"}
 PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_format.download_multi_pdf",
                  "frappe.www.printview.get_html_and_style", "frappe.www.printview.get_rendered_raw_commands",
@@ -71,9 +73,34 @@ def _text(value):
     return value if isinstance(value, str) else json.dumps(value, default=str)
 
 
+RESOURCE_PREFIXES = ("/api/resource/", "/api/v1/resource/", "/api/v2/document/", "/api/v2/doctype/")
+METHOD_PREFIXES = ("/api/method/", "/api/v1/method/", "/api/v2/method/")
+
+
+def method_of(path, fd):
+    """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
+    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd."""
+    for prefix in METHOD_PREFIXES:
+        if path.startswith(prefix):
+            rest = unquote(path[len(prefix):]).strip("/")
+            if prefix == "/api/v2/method/" and "/" in rest:
+                dt, meth = rest.split("/", 1)
+                if dt == "run_doc_method":
+                    return rest
+                try:
+                    from frappe.modules.utils import load_doctype_module
+
+                    return load_doctype_module(dt).__name__ + "." + meth
+                except Exception:  # noqa: BLE001  (an unknown doctype: Frappe refuses the call itself)
+                    return rest
+            return rest
+    cmd = fd.get("cmd")
+    return cmd if isinstance(cmd, str) else ""
+
+
 def _doctype_of(path, fd):
     dt = fd.get("doctype") or fd.get("ref_doctype")
-    for prefix in ("/api/resource/", "/api/v2/document/", "/api/v2/doctype/"):
+    for prefix in RESOURCE_PREFIXES:
         if path.startswith(prefix):
             dt = unquote(path[len(prefix):].split("/")[0])
     return dt if isinstance(dt, str) else None
@@ -110,6 +137,8 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 # Review 2 #7 (C01) / D-025 Q8: the PARIS limits on a POS Profile are permission level 1 (System Manager). Frappe drops
 # a lower-level write of them silently; a request that would change one is refused explicitly instead.
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
+# Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance")
 
 
 def _limit_change(path, fd):
@@ -136,12 +165,62 @@ def _limit_change(path, fd):
         name = fd.get("name")
     else:
         values = fd
-        parts = path.split("/")
-        name = unquote(parts[4]) if path.startswith("/api/resource/") and len(parts) > 4 else fd.get("name")
-    if dt != "POS Profile" or not any(f in values for f in LIMIT_FIELDS):
+        name = fd.get("name")
+        for prefix in RESOURCE_PREFIXES[:3]:
+            if path.startswith(prefix):
+                rest = path[len(prefix):].strip("/").split("/")
+                name = unquote(rest[1]) if len(rest) > 1 else name
+    fields = LIMIT_FIELDS if dt == "POS Profile" else (SETTINGS_FIELDS if dt == "PARIS Settings" else ())
+    if not fields or not any(f in values for f in fields):
         return False
-    stored = frappe.db.get_value("POS Profile", name, list(LIMIT_FIELDS), as_dict=True) if name and frappe.db.exists("POS Profile", name) else {}
-    return any(f in values and (not stored or abs(flt(values.get(f)) - flt(stored.get(f))) > 1e-9) for f in LIMIT_FIELDS)
+    if dt == "PARIS Settings":
+        stored = {f: frappe.db.get_single_value("PARIS Settings", f) for f in fields}
+    else:
+        stored = frappe.db.get_value("POS Profile", name, list(fields), as_dict=True) if name and frappe.db.exists("POS Profile", name) else {}
+    changed = {f: values.get(f) for f in fields if f in values and (not stored or abs(flt(values.get(f)) - flt(stored.get(f))) > 1e-9)}
+    if changed:
+        frappe.local.paris_refused_control = {"doctype": dt, "name": name or dt, "before": {f: (stored or {}).get(f) for f in changed},
+                                              "after": changed}
+    return bool(changed)
+
+
+def _log_refused_control():
+    """Review 3 F3: a refused attempt to change a PARIS limit or control is itself an exception for the owner: logged
+    (control_change_refused, before / attempted after) and committed on its own, then the request is refused."""
+    info = getattr(frappe.local, "paris_refused_control", None)
+    if not info:
+        return
+    try:
+        from paris_erp.audit_log import log
+
+        log("control_change_refused", info["doctype"], info["name"], reason=None,
+            pos_profile=info["name"] if info["doctype"] == "POS Profile" else None,
+            details={"before": info["before"], "after": info["after"], "refused": True})
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt survives the refusal
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+
+
+def check_method(cmd, fd, user=None):
+    """The method-level rules, used by before_request (every route) AND by the wrappers of paris_erp/overrides.py that
+    replace the ERPNext / Frappe methods themselves (override_whitelisted_methods; review 3 F1: enforced at the target,
+    whatever the URL)."""
+    user = user or frappe.session.user
+    if not user or user in ("Guest", "Administrator") or not cmd or not B.is_restricted(user):
+        return
+    fd = fd or {}
+    if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
+        _refuse(_("Report {0}").format(fd.get("report_name")))
+    if cmd in CLOSING_HELPERS:
+        prof = fd.get("pos_profile")
+        if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
+            _refuse(cmd)
+    if not is_blind(user):
+        return
+    if cmd in BLOCKED_METHODS:
+        _refuse(cmd)
+    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
+        _refuse(_("Report {0}").format(fd.get("report_name")))
 
 
 def before_request():
@@ -157,25 +236,20 @@ def before_request():
     if not (path.startswith("/api/") or path.startswith("/printview")):
         return
     fd = frappe.local.form_dict or {}
-    cmd = path[len("/api/method/"):] if path.startswith("/api/method/") else (fd.get("cmd") or "")
+    cmd = method_of(path, fd)
     if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
             and _limit_change(path, fd)):
+        _log_refused_control()
         frappe.local.message_log = []
-        frappe.throw(_("[PERMISSION] The PARIS limits of a POS Profile are set by the owner (System Manager) only."), frappe.PermissionError)
+        frappe.throw(_("[PERMISSION] The PARIS limits and controls (POS Profile limits, PARIS Settings) are set by the owner "
+                       "(System Manager) only."), frappe.PermissionError)
     if not B.is_restricted(user):
         return
-    if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
-        _refuse(_("Report {0}").format(fd.get("report_name")))
-    if cmd in CLOSING_HELPERS:
-        prof = fd.get("pos_profile")
-        if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
-            _refuse(cmd)
+    if path.startswith("/api/v2/mcp"):
+        _refuse("/api/v2/mcp")
+    check_method(cmd, fd, user)
     if not is_blind(user):
         return
-    if cmd in BLOCKED_METHODS:
-        _refuse(cmd)
-    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
-        _refuse(_("Report {0}").format(fd.get("report_name")))
     dt = _doctype_of(path, fd)
     if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
         _refuse(_("Printing a {0}").format(dt))

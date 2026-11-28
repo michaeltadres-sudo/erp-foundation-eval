@@ -15,7 +15,7 @@ from paris_erp import reason as RQ
 PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
-SETTINGS_FIELDS = ("cash_out_shift_limit", "gift_card_max_balance")
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance")   # review 3 F3: the posting flag too
 SETTINGS_REASON = "limit_change_reason"
 EVENT = "limit_change"
 

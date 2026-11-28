@@ -38,6 +38,10 @@ LABELS = {
     "cross_branch_approval": "Action for another branch (branch authority)",
     "authority_change": "Branch authority granted / changed",
     "cash_limit_approval": "Cash move above the limit decided",
+    "control_change_refused": "Refused attempt to change a limit or control",
+    "gift_card_cancel": "Gift card issue / top-up cancelled",
+    "cash_move_cancel": "Posted cash move cancelled",
+    "credit_limit_change": "Customer credit limit changed",
 }
 
 
@@ -97,29 +101,46 @@ def daily_exceptions(day: str | None = None):
     return {"day": str(d), "count": len(rows), "rows": rows}
 
 
-def build_digest(day):
-    """Write (or rewrite) the one digest of that day from the log; returns its name."""
-    d = getdate(day)
+def _write_digest(d):
     rows = collect(d)
     values = {"rows": json.dumps(rows, default=str, ensure_ascii=False, indent=1), "row_count": len(rows),
               "generated_on": now_datetime(), "generated_by": frappe.session.user}
     name = frappe.db.get_value(DIGEST, {"day": d}, "name", for_update=True)
-    if name:
-        doc = frappe.get_doc(DIGEST, name)
-        doc.update(values)
-    else:
-        doc = frappe.get_doc(dict(values, doctype=DIGEST, day=d))
+    doc = frappe.get_doc(DIGEST, name) if name else frappe.get_doc(dict(values, doctype=DIGEST, day=d))
+    doc.update(values)
     doc.flags.ignore_permissions = True
     doc.flags.paris_exceptions_digest = True
-    try:
-        doc.save() if name else doc.insert()
-    except frappe.DuplicateEntryError:       # written by a parallel run a moment ago: rewrite that one
-        doc = frappe.get_doc(DIGEST, frappe.db.get_value(DIGEST, {"day": d}, "name"))
-        doc.update(values)
-        doc.flags.ignore_permissions = True
-        doc.flags.paris_exceptions_digest = True
-        doc.save()
+    doc.save() if name else doc.insert()
     return doc.name
+
+
+def build_digest(day):
+    """Write (or rewrite) the one digest of that day from the log, and commit it; returns its name.
+
+    Review 3 F6: builds of the same day at the same moment (the scheduler and the owner, or several owners) are
+    serialised by a named database lock (GET_LOCK) held until the digest is committed, so the second build reads the
+    first one and rewrites it: no duplicate, no deadlock. A deadlock or a duplicate that still happens (another path,
+    lock timeout) is retried after a rollback, up to 5 times. This runs in its own request / job, so the commit and the
+    rollback concern the digest only."""
+    import random
+    import time
+
+    d = getdate(day)
+    key = f"paris_digest:{frappe.local.site}:{d}"
+    for attempt in range(5):
+        got = frappe.db.sql("SELECT GET_LOCK(%s, %s)", (key, 60))
+        try:
+            name = _write_digest(d)
+            frappe.db.commit()  # nosemgrep: the digest is the whole work of this request / job
+            return name
+        except (frappe.QueryDeadlockError, frappe.DuplicateEntryError, frappe.QueryTimeoutError):
+            frappe.db.rollback()
+            if attempt == 4:
+                raise
+            time.sleep(0.2 + random.random() * 0.5)
+        finally:
+            if got and got[0][0] == 1:
+                frappe.db.sql("SELECT RELEASE_LOCK(%s)", (key,))
 
 
 def scheduled_digest():
