@@ -254,7 +254,9 @@ def sale(lines, payments, profile=PROFILE, **extra):
 
 def offline(lines, payments, **extra):
     """An offline sale as the cashier screen queues it: marked offline, with the time it was made."""
-    extra.setdefault("offline_created_at", now(-5))
+    # now(), not a few seconds back: on a fast runner the shift may have opened less than 5 s earlier, and a sale from
+    # before the shift opened is (correctly) kept for review as BEFORE_SHIFT. The future tolerance is 5 minutes.
+    extra.setdefault("offline_created_at", now())
     return sale(lines, payments, offline=1, **extra)
 
 
