@@ -32,6 +32,17 @@ with sync_playwright() as p:
     pg.goto(base + "/app/posapp", wait_until="networkidle")
     pg.wait_for_timeout(8000)
     pg.screenshot(path=f"{out}_1_loaded.png")
+    try:
+        pg.get_by_text("TEST-M01", exact=False).first.wait_for(timeout=45000)
+    except Exception:  # noqa: BLE001
+        print("INFO items did not appear; page text:", pg.inner_text("body")[:700].replace("\n", " | "))
+        for t in ("Search", "Home"):
+            try:
+                pg.get_by_text(t, exact=True).first.click(timeout=3000)
+                pg.wait_for_timeout(4000)
+                print("INFO after tapping", t, ":", pg.inner_text("body")[:500].replace("\n", " | "))
+            except Exception as e:  # noqa: BLE001
+                print("INFO cannot tap", t, str(e)[:80])
     for n in range(3):
         stage[0] = f"tap item {n+1}"
         try:
@@ -49,6 +60,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(5000)
     pg.screenshot(path=f"{out}_3_pay.png")
     dialogs = pg.locator(".modal.show .modal-title, .modal.show .msgprint").all_inner_texts()
+    print("INFO final page text:", pg.inner_text("body")[:500].replace("\n", " | "))
     print("INFO dialogs", [d.strip()[:120] for d in dialogs])
     b.close()
 for x in bad:
