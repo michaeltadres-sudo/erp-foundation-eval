@@ -74,6 +74,9 @@ JavaScript needs **no build step and no asset copy**. Chosen: plain JS. `scripts
 - The payable total assumes ERPNext's rounded total (whole pounds, banker's rounding on .5), as on the TEST site.
 - Returns, cash moves, gift card and loyalty need the internet (no offline queue for them in the contract).
 - Selling gift cards and approving cash moves are API-only (no screen in v1).
+- Server defect found by U15b (run 46109518716): a return of a sale whose earned loyalty points were later redeemed is
+  still refused by ERPNext ("Loyalty Points earned has been redeemed"), although the contract says the PARIS return
+  path handles it. The screen shows the reason in Arabic (`LOYALTY_POINTS_USED`). For developer B.
 - Offline reload needs one online visit first on that browser, and HTTPS (or localhost).
 - Stock shown offline is the last cached value minus this device's own sales.
 - Customer list is the whole customer table in the cache (fine for TEST; large real lists need paging).
