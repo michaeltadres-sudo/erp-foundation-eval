@@ -8,6 +8,8 @@ app_license = "Proprietary, internal use only (see docs/PARIS_APP_PLAN.md, licen
 required_apps = ["erpnext"]
 
 after_install = "paris_erp.install.after_install"
+after_migrate = "paris_erp.install.after_migrate"
+after_uninstall = "paris_erp.install.after_uninstall"
 
 # Exported/imported with `bench export-fixtures` / install / migrate.
 # Every field carries module "PARIS ERP", so `uninstall-app` removes it again.
@@ -24,12 +26,23 @@ doctype_js = {
 # happens in before_submit and the reversal in before_cancel.
 doc_events = {
     "POS Closing Entry": {
-        "before_submit": "paris_erp.cash_difference.before_submit",
+        # drawer first: it puts the shift's cash moves and gift-card cash into the expected amount the desk sent.
+        "before_submit": ["paris_erp.drawer.closing_before_submit", "paris_erp.cash_difference.before_submit"],
         "on_submit": "paris_erp.cash_difference.on_submit",
         "before_cancel": "paris_erp.cash_difference.before_cancel",
         "on_cancel": "paris_erp.cash_difference.on_cancel",
     },
     "Journal Entry": {
-        "before_cancel": "paris_erp.cash_difference.block_direct_je_cancel",
+        "before_cancel": ["paris_erp.cash_difference.block_direct_je_cancel", "paris_erp.gift_card.block_direct_je_cancel"],
+    },
+    # Price history for offline sales (pricing.py).
+    "Item Price": {
+        "on_update": "paris_erp.pricing.log_change",
+    },
+    # Cashier API (docs/PARIS_POS_API.md): a Gift Card payment is valid only through the API; cancel gives it back.
+    "Sales Invoice": {
+        "before_submit": ["paris_erp.gift_card.block_direct_gift_card_payment", "paris_erp.returns.before_submit"],
+        "before_cancel": "paris_erp.returns.before_cancel",
+        "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },
 }

@@ -7,7 +7,7 @@ import frappe
 SETTINGS = "PARIS Settings"
 FEATURE_FIELD = "enable_cash_difference_posting"
 _KEEP = ("fieldname", "fieldtype", "label", "options", "description", "insert_after", "read_only", "no_copy",
-         "search_index", "module", "allow_on_submit")
+         "search_index", "module", "allow_on_submit", "unique", "print_hide", "default")
 
 
 def custom_field_defs():
@@ -54,7 +54,32 @@ def ensure_indexes():
         frappe.db.set_value("Property Setter", name, "module", "PARIS ERP")
 
 
+# Approves cash moves above the POS Profile cap. Deliberately not "Sales Manager": ERPNext 16 lets only Sales Manager
+# open and close a POS shift, so every cashier holds that role and could approve their own cash out.
+APPROVER_ROLE = "PARIS Branch Manager"
+
+
+def ensure_roles():
+    if not frappe.db.exists("Role", APPROVER_ROLE):
+        frappe.get_doc({"doctype": "Role", "role_name": APPROVER_ROLE, "desk_access": 1}).insert(ignore_permissions=True)
+
+
 def after_install():
     ensure_custom_fields()
     ensure_settings_default()
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
+    ensure_roles()
+
+
+def after_migrate():
+    ensure_roles()
+
+
+def after_uninstall():
+    """Rebuild the "Installed Applications" table once the removal is committed. Frappe rebuilds it inside the uninstall
+    transaction from the cached `installed_apps` default; a worker that re-reads the old (still committed) value into the
+    cache at that moment makes it list paris_erp again (seen in the paris-erp workflow after its stop/start step).
+    After the commit, the cache can only be refilled with the new value."""
+    frappe.clear_cache()
+    frappe.get_single("Installed Applications").update_versions()
+    frappe.db.commit()

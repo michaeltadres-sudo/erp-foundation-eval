@@ -1,0 +1,122 @@
+{
+ "actions": [],
+ "autoname": "format:PGE-{######}",
+ "creation": "2026-11-28 12:00:00.000000",
+ "description": "Ledger of a PARIS gift card: issue, top-up, redemption and reversal. Written only by the cashier API.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "gift_card",
+  "entry_type",
+  "amount",
+  "balance_after",
+  "posting_date",
+  "mode_of_payment",
+  "pos_profile",
+  "pos_opening_entry",
+  "sales_invoice",
+  "journal_entry",
+  "client_uuid"
+ ],
+ "fields": [
+  {
+   "fieldname": "gift_card",
+   "fieldtype": "Link",
+   "label": "Gift Card",
+   "options": "PARIS Gift Card",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "entry_type",
+   "fieldtype": "Select",
+   "label": "Entry Type",
+   "options": "Issue\nTop Up\nRedeem\nReversal\nReturn\nIssue Cancelled",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Positive adds to the balance, negative takes from it."
+  },
+  {
+   "fieldname": "balance_after",
+   "fieldtype": "Currency",
+   "label": "Balance After",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting Date",
+   "reqd": 1,
+   "default": "Today"
+  },
+  {
+   "fieldname": "mode_of_payment",
+   "fieldtype": "Link",
+   "label": "Mode of Payment",
+   "options": "Mode of Payment"
+  },
+  {
+   "fieldname": "pos_profile",
+   "fieldtype": "Link",
+   "label": "POS Profile",
+   "options": "POS Profile"
+  },
+  {
+   "fieldname": "pos_opening_entry",
+   "fieldtype": "Link",
+   "label": "POS Opening Entry",
+   "options": "POS Opening Entry",
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "search_index": 1
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Journal Entry",
+   "options": "Journal Entry"
+  },
+  {
+   "fieldname": "client_uuid",
+   "fieldtype": "Data",
+   "label": "Client UUID",
+   "unique": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-11-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Gift Card Entry",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "gift_card",
+ "track_changes": 1
+}

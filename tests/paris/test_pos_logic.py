@@ -1,0 +1,124 @@
+"""Unit tests PU1-PU12 on paris_erp/pos_logic.py (pure rules of the cashier API, docs/PARIS_POS_API.md).
+pos_logic is pure Python, so these run without Frappe:  python3 -m pytest -v tests/paris/test_pos_logic.py"""
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp"))
+from paris_erp import pos_logic as L  # noqa: E402
+
+
+def pay(mode, amount, kind="Cash"):
+    return {"mode_of_payment": mode, "type": kind, "amount": amount}
+
+
+@pytest.mark.parametrize("phone", ["01012345678", "01112345678", "01212345678", "01512345678"])
+def test_PU1_valid_egyptian_mobiles(phone):
+    assert L.valid_phone(phone)
+
+
+@pytest.mark.parametrize("phone", ["", None, "0101234567", "010123456789", "01312345678", "02012345678",
+                                   "+201012345678", "0101234567a", "1012345678"])
+def test_PU2_invalid_phones(phone):
+    assert not L.valid_phone(phone)
+
+
+def test_PU3_normalize_spaces_dashes_and_arabic_digits():
+    assert L.normalize_phone(" 010-1234 5678 ") == "01012345678"
+    assert L.normalize_phone("٠١٠١٢٣٤٥٦٧٨") == "01012345678"
+    assert L.normalize_phone(None) == ""
+
+
+def test_PU4_discount_within_limit_ok():
+    assert L.discount_errors([10, 0], 0, 1000, 950, 15) == []
+
+
+def test_PU5_line_discount_over_limit():
+    errs = L.discount_errors([20], 0, 100, 80, 15)
+    assert len(errs) == 1 and "line 1" in errs[0]
+
+
+def test_PU6_invoice_discount_over_limit():
+    errs = L.discount_errors([0], 16, 100, 84, 15)
+    assert errs and "invoice" in errs[0]
+
+
+def test_PU7_combined_effective_discount_over_limit():
+    # 10 % on the line and 10 % on the invoice is 19 % of the list total
+    errs = L.discount_errors([10], 10, 100, 81, 15)
+    assert errs and "total" in errs[-1]
+
+
+def test_PU8_no_limit_set_means_zero():
+    assert L.discount_errors([1], 0, 100, 99, None)
+    assert L.discount_errors([0], 0, 100, 100, None) == []
+
+
+def test_PU9_split_payment_with_cash_change():
+    r = L.settle(450, [pay("TEST Card", 100, "Bank"), pay("Cash", 400)])
+    assert (r["paid"], r["change"], r["unpaid"], r["code"]) == (500.0, 50.0, 0.0, None)
+
+
+def test_PU10_change_only_from_cash():
+    r = L.settle(450, [pay("TEST Card", 500, "Bank")])
+    assert r["code"] == "PAYMENT_TOO_HIGH"
+
+
+def test_PU11_unpaid_is_credit_and_extra_paid_counts():
+    r = L.settle(500, [pay("Cash", 100)], extra_paid=150)
+    assert (r["paid"], r["change"], r["unpaid"], r["code"]) == (250.0, 0.0, 250.0, None)
+
+
+def test_PU12_negative_payment_refused():
+    assert L.settle(100, [pay("Cash", -1)])["code"] == "BAD_PAYLOAD"
+
+
+def test_PU13_returnable_qty():
+    assert L.returnable_qty(3, 1) == 2
+    assert L.returnable_qty(1, 1) == 0
+    assert L.return_error(1, 0, 2) and L.return_error(2, 1, 1) is None and L.return_error(1, 0, 0)
+
+
+def test_PU14_rounding_half_up():
+    assert L.money(2.675) == 2.68 and L.money(19.996000000001) == 20.0
+
+
+# ---- review finding 1: a return refunds each payment share to where it came from ----
+def test_PU15_full_return_refund_split():
+    r = L.refund_split(orig_total=440, gift_paid=100, points_redeemed=10, conversion=1, prev_returned=0, prev_gift=0, prev_points=0,
+                       this_total=440)
+    assert (r["gift"], r["points"], r["loyalty"], r["rest"]) == (100.0, 10, 10.0, 330.0)
+
+
+def test_PU16_two_half_returns_add_up():
+    a = L.refund_split(440, 100, 10, 1, 0, 0, 0, 220)
+    b = L.refund_split(440, 100, 10, 1, 220, a["gift"], a["points"], 220)
+    assert (a["gift"], a["points"], a["rest"]) == (50.0, 5, 165.0)
+    assert (a["gift"] + b["gift"], a["points"] + b["points"], a["rest"] + b["rest"]) == (100.0, 10, 330.0)
+
+
+def test_PU17_plain_cash_sale_refunds_all_as_rest():
+    r = L.refund_split(300, 0, 0, 1, 0, 0, 0, 100)
+    assert (r["gift"], r["points"], r["loyalty"], r["rest"]) == (0.0, 0, 0.0, 100.0)
+
+
+def test_PU18_thirds_never_drift():
+    prev_ret, prev_gift, gifts = 0, 0, []
+    for _ in range(3):
+        r = L.refund_split(300, 100, 0, 1, prev_ret, prev_gift, 0, 100)
+        gifts.append(r["gift"])
+        prev_ret, prev_gift = prev_ret + 100, prev_gift + r["gift"]
+    assert round(sum(gifts), 2) == 100.0 and all(g >= 0 for g in gifts)
+
+
+# ---- review finding 2: offline_created_at must be plausible ----
+def test_PU19_offline_time_checks():
+    now = "2026-11-28 12:00:00"
+    start = "2026-11-28 09:00:00"
+    assert L.offline_time_problem("2026-11-28 11:00:00", now, start) is None
+    assert L.offline_time_problem("2026-11-28 12:30:00", now, start) == "future"
+    assert L.offline_time_problem("2026-11-28 08:59:00", now, start) == "before_shift"
+    assert L.offline_time_problem("2026-11-27 23:00:00", now, None) == "other_day"
+    assert L.offline_time_problem(None, now, start) == "missing"
+    assert L.offline_time_problem("not a date", now, start) == "missing"
