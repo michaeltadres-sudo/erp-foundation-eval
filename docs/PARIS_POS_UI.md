@@ -9,7 +9,6 @@ TEST data only. No paid service, no external CDN.
 | `apps/paris_erp/paris_erp/paris_erp/page/paris_pos/paris_pos.{json,js,css}` | the desk page (plain JavaScript) |
 | `apps/paris_erp/paris_erp/public/js/paris_pos_sw.js` | service worker: keeps the page loadable without internet |
 | `apps/paris_erp/paris_erp/sw.py` + `hooks.page_renderer` | serves the worker at `/paris-pos-sw.js` |
-| `apps/paris_erp/paris_erp/api/shift.py` | `open_shift`, `shift_summary`, `close_shift` (contract gap, below) |
 | `tests/paris/pos_ui_e2e.py`, `tests/paris/pos_ui_setup.py` | Playwright e2e (U01-U19) and its TEST masters |
 | `.github/workflows/paris-pos-ui.yml` | `static` on push; `e2e` on manual dispatch |
 
@@ -30,16 +29,20 @@ JavaScript needs **no build step and no asset copy**. Chosen: plain JS. `scripts
 - Tabs: several open invoices; a new tab parks the current one. Tabs and their lines are kept on the device
   (localStorage at once, IndexedDB shortly after) and survive a reload. Paying closes only the paid tab.
 - Number pad: quantity, line discount %, price (turned into a discount; never above the list price), invoice discount
-  %. Above `max_discount_percent` the entry is refused with the `DISCOUNT_OVER_LIMIT` message and the old value stays.
+  %. Above the caller's cap (`max_discount_percent_for_me`: cashier or PARIS Branch Manager) the entry is refused with
+  the `DISCOUNT_OVER_LIMIT` message and the old value stays.
 - Notes per line and per invoice.
 - Customer: search cached customers by name or mobile, or a new one (name + mobile checked against
   `^01[0125][0-9]{8}$`). Balance and credit limit: live from `customer_balance` online; offline the cached values with
-  "آخر تحديث".
+  "آخر تحديث". A new customer has no credit until a manager sets a limit (owner decision 1): the screen warns, the
+  server refuses online (`CREDIT_LIMIT`), and an offline credit sale is kept and logged at sync.
 - Payment: every profile mode except Gift Card, plus gift card (code, balance check, amount) and loyalty points;
   change and the credit remainder are shown. Gift card and loyalty are disabled offline with the reason shown.
 - Server refusals are shown in Arabic by code (table `AR` in `paris_pos.js`), with the code and server text in small print.
 - Returns (online): by number, or by date (+ mobile); choose quantities per line; refund mode Cash.
-- Cash in/out (online) with a reason; the server decides (`REASON_REQUIRED`).
+- Cash in/out (online): reason from the fixed list `PARIS Cash Move Reason` for that direction (read with
+  `frappe.client.get_list`), free note; the server decides (`REASON_REQUIRED`, `REASON_UNKNOWN`). Above
+  `cash_move_cap` the move waits for a manager (shown as such); a waiting move blocks the closing.
 - WhatsApp button on the finished sale calls the stub `queue_whatsapp_invoice` (nothing is sent).
 - 80 mm receipt (`@page size 80mm`), with the customer's name and mobile; offline receipts say "غير مُرحّلة".
 
@@ -53,22 +56,24 @@ JavaScript needs **no build step and no asset copy**. Chosen: plain JS. `scripts
 - Offline the screen applies the server's credit rules itself (name + valid mobile, profile allows credit) and only
   **warns** when cached balance + unsent credit + this sale is over the limit (owner decision 28 Nov).
 - Sync panel: pending, review and refused entries with the server's code (e.g. `CREDIT_LIMIT_EXCEEDED`) and Sync Issue.
-- **Page reload without internet**: `/paris-pos-sw.js` (scope `/desk/paris-pos` only) keeps the page HTML, `/assets`,
+- **Page reload without internet**: the Page is a `system_page`, so Frappe 16 keeps its URL bare (`/desk/paris-pos`;
+  otherwise the desk writes the module shell into it, `/desk/paris-erp/paris-pos`, outside the worker's scope; seen in
+  run 46108624125). `/paris-pos-sw.js` (scope `/desk/paris-pos` only) keeps the page HTML, `/assets`,
   `/files` and the Page doctype description. Its cache name carries the build version; older caches are deleted on
   activate. Service workers need HTTPS or localhost (the Codespace URL is HTTPS).
 
-## Contract gap: shift
-`docs/PARIS_POS_API.md` has no shift methods (bootstrap only reports `open_shift`), and the cashier cannot compute the
-expected cash alone (gift-card cash is in `PARIS Gift Card Entry`, readable by Accounts Manager only). `api/shift.py`
-adds three thin methods that reuse the contract's checks and `cash_difference._server_numbers`, the same function the
-PARIS closing check runs, so the expected amount shown is the one the server accepts:
-`open_shift(pos_profile, opening_cash)`, `shift_summary(pos_profile)`, `close_shift(pos_profile, counted)`.
-New code `SHIFT_OPEN_ELSEWHERE`. Developer B should review and fold them into the contract. Closing is blocked on the
-screen while invoices are waiting to sync.
+## Shift
+- Open: the contract has no open method, so the screen calls ERPNext's own
+  `erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher` (what the native POS uses; cashier needs
+  Sales Manager, as in ERPNext). The screen refuses to open when bootstrap shows another open shift.
+- Close: the contract's `close_shift(preview=1)` shows opening, sales, drawer moves and the expected amount per mode;
+  the cashier types the counted cash; `close_shift(counted)` closes. The screen blocks the closing while invoices wait
+  to sync or a cash move waits for approval.
 
 ## Known limits
 - The payable total assumes ERPNext's rounded total (whole pounds, banker's rounding on .5), as on the TEST site.
 - Returns, cash moves, gift card and loyalty need the internet (no offline queue for them in the contract).
+- Selling gift cards and approving cash moves are API-only (no screen in v1).
 - Offline reload needs one online visit first on that browser, and HTTPS (or localhost).
 - Stock shown offline is the last cached value minus this device's own sales.
 - Customer list is the whole customer table in the cache (fine for TEST; large real lists need paging).

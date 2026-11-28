@@ -1,6 +1,7 @@
 /* PARIS cashier screen: Frappe desk page /desk/paris-pos (docs/PARIS_POS_UI.md).
  * Plain JavaScript, no build step: Frappe serves this file through `getpage` and keeps it in localStorage.
- * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*) plus paris_erp.api.shift.* (open / summary / close).
+ * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with ERPNext's own
+ * create_opening_voucher (the contract has no open method) and closed with the contract's close_shift.
  * Offline: the bootstrap is cached in IndexedDB under a key made of site + server build + app versions + profile;
  * other keys are deleted on start. Unsent invoices live in their own store, keyed by client UUID, and are never
  * deleted automatically while not synced. The page itself is kept loadable offline by /paris-pos-sw.js. */
@@ -9,7 +10,7 @@
 
 	const SCHEMA = "1";
 	const API_POS = "paris_erp.api.pos.";
-	const API_SHIFT = "paris_erp.api.shift.";
+	const OPEN_SHIFT = "erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher";
 	const SCAN_MAX_GAP = 60; // ms between keys of a keyboard-wedge scanner
 	const SCAN_MIN_LEN = 4;
 	const PHONE_RE = /^01[0125][0-9]{8}$/;
@@ -44,6 +45,19 @@
 		LOYALTY_POINTS_USED: "لا يمكن إرجاع هذه الفاتورة: نقاط الولاء التي كسبها العميل منها استُخدمت في فاتورة أخرى. راجع المدير.",
 		REASON_REQUIRED: "اكتب سبب إدخال أو إخراج النقدية.",
 		DUPLICATE_IN_PROGRESS: "الفاتورة قيد الحفظ الآن. أعد المحاولة بعد لحظات.",
+		PRICE_UNKNOWN: "لا يوجد سعر معروف لهذا الصنف وقت البيع. الفاتورة للمراجعة.",
+		PRICE_MISMATCH: "سعر الصنف تغيّر والمبلغ المدفوع لا يطابق السعر على الخادم. الفاتورة للمراجعة.",
+		REASON_UNKNOWN: "السبب غير موجود في قائمة أسباب حركة النقدية لهذا الاتجاه.",
+		APPROVAL_REQUIRED: "المبلغ أكبر من الحد المسموح للكاشير ويحتاج موافقة المدير.",
+		APPROVAL_PENDING: "توجد حركة نقدية تنتظر موافقة المدير. لا يمكن إغلاق الوردية قبل الموافقة عليها أو رفضها.",
+		GIFT_CARD_LEDGER_MISMATCH: "رصيد كارت الهدية لا يطابق دفتره. راجع المدير.",
+		GIFT_CARD_API_ONLY: "الدفع بكارت الهدية مسموح فقط من شاشة الكاشير.",
+		GIFT_CARD_JE: "لا يمكن إلغاء قيد كارت الهدية مباشرة.",
+		NOT_OFFLINE: "الفاتورة ليست محفوظة بدون إنترنت.",
+		OFFLINE_TIME: "وقت الفاتورة المحفوظة غير منطقي. الفاتورة للمراجعة.",
+		OTHER_DAY: "الفاتورة محفوظة من يوم آخر. حُفظت كمسودة للمراجعة.",
+		OTHER_USER: "الوردية المفتوحة لكاشير آخر. الفاتورة حُفظت كمسودة للمراجعة.",
+		BEFORE_SHIFT: "الفاتورة أقدم من بداية الوردية المفتوحة. حُفظت كمسودة للمراجعة.",
 		NETWORK: "لا يوجد اتصال بالخادم.",
 		OFFLINE_ONLY_ONLINE: "هذه العملية تحتاج اتصالاً بالإنترنت.",
 		SESSION: "انتهت الجلسة. سجّل الدخول مرة أخرى.",
@@ -180,7 +194,11 @@
 		root: null,
 		cartSeq: 0,
 	};
-	const maxDisc = () => Number((S.boot && S.boot.profile.max_discount_percent) || 0);
+	// the caller's own cap: cashier or PARIS Branch Manager (owner decision 2)
+	const maxDisc = () => {
+		const p = (S.boot && S.boot.profile) || {};
+		return Number((p.max_discount_percent_for_me != null ? p.max_discount_percent_for_me : p.max_discount_percent) || 0);
+	};
 	const cart = () => S.carts.find((c) => c.id === S.activeId) || S.carts[0];
 	const cashModes = () => ((S.boot && S.boot.payment_modes) || []).filter((m) => m.type === "Cash").map((m) => m.mode_of_payment);
 	const GIFT = "Gift Card";
@@ -251,7 +269,6 @@
 		throw new PPError(code || "ERROR", text || "HTTP " + r.status, false);
 	}
 	const pos = (m, a) => call(API_POS + m, a);
-	const shiftApi = (m, a) => call(API_SHIFT + m, a);
 
 	// ------------------------------------------------------------------ online / offline
 	function setOnline(v) {
@@ -1169,8 +1186,12 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 					S.online ? "." : ` (حسب آخر تحديث ${cu.balance_as_of || ""}). يمكن إتمام البيع وسيُراجع عند المزامنة.`
 				}`;
 			}
-		} else if (s.unpaid > 0 && s.c.customer && s.c.customer.isNew && S.boot) {
-			txt = "عميل جديد: يحصل على حد الائتمان الافتراضي عند التسجيل.";
+		} else if (s.unpaid > 0 && s.c.customer && s.c.customer.isNew) {
+			// owner decision 1: a new customer has no credit until a manager sets a limit
+			over = true;
+			txt = S.online
+				? "تحذير: العميل الجديد ليس له حد ائتمان حتى يحدده المدير، والخادم سيرفض البيع الآجل."
+				: "تحذير: العميل الجديد ليس له حد ائتمان. يمكن إتمام البيع بدون إنترنت وسيُراجع عند المزامنة.";
 		}
 		warn.dataset.over = over ? "1" : "0";
 		warn.textContent = txt;
@@ -1247,7 +1268,7 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 				const code = m.querySelector("#pp-gc-code").value.trim();
 				const out = m.querySelector("#pp-gc-balance");
 				try {
-					const r = await pos("gift_card_balance", { card_code: code });
+					const r = await pos("gift_card_balance", { pos_profile: S.profile, card_code: code });
 					out.dataset.balance = r.balance;
 					out.textContent = `الرصيد ${fmt(r.balance)}${r.status !== "Active" ? " (" + r.status + ")" : ""}`;
 				} catch (e) {
@@ -1582,7 +1603,12 @@ ${x.lines
 					});
 					const out = m.querySelector("#pp-ret-result");
 					out.dataset.return = r.return_invoice;
-					out.innerHTML = `<div class="pp-okbox">تم المرتجع <b>${esc(r.return_invoice)}</b> — رد ${fmt(Math.abs(r.refund.amount))} (${esc(r.refund.mode)})</div>`;
+					const refunds = (r.refunds && r.refunds.length ? r.refunds : r.refund ? [r.refund] : [])
+						.map((x) => `${fmt(Math.abs(x.amount))} (${esc(x.mode)})`)
+						.join(" + ");
+					out.innerHTML = `<div class="pp-okbox">تم المرتجع <b>${esc(r.return_invoice)}</b> — رد ${refunds || "0"}${
+						r.loyalty_points_back ? ` — نقاط ولاء رجعت: ${fmt(r.loyalty_points_back)}` : ""
+					}</div>`;
 					st.inv.lines.forEach((l) => {
 						const back = lines.find((x) => x.row === l.row);
 						const it = back && S.items.get(l.item_code);
@@ -1597,27 +1623,63 @@ ${x.lines
 		});
 	}
 
-	// ------------------------------------------------------------------ cash in / out
-	function openCash() {
+	// ------------------------------------------------------------------ cash in / out (reasons are a fixed list, owner decision 3)
+	async function loadReasons() {
+		const filters = encodeURIComponent(JSON.stringify({ enabled: 1, company: S.boot.profile.company }));
+		const fields = encodeURIComponent(JSON.stringify(["name", "reason_name", "direction"]));
+		return (
+			(await call(`frappe.client.get_list?doctype=PARIS%20Cash%20Move%20Reason&fields=${fields}&filters=${filters}&limit_page_length=100`, {}, { get: true })) || []
+		);
+	}
+	async function openCash() {
 		if (!needOnline()) return;
+		let reasons = [];
+		try {
+			reasons = await loadReasons();
+		} catch (e) {
+			return showMsg(e.code, e.detail);
+		}
 		let cu = uuid4();
+		const cap = Number(S.boot.profile.cash_move_cap || 0);
 		const m = modal(
 			"pp-cashm",
 			"إدخال / إخراج نقدية",
 			`<div class="pp-dir"><label><input type="radio" name="pp-dir" value="in"> إدخال للدرج</label><label><input type="radio" name="pp-dir" value="out" checked> إخراج من الدرج</label></div>
-<input id="pp-cash-amt" inputmode="decimal" placeholder="المبلغ"><textarea id="pp-cash-reason" rows="2" placeholder="السبب (إلزامي)"></textarea>
+<input id="pp-cash-amt" inputmode="decimal" placeholder="المبلغ">
+<label>السبب (إلزامي) <select id="pp-cash-reason"></select></label>
+<textarea id="pp-cash-note" rows="2" placeholder="ملاحظة (اختياري)"></textarea>
+${cap ? `<div class="pp-muted">أكبر من ${fmt(cap)} يحتاج موافقة المدير قبل أن يُسجل.</div>` : ""}
 <div id="pp-cash-error" class="pp-err pp-hidden"></div><div id="pp-cash-result"></div>
 <div class="pp-actions"><button class="pp-btn" id="pp-cash-close" data-close="pp-cashm">إغلاق</button><button class="pp-btn pp-primary" id="pp-cash-submit">تسجيل</button></div>`
 		);
+		const fill = () => {
+			const dir = (m.querySelector("input[name=pp-dir]:checked") || {}).value;
+			const sel = m.querySelector("#pp-cash-reason");
+			const ok = reasons.filter((r) => !r.direction || r.direction === "Both" || r.direction.toLowerCase() === dir);
+			sel.innerHTML = `<option value="">— اختر السبب —</option>` + ok.map((r) => `<option value="${esc(r.name)}">${esc(r.reason_name || r.name)}</option>`).join("");
+		};
+		fill();
+		m.querySelectorAll("input[name=pp-dir]").forEach((r) => r.addEventListener("change", fill));
 		m.querySelector("#pp-cash-submit").addEventListener("click", async () => {
 			m.querySelector("#pp-cash-error").classList.add("pp-hidden");
 			const dir = (m.querySelector("input[name=pp-dir]:checked") || {}).value;
 			const amount = num(m.querySelector("#pp-cash-amt").value);
 			if (!(amount > 0)) return boxError("pp-cash-error", { code: "BAD_PAYLOAD", detail: "المبلغ يجب أن يكون أكبر من صفر" });
 			try {
-				const r = await pos("cash_move", { pos_profile: S.profile, direction: dir, amount, reason: m.querySelector("#pp-cash-reason").value, client_uuid: cu });
+				const r = await pos("cash_move", {
+					pos_profile: S.profile,
+					direction: dir,
+					amount,
+					reason: m.querySelector("#pp-cash-reason").value,
+					note: m.querySelector("#pp-cash-note").value.trim(),
+					client_uuid: cu,
+				});
 				m.dataset.done = r.cash_move;
-				m.querySelector("#pp-cash-result").innerHTML = `<div class="pp-okbox">تم تسجيل ${dir === "in" ? "إدخال" : "إخراج"} ${fmt(amount)} — ${esc(r.cash_move)}</div>`;
+				m.dataset.status = r.status;
+				m.querySelector("#pp-cash-result").innerHTML =
+					r.status === "pending_approval"
+						? `<div class="pp-warnbox">${fmt(amount)} أكبر من الحد (${fmt(r.cap || cap)}): الحركة ${esc(r.cash_move)} تنتظر موافقة المدير ولم تُسجل بعد.</div>`
+						: `<div class="pp-okbox">تم تسجيل ${dir === "in" ? "إدخال" : "إخراج"} ${fmt(amount)} — ${esc(r.cash_move)}</div>`;
 				cu = uuid4();
 			} catch (e) {
 				boxError("pp-cash-error", e);
@@ -1629,25 +1691,32 @@ ${x.lines
 	function openShiftDialog() {
 		if (document.getElementById("pp-shift-open")) return;
 		const sh = S.boot && S.boot.open_shift;
-		const other = sh && sh.user !== S.user;
+		const other = sh && !shiftOk();
 		const m = modal(
 			"pp-shift-open",
 			"فتح وردية",
-			`${other ? `<div class="pp-warnbox">${esc(arMsg("SHIFT_OPEN_ELSEWHERE"))} (${esc(sh.name)} — ${esc(sh.user)})</div>` : ""}
+			`${other ? `<div class="pp-warnbox">${esc(arMsg("SHIFT_OPEN_ELSEWHERE"))} (${esc(sh.name)} — ${esc(sh.user)} — ${esc(String(sh.period_start_date).slice(0, 16))})</div>` : ""}
 <label>النقدية في الدرج عند البداية <input id="pp-open-cash" inputmode="decimal" value="0"></label>
 <div id="pp-open-error" class="pp-err pp-hidden"></div>
-<div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-open-btn">فتح الوردية</button></div>`,
+<div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-open-btn" ${other ? "disabled" : ""}>فتح الوردية</button></div>`,
 			{ noClose: true }
 		);
 		m.querySelector("#pp-open-btn").addEventListener("click", async () => {
 			if (!S.online) return boxError("pp-open-error", { code: "OFFLINE_ONLY_ONLINE" });
+			const cash = num(m.querySelector("#pp-open-cash").value);
+			if (cash < 0) return boxError("pp-open-error", { code: "BAD_PAYLOAD", detail: "المبلغ لا يكون سالبًا" });
+			const cm = cashModes()[0];
 			try {
-				const r = await shiftApi("open_shift", { pos_profile: S.profile, opening_cash: num(m.querySelector("#pp-open-cash").value) });
-				S.boot.open_shift = { name: r.shift, period_start_date: r.period_start_date, user: S.user };
+				const r = await call(OPEN_SHIFT, {
+					pos_profile: S.profile,
+					company: S.boot.profile.company,
+					balance_details: JSON.stringify((S.boot.payment_modes || []).map((x) => ({ mode_of_payment: x.mode_of_payment, opening_amount: x.mode_of_payment === cm ? cash : 0 }))),
+				});
+				S.boot.open_shift = { name: r.name, period_start_date: r.period_start_date, user: r.user || S.user };
 				saveBoot();
 				closeModal("pp-shift-open");
 				renderHeader();
-				toast("تم فتح الوردية " + r.shift);
+				toast("تم فتح الوردية " + r.name);
 			} catch (e) {
 				boxError("pp-open-error", e);
 			}
@@ -1662,36 +1731,44 @@ ${x.lines
 		const pend = S.queue.filter((e) => e.status === "pending").length;
 		let sum;
 		try {
-			sum = await shiftApi("shift_summary", { pos_profile: S.profile });
+			sum = await pos("close_shift", { pos_profile: S.profile, preview: 1 });
 		} catch (e) {
 			return showMsg(e.code, e.detail);
 		}
 		const types = {};
 		(S.boot.payment_modes || []).forEach((x) => (types[x.mode_of_payment] = x.type));
-		const modes = Object.keys(sum.expected || {});
 		const idOf = (x) => x.replace(/[^A-Za-z0-9_-]/g, "_");
+		const waiting = sum.pending_approval || [];
+		const exp = {};
+		(sum.modes || []).forEach((x) => (exp[x.mode_of_payment] = x.expected_amount));
 		const m = modal(
 			"pp-close",
 			"إغلاق الوردية " + sum.shift,
 			`${pend ? `<div class="pp-warnbox">${esc(arMsg("SYNC_FIRST"))} (${pend})</div>` : ""}
-<div class="pp-muted">فواتير: ${sum.invoice_count} — مرتجعات: ${sum.return_count} — صافي المبيعات: ${fmt(sum.grand_total)}</div>
-<table class="pp-closetable"><tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المتوقع</th><th>المعدود</th></tr>
-${modes
+${waiting.length ? `<div class="pp-warnbox">${esc(arMsg("APPROVAL_PENDING"))} (${waiting.map(esc).join("، ")})</div>` : ""}
+<table class="pp-closetable"><tr><th>طريقة الدفع</th><th>بداية الوردية</th><th>المبيعات</th><th>حركات الدرج</th><th>المتوقع</th><th>المعدود</th></tr>
+${(sum.modes || [])
 	.map((x) => {
-		const cash = types[x] === "Cash";
-		return `<tr><td>${esc(x)}</td><td>${fmt((sum.opening || {})[x] || 0)}</td><td><b id="pp-close-expected-${idOf(x)}" data-value="${r2(sum.expected[x])}">${fmt(sum.expected[x])}</b></td><td>${
-			cash ? `<input class="pp-close-count" data-mode="${esc(x)}" inputmode="decimal" placeholder="المبلغ المعدود">` : `<span class="pp-muted">${fmt(sum.expected[x])}</span>`
+		const cash = types[x.mode_of_payment] === "Cash";
+		return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${fmt(x.invoice_payments)}</td><td>${fmt(x.drawer_moves)}</td><td><b id="pp-close-expected-${idOf(
+			x.mode_of_payment
+		)}" data-value="${r2(x.expected_amount)}">${fmt(x.expected_amount)}</b></td><td>${
+			cash
+				? `<input class="pp-close-count" data-mode="${esc(x.mode_of_payment)}" inputmode="decimal" placeholder="المبلغ المعدود">`
+				: `<span class="pp-muted">${fmt(x.expected_amount)}</span>`
 		}</td></tr>`;
 	})
 	.join("")}</table>
 <div id="pp-close-diff" class="pp-muted"></div>
 <div id="pp-close-error" class="pp-err pp-hidden"></div><div id="pp-close-result"></div>
-<div class="pp-actions"><button class="pp-btn" id="pp-close-cancel" data-close="pp-close">رجوع</button><button class="pp-btn pp-primary pp-big" id="pp-close-submit" ${pend ? "disabled" : ""}>إغلاق الوردية</button></div>`,
+<div class="pp-actions"><button class="pp-btn" id="pp-close-cancel" data-close="pp-close">رجوع</button><button class="pp-btn pp-primary pp-big" id="pp-close-submit" ${
+				pend || waiting.length ? "disabled" : ""
+			}>إغلاق الوردية</button></div>`,
 			{ cls: "pp-wide" }
 		);
 		m.addEventListener("input", () => {
 			const parts = [...m.querySelectorAll(".pp-close-count")].map((i) => {
-				const d = r2(num(i.value) - sum.expected[i.dataset.mode]);
+				const d = r2(num(i.value) - exp[i.dataset.mode]);
 				return `${i.dataset.mode}: ${d > 0 ? "زيادة " + fmt(d) : d < 0 ? "عجز " + fmt(-d) : "مطابق"}`;
 			});
 			m.querySelector("#pp-close-diff").textContent = parts.join(" — ");
@@ -1706,12 +1783,12 @@ ${modes
 			if (missing) return boxError("pp-close-error", { code: "BAD_PAYLOAD", detail: "اكتب المبلغ المعدود" });
 			m.querySelector("#pp-close-submit").disabled = true;
 			try {
-				const r = await shiftApi("close_shift", { pos_profile: S.profile, counted: JSON.stringify(counted) });
+				const r = await pos("close_shift", { pos_profile: S.profile, counted: JSON.stringify(counted) });
 				const out = m.querySelector("#pp-close-result");
-				out.dataset.closing = r.closing_entry;
-				out.innerHTML = `<div class="pp-okbox">تم إغلاق الوردية — ${esc(r.closing_entry)}<br>${r.rows
-					.map((x) => `${esc(x.mode_of_payment)}: متوقع ${fmt(x.expected)} — معدود ${fmt(x.counted)} — فرق ${fmt(x.difference)}`)
-					.join("<br>")}${r.cash_difference_je ? `<br>قيد الفرق: ${esc(r.cash_difference_je)}` : ""}</div>
+				out.dataset.closing = r.closing;
+				out.innerHTML = `<div class="pp-okbox">تم إغلاق الوردية — ${esc(r.closing)}<br>${Object.entries(r.differences || {})
+					.map(([k, v]) => `${esc(k)}: فرق ${fmt(v)}`)
+					.join("<br>")}${r.journal_entry ? `<br>قيد الفرق: ${esc(r.journal_entry)}` : ""}</div>
 <button class="pp-btn pp-primary" id="pp-close-done">تم</button>`;
 				S.boot.open_shift = null;
 				saveBoot();
@@ -1807,7 +1884,8 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				for (const r of (res && res.results) || []) {
 					const e = chunk.find((x) => x.client_uuid === r.client_uuid);
 					if (!e) continue;
-					e.status = r.status === "created" || r.status === "duplicate" ? "synced" : r.status;
+					// "retry": the same uuid was being saved by another request; it stays pending and is sent again
+					e.status = r.status === "created" || r.status === "duplicate" ? "synced" : r.status === "retry" ? "pending" : r.status;
 					e.code = r.code || null;
 					e.invoice = r.invoice || null;
 					e.issue = r.issue || null;

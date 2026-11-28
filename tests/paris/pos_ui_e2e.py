@@ -20,7 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from common import EVID, Report  # noqa: E402
 from erp_api import COMPANY, URL, call, get_doc, get_list, onhand  # noqa: E402
-from pos_ui_setup import DEFAULT_CREDIT, LOYAL, MAX_DISC, ensure_paris_pos  # noqa: E402
+from pos_ui_setup import CREDIT, CREDIT_LIMIT, CREDIT_MOBILE, LOYAL, MAX_DISC, MOVE_REASON_OUT, ensure_paris_pos  # noqa: E402
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else URL
 R = Report("paris_pos_ui")
@@ -195,7 +195,7 @@ def U01_login_and_open_screen(pg):
     R.check("U01_login_and_open_screen", (vp["width"], vp["height"], rtl, pg.get_attribute("#pp-net", "data-online")), (1366, 768, "rtl", "1"))
     sw = pg.evaluate("""async () => { const r = await fetch('/paris-pos-sw.js', {cache: 'no-store'});
         return {status: r.status, type: r.headers.get('content-type'), redirected: r.redirected, head: (await r.text()).slice(0, 60)}; }""")
-    info(f"service worker script: {sw}")
+    info(f"service worker script: {sw}; page path {pg.evaluate('() => location.pathname')}")
     R.check("U01b_service_worker_script_served", (sw["status"], "javascript" in (sw["type"] or ""), sw["redirected"]), (200, True, False))
 
 
@@ -349,10 +349,10 @@ def U10_split_payment_with_change(pg):
     # A TEST gift card bought by the cashier in this shift (API as the cashier; the screen only redeems in v1).
     c = requests.Session()
     c.post(BASE + "/api/method/login", data={"usr": CASHIER, "pwd": PW}, timeout=60).raise_for_status()
-    gc = "GC-UI-" + uuid.uuid4().hex[:6].upper()
-    r = c.post(f"{BASE}/api/method/{API}gift_card_issue", data={"pos_profile": PROFILE, "card_code": gc, "amount": 100,
-                                                                "client_uuid": str(uuid.uuid4())}, timeout=120)
-    info(f"gift card issue {gc}: http {r.status_code} {r.text[:200]}")
+    r = c.post(f"{BASE}/api/method/{API}gift_card_issue", data={"pos_profile": PROFILE, "amount": 100, "client_uuid": str(uuid.uuid4())},
+               timeout=120)
+    info(f"gift card issue: http {r.status_code} {r.text[:200]}")
+    gc = (r.json().get("message") or {}).get("card_code") if r.ok else None
     ST["gift_card"] = gc
     pg.click("#pp-cust-btn")
     pg.wait_for_selector("#pp-cust.open", timeout=T)
@@ -371,7 +371,7 @@ def U10_split_payment_with_change(pg):
     page_text(pg, "U10_done")
     inv = invoices({"name": ST["inv_a"]})[0] if ST["inv_a"] else {}
     pays = inv_payments(ST["inv_a"]) if inv else {}
-    bal = c.post(f"{BASE}/api/method/{API}gift_card_balance", data={"card_code": gc}, timeout=60).json().get("message", {})
+    bal = c.post(f"{BASE}/api/method/{API}gift_card_balance", data={"pos_profile": PROFILE, "card_code": gc}, timeout=60).json().get("message", {})
     notes = {(i["item_code"], i.get("paris_line_note")) for i in inv_items(ST["inv_a"])} if inv else set()
     discs = {i["item_code"]: (i["qty"], i["discount_percentage"]) for i in inv_items(ST["inv_a"])} if inv else {}
     R.check("U10_split_payment_with_change",
@@ -396,38 +396,50 @@ def U11_print_receipt_80mm(pg):
 
 @step
 def U12_credit_refused_without_phone_then_accepted(pg):
+    """Nothing paid: refused for the walk-in (no name/phone), refused for a brand-new customer (no credit limit until a
+    manager sets one, owner decision 1), accepted for the TEST credit customer (name + mobile + limit)."""
     sku = pick_variant("TEST-M05", USED)
     scan(pg, BARCODE[sku])
     pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
     uuid_before = pg.evaluate("() => window.parisPOS.activeCart().uuid")
-    pay(pg, {"Cash": 0}, expect=None)          # nothing paid, walk-in customer: a credit sale without name/phone
+    pay(pg, {"Cash": 0}, expect=None)
     pg.wait_for_selector("#pp-pay-error[data-code='CREDIT_PHONE_REQUIRED']", timeout=T)
     err = " ".join(pg.inner_text("#pp-pay-error").split())
     refused_server = invoices({"paris_client_uuid": uuid_before})
     shot(pg, "12_credit_refused")
     info(f"credit refusal message: {err}")
     pg.click("#pp-pay-cancel")
-    # bad phone is refused on the screen before sending
+    # a new customer: a bad mobile is refused on the screen; a good one is accepted but has no credit yet
     pg.click("#pp-cust-btn")
     pg.wait_for_selector("#pp-cust.open", timeout=T)
-    name, phone = "TEST UI Credit " + uuid.uuid4().hex[:4], "0101" + str(int(time.time()))[-7:]
-    pg.fill("#pp-cust-new-name", name)
+    new_name, new_phone = "TEST UI New " + uuid.uuid4().hex[:4], "0101" + str(int(time.time()))[-7:]
+    pg.fill("#pp-cust-new-name", new_name)
     pg.fill("#pp-cust-new-phone", "0123")
     pg.click("#pp-cust-new-use")
     pg.wait_for_selector("#pp-cust-error[data-code='BAD_PHONE']", timeout=T)
-    pg.fill("#pp-cust-new-phone", phone)
+    pg.fill("#pp-cust-new-phone", new_phone)
     pg.click("#pp-cust-new-use")
     pg.wait_for_selector("#pp-cust.open", state="detached", timeout=T)
+    pay(pg, {"Cash": 0}, expect=None)
+    pg.wait_for_selector("#pp-pay-error[data-code='CREDIT_LIMIT']", timeout=T)
+    refused_new = invoices({"paris_client_uuid": uuid_before})
+    pg.click("#pp-pay-cancel")
+    # the credit customer, found by mobile
+    pg.click("#pp-cust-btn")
+    pg.wait_for_selector("#pp-cust.open", timeout=T)
+    pg.fill("#pp-cust-search", CREDIT_MOBILE)
+    pg.click(f".pp-cust-row[data-name='{CREDIT}']")
+    pg.wait_for_selector("#pp-cust.open", state="detached", timeout=T)
     done = pay(pg, {"Cash": 0}, whatsapp=False)
-    ST["credit_inv"], ST["credit_name"], ST["credit_phone"] = done.get("invoice"), name, phone
+    ST["credit_inv"], ST["credit_name"], ST["credit_phone"] = done.get("invoice"), CREDIT, CREDIT_MOBILE
     inv = invoices({"name": done.get("invoice")})[0] if done.get("invoice") else {}
     ST["credit_customer"] = inv.get("customer")
     shot(pg, "12_credit_ok")
     R.check("U12_credit_refused_without_phone_then_accepted",
-            (len(refused_server), "CREDIT_PHONE_REQUIRED", bool(re.search("[؀-ۿ]", err)), inv.get("docstatus"),
+            (len(refused_server), "CREDIT_PHONE_REQUIRED", bool(re.search("[\u0600-\u06FF]", err)), len(refused_new), inv.get("docstatus"),
              inv.get("paris_customer_name"), inv.get("paris_customer_phone"), inv.get("outstanding_amount"),
              inv.get("paris_client_uuid") == uuid_before),
-            (0, "CREDIT_PHONE_REQUIRED", True, 1, name, phone, float(round(PRICE[sku])), True))
+            (0, "CREDIT_PHONE_REQUIRED", True, 0, 1, CREDIT, CREDIT_MOBILE, float(round(PRICE[sku])), True))
 
 
 @step
@@ -492,11 +504,11 @@ def U15_return_by_invoice_number_and_date(pg):
 
 
 @step
-def U15b_return_refused_reason_shown(pg):
-    """Invoice B earned loyalty points that U10 redeemed; ERPNext then refuses a return of B. The screen must say why
-    in Arabic and nothing may be created on the server."""
+def U15b_return_of_loyalty_sale_after_points_redeemed(pg):
+    """Invoice B earned loyalty points that U10 then redeemed. Plain ERPNext refuses such a return ("Loyalty Points
+    earned has been redeemed"); the PARIS return path adjusts the points itself (contract: submit_return)."""
     inv_b = ST["inv_b"]
-    before = invoices({"return_against": inv_b})
+    sku = inv_items(inv_b)[0]["item_code"]
     pg.click("#pp-return-btn")
     pg.wait_for_selector("#pp-ret.open", timeout=T)
     pg.fill("#pp-ret-inv", inv_b)
@@ -506,15 +518,16 @@ def U15b_return_refused_reason_shown(pg):
     row = pg.get_attribute(".pp-ret-qty", "data-row")
     pg.fill(f".pp-ret-qty[data-row='{row}']", "1")
     pg.click("#pp-ret-submit")
-    pg.wait_for_selector("#pp-ret-error[data-code]", timeout=T)
-    code = pg.get_attribute("#pp-ret-error", "data-code")
-    err = " ".join(pg.inner_text("#pp-ret-error").split())
-    shot(pg, "15b_return_refused")
+    pg.wait_for_selector("#pp-ret-result[data-return], #pp-ret-error[data-code]", timeout=T)
+    ret = pg.get_attribute("#pp-ret-result", "data-return")
+    err = " ".join(pg.inner_text("#pp-ret-error").split()) if pg.locator("#pp-ret-error[data-code]").count() else ""
+    shot(pg, "15b_return_loyalty")
     pg.click("#pp-ret-close")
-    info(f"return refusal shown: {err}")
-    R.check("U15b_return_after_points_redeemed_refused_with_reason",
-            (code, bool(re.search("[\u0600-\u06FF]", err)), len(invoices({"return_against": inv_b})) - len(before)),
-            ("LOYALTY_POINTS_USED", True, 0))
+    info(f"loyalty return: {ret or err}")
+    r = invoices({"name": ret})[0] if ret else {}
+    items = [(i["item_code"], i["qty"]) for i in inv_items(ret)] if r else []
+    R.check("U15b_return_of_loyalty_sale_after_points_redeemed", (r.get("docstatus"), r.get("return_against"), items, err),
+            (1, inv_b, [(sku, -1.0)], ""))
 
 
 @step
@@ -525,12 +538,13 @@ def U16_cash_out_needs_reason(pg):
     pg.wait_for_selector("#pp-cashm.open", timeout=T)
     pg.check("input[name='pp-dir'][value='out']")
     pg.fill("#pp-cash-amt", "40")
-    pg.fill("#pp-cash-reason", "   ")
+    pg.select_option("#pp-cash-reason", "")            # no reason chosen
     pg.click("#pp-cash-submit")
     pg.wait_for_selector("#pp-cash-error[data-code='REASON_REQUIRED']", timeout=T)
     err = " ".join(pg.inner_text("#pp-cash-error").split())
     mid = get_list("PARIS Cash Move", ["name"], {"pos_opening_entry": shift})
-    pg.fill("#pp-cash-reason", "TEST cleaning supplies")
+    pg.select_option("#pp-cash-reason", MOVE_REASON_OUT)
+    pg.fill("#pp-cash-note", "TEST cleaning supplies")
     pg.click("#pp-cash-submit")
     pg.wait_for_selector("#pp-cashm[data-done]", timeout=T)
     after = get_list("PARIS Cash Move", ["name", "direction", "amount", "reason", "docstatus"], {"pos_opening_entry": shift})
@@ -538,7 +552,7 @@ def U16_cash_out_needs_reason(pg):
     info(f"cash move refusal message: {err}")
     R.check("U16_cash_out_without_reason_refused",
             (len(mid) - len(before), bool(re.search("[؀-ۿ]", err)), [(m["direction"], m["amount"], m["reason"], m["docstatus"]) for m in after]),
-            (0, True, [("Out", 40.0, "TEST cleaning supplies", 1)]))
+            (0, True, [("Out", 40.0, MOVE_REASON_OUT, 1)]))
 
 
 @step
@@ -550,7 +564,7 @@ def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
         pg.wait_for_function("() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)", timeout=30000)
     except Exception:  # noqa: BLE001
         pass
-    diag = pg.evaluate("""async () => ({sw: window.parisPOS.sw(), controller: navigator.serviceWorker && navigator.serviceWorker.controller
+    diag = pg.evaluate("""async () => ({path: location.pathname, sw: window.parisPOS.sw(), controller: navigator.serviceWorker && navigator.serviceWorker.controller
         ? navigator.serviceWorker.controller.scriptURL : null,
         regs: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).map(r => r.scope) : [],
         caches: await Promise.all((await caches.keys()).map(async k => [k, (await (await caches.open(k)).keys()).length])),
@@ -619,7 +633,7 @@ def U18_offline_credit_over_limit_warns_and_logs(pg):
     pg.click(f".pp-cust-row[data-customer='{ST['credit_customer']}']")
     pg.wait_for_selector("#pp-cust.open", state="detached", timeout=T)
     asof = pg.get_attribute("#pp-cust-asof", "data-asof") if pg.locator("#pp-cust-asof").count() else None
-    remaining = DEFAULT_CREDIT - ST["credit_outstanding"]
+    remaining = CREDIT_LIMIT - ST["credit_outstanding"]
     sku = pick_variant("TEST-M09", USED, need=4)
     n = int(remaining // PRICE[sku]) + 1
     for _ in range(n):

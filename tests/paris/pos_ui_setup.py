@@ -1,7 +1,8 @@
 """TEST masters for the PARIS cashier screen (desk page /desk/paris-pos). Used by tests/paris/pos_ui_e2e.py and by the
 hands-on trial (tests/trial_erpnext.py paris). Safe to run more than once on the same site. TEST data only.
   ensure_paris_pos(profile, branch_wh, cashier, password)  accounts, Gift Card mode, PARIS settings, loyalty program,
-                                                             POS Profile (PARIS discount limit, credit allowed), cashier user"""
+                                                             POS Profile (PARIS discount limit, credit allowed), cashier user,
+                                                             a loyal and a credit TEST customer, cash-move reasons"""
 import datetime
 import struct
 import zlib
@@ -13,9 +14,10 @@ from erp_api import ABBR, COMPANY, S, URL, call, get_doc, get_list, insert, wh  
 from erp_setup import ensure_pos_masters  # noqa: E402
 
 WALK_IN = "TEST Walk-in Customer"
-LOYAL = "TEST Loyal Customer"
+LOYAL, LOYAL_MOBILE = "TEST Loyal Customer", "01099990001"
+CREDIT, CREDIT_MOBILE, CREDIT_LIMIT = "TEST UI Credit Customer", "01099990002", 1000
+MOVE_REASON_OUT, MOVE_REASON_IN = "TEST UI Supplies", "TEST UI Float"
 MAX_DISC = 15
-DEFAULT_CREDIT = 1000
 # ERPNext 16 lets only Sales Manager open/close a POS shift and only Accounts User create POS sales (same as the trial).
 CASHIER_ROLES = ["Sales User", "Sales Manager", "Accounts User", "Stock User"]
 
@@ -59,17 +61,25 @@ def ensure_company_masters():
     diff = account("TEST Cash Difference", "Indirect Expenses", None, "Expense")
     loy_exp = account("TEST Loyalty Expense", "Indirect Expenses", None, "Expense")
     put(f"Company/{COMPANY}", {"paris_cash_move_account": moves, "paris_cash_difference_account": diff})
-    put("PARIS Settings/PARIS Settings", {"default_credit_limit": DEFAULT_CREDIT})
+    # cash-move reasons are a fixed list mapped to accounts (owner decision 3)
+    for name, direction in ((MOVE_REASON_OUT, "Out"), (MOVE_REASON_IN, "In")):
+        if not get_list("PARIS Cash Move Reason", ["name"], {"name": name}):
+            insert({"doctype": "PARIS Cash Move Reason", "reason_name": name, "company": COMPANY, "account": moves, "direction": direction, "enabled": 1})
     today = datetime.date.today().isoformat()
     if not get_list("Loyalty Program", ["name"], {"name": "TEST Loyalty"}):
         insert({"doctype": "Loyalty Program", "loyalty_program_name": "TEST Loyalty", "loyalty_program_type": "Single Tier Program",
                 "from_date": today, "company": COMPANY, "conversion_factor": 1, "expense_account": loy_exp,
                 "cost_center": comp["cost_center"], "collection_rules": [{"tier_name": "TEST Base", "min_spent": 0, "collection_factor": 10}]})
+    cg = get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"]
+    terr = get_list("Territory", ["name"], {"is_group": 0})[0]["name"]
+    # points are earned only with a name and a valid mobile (owner decision 4)
     if not get_list("Customer", ["name"], {"customer_name": LOYAL}):
-        cg = get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"]
-        terr = get_list("Territory", ["name"], {"is_group": 0})[0]["name"]
         insert({"doctype": "Customer", "customer_name": LOYAL, "customer_type": "Individual", "customer_group": cg, "territory": terr,
-                "loyalty_program": "TEST Loyalty"})
+                "loyalty_program": "TEST Loyalty", "paris_mobile": LOYAL_MOBILE})
+    # a new customer has no credit (owner decision 1): the credit customer gets its limit from a manager (here: setup)
+    if not get_list("Customer", ["name"], {"customer_name": CREDIT}):
+        insert({"doctype": "Customer", "customer_name": CREDIT, "customer_type": "Individual", "customer_group": cg, "territory": terr,
+                "paris_mobile": CREDIT_MOBILE, "credit_limits": [{"company": COMPANY, "credit_limit": CREDIT_LIMIT}]})
     return comp
 
 
