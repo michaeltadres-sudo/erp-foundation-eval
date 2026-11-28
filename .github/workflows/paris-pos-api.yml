@@ -11,6 +11,10 @@ on:
         description: "Install apps/paris_erp from this full commit id instead of the branch head (red evidence). Tests always come from the branch head."
         required: false
         default: ""
+      mutation:
+        description: "Mutation test (red evidence), comma list: refund_all_cash (returns pay every share out in cash), gift_je_cancel_open (gift card JEs not linked, so a direct cancel is allowed)"
+        required: false
+        default: ""
   push:
     branches: [paris-pos-api]
     paths:
@@ -20,7 +24,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-pos-api-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}
+  group: paris-pos-api-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
   cancel-in-progress: true
 jobs:
   static:
@@ -52,6 +56,7 @@ jobs:
       - name: App code under test
         env:
           APP_COMMIT: ${{ inputs.app_commit }}
+          MUTATION: ${{ inputs.mutation }}
         run: |
           if [ -n "$APP_COMMIT" ]; then
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
@@ -60,6 +65,15 @@ jobs:
           else
             echo "INFO paris_pos app code and tests from $(git rev-parse --short HEAD)"
           fi
+          f=apps/paris_erp/paris_erp/api/pos.py
+          case ",$MUTATION," in *,refund_all_cash,*)
+            grep -q '^    rest = split\["rest"\]$' $f || { echo "mutation target refund_all_cash not found"; exit 1; }
+            sed -i 's/^    rest = split\["rest"\]$/    split = {"gift": 0.0, "points": 0, "loyalty": 0.0, "rest": this_total}; rest = this_total/' $f
+            echo "INFO paris_pos MUTATION refund_all_cash applied: $(grep -c 'rest = this_total' $f) line(s)";; esac
+          case ",$MUTATION," in *,gift_je_cancel_open,*)
+            grep -q 'frappe.db.set_value("Journal Entry", je.name, JE_LINK, entry' $f || { echo "mutation target gift_je_cancel_open not found"; exit 1; }
+            sed -i '/frappe.db.set_value("Journal Entry", je.name, JE_LINK, entry/d' $f
+            echo "INFO paris_pos MUTATION gift_je_cancel_open applied: $(grep -c 'JE_LINK, entry' $f) link line(s) left";; esac
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
