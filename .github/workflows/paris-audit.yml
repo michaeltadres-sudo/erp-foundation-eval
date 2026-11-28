@@ -131,6 +131,7 @@ jobs:
         run: |
           python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
+          $COMPOSE exec -T backend bench --site frontend show-pending-jobs 2>&1 | tail -15 | sed 's/^/INFO paris_audit pending jobs before review3 runtime: /' || true
           python3 tests/paris/review3_runtime.py
       - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
         if: always()
@@ -156,6 +157,10 @@ jobs:
       - name: Uninstall paris_erp (the app must leave the site cleanly)
         if: always()
         run: |
+          # the background queue after the runs (review 3 runtime enables and drives the scheduler): shown, then the
+          # pending jobs are purged so that uninstall-app (which enqueues a job) is not refused with QueueOverloaded
+          $COMPOSE exec -T backend bench --site frontend show-pending-jobs 2>&1 | tail -25 | sed 's/^/INFO paris_audit pending jobs: /' || true
+          $COMPOSE exec -T backend bench --site frontend purge-jobs 2>&1 | tail -3 | sed 's/^/INFO paris_audit purge-jobs: /' || true
           $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_audit uninstall: /'
           apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
           $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_audit installed_apps default: /'

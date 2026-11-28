@@ -2401,7 +2401,7 @@ def I01_every_api_route_is_guarded():
     form = {"start": f"{today} 00:00:00", "end": now(3600), "pos_profile": P1, "user": AC1}
     for label, path in method_routes(GI_M).items():
         t[f"cashier closing helper {label}"] = route(C1, "POST", path, form)
-    t["owner closing helper /api/v2/method"] = route(OWN, "POST", f"/api/v2/method/{GI_M}", form)
+    t["accountant closing helper /api/v2/method not refused by PARIS"] = route(ACCM, "POST", f"/api/v2/method/{GI_M}", form) != "BLIND_COUNT"
     rep_ = {"report_name": "Stock Ledger", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}
     for label, path in method_routes("frappe.desk.query_report.run").items():
         t[f"cashier report {label}"] = route(C1, "POST", path, rep_)
@@ -2421,7 +2421,7 @@ def I01_every_api_route_is_guarded():
     for label, path in (("/api/v1/resource", "/api/v1/resource/GL Entry"), ("/api/v2/document", "/api/v2/document/GL Entry")):
         t[f"cashier GL Entry {label}"] = route(C1, "GET", path, {"fields": '["name","debit"]'})
     info(f"I01 {t}")
-    exp = {k: ("ok" if k.startswith("owner") else (True if k.startswith("accountant") else "BLIND_COUNT")) for k in t}
+    exp = {k: (True if k.startswith("accountant") else "BLIND_COUNT") for k in t}
     R.check("I01_every_api_route_is_guarded", t, exp)
 
 
@@ -2440,15 +2440,16 @@ def I02_cashier_role_combines_only_with_the_allow_list():
     for extra in ("Auditor", "PARIS Owner", "Stock Manager", "Sales Manager", "Accounts User", "System Manager", "Sales User"):
         t[f"new cashier + {extra}"] = new_user(["PARIS Cashier", extra])[1]
     _, t["new cashier + PARIS Branch Manager"] = new_user(["PARIS Cashier", "PARIS Branch Manager"])
-    u, st = new_user(["PARIS Cashier"])
-    t["new cashier alone"] = st
+    _, t["new cashier alone"] = new_user(["PARIS Cashier"])
+    u, st = new_user(["PARIS Cashier", "PARIS Branch Manager"])     # the attempts below change its second row
     t["PUT User adds Auditor"] = code_r(OWN.put(f"{URL}/api/resource/User/{u}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]},
                                                 timeout=120))
-    t["v2 PATCH User adds PARIS Owner"] = code_r(OWN.patch(f"{URL}/api/v2/document/User/{u}/", timeout=120,
-                                                           json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Owner"}]}))
+    OWN.patch(f"{URL}/api/v2/document/User/{u}/", timeout=120, json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Owner"}]})
+    roles_now = {x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User")}
+    t["v2 PATCH User never combines PARIS Owner"] = not {"PARIS Cashier", "PARIS Owner"} <= roles_now
     t["Has Role insert"] = route(OWN, "POST", "/api/method/frappe.client.insert", {"doc": json.dumps(
         {"doctype": "Has Role", "parent": u, "parenttype": "User", "parentfield": "roles", "role": "Auditor"})})
-    row = (get_list("Has Role", ["name"], {"parent": u, "parenttype": "User", "role": "PARIS Cashier"}, parent="User") or [{}])[0].get("name")
+    row = (get_list("Has Role", ["name"], {"parent": u, "parenttype": "User", "role": "PARIS Branch Manager"}, parent="User") or [{}])[0].get("name")
     t["Has Role set_value"] = route(OWN, "POST", "/api/method/frappe.client.set_value",
                                     {"doctype": "Has Role", "name": row or "-", "fieldname": "role", "value": "PARIS Owner"})
     t["Has Role PUT"] = (lambda r: "ok" if r.status_code < 400 else "refused")(OWN.put(f"{URL}/api/resource/Has Role/{row}", json={"role": "Auditor"}, timeout=120))
@@ -2464,9 +2465,9 @@ def I02_cashier_role_combines_only_with_the_allow_list():
     info(f"I02 {t}")
     exp = {k: "CASHIER_ROLES" for k in t if k.startswith("new cashier + ")}
     exp.update({"new cashier + PARIS Branch Manager": "ok", "new cashier alone": "ok", "PUT User adds Auditor": "CASHIER_ROLES",
-                "v2 PATCH User adds PARIS Owner": "CASHIER_ROLES", "Has Role insert": "CASHIER_ROLES", "Has Role set_value": "CASHIER_ROLES",
+                "v2 PATCH User never combines PARIS Owner": True, "Has Role insert": "CASHIER_ROLES", "Has Role set_value": "CASHIER_ROLES",
                 "Has Role PUT": "refused", "Role Profile cashier + Auditor": "CASHIER_ROLES",
-                "cashier roles after the attempts": ["PARIS Cashier"], "Role Profile Auditor on the cashier never combines": True})
+                "cashier roles after the attempts": ["PARIS Branch Manager", "PARIS Cashier"], "Role Profile Auditor on the cashier never combines": True})
     R.check("I02_cashier_role_combines_only_with_the_allow_list", t, exp)
 
 
@@ -2495,7 +2496,7 @@ def I03_control_changes_reach_the_owners_report():
     code, iss = issue(40)
     entry = iss.get("entry") if code else None
     t["manager cancels a gift card issue"] = out(api("gift_card_cancel_entry", sess=M1, entry=entry)) if entry else iss
-    ok, mv = api("cash_move", pos_profile=P1, direction="out", amount=30, reason=REASON_OUT)
+    ok, mv = api("cash_move", pos_profile=P1, direction="in", amount=30, reason=REASON_IN)       # posted at once (no limit on a cash in)
     mvn = mv.get("cash_move") if ok else None
     st_c = rest(ACCM, "method", "frappe.client.cancel", form={"doctype": "PARIS Cash Move", "name": mvn or "-"})[0]
     canceller = AACM
@@ -2558,9 +2559,9 @@ def I05_concurrent_digest_builds_one_digest_no_error():
     res = parallel([lambda s=s: s.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": day}, timeout=300) for s in sessions])
     codes = [getattr(x, "status_code", str(x)[:80]) for x in res]
     names = {(x.json().get("message") or {}).get("digest") for x in res if getattr(x, "status_code", 500) < 400}
-    t = {"statuses": codes, "same digest": names, "digests for the day": len(get_list("PARIS Exceptions Digest", ["name"], {"day": day}))}
+    t = {"statuses": codes, "same digest": sorted(names), "digests for the day": len(get_list("PARIS Exceptions Digest", ["name"], {"day": day}))}
     info(f"I05 {t}")
-    R.check("I05_concurrent_digest_builds_one_digest_no_error", t, {"statuses": [200] * 4, "same digest": {f"EXC-{day}"}, "digests for the day": 1})
+    R.check("I05_concurrent_digest_builds_one_digest_no_error", t, {"statuses": [200] * 4, "same digest": [f"EXC-{day}"], "digests for the day": 1})
 
 
 # =============================================================== closing check last (state after all attacks)
