@@ -542,7 +542,7 @@ def A01_cross_branch_approval_binding_replay_race():
              "replay": "APPROVAL_USED", "approver_executes_own_approval": "PERMISSION", "approval_records_lines_or_amount": True})
 
 
-TESTS.sort(key=lambda f: f.__name__.startswith("B01"))     # B01 may close BR4's main shift: run it last
+TESTS.sort(key=lambda f: (f.__name__.startswith("B01"), f.__name__.startswith("P05")))     # B01 and P05 end shifts: run them last
 for fn in TESTS:
     try:
         fn()
