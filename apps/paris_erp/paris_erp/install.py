@@ -7,7 +7,7 @@ import frappe
 SETTINGS = "PARIS Settings"
 FEATURE_FIELD = "enable_cash_difference_posting"
 _KEEP = ("fieldname", "fieldtype", "label", "options", "description", "insert_after", "read_only", "no_copy",
-         "search_index", "module", "allow_on_submit")
+         "search_index", "module", "allow_on_submit", "unique", "print_hide")
 
 
 def custom_field_defs():

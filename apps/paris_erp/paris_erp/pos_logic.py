@@ -1,0 +1,82 @@
+"""Pure rules of the PARIS cashier API (docs/PARIS_POS_API.md). No Frappe imports, so pytest runs them without a
+site (tests/paris/test_pos_logic.py); api/pos.py feeds them numbers read on the server and acts on the result."""
+import re
+from decimal import ROUND_HALF_UP, Decimal
+
+PHONE_RE = re.compile(r"^01[0125][0-9]{8}$")
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+EPS = 0.005
+
+
+def money(value, precision=2):
+    """Round half-up to the currency precision; returns a float."""
+    return float(Decimal(str(value or 0)).quantize(Decimal(1).scaleb(-int(precision)), rounding=ROUND_HALF_UP))
+
+
+def normalize_phone(phone):
+    """Strip spaces and dashes, turn Arabic-Indic digits into ASCII. Nothing else is changed (no +20 rewriting)."""
+    if not phone:
+        return ""
+    return re.sub(r"[\s\-]", "", str(phone).translate(_ARABIC_DIGITS))
+
+
+def valid_phone(phone):
+    """An Egyptian mobile number: 11 digits, 010 / 011 / 012 / 015 followed by 8 digits."""
+    return bool(phone) and bool(PHONE_RE.match(str(phone)))
+
+
+def discount_errors(line_pcts, invoice_pct, list_total, net_total, max_pct):
+    """Every line discount, the invoice discount and the effective total discount must be <= max_pct.
+    A profile without a limit (None) allows no discount at all. Returns a list of messages (empty = ok)."""
+    cap = float(max_pct or 0)
+    errors = []
+    for i, pct in enumerate(line_pcts, start=1):
+        if float(pct or 0) > cap + 1e-9:
+            errors.append(f"line {i}: {float(pct or 0):g}% is above the {cap:g}% limit")
+    if float(invoice_pct or 0) > cap + 1e-9:
+        errors.append(f"invoice discount {float(invoice_pct or 0):g}% is above the {cap:g}% limit")
+    # The combined check only adds a message when no single discount is already over the limit.
+    if not errors and list_total and float(list_total) > 0:
+        effective = (float(list_total) - float(net_total)) * 100.0 / float(list_total)
+        if effective > cap + 0.01:
+            errors.append(f"total discount {effective:.2f}% is above the {cap:g}% limit")
+    return errors
+
+
+def settle(total, payments, extra_paid=0, precision=2):
+    """payments: [{"mode_of_payment", "type", "amount"}]; extra_paid: gift card + loyalty amount (not change-able).
+    Returns {"paid", "change", "unpaid", "code"}; code is None when the payments are acceptable.
+    Change is only given back in cash, so the excess may not be larger than the cash paid."""
+    out = {"paid": 0.0, "change": 0.0, "unpaid": 0.0, "code": None}
+    if any(float(p.get("amount") or 0) < 0 for p in payments) or float(extra_paid or 0) < 0:
+        out["code"] = "BAD_PAYLOAD"
+        return out
+    total = money(total, precision)
+    paid = money(sum(float(p.get("amount") or 0) for p in payments) + float(extra_paid or 0), precision)
+    cash = money(sum(float(p.get("amount") or 0) for p in payments if p.get("type") == "Cash"), precision)
+    out["paid"] = paid
+    if paid > total + EPS:
+        excess = money(paid - total, precision)
+        if excess > cash + EPS:
+            out["code"] = "PAYMENT_TOO_HIGH"
+            return out
+        out["change"] = excess
+    else:
+        out["unpaid"] = money(max(0.0, total - paid), precision)
+    return out
+
+
+def returnable_qty(sold, returned):
+    """sold > 0; returned >= 0 (absolute quantity already returned)."""
+    return max(0.0, float(sold) - abs(float(returned or 0)))
+
+
+def return_error(sold, returned, wanted):
+    """None when wanted is a positive quantity within what can still be returned, else a message."""
+    wanted = float(wanted or 0)
+    if wanted <= 0:
+        return "the quantity to return must be more than 0"
+    left = returnable_qty(sold, returned)
+    if wanted > left + 1e-9:
+        return f"only {left:g} can still be returned (sold {float(sold):g}, returned {abs(float(returned or 0)):g})"
+    return None
