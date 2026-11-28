@@ -126,9 +126,17 @@ def _require_manager():
         fail("PERMISSION", f"this needs the {APPROVER_ROLE} role")
 
 
+OWNER_ROLE = "PARIS Owner"
+
+
 def _is_owner(user=None):
+    """The owner: System Manager or PARIS Owner (owner decision D-026 #3), and Administrator."""
     user = user or frappe.session.user
-    return user == "Administrator" or "System Manager" in frappe.get_roles(user)
+    roles = frappe.get_roles(user)
+    return user == "Administrator" or "System Manager" in roles or OWNER_ROLE in roles
+
+
+MANAGER_OR_OWNER = (APPROVER_ROLE, "System Manager", OWNER_ROLE)
 
 
 def _branch_approver(branch, what, allow_authority=True):
@@ -832,8 +840,13 @@ def _approval_view(a):
 
 @frappe.whitelist(methods=["POST", "GET"])
 def return_approvals(status: str | None = "Pending"):
-    """A branch manager's list of return approvals of his own branches (with the lines he is asked to approve)."""
-    _require_manager()
+    """A branch manager's list of return approvals of his own branches (with the lines he is asked to approve); the owner
+    sees every branch's."""
+    try:
+        frappe.only_for(MANAGER_OR_OWNER)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", f"this needs the {APPROVER_ROLE} role or the owner")
     filters = {"status": status if status in ("Pending", "Approved", "Rejected", "Used") else "Pending"}
     if not _is_owner():
         filters["receiving_branch"] = ["in", B.user_branches() or ["-"]]
@@ -843,14 +856,23 @@ def return_approvals(status: str | None = "Pending"):
 
 @frappe.whitelist(methods=["POST"])
 def decide_return_approval(approval: str, approve: str | int = 1, note: str | None = None):
-    """Only a PARIS Branch Manager of the RECEIVING branch decides (D-025 #2), never the cashier who asked. The approval
-    gives no read access to the other branch: the API shows the one sale's lines, for this one return."""
-    _require_manager()
+    """A PARIS Branch Manager of the RECEIVING branch (D-025 #2) or the owner (System Manager / PARIS Owner, D-026 #3)
+    decides, never the cashier who asked. The approval records which of the two decided (approver_role) and gives no
+    read access to the other branch: the API shows the one sale's lines, for this one return. Locking read: one decision."""
+    try:
+        frappe.only_for(MANAGER_OR_OWNER)
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        fail("PERMISSION", f"this needs the {APPROVER_ROLE} role or the owner")
     a = _approval_row(approval, lock=True)
     if not a:
         fail("BAD_PAYLOAD", f"{approval} is not a return approval")
-    if not B.manages_branch(a.receiving_branch):
-        fail("PERMISSION", f"only a branch manager of {a.receiving_branch} decides this return")
+    if B.manages_branch(a.receiving_branch):
+        approver_role = "Branch Manager"
+    elif _is_owner():
+        approver_role = "Owner"
+    else:
+        fail("PERMISSION", f"only a branch manager of {a.receiving_branch} or the owner decides this return")
     if a.requested_by == frappe.session.user:
         fail("PERMISSION", "you cannot approve your own request")
     if a.status != "Pending":
@@ -860,12 +882,13 @@ def decide_return_approval(approval: str, approve: str | int = 1, note: str | No
         doc = frappe.get_doc(APPROVAL, a.name)
         doc.status = "Approved" if ok else "Rejected"
         doc.decided_by, doc.decided_on, doc.decision_note = frappe.session.user, now_datetime(), cstr(note).strip() or None
+        doc.approver_role = approver_role
         doc.flags.ignore_permissions = True
         doc.save()
         log("return_approval", APPROVAL, a.name, reason=a.reason, pos_profile=a.receiving_pos_profile,
-            details={"decision": doc.status, "note": doc.decision_note, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
+            details={"decision": doc.status, "approver_role": approver_role, "note": doc.decision_note, "original_invoice": a.original_invoice, "original_branch": a.original_branch,
                      "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode, "requested_by": a.requested_by})
-    out = {"status": "approved" if ok else "rejected", "approval": a.name}
+    out = {"status": "approved" if ok else "rejected", "approval": a.name, "approver_role": approver_role}
     if ok:
         out["lines"] = _invoice_lines(a.original_invoice)
     return out

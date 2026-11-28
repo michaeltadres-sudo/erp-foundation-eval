@@ -64,9 +64,15 @@ def ensure_indexes():
 APPROVER_ROLE = "PARIS Branch Manager"
 
 
+# Owner decision D-026: the owner may approve a cross-branch return (#3); a cashier role that may never be combined with
+# an Accounts role (#5, paris_erp.roles).
+OTHER_ROLES = ("PARIS Owner", "PARIS Cashier")
+
+
 def ensure_roles():
-    if not frappe.db.exists("Role", APPROVER_ROLE):
-        frappe.get_doc({"doctype": "Role", "role_name": APPROVER_ROLE, "desk_access": 1}).insert(ignore_permissions=True)
+    for role in (APPROVER_ROLE,) + OTHER_ROLES:
+        if not frappe.db.exists("Role", role):
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 
 
 def after_install():
