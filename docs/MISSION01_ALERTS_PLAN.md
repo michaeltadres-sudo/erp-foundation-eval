@@ -79,8 +79,8 @@ M, about 6.5–9 working days (the audit said 3–5; the security model, reconci
 8. CI, feature-off, mutations and regression.
 9. Independent review, then READY for Michael's merge decision.
 
-## Owner decisions (D1–D14): Michael answered on 28 Nov 2026
-**Michael's decisions**
+## Owner decisions (D1–D14): the lead's PROPOSALS, not yet decided by Michael
+**Proposals awaiting Michael's decision (nothing here is approved)**
 - **D1 thresholds:**
   - **R1:** alert on any shortage of 20 EGP or more; Medium from 20, High from 200, Critical from 500; excess alerts at Low from 50.
   - **R3:** per invoice, a discount of 80% or more of the cashier's cap counts, with a minimum of 100 EGP. Per branch per day, alert if discounts are 15% or more of gross sales, as long as gross sales are at least 2,000 EGP.
@@ -106,6 +106,6 @@ M, about 6.5–9 working days (the audit said 3–5; the security model, reconci
 - **D13:** for now, Michael alone acts as owner and activity manager.
 - **D14:** the index on pos_opening_entry belongs with PR #1/#2, not Mission 01.
 
-**Not decided yet (open questions):**
+**Not proposed yet (open questions):**
 - The WhatsApp allow-list numbers (D9).
 - The factory's real company name (D11).
