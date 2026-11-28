@@ -240,6 +240,24 @@ def q_pos_profile(user=None, doctype=None):
     return _query("POS Profile", "name", user)
 
 
+GUARDED_FILE_DOCTYPES = ("Sales Invoice", "POS Invoice", "POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue",
+                         "PARIS Gift Card", "PARIS Gift Card Entry", "PARIS Return Approval", "PARIS WhatsApp Message", "Stock Entry",
+                         "Delivery Note", "Sales Order", "Stock Reconciliation", "POS Profile", "Purchase Receipt", "Material Request")
+
+
+def q_file(user=None, doctype=None):
+    """Review 2, Q04: a branch-restricted user does not list the attachments of another branch's documents (attachments
+    of the guarded doctypes are listed only for his own branches' Sales Invoices)."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    guarded = _in_list(GUARDED_FILE_DOCTYPES)
+    allowed = _in_list(allowed_profiles(user))
+    own = (f" or (`tabFile`.`attached_to_doctype` = 'Sales Invoice' and `tabFile`.`attached_to_name` in "
+           f"(select si.name from `tabSales Invoice` si where si.pos_profile in ({allowed})))") if allowed else ""
+    return f"(ifnull(`tabFile`.`attached_to_doctype`, '') not in ({guarded}){own})"
+
+
 def has_permission(doc, ptype=None, user=None, **kwargs):
     """has_permission hook: a branch-restricted user may only touch documents of their own branches. Can only deny."""
     user = user or frappe.session.user

@@ -110,6 +110,7 @@ permission_query_conditions.update({
     "Stock Ledger Entry": "paris_erp.branch.q_stock_ledger_entry", "Bin": "paris_erp.branch.q_bin",
     "Stock Entry": "paris_erp.branch.q_stock_entry", "Delivery Note": "paris_erp.branch.q_delivery_note",
     "Sales Order": "paris_erp.branch.q_sales_order", "Stock Reconciliation": "paris_erp.branch.q_stock_reconciliation",
+    "File": "paris_erp.branch.q_file",                     # review 2, Q04
 })
 has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt in
                        ("Stock Ledger Entry", "Bin", "Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation")})
