@@ -79,7 +79,7 @@ M, about 6.5–9 working days (the audit said 3–5; the security model, reconci
 8. CI, feature-off, mutations and regression.
 9. Independent review, then READY for Michael's merge decision.
 
-## Owner decisions (D1–D14): the lead's PROPOSALS, not yet decided by Michael
+## Owner decisions (D1–D14): approved IN PRINCIPLE by Michael on 28 Nov 2026, 06:40, for planning and recording only. NOT approved for implementation.
 **Proposals awaiting Michael's decision (nothing here is approved)**
 - **D1 thresholds:**
   - **R1:** alert on any shortage of 20 EGP or more; Medium from 20, High from 200, Critical from 500; excess alerts at Low from 50.
