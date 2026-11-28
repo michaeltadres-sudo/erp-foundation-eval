@@ -50,3 +50,40 @@
 4. تشغيل تجريبي في فرع واحد. محتاج قرار السيرفر وتكلفته.
 5. التقارير الذكية والفريق الإداري، قسم قسم.
 6. الموقع، وبعده قياس اللبس بعد ما نجرب تكلفته وجودته.
+
+## Additional requirements (28 Nov 2026), assess only: do not implement without Michael's approval
+Run the assessment after the current cashier work and its tests finish. Do not interrupt anything running.
+
+**Critical for the cashier:**
+1. **Fast exchange:**
+   - original invoice, returned piece, replacement piece, stock;
+   - price difference: pay the extra or refund the difference when allowed;
+   - payment method, drawer, discounts, return and exchange policy;
+   - audit trail, preventing duplicates, accounting entries, restrictions and approvals.
+2. **Salesperson separate from the cashier:**
+   - one or more salespeople per invoice;
+   - targets and commissions;
+   - performance reports, with returns affecting the salesperson;
+   - responsibility for discounts, attribution history, permissions.
+   - The cashier is never counted as the salesperson unless explicitly assigned.
+
+**Important for the ERP:**
+3. **Branch expenses** (rent, electricity, salaries, operating, other): categorised per activity and branch, used for real profitability.
+4. **Reserving an item from another branch:**
+   - who owns the reservation, expiry, status, preventing duplicates;
+   - transfer, cancellation, notifications, stock allocation;
+   - permissions and audit trail.
+5. **Backup and disaster recovery:** automatic, stored independently of the main server, with restoration actually tested and documented. A backup is not counted reliable until its restoration has been tested.
+
+**Future:**
+6. Seasonal markdown intelligence, with price changes across branches under control.
+7. Reprinting price labels when the price changes, kept in sync with the system price.
+8. Supplier returns, settlements and payment due dates.
+9. WhatsApp marketing consent: recording consent, opting out, and stopping marketing messages after withdrawal.
+
+**Deliverable of the assessment:**
+- For each requirement: exists / partial / missing, with evidence.
+- Architectural conflicts.
+- What would force a redesign of the cashier screen, the invoice structure, stock movements or the accounting logic.
+- Priorities and a technical impact assessment.
+- A recommendation: should exchange and salesperson go into the cashier screen before it is finalised?
