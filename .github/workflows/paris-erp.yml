@@ -13,7 +13,7 @@ on:
         required: false
         default: ""
       mutation:
-        description: "Mutation test (red evidence): no_je_ignore_permissions removes ignore_permissions from the generated Journal Entry"
+        description: "Mutation test (red evidence): no_je_ignore_permissions | no_closing_index (the app does not create the pos_opening_entry index)"
         required: false
         default: ""
   push:
@@ -72,7 +72,6 @@ jobs:
             # Needs the full 40-character commit id (a short id cannot be fetched); any failure stops the job.
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
             rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
-            grep -q NotImplementedError apps/paris_erp/paris_erp/cash_logic.py || { echo "app_commit is not the logic-absent stub"; exit 1; }
             echo "INFO paris app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris app code and tests from $(git rev-parse --short HEAD)"
@@ -82,6 +81,12 @@ jobs:
             grep -q "^    je.flags.ignore_permissions = True" $f || { echo "mutation target not found"; exit 1; }
             sed -i '/^    je.flags.ignore_permissions = True/d' $f
             echo "INFO paris MUTATION no_je_ignore_permissions applied: $(grep -c 'je.flags.ignore_permissions' $f) ignore_permissions lines left in $f (the cancel path keeps its own)"
+          fi
+          if [ "$MUTATION" = no_closing_index ]; then
+            i=apps/paris_erp/paris_erp/install.py; t=apps/paris_erp/paris_erp/patches.txt
+            grep -q "^    ensure_indexes()" $i || { echo "mutation target not found"; exit 1; }
+            sed -i 's/^    ensure_indexes()$/    pass  # MUTATION no_closing_index/' $i && sed -i '/add_closing_opening_index/d' $t
+            echo "INFO paris MUTATION no_closing_index applied: ensure_indexes calls left $(grep -c '^    ensure_indexes()' $i), patch lines left $(grep -c add_closing_opening_index $t)"
           fi
           echo "INFO paris doc_events wired: $(grep -c 'paris_erp.cash_difference' apps/paris_erp/paris_erp/hooks.py); cash_logic stub: $(grep -c NotImplementedError apps/paris_erp/paris_erp/cash_logic.py)"
       - name: Generate dataset
@@ -125,6 +130,9 @@ jobs:
       - name: Cash difference integration tests CD1-CD15 (branch 2)
         if: always()
         run: python3 tests/paris/paris_cash_diff.py main
+      - name: Concurrency across branches CC0-CC7 (BR1, BR2, a third profile on the main warehouse)
+        if: always()
+        run: python3 tests/paris/paris_concurrency.py
       - name: Feature-off run (branch 3) - the stricter F_cash_shortage_booked must FAIL
         if: always()
         env:

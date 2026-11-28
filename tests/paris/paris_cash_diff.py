@@ -651,4 +651,5 @@ def after_uninstall():
     R.finish("paris_after_uninstall.json")
 
 
-{"main": main, "survival": survival, "after-uninstall": after_uninstall}[MODE]()
+if __name__ == "__main__":   # tests/paris/paris_concurrency.py imports the helpers above
+    {"main": main, "survival": survival, "after-uninstall": after_uninstall}[MODE]()
