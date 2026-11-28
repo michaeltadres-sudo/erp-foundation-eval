@@ -9,6 +9,7 @@ required_apps = ["erpnext"]
 
 after_install = "paris_erp.install.after_install"
 after_migrate = "paris_erp.install.after_migrate"
+after_uninstall = "paris_erp.install.after_uninstall"
 
 # Exported/imported with `bench export-fixtures` / install / migrate.
 # Every field carries module "PARIS ERP", so `uninstall-app` removes it again.

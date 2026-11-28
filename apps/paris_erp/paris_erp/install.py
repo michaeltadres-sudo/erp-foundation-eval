@@ -52,3 +52,13 @@ def after_install():
 
 def after_migrate():
     ensure_roles()
+
+
+def after_uninstall():
+    """Rebuild the "Installed Applications" table once the removal is committed. Frappe rebuilds it inside the uninstall
+    transaction from the cached `installed_apps` default; a worker that re-reads the old (still committed) value into the
+    cache at that moment makes it list paris_erp again (seen in the paris-erp workflow after its stop/start step).
+    After the commit, the cache can only be refilled with the new value."""
+    frappe.clear_cache()
+    frappe.get_single("Installed Applications").update_versions()
+    frappe.db.commit()
