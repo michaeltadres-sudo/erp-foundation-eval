@@ -4378,6 +4378,86 @@ def D36_05_cmd_route_and_data_export_for_branch_staff():
 
 
 @test
+def D36_06_company_wide_figures_are_for_the_designated_owner_only():
+    """D-036 (A): with an owner designated, Administrator and a System Manager who is not the owner (and no accountant) are refused every
+    aggregate indicator of the company's volume: Company open counts (api, v1, v2, cmd route), the Company's figure fields (document, desk
+    getdoc, a list naming them or *), the goal graph, number cards, dashboard charts, group-by / sidebar / stats / counts over the money doctypes,
+    SUM / COUNT in any syntax on resource / v1 / v2 / client / cmd, balances, the Accounts / Selling reports; every refusal is logged under the
+    actor. They keep their technical duties (users, roles, settings, doctypes, plain document lists). The owner and the chief accountant are not
+    refused. [REST]"""
+    from erp_api import S as ADMIN
+    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]))
+    co = "frappe.desk.notifications.get_open_count"
+    sum_fields = json.dumps([{"SUM": "paid_amount", "as": "s"}])
+    routes = {
+        "Company open count /api": ("POST", f"/api/method/{co}", {"doctype": "Company", "name": COMPANY}),
+        "Company open count v1": ("POST", f"/api/v1/method/{co}", {"doctype": "Company", "name": COMPANY}),
+        "Company open count v2": ("POST", f"/api/v2/method/{co}", {"doctype": "Company", "name": COMPANY}),
+        "Company open count cmd": ("POST", "/", {"cmd": co, "doctype": "Company", "name": COMPANY}),
+        "Company list naming a figure field": ("GET", "/api/resource/Company", {"fields": json.dumps(["name", "transactions_annual_history"])}),
+        "Company list with *": ("GET", "/api/resource/Company", {"fields": json.dumps(["*"])}),
+        "Company get_value of a figure field": ("POST", "/api/method/frappe.client.get_value", {"doctype": "Company", "fieldname": "total_monthly_sales", "filters": json.dumps({"name": COMPANY})}),
+        "goal graph": ("POST", "/api/method/frappe.utils.goal.get_monthly_goal_graph_data", {"title": "x", "doctype": "Company", "docname": COMPANY, "goal_value_field": "monthly_sales_target",
+                                                                                           "goal_total_field": "total_monthly_sales", "goal_history_field": "sales_monthly_history", "goal_doctype": "Sales Invoice",
+                                                                                           "goal_doctype_link": "company", "goal_field": "base_grand_total", "date_field": "posting_date", "filters": "{}", "aggregation": "sum"}),
+        "SUM client.get_list": ("POST", "/api/method/frappe.client.get_list", {"doctype": "Sales Invoice", "fields": sum_fields}),
+        "SUM resource": ("GET", "/api/resource/Sales Invoice", {"fields": sum_fields}),
+        "SUM v1 resource": ("GET", "/api/v1/resource/Sales Invoice", {"fields": sum_fields}),
+        "SUM v2 document": ("GET", "/api/v2/document/Sales Invoice", {"fields": sum_fields}),
+        "SUM reportview.get": ("POST", "/api/method/frappe.desk.reportview.get", {"doctype": "Sales Invoice", "fields": sum_fields}),
+        "SUM cmd route": ("POST", "/", {"cmd": "frappe.client.get_list", "doctype": "Sales Invoice", "fields": sum_fields}),
+        "GL Entry SUM": ("POST", "/api/method/frappe.client.get_list", {"doctype": "GL Entry", "fields": json.dumps([{"SUM": "debit", "as": "s"}])}),
+        "client.get_count Sales Invoice": ("POST", "/api/method/frappe.client.get_count", {"doctype": "Sales Invoice"}),
+        "reportview.get_count Sales Invoice": ("POST", "/api/method/frappe.desk.reportview.get_count", {"doctype": "Sales Invoice"}),
+        "group-by count": ("GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}),
+        "sidebar stats": ("POST", "/api/method/frappe.desk.reportview.get_sidebar_stats", {"stats": '["pos_profile"]', "doctype": "Sales Invoice"}),
+        "Sales Register report": ("POST", "/api/method/frappe.desk.query_report.run", {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY})}),
+        "General Ledger report": ("POST", "/api/v2/method/frappe.desk.query_report.run", {"report_name": "General Ledger", "filters": json.dumps({"company": COMPANY})}),
+    }
+    for label, (m, form) in list(SERVER_AGGREGATES.items()):
+        if label not in ("notifications.get_open_count", "reportview.get_stats", "reportview.get_filter_dashboard_data", "workflow.get_workflow_state_count", "data_import.get_export_count"):
+            routes[f"server aggregate {label}"] = ("POST", f"/api/method/{m}", form)
+            routes[f"server aggregate {label} v2"] = ("POST", f"/api/v2/method/{m}", form)
+    for label in ("reportview.get_stats", "reportview.get_filter_dashboard_data", "workflow.get_workflow_state_count", "data_import.get_export_count"):
+        m, form = SERVER_AGGREGATES[label]
+        routes[f"server aggregate {label}"] = ("POST", f"/api/method/{m}", form)
+    for m, form in BALANCE_METHODS.items():
+        routes[f"balance {m.rsplit('.', 1)[1]}"] = ("POST", f"/api/method/{m}", form)
+    t = {}
+    for who, s_ in actors:
+        for label, (verb, path, form) in routes.items():
+            t[f"{who}: {label}"] = route(s_, verb, path, form) == "COMPANY_FIGURES"
+        d = (s_.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120).json().get("data") or {})
+        t[f"{who}: Company document carries no figure field"] = [f for f in ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history") if f in d]
+        st, ol = onload_of(s_, "/api/method/", "Company", COMPANY)
+        t[f"{who}: desk getdoc of the Company carries no figure field"] = (st, [f for f in ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history") if ol is not None and f in ol])
+        t[f"{who}: technical duties (User list, Role list, PARIS Settings, plain Sales Invoice rows)"] = [
+            route(s_, "GET", "/api/resource/User", {"limit_page_length": 1}), route(s_, "GET", "/api/resource/Role", {"limit_page_length": 1}),
+            route(s_, "GET", "/api/resource/PARIS Settings/PARIS Settings"), route(s_, "GET", "/api/resource/Sales Invoice", {"limit_page_length": 1})]
+    time.sleep(2)
+    rows = audit_logs(event="control_change_refused")
+    t["refusals are logged under the actors"] = ("Administrator" in {x["user"] for x in rows if "company-wide figures" in (x.get("details") or "")},
+                                                R8["sm2_user"] in {x["user"] for x in rows if "company-wide figures" in (x.get("details") or "")})
+    # not refused: the owner (every route above, the figures themselves) and the chief accountant's reports
+    t["owner: Company open count"] = route(OWN, "POST", f"/api/method/{co}", {"doctype": "Company", "name": COMPANY}) != "COMPANY_FIGURES"
+    t["owner: SUM of the Sales Invoices"] = route(OWN, "POST", "/api/method/frappe.client.get_list", {"doctype": "Sales Invoice", "fields": sum_fields}) == "ok"
+    t["owner: group-by count"] = route(OWN, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}) == "ok"
+    t["owner: Company document carries the figure fields"] = all(f in ((OWN.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120).json().get("data")) or {}) for f in ("transactions_annual_history", "total_monthly_sales"))
+    t["chief accountant: Sales Register report is not refused"] = route(ACCM, "POST", "/api/method/frappe.desk.query_report.run", {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY})}) != "COMPANY_FIGURES"
+    want = {k: True for k in t}
+    for k in t:
+        if "carries no figure field" in k and k.endswith("Company document carries no figure field"):
+            want[k] = []
+        elif "desk getdoc" in k:
+            want[k] = (200, [])
+        elif "technical duties" in k:
+            want[k] = ["ok", "ok", "ok", "ok"]
+        elif k == "refusals are logged under the actors":
+            want[k] = (True, True)
+    R.check("D36_06_company_wide_figures_are_for_the_designated_owner_only", t, want)
+
+
+@test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
     install's rule (owner not designated: only Administrator is the owner)."""
