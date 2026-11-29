@@ -47,7 +47,9 @@ def _is_the_owner_himself():
 
 
 def refuse(what, name, before=None, after=None, direct=False):
-    details = {"control": "owner account", "attempt": what, "account": name, "before": before or {}, "after": after or {}}
+    before = before or {"owner_account_protected": True}
+    after = after or {"attempted": what}
+    details = {"control": "owner account", "attempt": what, "account": name, "before": before, "after": after}
     if direct:      # before_request: nothing is written yet, so the row of the refused attempt is committed here
         try:
             audit_log.log("control_change_refused", USER, name, reason=what, details=details)
@@ -62,7 +64,7 @@ def refuse(what, name, before=None, after=None, direct=False):
 
 
 def _log_console(what, name):
-    audit_log.log("owner_account_change", USER, name, reason=what, details={"via": "bench console", "attempt": what})
+    audit_log.log("owner_account_change", USER, name, reason=what, details={"via": "bench console", "attempt": what, "before": {"owner_account_protected": True}, "after": {"changed_on": "bench console"}})
 
 
 def check(what, name, direct=False):
@@ -106,14 +108,18 @@ def before_rename(doc, method=None, old=None, new=None, *a, **kw):
     old = old or doc.name
     if protected(old):
         check("rename to " + cstr(new), old)
+
+
+def after_rename(doc, method=None, old=None, new=None, *a, **kw):
+    """R9-3: a figures grant belongs to the person who received it from the owner and is bound to the id it was made for: when the id is
+    renamed the grant is dropped (and logged); the owner grants again to the new id. Nobody who later carries the old id inherits it."""
+    if _skip() or not old or not frappe.db.exists("PARIS Figures Grant", old):
         return
-    if frappe.db.exists("PARIS Figures Grant", old):
-        audit_log.defer("control_change_refused", USER, old, reason="rename of a user who holds a figures grant",
-                        details={"control": "PARIS Figures Grant", "attempt": "rename", "user": old, "new_id": new,
-                                 "before": {"may_see_figures": 1}, "after": {"may_see_figures": 0}})
-        frappe.local.message_log = []
-        frappe.throw(_("[GRANT_BOUND] {0} holds a figures grant: a user ID cannot be renamed while the grant exists (the owner removes the "
-                       "grant first).").format(old), frappe.PermissionError, title=_("PARIS grant"))
+    frappe.flags.paris_grant_dropped_by_rename = {"old": old, "new": new, "by": frappe.session.user}
+    try:
+        frappe.delete_doc("PARIS Figures Grant", old, ignore_permissions=True, force=True)
+    finally:
+        frappe.flags.paris_grant_dropped_by_rename = None
 
 
 def route(cmd, fd):

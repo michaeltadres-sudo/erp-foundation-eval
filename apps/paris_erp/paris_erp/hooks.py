@@ -79,7 +79,8 @@ doc_events = {
         "before_validate": "paris_erp.owner_guard.validate_user",   # review 9 R9-2: sees a typed new_password (the controller clears it in validate)
         "validate": ["paris_erp.roles.validate_user", "paris_erp.owner_guard.validate_user"],
         "on_trash": "paris_erp.owner_guard.on_trash",           # review 9 R9-2
-        "before_rename": "paris_erp.owner_guard.before_rename",  # review 9 R9-2 / R9-3
+        "before_rename": "paris_erp.owner_guard.before_rename",  # review 9 R9-2
+        "after_rename": "paris_erp.owner_guard.after_rename",    # review 9 R9-3: the grant of a renamed user id is dropped and logged
     },
     "Role Profile": {
         "validate": "paris_erp.roles.validate_role_profile",

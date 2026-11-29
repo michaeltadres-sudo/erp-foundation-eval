@@ -26,8 +26,8 @@ def _branch_of(user):
 def _only_owner(what, doc):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall:
         return
-    if is_owner(frappe.session.user):
-        return
+    if is_owner(frappe.session.user) or (what == "removal" and frappe.flags.paris_grant_dropped_by_rename):
+        return              # (the second: the system drops the grant of a renamed user id, owner_guard.after_rename; logged by on_trash)
     user = doc.name or doc.get("user")
     has = bool(user) and bool(frappe.db.exists(doc.doctype, user))
     audit_log.defer("control_change_refused", doc.doctype, user, reason=what,
@@ -65,7 +65,7 @@ class PARISFiguresGrant(Document):
     def on_trash(self):
         _only_owner("removal", self)
         audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason, branch=_branch_of(self.user),
-                      details={"action": "removed", "user": self.user, "removed_by": frappe.session.user, "granted_by": self.granted_by,
+                      details={"action": "removed", "user": self.user, "removed_by": frappe.session.user, "via": ("user rename " + str(frappe.flags.paris_grant_dropped_by_rename)) if frappe.flags.paris_grant_dropped_by_rename else "owner", "granted_by": self.granted_by,
                                "before": {"may_see_figures": 1}, "after": {"may_see_figures": 0}})
 
     def before_rename(self, old, new, merge=False):
