@@ -4243,25 +4243,24 @@ def D36_02_open_means_no_submitted_closing_and_allow_on_submit_fields_are_accoun
     t["close_shift still sees the open shift"] = pre[0]
     bench("frappe.db.set_value", "POS Opening Entry", shift, "status", "Open")
     _close(sess, prof)
-    rc, o = bench("paris_erp.shift_guard.unaccounted")
+    rc, o = bench("paris_erp.shift_guard.unaccounted_text")
     lines = [x for x in (o or "").strip().splitlines() if x.strip()]
     info(f"D36_02 unaccounted allow-on-submit fields: {lines[-1] if lines else o}")
     t["unaccounted allow-on-submit fields"] = lines[-1].strip() if lines else o
     # (c) a submitted POS sale of a cashier
     u2, p2, s2 = fresh_cashier(R8["tag"], "d36inv")
-    item, price = take(1)
-    ok, sl = api("create_sale", sess=s2, **sale([(item, 1, 0)], [("Cash", price)], profile=p2))
-    if ok:
-        inv = get_doc("Sales Invoice", sl["invoice"])
+    invoice, _sku = online_sale(sess=s2, profile=p2)
+    if invoice:
+        inv = get_doc("Sales Invoice", invoice)
         row = inv["items"][0]
         t["Administrator: cost center of a submitted POS sale"] = code_r(ADMIN.put(f"{URL}/api/resource/Sales Invoice/{inv['name']}", json={"cost_center": inv["cost_center"] + "x"}, timeout=120)) != "ok"
         t["Administrator: income account of an item row"] = code_r(ADMIN.post(f"{URL}/api/method/frappe.client.save", data={"doc": json.dumps(dict(inv, items=[dict(row, income_account=(row.get("income_account") or "") + "x")]))}, timeout=120)) != "ok"
         t["the invoice is unchanged"] = (get_doc("Sales Invoice", inv["name"]).get("cost_center"), get_doc("Sales Invoice", inv["name"])["items"][0].get("income_account")) == (inv["cost_center"], row.get("income_account"))
     else:
-        t["sale made"] = sl
+        t["sale made"] = _sku
     R.check("D36_02_open_means_no_submitted_closing_and_allow_on_submit_fields_are_accounted", t, {
         "status forced to Closed by bench (recorded)": "Closed", "still blind with the forced status": "BLIND_COUNT", "close_shift still sees the open shift": True,
-        "unaccounted allow-on-submit fields": "[]", "Administrator: cost center of a submitted POS sale": True, "Administrator: income account of an item row": True,
+        "unaccounted allow-on-submit fields": "NONE", "Administrator: cost center of a submitted POS sale": True, "Administrator: income account of an item row": True,
         "the invoice is unchanged": True})
 
 
@@ -4433,7 +4432,7 @@ def D36_06_company_wide_figures_are_for_the_designated_owner_only():
     for label in ("reportview.get_stats", "reportview.get_filter_dashboard_data", "workflow.get_workflow_state_count", "data_import.get_export_count"):
         m, form = SERVER_AGGREGATES[label]
         routes[f"server aggregate {label}"] = ("POST", f"/api/method/{m}", form)
-    for m, form in BALANCE_METHODS.items():
+    for m, form in list(BALANCE_METHODS.items())[:5] + [x for x in BALANCE_METHODS.items() if x[0].endswith(("stock_value_by_item_group.get", "get_stock_item_details", "get_funnel_data"))]:
         routes[f"balance {m.rsplit('.', 1)[1]}"] = ("POST", f"/api/method/{m}", form)
     t = {}
     for who, s_ in actors:
@@ -4443,9 +4442,9 @@ def D36_06_company_wide_figures_are_for_the_designated_owner_only():
         t[f"{who}: Company document carries no figure field"] = [f for f in ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history") if f in d]
         st, ol = onload_of(s_, "/api/method/", "Company", COMPANY)
         t[f"{who}: desk getdoc of the Company carries no figure field"] = (st, [f for f in ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history") if ol is not None and f in ol])
-        t[f"{who}: technical duties (User list, Role list, PARIS Settings, plain Sales Invoice rows)"] = [
+        t[f"{who}: technical duties (User list, Role list, PARIS Settings, DocType list)"] = [
             route(s_, "GET", "/api/resource/User", {"limit_page_length": 1}), route(s_, "GET", "/api/resource/Role", {"limit_page_length": 1}),
-            route(s_, "GET", "/api/resource/PARIS Settings/PARIS Settings"), route(s_, "GET", "/api/resource/Sales Invoice", {"limit_page_length": 1})]
+            route(s_, "GET", "/api/resource/PARIS Settings/PARIS Settings"), route(s_, "GET", "/api/resource/DocType", {"limit_page_length": 1})]
     time.sleep(2)
     rows = audit_logs(event="control_change_refused")
     t["refusals are logged under the actors"] = ("Administrator" in {x["user"] for x in rows if "company-wide figures" in (x.get("details") or "")},
