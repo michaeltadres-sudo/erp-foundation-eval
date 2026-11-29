@@ -3581,6 +3581,172 @@ def R8_12_listed_user_with_legacy_roles_guards_still_fire():
              "B02 cancel own closing to erase a shortage": ("denied", 1, "Closed"), "Q01 get_doc": "refused"})
 
 
+# =============================================================== D-034: the owner grants "may see my branch's figures", per person
+GRANT_DT = "PARIS Figures Grant"
+D34 = {}
+
+
+def _sum_paid(sess, profiles):
+    """SUM(grand_total) and COUNT of the Sales Invoices of those profiles as the session sees them: ('BLIND_COUNT', ...) when refused."""
+    r = sess.post(f"{URL}/api/method/frappe.client.get_list", data={
+        "doctype": "Sales Invoice", "fields": json.dumps(["sum(grand_total) as s", "count(name) as n"]),
+        "filters": json.dumps([["pos_profile", "in", profiles], ["docstatus", "=", 1]])}, timeout=120)
+    if r.status_code >= 400:
+        return code_r(r)
+    m = (r.json().get("message") or [{}])[0]
+    return (round(float(m.get("s") or 0), 2), int(m.get("n") or 0))
+
+
+def _admin_sum(profiles):
+    rows = get_list("Sales Invoice", ["grand_total"], [["pos_profile", "in", profiles], ["docstatus", "=", 1]])
+    return (round(sum(float(x["grand_total"]) for x in rows), 2), len(rows))
+
+
+def _grant_body(user, reason):
+    return {"doctype": GRANT_DT, "user": user, "reason": reason}
+
+
+@test
+def D34_01_only_the_designated_owner_grants_and_removes():
+    """D-034 (2): only the designated owner account grants or removes 'may see figures' for a named user. Administrator, another
+    System Manager, the chief accountant, a branch manager and a cashier are refused on every route: /api/resource, /api/v1/resource,
+    /api/v2/document (POST, PUT, DELETE), frappe.client insert / insert_many / set_value / delete / rename_doc / bulk_update, and the
+    document is not created, changed or removed. The owner grants and removes. [REST]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    g = f"aud.d34.g1.{tag}@test.example"
+    PW[g] = PW[AC1]
+    ensure_user(g, CASHIER_ROLES, PW[g])
+    prof = f"TEST AUDIT D34 A {tag}"
+    ensure_profile(prof, W, [g], g)
+    D34.update({"g1": g, "prof": prof, "sess": login(g, PW[g])})
+    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]), ("chief accountant", ACCM), ("branch manager", M1), ("cashier", C1))
+    reason = f"TEST D-034 {tag} figures for the branch"
+    t = {}
+    for who, s_ in actors:
+        for label, path in (("resource", "/api/resource/"), ("v1", "/api/v1/resource/"), ("v2", "/api/v2/document/")):
+            r = s_.post(f"{URL}{path}{GRANT_DT}", json=_grant_body(g, reason), timeout=120)
+            t[f"{who} POST {label}"] = "refused" if r.status_code >= 400 else "ACCEPTED"
+        for label, m, form in (("client.insert", "frappe.client.insert", {"doc": json.dumps(_grant_body(g, reason))}),
+                               ("client.insert_many", "frappe.client.insert_many", {"docs": json.dumps([_grant_body(g, reason)])})):
+            r = s_.post(f"{URL}/api/method/{m}", data=form, timeout=120)
+            t[f"{who} {label}"] = "refused" if r.status_code >= 400 else "ACCEPTED"
+    t["no grant exists after the refused attempts"] = get_list(GRANT_DT, ["name"], {"user": g}) == []
+    r = OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(g, "short"), timeout=120)
+    t["owner without a real reason"] = code_r(r)
+    r = OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(g, reason), timeout=120)
+    t["owner grants"] = code_r(r)
+    t["grant exists"] = [x["name"] for x in get_list(GRANT_DT, ["name"], {"user": g})]
+    for who, s_ in actors:
+        for label, verb, path, body in (("PUT resource", "PUT", f"/api/resource/{GRANT_DT}/{g}", {"reason": "TEST changed by someone else"}),
+                                        ("PUT v2", "PUT", f"/api/v2/document/{GRANT_DT}/{g}", {"reason": "TEST changed by someone else"}),
+                                        ("DELETE resource", "DELETE", f"/api/resource/{GRANT_DT}/{g}", None),
+                                        ("DELETE v2", "DELETE", f"/api/v2/document/{GRANT_DT}/{g}", None)):
+            r = s_.request(verb, URL + path, json=body, timeout=120)
+            t[f"{who} {label}"] = "refused" if r.status_code >= 400 else "ACCEPTED"
+        for label, m, form in (("client.set_value", "frappe.client.set_value", {"doctype": GRANT_DT, "name": g, "fieldname": "reason", "value": "TEST changed by someone else"}),
+                               ("client.delete", "frappe.client.delete", {"doctype": GRANT_DT, "name": g}),
+                               ("client.rename_doc", "frappe.client.rename_doc", {"doctype": GRANT_DT, "old_name": g, "new_name": f"x.{g}"}),
+                               ("client.bulk_update", "frappe.client.bulk_update", {"docs": json.dumps([{"doctype": GRANT_DT, "docname": g, "reason": "TEST changed by someone else"}])}),
+                               ("bulk delete", "frappe.desk.reportview.delete_items", {"items": json.dumps([g]), "doctype": GRANT_DT})):
+            r = s_.post(f"{URL}/api/method/{m}", data=form, timeout=120)
+            if "bulk" in label:      # these answer 200 with per-item errors: the assertion is the unchanged document below
+                info(f"D34_01 {who} {label} -> {r.status_code}")
+            else:
+                t[f"{who} {label}"] = "refused" if r.status_code >= 400 else "ACCEPTED"
+    now_row = get_list(GRANT_DT, ["name", "reason", "granted_by"], {"user": g})
+    t["grant unchanged after every attempt"] = [(x["reason"] == reason, x["granted_by"]) for x in now_row]
+    info(f"D34_01 {t}")
+    want = {k: "refused" for k in t if k.split()[0] in ("Administrator", "another", "chief", "branch", "cashier")}
+    want.update({"no grant exists after the refused attempts": True, "owner without a real reason": "BAD_PAYLOAD", "owner grants": "ok", "grant exists": [g],
+                 "grant unchanged after every attempt": [(True, AOWN)]})
+    R.check("D34_01_only_the_designated_owner_grants_and_removes", t, want)
+
+
+@test
+def D34_02_a_granted_user_sees_his_branch_figures_only():
+    """D-034 (3, 6): a granted user (no open shift) sees the sales and totals of his OWN branch (SUM / COUNT, group-by counts); the
+    other branch, company-wide figures (balances, reports, Company counts, GL, number cards) stay closed; an ungranted cashier
+    stays blind. [REST]"""
+    s = D34["sess"]
+    profiles_a = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W)})]
+    profiles_b = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W2)})]
+    t = {"branch A sales as Administrator": _admin_sum(profiles_a)[1] > 0, "branch B sales exist": _admin_sum(profiles_b)[1] > 0}
+    t["granted: branch A totals"] = _sum_paid(s, profiles_a) == _admin_sum(profiles_a)
+    t["granted: branch B totals show nothing"] = _sum_paid(s, profiles_b) in ((0.0, 0), (0, 0))
+    t["granted: both branches = branch A only"] = _sum_paid(s, profiles_a + profiles_b) == _admin_sum(profiles_a)
+    t["granted: B differs from the company"] = _admin_sum(profiles_a + profiles_b) != _admin_sum(profiles_a)
+    inv_b = get_list("Sales Invoice", ["name"], {"pos_profile": profiles_b[0], "docstatus": 1})[0]["name"]
+    t["granted: one invoice of B is refused"] = route(s, "GET", f"/api/resource/Sales Invoice/{inv_b}") != "ok"
+    gc = s.get(f"{URL}/api/method/frappe.desk.listview.get_group_by_count", params={"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}, timeout=120)
+    t["granted: group-by count answers"] = gc.status_code < 400
+    t["granted: group-by count has no profile of B"] = not any(x.get("name") in profiles_b for x in (gc.json().get("message") or [])) if gc.status_code < 400 else None
+    t["granted: Company open count"] = route(s, "GET", "/api/method/frappe.desk.notifications.get_open_count", {"doctype": "Company", "name": COMPANY})
+    for m, form in list(BALANCE_METHODS.items())[:2]:
+        t[f"granted: {m.rsplit('.', 1)[1]}"] = route(s, "POST", f"/api/method/{m}", form)
+    t["granted: Sales Register report"] = route(s, "POST", "/api/method/frappe.desk.query_report.run", {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY})})
+    t["granted: number card"] = route(s, "POST", "/api/method/" + SERVER_AGGREGATES["number_card.get_result"][0], SERVER_AGGREGATES["number_card.get_result"][1])
+    t["granted: GL Entry list"] = route(s, "GET", "/api/resource/GL Entry")
+    t["granted: Customer overview"] = route(s, "GET", "/api/method/erpnext.selling.doctype.customer.customer_overview.get_customer_overview", {"customer": CUST, "company": COMPANY})
+    t["granted: Company annual history"] = (s.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120).json().get("data") or {}).get("transactions_annual_history")
+    u2, p2, s2 = fresh_cashier(R8["tag"], "d34un")
+    t["control: an ungranted cashier is blind"] = _sum_paid(s2, profiles_a)
+    info(f"D34_02 {t}")
+    R.check("D34_02_a_granted_user_sees_his_branch_figures_only", t, {
+        "branch A sales as Administrator": True, "branch B sales exist": True, "granted: branch A totals": True, "granted: branch B totals show nothing": True,
+        "granted: both branches = branch A only": True, "granted: B differs from the company": True, "granted: one invoice of B is refused": True,
+        "granted: group-by count answers": True, "granted: group-by count has no profile of B": True, "granted: Company open count": "COMPANY_FIGURES",
+        "granted: get_account_balances": "BLIND_COUNT", "granted: get_account_balances_coa": "BLIND_COUNT", "granted: Sales Register report": "BLIND_COUNT",
+        "granted: number card": "BLIND_COUNT", "granted: GL Entry list": "BLIND_COUNT", "granted: Customer overview": "BLIND_COUNT",
+        "granted: Company annual history": None, "control: an ungranted cashier is blind": "BLIND_COUNT"})
+
+
+@test
+def D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate():
+    """D-034 (4, 5): while the granted user has his own open shift every figure route is blind again (so the expected cash of the drawer
+    he is closing cannot be added up), shift_summary and the closing preview show no expected amount; after the shift is closed the
+    figures return; the owner removes the grant and the SAME session is blind at once (no cache); the grant and the removal are
+    audit-log rows (who, for whom, when, before / after) and in the owner's daily report. [REST]"""
+    s, prof, g = D34["sess"], D34["prof"], D34["g1"]
+    profiles_a = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W)})]
+    t = {"figures before the shift": _sum_paid(s, profiles_a) == _admin_sum(profiles_a)}
+    open_shift(prof, s, g)
+    sku, p = take()
+    ok, sl = api("submit_invoice", sess=s, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=prof))
+    t["sale made"] = ok
+    t["open shift: totals"] = _sum_paid(s, profiles_a)
+    t["open shift: group-by count"] = route(s, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"})
+    t["open shift: POS Opening Entry total"] = route(s, "POST", "/api/method/frappe.client.get_list", {"doctype": "POS Opening Entry", "fields": json.dumps(["count(name) as n"])})
+    t["open shift: shift_summary"] = out(api("shift_summary", sess=s, pos_profile=prof))
+    pre = api("close_shift", sess=s, pos_profile=prof, preview=1)
+    t["open shift: preview shows no expected"] = (pre[1].get("blind"), any("expected_amount" in m for m in pre[1]["modes"])) if pre[0] else pre[1]
+    cl = api("close_shift", sess=s, pos_profile=prof, counted={"Cash": OPENING_CASH + p})
+    t["shift closed with the true count"] = (out(cl), (cl[1] or {}).get("differences", {}).get("Cash") if cl[0] else None)
+    t["after closing: figures again"] = _sum_paid(s, profiles_a) == _admin_sum(profiles_a)
+    t["owner removes the grant"] = code_r(OWN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
+    t["removed: the same session is blind at once"] = _sum_paid(s, profiles_a)
+    t["removed: group-by count"] = route(s, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"})
+    t["grant row gone"] = get_list(GRANT_DT, ["name"], {"user": g}) == []
+    lg = sorted(((x.get("reason") or "")[:12], json.loads(x["details"]).get("action"), json.loads(x["details"]).get("before"), json.loads(x["details"]).get("after"))
+                for x in audit_logs(event="figures_grant", reference_name=g))
+    t["log: granted and removed with before / after"] = [(a, b, c) for _r, a, b, c in lg]
+    t["log: who granted"] = sorted({json.loads(x["details"]).get("granted_by") or json.loads(x["details"]).get("removed_by") for x in audit_logs(event="figures_grant", reference_name=g)})
+    t["log rows have the owner as the user"] = sorted({x["user"] for x in audit_logs(event="figures_grant", reference_name=g)})
+    rep = [x for x in _today_rows() if x.get("event") == "figures_grant" and x.get("reference_name") == g]
+    t["owner's report shows both"] = len(rep) >= 2
+    refused = [x for x in audit_logs(event="control_change_refused", reference_name=g)]
+    t["refused attempts are logged"] = len(refused) >= 5
+    info(f"D34_03 {t}")
+    R.check("D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate", t, {
+        "figures before the shift": True, "sale made": True, "open shift: totals": "BLIND_COUNT", "open shift: group-by count": "BLIND_COUNT",
+        "open shift: POS Opening Entry total": "BLIND_COUNT", "open shift: shift_summary": "PERMISSION", "open shift: preview shows no expected": (1, False),
+        "shift closed with the true count": ("closed", 0.0), "after closing: figures again": True, "owner removes the grant": "ok",
+        "removed: the same session is blind at once": "BLIND_COUNT", "removed: group-by count": "BLIND_COUNT", "grant row gone": True,
+        "log: granted and removed with before / after": [("granted", {"may_see_figures": 0}, {"may_see_figures": 1}),
+                                                          ("removed", {"may_see_figures": 1}, {"may_see_figures": 0})],
+        "log: who granted": [AOWN], "log rows have the owner as the user": [AOWN], "owner's report shows both": True, "refused attempts are logged": True})
+
+
 @test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
