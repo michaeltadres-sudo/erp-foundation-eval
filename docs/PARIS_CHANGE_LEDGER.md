@@ -18,7 +18,7 @@ Repository: `michaeltadres-sudo/erp-foundation-eval`. Last full update: 29 Nov 2
 
 **Build states (D-038):** `CANDIDATE` (assembled, not yet reviewed as a whole) → `VERIFIED` (independent review of the build itself + full test suite passed) → `APPROVED-TEST` (Michael approved it as a trial version). A failed build is never rewritten: the problem is fixed and a new build is made. Production is out of scope.
 
-**Rollback points:** each build gets a branch `paris-build-<n>` at its reference commit, never moved or deleted. Protection against deletion and force-push must be switched on by Michael in GitHub (the session cannot change repository rules).
+**Rollback points:** each build gets a branch `paris-build-<n>` at its reference commit, never moved or deleted. Protected by GitHub ruleset `protect-builds` (id 28352356, created by Michael 29 Nov 2026 22:51, Active): targets `paris-integration` and `paris-build-*`; rules: restrict deletions, block force pushes (verified via the API by the lead).
 
 ## Branch map (as of 29 Nov 2026 22:30 Cairo)
 
@@ -131,3 +131,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | Architecture audit delivered (docs/PARIS_ARCHITECTURE_AUDIT.md, pinned 957d525); ARCH-1 added |
 | 29 Nov 2026 | D-039: ARCH-1..ARCH-9 recorded (approved / deferred) |
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
+| 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
