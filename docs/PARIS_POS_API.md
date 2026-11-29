@@ -60,6 +60,17 @@ is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is 
 - **Log and effect:** every grant and removal is a PARIS Audit Log row (`figures_grant`: who, for whom, when, before / after, reason)
   and appears in the daily exceptions digest. The table is read on every request, so a removal applies at once.
 
+
+### D-035 - shift boundaries for a granted user
+
+The "may see figures" grant applies only while the user has no open shift. From the instant his POS Opening Entry is
+submitted he is blind on every route the blind count covers (the same list as an ungranted cashier). A draft POS
+Closing Entry, a refused or failed close, or a closing the owner cancelled afterwards (the shift is Open again) do not
+restore figures; only a submitted, valid closing does, and then only his own branch (not another branch, not
+company-wide, not balances or reports). If the owner removes the grant during the shift, he stays blind after closing.
+Data Import cannot create, change or remove a grant: the doctype is not importable as shipped, and even if a System
+Manager makes it importable the controller refuses and logs everyone but the designated owner account.
+
 ## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
 
 - **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice
