@@ -3041,7 +3041,7 @@ def R8_00_designate_the_test_owner():
     tag = R8["tag"]
     sm2 = f"aud.r8.sm2.{tag}@test.example"
     PW[sm2] = PW[AC1]
-    ensure_user(sm2, ["System Manager"], PW[sm2])
+    ensure_user(sm2, ["System Manager", "Sales Master Manager"], PW[sm2])   # can create a Customer, so that R8_07 shows the setup-mode rule (not a missing permission) refusing him
     R8["sm2"] = login(sm2, PW[sm2])
     R8["sm2_user"] = sm2
     t = {"owner account at the start": settings().get("owner_account")}
