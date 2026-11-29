@@ -319,6 +319,17 @@ def K03_system_manager_exception():
     st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{P8N}", json={"applicable_for_users": [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]] +
                                                                               [{"user": u, "default": 0}]})
     t["sm2 lists a System Manager + Stock Manager + Accounts Manager"] = code(st, tx)
+    # D-033 / D-035 (owner-authorised policy update): the exemption belongs to the designated owner account only. Added step:
+    # Administrator (the owner of a fresh install) designates smx as the owner account; sm2 then lists him ("ok"); cleared by smx.
+    st, tx = req(S, "PUT", "/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": u, "limit_change_reason": f"TEST review 8 K03 the designated owner account is smx {tag}"})
+    t["Administrator designates smx as the owner account"] = code(st, tx)
+    st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{P8N}", json={"applicable_for_users": [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]] +
+                                                                              [{"user": u, "default": 0}]})
+    t["sm2 lists the designated owner account"] = code(st, tx)
+    st, tx = req(login("smx"), "PUT", "/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": None, "limit_change_reason": f"TEST review 8 K03 designation cleared again {tag}"})
+    t["designated owner clears the designation"] = code(st, tx)
+    # fixture cleanup: smx is unlisted again (a non-designated System Manager could not be saved on the profile any more)
+    req(S, "PUT", f"/api/resource/POS Profile/{P8N}", json={"applicable_for_users": [{"user": r["user"], "default": r.get("default", 0)} for r in prof["applicable_for_users"]]})
     st, tx = req(SS["acm"], "PUT", f"/api/resource/User/{U['pc']}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "System Manager"}]})
     t["acm gives a cashier System Manager"] = "denied" if st >= 400 else "ok"
     st, tx = req(SS["acm"], "PUT", f"/api/resource/User/{U['xa']}", json={"roles": [{"role": "Accounts User"}, {"role": "System Manager"}]})
@@ -328,7 +339,9 @@ def K03_system_manager_exception():
     st, tx = meth(S, "paris_erp.roles.listed_users_outside_allow_list")
     info(f"K03 owner migration list: {st} {short(tx)[:300]}")
     info(f"K03 {t}")
-    R.check("K03_system_manager_exception", t, {"sm2 lists a System Manager + Stock Manager + Accounts Manager": "ok",
+    R.check("K03_system_manager_exception", t, {"sm2 lists a System Manager + Stock Manager + Accounts Manager": "CASHIER_ROLES",
+                                                 "Administrator designates smx as the owner account": "ok", "sm2 lists the designated owner account": "ok",
+                                                 "designated owner clears the designation": "ok",
                                                  "acm gives a cashier System Manager": "denied",
                                                  "acm gives an unlisted user System Manager": "denied", "acm reads the migration list": "denied"})
 
@@ -562,6 +575,16 @@ def S02_what_the_mode_covers():
     t["sm2 first configuration of an existing profile, no reason (by design)"] = code(st, tx)
     lg = get_list("PARIS Audit Log", ["user", "reason", "details"], {"event": "limit_change", "reference_name": pz})
     t["that row logged as [SETUP_LOAD] by sm2"] = bool(lg) and lg[0]["user"] == U["sm2"] and (lg[0]["reason"] or "").startswith("[SETUP_LOAD]")
+    # D-033 / D-035 (owner-authorised policy update): the same first configuration by the DESIGNATED owner account is covered by the mode.
+    own = new_user("own8", ["System Manager"])
+    st, tx = req(S, "PUT", "/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": own, "limit_change_reason": f"TEST review 8 S02 the designated owner account is own8 {tag}"})
+    t["Administrator designates own8 as the owner account"] = code(st, tx)
+    st, tx = req(login("own8"), "PUT", f"/api/resource/POS Profile/{pz}", json={"paris_cash_move_cap": 99999, "paris_max_discount_percent": 90})
+    t["designated owner: first configuration of an existing profile, no reason"] = code(st, tx)
+    lg = get_list("PARIS Audit Log", ["user", "reason", "details"], {"event": "limit_change", "reference_name": pz})
+    t["that row logged as [SETUP_LOAD] by the designated owner"] = bool(lg) and lg[0]["user"] == own and (lg[0]["reason"] or "").startswith("[SETUP_LOAD]")
+    st, tx = req(login("own8"), "PUT", "/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": None, "limit_change_reason": f"TEST review 8 S02 designation cleared again {tag}"})
+    t["designated owner clears the designation (S02)"] = code(st, tx)
     # a POS sale through REST by Administrator without a reason (pos_guard exception path) and a cancel without a reason
     sku, price = take()
     si = {"doctype": "Sales Invoice", "company": COMPANY, "customer": CUST8, "is_pos": 1, "pos_profile": P8, "update_stock": 1, "set_warehouse": wh(W),
@@ -577,7 +600,9 @@ def S02_what_the_mode_covers():
         "acm new customer with credit limit, no reason": "refused", "mg new customer with credit limit, no reason": "refused",
         "admin existing customer gets a credit limit, no reason": "REASON_REQUIRED", "sm2 changes an existing profile's cap, no reason": "LIMIT_REASON_REQUIRED",
         "admin changes an existing profile's cap, no reason": "LIMIT_REASON_REQUIRED", "admin PARIS Settings shift limit, no reason": "LIMIT_REASON_REQUIRED",
-        "sm2 first configuration of an existing profile, no reason (by design)": "ok", "that row logged as [SETUP_LOAD] by sm2": True,
+        "sm2 first configuration of an existing profile, no reason (by design)": "LIMIT_REASON_REQUIRED", "that row logged as [SETUP_LOAD] by sm2": False,
+        "Administrator designates own8 as the owner account": "ok", "designated owner: first configuration of an existing profile, no reason": "ok",
+        "that row logged as [SETUP_LOAD] by the designated owner": True, "designated owner clears the designation (S02)": "ok",
         "admin POS sale through REST, no reason": "EXCEPTION_REASON_REQUIRED", "admin cancels a POS sale, no reason": "EXCEPTION_REASON_REQUIRED"})
 
 
