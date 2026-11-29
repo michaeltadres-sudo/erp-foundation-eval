@@ -330,6 +330,7 @@ This file is the single reference for the project: rules, decisions, requirement
 | 29 Nov 2026 | D-036: company-wide counts owner-only incl. non-owner System Manager; review 9 fix rules | D-036 |
 | 29 Nov 2026 | D-037: working system; Master Change Ledger created | D-037 |
 | 29 Nov 2026 | D-038: integration rules; paris-integration created from main @ 7a8cce4; architecture audit started | D-038 |
+| 29 Nov 2026 | Architecture audit delivered (Opus, report only, pinned 957d525): docs/PARIS_ARCHITECTURE_AUDIT.md. No upstream file edited or monkeypatched; all customisation via supported hooks; upgradeable within 16.x but not drop-in (block-list of ~75 upstream names, 6 already stale; 16.61.0 already fails the aggregate scan). HIGH: guards in before_request run before token/API-key login (confirmed in frappe/app.py), so token requests skip them, incl. D-036; sent to the developer as ARCH-1. Other recommendations await Michael's reading | D-038 |
 | 28 Nov 2026 | D-026 implemented and proven: last verified version 37497a1 (audit 46152959742 68/0/6, paris-erp 46152962147, pos-api 46152964384 55/0, pos-ui 46152966456 25/0; red 46151980248). **Work stopped:** GitHub Actions refuses to run any job since 14:22 UTC ("recent account payments have failed or your spending limit needs to be increased"). ebde9ab (stock gap fix) is untested. Unfinished work saved on branch paris-audit-wip (9948d9a, untested). Not started: #8, D-027 A, D-027 B | Waiting on Michael (billing) |
 
 ## 8. Appendices (detailed documents)

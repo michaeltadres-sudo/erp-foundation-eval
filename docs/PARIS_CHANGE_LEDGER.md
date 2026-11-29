@@ -96,6 +96,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | D34 | Owner-only figures grant, own branch only | D-034 | 3df81d3 | red 46262528181 → 46262520333 | Review 9 (G01, G02) | VERIFIED (R9-3, R9-4 open) |
 | D35 | Blind while the user has an open shift; revoke holds; Data Import closed | D-035 | dceb416 | 46296204391 | Review 9 (G03, G05, G06) | REOPENED by R9-1 |
 | K03/S02 | Review 8 expectations updated to D-033 (no attack step removed) | D-035 | 0ba2529 | review8 15/0 on dceb416 | Review 9 (diff read) | VERIFIED |
+| ARCH-1 | before_request guards run before token/API-key auth, so token requests skip them (found by the architecture audit, source confirmed: frappe/app.py init_request runs before_request before validate_auth) | D-036 | — | — | Review 10 | DEV (queued) |
 | D36 | Company volume indicators owner-only, incl. non-owner System Manager | D-036 | 69caa06, 0ad6f50 | in progress | Review 10 | DEV |
 
 ### E. Approved but not started
@@ -119,3 +120,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 |---|---|
 | 29 Nov 2026 | Ledger created from the master plan, the branches and the commit history (D-037) |
 | 29 Nov 2026 | Build states and rollback rules (D-038); paris-integration created at 7a8cce4 |
+| 29 Nov 2026 | Architecture audit delivered (docs/PARIS_ARCHITECTURE_AUDIT.md, pinned 957d525); ARCH-1 added |
