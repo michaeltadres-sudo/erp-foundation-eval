@@ -287,7 +287,7 @@ for u in (AC1, AC2, AC3, AC4, AC6, AC7):
 ensure_user(AM1, CASHIER_ROLES + [APPROVER_ROLE], PW[AM1])
 ensure_user(AACC, ["Accounts User"], PW[AACC])
 ensure_user(AACM, ["Accounts Manager", "Accounts User"], PW[AACM])   # as ERPNext gives a chief accountant (a pure Accounts Manager cannot post a stock sale)
-ensure_user(AOWN, ["System Manager"], PW[AOWN])
+ensure_user(AOWN, ["System Manager", "Sales Master Manager"], PW[AOWN])   # Sales Master Manager: only it (and Sales User) may create a Customer in ERPNext; the D-033 tests load data as the designated owner
 ensure_profile(P1, W, [AC1, AM1], AC1)      # AM1 is listed on BR4's main profile as its branch manager
 ensure_profile(P1T2, W, [AC3], AC3)
 ensure_profile(P2, W2, [AC2], AC2)
@@ -3211,7 +3211,8 @@ def R8_03_pos_profile_user_rows():
         rc, o = bench("paris_erp.roles.validate_pos_profile_user", kwargs={"doc": {"user": x, "parent": prof, "parenttype": "POS Profile"}})
         t[f"row validator {label}"] = "CASHIER_ROLES" if "[CASHIER_ROLES]" in o else ("CASHIER_NOT_ACCOUNTANT" if "[CASHIER_NOT_ACCOUNTANT]" in o else ("accepted" if rc == 0 and "Traceback" not in o else short_(o)[-120:]))
     info(f"R8_03 {t}")
-    want = {k: ("CASHIER_ROLES" if k.endswith("parent PUT") else "CHILD_ROW_ALONE") for k in t if k != "ever listed" and not k.startswith("row validator")}
+    # a row saved on its own over resource / v1 / v2 meets the child guard; frappe.client.insert(_many) saves through the parent, where the allow-list refuses it
+    want = {k: ("CHILD_ROW_ALONE" if " POST" in k else "CASHIER_ROLES") for k in t if k != "ever listed" and not k.startswith("row validator")}
     want.update({"ever listed": [], "row validator Stock Manager": "CASHIER_ROLES", "row validator Accounts User": "CASHIER_ROLES", "row validator a cashier": "accepted"})
     R.check("R8_03_pos_profile_user_rows", t, want)
 
@@ -3405,8 +3406,9 @@ def R8_09_digest_is_never_deleted():
         t[f"{who} DELETE resource"] = code_r(sess.delete(f"{URL}/api/resource/PARIS Exceptions Digest/{name}", timeout=120))
         t[f"{who} DELETE v2"] = code_r(sess.delete(f"{URL}/api/v2/document/PARIS Exceptions Digest/{name}", timeout=120))
         t[f"{who} client.delete"] = code_r(sess.post(f"{URL}/api/method/frappe.client.delete", data={"doctype": "PARIS Exceptions Digest", "name": name}, timeout=120))
-    t["Administrator bulk delete"] = code_r(ADMIN.post(f"{URL}/api/method/frappe.desk.reportview.delete_items", data={"items": json.dumps([name]), "doctype": "PARIS Exceptions Digest"}, timeout=120))
+    bulk = code_r(ADMIN.post(f"{URL}/api/method/frappe.desk.reportview.delete_items", data={"items": json.dumps([name]), "doctype": "PARIS Exceptions Digest"}, timeout=120))
     t["digest still there"] = bool(get_list("PARIS Exceptions Digest", ["name"], {"name": name}))
+    info(f"R8_09 bulk delete answered {bulk} (it reports per-item errors inside a 200 answer); the assertion is that the digest is still there")
     info(f"R8_09 {t}")
     R.check("R8_09_digest_is_never_deleted", {k: ("refused" if v not in ("ok", True) and v != "http200" else v) if k != "digest still there" else v for k, v in t.items()},
             {k: ("refused" if k != "digest still there" else True) for k in t})
