@@ -130,6 +130,37 @@ counts over the money doctypes; SUM / COUNT in any syntax over the money doctype
 (`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
 is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
 
+## Independent review 10 fixes (R10-1 .. R10-3, R10-5 .. R10-8) - implementation on `paris-audit`
+(R10-4, a System Manager giving himself accounting roles / creating accountants / setting passwords, waits for an owner decision and is not changed.)
+
+**R10-1 / R10-3 the owner's User record is an allow-list.** While an owner is designated, any field or child row of that User record (and of
+the documents below) that differs from the stored record is refused when the actor is anybody but the owner himself (not through an impersonation),
+unless the field is on the harmless list in `owner_guard.HARMLESS_USER_FIELDS` (modified, modified_by, last_login, last_active, last_ip,
+last_known_versions, language, time_zone, desk_theme, mute_sounds, thread_notify, send_me_a_copy, allowed_in_mentions, banner_image, user_image,
+bio, location, interest, gender, birth_date, the name fields). Everything else is refused, `reset_password_key` and
+`last_reset_password_key_generated_on` included, and every child table (roles, social logins, user emails, defaults, blocked modules). The same
+rule applies to an OAuth Bearer Token, an OAuth Authorization Code, a User Permission and a Contact that names the owner account (a Guest session, the
+OAuth token endpoint, is not a person and is not refused), and to editing the roles of the Role Profile the owner carries. Each refusal is a
+`control_change_refused` row under the real actor. Lost-owner recovery is unchanged (bench console only, logged). Not covered here: an external
+login provider (LDAP, social login key) that signs in as the owner by itself; that is a deployment decision.
+
+**R10-2 `cmd` wins.** Frappe runs `form_dict.cmd` before it routes an `/api/` path. `blind.method_of` returns `cmd` first, on every path and verb, and
+the doctype / count / document-method rules ignore the path when `cmd` is set.
+
+**R10-5 print, export, attachment.** D-036 for a non-owner: a print of the Company (any print method or `/printview`, whichever parameter names the
+doctype), a Data Import template or Data Export with data over a money doctype or the Company, `download_attachment` / `download` / `send_now` of a
+Prepared Report / Auto Email Report of an Accounts or Selling report, the attachment file of such a Prepared Report, and inserting such a Prepared
+Report or Auto Email Report, are refused (`[COMPANY_FIGURES]`).
+
+**R10-6 linked documents.** `frappe.desk.form.linked_with.get` and `get_submitted_linked_docs` are wrapped (`overrides.py`): branch staff get only the
+documents they may read, no hidden count, no names of other branches.
+
+**R10-7 exports and prints.** `download_template` is an export unless `export_records` is exactly `blank_template` (omitted, empty, other case are
+exports). The shift-document print rule reads `doctype` and `doc` (string, JSON, or `{doctype: [names]}`) and covers `download_multi_pdf_async`.
+
+**R10-8 other volume.** D-036 totals / counts / groupings also cover `PARIS Gift Card`, `Version`, `Stock Ledger Entry`, `Loyalty Point Entry` and
+`Sales Taxes and Charges` (`blind.VOLUME_DOCTYPES`).
+
 ## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
 
 - **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice
