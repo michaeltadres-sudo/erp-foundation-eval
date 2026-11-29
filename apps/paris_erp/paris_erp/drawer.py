@@ -92,8 +92,14 @@ def shift_cash_out(pos_opening_entry, exclude=None):
 def lock_open_shift(pos_opening_entry):
     """Lock the opening row (the same row PR #1's _lock_session locks at closing), so a cash move or gift-card sale and
     a closing of the same shift are serialised: either the move is committed before the closing reads the extras, or
-    it sees the shift closed. Returns the status after the lock."""
-    return frappe.db.get_value("POS Opening Entry", pos_opening_entry, "status", for_update=True)
+    it sees the shift closed. Returns the state after the lock: "Open" while the shift has no submitted closing (review 9 R9-1: the status
+    field alone is not trusted)."""
+    from paris_erp import shift_guard
+
+    row = frappe.db.get_value("POS Opening Entry", pos_opening_entry, ["status", "docstatus"], as_dict=True, for_update=True)
+    if not row or row.docstatus != 1:
+        return row.status if row else None
+    return shift_guard.derived_state(pos_opening_entry)[0]
 
 
 def drawer_extras(pos_opening_entry):

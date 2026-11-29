@@ -149,3 +149,8 @@ def _same(a, b):
     if isinstance(a, (int, float)) or isinstance(b, (int, float)):
         return flt(a) == flt(b)
     return cstr(a) == cstr(b)
+
+
+def unaccounted_text():
+    """For bench execute (which prints nothing for an empty list): "NONE" or the unaccounted fields."""
+    return ", ".join(unaccounted()) or "NONE"
