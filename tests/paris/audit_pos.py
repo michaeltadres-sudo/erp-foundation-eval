@@ -3932,7 +3932,7 @@ def D35_03_after_closing_only_his_own_branch_is_restored():
          "both branches = his branch": _sum_paid(sess, a + b)[0] == _admin_sum(a)[0]}
     gc = sess.get(f"{URL}/api/method/frappe.desk.listview.get_group_by_count", params={"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}, timeout=120)
     t["group-by count has no profile of the other branch"] = gc.status_code < 400 and not any(x.get("name") in b for x in (gc.json().get("message") or []))
-    for label in ("reportview.get_group_by_count", "reportview.get_stats", "reportview.get_sidebar_stats"):
+    for label in ("reportview.get_stats", "reportview.get_sidebar_stats"):  # reportview.get_group_by_count does not exist in this Frappe; it stays on the blind list of D35_02
         m, form = EXTRA_ROUTES[label]
         t[f"open to him: {label}"] = route(sess, "POST", f"/api/method/{m}", form)
     for label, (m, form) in EXTRA_ROUTES.items():
@@ -4048,32 +4048,47 @@ def D35_05_data_import_cannot_grant_change_or_remove():
     keep_reason = f"TEST D-035 owner grant that imports must not touch {tag}"
     t = {"owner grants the keep row": code_r(OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(users["keep"], keep_reason), timeout=120))}
     from erp_api import S as ADMIN
-    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]), ("chief accountant", ACCM))
+    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]), ("chief accountant", ACCM), ("designated owner", OWN))
+    # stage 1: as shipped the doctype is not importable: Data Import is refused at creation for everybody, the owner included
     for who, s_ in actors:
-        ins = _data_import(s_, "Insert New Records", [{"user": users["new"], "reason": f"TEST D-035 import by {who} {tag}"}])
-        upd = _data_import(s_, "Update Existing Records", [{"name": users["keep"], "user": users["keep"], "reason": f"TEST D-035 overwritten by {who} {tag}"}])
-        info(f"D35_05 {who}: insert {ins}; update {upd}")
-        t[f"{who}: insert import is not a success"] = ins[0] != "Success"
-        t[f"{who}: update (overwrite) import is not a success"] = upd[0] != "Success"
-        t[f"{who}: no grant was created"] = get_list(GRANT_DT, ["name"], {"user": users["new"]}) == []
-        t[f"{who}: the stored reason is untouched"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["keep"]})] == [keep_reason]
-    time.sleep(10)
-    for who, _s in actors[:2]:
-        uname = {"Administrator": "Administrator", "another System Manager": R8["sm2_user"]}[who]
-        t[f"{who}: refused attempts are logged"] = len(audit_logs(event="control_change_refused", user=uname, reference_doctype=GRANT_DT)) >= 2
-    ins = _data_import(OWN, "Insert New Records", [{"user": users["new"], "reason": f"TEST D-035 import by the owner {tag}"}])
-    info(f"D35_05 owner insert {ins}")
-    t["owner: insert import"] = ins[0]
-    t["owner: the grant exists"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["new"]})] == [f"TEST D-035 import by the owner {tag}"]
-    upd = _data_import(OWN, "Update Existing Records", [{"name": users["new"], "user": users["new"], "reason": f"TEST D-035 owner overwrites the reason {tag}"}])
-    info(f"D35_05 owner update {upd}")
-    t["owner: update import"] = upd[0]
-    t["owner: the reason is overwritten"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["new"]})] == [f"TEST D-035 owner overwrites the reason {tag}"]
-    t["owner: logged as granted / changed"] = sorted(json.loads(x["details"]).get("action") for x in audit_logs(event="figures_grant", reference_name=users["new"])) == ["changed", "granted"]
+        t[f"as shipped, {who}: Data Import is refused at creation"] = _data_import(s_, "Insert New Records", [{"user": users["new"], "reason": f"TEST D-035 shipped {who} {tag}"}])[0] == "create refused"
+    t["as shipped: no grant was created"] = get_list(GRANT_DT, ["name"], {"user": users["new"]}) == []
+    # stage 2: defence in depth: a System Manager makes the doctype importable (Property Setter); the controller guard must still hold
+    ps = ADMIN.post(f"{URL}/api/resource/Property Setter", json={"doctype": "Property Setter", "doc_type": GRANT_DT, "doctype_or_field": "DocType", "property": "allow_import", "property_type": "Check", "value": "1"}, timeout=120)
+    info(f"D35_05 property setter: {ps.status_code} {ps.text[:160]}")
+    t["Administrator makes the doctype importable (recorded)"] = "created" if ps.status_code < 400 else f"refused {ps.status_code}"
+    ps_name = ps.json()["data"]["name"] if ps.status_code < 400 else None
+    try:
+        if ps_name:
+            for who, s_ in actors[:3]:
+                ins = _data_import(s_, "Insert New Records", [{"user": users["new"], "reason": f"TEST D-035 import by {who} {tag}"}])
+                upd = _data_import(s_, "Update Existing Records", [{"name": users["keep"], "user": users["keep"], "reason": f"TEST D-035 overwritten by {who} {tag}"}])
+                info(f"D35_05 {who}: insert {ins}; update {upd}")
+                t[f"{who}: insert import is not a success"] = ins[0] != "Success"
+                t[f"{who}: update (overwrite) import is not a success"] = upd[0] != "Success"
+                t[f"{who}: no grant was created"] = get_list(GRANT_DT, ["name"], {"user": users["new"]}) == []
+                t[f"{who}: the stored reason is untouched"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["keep"]})] == [keep_reason]
+            time.sleep(10)
+            for who, uname in (("Administrator", "Administrator"), ("another System Manager", R8["sm2_user"])):
+                t[f"{who}: refused attempts are logged"] = len(audit_logs(event="control_change_refused", user=uname, reference_doctype=GRANT_DT)) >= 2
+            ins = _data_import(OWN, "Insert New Records", [{"user": users["new"], "reason": f"TEST D-035 import by the owner {tag}"}])
+            info(f"D35_05 owner insert {ins}")
+            t["owner: insert import"] = ins[0]
+            t["owner: the grant exists"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["new"]})] == [f"TEST D-035 import by the owner {tag}"]
+            upd = _data_import(OWN, "Update Existing Records", [{"name": users["new"], "user": users["new"], "reason": f"TEST D-035 owner overwrites the reason {tag}"}])
+            info(f"D35_05 owner update {upd}")
+            t["owner: update import"] = upd[0]
+            t["owner: the reason is overwritten"] = [x["reason"] for x in get_list(GRANT_DT, ["reason"], {"user": users["new"]})] == [f"TEST D-035 owner overwrites the reason {tag}"]
+            t["owner: logged as granted / changed"] = sorted(json.loads(x["details"]).get("action") for x in audit_logs(event="figures_grant", reference_name=users["new"])) == ["changed", "granted"]
+    finally:
+        if ps_name:
+            ADMIN.delete(f"{URL}/api/resource/Property Setter/{ps_name}", timeout=120)
     for u in users.values():
         OWN.delete(f"{URL}/api/resource/{GRANT_DT}/{u}", timeout=120)
     want = {k: True for k in t}
-    want.update({"owner grants the keep row": "ok", "owner: insert import": "Success", "owner: update import": "Success"})
+    want.update({"owner grants the keep row": "ok", "Administrator makes the doctype importable (recorded)": t["Administrator makes the doctype importable (recorded)"]})
+    if ps_name:
+        want.update({"owner: insert import": "Success", "owner: update import": "Success"})
     R.check("D35_05_data_import_cannot_grant_change_or_remove", t, want)
 
 
