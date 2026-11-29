@@ -79,12 +79,21 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R8-5 | Digest deletion | 6517e5e | same | Review 9 (E01) | VERIFIED |
 | R8-6 | Rejections counted as mutual approvals | 6517e5e | same | Review 8 A01 rerun only | IMPL (no fresh attack in review 9) |
 | R8-7 | Role profile edit errors visible | 6517e5e | same | Review 9 (B01) | VERIFIED |
-| R9-1 | Shift status forced to Closed via PUT (escapes blind count and closing) | 4140336, 48a602e (tests ffd4034) | red 46301544135 → green 46311895928 | Review 10 | IMPL |
-| R9-2 | Non-owner resets the owner account's password | 1eee1ee, 1fe780b (tests ffd4034) | same | Review 10 | IMPL |
-| R9-3 | Figures grant follows the user ID through rename | 649e437, 5853679 (tests b8bf9ca) | same | Review 10 | IMPL |
-| R9-4 | get_open_count leaks other-branch counts | ef64a9f (tests ffd4034) | same | Review 10 | IMPL |
-| R9-5 | before_request skipped on the legacy cmd route | 7b80ee6 (tests ffd4034) | same | Review 10 | IMPL |
-| R9-6 | download_template exports invoice rows to a blind cashier | 2cce97e (tests ffd4034) | same | Review 10 | IMPL |
+| R9-1 | Shift status forced to Closed via PUT (escapes blind count and closing) | 4140336, 48a602e (tests ffd4034) | red 46301544135 → green 46311895928 | Review 10 (run 46322418929) | VERIFIED |
+| R9-2 | Non-owner resets the owner account's password | 1eee1ee, 1fe780b (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-1, R10-3 |
+| R9-3 | Figures grant follows the user ID through rename | 649e437, 5853679 (tests b8bf9ca) | same | Review 10 (run 46322418929) | VERIFIED |
+| R9-4 | get_open_count leaks other-branch counts | ef64a9f (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-6 |
+| R9-5 | before_request skipped on the legacy cmd route | 7b80ee6 (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-2 |
+| R9-6 | download_template exports invoice rows to a blind cashier | 2cce97e (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-7 |
+
+| R10-1 | Owner account takeover via reset_password_key written by non-owner System Manager/Administrator | — | — | Review 11 | OPEN |
+| R10-2 | cmd= on an /api/ path skips before_request rules | — | — | Review 11 | OPEN |
+| R10-3 | Administrator inserts an OAuth Bearer Token for the owner | — | — | Review 11 | OPEN |
+| R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords, then reads figures (design) | — | — | — | OWNER DECISION |
+| R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | — | — | Review 11 | OPEN |
+| R10-6 | linked_with leaks other-branch counts and names | — | — | Review 11 | OPEN |
+| R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | — | — | Review 11 | OPEN |
+| R10-8 | Gift card total and Version counts to non-owner System Manager | — | — | Review 11 | OPEN |
 
 ### D. Owner decisions implemented in code
 
@@ -96,8 +105,8 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | D34 | Owner-only figures grant, own branch only | D-034 | 3df81d3 | red 46262528181 → 46262520333 | Review 9 (G01, G02) | VERIFIED (R9-3, R9-4 open) |
 | D35 | Blind while the user has an open shift; revoke holds; Data Import closed | D-035 | dceb416 | 46296204391 | Review 9 (G03, G05, G06) | REOPENED by R9-1 |
 | K03/S02 | Review 8 expectations updated to D-033 (no attack step removed) | D-035 | 0ba2529 | review8 15/0 on dceb416 | Review 9 (diff read) | VERIFIED |
-| ARCH-1 | Auth: before_request guards re-applied after token/API-key login (auth_hooks) | D-036, D-039 #1 | 75334b5 (tests f21e443) | red 46309811936 → green 46311895928; OAuth NOT TESTED (needs interactive consent) | Review 10 | IMPL |
-| ARCH-6 | /api/v2/doctype/<money>/count refused for non-owner System Manager | D-039 #6 | 76b07b1 (tests c0288f9) | red 46309811936 → green 46311895928 | Review 10 | IMPL |
+| ARCH-1 | Auth: before_request guards re-applied after token/API-key login (auth_hooks) | D-036, D-039 #1 | 75334b5 (tests f21e443) | red 46309811936 → green 46311895928; OAuth NOT TESTED (needs interactive consent) | Review 10 (run 46322418929) | VERIFIED |
+| ARCH-6 | /api/v2/doctype/<money>/count refused for non-owner System Manager | D-039 #6 | 76b07b1 (tests c0288f9) | red 46309811936 → green 46311895928 | Review 10 (run 46322418929) | VERIFIED |
 | ARCH-2 | Upgrade Gate CI job (scan, stale names, shadowed overrides, version pin, allow-on-submit, guarded-route changes, compat tests); no upgrade now | D-039 #2 | — | — | — | APPROVED, queued |
 | ARCH-3 | Clean stale guard names + Upgrade Watch-list (nothing removed without proof and tests) | D-039 #3 | — | — | — | APPROVED, queued |
 | ARCH-4 | Per-request cache in frappe.local only | D-039 #4 | — | — | — | APPROVED, timing pending (see conflicts) |
@@ -105,7 +114,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
 | ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
-| D36 | Company volume indicators owner-only, incl. non-owner System Manager | D-036 | 69caa06, 0ad6f50, 722c7cf (tests 60f97b4) | red 46301544135 → green 46311895928 | Review 10 | IMPL |
+| D36 | Company volume indicators owner-only, incl. non-owner System Manager | D-036 | 69caa06, 0ad6f50, 722c7cf (tests 60f97b4) | red 46301544135 → green 46311895928 | Review 10 (run 46322418929) | REOPENED by R10-4, R10-5, R10-8 |
 
 ### E. Approved but not started
 
@@ -132,4 +141,5 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-039: ARCH-1..ARCH-9 recorded (approved / deferred) |
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
+| 30 Nov 2026 | Review 10 NOT READY (run 46322418929); R9-1, R9-3, ARCH-1, ARCH-6 VERIFIED; R9-2/4/5/6 and D36 REOPENED; R10-1..R10-8 added |
 | 30 Nov 2026 | Round delivered at paris-audit c3da39c (R9-1..6, D-036, ARCH-1, ARCH-6 → IMPL); runs 46311895928/46311902884/46311909250/46311916714 verified by the lead; review 10 started |
