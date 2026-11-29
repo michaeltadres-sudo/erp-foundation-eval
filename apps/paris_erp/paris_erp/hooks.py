@@ -34,6 +34,11 @@ doc_events = {
         "on_submit": "paris_erp.cash_difference.on_submit",
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.cash_difference.before_cancel"],
         "on_cancel": "paris_erp.cash_difference.on_cancel",
+        "before_update_after_submit": "paris_erp.shift_guard.before_update_after_submit",
+    },
+    # Review 9 R9-1: the state of a submitted shift is derived from its closings, never typed (shift_guard)
+    "POS Opening Entry": {
+        "before_update_after_submit": "paris_erp.shift_guard.before_update_after_submit",
     },
     "Journal Entry": {
         "before_cancel": ["paris_erp.cash_difference.block_direct_je_cancel", "paris_erp.gift_card.block_direct_je_cancel"],
@@ -53,7 +58,7 @@ doc_events = {
         "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
                           "paris_erp.returns.before_submit"],
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
-        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },
@@ -61,7 +66,7 @@ doc_events = {
         "validate": "paris_erp.pos_guard.validate",
         "before_submit": "paris_erp.pos_guard.before_submit",
         "before_cancel": "paris_erp.pos_guard.before_cancel",
-        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
     },
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.

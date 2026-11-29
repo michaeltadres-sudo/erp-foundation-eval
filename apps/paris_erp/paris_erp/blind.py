@@ -75,10 +75,9 @@ PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf
 
 def sells_now(user, pos_profile=None):
     """True while the user has his own open shift (in the given profile, or any): the cashier / sales context."""
-    f = {"user": user, "status": "Open", "docstatus": 1}
-    if pos_profile:
-        f["pos_profile"] = pos_profile
-    return bool(frappe.db.exists("POS Opening Entry", f))
+    from paris_erp import shift_guard      # review 9 R9-1: a shift is open until a submitted closing exists; the status field alone is not trusted
+
+    return bool(shift_guard.open_shifts(user=user, pos_profile=pos_profile))
 
 
 def is_blind(user=None):

@@ -97,8 +97,9 @@ def _check_invoice_type():
 
 
 def _open_shift(profile, required=True):
-    rows = frappe.get_all("POS Opening Entry", filters={"pos_profile": profile.name, "status": "Open", "docstatus": 1},
-                          fields=["name", "period_start_date", "user"], order_by="period_start_date desc")
+    from paris_erp import shift_guard      # review 9 R9-1: open = submitted and no submitted closing (status is not trusted)
+
+    rows = shift_guard.open_shifts(pos_profile=profile.name)
     if not rows:
         if required:
             fail("NO_OPEN_SHIFT", f"no open POS shift for {profile.name}")
