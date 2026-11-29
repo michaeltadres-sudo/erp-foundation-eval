@@ -96,7 +96,15 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | D34 | Owner-only figures grant, own branch only | D-034 | 3df81d3 | red 46262528181 → 46262520333 | Review 9 (G01, G02) | VERIFIED (R9-3, R9-4 open) |
 | D35 | Blind while the user has an open shift; revoke holds; Data Import closed | D-035 | dceb416 | 46296204391 | Review 9 (G03, G05, G06) | REOPENED by R9-1 |
 | K03/S02 | Review 8 expectations updated to D-033 (no attack step removed) | D-035 | 0ba2529 | review8 15/0 on dceb416 | Review 9 (diff read) | VERIFIED |
-| ARCH-1 | before_request guards run before token/API-key auth, so token requests skip them (found by the architecture audit, source confirmed: frappe/app.py init_request runs before_request before validate_auth) | D-036 | — | — | Review 10 | DEV (queued) |
+| ARCH-1 | Auth: before_request guards run before token/API-key/OAuth login, so token requests skip them | D-036, D-039 #1 | — | — | Review 10 | DEV (with R9 round) |
+| ARCH-6 | /api/v2/doctype/<money>/count not refused for a non-owner System Manager | D-039 #6 | — | — | Review 10 | DEV (with R9 round) |
+| ARCH-2 | Upgrade Gate CI job (scan, stale names, shadowed overrides, version pin, allow-on-submit, guarded-route changes, compat tests); no upgrade now | D-039 #2 | — | — | — | APPROVED, queued |
+| ARCH-3 | Clean stale guard names + Upgrade Watch-list (nothing removed without proof and tests) | D-039 #3 | — | — | — | APPROVED, queued |
+| ARCH-4 | Per-request cache in frappe.local only | D-039 #4 | — | — | — | APPROVED, timing pending (see conflicts) |
+| ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
+| ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
+| ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
+| ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
 | D36 | Company volume indicators owner-only, incl. non-owner System Manager | D-036 | 69caa06, 0ad6f50 | in progress | Review 10 | DEV |
 
 ### E. Approved but not started
@@ -121,3 +129,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | Ledger created from the master plan, the branches and the commit history (D-037) |
 | 29 Nov 2026 | Build states and rollback rules (D-038); paris-integration created at 7a8cce4 |
 | 29 Nov 2026 | Architecture audit delivered (docs/PARIS_ARCHITECTURE_AUDIT.md, pinned 957d525); ARCH-1 added |
+| 29 Nov 2026 | D-039: ARCH-1..ARCH-9 recorded (approved / deferred) |
