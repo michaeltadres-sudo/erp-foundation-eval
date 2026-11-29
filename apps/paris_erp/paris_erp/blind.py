@@ -437,6 +437,18 @@ def strip_onload(doc, method=None):
             onload.pop(key, None)
 
 
+def after_auth():
+    """ARCH-1: Frappe runs the before_request hooks inside init_request, BEFORE validate_auth(); for an API key / token / OAuth request the
+    user is still Guest then, so every rule of before_request was skipped. This auth_hooks entry runs the same checks once the request
+    is authenticated (frappe.auth.validate_auth_via_hooks, after validate_oauth / validate_auth_via_api_keys). Cookie sessions are
+    already authenticated in init_request and are checked there; this runs only for a request that carries an Authorization header."""
+    if not getattr(frappe.local, "request", None) or not frappe.get_request_header("Authorization"):
+        return
+    if frappe.session.user in ("", "Guest"):
+        return
+    before_request()
+
+
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
     request = getattr(frappe.local, "request", None)

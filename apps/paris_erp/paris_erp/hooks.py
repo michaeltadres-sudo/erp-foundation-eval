@@ -97,6 +97,8 @@ doc_events = {
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
 before_request = ["paris_erp.blind.before_request"]
+# ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
+auth_hooks = ["paris_erp.blind.after_auth"]
 # D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
 
