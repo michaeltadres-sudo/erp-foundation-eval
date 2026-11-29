@@ -167,6 +167,9 @@ override_whitelisted_methods = {
     "frappe.desk.notifications.get_open_count": "paris_erp.overrides.notifications_open_count",
     "frappe.core.doctype.data_import.data_import.get_export_count": "paris_erp.overrides.data_import_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get": "paris_erp.overrides.erpnext_warehouse_stock_value",
+    # review 10 R10-6: the documents linked to a document, for branch staff only those they may read (no hidden count, no foreign names)
+    "frappe.desk.form.linked_with.get": "paris_erp.overrides.linked_with_get",
+    "frappe.desk.form.linked_with.get_submitted_linked_docs": "paris_erp.overrides.linked_with_submitted",
 }
 
 # Review 7 R7-2 / chart creators: wrappers generated in paris_erp.overrides from paris_erp.guarded_methods

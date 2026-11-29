@@ -31,6 +31,8 @@ GUARDED = (
     "frappe.desk.notifications.get_open_count",
     "frappe.core.doctype.data_import.data_import.get_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
+    "frappe.desk.form.linked_with.get",
+    "frappe.desk.form.linked_with.get_submitted_linked_docs",
 )
 
 
@@ -178,10 +180,49 @@ def erpnext_warehouse_stock_value(**kwargs):
     return _guarded_original(GUARDED[19], kwargs)
 
 
+def _permitted_docs(entry):
+    """Review 10 R10-6: keep only the documents the user may read (the branch permission conditions apply) and recount."""
+    docs = [d for d in entry.get("docs") or [] if isinstance(d, dict) and d.get("name") and frappe.has_permission(d.get("doctype") or entry.get("doctype"), "read", doc=d["name"])]
+    return docs
+
+
+def _only_permitted(result):
+    from paris_erp import branch as B
+
+    user = frappe.session.user
+    if not isinstance(result, dict) or user in ("Administrator", "Guest") or not B.is_restricted(user):
+        return result
+    if isinstance(result.get("docs"), list):        # get_submitted_linked_docs: {"docs": [{"doctype", "name", "docstatus"}], "count": n}
+        result["docs"] = _permitted_docs(result)
+        result["count"] = len(result["docs"])
+        return result
+    for dt, entry in list(result.items()):          # linked_with.get: {doctype: {"count", "docs", "hidden_count"}}
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("docs"), list):
+            entry["docs"] = [d for d in entry["docs"] if not isinstance(d, dict) or not d.get("name") or frappe.has_permission(dt, "read", doc=d["name"])]
+            entry["count"] = len(entry["docs"])
+        entry.pop("hidden_count", None)
+        if "count" in entry and not isinstance(entry.get("docs"), list):
+            entry["count"] = 0
+    return result
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def linked_with_get(**kwargs):
+    return _only_permitted(_guarded_original(GUARDED[20], kwargs))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def linked_with_submitted(**kwargs):
+    return _only_permitted(_guarded_original(GUARDED[21], kwargs))
+
+
 WRAPPERS = dict(zip(GUARDED, ("closing_get_invoices", "closing_make_from_opening", "closing_get_cashiers", "merge_log_get_pos_invoices",
                               "query_report_run", "query_report_export_query", "prepared_report_make", "prepared_report_queued",
                               "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count",
-                              "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value")))
+                              "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value",
+                              "linked_with_get", "linked_with_submitted")))
 
 
 def _make_wrapper(original):
