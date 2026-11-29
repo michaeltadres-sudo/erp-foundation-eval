@@ -14,7 +14,11 @@ Repository: `michaeltadres-sudo/erp-foundation-eval`. Last full update: 29 Nov 2
 | `IMPL` | Implemented on `paris-audit` with the developer's red/green runs; not yet independently verified |
 | `VERIFIED` | An independent reviewer attacked this item and it held (item level). The whole build may still be NOT READY because of other items |
 | `REOPENED` | An independent review found a defect in it; a fix is in progress (see the R-number) |
-| `BUILD-n` | Included in integration build n on `paris-integration` (none yet) |
+| `BUILD-n` | Included in integration build n on `paris-integration` (none yet). Being in a build does not mean the fix is approved (D-038) |
+
+**Build states (D-038):** `CANDIDATE` (assembled, not yet reviewed as a whole) → `VERIFIED` (independent review of the build itself + full test suite passed) → `APPROVED-TEST` (Michael approved it as a trial version). A failed build is never rewritten: the problem is fixed and a new build is made. Production is out of scope.
+
+**Rollback points:** each build gets a branch `paris-build-<n>` at its reference commit, never moved or deleted. Protection against deletion and force-push must be switched on by Michael in GitHub (the session cannot change repository rules).
 
 ## Branch map (as of 29 Nov 2026 22:30 Cairo)
 
@@ -30,7 +34,7 @@ Repository: `michaeltadres-sudo/erp-foundation-eval`. Last full update: 29 Nov 2
 | `paris-audit-wip` | 9948d9a | Old unfinished work from the billing stop (28 Nov); superseded, not in `paris-audit`. Keep as a record; do not build on it |
 | `merge-test-pr1` | b275016 | Old merge test of PR #1 (rollback reference a2963064). Superseded |
 | `paris-pos-api-red2` | — | Old red-evidence branch. Record only |
-| `paris-integration` | **not created yet** | Integration/test branch for cumulative builds (proposal below) |
+| `paris-integration` | 7a8cce4 (= main, docs only) | Integration/test branch for cumulative builds (D-038). Created 29 Nov 2026 22:45; Build 1 waits for review 10 and the architecture report |
 
 ## Ledger
 
@@ -114,3 +118,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | Date | Change |
 |---|---|
 | 29 Nov 2026 | Ledger created from the master plan, the branches and the commit history (D-037) |
+| 29 Nov 2026 | Build states and rollback rules (D-038); paris-integration created at 7a8cce4 |
