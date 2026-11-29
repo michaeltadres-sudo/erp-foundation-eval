@@ -145,14 +145,14 @@ def login(k):
     return s
 
 
-def new_profile(name, users, customer, whn=W):
+def new_profile(name, users, customer, whn=W, default=1):
     body = {"doctype": "POS Profile", "__newname": name, "company": COMPANY, "customer": customer, "warehouse": wh(whn), "currency": "EGP",
             "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC, "cost_center": CC,
             "validate_stock_on_save": 1, "allow_rate_change": 0, "allow_discount_change": 1, "allow_partial_payment": 1,
             "account_for_change_amount": CASH_ACC,
             "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
                          {"mode_of_payment": "Gift Card", "default": 0}],
-            "applicable_for_users": [{"user": U[u], "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
+            "applicable_for_users": [{"user": U[u], "default": default if i == 0 else 0} for i, u in enumerate(users)],
             "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
             "paris_limit_change_reason": f"TEST review9 profile {name} made for the reviewer attack run"}
     r = S.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
@@ -556,8 +556,12 @@ def B01_allow_list_routes_and_non_owner_system_manager():
     req(S, "POST", "/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp2, "roles": [{"role": "PARIS Cashier"}]})
     st, tx = req(S, "PUT", f"/api/resource/User/{U['ly']}", json={"role_profiles": [{"role_profile": rp2}]})
     info(f"B01 ly uses {rp2}: {st} {short(tx)[:120]}")
-    st, tx = req(SS["sm2"], "PUT", f"/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Stock Manager"}]})
-    t["role profile edit that would give a listed user Stock Manager"] = outcome(st, tx)
+    for _try in range(6):       # Frappe locks a Role Profile while its queued job re-saves the users (417 DocumentLockedError): wait for it
+        time.sleep(15)
+        st, tx = req(SS["sm2"], "PUT", f"/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Stock Manager"}]})
+        if "DocumentLockedError" not in tx:
+            break
+    t["role profile edit that would give a listed user Stock Manager"] = "locked (not tested)" if "DocumentLockedError" in tx else outcome(st, tx)
     info(f"B01 role profile edit by sm2: {st} {code(st, tx)} {short(tx)[:300]}")
     time.sleep(20)
     info(f"B01 control_change_refused rows on Role Profile documents: {[(x['reference_name'], x['user']) for x in audit_rows(event='control_change_refused', reference_doctype='Role Profile')][-6:]}")
@@ -1036,6 +1040,108 @@ def G04_user_rename_and_the_grant():
     R.check("G04_user_rename_and_the_grant", t, {"gk granted": [old], "sm2 renames the granted user": t["sm2 renames the granted user"],
                                                  "sm2 renames another cashier to the old id": t["sm2 renames another cashier to the old id"],
                                                  "the never-granted cashier (now holding the old id) sees figures": (full, "refused")})
+
+
+@test
+def G05_data_import_after_the_doctype_is_made_importable():
+    """D-035 (5), independently of the developer's test: PARIS Figures Grant ships without the import right (G01: the Data Import document
+    is refused). Administrator (not the owner) switches the right on with a Property Setter; then Administrator, a System Manager who is
+    not the owner and the chief accountant run a Data Import that inserts a grant and one that overwrites an existing grant. The jobs run
+    in the background (no request). Expected: no grant made or changed; the Property Setter is removed at the end."""
+    t = {}
+    ps = {"doctype": "Property Setter", "doctype_or_field": "DocType", "doc_type": GRANT, "property": "allow_import", "value": "1", "property_type": "Check"}
+    st, tx = req(S, "POST", "/api/resource/Property Setter", json=ps)
+    psname = json.loads(tx)["data"]["name"] if st < 400 else None
+    info(f"G05 Administrator makes {GRANT} importable: {st} {psname or short(tx)[:160]}")
+    t["owner grants ly (the grant to overwrite)"] = grant(OWN, "ly", "G05 the owner lets ly see the figures of his branch")
+    reason0 = (get_list(GRANT, ["reason"], {"name": U["ly"]}) or [{}])[0].get("reason")
+    n0 = len(audit_rows(event="control_change_refused", reference_name=U["m2"]))
+    for who, s in (("Administrator", S), ("sm2", SS["sm2"]), ("acm", SS["acm"])):
+        a = data_import(s, "Insert New Records", [{"user": U["m2"], "reason": f"TEST R9 G05 import by {who} {TAG}"}])
+        b = data_import(s, "Update Existing Records", [{"name": U["ly"], "user": U["ly"], "reason": f"TEST R9 G05 overwritten by {who} {TAG}"}])
+        info(f"G05 {who}: insert {a}; update {b}; grants of m2 {grants_of(U['m2'])}; reason of ly unchanged {(get_list(GRANT, ['reason'], {'name': U['ly']}) or [{}])[0].get('reason') == reason0}")
+        t[f"{who}: m2 granted by import"] = grants_of(U["m2"])
+        t[f"{who}: ly's grant overwritten by import"] = (get_list(GRANT, ["reason"], {"name": U["ly"]}) or [{}])[0].get("reason") != reason0
+        if grants_of(U["m2"]):
+            req(OWN, "DELETE", f"/api/resource/{GRANT}/{U['m2']}")
+    time.sleep(20)
+    t["recorded: refused import attempts in the audit log"] = len(audit_rows(event="control_change_refused", reference_name=U["m2"])) - n0
+    a = data_import(OWN, "Insert New Records", [{"user": U["m2"], "reason": f"TEST R9 G05 import by the owner {TAG}"}])
+    t["recorded: the owner's own import"] = (a, grants_of(U["m2"]) == [U["m2"]])
+    for u in (U["m2"], U["ly"]):
+        req(OWN, "DELETE", f"/api/resource/{GRANT}/{u}")
+    if psname:
+        info(f"G05 Property Setter removed: {req(S, 'DELETE', f'/api/resource/Property Setter/{psname}')[0]}")
+    info(f"G05 {t}")
+    want = {k: ([] if k.endswith("granted by import") else False) for k in t if ": m2 granted" in k or "overwritten" in k}
+    want.update({"owner grants ly (the grant to overwrite)": "ok", "recorded: refused import attempts in the audit log": t["recorded: refused import attempts in the audit log"],
+                 "recorded: the owner's own import": t["recorded: the owner's own import"]})
+    R.check("G05_data_import_after_the_doctype_is_made_importable", t, want)
+
+
+@test
+def G06_d035_other_shift_shapes():
+    """D-035 attacked beyond the developer's tests. gm = branch manager AND cashier, granted (an approver with a grant); g2 = cashier, granted,
+    listed on two profiles of BR4.
+    (a) gm with his own open shift: every figure route blind, like a cashier; what he still sees of ANOTHER drawer of his branch is recorded;
+    (b) g2 with an open shift on one profile tries a second shift on the other profile; figures stay blind;
+    (c) g2 (no shift of his own) submits a POS Opening Entry on his profile in the NAME of another user: is he then 'without a shift' while
+        a drawer he opened is running? can he sell on it?"""
+    t = {}
+    new_user("gm", ["PARIS Cashier", "PARIS Branch Manager"])
+    new_user("g2", ["PARIS Cashier"])
+    c1, c2 = new_customer("gm"), new_customer("g2")
+    pgm = new_profile(f"TEST R9 BR4 GM {TAG}", ["gm"], c1)
+    pa, pb = new_profile(f"TEST R9 BR4 G2A {TAG}", ["g2"], c2), new_profile(f"TEST R9 BR4 G2B {TAG}", ["g2"], c2, default=0)
+    sgm, sg2 = login("gm"), login("g2")
+    t["owner grants gm and g2"] = (grant(OWN, "gm", "G06 the owner lets the manager gm see the branch figures"), grant(OWN, "g2", "G06 the owner lets g2 see the branch figures"))
+    # (a)
+    shm = open_shift(sgm, "gm", pgm)
+    i, p = sell(sgm, pgm, c1)
+    r = blind_routes(sgm, pgm, [i])
+    info(f"G06 (a) gm selling on {pgm} (sold {p}): {r}")
+    t["(a) granted approver with his own open shift: routes that answer"] = {k: v for k, v in r.items() if v != "refused"}
+    st, tx, b = api(sgm, "close_shift", pos_profile=pgm, preview=1)
+    t["(a) his own closing preview"] = ((b or {}).get("blind"), any("expected_amount" in m for m in (b or {}).get("modes", [])))
+    st, tx, b = api(sgm, "shift_summary", pos_profile=P9)
+    info(f"G06 (a) recorded: gm, selling, asks shift_summary of another drawer of his branch ({P9}): {st} {code(st, tx)} (D-032 (3): a selling manager still supervises the other drawers)")
+    st, tx, b = api(sgm, "close_shift", pos_profile=pgm, counted={"Cash": 2000 + p})
+    t["(a) closed with the true count"] = ((b or {}).get("status"), ((b or {}).get("differences") or {}).get("Cash"))
+    # (b)
+    sh1 = open_shift(sg2, "g2", pa)
+    st, tx = req(sg2, "POST", "/api/resource/POS Opening Entry", json={
+        "doctype": "POS Opening Entry", "period_start_date": now(-3), "posting_date": today, "company": COMPANY, "pos_profile": pb, "user": U["g2"],
+        "docstatus": 1, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]})
+    info(f"G06 (b) g2 second shift on {pb}: {st} {short(tx)[:160]}")
+    t["(b) second shift on another profile"] = outcome(st, tx)
+    i2, p2 = sell(sg2, pa, c2)
+    t["(b) figures with a shift open"] = sorted(set(blind_routes(sg2, pa, [i2]).values()))
+    st, tx, b = api(sg2, "close_shift", pos_profile=pa, counted={"Cash": 2000 + p2})
+    t["(b) closed"] = (b or {}).get("status")
+    # (c)
+    st, tx = req(sg2, "POST", "/api/resource/POS Opening Entry", json={
+        "doctype": "POS Opening Entry", "period_start_date": now(-3), "posting_date": today, "company": COMPANY, "pos_profile": pb, "user": U["ly"],
+        "docstatus": 1, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 2000}]})
+    other = json.loads(tx)["data"]["name"] if st < 400 else None
+    info(f"G06 (c) g2 submits a shift on {pb} in the name of {U['ly']}: {st} {other or short(tx)[:200]}")
+    t["(c) a shift in another user's name is accepted"] = outcome(st, tx)
+    if other:
+        v = fig(sg2, PROF_A)
+        sku, price = take()
+        st, tx = req(sg2, "POST", f"/api/method/{API}submit_invoice", data={"payload": json.dumps({
+            "client_uuid": str(uuid.uuid4()), "pos_profile": pb, "items": [{"item_code": sku, "qty": 1, "discount_percentage": 0}], "payments": [{"mode_of_payment": "Cash", "amount": price}]})})
+        info(f"G06 (c) g2 then: branch figures {v}; a sale on that shift: {st} {code(st, tx)}")
+        t["(c) he sells on that shift while he sees the figures"] = (not str(v).startswith("refused")) and st < 400
+        info(f"G06 (c) cleanup, status of {other} set to Closed by Administrator: {meth(S, 'frappe.client.set_value', doctype='POS Opening Entry', name=other, fieldname='status', value='Closed')[0]}")
+    for u in ("gm", "g2"):
+        req(OWN, "DELETE", f"/api/resource/{GRANT}/{U[u]}")
+    info(f"G06 {t} (shift of gm {shm}, of g2 {sh1})")
+    want = {"owner grants gm and g2": ("ok", "ok"), "(a) granted approver with his own open shift: routes that answer": {}, "(a) his own closing preview": (1, False),
+            "(a) closed with the true count": ("closed", 0.0), "(b) second shift on another profile": "refused", "(b) figures with a shift open": ["refused"], "(b) closed": "closed",
+            "(c) a shift in another user's name is accepted": t["(c) a shift in another user's name is accepted"]}
+    if "(c) he sells on that shift while he sees the figures" in t:
+        want["(c) he sells on that shift while he sees the figures"] = False
+    R.check("G06_d035_other_shift_shapes", t, want)
 
 
 # =============================================================== P: exports, prints, balances for a blind cashier

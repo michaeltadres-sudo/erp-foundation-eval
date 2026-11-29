@@ -129,6 +129,14 @@ jobs:
       - name: Independent review 8 attacks, UNCHANGED from paris-review2 @ efda027 (regression; K03 / S02 still carry the pre-D-033 expectation)
         if: always()
         run: python3 tests/paris/review8_attacks.py
+      - name: Review 8 attacks AS UPDATED BY THE DEVELOPER (file from the app commit; identical to the unchanged file at 3df81d3, K03 / S02 revised at dceb416)
+        if: always()
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+        run: |
+          if [ -n "$APP_COMMIT" ]; then git show FETCH_HEAD:tests/paris/review8_attacks.py > /tmp/review8_dev.py && cp /tmp/review8_dev.py tests/paris/review8_dev_attacks.py; else cp tests/paris/review8_attacks.py tests/paris/review8_dev_attacks.py; fi
+          sed -i 's/Report("paris_review8")/Report("paris_review8_dev")/; s/paris_review8.json/paris_review8_dev.json/' tests/paris/review8_dev_attacks.py
+          python3 tests/paris/review8_dev_attacks.py
       - name: Review 3 attacks with the developer's fixture edit (file taken from the app commit under review)
         if: always()
         env:

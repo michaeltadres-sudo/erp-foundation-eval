@@ -6,9 +6,10 @@ taken from the app commit; review8_attacks.py is the reviewer's unchanged file f
 
 Runs: 46295478395 = INVALID (fixtures missing: the review files need the TEST modes of payment that audit_pos.py creates; no result).
 46296110741 = first valid run (app 3df81d3): paris_audit 110/0/8, review8 13/2 (K03, S02), review3 11/0, review9 3 pass / 10 fail / 2 not tested.
-A second run is needed before any FAIL below is final (flake rule).
+46297180250 = rerun (app 3df81d3, same tests + fixes of test defects): paris_audit 110/0/8, review8 13/2, review3 11/0, review9 4 pass / 9 fail / 1 not tested.
+R9-1 .. R9-6 below were reproduced in BOTH runs (46296110741 and 46297180250) = confirmed on 3df81d3.
 
-## Findings seen in run 46296110741 (to be confirmed by the rerun)
+## Findings (confirmed in two runs on 3df81d3)
 
 R9-1 HIGH/CRITICAL — the status of a submitted shift can be rewritten (check A02)
   PUT /api/resource/POS Opening Entry/<name> {"status": "Closed"} answers 200 for a PARIS Cashier on his own submitted shift, for a
@@ -62,3 +63,20 @@ designation at the end. No assertion or expected value changed. Run 46296110741:
 ## K03 / S02 (review 8, unchanged file) in run 46296110741
 K03 actual: 'sm2 lists a System Manager + Stock Manager + Accounts Manager': 'CASHIER_ROLES' (old expectation 'ok') — the bypass
 attempt is rejected for a non-designated System Manager. S02: see the final report.
+
+## Added by run 46297180250
+- R9-1 also for a GRANTED cashier with an open shift (D-035): after PUT status=Closed on his own shift he read the branch total 16413.0
+  and his own shift's payments total 360.0 (= sold). No PARIS Audit Log row is written for any of these status changes ([]).
+- G03: a cancelled closing (owner, exception_action) reopens the shift and the granted user is blind again on all 10 routes (PASS part).
+- D01 PASS (owner-only setup mode; non-owner System Manager first configuration without reason = LIMIT_REASON_REQUIRED, owner = ok).
+- Test defects found and fixed, NOT app defects: B01 role-profile edit hit Frappe's DocumentLockedError (417) so R8-7's log row was
+  not exercised; D01 "owner creates a customer" (the TEST owner has no Customer permission); G03 expected "ok" where the helper
+  returns "ACCEPTED".
+- K03 / S02 (unchanged review 8 file): actual 'sm2 lists a System Manager + Stock Manager + Accounts Manager': 'CASHIER_ROLES';
+  'sm2 first configuration of an existing profile, no reason': 'LIMIT_REASON_REQUIRED', '[SETUP_LOAD] by sm2': False. The original
+  bypass attempts are rejected for a non-designated System Manager; the two checks fail only on their pre-D-033 expectation.
+
+## Scope extension: paris-audit @ dceb416 (developer's D-035 head)
+App delta 3df81d3..dceb416 = apps/paris_erp/paris_erp/audit_log.py only (defer() enqueues the refusal row when there is no request).
+review8 diff efda027..dceb416: only the two expected values of K03 / S02 are replaced; every original request is still sent; steps
+were added (designate an owner, repeat as the owner, clear). Runs against dceb416: see the final report.
