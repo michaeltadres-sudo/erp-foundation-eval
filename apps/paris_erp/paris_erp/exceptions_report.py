@@ -202,6 +202,9 @@ def build_digest(day):
     for attempt in range(5):
         got = frappe.db.sql("SELECT GET_LOCK(%s, %s)", (key, 60))
         try:
+            # a build that waited for the lock must read what the build before it committed: end the read snapshot this request may
+            # already hold (an earlier read, e.g. the request's own permission checks) so that the next read is a fresh one
+            frappe.db.commit()  # nosemgrep: nothing is written yet in this request / job
             name = _write_digest(d)
             frappe.db.commit()  # nosemgrep: the digest is the whole work of this request / job
             return name
