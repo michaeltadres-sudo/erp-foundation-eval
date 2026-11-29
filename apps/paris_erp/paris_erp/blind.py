@@ -160,8 +160,8 @@ def company_wide_guard(path, fd, cmd):
         _closed(cmd)
     if cmd in DOCTYPE_AGG_METHODS and (dt in MONEY_DOCTYPES or dt == "Company"):
         _closed(f"{cmd} over {dt}")
-    if dt in MONEY_DOCTYPES and _aggregate(fd):
-        _closed(f"A total or grouping over {dt}")
+    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(path)):
+        _closed(f"A total, count or grouping over {dt}")
     if dt == "Company":
         text = _text(fd.get("fields")) + _text(fd.get("fieldname")) + _text(fd.get("filters")) + _text(fd.get("order_by")) + _text(fd.get("group_by"))
         if any(f in text for f in COMPANY_FIGURE_FIELDS) or "*" in _text(fd.get("fields")):
@@ -285,6 +285,11 @@ def _spec_aggregate(v):
 
 def _truthy(v):
     return v not in (None, "", 0, "0", False, "false", "False", "null")
+
+
+def _count_route(path):
+    """ARCH-6: GET /api/v2/doctype/<doctype>/count is a COUNT over the doctype built from the path alone (no field spec in the request)."""
+    return path.startswith("/api/v2/doctype/") and path.rstrip("/").endswith("/count")
 
 
 def _aggregate(fd):
@@ -491,5 +496,5 @@ def before_request():
         _refuse(_("Printing a {0}").format(dt))
     if dt in NO_READ_DOCTYPES:
         _refuse(dt)
-    if dt in MONEY_DOCTYPES and _aggregate(fd) and not sees_branch_figures(user):
+    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(path)) and not sees_branch_figures(user):
         _refuse(_("A total or grouping over {0}").format(dt))
