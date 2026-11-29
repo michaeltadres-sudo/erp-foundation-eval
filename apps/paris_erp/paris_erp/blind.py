@@ -151,9 +151,65 @@ def _closed(what):
                  frappe.PermissionError, title=_("PARIS owner"))
 
 
+# R10-5: the print / export / attachment layer of D-036. The Company's own figures and the Accounts / Selling reports reach a non-owner by a print
+# (any print method or /printview, whichever parameter names the doctype), a Data Import template / Data Export with data, a Prepared Report or an
+# Auto Email Report (inserted through REST, read back through its attachment / download).
+PRINT_LAYER_METHODS = PRINT_METHODS | {"frappe.utils.print_format.download_multi_pdf_async", "frappe.utils.print_format.print_by_server"}
+DATA_EXPORT_METHODS = {DATA_EXPORT, "frappe.core.doctype.data_export.exporter.export_data"}
+REPORT_ATTACHMENT_METHODS = {"frappe.core.doctype.prepared_report.prepared_report.download_attachment": ("Prepared Report", "dn", "report_name"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.download": ("Auto Email Report", "name", "report"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.send_now": ("Auto Email Report", "name", "report"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.view": ("Auto Email Report", "name", "report")}
+
+
+def _doctypes_named(fd):
+    """Every doctype a request names, in any parameter a print / export method reads: doctype, doc, ref_doctype, dt, as a string, as JSON
+    ({"doctype": X, "name": N}) or as {doctype: [names]} (R10-7)."""
+    out = set()
+    for key in ("doctype", "doc", "ref_doctype", "dt", "parent_doctype"):
+        v = (fd or {}).get(key)
+        if isinstance(v, str):
+            v = v.strip()
+            if v[:1] in ("{", "["):
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+        if isinstance(v, str):
+            out.add(v)
+        elif isinstance(v, dict):
+            out |= {v["doctype"]} if isinstance(v.get("doctype"), str) else {k for k in v if isinstance(k, str)}
+    return out
+
+
+def report_doc_guard(doc, method=None):
+    """R10-5, doc_events validate of Prepared Report / Auto Email Report: a non-owner (owner_only_figures) does not make one of an Accounts / Selling report."""
+    if not getattr(frappe.local, "request", None) or not owner_only_figures():
+        return
+    name = doc.get("report_name") or doc.get("report")
+    if _report_blocked(name):
+        _closed(f"{doc.doctype} of the report {name}")
+
+
 def company_wide_guard(path, fd, cmd):
     """before_request, for owner_only_figures(user): every route (path or cmd=), Administrator included."""
     dt = _doctype_of(path, fd)
+    named = _doctypes_named(fd)
+    if (cmd in PRINT_LAYER_METHODS or path.startswith("/printview")) and "Company" in named:
+        _closed("A print of the Company")
+    if cmd in DATA_EXPORT_METHODS and named & (MONEY_DOCTYPES | {"Company"}):
+        with_data = fd.get("export_records") != "blank_template" if cmd == DATA_EXPORT else _truthy(fd.get("with_data"))
+        if with_data:
+            _closed(f"{cmd} with data over {', '.join(sorted(named & (MONEY_DOCTYPES | {'Company'})))}")
+    if cmd in REPORT_ATTACHMENT_METHODS:
+        doctype, arg, field = REPORT_ATTACHMENT_METHODS[cmd]
+        ref = fd.get(arg)
+        if isinstance(ref, str) and _report_blocked(frappe.db.get_value(doctype, ref, field)):
+            _closed(f"{cmd} of {doctype} {ref}")
+    if path.startswith("/private/files/"):
+        f = frappe.db.get_value("File", {"file_url": unquote(path)}, ["attached_to_doctype", "attached_to_name"], as_dict=True)
+        if f and f.attached_to_doctype == "Prepared Report" and _report_blocked(frappe.db.get_value("Prepared Report", f.attached_to_name, "report_name")):
+            _closed("The attachment of a Prepared Report")
     if cmd == "frappe.desk.notifications.get_open_count" and dt == "Company":
         _closed("Company transaction counts")
     if cmd in OWNER_ONLY_METHODS or cmd in COMPANY_BALANCE_METHODS:
@@ -477,7 +533,7 @@ def before_request():
     rpath = "" if by_cmd(fd) else path      # R10-2: with cmd= the path names nothing the request runs (doctype / document-method / count routes)
     if user and user != "Guest" and request is not None:
         owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
-    if user and user != "Guest" and (path.startswith("/api/") or path.startswith("/printview") or fd.get("cmd")) and owner_only_figures(user):
+    if user and user != "Guest" and (path.startswith("/api/") or path.startswith(("/printview", "/private/files/")) or fd.get("cmd")) and owner_only_figures(user):
         company_wide_guard(rpath, fd, method_of(path, fd))                      # D-036
     if not user or user in ("Guest", "Administrator"):
         return

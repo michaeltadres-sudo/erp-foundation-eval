@@ -181,6 +181,9 @@ for _dt in ("OAuth Bearer Token", "OAuth Authorization Code", "User Permission",
         _cur = doc_events.setdefault(_dt, {}).get(_ev)
         _new = "paris_erp.owner_guard.validate_account_doc"
         doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_new]
+# Review 10 R10-5: a Prepared Report / Auto Email Report of an Accounts / Selling report is not made by a non-owner System Manager / Administrator
+for _dt in ("Prepared Report", "Auto Email Report"):
+    doc_events.setdefault(_dt, {})["validate"] = "paris_erp.blind.report_doc_guard"
 # Review 8 R8-1: a child row saved or deleted on its own (not by its parent's save) is refused, for every doctype
 # (paris_erp.child_guard: the REST routes are refused at before_request, this covers every other route to a child's own save)
 doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("before_insert", "validate", "before_update_after_submit", "on_trash")})
