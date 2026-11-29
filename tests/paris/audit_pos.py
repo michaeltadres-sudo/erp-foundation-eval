@@ -4408,16 +4408,8 @@ def D36_05_cmd_route_and_data_export_for_branch_staff():
     R.check("D36_05_cmd_route_and_data_export_for_branch_staff", t, {k: ("ok" if k.startswith("blank") else True) for k in t})
 
 
-@test
-def D36_06_company_wide_figures_are_for_the_designated_owner_only():
-    """D-036 (A): with an owner designated, Administrator and a System Manager who is not the owner (and no accountant) are refused every
-    aggregate indicator of the company's volume: Company open counts (api, v1, v2, cmd route), the Company's figure fields (document, desk
-    getdoc, a list naming them or *), the goal graph, number cards, dashboard charts, group-by / sidebar / stats / counts over the money doctypes,
-    SUM / COUNT in any syntax on resource / v1 / v2 / client / cmd, balances, the Accounts / Selling reports; every refusal is logged under the
-    actor. They keep their technical duties (users, roles, settings, doctypes, plain document lists). The owner and the chief accountant are not
-    refused. [REST]"""
-    from erp_api import S as ADMIN
-    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]))
+def _company_routes():
+    """The route list D-036 closes (and ARCH-6 adds the v2 doctype count to): {label: (verb, path, form)}, plus the helpers."""
     co = "frappe.desk.notifications.get_open_count"
     sum_fields = json.dumps([{"SUM": "paid_amount", "as": "s"}])
     routes = {
@@ -4454,6 +4446,23 @@ def D36_06_company_wide_figures_are_for_the_designated_owner_only():
         routes[f"server aggregate {label}"] = ("POST", f"/api/method/{m}", form)
     for m, form in list(BALANCE_METHODS.items())[:5] + [x for x in BALANCE_METHODS.items() if x[0].endswith(("stock_value_by_item_group.get", "get_stock_item_details", "get_funnel_data"))]:
         routes[f"balance {m.rsplit('.', 1)[1]}"] = ("POST", f"/api/method/{m}", form)
+    routes["v2 doctype count Sales Invoice (ARCH-6)"] = ("GET", "/api/v2/doctype/Sales Invoice/count", {})
+    routes["v2 doctype count GL Entry (ARCH-6)"] = ("GET", "/api/v2/doctype/GL Entry/count", {})
+    routes["v2 doctype count with filters (ARCH-6)"] = ("GET", "/api/v2/doctype/Sales Invoice/count", {"filters": json.dumps([["docstatus", "=", 1]])})
+    return routes, co, sum_fields
+
+
+@test
+def D36_06_company_wide_figures_are_for_the_designated_owner_only():
+    """D-036 (A): with an owner designated, Administrator and a System Manager who is not the owner (and no accountant) are refused every
+    aggregate indicator of the company's volume: Company open counts (api, v1, v2, cmd route), the Company's figure fields (document, desk
+    getdoc, a list naming them or *), the goal graph, number cards, dashboard charts, group-by / sidebar / stats / counts over the money doctypes,
+    SUM / COUNT in any syntax on resource / v1 / v2 / client / cmd, balances, the Accounts / Selling reports; every refusal is logged under the
+    actor. They keep their technical duties (users, roles, settings, doctypes, plain document lists). The owner and the chief accountant are not
+    refused. [REST]"""
+    from erp_api import S as ADMIN
+    actors = (("Administrator", ADMIN), ("another System Manager", R8["sm2"]))
+    routes, co, sum_fields = _company_routes()
     t = {}
     for who, s_ in actors:
         for label, (verb, path, form) in routes.items():
