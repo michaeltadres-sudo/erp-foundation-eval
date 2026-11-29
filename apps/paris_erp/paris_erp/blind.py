@@ -141,7 +141,8 @@ def _closed(what):
     from paris_erp import audit_log
 
     try:
-        audit_log.log("control_change_refused", None, None, reason=what, details={"control": "company-wide figures", "attempt": what})
+        audit_log.log("control_change_refused", None, None, reason=what,
+                      details={"control": "company-wide figures", "attempt": what, "before": {"company_figures": "owner account only"}, "after": {"attempted": what}})
         frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
     except Exception:  # noqa: BLE001
         frappe.db.rollback()
