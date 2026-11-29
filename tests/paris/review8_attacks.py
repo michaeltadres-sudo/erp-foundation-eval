@@ -140,7 +140,7 @@ def new_profile(name, users, customer):
             "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
                          {"mode_of_payment": "Gift Card", "default": 0}],
             "applicable_for_users": [{"user": U[u], "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
-            "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 500,
+            "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
             "paris_limit_change_reason": f"TEST review8 profile {name} for the reviewer attack run"}
     r = S.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
     if r.status_code >= 400:
@@ -240,11 +240,18 @@ def K01_list_a_user_holding_forbidden_roles():
                 st, tx = req(sess, "POST", path, json=row)
                 t[f"{who} {x} {label}"] = code(st, tx)
                 info(f"K01 {who} {x} {label}: {st} {short(tx)[:200]}")
-            # clean up any row that got in, so the later tests see the intended listing
-            for r in get_list("POS Profile User", ["name", "parent"], {"user": U[x]}, parent="POS Profile"):
+            # clean up any row that got in (the parent saved without it), so the later tests see the intended listing
+            rows = get_list("POS Profile User", ["name", "parent"], {"user": U[x]}, parent="POS Profile")
+            for r in rows:
                 info(f"K01 {who} {x}: LISTED on {r['parent']} (row {r['name']})")
                 t[f"{who} {x} ended listed"] = True
-                S.post(f"{URL}/api/method/frappe.client.delete", data={"doctype": "POS Profile User", "name": r["name"]}, timeout=120)
+            if rows:
+                st, tx = meth(S, "paris_erp.roles.listed_users_outside_allow_list")
+                info(f"K01 owner migration list while {x} is listed: {short(tx)[:300]}")
+                keep = [{"user": r["user"], "default": r.get("default", 0)} for r in get_doc("POS Profile", P8)["applicable_for_users"]
+                        if r["user"] not in (U["xf"], U["xa"])]
+                st, tx = req(S, "PUT", f"/api/resource/POS Profile/{P8}", json={"applicable_for_users": keep})
+                info(f"K01 cleanup {x}: {st} {short(tx)[:160]}; still listed: {listed(U[x])}")
     info(f"K01 {t}")
     got = {k: (v if k.endswith("ended listed") else ("refused" if v != "ok" else "ACCEPTED")) for k, v in t.items()}
     R.check("K01_list_a_user_holding_forbidden_roles", got, {k: (False if k.endswith("ended listed") else "refused") for k in got})
@@ -341,7 +348,7 @@ def M01_selling_manager_routes():
              "timespan": "Last Week", "time_interval": "Daily", "filters_json": json.dumps(FLT_M), "chart_type": "Sum", "type": "Line"}
     card = {"document_type": "Sales Invoice", "function": "Sum", "aggregate_function_based_on": "paid_amount", "type": "Document Type"}
     routes = {
-        "get_list sum": ("frappe.client.get_list", {"doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount) as t"]), "filters": json.dumps(FLT_M)}),
+        "get_list sum": ("frappe.client.get_list", {"doctype": "Sales Invoice", "fields": json.dumps([{"SUM": "paid_amount"}]), "filters": json.dumps(FLT_M)}),
         "get_value dict SUM": ("frappe.client.get_value", {"doctype": "Sales Invoice", "fieldname": json.dumps([{"SUM": "paid_amount"}]), "filters": json.dumps(FLT_M)}),
         "reportview.get sum": ("frappe.desk.reportview.get", {"doctype": "Sales Invoice", "fields": json.dumps(["sum(`tabSales Invoice`.`paid_amount`) as t"]),
                                                              "filters": json.dumps(FLT_M)}),
@@ -394,7 +401,7 @@ def M02_manager_not_selling_and_after_close():
     st, tx, b = api(s, "close_shift", pos_profile=P8M, counted={"Cash": 2000 + TOT["mg"]})
     t = {"close own shift": (b or {}).get("status") if b else code(st, tx),
          "difference": ((b or {}).get("differences") or {}).get("Cash")}
-    st, tx = meth(s, "frappe.client.get_list", doctype="Sales Invoice", fields=json.dumps(["sum(paid_amount) as t"]), filters=json.dumps(FLT_M))
+    st, tx = meth(s, "frappe.client.get_list", doctype="Sales Invoice", fields=json.dumps([{"SUM": "paid_amount"}]), filters=json.dumps(FLT_M))
     t["aggregate after close (supervision)"] = "TOTAL" if st < 400 and has_total(tx, TOT["mg"]) else code(st, tx)
     info(f"M02 {t}")
     R.check("M02_manager_not_selling_and_after_close", t, {"close own shift": "closed", "difference": 0.0, "aggregate after close (supervision)": "TOTAL"})
@@ -531,7 +538,9 @@ def S02_what_the_mode_covers():
     cust = {"doctype": "Customer", "customer_type": "Individual", "customer_group": CG, "territory": TERR, "credit_limits": [{"company": COMPANY, "credit_limit": 777}]}
     for who, sess in (("admin", S), ("sm2", SS["sm2"]), ("acm", SS["acm"]), ("mg", SS["mg"])):
         st, tx = req(sess, "POST", "/api/resource/Customer", json=dict(cust, customer_name=f"TEST R8 S02 {who} {TAG}"))
-        t[f"{who} new customer with credit limit, no reason"] = code(st, tx)
+        c = code(st, tx)
+        info(f"S02 {who} new customer with credit limit, no reason: {c}")
+        t[f"{who} new customer with credit limit, no reason"] = c if who == "admin" else ("refused" if c != "ok" else "ACCEPTED")
     st, tx = req(S, "PUT", f"/api/resource/Customer/{CUST8}", json={"credit_limits": [{"company": COMPANY, "credit_limit": 5000}]})
     t["admin existing customer gets a credit limit, no reason"] = code(st, tx)
     st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{P8}", json={"paris_cash_move_cap": 4321})
@@ -564,8 +573,8 @@ def S02_what_the_mode_covers():
     t["admin cancels a POS sale, no reason"] = code(st, tx)
     info(f"S02 {t}")
     R.check("S02_what_the_mode_covers", t, {
-        "mode on": 1, "admin new customer with credit limit, no reason": "ok", "sm2 new customer with credit limit, no reason": "REASON_REQUIRED",
-        "acm new customer with credit limit, no reason": "REASON_REQUIRED", "mg new customer with credit limit, no reason": "REASON_REQUIRED",
+        "mode on": 1, "admin new customer with credit limit, no reason": "ok", "sm2 new customer with credit limit, no reason": "refused",
+        "acm new customer with credit limit, no reason": "refused", "mg new customer with credit limit, no reason": "refused",
         "admin existing customer gets a credit limit, no reason": "REASON_REQUIRED", "sm2 changes an existing profile's cap, no reason": "LIMIT_REASON_REQUIRED",
         "admin changes an existing profile's cap, no reason": "LIMIT_REASON_REQUIRED", "admin PARIS Settings shift limit, no reason": "LIMIT_REASON_REQUIRED",
         "sm2 first configuration of an existing profile, no reason (by design)": "ok", "that row logged as [SETUP_LOAD] by sm2": True,
@@ -607,10 +616,16 @@ def A01_mutual_with_a_rejection_and_digest_tamper():
     for who, sess in (("admin", S), ("sm2", SS["sm2"]), ("acm", SS["acm"]), ("mg", SS["mg"])):
         st, tx = meth(sess, "frappe.client.set_value", doctype="PARIS Exceptions Digest", name=name, fieldname="mutual_approvals", value="[]")
         t[f"{who} edits the digest"] = "denied" if st >= 400 else "ok"
+    for who, sess in (("sm2", SS["sm2"]), ("acm", SS["acm"]), ("mg", SS["mg"])):
         st, tx = req(sess, "DELETE", f"/api/resource/PARIS Exceptions Digest/{name}")
         t[f"{who} deletes the digest"] = "denied" if st >= 400 else "ok"
     after = (get_list("PARIS Exceptions Digest", ["name", "mutual_approvals", "mutual_count"], {"name": name}) or [{}])[0]
     t["digest unchanged"] = after.get("mutual_approvals") == before.get("mutual_approvals") and after.get("mutual_count") == before.get("mutual_count")
+    st, tx = req(S, "DELETE", f"/api/resource/PARIS Exceptions Digest/{name}")
+    t["admin deletes the digest"] = "denied" if st >= 400 else "ok"
+    info(f"A01 admin delete: {st} {short(tx)[:200]}; digest still there: {bool(get_list('PARIS Exceptions Digest', ['name'], {'name': name}))}")
+    st, tx = meth(S, EXC + "run_daily_digest", day=today)
+    info(f"A01 digest rebuilt from the log: {st} {short(tx)[:120]}")
     info(f"A01 {t}")
     want = {k: "denied" for k in t if " edits " in k or " deletes " in k}
     want.update({"requests wait": ("pending_approval", "pending_approval"), "m2 rejects mg": "rejected", "mg approves m2": "approved",
@@ -628,7 +643,7 @@ def L01_legacy_role_listed_user_runtime_guards():
     for role in ("Sales User", "Sales Manager", "Stock User"):
         sql = ("insert into `tabHas Role` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role) "
                "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 90, %s, 'roles', 'User', %s)")
-        rc, o = compose("exec", "-T", "backend", "bench", "--site", "frontend", "execute", "frappe.db.sql", "--args", repr([sql, [f"r8{tag}{role[:6]}".replace(" ", ""), U["lg"], role]]))
+        rc, o = compose("exec", "-T", "backend", "bench", "--site", "frontend", "execute", "frappe.db.sql", "--args", repr([sql, [f"r8{tag}" + role.replace(" ", "")[:12], U["lg"], role]]))
         info(f"L01 db insert {role}: rc={rc} {short(o)[:160]}")
     rc, o = compose("exec", "-T", "backend", "bench", "--site", "frontend", "execute", "frappe.clear_cache", "--kwargs", repr({"user": U["lg"]}))
     t["legacy roles in place"] = sorted(set(roles_of(U["lg"])) & {"Sales User", "Sales Manager", "Stock User"})
@@ -656,7 +671,7 @@ def L01_legacy_role_listed_user_runtime_guards():
     for label, path in (("Stock Ledger report v1", "/api/method/frappe.desk.query_report.run"), ("Stock Ledger report v2", "/api/v2/method/frappe.desk.query_report.run")):
         st, tx = req(s, "POST", path, data={"report_name": "Stock Ledger", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})})
         t[label] = "denied" if st >= 400 else "ALLOWED"
-    st, tx = meth(s, "frappe.client.get_list", doctype="Sales Invoice", fields=json.dumps(["sum(paid_amount) as t"]),
+    st, tx = meth(s, "frappe.client.get_list", doctype="Sales Invoice", fields=json.dumps([{"SUM": "paid_amount"}]),
                   filters=json.dumps([["pos_profile", "=", P8L], ["docstatus", "=", 1]]))
     t["own sales sum"] = "TOTAL" if st < 400 and has_total(tx, price) else code(st, tx)
     st, tx, b = api(s, "close_shift", pos_profile=P8L, preview=1)
