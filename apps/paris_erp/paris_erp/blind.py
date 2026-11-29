@@ -112,6 +112,10 @@ ACCOUNTING_ROLES = ("Accounts Manager", "Accounts User")
 OWNER_ONLY_METHODS = {"frappe.desk.doctype.number_card.number_card.get_result", "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
                       "frappe.desk.doctype.dashboard_chart.dashboard_chart.get", "frappe.utils.goal.get_monthly_goal_graph_data",
                       "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get"}
+# the balance / volume methods of the company (not the per-customer or per-document ones, e.g. the Customer overview, outstanding of one invoice)
+COMPANY_BALANCE_METHODS = set(G.BALANCE_METHODS[:5]) | {"erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get",
+                                                        "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details",
+                                                        "erpnext.selling.page.sales_funnel.sales_funnel.get_funnel_data"}
 DOCTYPE_AGG_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.reportview.get_group_by_count", "frappe.desk.reportview.get_sidebar_stats",
                        "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.reportview.get_count",
                        "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count", "frappe.core.doctype.data_import.data_import.get_export_count",
@@ -151,7 +155,7 @@ def company_wide_guard(path, fd, cmd):
     dt = _doctype_of(path, fd)
     if cmd == "frappe.desk.notifications.get_open_count" and dt == "Company":
         _closed("Company transaction counts")
-    if cmd in OWNER_ONLY_METHODS or cmd in G.BALANCE_METHODS:
+    if cmd in OWNER_ONLY_METHODS or cmd in COMPANY_BALANCE_METHODS:
         _closed(cmd)
     if cmd in DOCTYPE_AGG_METHODS and (dt in MONEY_DOCTYPES or dt == "Company"):
         _closed(f"{cmd} over {dt}")
