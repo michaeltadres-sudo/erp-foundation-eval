@@ -76,20 +76,24 @@ def check(what, name, direct=False):
 
 
 def validate_user(doc, method=None):
+    """Runs at before_validate AND validate. The comparison is with the stored record (not doc_before_save), and before_validate sees a
+    typed new_password: the User controller's own validate clears it into a private attribute before the validate hooks run."""
     if _skip() or doc.is_new() or not protected(doc.name) or _is_the_owner_himself():
         return
-    before = doc.get_doc_before_save()
-    if before is None:
-        return
-    changed = [f for f in PROTECTED_FIELDS if cstr(doc.get(f)) != cstr(before.get(f)) and not (f == "new_password" and not doc.get(f))]
-    if sorted(r.role for r in doc.get("roles") or []) != sorted(r.role for r in before.get("roles") or []):
+    stored = frappe.db.get_value(USER, doc.name, list(PROTECTED_FIELDS), as_dict=True) or {}
+    changed = [f for f in PROTECTED_FIELDS if f != "new_password" and cstr(doc.get(f)) != cstr(stored.get(f))]
+    if doc.get("new_password"):
+        changed.append("new_password")
+    stored_roles = sorted(frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": USER}, pluck="role"))
+    if "roles" in doc.as_dict() and sorted(r.role for r in doc.get("roles") or []) != stored_roles:
         changed.append("roles")
     if changed:
         if _console():
             _log_console("changed " + ", ".join(changed), doc.name)
             return
-        refuse("change of " + ", ".join(changed), doc.name, before={f: (cstr(before.get(f)) if f not in ("new_password", "api_secret") else "(secret)") for f in changed},
-               after={f: (cstr(doc.get(f)) if f not in ("new_password", "api_secret") else "(secret)") for f in changed})
+        secret = ("new_password", "api_secret")
+        refuse("change of " + ", ".join(changed), doc.name, before={f: ("(secret)" if f in secret else cstr(stored.get(f))) for f in changed if f != "roles"},
+               after={f: ("(secret)" if f in secret else cstr(doc.get(f))) for f in changed if f != "roles"})
 
 
 def on_trash(doc, method=None):
