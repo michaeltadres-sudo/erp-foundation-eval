@@ -1,0 +1,116 @@
+# PARIS Master Change Ledger
+
+The single record of every feature, fix and decision that changes the PARIS ERP code, and of what is in each integration build.
+Decisions themselves live in `docs/PARIS_MASTER_PLAN.md` (D-numbers); this file tracks their code, evidence, review and build status.
+**Rule (D-037): no change counts as administratively complete until its row here is updated.**
+
+Repository: `michaeltadres-sudo/erp-foundation-eval`. Last full update: 29 Nov 2026 22:30 Cairo, by the lead.
+
+## How to read the status
+
+| Status | Meaning |
+|---|---|
+| `DEV` | Being developed on `paris-audit` |
+| `IMPL` | Implemented on `paris-audit` with the developer's red/green runs; not yet independently verified |
+| `VERIFIED` | An independent reviewer attacked this item and it held (item level). The whole build may still be NOT READY because of other items |
+| `REOPENED` | An independent review found a defect in it; a fix is in progress (see the R-number) |
+| `BUILD-n` | Included in integration build n on `paris-integration` (none yet) |
+
+## Branch map (as of 29 Nov 2026 22:30 Cairo)
+
+| Branch | Head | Role |
+|---|---|---|
+| `main` | docs only (no app code) | Plans, decisions, this ledger. Never receives app code without Michael's approval |
+| `paris-erp-app` (PR #1 → main) | eddb016 | Original app foundation. Fully contained in `paris-audit` |
+| `paris-pos-api` (PR #2 → PR #1) | 6508ce5 | Cashier backend. Fully contained in `paris-audit` |
+| `paris-pos-ui` (PR #3 → PR #2) | 89030ee | Cashier screen. Fully contained in `paris-audit` |
+| `paris-audit` | 957d525 (moving) | **Development branch.** One linear stack of 133 commits on top of main, holding PR #1–#3 and every fix since |
+| `paris-review2` | efda027 | Independent reviewer branch (reviews 2–8). Developers never edit it |
+| `paris-review9` | 671c06f | Independent reviewer branch (review 9) |
+| `paris-audit-wip` | 9948d9a | Old unfinished work from the billing stop (28 Nov); superseded, not in `paris-audit`. Keep as a record; do not build on it |
+| `merge-test-pr1` | b275016 | Old merge test of PR #1 (rollback reference a2963064). Superseded |
+| `paris-pos-api-red2` | — | Old red-evidence branch. Record only |
+| `paris-integration` | **not created yet** | Integration/test branch for cumulative builds (proposal below) |
+
+## Ledger
+
+Commit = the commit where the item became green on `paris-audit` (all are ancestors of the current head). Runs are GitHub Actions run IDs.
+
+### A. Foundation and cashier features
+
+| ID | Item | Decision | Commit | Developer evidence | Independent review | Status |
+|---|---|---|---|---|---|---|
+| F-01 | Custom app `paris_erp` on ERPNext 16.60.0 / Frappe 16.60.2 | D-004 | eddb016 (PR #1) | paris-erp runs | Audit D-024 | VERIFIED |
+| F-02 | Drawer shortage/surplus posting at closing + lock index | D-019 | in PR #1 | 46109783866 (red 46109706413) | Audit D-024 | VERIFIED |
+| F-03 | Cashier backend API (sale, return, offline sync, close shift) | D-011 | 6508ce5 (PR #2) | pos-api 55/0 | Audit D-024 | VERIFIED (functional) |
+| F-04 | Cashier screen `/desk/paris-pos` incl. offline | D-011, D-022 | 89030ee (PR #3) | pos-ui 26/0 | Audit D-024 | VERIFIED (functional) |
+
+### B. Cashier audit fixes (D-024 / D-025 / D-026 / D-027 / D-029)
+
+| ID | Item | Decision | Commit | Developer evidence | Independent review | Status |
+|---|---|---|---|---|---|---|
+| AUD-1 | Sales only through the cashier screen (server-enforced) | D-025 #1 | b7a9db9 | 46149875165 | Reviews 2–9 | VERIFIED |
+| AUD-2..8 | Credit bypass, self-approval, sync issue edit, credit limit via REST, refund of credit sale, malformed numbers, gift card concurrency | D-024 | 54e1959.. | 46142799134 (red 46142793075) | Review 2 | VERIFIED |
+| AUD-9 | Branch isolation (deny by default) | D-025 #2 | b7a9db9 → 5b115a5 | 46149875165 | Reviews 2, 3, 9 | VERIFIED (other-branch count leak: R9-4) |
+| AUD-10 | Branch manager limited to his branch | D-025 #3 | b7a9db9 | 46149875165 | Review 2 | VERIFIED |
+| A04 / C07 | Refund to original payment mode; cumulative cash-out limit | D-025 #4, #5 | b7a9db9 | 46149875165 | Review 2 | VERIFIED |
+| D26 | 1,500 EGP shift limit, closing through our screen, owner exceptions | D-026 | 37497a1 | 46152959742 | Review 2 delta | VERIFIED |
+| D27-A | Two-person rule for cross-branch returns | D-027 | 6ad6795 | — | Final review 28 Nov | VERIFIED |
+| D27-B | Daily exceptions digest at 00:15 Cairo, tamper protection | D-027 | 6ad6795 | scheduler 46164359300 | Final review 28 Nov, review 9 (E01) | VERIFIED |
+| D29 | Mandatory discount reason above cashier cap | D-029 | 6ad6795 | 46162931384 | Final review 28 Nov | VERIFIED online; offline path NOT TESTED |
+
+### C. Independent review findings
+
+| ID | Item | Fix commit | Developer evidence | Independent review | Status |
+|---|---|---|---|---|---|
+| R2 (P01, B02, Q01–Q06, C01, A01, …) | Review 2 findings | 6ad6795 | — | Review 3 | VERIFIED |
+| F1–F6 | API v1/v2 bypass, role combos, control changes, filler reasons, Pricing Rule, digest deadlock | de69c1b (app 5b115a5) | — | Review 4/5 | VERIFIED except F1b/F2/F4 → fixed below |
+| F1b, F2, F4 | Dict-syntax aggregates, listed-user roles (allow-list per D-032), Arabic filler | 7cc1674 | red 46180593434 → 46182004318 | Reviews 6, 7 | VERIFIED |
+| R6-1, R6-3 | Number card / chart leak of shift total; tatweel | 0f96506 | — | Review 7 | VERIFIED |
+| R7-1, R7-2 | Customer onload dashboard; account balances | ea160cc | red 46193674696 → 46196268547 | Review 8 | VERIFIED |
+| R8-1 | Child rows inserted into submitted documents (drawer) | 6d2d0ee → 6517e5e | red 46252207835 → 46252178588 | Review 9 (A01) | VERIFIED |
+| R8-2 | POS Profile User direct listing | 6517e5e | same | Review 9 (B01) | VERIFIED |
+| R8-3 | Customer Overview | 6517e5e | same | Review 9 | VERIFIED |
+| R8-4 | Setup Mode expiry | 6517e5e | same | Review 9 (D01) | VERIFIED |
+| R8-5 | Digest deletion | 6517e5e | same | Review 9 (E01) | VERIFIED |
+| R8-6 | Rejections counted as mutual approvals | 6517e5e | same | Review 8 A01 rerun only | IMPL (no fresh attack in review 9) |
+| R8-7 | Role profile edit errors visible | 6517e5e | same | Review 9 (B01) | VERIFIED |
+| R9-1 | Shift status forced to Closed via PUT (escapes blind count and closing) | 4140336 (+ earlier R9 commits) | in progress | Review 10 | DEV |
+| R9-2 | Non-owner resets the owner account's password | 1eee1ee | in progress | Review 10 | DEV |
+| R9-3 | Figures grant follows the user ID through rename | 649e437 | in progress | Review 10 | DEV |
+| R9-4 | get_open_count leaks other-branch counts | ef64a9f | in progress | Review 10 | DEV |
+| R9-5 | before_request skipped on the legacy cmd route | 7b80ee6 | in progress | Review 10 | DEV |
+| R9-6 | download_template exports invoice rows to a blind cashier | 2cce97e | in progress | Review 10 | DEV |
+
+### D. Owner decisions implemented in code
+
+| ID | Item | Decision | Commit | Developer evidence | Independent review | Status |
+|---|---|---|---|---|---|---|
+| D32 | Blind count, allow-list, manager blind while selling, mutual approvals visible, setup load | D-032 | ea160cc | 46198522029 | Reviews 8, 9 | VERIFIED |
+| D33-1 | Company-wide counts hidden from cashier and branch manager | D-033 | 6517e5e | 46252178588 | Review 9 (H01) | VERIFIED (other-branch leak R9-4) |
+| D33-2 | Exemption only for the designated owner account | D-033 | 6517e5e, e18c1db | 46252178588 | Review 9 | REOPENED by R9-2 |
+| D34 | Owner-only figures grant, own branch only | D-034 | 3df81d3 | red 46262528181 → 46262520333 | Review 9 (G01, G02) | VERIFIED (R9-3, R9-4 open) |
+| D35 | Blind while the user has an open shift; revoke holds; Data Import closed | D-035 | dceb416 | 46296204391 | Review 9 (G03, G05, G06) | REOPENED by R9-1 |
+| K03/S02 | Review 8 expectations updated to D-033 (no attack step removed) | D-035 | 0ba2529 | review8 15/0 on dceb416 | Review 9 (diff read) | VERIFIED |
+| D36 | Company volume indicators owner-only, incl. non-owner System Manager | D-036 | 69caa06, 0ad6f50 | in progress | Review 10 | DEV |
+
+### E. Approved but not started
+
+| ID | Item | Decision | Status |
+|---|---|---|---|
+| P-01 | Drawer permissions P1–P6 (design only) | D-030 | Design approved in principle; implementation needs separate approval |
+| P-02 | Security coverage assessment of the whole system | D-031 | Later phase |
+| P-03 | Offline shift closing, offline customer list, local recovery | D-022, D-023, D-029 | Design after the review |
+| P-04 | Mission 01 alerts | — | Approved in principle, not started |
+
+## Integration builds
+
+| Build | Integration commit | Source (`paris-audit`) | Items included | Full-suite runs | Independent review | Rollback point | Owner approval |
+|---|---|---|---|---|---|---|---|
+| — | — | — | none yet | — | — | — | — |
+
+## Change log of this file
+
+| Date | Change |
+|---|---|
+| 29 Nov 2026 | Ledger created from the master plan, the branches and the commit history (D-037) |
