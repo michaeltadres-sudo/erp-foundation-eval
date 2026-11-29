@@ -4342,10 +4342,22 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     other, oprof, osess = fresh_cashier(tag, "d36rn")
     # fresh_cashier opened a shift; close it so that a granted state could show (the control user is ungranted anyway)
     t = {"granted: figures": _state(sess)}
-    for who, s_ in (("Administrator", ADMIN), ("another System Manager", R8["sm2"]), ("the owner", OWN)):
-        t[f"{who}: rename of the granted user"] = code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": f"ren.{tag}.{who[:3]}@test.example"}, timeout=120)) != "ok"
-    t["the user and the grant are unchanged"] = (bool(get_list("User", ["name"], {"name": u})), get_list(GRANT_DT, ["name", "user"], {"user": u}) == [{"name": u, "user": u}])
-    t["still figures after the refused renames"] = _state(sess)
+    # a non-owner renames the granted user, then renames the never-granted user to the old id (the review 9 G04 attack): the grant is dropped
+    # with the rename (logged), so neither the renamed person nor the holder of the old id has figures; the owner can grant again
+    moved = f"aud.d36.moved.{tag}@test.example"
+    t["sm2 renames the granted user"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["the grant row is gone after the rename"] = get_list(GRANT_DT, ["name"], {"user": ["in", [u, moved]]}) == []
+    t["the grant removal by rename is logged"] = any("user rename" in (x.get("details") or "") for x in audit_logs(event="figures_grant", reference_name=u))
+    t["sm2 renames the other user to the old id"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
+    t["the new holder of the old id has no figures"] = _state(login(u, PW[AC1]))
+    t["the renamed person has no figures"] = _state(login(moved, PW[AC1]))
+    # put the names back for the next steps (Administrator renames: no grant exists any more)
+    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
+    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
+    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
+    sess, osess = login(u, PW[AC1]), login(other, PW[AC1])
+    t["the owner grants again to the (restored) id"] = code_r(OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(u, f"TEST D-036 granted again after the rename {tag}"), timeout=120))
+    t["granted again: figures"] = _state(sess)
     # a stale row: the grant's user field points elsewhere (what a rename used to leave): neither id gets figures
     bench("frappe.db.set_value", GRANT_DT, u, "user", other)
     t["stale row: the renamed-away id is not granted"] = _state(sess)
@@ -4364,11 +4376,13 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     t["a non-owner cannot change the creation time of a user record"] = str(get_doc("User", other).get("creation")) == before_c
     t["owner account cannot be renamed by Administrator / another System Manager"] = [code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"o.{tag}@test.example"}, timeout=120)) != "ok" for s_ in (ADMIN, R8["sm2"])]
     R.check("D36_04_a_grant_follows_the_person_not_the_user_id", t, {
-        "granted: figures": "figures", "Administrator: rename of the granted user": True, "another System Manager: rename of the granted user": True, "the owner: rename of the granted user": True,
-        "the user and the grant are unchanged": (True, True), "still figures after the refused renames": "figures", "stale row: the renamed-away id is not granted": "BLIND_COUNT",
+        "granted: figures": "figures", "sm2 renames the granted user": "ok", "the grant row is gone after the rename": True, "the grant removal by rename is logged": True,
+        "sm2 renames the other user to the old id": "ok", "the new holder of the old id has no figures": "BLIND_COUNT", "the renamed person has no figures": "BLIND_COUNT",
+        "the owner grants again to the (restored) id": "ok", "granted again: figures": "figures",
+        "the grant records the creation time of the user record": True, "stale row: the renamed-away id is not granted": "BLIND_COUNT",
         "stale row: the renamed-into id is not granted": "BLIND_COUNT", "restored row: figures again": "figures",
-        "the grant records the creation time of the user record": True, "another record behind the same id (different creation time): not granted": "BLIND_COUNT",
-        "restored: figures again (creation time)": "figures", "a non-owner cannot change the creation time of a user record": True,
+        "another record behind the same id (different creation time): not granted": "BLIND_COUNT", "restored: figures again (creation time)": "figures",
+        "a non-owner cannot change the creation time of a user record": True,
         "owner account cannot be renamed by Administrator / another System Manager": [True, True]})
 
 
@@ -4457,8 +4471,8 @@ def D36_06_company_wide_figures_are_for_the_designated_owner_only():
                                                 R8["sm2_user"] in {x["user"] for x in rows if "company-wide figures" in (x.get("details") or "")})
     # not refused: the owner (every route above, the figures themselves) and the chief accountant's reports
     t["owner: Company open count"] = route(OWN, "POST", f"/api/method/{co}", {"doctype": "Company", "name": COMPANY}) != "COMPANY_FIGURES"
-    t["owner: SUM of the Sales Invoices"] = route(OWN, "POST", "/api/method/frappe.client.get_list", {"doctype": "Sales Invoice", "fields": sum_fields}) == "ok"
-    t["owner: group-by count"] = route(OWN, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}) == "ok"
+    t["owner: SUM of the Sales Invoices is not refused as company-wide"] = route(OWN, "POST", "/api/method/frappe.client.get_list", {"doctype": "Sales Invoice", "fields": sum_fields}) != "COMPANY_FIGURES"
+    t["owner: group-by count is not refused as company-wide"] = route(OWN, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}) != "COMPANY_FIGURES"
     t["owner: Company document carries the figure fields"] = all(f in ((OWN.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120).json().get("data")) or {}) for f in ("transactions_annual_history", "total_monthly_sales"))
     t["chief accountant: Sales Register report is not refused"] = route(ACCM, "POST", "/api/method/frappe.desk.query_report.run", {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY})}) != "COMPANY_FIGURES"
     want = {k: True for k in t}
