@@ -13,6 +13,7 @@
   "setup_load_mode_days",
   "setup_load_mode_expires",
   "mutual_approval_window_days",
+  "owner_account",
   "limit_change_reason"
  ],
  "fields": [
@@ -77,6 +78,14 @@
    "permlevel": 1,
    "default": "7",
    "description": "Review 8 R8-6: the owner's report shows two people who approved each other's requests within this many days (default 7, a rolling window ending on the report's day). Only approvals count, not rejections. Changing this needs a reason like any limit."
+  },
+  {
+   "fieldname": "owner_account",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Owner account",
+   "permlevel": 1,
+   "description": "D-033 (R8-9): the one account that is the owner for PARIS. The exemption from the POS Profile allow-list, the cashier-role rules and the setup-mode restrictions belongs to this account only; System Manager or Administrator alone grants nothing. Empty (fresh install): only Administrator is the owner and only Administrator may set this field, once. Setting or changing it needs a reason and is logged."
   },
   {
    "fieldname": "limit_change_reason",

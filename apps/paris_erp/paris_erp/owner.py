@@ -19,6 +19,9 @@ SETTINGS = "PARIS Settings"
 
 
 def owner_account():
+    # Before the field exists (an upgrade that has not migrated yet) the safe default applies: only Administrator.
+    if not frappe.get_meta(SETTINGS).has_field("owner_account"):
+        return None
     return frappe.db.get_single_value(SETTINGS, "owner_account") or None
 
 
