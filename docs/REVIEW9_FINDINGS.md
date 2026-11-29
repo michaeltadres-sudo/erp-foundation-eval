@@ -80,3 +80,19 @@ attempt is rejected for a non-designated System Manager. S02: see the final repo
 App delta 3df81d3..dceb416 = apps/paris_erp/paris_erp/audit_log.py only (defer() enqueues the refusal row when there is no request).
 review8 diff efda027..dceb416: only the two expected values of K03 / S02 are replaced; every original request is still sent; steps
 were added (designate an owner, repeat as the owner, clear). Runs against dceb416: see the final report.
+
+## Final runs (tests @ 2d9f7a0)
+- 46298176811, app 3df81d3: paris_audit 110/0/8; review8 (unchanged) 13/2 (K03, S02); review8 from the app commit 13/2 (same file);
+  review3 (developer's fixture) 11/0; RESULT paris_review9 pass=7 fail=8 not_tested=1 blocked=0.
+- 46298188092, app dceb416: paris_audit 121/0/8 (D35_01..06 PASS); review8 (unchanged) 13/2 (K03, S02); review8 as updated by the
+  developer 15/0; review3 11/0; RESULT paris_review9 pass=7 fail=8 not_tested=1 blocked=0.
+Same 8 failing checks on both heads: A02, G03 (R9-1), H02 (R9-2), G04 (R9-3), H01, G02 (R9-4), C01 (R9-5), P01 (R9-6).
+Passing on both heads: A01, B01 (incl. R8-7 log row, after the test-defect fix), D01, E01, G01, G05, G06.
+G05 (Data Import after Administrator makes the doctype importable with a Property Setter): Administrator's jobs end in Error, sm2 /
+acm / the owner cannot create the Data Import; no grant made or changed. Recorded, not asserted: 0 control_change_refused rows for
+the import attempts were visible 20 s later on both heads (the developer's D35_05 covers that log; possible queue timing).
+G06: a granted approver with his own shift is blind on all 10 routes; a second shift on another profile is refused by ERPNext; a
+shift in another user's name is refused by ERPNext.
+Not tested: F01 (rejections vs mutual approvals) not attacked afresh — review 8 A01 passes unchanged in every run; G03b covered inside
+G03 from run 46297180250 on (cancelled closing -> blind again).
+Verdict for the reviewed scope: NOT READY (R9-1, R9-2, R9-3).
