@@ -4695,7 +4695,7 @@ def R10_03_company_figures_by_print_export_and_attachment():
             "doctype": "Company", "export_fields": json.dumps({"Company": ["name", "transactions_annual_history"]}), "export_records": "all", "file_type": "CSV"})
         t[f"{who}: Data Export of the Company"] = route(s_, "POST", "/api/method/frappe.core.doctype.data_export.exporter.export_data", {
             "doctype": "Company", "select_columns": json.dumps({"Company": ["name", "transactions_annual_history"]}), "with_data": "true", "file_type": "CSV", "all_doctypes": "false", "template": "true"})
-        t[f"{who}: Prepared Report of Sales Register inserted through REST"] = route(s_, "POST", "/api/resource/Prepared Report", None) if False else code_r(
+        t[f"{who}: Prepared Report of Sales Register inserted through REST"] = code_r(
             s_.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120))
         t[f"{who}: Auto Email Report of Sales Register"] = code_r(s_.post(f"{URL}/api/resource/Auto Email Report", json={
             "doctype": "Auto Email Report", "report": "Sales Register", "user": "Administrator", "email_to": R8["sm2_user"], "format": "CSV", "frequency": "Daily", "enabled": 0, "filters": filters}, timeout=120))
