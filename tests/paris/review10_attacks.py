@@ -746,7 +746,11 @@ def D02_company_figure_fields_print_export_and_duties():
     days = re.findall(r'(\d{9,}\.\d)', true)          # the per-day keys of transactions_annual_history (company-wide counts per day)
 
     def figs(tx):
-        return bool((tms and has_total(tx, tms)) or any(d in tx for d in days))
+        hit = [d for d in days if d in (tx or "")]
+        if hit:
+            i = tx.index(hit[0])
+            info(f"D02 figure seen: per-day key {hit[0]} in ...{short(tx[max(0, i - 160):i + 60])}...")
+        return bool((tms and has_total(tx, tms)) or hit)
     adm = admin_session()
     for who, s in (("sm2", SS["sm2"]), ("Administrator", adm)):
         out = {}
