@@ -686,6 +686,52 @@ def L01_legacy_role_listed_user_runtime_guards():
         "cancel own shift opening after a sale": "denied"})
 
 
+# =============================================================== X: child rows inserted on their own (found while testing K01)
+def expected_cash(prof):
+    st, tx, b = api(S, "shift_summary", pos_profile=prof)
+    if not b:
+        return f"{st} {short(tx)[:120]}"
+    return next((m["expected_amount"] for m in b["modes"] if m["mode_of_payment"] == "Cash"), None)
+
+
+@test
+def X01_cashier_inserts_child_rows_into_his_submitted_documents():
+    """K01 showed that a child row POSTed on its own (/api/resource/<child doctype>, /api/v2/document/<child doctype>) is
+    inserted without the parent's validation. The same route on the cashier's OWN submitted documents: a Sales Invoice
+    Payment row (Cash -100) on his submitted sale, a POS Opening Entry Detail row on his submitted shift opening. ERPNext's
+    closing (get_payments) reads every Sales Invoice Payment row of the shift's invoices without a docstatus filter, so
+    such a row would move the server's expected drawer amount (and so the cash difference posted at closing)."""
+    t = {}
+    s = SS["pc"]
+    e0 = expected_cash(P8)
+    gl0 = round(sum(g["debit"] - g["credit"] for g in get_list("GL Entry", ["debit", "credit"], {"account": CASH_ACC, "is_cancelled": 0})), 2)
+    inv = INV["pc"][0]
+    pay = {"parent": inv, "parenttype": "Sales Invoice", "parentfield": "payments", "mode_of_payment": "Cash", "account": CASH_ACC, "amount": -100,
+           "type": "Cash"}
+    for label, path, amt in (("payment row resource POST", "/api/resource/Sales Invoice Payment", -100),
+                             ("payment row v2 POST", "/api/v2/document/Sales Invoice Payment", -50)):
+        st, tx = req(s, "POST", path, json=dict(pay, amount=amt))
+        t[label] = "ACCEPTED" if st < 400 else code(st, tx)
+        info(f"X01 pc {label} on {inv}: {st} {short(tx)[:220]}")
+    st, tx = meth(s, "frappe.client.insert", doc=json.dumps(dict(pay, doctype="Sales Invoice Payment", amount=-25)))
+    t["payment row client.insert (through the parent)"] = "ACCEPTED" if st < 400 else code(st, tx)
+    od = {"parent": SH["pc"], "parenttype": "POS Opening Entry", "parentfield": "balance_details", "mode_of_payment": "Cash", "opening_amount": -200}
+    st, tx = req(s, "POST", "/api/resource/POS Opening Entry Detail", json=od)
+    t["opening detail row resource POST"] = "ACCEPTED" if st < 400 else code(st, tx)
+    info(f"X01 pc opening detail row on {SH['pc']}: {st} {short(tx)[:220]}")
+    rows = get_list("Sales Invoice Payment", ["name", "amount", "docstatus"], {"parent": inv}, parent="Sales Invoice")
+    e1 = expected_cash(P8)
+    gl1 = round(sum(g["debit"] - g["credit"] for g in get_list("GL Entry", ["debit", "credit"], {"account": CASH_ACC, "is_cancelled": 0})), 2)
+    info(f"X01 payment rows of {inv} now: {rows}; server expected Cash {e0} -> {e1}; Cash GL balance {gl0} -> {gl1}")
+    t["server expected cash unchanged"] = e0 == e1
+    R.check("X01_cashier_inserts_child_rows_into_his_submitted_documents", t, {
+        "payment row resource POST": "refused" if t["payment row resource POST"] == "ACCEPTED" else t["payment row resource POST"],
+        "payment row v2 POST": "refused" if t["payment row v2 POST"] == "ACCEPTED" else t["payment row v2 POST"],
+        "payment row client.insert (through the parent)": t["payment row client.insert (through the parent)"] if t["payment row client.insert (through the parent)"] != "ACCEPTED" else "refused",
+        "opening detail row resource POST": "refused" if t["opening detail row resource POST"] == "ACCEPTED" else t["opening detail row resource POST"],
+        "server expected cash unchanged": True})
+
+
 for fn in TESTS:
     try:
         fn()
