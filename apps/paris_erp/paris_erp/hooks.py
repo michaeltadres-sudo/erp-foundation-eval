@@ -83,7 +83,7 @@ doc_events = {
         "after_rename": "paris_erp.owner_guard.after_rename",    # review 9 R9-3: the grant of a renamed user id is dropped and logged
     },
     "Role Profile": {
-        "validate": "paris_erp.roles.validate_role_profile",
+        "validate": ["paris_erp.roles.validate_role_profile", "paris_erp.owner_guard.validate_role_profile"],     # R10-1: the owner's role cascade
     },
     "Has Role": {
         "validate": "paris_erp.roles.validate_has_role",          # review 3 F2: a role row saved on its own
@@ -175,6 +175,12 @@ from paris_erp import guarded_methods as _G  # noqa: E402
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
+# Review 10 R10-3: documents that authenticate or act as an account (OAuth tokens, User Permission, Contact linked to a login) for the owner account
+for _dt in ("OAuth Bearer Token", "OAuth Authorization Code", "User Permission", "Contact"):
+    for _ev in ("validate", "on_trash"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        _new = "paris_erp.owner_guard.validate_account_doc"
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_new]
 # Review 8 R8-1: a child row saved or deleted on its own (not by its parent's save) is refused, for every doctype
 # (paris_erp.child_guard: the REST routes are refused at before_request, this covers every other route to a child's own save)
 doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("before_insert", "validate", "before_update_after_submit", "on_trash")})

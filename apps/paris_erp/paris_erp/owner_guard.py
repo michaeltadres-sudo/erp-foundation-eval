@@ -22,8 +22,15 @@ from paris_erp import audit_log
 from paris_erp.owner import owner_account
 
 USER = "User"
-PROTECTED_FIELDS = ("email", "username", "enabled", "new_password", "api_key", "api_secret", "user_type", "role_profile_name",
-                    "login_after", "login_before", "restrict_ip", "bypass_restrict_ip_check_if_2fa_enabled")
+# R10-1: the owner's User record is an ALLOW-LIST, not a block-list: any field or child row that differs from the stored record is a change,
+# and a change by anybody but the owner is refused unless the field is listed here (cosmetic, nothing authenticates or acts as the account).
+HARMLESS_USER_FIELDS = frozenset({"modified", "modified_by", "creation", "owner", "docstatus", "idx", "last_login", "last_active", "last_ip", "last_known_versions",
+                                  "language", "time_zone", "desk_theme", "mute_sounds", "thread_notify", "send_me_a_copy", "allowed_in_mentions", "banner_image",
+                                  "user_image", "bio", "location", "interest", "gender", "birth_date", "full_name", "first_name", "middle_name", "last_name"})
+META_CHILD_FIELDS = frozenset({"name", "creation", "modified", "modified_by", "owner", "docstatus", "idx", "parent", "parentfield", "parenttype"})
+NO_VALUE_TYPES = frozenset({"Section Break", "Column Break", "Tab Break", "HTML", "Button", "Heading", "Image", "Fold"})
+# the same rule for the other documents that authenticate or act as an account: {doctype: field holding the account}
+ACCOUNT_DOCTYPES = {"OAuth Bearer Token": "user", "OAuth Authorization Code": "user", "User Permission": "user", "Contact": "user"}
 # methods that act on an account without saving its document: {method: argument that names the account}
 ACCOUNT_METHODS = {"frappe.twofactor.reset_otp_secret": "user", "frappe.core.doctype.user.user.impersonate": "user"}
 
@@ -77,25 +84,86 @@ def check(what, name, direct=False):
     refuse(what, name, direct=direct)
 
 
+def _norm(fieldtype, v):
+    from frappe.utils import cint, flt, get_datetime
+
+    if v in (None, ""):
+        return ""
+    try:
+        if fieldtype in ("Check", "Int"):
+            return str(cint(v))
+        if fieldtype in ("Float", "Currency", "Percent"):
+            return str(round(flt(v), 6))
+        if fieldtype in ("Datetime", "Date", "Time"):
+            return str(get_datetime(v).replace(microsecond=0))
+    except Exception:  # noqa: BLE001
+        pass
+    return cstr(v)
+
+
+def changed_parts(doc):
+    """Everything in `doc` that differs from the stored record: field names, and table fields whose rows differ. The allow-list is applied by the caller."""
+    meta = frappe.get_meta(doc.doctype)
+    stored = frappe.db.get_value(doc.doctype, doc.name, "*", as_dict=True) or {}
+    changed = []
+    for col, old in stored.items():
+        df = meta.get_field(col)
+        ft = df.fieldtype if df else "Data"
+        if col in META_CHILD_FIELDS or ft in NO_VALUE_TYPES:
+            continue
+        if _norm(ft, doc.get(col)) != _norm(ft, old):
+            changed.append(col)
+    if doc.get("new_password"):
+        changed.append("new_password")
+    for df in meta.get_table_fields():
+        cols = [f.fieldname for f in frappe.get_meta(df.options).fields if f.fieldtype not in NO_VALUE_TYPES and f.fieldtype not in frappe.model.table_fields]
+        new = [tuple(_norm("Data", r.get(c)) for c in cols) for r in doc.get(df.fieldname) or []]
+        rows = frappe.get_all(df.options, filters={"parent": doc.name, "parenttype": doc.doctype, "parentfield": df.fieldname}, fields=cols, order_by="idx", limit_page_length=0)
+        old = [tuple(_norm("Data", r.get(c)) for c in cols) for r in rows]
+        if new != old:
+            changed.append(df.fieldname)
+    return changed
+
+
 def validate_user(doc, method=None):
     """Runs at before_validate AND validate. The comparison is with the stored record (not doc_before_save), and before_validate sees a
     typed new_password: the User controller's own validate clears it into a private attribute before the validate hooks run."""
     if _skip() or doc.is_new() or not protected(doc.name) or _is_the_owner_himself():
         return
-    stored = frappe.db.get_value(USER, doc.name, list(PROTECTED_FIELDS), as_dict=True) or {}
-    changed = [f for f in PROTECTED_FIELDS if f != "new_password" and cstr(doc.get(f)) != cstr(stored.get(f))]
-    if doc.get("new_password"):
-        changed.append("new_password")
-    stored_roles = sorted(frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": USER}, pluck="role"))
-    if "roles" in doc.as_dict() and sorted(r.role for r in doc.get("roles") or []) != stored_roles:
-        changed.append("roles")
+    changed = [f for f in changed_parts(doc) if f not in HARMLESS_USER_FIELDS]
     if changed:
         if _console():
             _log_console("changed " + ", ".join(changed), doc.name)
             return
-        secret = ("new_password", "api_secret")
-        refuse("change of " + ", ".join(changed), doc.name, before={f: ("(secret)" if f in secret else cstr(stored.get(f))) for f in changed if f != "roles"},
-               after={f: ("(secret)" if f in secret else cstr(doc.get(f))) for f in changed if f != "roles"})
+        secret = ("new_password", "api_secret", "reset_password_key")
+        stored = frappe.db.get_value(USER, doc.name, "*", as_dict=True) or {}
+        refuse("change of " + ", ".join(changed), doc.name, before={f: ("(secret)" if f in secret else cstr(stored.get(f))) for f in changed},
+               after={f: ("(secret)" if f in secret else (cstr(doc.get(f)) if not isinstance(doc.get(f), list) else f"{len(doc.get(f))} row(s)")) for f in changed})
+
+
+def _account_of(doc, field):
+    stored = frappe.db.get_value(doc.doctype, doc.name, field) if not doc.is_new() else None
+    return [a for a in (doc.get(field), stored) if a and protected(a)]
+
+
+def validate_account_doc(doc, method=None):
+    """R10-3: an OAuth Bearer Token / Authorization Code, a User Permission or a Contact that names the owner account is made, changed or deleted by the
+    owner himself only. A Guest session (the OAuth token endpoint, which Frappe runs for the client application) is not a person and is not refused."""
+    field = ACCOUNT_DOCTYPES.get(doc.doctype)
+    if _skip() or not field or frappe.session.user == "Guest":
+        return
+    for account in _account_of(doc, field):
+        check(f"{doc.doctype} {doc.name or '(new)'} for the owner account", account)
+
+
+def validate_role_profile(doc, method=None):
+    """R10-1 (Role Profile cascade): editing the Role Profile the owner carries changes the owner's roles on save: owner only."""
+    if _skip() or doc.is_new():
+        return
+    owner = owner_account()
+    if owner and frappe.db.get_value(USER, owner, "role_profile_name") == doc.name:
+        if sorted(r.role for r in doc.get("roles") or []) != sorted(frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": "Role Profile"}, pluck="role")):
+            check(f"change of the roles of Role Profile {doc.name}, which the owner account carries", owner)
 
 
 def on_trash(doc, method=None):
