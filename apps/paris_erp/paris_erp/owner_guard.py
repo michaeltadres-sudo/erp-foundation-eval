@@ -103,6 +103,13 @@ def before_rename(doc, method=None, old=None, new=None, *a, **kw):
     if protected(old):
         check("rename to " + cstr(new), old)
         return
+    if frappe.db.exists("PARIS Figures Grant", old):
+        audit_log.defer("control_change_refused", USER, old, reason="rename of a user who holds a figures grant",
+                        details={"control": "PARIS Figures Grant", "attempt": "rename", "user": old, "new_id": new,
+                                 "before": {"may_see_figures": 1}, "after": {"may_see_figures": 0}})
+        frappe.local.message_log = []
+        frappe.throw(_("[GRANT_BOUND] {0} holds a figures grant: a user ID cannot be renamed while the grant exists (the owner removes the "
+                       "grant first).").format(old), frappe.PermissionError, title=_("PARIS grant"))
 
 
 def route(cmd, fd):

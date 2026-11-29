@@ -51,8 +51,10 @@ class PARISFiguresGrant(Document):
             frappe.throw(_("[BAD_PAYLOAD] {0} is not an enabled user.").format(self.user))
         if before is None:
             self.granted_by, self.granted_on = frappe.session.user, now_datetime()
+            self.user_creation = frappe.db.get_value("User", self.user, "creation")     # R9-3: the stable identity of the person's record
         else:
             self.granted_by, self.granted_on = before.granted_by, before.granted_on
+            self.user_creation = before.user_creation
 
     def on_update(self):
         before = self.get_doc_before_save()

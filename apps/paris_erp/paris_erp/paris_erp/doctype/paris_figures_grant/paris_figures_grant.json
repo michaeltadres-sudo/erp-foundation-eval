@@ -9,7 +9,8 @@
   "user",
   "reason",
   "granted_by",
-  "granted_on"
+  "granted_on",
+  "user_creation"
  ],
  "fields": [
   {
@@ -39,6 +40,13 @@
    "fieldname": "granted_on",
    "fieldtype": "Datetime",
    "label": "Granted on (تاريخ المنح)",
+   "read_only": 1
+  },
+  {
+   "description": "R9-3: the creation time of the User record the grant was made for (set by the server at grant time, never typed): the grant counts only for the user whose record has this creation time, so a renamed, deleted or re-created user ID never inherits it.",
+   "fieldname": "user_creation",
+   "fieldtype": "Datetime",
+   "label": "User record created (تاريخ إنشاء المستخدم)",
    "read_only": 1
   }
  ],

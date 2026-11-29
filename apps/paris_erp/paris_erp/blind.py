@@ -102,7 +102,16 @@ GRANT_OPEN_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.re
 
 def has_figures_grant(user):
     """The owner's grant (PARIS Figures Grant, name = user). Read from the database on every call: a removal applies at once."""
-    return bool(user) and frappe.db.table_exists("PARIS Figures Grant") and bool(frappe.db.exists("PARIS Figures Grant", user))
+    # review 9 R9-3: the grant belongs to the person, not to a name. It is bound to the creation time of the User record it was made for
+    # (user_creation, set by the server at grant time; only the owner changes a grant): a grant row whose user field is another id, or
+    # whose recorded creation time differs from the record that now carries the id (a deleted and re-created user, a renamed-into id),
+    # is not a grant. A row without the recorded creation time (made before this rule) is not a grant until the owner grants again.
+    if not user or not frappe.db.table_exists("PARIS Figures Grant"):
+        return False
+    row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation"], as_dict=True)
+    if not row or row.user != user or not row.user_creation:
+        return False
+    return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
 
 
 def sees_branch_figures(user=None):
