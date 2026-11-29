@@ -38,6 +38,28 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decision D-034 — who sees sales figures is set by the owner, per person
+
+- **Default:** every cashier and every branch manager is blind (D-025 #6, D-032 (3)), exactly as before.
+- **The grant:** the doctype **PARIS Figures Grant** (Arabic: "صلاحية رؤية أرقام المبيعات"; fields: المستخدم / User, السبب / Reason,
+  منحها / Granted by, تاريخ المنح / Granted on). To grant: the owner opens the list (search "PARIS Figures Grant"), presses
+  "New" (جديد), picks the person, writes the reason (at least 10 characters) and saves; to remove: opens the row and presses
+  Delete (حذف). One row = one person.
+- **Who may:** only the designated owner account (`owner_account`, D-033). Administrator, any other System Manager, the chief
+  accountant, a branch manager and a cashier are refused (`[OWNER_ONLY]` or no permission) on every route, because the check is on
+  the document (insert, save, delete, rename): /api/resource, /api/v1/resource, /api/v2/document, frappe.client.*, set_value,
+  bulk update / delete, Data Import. A refused attempt is logged.
+- **What a granted user sees:** the sales and totals of his OWN branch (SUM / COUNT over Sales Invoice and the shift documents,
+  group-by counts, list-view counts), limited by the branch permission conditions. Other branches stay closed, and so does every
+  company-wide figure (account balances, reports, number cards and charts, GL / Payment / Journal reads, the Customer overview,
+  the Company counts: D-033).
+- **His own drawer stays blind:** the grant applies only while he has NO open shift of his own. While his shift is open, every figure
+  route is blind again, `shift_summary` is refused and the closing preview shows no expected amount; after the shift is closed the
+  figures return. (This is how "expected cash of the shift he is closing is revealed by no route" is enforced: a branch total includes
+  that drawer's sales, so it cannot be allowed while the drawer is open.)
+- **Log and effect:** every grant and removal is a PARIS Audit Log row (`figures_grant`: who, for whom, when, before / after, reason)
+  and appears in the daily exceptions digest. The table is read on every request, so a removal applies at once.
+
 ## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
 
 - **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice

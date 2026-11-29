@@ -93,6 +93,28 @@ def is_blind(user=None):
     return B.MANAGER_ROLE not in roles or sells_now(user)
 
 
+# D-034: the methods a granted user may use. All of them read through frappe.get_list, so the branch permission conditions limit
+# them to his own branch; everything else the blind count closes stays closed for him (company-wide / balance methods, number
+# cards, charts, reports, closing helpers, prints of shift documents, Mode of Payment / GL / Payment / Journal reads).
+GRANT_OPEN_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.reportview.get_group_by_count", "frappe.desk.reportview.get_sidebar_stats",
+                      "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.notifications.get_open_count"}
+
+
+def has_figures_grant(user):
+    """The owner's grant (PARIS Figures Grant, name = user). Read from the database on every call: a removal applies at once."""
+    return bool(user) and frappe.db.table_exists("PARIS Figures Grant") and bool(frappe.db.exists("PARIS Figures Grant", user))
+
+
+def sees_branch_figures(user=None):
+    """D-034: a granted branch user sees today's sales and totals of his OWN branch (the aggregate routes, limited by the branch
+    permission conditions) while he has no open shift of his own. While he has one (the shift he is closing) the blind count
+    holds in full: no route may let him add up the expected cash of that drawer."""
+    user = user or frappe.session.user
+    if user in ("Administrator", "Guest") or not B.is_restricted(user) or set(frappe.get_roles(user)) & set(EXPECTED_READERS):
+        return False
+    return has_figures_grant(user) and not sells_now(user)
+
+
 def _refuse(what):
     frappe.local.message_log = []
     frappe.throw(_("[BLIND_COUNT] {0} is not open to a cashier: the drawer's expected amount is shown only after the count, on the "
@@ -200,7 +222,7 @@ def guard_aggregate_query(doctype):
         user = frappe.session.user
     except AttributeError:
         return
-    if doctype not in MONEY_DOCTYPES or not getattr(frappe.local, "request", None) or not is_blind(user):
+    if doctype not in MONEY_DOCTYPES or not getattr(frappe.local, "request", None) or not is_blind(user) or sees_branch_figures(user):
         return
     if _aggregate(frappe.local.form_dict or {}):
         _refuse(_("A total or grouping over {0}").format(doctype))
@@ -310,7 +332,8 @@ def check_method(cmd, fd, user=None):
     if not is_blind(user):
         return
     if cmd in BLOCKED_METHODS or cmd in SERVER_AGGREGATE_METHODS:
-        _refuse(cmd)
+        if not (cmd in GRANT_OPEN_METHODS and sees_branch_figures(user)):
+            _refuse(cmd)
     if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
         _refuse(_("Report {0}").format(fd.get("report_name")))
 
@@ -368,5 +391,5 @@ def before_request():
         _refuse(_("Printing a {0}").format(dt))
     if dt in NO_READ_DOCTYPES:
         _refuse(dt)
-    if dt in MONEY_DOCTYPES and _aggregate(fd):
+    if dt in MONEY_DOCTYPES and _aggregate(fd) and not sees_branch_figures(user):
         _refuse(_("A total or grouping over {0}").format(dt))

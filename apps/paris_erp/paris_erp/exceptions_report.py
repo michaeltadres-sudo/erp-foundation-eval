@@ -12,6 +12,7 @@ action itself (rows nobody can change or delete):
   return_approval_used   an approved return executed (by another person than the approver)
   cross_branch_approval  a manager acting for another branch with a PARIS Branch Authority
   authority_change       a PARIS Branch Authority granted, changed, enabled or disabled
+  figures_grant          a user allowed (or no longer allowed) to see his branch's sales figures (D-034), by the owner only
   cash_limit_approval    a cash move above the limits approved or rejected
 Each row: employee, branch, transaction, action, value before and after, reason, timestamp.
 
@@ -37,6 +38,7 @@ LABELS = {
     "return_approval_used": "Approved return executed",
     "cross_branch_approval": "Action for another branch (branch authority)",
     "authority_change": "Branch authority granted / changed",
+    "figures_grant": "Right to see sales figures granted / removed (D-034)",
     "cash_limit_approval": "Cash move above the limit decided",
     "control_change_refused": "Refused attempt to change a limit or control",
     "gift_card_cancel": "Gift card issue / top-up cancelled",

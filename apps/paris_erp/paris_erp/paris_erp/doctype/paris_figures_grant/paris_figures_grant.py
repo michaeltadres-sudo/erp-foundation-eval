@@ -1,0 +1,60 @@
+"""PARIS Figures Grant (owner decision D-034): the owner lets a named person see the sales figures of his own branch.
+
+Default for every cashier and manager: blind (paris_erp.blind). One row per user = "may see figures". ONLY the designated owner
+account (PARIS Settings owner_account, D-033; paris_erp.owner.is_owner) creates, changes or deletes a row: Administrator, any other
+System Manager and the chief accountant are refused on every route, because the checks sit on the document itself (insert, save,
+delete, rename: /api/resource, /api/v1/resource, /api/v2/document, frappe.client.*, set_value, bulk update / delete, Data Import).
+Every grant and removal is a PARIS Audit Log row (event figures_grant: who, for whom, when, before / after) shown in the daily
+exceptions digest; a refused attempt is logged too. The effect (paris_erp.blind.sees_branch_figures) reads this table on every
+request, so a removal applies at once."""
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import now_datetime
+
+from paris_erp import audit_log
+from paris_erp.owner import is_owner
+
+
+def _only_owner(what, doc):
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall:
+        return
+    if is_owner(frappe.session.user):
+        return
+    audit_log.defer("control_change_refused", doc.doctype, doc.name or doc.get("user"), reason=what,
+                    details={"control": "PARIS Figures Grant", "attempt": what})
+    frappe.throw(_("[OWNER_ONLY] Only the designated owner account grants or removes the right to see sales figures ({0}).").format(what),
+                 frappe.PermissionError)
+
+
+class PARISFiguresGrant(Document):
+    def validate(self):
+        before = None if self.is_new() else self.get_doc_before_save()
+        _only_owner("grant" if before is None else "change", self)
+        if frappe.session.user == self.user or is_owner(self.user):
+            frappe.throw(_("[BAD_PAYLOAD] The owner account needs no grant, and nobody grants himself."))
+        if before is not None and before.user != self.user:
+            frappe.throw(_("[BAD_PAYLOAD] The user of a grant cannot be changed: remove it and grant again."))
+        if len((self.reason or "").strip()) < 10:
+            frappe.throw(_("[BAD_PAYLOAD] Give the reason for this grant (at least 10 characters)."))
+        if not frappe.db.get_value("User", self.user, "enabled"):
+            frappe.throw(_("[BAD_PAYLOAD] {0} is not an enabled user.").format(self.user))
+        if before is None:
+            self.granted_by, self.granted_on = frappe.session.user, now_datetime()
+        else:
+            self.granted_by, self.granted_on = before.granted_by, before.granted_on
+
+    def on_update(self):
+        before = self.get_doc_before_save()
+        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason,
+                      details={"action": "granted" if before is None else "changed", "user": self.user, "granted_by": frappe.session.user,
+                               "before": {"may_see_figures": 0 if before is None else 1}, "after": {"may_see_figures": 1}})
+
+    def on_trash(self):
+        _only_owner("removal", self)
+        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason,
+                      details={"action": "removed", "user": self.user, "removed_by": frappe.session.user, "granted_by": self.granted_by,
+                               "before": {"may_see_figures": 1}, "after": {"may_see_figures": 0}})
+
+    def before_rename(self, old, new, merge=False):
+        frappe.throw(_("[BAD_PAYLOAD] A figures grant is removed and granted again, never renamed."))
