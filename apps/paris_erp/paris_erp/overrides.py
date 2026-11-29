@@ -197,3 +197,20 @@ def _make_wrapper(original):
 for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS:
     globals()[G.wrapper_name(_m)] = _make_wrapper(_m)
 
+
+# Owner decision D-036: the Company's own figure fields (counts per day of the whole company's transactions, monthly sales totals) are not
+# part of any document a non-owner System Manager / Administrator reads through a request (REST, desk form, frappe.client.get): removed
+# from the document's dict for them. (Lists / exports naming them are refused in blind.company_wide_guard.)
+try:
+    from erpnext.setup.doctype.company.company import Company as _ERPNextCompany
+except ImportError:  # pragma: no cover
+    _ERPNextCompany = frappe.model.document.Document
+
+
+class PARISCompany(_ERPNextCompany):
+    def as_dict(self, *args, **kwargs):
+        d = super().as_dict(*args, **kwargs)
+        if getattr(frappe.local, "request", None) and blind.owner_only_figures():
+            for f in blind.COMPANY_FIGURE_FIELDS:
+                d.pop(f, None)
+        return d

@@ -103,6 +103,68 @@ GRANT_OPEN_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.re
                       "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.notifications.get_open_count"}
 
 
+# Owner decision D-036: the company's volume of activity is for the designated owner account ONLY. A System Manager who is not the owner
+# and Administrator (while an owner is designated) keep every technical / admin duty (users, settings, doctypes, backups, lists and single
+# documents) but are refused every aggregate indicator: Company open counts and the Company's own figure fields, goal graphs, number cards,
+# dashboard charts, counts / totals / groupings over the money doctypes on every route (resource, v1, v2, frappe.client.*, reportview, the cmd
+# route), group-by / sidebar / stats, and the Accounts / Selling reports. An accountant (Accounts Manager / Accounts User) keeps his reports.
+ACCOUNTING_ROLES = ("Accounts Manager", "Accounts User")
+OWNER_ONLY_METHODS = {"frappe.desk.doctype.number_card.number_card.get_result", "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+                      "frappe.desk.doctype.dashboard_chart.dashboard_chart.get", "frappe.utils.goal.get_monthly_goal_graph_data",
+                      "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get"}
+DOCTYPE_AGG_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.reportview.get_group_by_count", "frappe.desk.reportview.get_sidebar_stats",
+                       "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.reportview.get_count",
+                       "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count", "frappe.core.doctype.data_import.data_import.get_export_count",
+                       "frappe.desk.reportview.export_query", "frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+COMPANY_FIGURE_FIELDS = ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history")
+
+
+def owner_only_figures(user=None):
+    """True for a user to whom the company-wide figures are closed (D-036): not the designated owner, and Administrator or a System Manager
+    who is no accountant. Before an owner is designated Administrator is the owner (D-033), so nothing is closed."""
+    from paris_erp import owner
+
+    user = user or frappe.session.user
+    if not user or user == "Guest" or not owner.owner_account() or owner.is_owner(user):
+        return False
+    if user == "Administrator":
+        return True
+    roles = set(frappe.get_roles(user))
+    return "System Manager" in roles and not roles & set(ACCOUNTING_ROLES)
+
+
+def _closed(what):
+    from paris_erp import audit_log
+
+    try:
+        audit_log.log("control_change_refused", None, None, reason=what, details={"control": "company-wide figures", "attempt": what})
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    frappe.local.message_log = []
+    frappe.throw(_("[COMPANY_FIGURES] {0}: the company-wide figures are for the designated owner account only.").format(what),
+                 frappe.PermissionError, title=_("PARIS owner"))
+
+
+def company_wide_guard(path, fd, cmd):
+    """before_request, for owner_only_figures(user): every route (path or cmd=), Administrator included."""
+    dt = _doctype_of(path, fd)
+    if cmd == "frappe.desk.notifications.get_open_count" and dt == "Company":
+        _closed("Company transaction counts")
+    if cmd in OWNER_ONLY_METHODS or cmd in G.BALANCE_METHODS:
+        _closed(cmd)
+    if cmd in DOCTYPE_AGG_METHODS and (dt in MONEY_DOCTYPES or dt == "Company"):
+        _closed(f"{cmd} over {dt}")
+    if dt in MONEY_DOCTYPES and _aggregate(fd):
+        _closed(f"A total or grouping over {dt}")
+    if dt == "Company":
+        text = _text(fd.get("fields")) + _text(fd.get("fieldname")) + _text(fd.get("filters")) + _text(fd.get("order_by")) + _text(fd.get("group_by"))
+        if any(f in text for f in COMPANY_FIGURE_FIELDS) or "*" in _text(fd.get("fields")):
+            _closed("Company figure fields")
+    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
+        _closed(f"Report {fd.get('report_name')}")
+
+
 def has_figures_grant(user):
     """The owner's grant (PARIS Figures Grant, name = user). Read from the database on every call: a removal applies at once."""
     # review 9 R9-3: the grant belongs to the person, not to a name. It is bound to the creation time of the User record it was made for
@@ -383,6 +445,8 @@ def before_request():
     fd = frappe.local.form_dict or {}
     if user and user != "Guest" and request is not None:
         owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
+    if user and user != "Guest" and (path.startswith("/api/") or path.startswith("/printview") or fd.get("cmd")) and owner_only_figures(user):
+        company_wide_guard(path, fd, method_of(path, fd))                      # D-036
     if not user or user in ("Guest", "Administrator"):
         return
     # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/

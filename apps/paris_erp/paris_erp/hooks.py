@@ -139,6 +139,8 @@ has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
 after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
+override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036
+
 override_whitelisted_methods = {
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": "paris_erp.overrides.closing_get_invoices",
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening": "paris_erp.overrides.closing_make_from_opening",
