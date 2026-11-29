@@ -4522,7 +4522,7 @@ def D36_07_token_auth_gets_the_same_rules_as_a_cookie_session():
     from erp_api import S as ADMIN
     tag = R8["tag"]
     cu, cprof, _cs = fresh_cashier(tag, "d36tkc")
-    mu, mprof, _ms = fresh_cashier(tag, "d36tkm", roles=["PARIS Branch Manager", "Desk User"])
+    mu, mprof, _ms = fresh_cashier(tag, "d36tkm", roles=list(CASHIER_ROLES) + ["PARIS Branch Manager"])
     ctok, mtok = _token_session(ADMIN, cu), _token_session(ADMIN, mu)
     sm2 = R8["sm2_user"]
     stok = _token_session(ADMIN, sm2, own_sess=R8["sm2"])
