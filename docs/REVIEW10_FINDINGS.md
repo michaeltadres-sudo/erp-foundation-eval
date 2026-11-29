@@ -23,3 +23,16 @@ c3da39c plus a review 10 step; with app_commit the app AND tests/paris/* come fr
 
 ## Runs
 (see below)
+
+### Run 46318754840 (app c3da39c, regression=no, tests @ 46cdaf3; D04 not yet in the file)
+RESULT paris_review10 pass=5 fail=8 not_tested=0 blocked=0. PASS: A01 (ARCH-1 token / basic / bearer), A02 (ARCH-6 variants), S01, S02, G01.
+FAIL (app): X01 (cmd on an /api path: Administrator impersonated the owner; blind cashier got the Sales Invoice export; Administrator got
+company number card 26483.0 / count 118; Company open counts for sm2 and Administrator; reset_otp_secret reached), O01 (sm2 and Administrator
+take the owner account through reset_password_key + guest update_password, then grant figures; no refusal row), O02 (Administrator mints a
+bearer token for the owner and grants figures), D01 (sm3 gives himself Accounts User -> every company figure; sm2 makes / takes over
+accountant and granted accounts), D03 (sm2: SUM of PARIS Gift Card balances 16270.0, Version count), G02 (branch manager: linked_with.get
+hidden_count 2 + get_submitted_linked_docs names of the other branch's invoices), P01 (download_template with export_records omitted / ""
+exports the cashier's invoice ids and amounts; get_html_and_style doc+name prints his shift opening).
+Test defects fixed after this run: D02 expected sm2 to read Sales Invoices (ERPNext gives System Manager no such permission) and looked
+only at total_monthly_sales (0.0 in CI) - the run log shows download_template exporting transactions_annual_history
+{"1795910400.0": 3, "1795996800.0": 98} to sm2 and Administrator; G02 item counts were not separated by branch.

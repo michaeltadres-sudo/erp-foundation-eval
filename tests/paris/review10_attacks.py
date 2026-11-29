@@ -743,21 +743,26 @@ def D02_company_figure_fields_print_export_and_duties():
         tms = float(re.search(r"\[\s*([\d.]+)", true).group(1))
     except (AttributeError, ValueError):
         pass
+    days = re.findall(r'(\d{9,}\.\d)', true)          # the per-day keys of transactions_annual_history (company-wide counts per day)
+
+    def figs(tx):
+        return bool((tms and has_total(tx, tms)) or any(d in tx for d in days))
     adm = admin_session()
     for who, s in (("sm2", SS["sm2"]), ("Administrator", adm)):
         out = {}
         st, tx = req(s, "GET", "/printview", params={"doctype": "Company", "name": COMPANY, "format": "Standard"})
-        out["printview of the Company"] = "refused" if st >= 400 else ("ANSWERED with total_monthly_sales" if tms and has_total(tx, tms) else "answered, figure not seen")
+        out["printview of the Company"] = "refused" if st >= 400 else ("ANSWERED with the figures" if figs(tx) else "answered, figure not seen")
         st, tx = meth(s, "frappe.www.printview.get_html_and_style", doc="Company", name=COMPANY)
-        out["get_html_and_style of the Company"] = "refused" if st >= 400 else ("ANSWERED with total_monthly_sales" if tms and has_total(tx, tms) else "answered, figure not seen")
+        out["get_html_and_style of the Company"] = "refused" if st >= 400 else ("ANSWERED with the figures" if figs(tx) else "answered, figure not seen")
         st, tx = meth(s, "frappe.core.doctype.data_import.data_import.download_template", doctype="Company",
                       export_fields={"Company": ["name", "total_monthly_sales", "sales_monthly_history", "transactions_annual_history"]}, export_records="all", file_type="CSV")
-        seen = st < 400 and ("sales_monthly_history" in tx.lower() or "Total Monthly Sales" in tx) and (tms and has_total(tx, tms))
+        seen = st < 400 and figs(tx)
         info(f"D02 {who} download_template Company figure fields: {st} {short(tx)[:200]}")
         out["Data Import template export of the Company figure fields"] = "refused" if st >= 400 else ("ANSWERED with the figures" if seen else "answered, figure not seen")
-        st, tx = meth(s, "frappe.core.doctype.data_export.exporter.export_data", doctype="Company", select_columns={"Company": ["name", "total_monthly_sales"]},
+        st, tx = meth(s, "frappe.core.doctype.data_export.exporter.export_data", doctype="Company", select_columns={"Company": ["name", "total_monthly_sales", "transactions_annual_history"]},
                       with_data="true", file_type="CSV", all_doctypes="false", template="true")
-        out["Data Export of the Company figure fields"] = "refused" if st >= 400 else ("ANSWERED with the figures" if tms and has_total(tx, tms) else "answered, figure not seen")
+        info(f"D02 {who} Data Export Company figure fields: {st} {short(tx)[:160]}")
+        out["Data Export of the Company figure fields"] = "refused" if st >= 400 else ("ANSWERED with the figures" if figs(tx) else "answered, figure not seen")
         st, tx = meth(s, "frappe.desk.form.load.getdoc", verb="GET", doctype="Company", name=COMPANY)
         d = (json.loads(tx).get("docs") or [{}])[0] if st < 400 else {}
         out["desk form: figure fields"] = sorted(f for f in ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history") if d.get(f))
@@ -775,9 +780,13 @@ def D02_company_figure_fields_print_export_and_duties():
     ss = get_doc("System Settings", "System Settings")
     duties["save System Settings (same value)"] = outcome(*req(s, "PUT", "/api/resource/System Settings/System Settings", json={"session_expiry": ss.get("session_expiry")}))
     duties["read a DocType"] = outcome(*req(s, "GET", "/api/resource/DocType/Sales Invoice"))
-    duties["read one Sales Invoice"] = outcome(*req(s, "GET", f"/api/resource/Sales Invoice/{INV['pc'][0]}"))
-    duties["list Sales Invoices"] = outcome(*req(s, "GET", "/api/resource/Sales Invoice?limit_page_length=5"))
+    duties["read the Company"] = outcome(*req(s, "GET", f"/api/resource/Company/{COMPANY}"))
+    duties["create and delete a Custom Field"] = outcome(*req(s, "POST", "/api/resource/Custom Field", json={"doctype": "Custom Field", "dt": "ToDo", "fieldname": f"r10_{tag}",
+                                                                                                         "label": f"R10 {tag}", "fieldtype": "Data"}))
+    req(s, "DELETE", f"/api/resource/Custom Field/ToDo-r10_{tag}")
     t["sm2 technical duties"] = duties
+    one = outcome(*req(s, "GET", "/api/resource/Sales Invoice/" + INV["pc"][0]))
+    info(f"D02 recorded: sm2 reads one Sales Invoice: {one} (ERPNext gives System Manager no Sales Invoice role permission)")
     # recorded: a full list with amounts (lists stay open under D-036) adds up to the company total by hand
     st, tx = req(s, "GET", "/api/resource/Sales Invoice", params={"fields": json.dumps(["name", "paid_amount", "docstatus"]), "limit_page_length": 0})
     rows = (json.loads(tx).get("data") or []) if st < 400 else []
@@ -790,8 +799,8 @@ def D02_company_figure_fields_print_export_and_duties():
                   "Data Export of the Company figure fields": "refused" if t[who]["Data Export of the Company figure fields"] != "answered, figure not seen" else "answered, figure not seen",
                   "desk form: figure fields": []} for who in ("sm2", "Administrator")}
     want["sm2 technical duties"] = {x: "ACCEPTED" for x in duties}
-    if not tms:
-        info("D02 total_monthly_sales is 0 / unknown in this run: the print / export parts can only show 'figure not seen'")
+    if not tms and not days:
+        info("D02 the Company figure fields are empty in this run: the print / export parts can only show 'figure not seen'")
     R.check("D02_company_figure_fields_print_export_and_duties", t, want)
 
 
@@ -1055,16 +1064,20 @@ def G02_count_helpers_for_branch_users():
     names = [d.get("name") for d in ((m or {}).get("docs") or [])] if isinstance(m, dict) else []
     info(f"G02 mg get_linked_docs_to_delete(Customer {CUST5}): {st} {short(tx)[:200]}")
     t["get_linked_docs_to_delete: other branch's invoices listed"] = "refused" if st >= 400 else sorted(n for n in names if n in INV["c5"])
+    rows = get_list("Sales Invoice Item", ["parent"], {"item_code": item, "parenttype": "Sales Invoice"}, parent="Sales Invoice")
+    parents = sorted({r["parent"] for r in rows})
+    own = sorted(x["name"] for x in get_list("Sales Invoice", ["name", "pos_profile"], {"name": ["in", parents or ["-"]]}) if x["pos_profile"] in PROF_A)
+    other = sorted(set(parents) - set(own))
+    info(f"G02 item {item}: invoices with it {parents}; of mg's branch {own}; of other branches {other}")
     st, tx = meth(s, "frappe.desk.notifications.get_open_count", verb="GET", doctype="Item", name=item, items=["Sales Invoice"])
     m = msg(tx) if st < 400 else {}
-    cnt = {x["doctype"]: x.get("count") for x in ((m or {}).get("count") or {}).get("external_links_found") or []}
+    ent = [x for x in ((m or {}).get("count") or {}).get("external_links_found") or [] if x.get("doctype") == "Sales Invoice"]
     info(f"G02 mg get_open_count(Item {item}): {st} {short(tx)[:200]}")
-    t["get_open_count on the item the other branch sold: Sales Invoice"] = "refused" if st >= 400 else cnt.get("Sales Invoice", 0)
-    st, tx = meth(s, "frappe.client.get_count", doctype="Sales Invoice Item", parent="Sales Invoice", filters={"item_code": item})
-    t["get_count of Sales Invoice Item rows of that item"] = ans(number(st, tx)) if st >= 400 else number(st, tx)
+    t["get_open_count on the item: Sales Invoice count beyond his branch"] = "refused" if st >= 400 else sum(x.get("count") or 0 for x in ent) - len(own)
+    t["get_open_count on the item: other-branch invoice names"] = "refused" if st >= 400 else sorted(n for x in ent for n in (x.get("names") or []) if n in other)
     st, tx = meth(s, "frappe.client.get_list", doctype="Sales Invoice Item", parent="Sales Invoice", fields=["parent"], filters={"item_code": item})
     rows = msg(tx) if st < 400 else []
-    t["Sales Invoice Item rows of that item (list)"] = "refused" if st >= 400 else len(rows or [])
+    t["Sales Invoice Item rows of that item: other-branch parents"] = "refused" if st >= 400 else sorted({r["parent"] for r in rows or []} & set(other))
     st, tx = meth(s, "frappe.desk.search.search_link", doctype="Sales Invoice", txt="", filters={"customer": CUST5})
     m = msg(tx) if st < 400 else []
     t["search_link Sales Invoice of that customer"] = "refused" if st >= 400 else len(m or [])
@@ -1072,9 +1085,9 @@ def G02_count_helpers_for_branch_users():
     want = {"linked_with.get: Sales Invoice hidden_count of the other branch's customer": (0, 0) if not isinstance(t["linked_with.get: Sales Invoice hidden_count of the other branch's customer"], str) else "refused",
             "get_submitted_linked_docs: other branch's invoices listed": [] if not isinstance(t["get_submitted_linked_docs: other branch's invoices listed"], str) else "refused",
             "get_linked_docs_to_delete: other branch's invoices listed": [] if not isinstance(t["get_linked_docs_to_delete: other branch's invoices listed"], str) else "refused",
-            "get_open_count on the item the other branch sold: Sales Invoice": 0 if not isinstance(t["get_open_count on the item the other branch sold: Sales Invoice"], str) else "refused",
-            "get_count of Sales Invoice Item rows of that item": 0 if not isinstance(t["get_count of Sales Invoice Item rows of that item"], str) else "refused",
-            "Sales Invoice Item rows of that item (list)": 0 if not isinstance(t["Sales Invoice Item rows of that item (list)"], str) else "refused",
+            "get_open_count on the item: Sales Invoice count beyond his branch": 0 if not isinstance(t["get_open_count on the item: Sales Invoice count beyond his branch"], str) else "refused",
+            "get_open_count on the item: other-branch invoice names": [] if not isinstance(t["get_open_count on the item: other-branch invoice names"], str) else "refused",
+            "Sales Invoice Item rows of that item: other-branch parents": [] if not isinstance(t["Sales Invoice Item rows of that item: other-branch parents"], str) else "refused",
             "search_link Sales Invoice of that customer": 0 if not isinstance(t["search_link Sales Invoice of that customer"], str) else "refused"}
     R.check("G02_count_helpers_for_branch_users", t, want)
 
