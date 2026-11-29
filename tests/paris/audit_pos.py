@@ -3593,7 +3593,12 @@ def _sum_paid(sess, profiles):
         "filters": json.dumps([["pos_profile", "in", profiles], ["docstatus", "=", 1]])}, timeout=120)
     if r.status_code >= 400:
         c = code_r(r)
-        return c if c == "BLIND_COUNT" else f"{c}:{' '.join(r.text.split())[-200:]}"
+        try:
+            j = r.json()
+            why = " ".join(re.sub(r"<[^>]+>", " ", str(j.get("exception") or j.get("_server_messages") or ""))[:240].split())
+        except ValueError:
+            why = " ".join(r.text.split())[:240]
+        return c if c == "BLIND_COUNT" else f"{c}:{why}"
     m = (r.json().get("message") or [{}])[0]
     return (round(float(m.get("s") or 0), 2), None)
 
