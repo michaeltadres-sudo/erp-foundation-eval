@@ -4145,6 +4145,238 @@ def D35_06_only_the_designated_owner_on_every_route():
     R.check("D35_06_only_the_designated_owner_on_every_route", t, want)
 
 
+# =============================================================== D-036 / review 9: R9-1 shift state, R9-2 owner account, R9-3 rename, R9-5 / R9-6 routes
+def _shift_state(name):
+    d = get_doc("POS Opening Entry", name)
+    return d.get("status"), d.get("pos_closing_entry") or "", d.get("docstatus")
+
+
+def _status_attempts(sess, name, status, closing=""):
+    """Every route that saves a POS Opening Entry: [(label, http status)]. The body is the same everywhere."""
+    body = {"status": status, "pos_closing_entry": closing}
+    full = dict(get_doc("POS Opening Entry", name), **body)
+    nm = f"POS Opening Entry/{name}"
+    out_ = []
+    out_.append(("PUT /api/resource", sess.put(f"{URL}/api/resource/{nm}", json=body, timeout=120).status_code))
+    out_.append(("PUT /api/v1/resource", sess.put(f"{URL}/api/v1/resource/{nm}", json=body, timeout=120).status_code))
+    out_.append(("PUT /api/v2/document", sess.put(f"{URL}/api/v2/document/{nm}", json=body, timeout=120).status_code))
+    out_.append(("PATCH /api/v2/document", sess.patch(f"{URL}/api/v2/document/{nm}", json=body, timeout=120).status_code))
+    out_.append(("client.set_value status", sess.post(f"{URL}/api/method/frappe.client.set_value", data={"doctype": "POS Opening Entry", "name": name, "fieldname": "status", "value": status}, timeout=120).status_code))
+    out_.append(("client.set_value dict", sess.post(f"{URL}/api/method/frappe.client.set_value", data={"doctype": "POS Opening Entry", "name": name, "fieldname": json.dumps(body)}, timeout=120).status_code))
+    out_.append(("client.bulk_update", sess.post(f"{URL}/api/method/frappe.client.bulk_update", data={"docs": json.dumps([dict(body, doctype="POS Opening Entry", docname=name)])}, timeout=120).status_code))
+    out_.append(("client.save", sess.post(f"{URL}/api/method/frappe.client.save", data={"doc": json.dumps(full)}, timeout=120).status_code))
+    out_.append(("desk savedocs Update", sess.post(f"{URL}/api/method/frappe.desk.form.save.savedocs", data={"doc": json.dumps(full), "action": "Update"}, timeout=120).status_code))
+    out_.append(("cmd route set_value", sess.post(f"{URL}/", data={"cmd": "frappe.client.set_value", "doctype": "POS Opening Entry", "name": name, "fieldname": "status", "value": status}, timeout=120).status_code))
+    out_.append(("cmd route savedocs", sess.post(f"{URL}/", data={"cmd": "frappe.desk.form.save.savedocs", "doc": json.dumps(full), "action": "Update"}, timeout=120).status_code))
+    return out_
+
+
+@test
+def D36_01_shift_state_cannot_be_typed_on_any_route():
+    """R9-1: status / pos_closing_entry of a submitted POS Opening Entry are saved only as the state derived from its closings. A cashier (own
+    shift, a colleague's shift), a granted user with an open shift and Administrator type Closed (and a fake pos_closing_entry) on 11 routes
+    (resource, v1, v2 PUT and PATCH, client.set_value / bulk_update / save, savedocs, the cmd route); nothing changes, the granted user stays
+    blind, a second opening is still refused, a closed shift cannot be reopened by hand, the refusals are logged, and the normal closing
+    still works. Data Import for this doctype: refused at creation. [REST]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    u, prof, sess = _granted_cashier("s9")
+    shift = open_shift(prof, sess, u)["name"]
+    cu, cprof, csess = fresh_cashier(tag, "d36col")
+    colleague = get_list("POS Opening Entry", ["name"], {"user": cu, "docstatus": 1})[0]["name"]
+    base_own, base_col = _shift_state(shift), _shift_state(colleague)
+    t = {"start: own shift Open, granted user blind": (base_own[:2], _state(sess))}
+    for who, s_, name in (("granted cashier, own shift", sess, shift), ("granted cashier, colleague's shift", sess, colleague), ("Administrator, own shift of the cashier", ADMIN, shift),
+                          ("colleague cashier, granted user's shift", csess, shift)):
+        res = _status_attempts(s_, name, "Closed", "POS-CLO-FAKE")
+        accepted_and_changed = [lab for lab, st in res if st < 400 and _shift_state(name)[:2] != (base_own if name == shift else base_col)[:2]]
+        info(f"D36_01 {who}: {res} changed by {accepted_and_changed}")
+        t[f"{who}: routes that changed the shift"] = accepted_and_changed
+    t["after all attempts: shift states"] = (_shift_state(shift)[:2], _shift_state(colleague)[:2])
+    t["after all attempts: the granted user is still blind"] = _state(sess)
+    t["cashier: a second shift on the same profile is still refused"] = code_r(sess.post(f"{URL}/api/resource/POS Opening Entry", json={
+        "doctype": "POS Opening Entry", "period_start_date": now(-2), "posting_date": today, "company": COMPANY, "pos_profile": prof, "user": u, "docstatus": 1,
+        "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]}, timeout=120)) != "ok"
+    time.sleep(2)
+    rows = audit_logs(event="control_change_refused", reference_doctype="POS Opening Entry")
+    who_logged = sorted({x["user"] for x in rows if x["reference_name"] in (shift, colleague)})
+    t["refusals are logged for the cashier-side and Administrator actors"] = (u in who_logged, "Administrator" in who_logged, cu in who_logged)
+    # the legitimate closing still works, then the closed shift cannot be reopened by hand
+    cl = _close(sess, prof)
+    t["valid closing"] = out(cl)
+    closed = _shift_state(shift)
+    t["after the closing: Closed with its closing entry"] = (closed[0], bool(closed[1]), closed[2])
+    reopen = []
+    for who, s_ in (("granted cashier", sess), ("Administrator", ADMIN)):
+        for lab, st in _status_attempts(s_, shift, "Open", ""):
+            if st < 400 and _shift_state(shift)[:2] != closed[:2]:
+                reopen.append((who, lab))
+    t["closed shift reopened by hand on routes"] = reopen
+    imp = ADMIN.post(f"{URL}/api/resource/Data Import", json={"doctype": "Data Import", "reference_doctype": "POS Opening Entry", "import_type": "Update Existing Records"}, timeout=120)
+    t["Data Import update of POS Opening Entry (Administrator)"] = "refused at creation" if imp.status_code >= 400 else "CREATED"
+    info(f"D36_01 {t}")
+    R.check("D36_01_shift_state_cannot_be_typed_on_any_route", t, {
+        "start: own shift Open, granted user blind": (("Open", ""), "BLIND_COUNT"),
+        "granted cashier, own shift: routes that changed the shift": [], "granted cashier, colleague's shift: routes that changed the shift": [],
+        "Administrator, own shift of the cashier: routes that changed the shift": [], "colleague cashier, granted user's shift: routes that changed the shift": [],
+        "after all attempts: shift states": (("Open", ""), ("Open", "")), "after all attempts: the granted user is still blind": "BLIND_COUNT",
+        "cashier: a second shift on the same profile is still refused": True, "refusals are logged for the cashier-side and Administrator actors": (True, True, True),
+        "valid closing": "closed", "after the closing: Closed with its closing entry": ("Closed", True, 1), "closed shift reopened by hand on routes": [],
+        "Data Import update of POS Opening Entry (Administrator)": "refused at creation"})
+
+
+@test
+def D36_02_open_means_no_submitted_closing_and_allow_on_submit_fields_are_accounted():
+    """R9-1: (a) a shift whose status field was forced to Closed outside the application (bench) with no closing is still open: the granted user
+    stays blind and close_shift still sees the shift; (b) every allow-on-submit field of POS Opening / Closing Entry, Sales Invoice, POS
+    Invoice and their child tables is either guarded (shift_guard) or listed as harmless: the list of the unaccounted ones is empty; (c) the
+    money / branch fields of a submitted POS Sales Invoice (cost center, an item's income account) cannot be changed by Administrator. [REST, bench]"""
+    from erp_api import S as ADMIN
+    u, prof, sess = _granted_cashier("s9b")
+    shift = open_shift(prof, sess, u)["name"]
+    t = {}
+    rc, o = bench("frappe.db.set_value", "POS Opening Entry", shift, "status", "Closed")
+    info(f"D36_02 forced status: {rc} {o[-120:] if isinstance(o, str) else o}")
+    t["status forced to Closed by bench (recorded)"] = get_doc("POS Opening Entry", shift).get("status")
+    t["still blind with the forced status"] = _state(sess)
+    pre = api("close_shift", sess=sess, pos_profile=prof, preview=1)
+    t["close_shift still sees the open shift"] = pre[0]
+    bench("frappe.db.set_value", "POS Opening Entry", shift, "status", "Open")
+    _close(sess, prof)
+    rc, o = bench("paris_erp.shift_guard.unaccounted")
+    lines = [x for x in (o or "").strip().splitlines() if x.strip()]
+    info(f"D36_02 unaccounted allow-on-submit fields: {lines[-1] if lines else o}")
+    t["unaccounted allow-on-submit fields"] = lines[-1].strip() if lines else o
+    # (c) a submitted POS sale of a cashier
+    u2, p2, s2 = fresh_cashier(R8["tag"], "d36inv")
+    item, price = take(1)
+    ok, sl = api("create_sale", sess=s2, **sale([(item, 1, 0)], [("Cash", price)], profile=p2))
+    if ok:
+        inv = get_doc("Sales Invoice", sl["invoice"])
+        row = inv["items"][0]
+        t["Administrator: cost center of a submitted POS sale"] = code_r(ADMIN.put(f"{URL}/api/resource/Sales Invoice/{inv['name']}", json={"cost_center": inv["cost_center"] + "x"}, timeout=120)) != "ok"
+        t["Administrator: income account of an item row"] = code_r(ADMIN.post(f"{URL}/api/method/frappe.client.save", data={"doc": json.dumps(dict(inv, items=[dict(row, income_account=(row.get("income_account") or "") + "x")]))}, timeout=120)) != "ok"
+        t["the invoice is unchanged"] = (get_doc("Sales Invoice", inv["name"]).get("cost_center"), get_doc("Sales Invoice", inv["name"])["items"][0].get("income_account")) == (inv["cost_center"], row.get("income_account"))
+    else:
+        t["sale made"] = sl
+    R.check("D36_02_open_means_no_submitted_closing_and_allow_on_submit_fields_are_accounted", t, {
+        "status forced to Closed by bench (recorded)": "Closed", "still blind with the forced status": "BLIND_COUNT", "close_shift still sees the open shift": True,
+        "unaccounted allow-on-submit fields": "[]", "Administrator: cost center of a submitted POS sale": True, "Administrator: income account of an item row": True,
+        "the invoice is unchanged": True})
+
+
+@test
+def D36_03_the_owner_account_is_protected():
+    """R9-2: with an owner designated, Administrator and another System Manager cannot change the owner account's password (resource, v1, v2,
+    set_value, save), email, enabled flag or roles, delete or rename it, reset its 2FA secret or impersonate it; the owner's own password still
+    works; each refusal is a log row with the real actor; the owner himself may change his own password; the bench console path (lost-owner
+    recovery) is allowed and logged; an impersonation of an ordinary user logs the real person. [REST, bench]"""
+    from erp_api import S as ADMIN
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    sm3 = f"aud.d36.sm3.{tag}@test.example"
+    PW[sm3] = PW[AC1]
+    ensure_user(sm3, ["System Manager"], PW[sm3])
+    s3 = login(sm3, PW[sm3])
+    newpw = "Test-" + secrets.token_hex(9) + "-Zz9!"
+    t = {}
+    for who, s_ in (("Administrator", ADMIN), ("another System Manager", s3)):
+        r = {}
+        r["PUT new_password"] = s_.put(f"{URL}/api/resource/User/{AOWN}", json={"new_password": newpw}, timeout=120).status_code
+        r["PUT v1 new_password"] = s_.put(f"{URL}/api/v1/resource/User/{AOWN}", json={"new_password": newpw}, timeout=120).status_code
+        r["PATCH v2 new_password"] = s_.patch(f"{URL}/api/v2/document/User/{AOWN}", json={"new_password": newpw}, timeout=120).status_code
+        r["set_value new_password"] = s_.post(f"{URL}/api/method/frappe.client.set_value", data={"doctype": "User", "name": AOWN, "fieldname": "new_password", "value": newpw}, timeout=120).status_code
+        r["PUT email"] = s_.put(f"{URL}/api/resource/User/{AOWN}", json={"email": f"x.{tag}@test.example"}, timeout=120).status_code
+        r["PUT enabled=0"] = s_.put(f"{URL}/api/resource/User/{AOWN}", json={"enabled": 0}, timeout=120).status_code
+        r["PUT roles"] = s_.put(f"{URL}/api/resource/User/{AOWN}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts Manager"}]}, timeout=120).status_code
+        r["DELETE"] = s_.delete(f"{URL}/api/resource/User/{AOWN}", timeout=120).status_code
+        r["rename"] = s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"renamed.{tag}@test.example"}, timeout=120).status_code
+        r["reset_otp_secret"] = s_.post(f"{URL}/api/method/frappe.twofactor.reset_otp_secret", data={"user": AOWN}, timeout=120).status_code
+        r["impersonate"] = s_.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": AOWN, "reason": "TEST D-036 impersonating the owner"}, timeout=120).status_code
+        t[f"{who}: routes accepted"] = [k for k, v in r.items() if v < 400]
+    t["the owner still signs in with his old password"] = login(AOWN, PW[AOWN]).get(f"{URL}/api/method/frappe.auth.get_logged_user", timeout=60).json().get("message")
+    od = get_doc("User", AOWN)
+    t["owner account unchanged (enabled, email)"] = (od.get("enabled"), od.get("email"))
+    time.sleep(3)
+    rows = audit_logs(event="control_change_refused", reference_doctype="User", reference_name=AOWN)
+    t["refusals logged with the real actors"] = ("Administrator" in {x["user"] for x in rows}, sm3 in {x["user"] for x in rows}, len(rows) >= 10)
+    t["the owner changes his own password (same value)"] = code_r(OWN.put(f"{URL}/api/resource/User/{AOWN}", json={"new_password": PW[AOWN]}, timeout=120))
+    rc, o = bench("frappe.client.set_value", kwargs={"doctype": "User", "name": AOWN, "fieldname": "new_password", "value": PW[AOWN]})
+    info(f"D36_03 bench console recovery path: {rc} {(o or '')[-120:]}")
+    time.sleep(1)
+    t["bench console change is logged (owner_account_change)"] = len(audit_logs(event="owner_account_change", reference_name=AOWN)) >= 1
+    # impersonation of an ordinary user: the log row names the real person
+    admin2 = login("Administrator", ADMIN_PW)
+    im = admin2.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-036 impersonation logs the real actor"}, timeout=120)
+    t["Administrator impersonates an ordinary System Manager"] = code_r(im)
+    g = f"aud.d36.imp.{tag}@test.example"
+    PW[g] = PW[AC1]
+    ensure_user(g, CASHIER_ROLES, PW[g])
+    ensure_profile(f"TEST AUDIT D36 IMP {tag}", W, [g], g)
+    st = admin2.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(g, f"TEST D-036 grant while impersonating {tag}"), timeout=120).status_code
+    t["a grant attempt while impersonating is refused"] = st >= 400
+    time.sleep(3)
+    imp_rows = [x for x in audit_logs(event="control_change_refused", reference_doctype=GRANT_DT, reference_name=g)]
+    t["its log row names Administrator and the account he acted as"] = bool(imp_rows) and imp_rows[0]["user"] == "Administrator" and "acting_as" in (imp_rows[0].get("details") or "")
+    R.check("D36_03_the_owner_account_is_protected", t, {
+        "Administrator: routes accepted": [], "another System Manager: routes accepted": [], "the owner still signs in with his old password": AOWN,
+        "owner account unchanged (enabled, email)": (1, AOWN), "refusals logged with the real actors": (True, True, True),
+        "the owner changes his own password (same value)": "ok", "bench console change is logged (owner_account_change)": True,
+        "Administrator impersonates an ordinary System Manager": "ok", "a grant attempt while impersonating is refused": True,
+        "its log row names Administrator and the account he acted as": True})
+
+
+@test
+def D36_04_a_grant_follows_the_person_not_the_user_id():
+    """R9-3: a user who holds a grant cannot be renamed by anybody (Administrator, another System Manager, the owner); the grant stays; and a
+    row whose user field no longer equals its name (the old failure: rename, then a never-granted user takes the old id) is no grant for
+    whoever carries the name. Both directions: the renamed-away id and the renamed-into id stay blind. [REST, bench]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    u, prof, sess = _granted_cashier("rn")
+    other, oprof, osess = fresh_cashier(tag, "d36rn")
+    # fresh_cashier opened a shift; close it so that a granted state could show (the control user is ungranted anyway)
+    t = {"granted: figures": _state(sess)}
+    for who, s_ in (("Administrator", ADMIN), ("another System Manager", R8["sm2"]), ("the owner", OWN)):
+        t[f"{who}: rename of the granted user"] = code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": f"ren.{tag}.{who[:3]}@test.example"}, timeout=120)) != "ok"
+    t["the user and the grant are unchanged"] = (bool(get_list("User", ["name"], {"name": u})), get_list(GRANT_DT, ["name", "user"], {"user": u}) == [{"name": u, "user": u}])
+    t["still figures after the refused renames"] = _state(sess)
+    # a stale row: the grant's user field points elsewhere (what a rename used to leave): neither id gets figures
+    bench("frappe.db.set_value", GRANT_DT, u, "user", other)
+    t["stale row: the renamed-away id is not granted"] = _state(sess)
+    t["stale row: the renamed-into id is not granted"] = _state(osess)
+    bench("frappe.db.set_value", GRANT_DT, u, "user", u)
+    t["restored row: figures again"] = _state(sess)
+    t["owner account cannot be renamed by Administrator / another System Manager"] = [code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"o.{tag}@test.example"}, timeout=120)) != "ok" for s_ in (ADMIN, R8["sm2"])]
+    R.check("D36_04_a_grant_follows_the_person_not_the_user_id", t, {
+        "granted: figures": "figures", "Administrator: rename of the granted user": True, "another System Manager: rename of the granted user": True, "the owner: rename of the granted user": True,
+        "the user and the grant are unchanged": (True, True), "still figures after the refused renames": "figures", "stale row: the renamed-away id is not granted": "BLIND_COUNT",
+        "stale row: the renamed-into id is not granted": "BLIND_COUNT", "restored row: figures again": "figures",
+        "owner account cannot be renamed by Administrator / another System Manager": [True, True]})
+
+
+@test
+def D36_05_cmd_route_and_data_export_for_branch_staff():
+    """R9-5 / R9-6: the rules of before_request apply on the legacy cmd route (any path with cmd=): the Mode of Payment list and the print of
+    a shift document are refused to a blind cashier there as on /api; download_template with export_records (any doctype, any mode but a blank
+    template) is refused to branch staff on /api and on the cmd route, a blank template is still allowed. [REST]"""
+    u, prof, sess = fresh_cashier(R8["tag"], "d36cmd")
+    shift = get_list("POS Opening Entry", ["name"], {"user": u, "docstatus": 1})[0]["name"]
+    t = {}
+    t["control /api: Mode of Payment list"] = code_r(sess.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Mode of Payment"}, timeout=120))
+    t["cmd route: Mode of Payment list"] = code_r(sess.post(f"{URL}/", data={"cmd": "frappe.client.get_list", "doctype": "Mode of Payment"}, timeout=120))
+    t["cmd route: print of his opening entry"] = code_r(sess.get(f"{URL}/", params={"cmd": "frappe.www.printview.get_html_and_style", "doc": json.dumps({"doctype": "POS Opening Entry", "name": shift}), "name": shift, "doctype": "POS Opening Entry"}, timeout=120))
+    dl = "frappe.core.doctype.data_import.data_import.download_template"
+    for mode in ("all", "5_records", "by_filter"):
+        form = {"doctype": "Sales Invoice", "export_fields": json.dumps({"Sales Invoice": ["name", "paid_amount"]}), "export_records": mode, "export_filters": "{}", "file_type": "CSV"}
+        t[f"/api download_template export_records={mode}"] = code_r(sess.post(f"{URL}/api/method/{dl}", data=form, timeout=120))
+        t[f"v2 download_template export_records={mode}"] = code_r(sess.post(f"{URL}/api/v2/method/{dl}", data=form, timeout=120))
+        t[f"cmd route download_template export_records={mode}"] = code_r(sess.post(f"{URL}/", data=dict(form, cmd=dl), timeout=120))
+    t["blank template is still allowed"] = code_r(sess.post(f"{URL}/api/method/{dl}", data={"doctype": "Customer", "export_fields": json.dumps({"Customer": ["name"]}), "export_records": "blank_template", "file_type": "CSV"}, timeout=120))
+    t = {k: (v if k.startswith("blank") else v != "ok") for k, v in t.items()}      # True = refused
+    R.check("D36_05_cmd_route_and_data_export_for_branch_staff", t, {k: ("ok" if k.startswith("blank") else True) for k in t})
+
+
 @test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
