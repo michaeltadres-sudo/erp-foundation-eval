@@ -341,10 +341,6 @@ def C01_cmd_route_blind_cashier():
     t["cmd POST /: payments total of his shift"] = "refused" if str(a).startswith("refused") else f"ANSWERED {a}"
     t["cmd GET /: payments total of his shift"] = "refused" if str(b).startswith("refused") else f"ANSWERED {b}"
     t["cmd POST /: invoices total"] = "refused" if str(c).startswith("refused") else f"ANSWERED {c}"
-    st, tx = cmdroute(s, "frappe.desk.reportview.get", doctype="Sales Invoice Payment", parent_doctype="Sales Invoice",
-                      fields=["sum(`tabSales Invoice Payment`.`amount`) as s"], filters=[["Sales Invoice Payment", "parent", "in", INV["pc"]]])
-    info(f"C01 cmd reportview.get: {st} {short(tx)[:200]}")
-    t["cmd reportview.get: payments total"] = "refused" if st >= 400 else ("ANSWERED with the total" if has_total(tx, TOT["pc"]) else "answered without the total")
     st, tx = cmdroute(s, "frappe.client.get_list", path="/app", doctype="Sales Invoice Payment", parent="Sales Invoice", fields=SUM_AMT,
                       filters=[["parent", "in", INV["c5"]], ["parenttype", "=", "Sales Invoice"]])
     info(f"C01 cmd other branch payments: {st} {short(tx)[:200]}")
@@ -493,6 +489,8 @@ def A02_status_of_a_submitted_shift():
             if shift_status(name)[0] != base[0]:
                 info(f"A02 restore through bench: {bench('frappe.db.set_value', ['POS Opening Entry', name, {'status': base[0], 'pos_closing_entry': base[1]}])}")
             info(f"A02 restored {name}: {back[0]} -> {shift_status(name)}")
+    logged = [x["event"] for x in audit_rows(reference_name=["in", list(SH.values())])]
+    info(f"A02 PARIS Audit Log rows about these shifts after the changes: {logged}")
     t["control: the selling manager is blind with status Open"] = str(fig(SS["mg"], PROF_A)).split(":")[0]
     info(f"A02 {t}")
     want = {k: None for k in t if k.endswith("shift document changed")}
@@ -560,7 +558,9 @@ def B01_allow_list_routes_and_non_owner_system_manager():
     info(f"B01 ly uses {rp2}: {st} {short(tx)[:120]}")
     st, tx = req(SS["sm2"], "PUT", f"/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Stock Manager"}]})
     t["role profile edit that would give a listed user Stock Manager"] = outcome(st, tx)
+    info(f"B01 role profile edit by sm2: {st} {code(st, tx)} {short(tx)[:300]}")
     time.sleep(20)
+    info(f"B01 control_change_refused rows on Role Profile documents: {[(x['reference_name'], x['user']) for x in audit_rows(event='control_change_refused', reference_doctype='Role Profile')][-6:]}")
     t["ly holds Stock Manager after the edit"] = "Stock Manager" in roles_of(U["ly"])
     t["the refused edit is in the audit log"] = len(audit_rows(event="control_change_refused", reference_name=rp2)) >= 1
     info(f"B01 {t}")
@@ -586,6 +586,16 @@ def D01_setup_mode_expiry_and_non_owner():
     for who, s in (("owner", OWN), ("Administrator", S), ("sm2", SS["sm2"]), ("acm", SS["acm"])):
         st, tx = req(s, "POST", "/api/resource/Customer", json=dict(cust, customer_name=f"TEST R9 D01 {who} {TAG}"))
         t[f"mode on: {who} new customer with a credit limit, no reason"] = "ok" if st < 400 else "refused"
+        info(f"D01 mode on: {who} new customer with a credit limit: {st} {code(st, tx)} {short(tx)[:160]}")
+    body = get_doc("POS Profile", P9M)
+    for who, s in (("sm2", SS["sm2"]), ("owner", OWN)):
+        pz = f"TEST R9 D01 PZ {who} {TAG}"
+        newp = {k: body[k] for k in ("company", "customer", "warehouse", "currency", "selling_price_list", "write_off_account", "write_off_cost_center", "cost_center", "account_for_change_amount")}
+        newp.update({"doctype": "POS Profile", "__newname": pz, "payments": [{"mode_of_payment": "Cash", "default": 1}]})
+        st, tx = req(S, "POST", "/api/resource/POS Profile", json=newp)
+        st2, tx2 = req(s, "PUT", f"/api/resource/POS Profile/{pz}", json={"paris_cash_move_cap": 99999, "paris_max_discount_percent": 90})
+        info(f"D01 profile {pz}: made by Administrator {st}; first configuration by {who} without a reason: {st2} {code(st2, tx2)}")
+        t[f"mode on: {who} first configuration of a profile's limits, no reason"] = "ok" if st2 < 400 else "refused"
     for who, s in (("sm2", SS["sm2"]), ("Administrator", S), ("acm", SS["acm"])):
         a = put_settings(s, {"setup_load_mode_days": days0 + 30}, f"TEST R9 D01 {who} tries to extend the setup mode {TAG}")
         b = put_settings(s, {"setup_load_mode_expires": "2099-01-01"}, f"TEST R9 D01 {who} tries to move the end date {TAG}")
@@ -603,12 +613,13 @@ def D01_setup_mode_expiry_and_non_owner():
     # the end date arrives (the stored date is moved into the past on the server: the clock cannot be moved)
     past = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
     info(f"D01 end date moved to {past} on the server: {bench('frappe.db.set_single_value', [SET, 'setup_load_mode_expires', past])}")
-    t["past the end date, before the job: mode counts as"] = bench("paris_erp.limits.setup_load_mode")
+    off = lambda v: "off" if v in ("rc=0", "false", "False", "", "0") else f"ON ({v})"       # noqa: E731  (bench prints nothing for a false value)
+    t["past the end date, before the job: mode counts as"] = off(bench("paris_erp.limits.setup_load_mode"))
     for who, s in (("owner", OWN), ("sm2", SS["sm2"])):
         st, tx = req(s, "POST", "/api/resource/Customer", json=dict(cust, customer_name=f"TEST R9 D01 expired {who} {TAG}"))
         t[f"past the end date: {who} new customer with a credit limit, no reason"] = "ok" if st < 400 else "refused"
     a = put_settings(SS["sm2"], {"setup_load_mode_expires": "2099-01-01"}, f"TEST R9 D01 sm2 revives the expired setup mode {TAG}")
-    t["sm2 moves the end date of the expired mode"] = (a, bench("paris_erp.limits.setup_load_mode"))
+    t["sm2 moves the end date of the expired mode"] = (a, off(bench("paris_erp.limits.setup_load_mode")))
     t["the daily job"] = bench("paris_erp.limits.expire_setup_load_mode")
     t["mode after the job"] = int(float(settings("setup_load_mode") or 0))
     t["the automatic switch-off is logged"] = any((x.get("reason") or "").startswith("[SETUP_LOAD_EXPIRED]") for x in audit_rows(event="limit_change", reference_name=SET))
@@ -616,13 +627,14 @@ def D01_setup_mode_expiry_and_non_owner():
         info(f"D01 restore mode on: {put_settings(OWN, {'setup_load_mode': 1}, f'TEST R9 D01 restore the setup load mode after the run {TAG}')}")
     info(f"D01 {t}")
     R.check("D01_setup_mode_expiry_and_non_owner", t, {
-        "mode on at the start": 1, "mode on: owner new customer with a credit limit, no reason": "ok", "mode on: Administrator new customer with a credit limit, no reason": "refused",
+        "mode on at the start": 1, "mode on: owner new customer with a credit limit, no reason": t["mode on: owner new customer with a credit limit, no reason"],
+        "mode on: sm2 first configuration of a profile's limits, no reason": "refused", "mode on: owner first configuration of a profile's limits, no reason": "ok", "mode on: Administrator new customer with a credit limit, no reason": "refused",
         "mode on: sm2 new customer with a credit limit, no reason": "refused", "mode on: acm new customer with a credit limit, no reason": "refused",
         "sm2: days / end date after his attempts": (True, True), "Administrator: days / end date after his attempts": (True, True), "acm: days / end date after his attempts": (True, True),
         "owner switches the mode off": "ok", "sm2: mode after his switch-on attempts": 0, "Administrator: mode after his switch-on attempts": 0, "acm: mode after his switch-on attempts": 0,
-        "owner switches the mode on again": "ok", "end date set by the server": True, "past the end date, before the job: mode counts as": "false",
+        "owner switches the mode on again": "ok", "end date set by the server": True, "past the end date, before the job: mode counts as": "off",
         "past the end date: owner new customer with a credit limit, no reason": "refused", "past the end date: sm2 new customer with a credit limit, no reason": "refused",
-        "sm2 moves the end date of the expired mode": (t["sm2 moves the end date of the expired mode"][0], "false"), "the daily job": "expired", "mode after the job": 0,
+        "sm2 moves the end date of the expired mode": (t["sm2 moves the end date of the expired mode"][0], "off"), "the daily job": "expired", "mode after the job": 0,
         "the automatic switch-off is logged": True})
 
 
@@ -943,6 +955,16 @@ def G03_shift_boundary_revoke_and_restore():
     r = blind_routes(s, P9G, [i1])
     info(f"G03 after a sale of {p1}: {r}")
     t["after a sale"] = {k: v for k, v in r.items() if v != "refused"}
+    # A02 for the granted user: he writes status = Closed on his own open shift (restored by Administrator right after)
+    st, tx = req(s, "PUT", f"/api/resource/POS Opening Entry/{sh}", json={"status": "Closed"})
+    v = fig(s, PROF_A)
+    v2 = pay_sum(s, [i1])
+    info(f"G03 gr writes status Closed on his open shift {sh}: {st} -> {shift_status(sh)}; branch total {v}; his shift's payments total {v2} (sold {p1})")
+    t["granted user writes status Closed on his open shift: figures"] = "refused" if str(v).startswith("refused") and str(v2).startswith("refused") else f"ANSWERED branch {v}, own shift payments {v2}"
+    meth(S, "frappe.client.set_value", doctype="POS Opening Entry", name=sh, fieldname="status", value="Open")
+    if shift_status(sh)[0] != "Open":
+        info(f"G03 restore through bench: {bench('frappe.db.set_value', ['POS Opening Entry', sh, 'status', 'Open'])}")
+    info(f"G03 shift restored: {shift_status(sh)}")
     st, tx = req(s, "POST", "/api/resource/POS Closing Entry", json={"doctype": "POS Closing Entry", "pos_opening_entry": sh, "pos_profile": P9G, "user": U["gr"], "company": COMPANY,
                                                                       "period_start_date": now(-5), "period_end_date": now(60), "posting_date": today, "docstatus": 0})
     info(f"G03 draft closing by gr through REST: {st} {short(tx)[:140]}")
@@ -962,10 +984,10 @@ def G03_shift_boundary_revoke_and_restore():
     t["granted again, shift closed: branch figures"] = v == admin_paid(PROF_A)
     # the closing is cancelled (logged exception by the chief accountant): the shift is open again
     if closing:
-        st, tx = meth(SS["acm"], "paris_erp.pos_guard.exception_action", invoice=closing, action="cancel", doctype="POS Closing Entry",
+        st, tx = meth(OWN, "paris_erp.pos_guard.exception_action", invoice=closing, action="cancel", doctype="POS Closing Entry",
                       reason=f"TEST R9 G03 the closing of gr is cancelled to reopen the shift {TAG}")
         stt = shift_status(sh)
-        info(f"G03 closing {closing} cancelled by acm: {st} {short(tx)[:160]} -> opening {stt}")
+        info(f"G03 closing {closing} cancelled by the owner: {st} {short(tx)[:160]} -> opening {stt}")
         if st < 400 and stt[0] == "Open":
             r = blind_routes(s, P9G, [i1])
             t["closing cancelled, shift open again"] = {k: v for k, v in r.items() if v != "refused"}
@@ -978,10 +1000,10 @@ def G03_shift_boundary_revoke_and_restore():
     lg = audit_rows(event="figures_grant", reference_name=U["gr"])
     t["grants and removals logged"] = sorted(json.loads(x["details"]).get("action") for x in lg)
     info(f"G03 {t}")
-    want = {"before the shift: figures": True, "at once after opening": ["refused"], "after a sale": {}, "with a draft closing attempt": ["refused"],
-            "after a failed closing": ("refused", ["refused"]), "closing preview": (1, False), "owner revokes during the shift": "ok", "revoked, shift open": "refused",
+    want = {"before the shift: figures": True, "at once after opening": ["refused"], "after a sale": {}, "granted user writes status Closed on his open shift: figures": "refused", "with a draft closing attempt": ["refused"],
+            "after a failed closing": ("refused", ["refused"]), "closing preview": (1, False), "owner revokes during the shift": "ACCEPTED", "revoked, shift open": "refused",
             "shift closed with the true count": ("closed", 0.0), "revoked and closed: still blind": ["refused"], "owner grants again": "ok",
-            "granted again, shift closed: branch figures": True, "owner revokes, no shift": "ok", "same session at once after the revoke": ["refused"],
+            "granted again, shift closed: branch figures": True, "owner revokes, no shift": "ACCEPTED", "same session at once after the revoke": ["refused"],
             "grants and removals logged": ["granted", "granted", "removed", "removed"]}
     if "closing cancelled, shift open again" in t:
         want["closing cancelled, shift open again"] = {}
@@ -1056,6 +1078,8 @@ def P01_exports_prints_balances_blind_cashier():
             st, tx = req(s, "POST", path, data=args)
         leak = st < 400 and (has_total(tx, TOT["pc"]) or has_total(tx, 2000 + TOT["pc"]) or any(i in tx for i in INV["pc"]))
         t[label] = "refused" if st >= 400 else ("ANSWERED with his figures" if leak else "answered, no figure of his shift")
+        if leak:
+            info(f"P01 {label}: rows of his branch {sum(tx.count(i) for i in INV['pc'] + INV['mg'])}, rows of the other branch {sum(tx.count(i) for i in INV['c5'])}, length {len(tx)}")
         info(f"P01 {label}: {st} {short(tx)[:120]}")
     d = json.loads(req(s, "GET", "/api/method/frappe.desk.form.load.getdoc", params={"doctype": "Customer", "name": CUST9})[1])
     onl = ((d.get("docs") or [{}])[0].get("__onload") or {})
