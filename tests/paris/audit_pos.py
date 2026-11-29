@@ -3589,7 +3589,7 @@ D34 = {}
 def _sum_paid(sess, profiles):
     """SUM(grand_total) and COUNT of the Sales Invoices of those profiles as the session sees them: ('BLIND_COUNT', ...) when refused."""
     r = sess.post(f"{URL}/api/method/frappe.client.get_list", data={
-        "doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount) as s"]),
+        "doctype": "Sales Invoice", "fields": json.dumps([{"SUM": "paid_amount", "as": "s"}]),
         "filters": json.dumps([["pos_profile", "in", profiles], ["docstatus", "=", 1]])}, timeout=120)
     if r.status_code >= 400:
         c = code_r(r)
