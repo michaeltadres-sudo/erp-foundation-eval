@@ -71,6 +71,65 @@ company-wide, not balances or reports). If the owner removes the grant during th
 Data Import cannot create, change or remove a grant: the doctype is not importable as shipped, and even if a System
 Manager makes it importable the controller refuses and logs everyone but the designated owner account.
 
+
+## Review 9 fixes (R9-1 .. R9-6)
+
+**R9-1 shift state is derived, never typed.** `POS Opening Entry.status` / `pos_closing_entry` are allow-on-submit in ERPNext. A save
+of a submitted opening entry (any route: resource, v1, v2 PUT / PATCH, `frappe.client.set_value` / `save` / `bulk_update`, `savedocs`, the
+`cmd` route, Data Import update) is accepted only if it writes the state derived from the closings (a submitted, not failed POS Closing Entry
+of that shift gives `Closed` + that closing, none gives `Open`), which is what ERPNext's own closing and cancel path writes. Anything else is
+refused (`[SHIFT_STATE]`, Administrator included) and logged (`control_change_refused`, real actor). A shift is also *open* for the PARIS rules
+(blind count, `close_shift`, one open shift) while it has no submitted closing, whatever its status field says (`shift_guard.open_shifts`).
+
+Allow-on-submit fields of the money / shift documents (ERPNext v16.60.0), and what is done with each:
+
+| Document | Guarded after submit (refused on every route) | Allow-on-submit but not money, branch or shift state (not guarded) |
+| --- | --- | --- |
+| POS Opening Entry | `status`, `pos_closing_entry` (only the derived state is accepted) | - |
+| POS Closing Entry | `status` | `paris_exception_reason` (the owner's logged reason for a cancel) |
+| Sales Invoice / POS Invoice | `cost_center`, `project`, `loyalty_redemption_account`, `cash_bank_account`, `account_for_change_amount`, `write_off_account`, `unrealized_profit_loss_account`, `additional_discount_account` | `po_no`, `po_date`, `letter_head`, `group_same_items`, `select_print_heading`, `sales_team` (table), `from_date`, `to_date`, `auto_repeat`, `update_auto_repeat_reference`, `consolidated_invoice`, `dispatch_address_name`, `dispatch_address`, `title` |
+| Sales Invoice Item / POS Invoice Item | `income_account`, `expense_account`, `cost_center`, `project`, `discount_account` | `service_stop_date`, `actual_batch_qty`, `actual_qty`, `page_break`, `company_total_stock` |
+| Sales Taxes and Charges (rows) | `account_head`, `cost_center`, `project`; rows added or removed | - |
+| Sales Team (rows) | `sales_person`, `allocated_percentage`, `allocated_amount`, `commission_rate`, `incentives`; rows added or removed | `contact_no` |
+| Packed Item, Sales Invoice Timesheet | - | `actual_qty`, `projected_qty`, `ordered_qty`, `page_break`, `timesheet_detail` |
+
+`shift_guard.unaccounted()` lists any allow-on-submit field of these documents that is in neither column; a test (D36_02) requires it to be empty,
+so a field added by an ERPNext update shows up there.
+
+**R9-2 the owner account is protected.** While `owner_account` is designated, only that account (signed in as himself, not through an
+impersonation session) changes its password, email, username, enabled flag, user type, roles / role profile, API key / secret, login window and IP
+restriction, deletes or renames it, resets its 2FA secret, or is impersonated. Administrator and every other System Manager are refused on every
+route (`[OWNER_ACCOUNT]`, logged with the real actor). An audit row written during an impersonation session names the impersonator as the user
+and carries `impersonated_by` / `acting_as` in its details. A person acting as the owner through impersonation is not the owner (`owner.is_owner`).
+**Lost owner account (recovery):** server access only. On the bench console (`bench --site <site> console` or `bench execute`: no web request and
+no background job) the change is allowed and every change to the owner account is written as a PARIS Audit Log row `owner_account_change`.
+Then designate the new account as described under D-033.
+
+**R9-3 a grant follows the person.** A user who holds a figures grant cannot be renamed (`[GRANT_BOUND]`, logged; the owner removes the grant
+first). `has_figures_grant` also requires the grant's `user` field to equal the id, so a stale row is never a grant for whoever carries the id.
+
+**R9-4** `frappe.desk.notifications.get_open_count` is re-counted with the user's own permissions (his branch's documents) for every branch
+user, for every doctype, and its per-day timeline is removed. A count of a linked table that cannot be tied to one link field is shown as 0.
+**R9-5** the rules of `before_request` apply on the legacy `cmd=` route for any path. **R9-6** `download_template` with `export_records` other
+than `blank_template` is refused to branch staff on every route (reportview and report exports were already refused).
+
+**R9-3 (stable identifier).** The grant also records `user_creation`, the creation time of the User record it was made for (set by the server at
+grant time, never typed; only the owner changes a grant). `has_figures_grant` requires the grant's `user` field to equal the id AND the recorded
+creation time to equal the creation time of the record that now carries the id, so a deleted and re-created id, a stale row or a renamed-into id
+never inherits a grant. A grant made before this rule (no creation time) is not a grant until the owner grants again.
+
+## Owner decision D-036 - the company's volume of activity is for the owner account only
+
+While an owner account is designated (D-033), the company-wide indicators are closed to the designated owner's peers: Administrator and a System
+Manager who is not the owner and holds no accountant role (an Accounts Manager / Accounts User keeps his accounting reports). They keep every
+technical duty (users, roles, settings, doctypes, backups, plain document lists and single documents). Closed on every route (/api/resource, v1,
+v2, `frappe.client.*`, reportview, the `cmd` route, desk getdoc): Company open counts; the Company's figure fields (`transactions_annual_history`,
+`total_monthly_sales`, `sales_monthly_history`: removed from the Company document, refused in a list / value / filter naming them or `*`); the goal
+graph; Number Card and Dashboard Chart results; stock / balance chart sources and balance methods; group-by, sidebar, stats, filter-dashboard and
+counts over the money doctypes; SUM / COUNT in any syntax over the money doctypes; Accounts / Selling reports. Refusal: `[COMPANY_FIGURES]`, logged
+(`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
+is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
+
 ## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
 
 - **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice
