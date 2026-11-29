@@ -82,11 +82,10 @@ def _check_currency(doc):
 def _server_numbers(doc, precision):
     """Opening amounts from the POS Opening Entry and expected amounts = opening + payments of the invoices this
     closing lists, summed by ERPNext's own get_payments (which also nets out the change given)."""
-    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_payments
+    from paris_erp.drawer import trusted_opening, trusted_payments
 
-    opening = {}
-    for r in frappe.get_doc("POS Opening Entry", doc.pos_opening_entry).balance_details:
-        opening[r.mode_of_payment] = flt(opening.get(r.mode_of_payment)) + flt(r.opening_amount)
+    # Review 8 R8-1: only rows saved with their submitted parent count (a child row inserted on its own does not)
+    opening = trusted_opening(doc.pos_opening_entry)
     invoices = []
     for doctype, table, field in (("POS Invoice", "pos_invoices", "pos_invoice"), ("Sales Invoice", "sales_invoices", "sales_invoice")):
         names = [r.get(field) for r in (doc.get(table) or []) if r.get(field)]
@@ -95,7 +94,7 @@ def _server_numbers(doc, precision):
                 inv["doctype"] = doctype
                 invoices.append(inv)
     payments = {}
-    for p in get_payments(invoices):
+    for p in trusted_payments(invoices):
         payments[p.mode_of_payment] = flt(payments.get(p.mode_of_payment)) + flt(p.amount)
     # Cash moves and gift cards sold in the shift are drawer money too (docs/PARIS_POS_API.md, V9).
     from paris_erp.drawer import drawer_extras

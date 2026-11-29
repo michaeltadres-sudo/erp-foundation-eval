@@ -10,6 +10,9 @@
   "cash_out_shift_limit",
   "gift_card_max_balance",
   "setup_load_mode",
+  "setup_load_mode_days",
+  "setup_load_mode_expires",
+  "mutual_approval_window_days",
   "limit_change_reason"
  ],
  "fields": [
@@ -52,6 +55,30 @@
    "description": "Owner decision D-032 (5): while on, the initial data load (Administrator creating customers with credit limits, the first configuration of a POS Profile's limits) needs no typed reason; each row is still logged with who / what / when and the reason [SETUP_LOAD]. On after a fresh install; the owner switches it off (with a reason) when the setup is done. Never covers cancels, approvals or other financial operations."
   },
   {
+   "fieldname": "setup_load_mode_days",
+   "fieldtype": "Int",
+   "label": "Setup load mode switches itself off after (days)",
+   "permlevel": 1,
+   "default": "14",
+   "description": "Review 8 R8-4: the initial setup load mode (above) switches itself off this many days after it was switched on (default 14); the automatic switch-off is logged for the owner. Changing this needs a reason like any limit."
+  },
+  {
+   "fieldname": "setup_load_mode_expires",
+   "fieldtype": "Date",
+   "label": "Setup load mode ends on",
+   "permlevel": 1,
+   "read_only": 1,
+   "description": "Set by the server when the mode is switched on (switch-on date + the days above); the mode counts as off from this date and the daily job switches it off with a log entry."
+  },
+  {
+   "fieldname": "mutual_approval_window_days",
+   "fieldtype": "Int",
+   "label": "Mutual approvals: window (days)",
+   "permlevel": 1,
+   "default": "7",
+   "description": "Review 8 R8-6: the owner's report shows two people who approved each other's requests within this many days (default 7, a rolling window ending on the report's day). Only approvals count, not rejections. Changing this needs a reason like any limit."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -63,7 +90,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 01:00:00.000000",
+ "modified": "2026-11-29 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

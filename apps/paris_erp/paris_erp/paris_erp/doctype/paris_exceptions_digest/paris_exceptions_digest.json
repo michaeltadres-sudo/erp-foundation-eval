@@ -12,7 +12,10 @@
   "generated_on",
   "generated_by",
   "rows",
-  "mutual_approvals"
+  "mutual_approvals",
+  "mutual_window_days",
+  "setup_load_mode",
+  "warnings"
  ],
  "fields": [
   {
@@ -67,11 +70,33 @@
    "options": "JSON",
    "read_only": 1,
    "description": "Owner decision D-032 (4): pairs of people who approved each other's requests that day, every operation each way with amount and reason."
+  },
+  {
+   "fieldname": "mutual_window_days",
+   "fieldtype": "Int",
+   "label": "Mutual approvals window (days)",
+   "read_only": 1,
+   "description": "Review 8 R8-6: the rolling window (ending on this day) the mutual approvals above were counted over; approvals only, not rejections."
+  },
+  {
+   "fieldname": "setup_load_mode",
+   "fieldtype": "Check",
+   "label": "Setup load mode was on",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Review 8 R8-4: whether PARIS Settings 'Initial setup load in progress' was on when this digest was written."
+  },
+  {
+   "fieldname": "warnings",
+   "fieldtype": "Small Text",
+   "label": "Warnings",
+   "read_only": 1,
+   "description": "Review 8 R8-4: a warning for every day the setup load mode is on (it relaxes the reason rules for the initial data load; the owner switches it off when the setup is done, or it switches itself off)."
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-29 01:00:00.000000",
+ "modified": "2026-11-29 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Exceptions Digest",

@@ -16,6 +16,60 @@ TOL = 0.01
 DEFAULT_SHIFT_CASH_OUT_LIMIT = 1500.0     # owner decision D-025 #5; a PROPOSED default (PARIS Settings, System Manager)
 
 
+def trusted_payments(invoices):
+    """Review 8 R8-1: ERPNext's get_payments (the shift's payments by mode, change given back netted out) reads EVERY
+    Sales Invoice Payment row whose parent is in the list, whatever the row's own history. A row POSTed on its own into a
+    submitted sale (review 8 X01) moved the expected drawer amount. Here only rows that were saved WITH their parent
+    count: the parent is submitted and the row carries the parent's own creation stamp (Frappe gives every child the
+    parent's creation when the parent saves it; a row inserted on its own gets the time of that insert). Same result as
+    get_payments for every legitimate row. Returns [{mode_of_payment, amount}]."""
+    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_change_payment_row
+    from frappe.query_builder import DocType
+
+    rows_by_invoice = {}
+    pay = DocType("Sales Invoice Payment")
+    for doctype in ("Sales Invoice", "POS Invoice"):
+        names = [i.name for i in invoices if i.doctype == doctype]
+        if not names:
+            continue
+        parent = DocType(doctype)
+        rows = (frappe.qb.from_(pay).join(parent).on(parent.name == pay.parent)
+                .select(pay.parenttype, pay.parent, pay.mode_of_payment, pay.account, pay.type, pay.amount)
+                .where((pay.parenttype == doctype) & pay.parent.isin(names) & (parent.docstatus == 1) & (pay.creation == parent.creation))
+                .orderby(pay.idx).run(as_dict=True))
+        for row in rows:
+            rows_by_invoice.setdefault((row.parenttype, row.parent), []).append(row)
+    for invoice in invoices:
+        if not flt(invoice.change_amount):
+            continue
+        rows = rows_by_invoice.get((invoice.doctype, invoice.name), [])
+        row = get_change_payment_row(rows, invoice.account_for_change_amount)
+        if row:
+            row.amount = flt(row.amount) - flt(invoice.change_amount)
+    amount_by_mode = {}
+    for rows in rows_by_invoice.values():
+        for row in rows:
+            amount_by_mode[row.mode_of_payment] = amount_by_mode.get(row.mode_of_payment, 0) + flt(row.amount)
+    return [frappe._dict(mode_of_payment=mode, amount=amount) for mode, amount in amount_by_mode.items()]
+
+
+def trusted_opening(opening_name):
+    """Review 8 R8-1: {mode_of_payment: opening amount} of a SUBMITTED POS Opening Entry, from the detail rows saved with it
+    (the row carries the opening's own creation stamp; see trusted_payments). A POS Opening Entry Detail row inserted on
+    its own into a submitted opening (review 8 X01) is not counted."""
+    from frappe.query_builder import DocType
+
+    det, parent = DocType("POS Opening Entry Detail"), DocType("POS Opening Entry")
+    rows = (frappe.qb.from_(det).join(parent).on(parent.name == det.parent)
+            .select(det.mode_of_payment, det.opening_amount)
+            .where((det.parent == opening_name) & (det.parenttype == "POS Opening Entry") & (parent.docstatus == 1) & (det.creation == parent.creation))
+            .orderby(det.idx).run(as_dict=True))
+    out = {}
+    for r in rows:
+        out[r.mode_of_payment] = flt(out.get(r.mode_of_payment)) + flt(r.opening_amount)
+    return out
+
+
 def shift_cash_out_limit(pos_profile):
     """Total cash out of one shift without a manager's approval: POS Profile.paris_cash_out_shift_cap, else PARIS
     Settings.cash_out_shift_limit, else 1,500 (0 or empty means "not set")."""

@@ -80,19 +80,24 @@ def row(log, names=None):
             "reference_doctype": log.reference_doctype, "reference_name": log.reference_name,
             "action": _action(log.event, det, log.reference_doctype), "before": det.get("before"), "after": det.get("after"),
             "reason": log.reason, "requested_by": det.get("requested_by"),
+            "decision": (det.get("decision") or "").lower() or None,       # review 8 R8-6: approved / rejected
             "amount": det.get("amount") if det.get("amount") is not None else (det.get("after") or {}).get("amount")}
 
 
 APPROVAL_EVENTS = ("cash_limit_approval", "cross_branch_approval", "return_approval")
 
 
-def mutual_approvals(rows):
-    """Owner decision D-032 (4): approvals two people gave EACH OTHER on the same day (A approved B's request and B
-    approved A's): both parties, every operation each way with its amount and reason. Shown for monitoring; no block."""
+def mutual_approvals(rows, window_rows=None, window_days=1):
+    """Owner decision D-032 (4), changed by review 8 R8-6: approvals two people gave EACH OTHER (A approved B's request and B
+    approved A's): both parties, every operation each way with its amount and reason. Shown for monitoring; no block.
+    Only APPROVED decisions count (a rejection is not an approval, however the other side decided), and the two approvals
+    may lie anywhere in a rolling window (window_rows: the log rows of the last window_days days up to the report's day;
+    default 7, PARIS Settings 'Mutual approvals: window'), not only on the same day. `rows` are the report day's own rows:
+    each is flagged mutual_approval when it is one of the operations shown."""
     edges = {}
-    for r in rows:
+    for r in window_rows if window_rows is not None else rows:
         approver, requester = r.get("employee"), r.get("requested_by")
-        if r.get("event") in APPROVAL_EVENTS and approver and requester and approver != requester:
+        if r.get("event") in APPROVAL_EVENTS and r.get("decision") == "approved" and approver and requester and approver != requester:
             edges.setdefault((approver, requester), []).append(
                 {"log": r["log"], "event": r["event"], "transaction": r["transaction"], "amount": r.get("amount"), "reason": r.get("reason"),
                  "branch": r.get("branch"), "timestamp": r["timestamp"], "approved_by": approver, "requested_by": requester})
@@ -101,7 +106,7 @@ def mutual_approvals(rows):
         if (b, a) in edges and frozenset((a, b)) not in seen:
             seen.add(frozenset((a, b)))
             ops = sorted(edges[(a, b)] + edges[(b, a)], key=lambda x: x["timestamp"])
-            out.append({"parties": sorted([a, b]), "operations": ops, "count": len(ops),
+            out.append({"parties": sorted([a, b]), "operations": ops, "count": len(ops), "window_days": window_days,
                         "amount_total": round(sum(float(x["amount"] or 0) for x in ops), 2)})
     logs = {o["log"] for m in out for o in m["operations"]}
     for r in rows:
@@ -109,8 +114,10 @@ def mutual_approvals(rows):
     return out
 
 
-def collect(day):
-    start, end = day_bounds(getdate(day))
+def collect_range(first, last):
+    """Every log row of the days first..last (both included), like collect() for one day."""
+    start, _end = day_bounds(getdate(first))
+    _start, end = day_bounds(getdate(last))
     logs = frappe.get_all("PARIS Audit Log", filters=[["logged_at", ">=", start], ["logged_at", "<", end]],
                           fields=["name", "event", "user", "roles", "logged_at", "reference_doctype", "reference_name", "pos_profile",
                                   "branch", "reason", "details"], order_by="logged_at asc, name asc", limit_page_length=0)
@@ -119,23 +126,55 @@ def collect(day):
     return [row(lg, names) for lg in logs]
 
 
+def collect(day):
+    return collect_range(day, day)
+
+
+def mutual_for(day, rows):
+    """The mutual approvals shown on `day`: from the rolling window ending on that day."""
+    from paris_erp.limits import mutual_window_days
+
+    window = mutual_window_days()
+    d = getdate(day)
+    return mutual_approvals(rows, collect_range(add_days(d, -(window - 1)), d), window), window
+
+
+def setup_mode_warning():
+    """Review 8 R8-4: a warning for every day the setup load mode is on (None when it is off)."""
+    from paris_erp.limits import setup_load_expired
+
+    if not cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")):
+        return None
+    ends = frappe.db.get_single_value("PARIS Settings", "setup_load_mode_expires")
+    if setup_load_expired():
+        return f"WARNING: the setup load mode is still switched on although it ended on {ends}; the daily job switches it off."
+    return ("WARNING: the setup load mode is ON" + (f" (it switches itself off on {ends})" if ends else " (no end date yet)")
+            + ": the initial data load (customer credit limits, a POS Profile's first limits) needs no typed reason while it is on. "
+              "Switch it off when the setup is done.")
+
+
 @frappe.whitelist(methods=["GET", "POST"])
 def daily_exceptions(day: str | None = None):
     """The owner's report for one day (default: today so far)."""
     frappe.only_for(READERS) if is_reader() else _only_owner()
     d = getdate(day or nowdate())
     rows = collect(d)
-    mutual = mutual_approvals(rows)
-    return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual,
-            "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode"))}
+    mutual, window = mutual_for(d, rows)
+    warning = setup_mode_warning()
+    return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual, "mutual_window_days": window,
+            "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
+            "setup_load_mode_expires": str(frappe.db.get_single_value("PARIS Settings", "setup_load_mode_expires") or "") or None,
+            "warnings": [warning] if warning else []}
 
 
 def _write_digest(d):
     rows = collect(d)
-    mutual = mutual_approvals(rows)
+    mutual, window = mutual_for(d, rows)
+    warning = setup_mode_warning()
     values = {"rows": json.dumps(rows, default=str, ensure_ascii=False, indent=1), "row_count": len(rows),
               "mutual_approvals": json.dumps(mutual, default=str, ensure_ascii=False, indent=1), "mutual_count": len(mutual),
-              "generated_on": now_datetime(), "generated_by": frappe.session.user}
+              "mutual_window_days": window, "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
+              "warnings": warning, "generated_on": now_datetime(), "generated_by": frappe.session.user}
     name = frappe.db.get_value(DIGEST, {"day": d}, "name", for_update=True)
     doc = frappe.get_doc(DIGEST, name) if name else frappe.get_doc(dict(values, doctype=DIGEST, day=d))
     doc.update(values)
@@ -178,6 +217,10 @@ def scheduled_digest():
     """Scheduler entry (hooks.scheduler_events): the digest of the day that has just ended."""
     name = build_digest(add_days(nowdate(), -1))
     frappe.db.commit()  # nosemgrep: a scheduled job commits its own work
+    # review 8 R8-4: after the digest (which warns while the mode is on), a setup load mode past its end date is switched off
+    from paris_erp.limits import expire_setup_load_mode
+
+    expire_setup_load_mode()
     return name
 
 

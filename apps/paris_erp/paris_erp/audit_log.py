@@ -23,3 +23,34 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
     doc.flags.paris_audit_log = True
     doc.insert()
     return doc.name
+
+
+def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None):
+    """Queue a PARIS Audit Log row for the end of the request (flush_deferred, hooks.after_request). For a refusal: the
+    refusal rolls the request's transaction back and a document hook cannot commit, so the record of the refused attempt is
+    written after the response is built, in its own commit."""
+    pend = getattr(frappe.local, "paris_deferred_logs", None)
+    if pend is None:
+        pend = frappe.local.paris_deferred_logs = []
+    pend.append({"user": frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
+                 "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details})
+
+
+def flush_deferred(response=None, request=None):
+    pend = getattr(frappe.local, "paris_deferred_logs", None)
+    if not pend:
+        return
+    frappe.local.paris_deferred_logs = []
+    try:
+        for p in pend:
+            user = frappe.session.user
+            try:
+                frappe.session.user = p["user"]          # the log row names the person who tried
+                log(p["event"], p["reference_doctype"], p["reference_name"], reason=p["reason"], pos_profile=p["pos_profile"],
+                    branch=p["branch"], details=p["details"])
+            finally:
+                frappe.session.user = user
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt survives the refusal
+    except Exception:
+        frappe.db.rollback()
+        frappe.log_error(title="PARIS Audit Log: deferred row not recorded")

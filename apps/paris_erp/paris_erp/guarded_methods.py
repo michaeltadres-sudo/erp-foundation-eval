@@ -21,6 +21,17 @@ BALANCE_METHODS = (
     "erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get",
     "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details",
     "erpnext.selling.page.sales_funnel.sales_funnel.get_funnel_data",
+    # Review 8 R8-3: ERPNext 16's Customer Overview (sums of base_net_total, receivables, outstanding, credit used)
+    "erpnext.selling.doctype.customer.customer_overview.get_customer_overview",
+    "erpnext.selling.doctype.customer.customer_overview.get_customer_receivables",
+)
+
+# Review 8 R8-3: DOCUMENT methods (self) a blind cashier reaches through run_doc_method on a document he can read (a Sales
+# Invoice, also one he makes up in the request): they read other parties' money outside permissions. Refused to a blind
+# user at before_request (blind.doc_method_of); the scan (tests/paris/scan_aggregates.py, "docmethods") finds them.
+BLIND_DOC_METHODS = (
+    "erpnext.controllers.accounts_controller.AccountsController.set_advances",           # Payment Entry / Journal Entry advances of the customer
+    "erpnext.accounts.doctype.sales_invoice.sales_invoice.SalesInvoice.add_timesheet_data",   # billing amounts of a project's timesheets
 )
 
 # Refused to every branch-restricted user (cashier, branch manager): they insert with ignore_permissions.
@@ -31,6 +42,8 @@ BRANCH_REFUSED_METHODS = (
     "frappe.desk.doctype.number_card.number_card.create_number_card",
     "frappe.desk.doctype.number_card.number_card.create_report_number_card",
     "frappe.desk.doctype.number_card.number_card.add_card_to_dashboard",
+    # D-033 (R8-8): sums the whole company's sales from Sales Invoice (the Company form's Sales graph): owner only
+    "frappe.utils.goal.get_monthly_goal_graph_data",
 )
 
 # __onload keys that carry money aggregates (set_onload scan): removed for a blind cashier by blind.strip_onload.

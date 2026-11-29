@@ -26,6 +26,7 @@ import frappe
 from frappe import _
 
 from paris_erp import branch as B
+from paris_erp import child_guard
 from paris_erp import guarded_methods as G
 
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
@@ -129,6 +130,20 @@ def method_of(path, fd):
     return cmd if isinstance(cmd, str) else ""
 
 
+BLIND_DOC_METHOD_NAMES = {m.rsplit(".", 1)[1] for m in G.BLIND_DOC_METHODS}
+
+
+def doc_method_of(path, cmd, fd):
+    """The document method a request runs: run_doc_method (/api/method, /api/v1/method, /api/v2/method: form_dict.method)
+    or /api/v2/document/<doctype>/<name>/method/<method>."""
+    if cmd == "run_doc_method":
+        m = fd.get("method")
+        return m if isinstance(m, str) else ""
+    if path.startswith("/api/v2/document/") and "/method/" in path:
+        return unquote(path.rsplit("/method/", 1)[1]).strip("/")
+    return ""
+
+
 def _doctype_of(path, fd):
     dt = fd.get("doctype") or fd.get("ref_doctype")
     for prefix in RESOURCE_PREFIXES:
@@ -206,7 +221,8 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 # a lower-level write of them silently; a request that would change one is refused explicitly instead.
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
+                   "setup_load_mode_days", "mutual_approval_window_days")
 
 
 def _limit_change(path, fd):
@@ -280,6 +296,11 @@ def check_method(cmd, fd, user=None):
     if cmd in G.BRANCH_REFUSED_METHODS:     # review 7: inserts with ignore_permissions; not for branch staff
         frappe.local.message_log = []
         frappe.throw(_("[PERMISSION] {0} is not open to branch staff.").format(cmd), frappe.PermissionError)
+    if cmd == "frappe.desk.notifications.get_open_count" and fd.get("doctype") == "Company":
+        # D-033 (R8-8): the Company form's transaction counts and per-day history are company-wide: owner only
+        frappe.local.message_log = []
+        frappe.throw(_("[COMPANY_FIGURES] The company-wide transaction counts are for the owner only; a branch user sees counts "
+                       "within his own branch / shift."), frappe.PermissionError)
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
     if cmd in CLOSING_HELPERS:
@@ -312,14 +333,16 @@ def strip_onload(doc, method=None):
 
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
+    request = getattr(frappe.local, "request", None)
+    path = (getattr(request, "path", "") or "") if request else ""
+    if request is not None and path.startswith("/api/"):
+        child_guard.route(path, request.method)       # review 8 R8-1: for every user, Administrator included
     try:
         user = frappe.session.user
     except AttributeError:
         return
     if not user or user in ("Guest", "Administrator"):
         return
-    request = getattr(frappe.local, "request", None)
-    path = (getattr(request, "path", "") or "") if request else ""
     if not (path.startswith("/api/") or path.startswith("/printview")):
         return
     fd = frappe.local.form_dict or {}
@@ -337,6 +360,9 @@ def before_request():
     check_method(cmd, fd, user)
     if not is_blind(user):
         return
+    docm = doc_method_of(path, cmd, fd)
+    if docm and docm in BLIND_DOC_METHOD_NAMES:     # review 8 R8-3: document methods reached through run_doc_method
+        _refuse(_("Document method {0}").format(docm))
     dt = _doctype_of(path, fd)
     if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
         _refuse(_("Printing a {0}").format(dt))
