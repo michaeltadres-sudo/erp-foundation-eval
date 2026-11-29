@@ -134,7 +134,38 @@ def workflow_state_count(**kwargs):
 
 @frappe.whitelist(methods=["GET", "POST"])
 def notifications_open_count(**kwargs):
-    return _guarded_original(GUARDED[17], kwargs)
+    return _branch_counts(_guarded_original(GUARDED[17], kwargs), kwargs)
+
+
+def _branch_counts(result, kwargs):
+    """Review 9 R9-4: ERPNext counts the documents linked to a document with frappe.get_all (no permission filter) and adds the
+    doctype's per-day timeline over all documents. For a branch-restricted user every count is re-counted with frappe.get_list
+    (his own branch's documents only) and the timeline is removed."""
+    from paris_erp import branch as B
+
+    user = frappe.session.user
+    if not isinstance(result, dict) or user in ("Administrator", "Guest") or not B.is_restricted(user):
+        return result
+    from frappe.desk.notifications import get_filters_for
+
+    name = kwargs.get("name") or (frappe.local.form_dict or {}).get("name")
+    count = result.get("count")
+    if isinstance(count, dict):
+        for entry in count.get("external_links_found") or []:
+            dt, field = entry.get("doctype"), entry.get("fieldname")
+            if not dt or not field or not name:
+                entry["count"] = entry["open_count"] = 0
+                continue
+            try:
+                filters = {field: name}
+                entry["count"] = len(frappe.get_list(dt, filters=filters, pluck="name", limit_page_length=100))
+                open_filters = get_filters_for(dt)
+                entry["open_count"] = len(frappe.get_list(dt, filters=dict(filters, **open_filters), pluck="name", limit_page_length=100)) if open_filters else 0
+            except Exception:  # noqa: BLE001  (a doctype the user may not read: no count)
+                entry["count"] = entry["open_count"] = 0
+        count["external_links_found"] = [e for e in (count.get("external_links_found") or [])]
+    result.pop("timeline_data", None)
+    return result
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -165,3 +196,4 @@ def _make_wrapper(original):
 # Review 7: the balance methods and the chart / card creators, one wrapper each (names from guarded_methods.wrapper_name)
 for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS:
     globals()[G.wrapper_name(_m)] = _make_wrapper(_m)
+
