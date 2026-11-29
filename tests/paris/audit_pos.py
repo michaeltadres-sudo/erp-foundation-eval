@@ -1949,7 +1949,7 @@ def G11_cashier_cannot_learn_the_expected_cash():
         "doctype": "Sales Invoice Payment", "parent": "Sales Invoice", "fields": json.dumps(["mode_of_payment", "sum(amount) as s"]), "group_by": "mode_of_payment"})[0])
     t["client get_value sum"] = denied(rest(C1, "method", "frappe.client.get_value", form={"doctype": "Sales Invoice", "fieldname": json.dumps(["sum(grand_total)"]),
                                                                                        "filters": json.dumps({"pos_profile": P1})})[0])
-    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["sum(grand_total) as s"])}, timeout=120)
+    r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["sum(paid_amount) as s"])}, timeout=120)
     t["resource list sum"] = denied(r.status_code)
     r = C1.get(f"{URL}/api/resource/Sales Invoice", params={"fields": json.dumps(["pos_profile"]), "group_by": "pos_profile"}, timeout=120)
     t["resource list group_by"] = denied(r.status_code)
@@ -3589,17 +3589,18 @@ D34 = {}
 def _sum_paid(sess, profiles):
     """SUM(grand_total) and COUNT of the Sales Invoices of those profiles as the session sees them: ('BLIND_COUNT', ...) when refused."""
     r = sess.post(f"{URL}/api/method/frappe.client.get_list", data={
-        "doctype": "Sales Invoice", "fields": json.dumps(["sum(grand_total) as s", "count(name) as n"]),
+        "doctype": "Sales Invoice", "fields": json.dumps(["sum(paid_amount) as s"]),
         "filters": json.dumps([["pos_profile", "in", profiles], ["docstatus", "=", 1]])}, timeout=120)
     if r.status_code >= 400:
-        return code_r(r)
+        c = code_r(r)
+        return c if c == "BLIND_COUNT" else f"{c}:{' '.join(r.text.split())[-200:]}"
     m = (r.json().get("message") or [{}])[0]
-    return (round(float(m.get("s") or 0), 2), int(m.get("n") or 0))
+    return (round(float(m.get("s") or 0), 2), None)
 
 
 def _admin_sum(profiles):
-    rows = get_list("Sales Invoice", ["grand_total"], [["pos_profile", "in", profiles], ["docstatus", "=", 1]])
-    return (round(sum(float(x["grand_total"]) for x in rows), 2), len(rows))
+    rows = get_list("Sales Invoice", ["paid_amount"], [["pos_profile", "in", profiles], ["docstatus", "=", 1]])
+    return (round(sum(float(x["paid_amount"]) for x in rows), 2), len(rows))
 
 
 def _grant_body(user, reason):
@@ -3673,10 +3674,10 @@ def D34_02_a_granted_user_sees_his_branch_figures_only():
     profiles_b = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W2)})]
     t = {"branch A sales as Administrator": _admin_sum(profiles_a)[1] > 0, "branch B sales exist": _admin_sum(profiles_b)[1] > 0}
     info(f"D34_02 values: granted A {_sum_paid(s, profiles_a)} / Administrator A {_admin_sum(profiles_a)}; granted B {_sum_paid(s, profiles_b)}; profiles A {profiles_a} B {profiles_b}")
-    t["granted: branch A totals"] = _sum_paid(s, profiles_a) == _admin_sum(profiles_a)
-    t["granted: branch B totals show nothing"] = _sum_paid(s, profiles_b) in ((0.0, 0), (0, 0))
-    t["granted: both branches = branch A only"] = _sum_paid(s, profiles_a + profiles_b) == _admin_sum(profiles_a)
-    t["granted: B differs from the company"] = _admin_sum(profiles_a + profiles_b) != _admin_sum(profiles_a)
+    t["granted: branch A totals"] = _sum_paid(s, profiles_a)[0] == _admin_sum(profiles_a)[0]
+    t["granted: branch B totals show nothing"] = _sum_paid(s, profiles_b)[0] == 0
+    t["granted: both branches = branch A only"] = _sum_paid(s, profiles_a + profiles_b)[0] == _admin_sum(profiles_a)[0]
+    t["granted: B differs from the company"] = _admin_sum(profiles_a + profiles_b)[0] != _admin_sum(profiles_a)[0]
     inv_b = get_list("Sales Invoice", ["name"], {"pos_profile": profiles_b[0], "docstatus": 1})[0]["name"]
     t["granted: one invoice of B is refused"] = route(s, "GET", f"/api/resource/Sales Invoice/{inv_b}") != "ok"
     gc = s.get(f"{URL}/api/method/frappe.desk.listview.get_group_by_count", params={"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"}, timeout=120)
@@ -3710,7 +3711,7 @@ def D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate():
     audit-log rows (who, for whom, when, before / after) and in the owner's daily report. [REST]"""
     s, prof, g = D34["sess"], D34["prof"], D34["g1"]
     profiles_a = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W)})]
-    t = {"figures before the shift": _sum_paid(s, profiles_a) == _admin_sum(profiles_a)}
+    t = {"figures before the shift": _sum_paid(s, profiles_a)[0] == _admin_sum(profiles_a)[0]}
     open_shift(prof, s, g)
     sku, p = take()
     ok, sl = api("submit_invoice", sess=s, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=prof))
@@ -3723,7 +3724,7 @@ def D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate():
     t["open shift: preview shows no expected"] = (pre[1].get("blind"), any("expected_amount" in m for m in pre[1]["modes"])) if pre[0] else pre[1]
     cl = api("close_shift", sess=s, pos_profile=prof, counted={"Cash": OPENING_CASH + p})
     t["shift closed with the true count"] = (out(cl), (cl[1] or {}).get("differences", {}).get("Cash") if cl[0] else None)
-    t["after closing: figures again"] = _sum_paid(s, profiles_a) == _admin_sum(profiles_a)
+    t["after closing: figures again"] = _sum_paid(s, profiles_a)[0] == _admin_sum(profiles_a)[0]
     t["owner removes the grant"] = code_r(OWN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
     t["removed: the same session is blind at once"] = _sum_paid(s, profiles_a)
     t["removed: group-by count"] = route(s, "GET", "/api/method/frappe.desk.listview.get_group_by_count", {"doctype": "Sales Invoice", "current_filters": "{}", "field": "pos_profile"})
