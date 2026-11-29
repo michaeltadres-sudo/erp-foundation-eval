@@ -36,3 +36,15 @@ exports the cashier's invoice ids and amounts; get_html_and_style doc+name print
 Test defects fixed after this run: D02 expected sm2 to read Sales Invoices (ERPNext gives System Manager no such permission) and looked
 only at total_monthly_sales (0.0 in CI) - the run log shows download_template exporting transactions_annual_history
 {"1795910400.0": 3, "1795996800.0": 98} to sm2 and Administrator; G02 item counts were not separated by branch.
+
+### Run 46320256053 (app c3da39c, regression=yes, tests @ 4fa7308) = rerun confirming every FAIL of 46318754840
+paris_audit 139/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1 (F01 not tested, as on the developer's run); RESULT paris_review10 pass=5 fail=9 not_tested=0 blocked=0.
+Same FAILs as the first run (X01, O01, O02, D01, D03, G02 linked_with part, P01) plus D02 and D04 (new / fixed checks):
+- D02: download_template(doctype=Company, export_records=all) gives sm2 AND Administrator the Company's transactions_annual_history
+  {"1795910400.0": 3, "1795996800.0": 98} (company-wide transaction counts per day). Print routes: see the final run's evidence line.
+- D04: Administrator gets the full Sales Register (invoices of both branches) by inserting a Prepared Report through REST + download_attachment,
+  and through an Auto Email Report + download, while query_report.run / make_prepared_report refuse him. sm2: refused by ERPNext's report
+  roles (Sales Register is not readable by System Manager alone); sm3 with a self-given Accounts User (D01) reads every report anyway.
+- G02 item helpers: no leak once separated by branch (test-defect fix confirmed). The leaks are linked_with.get (hidden_count 2 of the other
+  branch's invoices, 4 Payment Ledger Entries) and get_submitted_linked_docs (the other branch's invoice NAMES), for a BR4 branch manager.
