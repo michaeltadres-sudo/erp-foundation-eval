@@ -13,7 +13,14 @@ from frappe.model.document import Document
 from frappe.utils import now_datetime
 
 from paris_erp import audit_log
+from paris_erp import branch as B
 from paris_erp.owner import is_owner
+
+
+def _branch_of(user):
+    """The branch the grant is about (the warehouse of the first POS Profile that lists the user); the report row needs one."""
+    profiles = B.profiles_of_user(user)
+    return (B.branch_of_profile(profiles[0]) if profiles else None) or "(not listed on a POS Profile)"
 
 
 def _only_owner(what, doc):
@@ -21,8 +28,11 @@ def _only_owner(what, doc):
         return
     if is_owner(frappe.session.user):
         return
-    audit_log.defer("control_change_refused", doc.doctype, doc.name or doc.get("user"), reason=what,
-                    details={"control": "PARIS Figures Grant", "attempt": what})
+    user = doc.name or doc.get("user")
+    has = bool(user) and bool(frappe.db.exists(doc.doctype, user))
+    audit_log.defer("control_change_refused", doc.doctype, user, reason=what,
+                    details={"control": "PARIS Figures Grant", "attempt": what, "user": user,
+                             "before": {"may_see_figures": int(has)}, "after": {"may_see_figures": 0 if what == "removal" else 1}})
     frappe.throw(_("[OWNER_ONLY] Only the designated owner account grants or removes the right to see sales figures ({0}).").format(what),
                  frappe.PermissionError)
 
@@ -46,13 +56,13 @@ class PARISFiguresGrant(Document):
 
     def on_update(self):
         before = self.get_doc_before_save()
-        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason,
+        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason, branch=_branch_of(self.user),
                       details={"action": "granted" if before is None else "changed", "user": self.user, "granted_by": frappe.session.user,
                                "before": {"may_see_figures": 0 if before is None else 1}, "after": {"may_see_figures": 1}})
 
     def on_trash(self):
         _only_owner("removal", self)
-        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason,
+        audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason, branch=_branch_of(self.user),
                       details={"action": "removed", "user": self.user, "removed_by": frappe.session.user, "granted_by": self.granted_by,
                                "before": {"may_see_figures": 1}, "after": {"may_see_figures": 0}})
 

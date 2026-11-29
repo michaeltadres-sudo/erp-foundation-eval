@@ -3738,6 +3738,7 @@ def D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate():
                 for x in audit_logs(event="figures_grant", reference_name=g))
     t["log: granted and removed with before / after"] = [(a, b, c) for _r, a, b, c in lg]
     t["log: who granted"] = sorted({json.loads(x["details"]).get("granted_by") or json.loads(x["details"]).get("removed_by") for x in audit_logs(event="figures_grant", reference_name=g)})
+    t["log rows name the branch"] = sorted({x["branch"] for x in audit_logs(event="figures_grant", reference_name=g)}) == [wh(W)]
     t["log rows have the owner as the user"] = sorted({x["user"] for x in audit_logs(event="figures_grant", reference_name=g)})
     rep = [x for x in _today_rows() if x.get("event") == "figures_grant" and x.get("reference_name") == g]
     t["owner's report shows both"] = len(rep) >= 2
@@ -3751,7 +3752,7 @@ def D34_03_the_drawer_he_is_closing_stays_blind_and_a_removal_is_immediate():
         "removed: the same session is blind at once": "BLIND_COUNT", "removed: group-by count": "BLIND_COUNT", "grant row gone": True,
         "log: granted and removed with before / after": [("granted", {"may_see_figures": 0}, {"may_see_figures": 1}),
                                                           ("removed", {"may_see_figures": 1}, {"may_see_figures": 0})],
-        "log: who granted": [AOWN], "log rows have the owner as the user": [AOWN], "owner's report shows both": True, "refused attempts are logged": True})
+        "log: who granted": [AOWN], "log rows name the branch": True, "log rows have the owner as the user": [AOWN], "owner's report shows both": True, "refused attempts are logged": True})
 
 
 @test
