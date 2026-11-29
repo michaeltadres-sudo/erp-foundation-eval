@@ -119,6 +119,13 @@ jobs:
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
+      - name: Developer's audit suite, taken from the app commit under review (creates the TEST modes of payment / roles the review files need; regression evidence)
+        if: always()
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+        run: |
+          if [ -n "$APP_COMMIT" ]; then git show FETCH_HEAD:tests/paris/audit_pos.py > tests/paris/audit_pos.py && echo "INFO review9 audit_pos.py from $APP_COMMIT"; fi
+          python3 tests/paris/audit_pos.py
       - name: Independent review 8 attacks, UNCHANGED from paris-review2 @ efda027 (regression; K03 / S02 still carry the pre-D-033 expectation)
         if: always()
         run: python3 tests/paris/review8_attacks.py
