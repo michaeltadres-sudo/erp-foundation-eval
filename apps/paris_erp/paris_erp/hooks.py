@@ -76,7 +76,9 @@ doc_events = {
         "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
     },
     "User": {
-        "validate": "paris_erp.roles.validate_user",
+        "validate": ["paris_erp.roles.validate_user", "paris_erp.owner_guard.validate_user"],
+        "on_trash": "paris_erp.owner_guard.on_trash",           # review 9 R9-2
+        "before_rename": "paris_erp.owner_guard.before_rename",  # review 9 R9-2 / R9-3
     },
     "Role Profile": {
         "validate": "paris_erp.roles.validate_role_profile",

@@ -28,6 +28,7 @@ from frappe import _
 from paris_erp import branch as B
 from paris_erp import child_guard
 from paris_erp import guarded_methods as G
+from paris_erp import owner_guard
 
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
@@ -363,11 +364,13 @@ def before_request():
         user = frappe.session.user
     except AttributeError:
         return
+    fd = frappe.local.form_dict or {}
+    if user and user != "Guest" and request is not None:
+        owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
     if not user or user in ("Guest", "Administrator"):
         return
     if not (path.startswith("/api/") or path.startswith("/printview")):
         return
-    fd = frappe.local.form_dict or {}
     cmd = method_of(path, fd)
     if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
             and _limit_change(path, fd)):

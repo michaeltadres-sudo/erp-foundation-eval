@@ -10,8 +10,20 @@ EVENTS = ("pos_exception", "cross_branch_approval", "return_approval", "return_a
           "cash_limit_approval")
 
 
+def impersonator():
+    """Review 9 R9-2: the real person of an impersonation session (frappe stores him in the session data), else None."""
+    try:
+        return (frappe.session.data or {}).get("impersonated_by") or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def log(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None):
     user = frappe.session.user
+    real = impersonator()
+    if real and real != user:           # the row names the real actor; the account he acts as is in the details
+        details = dict(details or {}, impersonated_by=real, acting_as=user)
+        user = real
     doc = frappe.get_doc({
         "doctype": "PARIS Audit Log", "event": event, "user": user,
         "roles": ", ".join(sorted(r for r in frappe.get_roles(user) if r not in ("All", "Guest", "Desk User")))[:1000],
@@ -29,7 +41,10 @@ def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_p
     """Queue a PARIS Audit Log row for the end of the request (flush_deferred, hooks.after_request). For a refusal: the
     refusal rolls the request's transaction back and a document hook cannot commit, so the record of the refused attempt is
     written after the response is built, in its own commit."""
-    row = {"user": frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
+    real = impersonator()
+    if real and real != frappe.session.user:
+        details = dict(details or {}, impersonated_by=real, acting_as=frappe.session.user)
+    row = {"user": real or frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
            "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details}
     if not getattr(frappe.local, "request", None) and not (frappe.flags.in_test or frappe.flags.in_install or frappe.flags.in_migrate):
         # No request means no after_request (a Data Import or other background job): the surrounding work rolls back on the refusal,

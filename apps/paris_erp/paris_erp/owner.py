@@ -25,7 +25,16 @@ def owner_account():
     return frappe.db.get_single_value(SETTINGS, "owner_account") or None
 
 
+def _impersonated():
+    try:
+        return bool((frappe.session.data or {}).get("impersonated_by"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def is_owner(user=None):
     user = user or frappe.session.user
+    if user == frappe.session.user and _impersonated():
+        return False        # review 9 R9-2: somebody acting as the owner account (an impersonation session) is not the owner
     designated = owner_account()
     return user == designated if designated else user == "Administrator"
