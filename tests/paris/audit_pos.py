@@ -3672,6 +3672,7 @@ def D34_02_a_granted_user_sees_his_branch_figures_only():
     profiles_a = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W)})]
     profiles_b = [x["name"] for x in get_list("POS Profile", ["name"], {"warehouse": wh(W2)})]
     t = {"branch A sales as Administrator": _admin_sum(profiles_a)[1] > 0, "branch B sales exist": _admin_sum(profiles_b)[1] > 0}
+    info(f"D34_02 values: granted A {_sum_paid(s, profiles_a)} / Administrator A {_admin_sum(profiles_a)}; granted B {_sum_paid(s, profiles_b)}; profiles A {profiles_a} B {profiles_b}")
     t["granted: branch A totals"] = _sum_paid(s, profiles_a) == _admin_sum(profiles_a)
     t["granted: branch B totals show nothing"] = _sum_paid(s, profiles_b) in ((0.0, 0), (0, 0))
     t["granted: both branches = branch A only"] = _sum_paid(s, profiles_a + profiles_b) == _admin_sum(profiles_a)
