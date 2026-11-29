@@ -38,6 +38,43 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
+
+- **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice
+  Reference, Payment Entry Reference, Journal Entry Account, POS Profile User ...) is never written on its own: `child_guard.route`
+  refuses POST / PUT / PATCH / DELETE on `/api/resource/`, `/api/v1/resource/` and `/api/v2/document/` for any child doctype, and a `"*"`
+  hook (`child_guard.refuse_alone`, before_insert / validate / before_update_after_submit / on_trash) refuses a child row saved
+  without its parent's save (`frappe.client.insert`, `set_value`, `delete`, bulk routes); error `[CHILD_ROW_ALONE]`. The one
+  allow-listed child is `DefaultValue`. A row saved with its parent has the parent's `creation`; a row inserted on its own does not, so
+  the server's expected cash (`drawer.trusted_payments`, `trusted_opening`, used by `shift_summary`, `close_shift` and the cash
+  difference) counts only rows of a submitted parent that were saved with it: a row already in the database that was written some
+  other way moves no figure.
+- **R8-2.** `POS Profile User` rows are validated on their own (`roles.validate_pos_profile_user`): the allow-list (D-032 (2)) and the
+  cashier-is-never-an-accountant rule.
+- **R8-3.** `customer_overview.get_customer_overview` / `get_customer_receivables` are balance methods (refused to a blind cashier);
+  document methods reachable through `run_doc_method` and `/api/v2/document/<dt>/<name>/method/<m>` are scanned (`docmethods` in
+  `tests/paris/scan_aggregates.py`) and `set_advances` / `add_timesheet_data` are refused to a blind user. The scan follows helper calls
+  one level. Every baseline hit has a reason (category + one line), checked by `aggregate_scan_check.py`.
+- **R8-4 setup load mode.** The mode is stored in the daily digest with a warning while it is on; the install-time switch-on is a log
+  row; it ends by itself after `setup_load_mode_days` (default 14) days: past its end date it counts as off at once and the daily job
+  switches it off with a log row. Only the designated owner switches it on again or extends it.
+- **R8-5.** A PARIS Exceptions Digest is never deleted, by anyone (Administrator included).
+- **R8-6.** Mutual approvals count `approved` decisions only (a rejection is never half of a pair) inside a rolling window
+  (`mutual_approval_window_days`, default 7).
+- **R8-7.** A Role Profile edit that would give a listed user a role outside the allow-list fails in the editor's request and
+  leaves a `control_change_refused` row in the log (written after the request, since the failed request rolls back).
+- **R8-8 (D-033).** The company-wide figures of the Company (`transactions_annual_history`, `total_monthly_sales`,
+  `sales_monthly_history`) are permission level 1, readable by System Manager / PARIS Owner only; `get_open_count` for Company and
+  `frappe.utils.goal.get_monthly_goal_graph_data` are refused to branch users. Counts inside a branch / shift scope stay.
+- **R8-9 (D-033) owner account.** PARIS Settings `owner_account` (Link to User, permission level 1). The exemption from the POS
+  Profile allow-list, from the cashier-role rules and from the setup-mode restrictions belongs to this account only
+  (`paris_erp.owner.is_owner`); System Manager or Administrator alone grants nothing. Setting or changing it needs a reason and is
+  logged. **Safe default on a fresh install** (no owner set): only `Administrator` is the owner, it alone may set `owner_account`,
+  once; afterwards only the designated owner changes it (`[OWNER_ONLY]` for everyone else). **Lost account:** a System Manager cannot
+  recover it through the desk; on the server, `bench --site <site> execute frappe.db.set_single_value --args "['PARIS Settings','owner_account','']"`
+  (a bench operator, logged in the server's own history) resets it so that Administrator is the owner again, then designate again.
+  Review 8's K03 / S02 expectation that a second System Manager is exempt is superseded by D-033 and fails by design.
+
 ## Owner decision D-032, 29 Nov 2026 00:14 — implementation on `paris-audit`
 1. **Blind count: strong, not absolute; scan after every update.** `tests/paris/scan_aggregates.py` scans the
    installed frappe / erpnext (whitelisted methods building aggregates from a doctype / chart / card, balance /
