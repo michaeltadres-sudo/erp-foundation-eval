@@ -212,7 +212,12 @@ METHOD_PREFIXES = ("/api/method/", "/api/v1/method/", "/api/v2/method/")
 
 def method_of(path, fd):
     """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
-    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd."""
+    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd.
+    Review 10 R10-2: frappe/app.py runs form_dict.cmd BEFORE it routes an /api/ path, so a request that carries cmd runs THAT method whatever its
+    path and verb: cmd wins, and the path then says nothing about what the request does (see by_cmd)."""
+    cmd = fd.get("cmd")
+    if isinstance(cmd, str) and cmd:
+        return cmd
     for prefix in METHOD_PREFIXES:
         if path.startswith(prefix):
             rest = unquote(path[len(prefix):]).strip("/")
@@ -227,8 +232,12 @@ def method_of(path, fd):
                 except Exception:  # noqa: BLE001  (an unknown doctype: Frappe refuses the call itself)
                     return rest
             return rest
-    cmd = fd.get("cmd")
-    return cmd if isinstance(cmd, str) else ""
+    return ""
+
+
+def by_cmd(fd):
+    """True when Frappe runs form_dict.cmd for this request (R10-2): the path is then not what the request does."""
+    return bool((fd or {}).get("cmd"))
 
 
 BLIND_DOC_METHOD_NAMES = {m.rsplit(".", 1)[1] for m in G.BLIND_DOC_METHODS}
@@ -465,10 +474,11 @@ def before_request():
     except AttributeError:
         return
     fd = frappe.local.form_dict or {}
+    rpath = "" if by_cmd(fd) else path      # R10-2: with cmd= the path names nothing the request runs (doctype / document-method / count routes)
     if user and user != "Guest" and request is not None:
         owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
     if user and user != "Guest" and (path.startswith("/api/") or path.startswith("/printview") or fd.get("cmd")) and owner_only_figures(user):
-        company_wide_guard(path, fd, method_of(path, fd))                      # D-036
+        company_wide_guard(rpath, fd, method_of(path, fd))                      # D-036
     if not user or user in ("Guest", "Administrator"):
         return
     # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/
@@ -476,7 +486,7 @@ def before_request():
         return
     cmd = method_of(path, fd)
     if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
-            and _limit_change(path, fd)):
+            and _limit_change(rpath, fd)):
         _log_refused_control()
         frappe.local.message_log = []
         frappe.throw(_("[PERMISSION] The PARIS limits and controls (POS Profile limits, PARIS Settings) are set by the owner "
@@ -488,13 +498,13 @@ def before_request():
     check_method(cmd, fd, user)
     if not is_blind(user):
         return
-    docm = doc_method_of(path, cmd, fd)
+    docm = doc_method_of(rpath, cmd, fd)
     if docm and docm in BLIND_DOC_METHOD_NAMES:     # review 8 R8-3: document methods reached through run_doc_method
         _refuse(_("Document method {0}").format(docm))
-    dt = _doctype_of(path, fd)
+    dt = _doctype_of(rpath, fd)
     if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
         _refuse(_("Printing a {0}").format(dt))
     if dt in NO_READ_DOCTYPES:
         _refuse(dt)
-    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(path)) and not sees_branch_figures(user):
+    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(rpath)) and not sees_branch_figures(user):
         _refuse(_("A total or grouping over {0}").format(dt))

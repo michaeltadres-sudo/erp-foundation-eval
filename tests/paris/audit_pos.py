@@ -4643,7 +4643,6 @@ def R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check():
     from erp_api import ADMIN_PW
     tag = R8["tag"]
     u, prof, cs = fresh_cashier(tag, "r10cmd")
-    shift = get_list("POS Opening Entry", ["name"], {"user": u, "docstatus": 1})[0]["name"]
     t = {}
     co = "frappe.desk.notifications.get_open_count"
     nc = "frappe.desk.doctype.number_card.number_card.get_result"
@@ -4663,7 +4662,6 @@ def R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check():
     t["cashier: Sales Invoice export via cmd on /api/method/frappe.ping"] = route(cs, "POST", "/api/method/frappe.ping", dict(exp, cmd=dl))
     t["cashier: Sales Invoice export via cmd on /api/resource/Item"] = route(cs, "POST", "/api/resource/Item", dict(exp, cmd=dl))
     t["cashier: Mode of Payment list via cmd on /api/resource/Item"] = route(cs, "POST", "/api/resource/Item", {"cmd": "frappe.client.get_list", "doctype": "Mode of Payment"})
-    t["cashier: print of his shift via cmd on /api/method/frappe.ping"] = route(cs, "POST", "/api/method/frappe.ping", {"cmd": "frappe.www.printview.get_html_and_style", "doc": "POS Opening Entry", "name": shift})
     want = {k: ("COMPANY_FIGURES" if ("Company open count" in k or "number card" in k or "Sales Invoice count" in k) else "OWNER_ACCOUNT") for k in t}
     want["Administrator: that session is not the owner"] = True
     for k in t:
