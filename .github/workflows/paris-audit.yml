@@ -1,4 +1,7 @@
 name: paris-audit
+# REVIEW 10 (paris-review10): the developer's workflow of paris-audit @ c3da39c, plus the independent review 10 step. With app_commit, the app
+# AND tests/paris/* (all suites incl. review2..9, byte-identical to the reviewers' files, see docs/REVIEW10_FINDINGS.md) come from that commit;
+# only tests/paris/review10_attacks.py comes from this branch. Input regression=no skips review2..8 and the review 3 runtime (fast iteration).
 # INDEPENDENT ADVERSARIAL AUDIT of the PARIS cashier system on the integrated branch paris-audit
 # (paris-erp-app + paris-pos-api + paris-pos-ui). Same pins as paris-pos-api.yml (frappe_docker commit from
 # scripts/demo_up.sh, ERPNext 16.60.0, MariaDB). Manual dispatch only.
@@ -13,12 +16,16 @@ on:
         description: "Install apps/paris_erp from this full commit id instead of the branch head (red evidence). Tests always come from the branch head."
         required: false
         default: ""
+      regression:
+        description: "yes = run every earlier suite (review2..9, review3 runtime); no = audit_pos + review9 + review10 only"
+        required: false
+        default: "yes"
       mutation:
         description: "Mutation test, comma list: no_profile_check, no_return_qty, no_discount_cap, no_uuid_dedupe, no_stock_check"
         required: false
         default: ""
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
-    branches: [paris-audit-never]
+    branches: [paris-review10-never]
     paths:
       - apps/paris_erp/**
       - tests/paris/**
@@ -26,7 +33,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}
   cancel-in-progress: true
 jobs:
   static:
@@ -69,6 +76,12 @@ jobs:
           if [ -n "$APP_COMMIT" ]; then
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
             rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
+            cp tests/paris/review10_attacks.py /tmp/review10_attacks.py
+            git checkout -q FETCH_HEAD -- tests/paris tests/common.py tests/erp_api.py tests/erpnext_load.py data scripts || exit 1
+            cp /tmp/review10_attacks.py tests/paris/review10_attacks.py
+            echo "INFO review10 tests/paris (except review10_attacks.py), tests/common.py, tests/erp_api.py, data, scripts from $APP_COMMIT"
+            git diff --stat FETCH_HEAD -- tests apps | sed 's/^/INFO review10 diff vs app commit: /'
+            for f in tests/paris/review*_attacks.py tests/paris/review3_runtime.py tests/paris/audit_pos.py; do echo "INFO review10 blob $f $(git hash-object $f)"; done
             echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris_audit app code and tests from $(git rev-parse --short HEAD)"
@@ -119,34 +132,50 @@ jobs:
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
-      - name: Developer's audit suite, taken from the app commit under review (creates the TEST modes of payment / roles the review files need; regression evidence)
+      - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
-        env:
-          APP_COMMIT: ${{ inputs.app_commit }}
+        run: python3 tests/paris/audit_pos.py
+      - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review2_attacks.py
+      - name: Independent review 3 attacks (tests/paris/review3_attacks.py, copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review3_attacks.py
+      - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
         run: |
-          if [ -n "$APP_COMMIT" ]; then git show FETCH_HEAD:tests/paris/audit_pos.py > tests/paris/audit_pos.py && echo "INFO review9 audit_pos.py from $APP_COMMIT"; fi
-          python3 tests/paris/audit_pos.py
-      - name: Independent review 8 attacks, UNCHANGED from paris-review2 @ efda027 (regression; K03 / S02 still carry the pre-D-033 expectation)
-        if: always()
+          python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
+          python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
+          for k in $($COMPOSE exec -T redis-queue redis-cli --scan --pattern 'rq:queue:*' | tr -d '\r'); do
+            echo "INFO paris_audit before review3 runtime: $k length $($COMPOSE exec -T redis-queue redis-cli LLEN "$k" | tr -d '\r')"; done
+          echo "INFO paris_audit before review3 runtime: rq workers $($COMPOSE exec -T redis-queue redis-cli SMEMBERS rq:workers | tr -d '\r' | tr '\n' ' ')"
+          python3 tests/paris/review3_runtime.py
+      - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review4_attacks.py
+      - name: Independent review 5 attacks (tests/paris/review5_attacks.py, copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review5_attacks.py
+      - name: Independent review 6 attacks (tests/paris/review6_attacks.py, copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review6_attacks.py
+      - name: Independent review 7 attacks (tests/paris/review7_attacks.py, copied unchanged from paris-review2)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review7_attacks.py
+      - name: Independent review 8 attacks (allow-list routes, manager blind while selling, onload sweep, setup load mode, mutual approvals, legacy-role listed user; paris-review2 only)
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review8_attacks.py
-      - name: Review 8 attacks AS UPDATED BY THE DEVELOPER (file from the app commit; identical to the unchanged file at 3df81d3, K03 / S02 revised at dceb416)
-        if: always()
-        env:
-          APP_COMMIT: ${{ inputs.app_commit }}
-        run: |
-          if [ -n "$APP_COMMIT" ]; then git show FETCH_HEAD:tests/paris/review8_attacks.py > /tmp/review8_dev.py && cp /tmp/review8_dev.py tests/paris/review8_dev_attacks.py; else cp tests/paris/review8_attacks.py tests/paris/review8_dev_attacks.py; fi
-          sed -i 's/Report("paris_review8")/Report("paris_review8_dev")/; s/paris_review8.json/paris_review8_dev.json/' tests/paris/review8_dev_attacks.py
-          python3 tests/paris/review8_dev_attacks.py
-      - name: Review 3 attacks with the developer's fixture edit (file taken from the app commit under review)
-        if: always()
-        env:
-          APP_COMMIT: ${{ inputs.app_commit }}
-        run: |
-          if [ -n "$APP_COMMIT" ]; then git show FETCH_HEAD:tests/paris/review3_attacks.py > tests/paris/review3_attacks.py && echo "INFO review9 review3_attacks.py from $APP_COMMIT"; fi
-          python3 tests/paris/review3_attacks.py
-      - name: Independent review 9 attacks (tests/paris/review9_attacks.py; paris-review9 only)
+      - name: Independent review 9 attacks (R9-1 shift state, R9-2 owner account, R9-3 rename, R9-4 counts, R9-5 cmd route, R9-6 export; tests/paris/review9_attacks.py, copied unchanged from paris-review9)
         if: always()
         run: python3 tests/paris/review9_attacks.py
+      - name: Independent review 10 attacks (tests/paris/review10_attacks.py, paris-review10 only)
+        if: always()
+        run: python3 tests/paris/review10_attacks.py
+      - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bash -c 'cd /home/frappe/frappe-bench/apps && python3 - . frappe erpnext' < tests/paris/scan_aggregates.py > /tmp/scan.json || true
+          python3 tests/paris/aggregate_scan_check.py /tmp/scan.json
       - name: Review 3 screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -154,6 +183,34 @@ jobs:
           name: review3-evidence
           path: evidence/review3_*.png
           if-no-files-found: ignore
+      - name: Scheduled exceptions digest (D-027 B; the scheduler's own entry point, run twice)
+        if: always()
+        run: |
+          bx() { $COMPOSE exec -T backend bench --site frontend execute "$@" 2>&1 | tail -1 | tr -d '\r"'; }
+          hook=$($COMPOSE exec -T backend bench --site frontend execute frappe.get_hooks --args "['scheduler_events']" 2>&1 | tr -d '\r' | grep -c "exceptions_report.scheduled_digest" || true)
+          n1=$(bx paris_erp.exceptions_report.scheduled_digest); c1=$(bx frappe.db.count --args "['PARIS Exceptions Digest']")
+          n2=$(bx paris_erp.exceptions_report.scheduled_digest); c2=$(bx frappe.db.count --args "['PARIS Exceptions Digest']")
+          echo "INFO paris_audit scheduled digest: hook=$hook first=$n1 count=$c1 second=$n2 count=$c2"
+          if [ "$hook" -ge 1 ] && [ -n "$n1" ] && [ "$n1" = "$n2" ] && [ "$c1" = "$c2" ] && echo "$n1" | grep -q '^EXC-'; then
+            echo "CHECK paris_audit scheduled_digest_one_per_day=PASS expected=hook registered, same digest twice, no new digest actual=$n1/$n2 count $c1/$c2"
+          else echo "CHECK paris_audit scheduled_digest_one_per_day=FAIL expected=hook registered, same digest twice, no new digest actual=hook=$hook $n1/$n2 count $c1/$c2"; exit 1; fi
+      - name: Uninstall paris_erp (the app must leave the site cleanly)
+        if: always()
+        run: |
+          # the background queue after the runs (review 3 runtime enables and drives the scheduler): shown, then the
+          # pending jobs are purged so that uninstall-app (which enqueues a job) is not refused with QueueOverloaded
+          # (RQ counts job ids left in a queue list after their jobs expired: show-pending-jobs / purge-jobs see none of them)
+          echo "INFO paris_audit rq workers: $($COMPOSE exec -T redis-queue redis-cli SMEMBERS rq:workers | tr -d '\r' | tr '\n' ' ')"
+          for k in $($COMPOSE exec -T redis-queue redis-cli --scan --pattern 'rq:queue:*' | tr -d '\r'); do
+            n=$($COMPOSE exec -T redis-queue redis-cli LLEN "$k" | tr -d '\r'); echo "INFO paris_audit queue $k length $n"
+            if [ "${n:-0}" -ge 400 ] 2>/dev/null; then $COMPOSE exec -T redis-queue redis-cli DEL "$k" > /dev/null && echo "INFO paris_audit queue $k emptied (CI only)"; fi
+          done
+          $COMPOSE exec -T backend bench --site frontend purge-jobs 2>&1 | tail -3 | sed 's/^/INFO paris_audit purge-jobs: /' || true
+          $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_audit uninstall: /'
+          apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
+          $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_audit installed_apps default: /'
+          if echo "$apps" | grep -q "paris_erp"; then echo "CHECK paris_audit uninstall_app_removed_from_site=FAIL actual=$apps"; exit 1
+          else echo "CHECK paris_audit uninstall_app_removed_from_site=PASS expected=absent actual=$apps"; fi
       - name: Server errors
         if: always()
         run: $COMPOSE logs backend --tail 400 2>&1 | grep -E "Traceback|Error|paris" -A8 | grep -v "GET /api\|POST /api" | tail -80 || true
