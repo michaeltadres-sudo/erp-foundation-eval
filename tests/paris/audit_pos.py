@@ -4347,11 +4347,23 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     t["stale row: the renamed-into id is not granted"] = _state(osess)
     bench("frappe.db.set_value", GRANT_DT, u, "user", u)
     t["restored row: figures again"] = _state(sess)
+    # the grant is bound to the creation time of the user record it was made for (D-036 R9-3: an identifier that is not the name)
+    t["the grant records the creation time of the user record"] = str(get_doc(GRANT_DT, u).get("user_creation")) == str(get_doc("User", u).get("creation"))
+    bench("frappe.db.set_value", GRANT_DT, u, "user_creation", "2001-01-01 00:00:00")
+    t["another record behind the same id (different creation time): not granted"] = _state(sess)
+    bench("frappe.db.set_value", GRANT_DT, u, "user_creation", get_doc("User", u).get("creation"))
+    t["restored: figures again (creation time)"] = _state(sess)
+    before_c = str(get_doc("User", other).get("creation"))
+    R8["sm2"].put(f"{URL}/api/resource/User/{other}", json={"creation": "2001-01-01 00:00:00"}, timeout=120)
+    ADMIN.put(f"{URL}/api/resource/User/{other}", json={"creation": "2001-01-01 00:00:00"}, timeout=120)
+    t["a non-owner cannot change the creation time of a user record"] = str(get_doc("User", other).get("creation")) == before_c
     t["owner account cannot be renamed by Administrator / another System Manager"] = [code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"o.{tag}@test.example"}, timeout=120)) != "ok" for s_ in (ADMIN, R8["sm2"])]
     R.check("D36_04_a_grant_follows_the_person_not_the_user_id", t, {
         "granted: figures": "figures", "Administrator: rename of the granted user": True, "another System Manager: rename of the granted user": True, "the owner: rename of the granted user": True,
         "the user and the grant are unchanged": (True, True), "still figures after the refused renames": "figures", "stale row: the renamed-away id is not granted": "BLIND_COUNT",
         "stale row: the renamed-into id is not granted": "BLIND_COUNT", "restored row: figures again": "figures",
+        "the grant records the creation time of the user record": True, "another record behind the same id (different creation time): not granted": "BLIND_COUNT",
+        "restored: figures again (creation time)": "figures", "a non-owner cannot change the creation time of a user record": True,
         "owner account cannot be renamed by Administrator / another System Manager": [True, True]})
 
 
