@@ -3190,8 +3190,11 @@ def R8_03_pos_profile_user_rows():
         PW[x] = PW[AC1]
         ensure_user(x, roles, PW[x])
     prof = f"TEST AUDIT R8 LIST {tag}"
-    ensure_profile(prof, W, [AC4], AC4)
-    users = [{"user": AC4, "default": 1}]
+    lc = f"aud.r8.lc.{tag}@test.example"
+    PW[lc] = PW[AC1]
+    ensure_user(lc, CASHIER_ROLES, PW[lc])
+    ensure_profile(prof, W, [lc], lc)
+    users = [{"user": lc, "default": 1}]
     t = {}
     for who, sess in (("admin", ADMIN), ("chief accountant", ACCM)):
         for x in (xf, xa):
@@ -3204,7 +3207,7 @@ def R8_03_pos_profile_user_rows():
             r = sess.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users + [{"user": x, "default": 0}]}, timeout=120)
             t[f"{who} {x.split('.')[2]} parent PUT"] = code_r(r)
     t["ever listed"] = sorted(r["user"] for r in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile") if r["user"] in (xf, xa))
-    for x, label in ((xf, "Stock Manager"), (xa, "Accounts User"), (AC4, "a cashier")):
+    for x, label in ((xf, "Stock Manager"), (xa, "Accounts User"), (lc, "a cashier")):
         rc, o = bench("paris_erp.roles.validate_pos_profile_user", kwargs={"doc": {"user": x, "parent": prof, "parenttype": "POS Profile"}})
         t[f"row validator {label}"] = "CASHIER_ROLES" if "[CASHIER_ROLES]" in o else ("CASHIER_NOT_ACCOUNTANT" if "[CASHIER_NOT_ACCOUNTANT]" in o else ("accepted" if rc == 0 and "Traceback" not in o else short_(o)[-120:]))
     info(f"R8_03 {t}")
@@ -3226,7 +3229,8 @@ def R8_04_customer_overview_and_document_methods():
         for label, path in (("v1", f"/api/method/{ov}{m}"), ("v1 versioned", f"/api/v1/method/{ov}{m}"), ("v2", f"/api/v2/method/{ov}{m}")):
             for verb in ("GET", "POST"):
                 t[f"cashier {m} {label} {verb}"] = route(sess, verb, path, {"customer": cust, "company": COMPANY})
-    t["owner control get_customer_overview"] = route(OWN, "GET", f"/api/method/{ov}get_customer_overview", {"customer": cust, "company": COMPANY})
+    from erp_api import S as ADMIN
+    t["unrestricted control (Administrator) get_customer_overview"] = route(ADMIN, "GET", f"/api/method/{ov}get_customer_overview", {"customer": cust, "company": COMPANY})
     for m in ("set_advances", "add_timesheet_data"):
         t[f"cashier run_doc_method {m}"] = route(sess, "POST", "/api/method/run_doc_method", {"dt": "Sales Invoice", "dn": inv, "method": m})
         t[f"cashier run_doc_method docs {m}"] = route(sess, "POST", "/api/method/run_doc_method", {"docs": json.dumps(get_doc("Sales Invoice", inv)), "method": m})
