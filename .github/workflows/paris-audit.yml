@@ -155,6 +155,9 @@ jobs:
       - name: Independent review 9 attacks (R9-1 shift state, R9-2 owner account, R9-3 rename, R9-4 counts, R9-5 cmd route, R9-6 export; tests/paris/review9_attacks.py, copied unchanged from paris-review9)
         if: always()
         run: python3 tests/paris/review9_attacks.py
+      - name: Independent review 10 attacks (R10-1..R10-8; tests/paris/review10_attacks.py, copied unchanged from paris-review10)
+        if: always()
+        run: python3 tests/paris/review10_attacks.py
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

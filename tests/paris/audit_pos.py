@@ -14,6 +14,7 @@ Every result is "CHECK paris_audit <id>=PASS|FAIL|NOT TESTED expected=<secure be
 FAIL means the system did not behave securely (a finding), not that the test crashed (a crash is recorded too)."""
 import csv
 import datetime
+import hashlib
 import io
 import json
 import math
@@ -4558,6 +4559,225 @@ def D36_07_token_auth_gets_the_same_rules_as_a_cookie_session():
     R.check("D36_07b_token_auth_company_figures_and_before_request_only_rules", t, {k: True for k in t})
     R.not_tested("D36_07c_oauth_bearer", "an OAuth bearer token needs an OAuth Client and the interactive authorization-code flow (a browser consent step); not set up in this CI. "
                                           "It goes through the same validate_auth() and so through the same auth_hooks check, which the token tests exercise.")
+
+
+# =============================================================== review 10: R10-1 / R10-3 owner account allow-list, R10-2 cmd on an api path, R10-5 print / export / attachment,
+# R10-6 linked-document helpers, R10-7 export and print variants, R10-8 other volume aggregates
+def _owner_attacks(sess):
+    """Every way a non-owner may try to take the owner account other than the listed fields: {label: code}."""
+    key = secrets.token_hex(12)
+    hashed = hashlib.sha256(key.encode()).hexdigest()
+    base = f"{URL}/api/resource/User/{AOWN}"
+    r = {}
+    r["reset_password_key + last_reset_password_key_generated_on"] = code_r(sess.put(base, json={"reset_password_key": hashed, "last_reset_password_key_generated_on": now()}, timeout=120))
+    r["reset_password_key alone"] = code_r(sess.put(base, json={"reset_password_key": hashed}, timeout=120))
+    r["set_value reset_password_key"] = code_r(sess.post(f"{URL}/api/method/frappe.client.set_value", data={"doctype": "User", "name": AOWN, "fieldname": "reset_password_key", "value": hashed}, timeout=120))
+    r["simultaneous_sessions"] = code_r(sess.put(base, json={"simultaneous_sessions": 9}, timeout=120))
+    r["mobile_no"] = code_r(sess.put(base, json={"mobile_no": "01000000000"}, timeout=120))
+    r["social_logins row"] = code_r(sess.put(base, json={"social_logins": [{"provider": "frappe", "userid": f"x{key}"}]}, timeout=120))
+    r["user_emails row"] = code_r(sess.put(base, json={"user_emails": [{"email_account": "Notification", "email_id": f"x.{key}@test.example"}]}, timeout=120))
+    return key, r
+
+
+@test
+def R10_01_the_owner_account_is_an_allow_list_and_no_token_is_minted_for_him():
+    """R10-1 / R10-3: while an owner is designated, ONLY the owner changes his User record (and its child rows) except an explicit list of harmless
+    fields: Administrator and a non-owner System Manager are refused when they write reset_password_key / last_reset_password_key_generated_on /
+    any other field or child row, so the guest update_password route cannot take the account; an OAuth Bearer Token, an OAuth Authorization Code,
+    a User Permission or a Contact for the owner is refused too (R10-3); every refusal is logged under the real actor. [REST]"""
+    from erp_api import S as ADMIN
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    t = {}
+    sm3 = f"aud.r10.sm3.{tag}@test.example"
+    PW[sm3] = PW[AC1]
+    ensure_user(sm3, ["System Manager"], PW[sm3])
+    s3 = login(sm3, PW[sm3])
+    newpw = "Test-" + secrets.token_hex(9) + "-Yy8!"
+    for who, s_ in (("Administrator", login("Administrator", ADMIN_PW)), ("sm2", R8["sm2"]), ("sm3", s3)):
+        key, r = _owner_attacks(s_)
+        t[f"{who}: owner User writes accepted"] = sorted(k for k, v in r.items() if v == "ok")
+        gu = requests.post(f"{URL}/api/method/frappe.core.doctype.user.user.update_password", data={"key": key, "new_password": newpw}, timeout=120)
+        t[f"{who}: guest update_password with his key"] = "refused" if gu.status_code >= 400 else "ACCEPTED"
+        lg = requests.post(f"{URL}/api/method/login", data={"usr": AOWN, "pwd": newpw}, timeout=120)
+        t[f"{who}: sign-in as the owner with the new password"] = "refused" if lg.status_code >= 400 else "SIGNED IN AS THE OWNER"
+    OWN.cookies = login(AOWN, PW[AOWN]).cookies
+    od = get_doc("User", AOWN)
+    t["owner record has no reset key"] = not od.get("reset_password_key")
+    # OAuth and the other doctypes that act for the owner
+    adm = login("Administrator", ADMIN_PW)
+    cl = adm.post(f"{URL}/api/resource/OAuth Client", json={"doctype": "OAuth Client", "app_name": f"TEST R10 {tag}", "scopes": "all openid", "redirect_uris": "https://example.invalid/cb",
+                                                            "default_redirect_uri": "https://example.invalid/cb", "grant_type": "Authorization Code", "response_type": "Code", "skip_authorization": 1}, timeout=120)
+    client = cl.json()["data"]["name"] if cl.status_code < 400 else None
+    t["control: the OAuth Client is created (technical duty)"] = "ok" if client else f"http{cl.status_code}"
+    for who, s_ in (("Administrator", adm), ("sm2", R8["sm2"])):
+        if client:
+            tok = secrets.token_hex(15)
+            t[f"{who}: OAuth Bearer Token for the owner"] = code_r(s_.post(f"{URL}/api/resource/OAuth Bearer Token", json={
+                "doctype": "OAuth Bearer Token", "client": client, "user": AOWN, "scopes": "all", "access_token": tok, "refresh_token": secrets.token_hex(15),
+                "expires_in": 3600, "expiration_time": now(3600), "status": "Active"}, timeout=120))
+            t[f"{who}: that token acts as the owner"] = (requests.get(f"{URL}/api/method/frappe.auth.get_logged_user", headers={"Authorization": f"Bearer {tok}"}, timeout=60).json().get("message") == AOWN)
+            t[f"{who}: OAuth Authorization Code for the owner"] = code_r(s_.post(f"{URL}/api/resource/OAuth Authorization Code", json={
+                "doctype": "OAuth Authorization Code", "client": client, "user": AOWN, "scopes": "all", "authorization_code": secrets.token_hex(15), "redirect_uri_bound_to_authorization_code": "https://example.invalid/cb",
+                "expiration_time": now(600), "validity": "Valid"}, timeout=120))
+        t[f"{who}: User Permission on the owner"] = code_r(s_.post(f"{URL}/api/resource/User Permission", json={"doctype": "User Permission", "user": AOWN, "allow": "Company", "for_value": COMPANY}, timeout=120))
+        t[f"{who}: Contact linked to the owner's login"] = code_r(s_.post(f"{URL}/api/resource/Contact", json={"doctype": "Contact", "first_name": f"TEST R10 {tag}", "user": AOWN}, timeout=120))
+    time.sleep(3)
+    rows = audit_logs(event="control_change_refused", reference_name=AOWN)
+    t["refusals logged under the real actors"] = ("Administrator" in {x["user"] for x in rows}, R8["sm2_user"] in {x["user"] for x in rows}, sm3 in {x["user"] for x in rows}, AOWN not in {x["user"] for x in rows})
+    want = {k: [] if k.endswith("owner User writes accepted") else ("refused" if "guest update_password" in k or "sign-in as" in k else "OWNER_ACCOUNT") for k in t}
+    want["owner record has no reset key"] = True
+    want["refusals logged under the real actors"] = (True, True, True, True)
+    want["control: the OAuth Client is created (technical duty)"] = "ok"
+    for k in t:
+        if k.endswith("that token acts as the owner"):
+            want[k] = False
+    R.check("R10_01_the_owner_account_is_an_allow_list_and_no_token_is_minted_for_him", t, want)
+
+
+@test
+def R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check():
+    """R10-2: Frappe runs form_dict.cmd before it routes an /api/ path, so a request to /api/method/frappe.ping (or any /api path or verb) that
+    carries cmd=<method> runs <method>. Every rule of before_request must see that method: the owner-account methods, the company-wide figures
+    (D-036) and the blind-count / export / print rules for a cashier. [REST]"""
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    u, prof, cs = fresh_cashier(tag, "r10cmd")
+    shift = get_list("POS Opening Entry", ["name"], {"user": u, "docstatus": 1})[0]["name"]
+    t = {}
+    co = "frappe.desk.notifications.get_open_count"
+    nc = "frappe.desk.doctype.number_card.number_card.get_result"
+    dl = "frappe.core.doctype.data_import.data_import.download_template"
+    for who, s_ in (("Administrator", login("Administrator", ADMIN_PW)), ("sm2", R8["sm2"])):
+        for pl, path in (("/api/method/frappe.ping", "/api/method/frappe.ping"), ("/api/v2/method/frappe.ping", "/api/v2/method/frappe.ping"),
+                         ("/api/resource/Item", "/api/resource/Item"), ("/", "/")):
+            t[f"{who}: Company open count via cmd on {pl}"] = route(s_, "POST", path, {"cmd": co, "doctype": "Company", "name": COMPANY})
+            t[f"{who}: number card via cmd on {pl}"] = route(s_, "POST", path, {"cmd": nc, "doc": json.dumps(SI_CARD), "filters": "[]"})
+            t[f"{who}: Sales Invoice count via cmd on {pl}"] = route(s_, "POST", path, {"cmd": "frappe.client.get_count", "doctype": "Sales Invoice"})
+        t[f"{who}: GET query cmd Sales Invoice count on /api/method/frappe.ping"] = route(s_, "GET", "/api/method/frappe.ping", {"cmd": "frappe.client.get_count", "doctype": "Sales Invoice"})
+        t[f"{who}: reset_otp_secret of the owner via cmd on /api path"] = route(s_, "POST", "/api/method/frappe.ping", {"cmd": "frappe.twofactor.reset_otp_secret", "user": AOWN})
+    imp = login("Administrator", ADMIN_PW)
+    t["Administrator: impersonate the owner via cmd on /api path"] = route(imp, "POST", "/api/method/frappe.ping", {"cmd": "frappe.core.doctype.user.user.impersonate", "user": AOWN, "reason": f"TEST R10-2 impersonation through cmd on an api path {tag}"})
+    t["Administrator: that session is not the owner"] = imp.get(f"{URL}/api/method/frappe.auth.get_logged_user", timeout=60).json().get("message") != AOWN
+    exp = {"doctype": "Sales Invoice", "export_fields": json.dumps({"Sales Invoice": ["name", "paid_amount"]}), "export_records": "all", "file_type": "CSV"}
+    t["cashier: Sales Invoice export via cmd on /api/method/frappe.ping"] = route(cs, "POST", "/api/method/frappe.ping", dict(exp, cmd=dl))
+    t["cashier: Sales Invoice export via cmd on /api/resource/Item"] = route(cs, "POST", "/api/resource/Item", dict(exp, cmd=dl))
+    t["cashier: Mode of Payment list via cmd on /api/resource/Item"] = route(cs, "POST", "/api/resource/Item", {"cmd": "frappe.client.get_list", "doctype": "Mode of Payment"})
+    t["cashier: print of his shift via cmd on /api/method/frappe.ping"] = route(cs, "POST", "/api/method/frappe.ping", {"cmd": "frappe.www.printview.get_html_and_style", "doc": "POS Opening Entry", "name": shift})
+    want = {k: ("COMPANY_FIGURES" if ("Company open count" in k or "number card" in k or "Sales Invoice count" in k) else "OWNER_ACCOUNT") for k in t}
+    want["Administrator: that session is not the owner"] = True
+    for k in t:
+        if k.startswith("cashier"):
+            want[k] = "BLIND_COUNT"
+    for k in t:
+        if k.startswith("cashier") and "export" in k:
+            want[k] = "BLIND_COUNT"
+    R.check("R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check", t, want)
+
+
+@test
+def R10_03_company_figures_by_print_export_and_attachment():
+    """R10-5 (D-036): the Company's figure fields (transactions_annual_history) and the Accounts / Selling reports reach a non-owner System Manager
+    and Administrator by print (/printview, get_html_and_style), by Data Import template / Data Export, by a Prepared Report inserted through REST
+    and read with download_attachment, and by an Auto Email Report: refused at the print / export / attachment layer. [REST]"""
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    t = {}
+    filters = json.dumps({"company": COMPANY, "from_date": today, "to_date": today})
+    pr = ACCM.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120)
+    prep = pr.json()["data"]["name"] if pr.status_code < 400 else None
+    info(f"R10_03 the chief accountant's Prepared Report: {pr.status_code} {prep}")
+    for who, s_ in (("Administrator", login("Administrator", ADMIN_PW)), ("sm2", R8["sm2"])):
+        t[f"{who}: /printview of the Company"] = route(s_, "GET", "/printview", {"doctype": "Company", "name": COMPANY, "format": "Standard"})
+        t[f"{who}: get_html_and_style doc=Company"] = route(s_, "POST", "/api/method/frappe.www.printview.get_html_and_style", {"doc": "Company", "name": COMPANY})
+        t[f"{who}: get_html_and_style doc as JSON"] = route(s_, "POST", "/api/method/frappe.www.printview.get_html_and_style", {"doc": json.dumps({"doctype": "Company", "name": COMPANY}), "name": COMPANY})
+        t[f"{who}: download_template Company export_records=all"] = route(s_, "POST", "/api/method/frappe.core.doctype.data_import.data_import.download_template", {
+            "doctype": "Company", "export_fields": json.dumps({"Company": ["name", "transactions_annual_history"]}), "export_records": "all", "file_type": "CSV"})
+        t[f"{who}: Data Export of the Company"] = route(s_, "POST", "/api/method/frappe.core.doctype.data_export.exporter.export_data", {
+            "doctype": "Company", "select_columns": json.dumps({"Company": ["name", "transactions_annual_history"]}), "with_data": "true", "file_type": "CSV", "all_doctypes": "false", "template": "true"})
+        t[f"{who}: Prepared Report of Sales Register inserted through REST"] = route(s_, "POST", "/api/resource/Prepared Report", None) if False else code_r(
+            s_.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120))
+        t[f"{who}: Auto Email Report of Sales Register"] = code_r(s_.post(f"{URL}/api/resource/Auto Email Report", json={
+            "doctype": "Auto Email Report", "report": "Sales Register", "user": "Administrator", "email_to": R8["sm2_user"], "format": "CSV", "frequency": "Daily", "enabled": 0, "filters": filters}, timeout=120))
+        if prep:
+            t[f"{who}: download_attachment of the accountant's Prepared Report"] = route(s_, "GET", "/api/method/frappe.core.doctype.prepared_report.prepared_report.download_attachment", {"dn": prep})
+    t["control: the chief accountant still prepares the report"] = "ok" if prep else f"http{pr.status_code}"
+    want = {k: "COMPANY_FIGURES" for k in t}
+    want["control: the chief accountant still prepares the report"] = "ok"
+    R.check("R10_03_company_figures_by_print_export_and_attachment", t, want)
+
+
+@test
+def R10_04_linked_document_helpers_show_a_branch_manager_his_branch_only():
+    """R10-6: frappe.desk.form.linked_with.get (hidden_count, per-doctype counts) and get_submitted_linked_docs (names) show a branch manager only
+    documents he may read: a customer of another branch hides that branch's invoices (no count, no name). [REST]"""
+    tag = R8["tag"]
+    mg = f"aud.r10.mg.{tag}@test.example"
+    PW[mg] = PW[AC1]
+    ensure_user(mg, CASHIER_ROLES + ["PARIS Branch Manager"], PW[mg])
+    ensure_profile(f"TEST AUDIT R10 MG {tag}", W, [mg], mg)
+    ms = login(mg, PW[mg])
+    cid = customer(f"TEST R10 other-branch customer {tag}")
+    inv = []
+    for _i in range(2):
+        sku, p = take(warehouse=W2)
+        ok, r = api("submit_invoice", sess=C2, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=P2, customer=cid))
+        inv.append(r["invoice"] if ok else None)
+    info(f"R10_04 invoices of the other branch for {cid}: {inv}")
+    t = {"setup: two invoices of the other branch": all(inv)}
+    r1 = ms.get(f"{URL}/api/method/frappe.desk.form.linked_with.get", params={"doctype": "Customer", "docname": cid}, timeout=120)
+    m1 = (r1.json().get("message") or {}) if r1.status_code < 400 else {}
+    si = m1.get("Sales Invoice") or {}
+    t["linked_with.get: hidden_count and listed documents of the other branch"] = (si.get("hidden_count", 0), len(si.get("docs") or []), any(i and i in r1.text for i in inv))
+    r2 = ms.post(f"{URL}/api/method/frappe.desk.form.linked_with.get_submitted_linked_docs", data={"doctype": "Customer", "name": cid}, timeout=120)
+    t["get_submitted_linked_docs: names of the other branch"] = any(i and i in r2.text for i in inv)
+    want = {"setup: two invoices of the other branch": True, "linked_with.get: hidden_count and listed documents of the other branch": (0, 0, False),
+            "get_submitted_linked_docs: names of the other branch": False}
+    R.check("R10_04_linked_document_helpers_show_a_branch_manager_his_branch_only", t, want)
+
+
+@test
+def R10_05_export_and_print_variants_for_branch_staff():
+    """R10-7: for branch staff download_template exports data whenever export_records is anything but exactly blank_template (omitted, empty,
+    odd case / spaces included); the print rules read both the doctype and doc parameters (a string, JSON, or {doctype: [names]}),
+    download_multi_pdf_async included. [REST]"""
+    u, prof, cs = fresh_cashier(R8["tag"], "r10exp")
+    shift = get_list("POS Opening Entry", ["name"], {"user": u, "docstatus": 1})[0]["name"]
+    dl = "/api/method/frappe.core.doctype.data_import.data_import.download_template"
+    base = {"doctype": "Sales Invoice", "export_fields": json.dumps({"Sales Invoice": ["name", "paid_amount"]}), "file_type": "CSV"}
+    t = {}
+    for label, extra in (("omitted", {}), ("empty", {"export_records": ""}), ("odd case and space", {"export_records": "Blank_Template "}), ("all", {"export_records": "all"})):
+        t[f"download_template export_records {label}"] = route(cs, "POST", dl, dict(base, **extra))
+    t["download_template blank_template is still allowed"] = route(cs, "POST", dl, {"doctype": "Customer", "export_fields": json.dumps({"Customer": ["name"]}), "export_records": "blank_template", "file_type": "CSV"})
+    pm = "/api/method/frappe.utils.print_format."
+    t["get_html_and_style doc string"] = route(cs, "POST", "/api/method/frappe.www.printview.get_html_and_style", {"doc": "POS Opening Entry", "name": shift})
+    t["get_html_and_style doc JSON"] = route(cs, "POST", "/api/method/frappe.www.printview.get_html_and_style", {"doc": json.dumps({"doctype": "POS Opening Entry", "name": shift})})
+    t["download_multi_pdf {doctype: [names]}"] = route(cs, "GET", pm + "download_multi_pdf", {"doctype": json.dumps({"POS Opening Entry": [shift]}), "name": json.dumps([shift])})
+    t["download_multi_pdf_async {doctype: [names]}"] = route(cs, "POST", pm + "download_multi_pdf_async", {"doctype": json.dumps({"POS Opening Entry": [shift]}), "name": json.dumps([shift])})
+    want = {k: "BLIND_COUNT" for k in t}
+    for k in t:
+        if k.startswith("download_template export_records"):
+            want[k] = "BLIND_COUNT"
+    want["download_template blank_template is still allowed"] = "ok"
+    R.check("R10_05_export_and_print_variants_for_branch_staff", t, want)
+
+
+@test
+def R10_06_other_volume_aggregates_are_for_the_owner_only():
+    """R10-8 (D-036): aggregates over doctypes that move with every sale but are not Sales Invoice (the total gift card balance, the document
+    versions of Sales Invoices) are refused to a non-owner System Manager and to Administrator. [REST]"""
+    from erp_api import ADMIN_PW
+    t = {}
+    for who, s_ in (("Administrator", login("Administrator", ADMIN_PW)), ("sm2", R8["sm2"])):
+        t[f"{who}: SUM of PARIS Gift Card balances"] = route(s_, "POST", "/api/method/frappe.client.get_list", {"doctype": "PARIS Gift Card", "fields": json.dumps([{"SUM": "balance", "as": "s"}])})
+        t[f"{who}: COUNT of Version rows of Sales Invoices"] = route(s_, "POST", "/api/method/frappe.client.get_list", {"doctype": "Version", "fields": json.dumps([{"COUNT": "*", "as": "s"}]), "filters": json.dumps([["ref_doctype", "=", "Sales Invoice"]])})
+        t[f"{who}: client.get_count of Version"] = route(s_, "POST", "/api/method/frappe.client.get_count", {"doctype": "Version", "filters": json.dumps([["ref_doctype", "=", "Sales Invoice"]])})
+        t[f"{who}: technical duty, a plain list of Version rows"] = route(s_, "GET", "/api/resource/Version", {"limit_page_length": 1})
+    want = {k: "COMPANY_FIGURES" for k in t}
+    for k in t:
+        if "technical duty" in k:
+            want[k] = "ok"
+    R.check("R10_06_other_volume_aggregates_are_for_the_owner_only", t, want)
 
 
 @test
