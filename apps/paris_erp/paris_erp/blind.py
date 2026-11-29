@@ -74,6 +74,9 @@ PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_f
 PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
 
 
+DATA_EXPORT = "frappe.core.doctype.data_import.data_import.download_template"
+
+
 def sells_now(user, pos_profile=None):
     """True while the user has his own open shift (in the given profile, or any): the cashier / sales context."""
     from paris_erp import shift_guard      # review 9 R9-1: a shift is open until a submitted closing exists; the status field alone is not trusted
@@ -334,6 +337,10 @@ def check_method(cmd, fd, user=None):
                        "within his own branch / shift."), frappe.PermissionError)
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
+    if cmd == DATA_EXPORT and fd.get("export_records") not in (None, "", "blank_template"):
+        # review 9 R9-6: the Data Import template download exports rows of any doctype the user can read (invoice ids and amounts
+        # included); branch staff download blank templates only (reportview / report exports are refused the same way)
+        _refuse(_("A data export ({0})").format(fd.get("export_records")))
     if cmd in CLOSING_HELPERS:
         prof = fd.get("pos_profile")
         if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
