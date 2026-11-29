@@ -130,3 +130,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | Build states and rollback rules (D-038); paris-integration created at 7a8cce4 |
 | 29 Nov 2026 | Architecture audit delivered (docs/PARIS_ARCHITECTURE_AUDIT.md, pinned 957d525); ARCH-1 added |
 | 29 Nov 2026 | D-039: ARCH-1..ARCH-9 recorded (approved / deferred) |
+| 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
