@@ -29,11 +29,29 @@ def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_p
     """Queue a PARIS Audit Log row for the end of the request (flush_deferred, hooks.after_request). For a refusal: the
     refusal rolls the request's transaction back and a document hook cannot commit, so the record of the refused attempt is
     written after the response is built, in its own commit."""
+    row = {"user": frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
+           "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details}
+    if not getattr(frappe.local, "request", None) and not (frappe.flags.in_test or frappe.flags.in_install or frappe.flags.in_migrate):
+        # No request means no after_request (a Data Import or other background job): the surrounding work rolls back on the refusal,
+        # so the record goes to the queue (not tied to this transaction) and a worker writes it in its own commit.
+        frappe.enqueue("paris_erp.audit_log.write_row", queue="short", enqueue_after_commit=False, row=row)
+        return
     pend = getattr(frappe.local, "paris_deferred_logs", None)
     if pend is None:
         pend = frappe.local.paris_deferred_logs = []
-    pend.append({"user": frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
-                 "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details})
+    pend.append(row)
+
+
+def write_row(row):
+    """Worker side of defer() for a refusal that happened outside a request: the row names the person who tried."""
+    user = frappe.session.user
+    try:
+        frappe.session.user = row["user"]
+        log(row["event"], row["reference_doctype"], row["reference_name"], reason=row["reason"], pos_profile=row["pos_profile"],
+            branch=row["branch"], details=row["details"])
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+    finally:
+        frappe.session.user = user
 
 
 def flush_deferred(response=None, request=None):
