@@ -105,8 +105,8 @@ and carries `impersonated_by` / `acting_as` in its details. A person acting as t
 no background job) the change is allowed and every change to the owner account is written as a PARIS Audit Log row `owner_account_change`.
 Then designate the new account as described under D-033.
 
-**R9-3 a grant follows the person.** A user who holds a figures grant cannot be renamed (`[GRANT_BOUND]`, logged; the owner removes the grant
-first). `has_figures_grant` also requires the grant's `user` field to equal the id, so a stale row is never a grant for whoever carries the id.
+**R9-3 a grant follows the person.** When a user ID that holds a figures grant is renamed, the grant is dropped with the rename and logged (`figures_grant`, action removed,
+via user rename); the owner grants again to the new id. `has_figures_grant` also requires the grant's `user` field to equal the id, so a stale row is never a grant for whoever carries the id.
 
 **R9-4** `frappe.desk.notifications.get_open_count` is re-counted with the user's own permissions (his branch's documents) for every branch
 user, for every doctype, and its per-day timeline is removed. A count of a linked table that cannot be tied to one link field is shown as 0.
