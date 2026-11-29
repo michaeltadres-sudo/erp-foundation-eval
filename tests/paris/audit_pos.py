@@ -4293,16 +4293,22 @@ def D36_03_the_owner_account_is_protected():
         r["reset_otp_secret"] = s_.post(f"{URL}/api/method/frappe.twofactor.reset_otp_secret", data={"user": AOWN}, timeout=120).status_code
         r["impersonate"] = s_.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": AOWN, "reason": "TEST D-036 impersonating the owner"}, timeout=120).status_code
         t[f"{who}: routes accepted"] = [k for k, v in r.items() if v < 400]
-    t["the owner still signs in with his old password"] = login(AOWN, PW[AOWN]).get(f"{URL}/api/method/frappe.auth.get_logged_user", timeout=60).json().get("message")
+    fresh = login(AOWN, PW[AOWN])
+    t["the owner still signs in with his old password"] = fresh.get(f"{URL}/api/method/frappe.auth.get_logged_user", timeout=60).json().get("message")
+    OWN.cookies = fresh.cookies      # a password change ends the user's sessions: the shared owner session is renewed here and after each change
     od = get_doc("User", AOWN)
     t["owner account unchanged (enabled, email)"] = (od.get("enabled"), od.get("email"))
     time.sleep(3)
     rows = audit_logs(event="control_change_refused", reference_doctype="User", reference_name=AOWN)
     t["refusals logged with the real actors"] = ("Administrator" in {x["user"] for x in rows}, sm3 in {x["user"] for x in rows}, len(rows) >= 10)
-    t["the owner changes his own password (same value)"] = code_r(OWN.put(f"{URL}/api/resource/User/{AOWN}", json={"new_password": PW[AOWN]}, timeout=120))
+    own_pw = OWN.put(f"{URL}/api/resource/User/{AOWN}", json={"new_password": PW[AOWN]}, timeout=120)
+    info(f"D36_03 owner changes his own password: {own_pw.status_code} {' '.join(own_pw.text.split())[:200]}")
+    t["the owner changes his own password (same value)"] = code_r(own_pw)
+    OWN.cookies = login(AOWN, PW[AOWN]).cookies
     rc, o = bench("frappe.client.set_value", kwargs={"doctype": "User", "name": AOWN, "fieldname": "new_password", "value": PW[AOWN]})
     info(f"D36_03 bench console recovery path: {rc} {(o or '')[-120:]}")
     time.sleep(1)
+    OWN.cookies = login(AOWN, PW[AOWN]).cookies
     t["bench console change is logged (owner_account_change)"] = len(audit_logs(event="owner_account_change", reference_name=AOWN)) >= 1
     # impersonation of an ordinary user: the log row names the real person
     admin2 = login("Administrator", ADMIN_PW)
