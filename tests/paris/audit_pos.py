@@ -15,9 +15,11 @@ FAIL means the system did not behave securely (a finding), not that the test cra
 import datetime
 import json
 import math
+import os
 import pathlib
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import traceback
@@ -2740,7 +2742,7 @@ def I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles():
     info(f"I09 {t}")
     R.check("I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles", t, {
         "list aud": "CASHIER_ROLES", "list legacy": "CASHIER_ROLES", "list hr": "CASHIER_ROLES", "list purchase": "CASHIER_ROLES",
-        "list web": "CASHIER_ROLES", "list paris": "ok", "list own": "ok", "listed PARIS manager gets HR Manager": "CASHIER_ROLES"})
+        "list web": "CASHIER_ROLES", "list paris": "ok", "list own": "CASHIER_ROLES", "listed PARIS manager gets HR Manager": "CASHIER_ROLES"})
 
 
 # Review 6 R6-1: whitelisted Frappe / ERPNext methods that build aggregates on the server from a user-supplied doctype
@@ -2907,6 +2909,10 @@ def I14_initial_setup_load_mode():
     from erp_api import S as ADMIN
     tag = secrets.token_hex(3)
     t = {"mode on after install": settings().get("setup_load_mode")}
+    # D-033 (R8-9): the exemption of the setup mode belongs to the designated owner account only. The TEST owner is designated for
+    # this test (Administrator may do it once on a fresh install) and the designation is cleared at the end.
+    t["TEST owner designated"] = code_r(ADMIN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120, json={
+        "owner_account": AOWN, "limit_change_reason": f"TEST I14 fixture: the TEST owner is the designated owner account {tag}"}))
     t["chief accountant switches it"] = denied(ACCM.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"setup_load_mode": 0},
                                                         timeout=120).status_code)
     t["owner off without reason"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"setup_load_mode": 0}, timeout=120))
@@ -2915,26 +2921,28 @@ def I14_initial_setup_load_mode():
                                                 json={"setup_load_mode": 0, "limit_change_reason": off_reason}))
     cust = {"doctype": "Customer", "customer_type": "Individual", "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
             "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"], "credit_limits": [{"company": COMPANY, "credit_limit": 1234}]}
-    t["mode off: data load customer with credit limit, no reason"] = code_r(ADMIN.post(f"{URL}/api/resource/Customer", timeout=120,
+    t["mode off: data load customer with credit limit, no reason"] = code_r(OWN.post(f"{URL}/api/resource/Customer", timeout=120,
                                                                                         json=dict(cust, customer_name=f"TEST I14 off {tag}")))
     on_reason = f"TEST I14 second branch opening, setup load again {tag}"
     t["owner on with reason"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120,
                                                json={"setup_load_mode": 1, "limit_change_reason": on_reason}))
-    r = ADMIN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST I14 on {tag}"), timeout=120)
+    r = OWN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST I14 on {tag}"), timeout=120)
     t["mode on: data load customer with credit limit"] = code_r(r)
     cid = r.json()["data"]["name"] if r.status_code < 400 else "-"
     lg = (audit_logs(reference_name=cid, event="credit_limit_change") or [{}])[0]
     t["logged with [SETUP_LOAD], who"] = ((lg.get("reason") or "").startswith("[SETUP_LOAD]"), lg.get("user"))
-    t["mode on: changing that limit still needs a reason"] = code_r(ADMIN.put(f"{URL}/api/resource/Customer/{cid}", timeout=120,
+    t["mode on: changing that limit still needs a reason"] = code_r(OWN.put(f"{URL}/api/resource/Customer/{cid}", timeout=120,
                                                                                json={"credit_limits": [{"company": COMPANY, "credit_limit": 99999}]}))
     rows = _today_rows()
     t["switches in the report"] = sorted((x.get("reason"), (x.get("after") or {}).get("setup_load_mode")) for x in rows
                                          if x.get("event") == "limit_change" and x.get("reason") in (off_reason, on_reason))
+    t["TEST owner designation cleared"] = code_r(OWN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120, json={
+        "owner_account": None, "limit_change_reason": f"TEST I14 fixture: the designation is cleared again {tag}"}))
     info(f"I14 {t}")
     R.check("I14_initial_setup_load_mode", t, {
-        "mode on after install": 1, "chief accountant switches it": "denied", "owner off without reason": "LIMIT_REASON_REQUIRED",
+        "mode on after install": 1, "TEST owner designated": "ok", "TEST owner designation cleared": "ok", "chief accountant switches it": "denied", "owner off without reason": "LIMIT_REASON_REQUIRED",
         "owner off with reason": "ok", "mode off: data load customer with credit limit, no reason": "REASON_REQUIRED", "owner on with reason": "ok",
-        "mode on: data load customer with credit limit": "ok", "logged with [SETUP_LOAD], who": (True, "Administrator"),
+        "mode on: data load customer with credit limit": "ok", "logged with [SETUP_LOAD], who": (True, AOWN),
         "mode on: changing that limit still needs a reason": "REASON_REQUIRED",
         "switches in the report": sorted([(off_reason, 0.0), (on_reason, 1.0)])})
 
@@ -2966,6 +2974,615 @@ def I15_mutual_approvals_are_shown_in_the_daily_report():
         "operations each way": sorted([(ub, ua, float(CAP + 7), REASON_OUT), (ua, ub, float(CAP + 9), REASON_OUT)]),
         "rows flagged": sorted([f"PARIS Cash Move {ma.get('cash_move')}", f"PARIS Cash Move {mb.get('cash_move')}"]) if oka and okb else None,
         "digest keeps the pair": True})
+
+
+# =============================================================== review 8 (D-033): child rows, owner account, setup mode life, mutual window ...
+# Evidence classes used in the report: REST = black-box HTTP as the named user; DB-DIRECT = a row written with SQL (as on a site
+# that held such rows before the fix) and the effect read through REST; SERVER-CALL = a function run in the server with
+# `bench execute` (no HTTP layer in between).
+def compose(*args):
+    cmd = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split() + list(args)
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    return p.returncode, (p.stdout + p.stderr)
+
+
+def bench(method, *args, kwargs=None):
+    """bench execute <method> on the CI site: (return code, output). The change is committed by bench itself."""
+    cmd = ["exec", "-T", "backend", "bench", "--site", "frontend", "execute", method]
+    if args:
+        cmd += ["--args", repr(list(args))]
+    if kwargs:
+        cmd += ["--kwargs", repr(dict(kwargs))]
+    return compose(*cmd)
+
+
+def db_sql(sql, params):
+    rc, o = bench("frappe.db.sql", sql, list(params))
+    return rc
+
+
+def short_(t):
+    return " ".join(str(t).split())[:200]
+
+
+def mdy(delta=0):
+    return (datetime.date.today() + datetime.timedelta(days=delta)).isoformat()
+
+
+def settings_set(sess, body, reason):
+    r = sess.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json=dict(body, limit_change_reason=reason), timeout=120)
+    return code_r(r)
+
+
+def fresh_cashier(tag, label, roles=None):
+    u = f"aud.r8.{label}.{tag}@test.example"
+    PW[u] = PW[AC1]
+    ensure_user(u, roles or CASHIER_ROLES, PW[u])
+    prof = f"TEST AUDIT R8 {label} {tag}"
+    ensure_profile(prof, W, [u], u)
+    sess = login(u, PW[u])
+    open_shift(prof, sess, u)
+    return u, prof, sess
+
+
+def cash_expected(prof):
+    ok, summ = api("shift_summary", sess=ACCS, pos_profile=prof)
+    return next((m["expected_amount"] for m in summ["modes"] if m["mode_of_payment"] == "Cash"), None) if ok else summ
+
+
+R8 = {"tag": secrets.token_hex(3)}
+
+
+@test
+def R8_00_designate_the_test_owner():
+    """D-033 (R8-9) fixture: the TEST owner (aud.owner, System Manager) is the designated owner account. Until then
+    (fresh install) only Administrator is the owner: another System Manager cannot designate himself, Administrator can, once."""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    sm2 = f"aud.r8.sm2.{tag}@test.example"
+    PW[sm2] = PW[AC1]
+    ensure_user(sm2, ["System Manager"], PW[sm2])
+    R8["sm2"] = login(sm2, PW[sm2])
+    R8["sm2_user"] = sm2
+    t = {"owner account at the start": settings().get("owner_account")}
+    t["another System Manager designates himself"] = settings_set(R8["sm2"], {"owner_account": sm2}, f"TEST R8 a System Manager designates himself {tag}")
+    t["owner account still empty"] = settings().get("owner_account")
+    t["Administrator designates the TEST owner without a reason"] = code_r(ADMIN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": AOWN}, timeout=120))
+    t["Administrator designates the TEST owner"] = settings_set(ADMIN, {"owner_account": AOWN}, f"TEST R8 fixture: the TEST owner is the designated owner account {tag}")
+    t["owner account now"] = settings().get("owner_account")
+    lg = (audit_logs(reference_name="PARIS Settings", event="limit_change", user="Administrator", reason=["like", "%designated owner account%"]) or [{}])[0]
+    t["designation logged with the reason"] = "owner_account" in (lg.get("details") or "")
+    info(f"R8_00 {t}")
+    R.check("R8_00_designate_the_test_owner", t, {
+        "owner account at the start": None, "another System Manager designates himself": "OWNER_ONLY", "owner account still empty": None,
+        "Administrator designates the TEST owner without a reason": "LIMIT_REASON_REQUIRED", "Administrator designates the TEST owner": "ok",
+        "owner account now": AOWN, "designation logged with the reason": True})
+
+
+# ---- R8-1 / R8-2: child rows
+CHILD_BODIES = {}
+
+
+def _child_targets():
+    """(child doctype, parent doctype, parent name, parentfield, a body for a bad row)"""
+    tag = R8["tag"]
+    u, prof, sess = fresh_cashier(tag, "child")
+    sku, p = take()
+    ok, s = api("submit_invoice", sess=sess, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=prof))
+    inv = s["invoice"]
+    R8.update({"cu": u, "cprof": prof, "csess": sess, "cinv": inv, "cprice": p})
+    shift = get_list("POS Opening Entry", ["name"], {"pos_profile": prof, "docstatus": 1})[0]["name"]
+    clos = (get_list("POS Closing Entry", ["name"], {"docstatus": 1}) or [{}])[0].get("name")
+    je = (get_list("Journal Entry", ["name"], {"docstatus": 1}) or [{}])[0].get("name")
+    pe = (get_list("Payment Entry", ["name"], {"docstatus": 1}) or [{}])[0].get("name")
+    cash_acc = ACC["Cash"]
+    t = [
+        ("Sales Invoice Payment", "Sales Invoice", inv, "payments", {"mode_of_payment": "Cash", "account": cash_acc, "amount": -100, "type": "Cash"}),
+        ("Sales Invoice Payment", "Sales Invoice", inv, "payments", {"mode_of_payment": "Gift Card", "account": GC_ACC, "amount": 77, "type": "General"}),
+        ("Sales Invoice Item", "Sales Invoice", inv, "items", {"item_code": sku, "qty": -1, "rate": p, "warehouse": wh(W)}),
+        ("POS Opening Entry Detail", "POS Opening Entry", shift, "balance_details", {"mode_of_payment": "Cash", "opening_amount": -200}),
+    ]
+    if clos:
+        t += [("POS Closing Entry Detail", "POS Closing Entry", clos, "payment_reconciliation", {"mode_of_payment": "Cash", "opening_amount": 0, "expected_amount": 1, "closing_amount": 1}),
+              ("POS Invoice Reference", "POS Closing Entry", clos, "pos_invoices", {"pos_invoice": inv, "grand_total": 1})]
+    if je:
+        t.append(("Journal Entry Account", "Journal Entry", je, "accounts", {"account": cash_acc, "debit_in_account_currency": 5}))
+    if pe:
+        t.append(("Payment Entry Reference", "Payment Entry", pe, "references", {"reference_doctype": "Sales Invoice", "reference_name": inv, "allocated_amount": 1}))
+    return t, bool(clos), bool(je), bool(pe)
+
+
+def _rows(child, parent_dt, parent):
+    return sorted((r["name"], r.get("amount") or r.get("qty") or r.get("opening_amount") or 0) for r in get_list(child, ["name", {"Sales Invoice Payment": "amount", "Sales Invoice Item": "qty", "POS Opening Entry Detail": "opening_amount"}.get(child, "idx")], {"parent": parent}, parent=parent_dt))
+
+
+@test
+def R8_01_child_rows_are_never_written_on_their_own():
+    """R8-1 (Critical), review 8 X01: a blind cashier POSTs child rows into his own submitted documents. Every child table (Sales
+    Invoice Payment incl. a Gift Card row, Sales Invoice Item, POS Opening Entry Detail, POS Closing Entry Detail, POS Invoice
+    Reference, Journal Entry Account of a cash move, Payment Entry Reference) through every route: /api/resource, /api/v1/resource,
+    /api/v2/document (POST), PUT and DELETE of an existing row, frappe.client.insert_many / set_value / delete, as the cashier AND
+    as Administrator. Refused every time; the stored rows and the server's expected cash are unchanged. [REST]"""
+    from erp_api import S as ADMIN
+    targets, have_closing, have_je, have_pe = _child_targets()
+    sess, prof = R8["csess"], R8["cprof"]
+    e0 = cash_expected(prof)
+    before = {(c, pdt, pn): _rows(c, pdt, pn) for c, pdt, pn, _f, _b in targets}
+    t, codes = {}, {}
+    for who, s_ in (("cashier", sess), ("admin", ADMIN)):
+        for child, pdt, pname, pfield, body in targets:
+            row = dict(body, parent=pname, parenttype=pdt, parentfield=pfield, doctype=child)
+            for label, path in (("resource", "/api/resource/"), ("v1", "/api/v1/resource/"), ("v2", "/api/v2/document/")):
+                r = s_.post(f"{URL}{path}{child}", json=row, timeout=120)
+                key = f"{who} POST {label} {child} {body.get('mode_of_payment', '')}".strip()
+                t[key] = "refused" if r.status_code >= 400 else "ACCEPTED"
+                codes[key] = code_r(r)
+            existing = (before[(child, pdt, pname)] or [(None, 0)])[0][0]
+            if existing:
+                for label, verb, path in (("PUT resource", "PUT", f"/api/resource/{child}/{existing}"), ("DELETE resource", "DELETE", f"/api/resource/{child}/{existing}"),
+                                          ("PUT v2", "PUT", f"/api/v2/document/{child}/{existing}"), ("DELETE v2", "DELETE", f"/api/v2/document/{child}/{existing}")):
+                    r = s_.request(verb, URL + path, json={"idx": 99}, timeout=120)
+                    key = f"{who} {label} {child}"
+                    t[key] = "refused" if r.status_code >= 400 else "ACCEPTED"
+                    codes[key] = code_r(r)
+                for label, m, form in (("client.insert_many", "frappe.client.insert_many", {"docs": json.dumps([row])}),
+                                       ("client.set_value", "frappe.client.set_value", {"doctype": child, "name": existing, "fieldname": "idx", "value": 98}),
+                                       ("client.delete", "frappe.client.delete", {"doctype": child, "name": existing})):
+                    r = s_.post(f"{URL}/api/method/{m}", data=form, timeout=120)
+                    key = f"{who} {label} {child}"
+                    t[key] = "refused" if r.status_code >= 400 else "ACCEPTED"
+                    codes[key] = code_r(r)
+    info(f"R8_01 codes {codes}")
+    after = {k: _rows(*k) for k in before}
+    t["stored child rows unchanged"] = after == before
+    t["server expected cash unchanged"] = cash_expected(prof) == e0
+    layers = {k: v for k, v in codes.items() if (" POST " in k or " PUT resource" in k or " DELETE resource" in k or " PUT v2" in k or " DELETE v2" in k)}
+    t["every REST route names the guard"] = sorted(set(layers.values()))
+    want = {k: "refused" for k in t if k.split()[0] in ("cashier", "admin")}
+    want.update({"stored child rows unchanged": True, "server expected cash unchanged": True, "every REST route names the guard": ["CHILD_ROW_ALONE"]})
+    R.check("R8_01_child_rows_are_never_written_on_their_own", t, want)
+    for name, have in (("POS Closing Entry Detail / POS Invoice Reference", have_closing), ("Journal Entry Account", have_je), ("Payment Entry Reference", have_pe)):
+        if not have:
+            R.not_tested(f"R8_01 {name}", "no submitted parent document of that kind existed at that point of the run (the route guard is by doctype name and the same code)")
+
+
+@test
+def R8_02_rows_that_are_already_there_do_not_move_the_expected_cash():
+    """R8-1, third layer, independent of the route guard: Sales Invoice Payment and POS Opening Entry Detail rows that carry
+    no parent-save history (written with SQL, as they would be on a site that held such rows before the fix) do not count in
+    the server's expected drawer amount; the sale's own rows still do. [DB-DIRECT, REST read]"""
+    tag = R8["tag"]
+    u, prof, sess = fresh_cashier(tag, "rogue")
+    sku, p = take()
+    ok, s = api("submit_invoice", sess=sess, payload=sale([(sku, 1, 0)], [("Cash", p)], profile=prof))
+    inv = s["invoice"]
+    shift = get_list("POS Opening Entry", ["name"], {"pos_profile": prof, "docstatus": 1})[0]["name"]
+    e0 = cash_expected(prof)
+    sql_pay = ("insert into `tabSales Invoice Payment` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, "
+               "mode_of_payment, amount, base_amount, account, type) values (%s, now(6), now(6), 'Administrator', 'Administrator', 1, 90, %s, 'payments', "
+               "'Sales Invoice', 'Cash', -100, -100, %s, 'Cash')")
+    sql_open = ("insert into `tabPOS Opening Entry Detail` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, "
+                "mode_of_payment, opening_amount) values (%s, now(6), now(6), 'Administrator', 'Administrator', 1, 90, %s, 'balance_details', "
+                "'POS Opening Entry', 'Cash', 5000)")
+    rc1 = db_sql(sql_pay, [f"r8rogue{tag}p", inv, ACC["Cash"]])
+    rc2 = db_sql(sql_open, [f"r8rogue{tag}o", shift])
+    rows = get_list("Sales Invoice Payment", ["name", "amount"], {"parent": inv}, parent="Sales Invoice")
+    e1 = cash_expected(prof)
+    t = {"rows written": (rc1, rc2, len(rows)), "expected cash before": e0, "expected cash with the rows": e1,
+         "sale still counted": e0 == OPENING_CASH + p, "preview of the cashier shows no total": out(api("close_shift", sess=sess, pos_profile=prof, preview=1)) == "ok"}
+    ok2, cl = api("close_shift", sess=sess, pos_profile=prof, counted={"Cash": OPENING_CASH + p})
+    t["close with the true count"] = (out((ok2, cl)), (cl or {}).get("differences", {}).get("Cash") if ok2 else None)
+    info(f"R8_02 {t}")
+    R.check("R8_02_rows_that_are_already_there_do_not_move_the_expected_cash", t, {
+        "rows written": (0, 0, 2), "expected cash before": OPENING_CASH + p, "expected cash with the rows": OPENING_CASH + p, "sale still counted": True,
+        "preview of the cashier shows no total": True, "close with the true count": ("closed", 0.0)})
+
+
+@test
+def R8_03_pos_profile_user_rows():
+    """R8-2: listing a user who holds Stock Manager or Accounts User on a POS Profile, through the child doctype on its own
+    (resource / v1 / v2 / frappe.client.insert / insert_many), by Administrator and by the chief accountant, and through the parent;
+    never listed afterwards. The row validator itself (second layer) is run in the server on a plain row. [REST + SERVER-CALL]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    xf, xa = f"aud.r8.xf.{tag}@test.example", f"aud.r8.xa.{tag}@test.example"
+    for x, roles in ((xf, ["Stock Manager"]), (xa, ["Accounts User"])):
+        PW[x] = PW[AC1]
+        ensure_user(x, roles, PW[x])
+    prof = f"TEST AUDIT R8 LIST {tag}"
+    ensure_profile(prof, W, [AC4], AC4)
+    users = [{"user": AC4, "default": 1}]
+    t = {}
+    for who, sess in (("admin", ADMIN), ("chief accountant", ACCM)):
+        for x in (xf, xa):
+            row = {"doctype": "POS Profile User", "parent": prof, "parenttype": "POS Profile", "parentfield": "applicable_for_users", "user": x, "default": 0}
+            for label, path in (("resource POST", "/api/resource/POS Profile User"), ("v1 POST", "/api/v1/resource/POS Profile User"), ("v2 POST", "/api/v2/document/POS Profile User")):
+                r = sess.post(URL + path, json=row, timeout=120)
+                t[f"{who} {x.split('.')[2]} {label}"] = code_r(r)
+            for label, m, form in (("client.insert", "frappe.client.insert", {"doc": json.dumps(row)}), ("client.insert_many", "frappe.client.insert_many", {"docs": json.dumps([row])})):
+                t[f"{who} {x.split('.')[2]} {label}"] = code_r(sess.post(f"{URL}/api/method/{m}", data=form, timeout=120))
+            r = sess.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users + [{"user": x, "default": 0}]}, timeout=120)
+            t[f"{who} {x.split('.')[2]} parent PUT"] = code_r(r)
+    t["ever listed"] = sorted(r["user"] for r in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile") if r["user"] in (xf, xa))
+    for x, label in ((xf, "Stock Manager"), (xa, "Accounts User"), (AC4, "a cashier")):
+        rc, o = bench("paris_erp.roles.validate_pos_profile_user", kwargs={"doc": {"user": x, "parent": prof, "parenttype": "POS Profile"}})
+        t[f"row validator {label}"] = "CASHIER_ROLES" if "[CASHIER_ROLES]" in o else ("CASHIER_NOT_ACCOUNTANT" if "[CASHIER_NOT_ACCOUNTANT]" in o else ("accepted" if rc == 0 and "Traceback" not in o else short_(o)[-120:]))
+    info(f"R8_03 {t}")
+    want = {k: ("CASHIER_ROLES" if k.endswith("parent PUT") else "CHILD_ROW_ALONE") for k in t if k != "ever listed" and not k.startswith("row validator")}
+    want.update({"ever listed": [], "row validator Stock Manager": "CASHIER_ROLES", "row validator Accounts User": "CASHIER_ROLES", "row validator a cashier": "accepted"})
+    R.check("R8_03_pos_profile_user_rows", t, want)
+
+
+@test
+def R8_04_customer_overview_and_document_methods():
+    """R8-3: ERPNext 16's Customer Overview (get_customer_overview, get_customer_receivables) and the document methods that read other
+    parties' money (set_advances, add_timesheet_data through run_doc_method) are refused to a blind cashier on every route; the owner
+    gets the overview (control). [REST]"""
+    sess, inv = R8["csess"], R8["cinv"]
+    cust = get_doc("Sales Invoice", inv)["customer"]
+    t = {}
+    ov = "erpnext.selling.doctype.customer.customer_overview."
+    for m in ("get_customer_overview", "get_customer_receivables"):
+        for label, path in (("v1", f"/api/method/{ov}{m}"), ("v1 versioned", f"/api/v1/method/{ov}{m}"), ("v2", f"/api/v2/method/{ov}{m}")):
+            for verb in ("GET", "POST"):
+                t[f"cashier {m} {label} {verb}"] = route(sess, verb, path, {"customer": cust, "company": COMPANY})
+    t["owner control get_customer_overview"] = route(OWN, "GET", f"/api/method/{ov}get_customer_overview", {"customer": cust, "company": COMPANY})
+    for m in ("set_advances", "add_timesheet_data"):
+        t[f"cashier run_doc_method {m}"] = route(sess, "POST", "/api/method/run_doc_method", {"dt": "Sales Invoice", "dn": inv, "method": m})
+        t[f"cashier run_doc_method docs {m}"] = route(sess, "POST", "/api/method/run_doc_method", {"docs": json.dumps(get_doc("Sales Invoice", inv)), "method": m})
+        t[f"cashier v2 document method {m}"] = route(sess, "POST", f"/api/v2/document/Sales Invoice/{inv}/method/{m}")
+        t[f"owner control {m} is not refused as blind"] = route(OWN, "POST", "/api/method/run_doc_method", {"dt": "Sales Invoice", "dn": inv, "method": m}) != "BLIND_COUNT"
+    info(f"R8_04 {t}")
+    R.check("R8_04_customer_overview_and_document_methods", t,
+            {k: ("BLIND_COUNT" if k.startswith("cashier") else (True if "is not refused" in k else "ok")) for k in t})
+
+
+@test
+def R8_05_company_wide_figures_are_owner_only():
+    """R8-8 (D-033): the Company's company-wide transaction counts / history (transactions_annual_history, total_monthly_sales,
+    sales_monthly_history) are not read by a cashier or a branch manager through REST, the desk form, get_value / get_list,
+    or the Company form's counts; the methods that compute them are refused; the owner reads them. [REST + SERVER-CALL]"""
+    fields = ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history")
+    bench("erpnext.setup.doctype.company.company.update_transactions_annual_history", COMPANY, True)
+    t = {}
+    sups = supervisor()
+    for who, sess in (("cashier", R8["csess"]), ("branch manager", sups)):
+        r = sess.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120)
+        d = r.json().get("data", {}) if r.status_code < 400 else {}
+        t[f"{who} REST Company has the figures"] = [f for f in fields if d.get(f) not in (None, "", 0)]
+        r = sess.get(f"{URL}/api/method/frappe.desk.form.load.getdoc", params={"doctype": "Company", "name": COMPANY}, timeout=120)
+        d = (r.json().get("docs") or [{}])[0] if r.status_code < 400 else {}
+        t[f"{who} desk form has the figures"] = [f for f in fields if d.get(f) not in (None, "", 0)]
+        r = sess.get(f"{URL}/api/method/frappe.client.get_value", params={"doctype": "Company", "fieldname": json.dumps(list(fields)), "filters": json.dumps({"name": COMPANY})}, timeout=120)
+        m = (r.json().get("message") or {}) if r.status_code < 400 else {}
+        t[f"{who} get_value has the figures"] = [f for f in fields if isinstance(m, dict) and m.get(f) not in (None, "", 0)]
+        r = sess.get(f"{URL}/api/resource/Company", params={"fields": json.dumps(["name", *fields])}, timeout=120)
+        rows = r.json().get("data", []) if r.status_code < 400 else []
+        t[f"{who} get_list has the figures"] = [f for f in fields if any(x.get(f) not in (None, "", 0) for x in rows)]
+        for label, path in (("v1", "/api/method/"), ("v2", "/api/v2/method/")):
+            t[f"{who} get_open_count Company {label}"] = route(sess, "GET", f"{path}frappe.desk.notifications.get_open_count", {"doctype": "Company", "name": COMPANY})
+        t[f"{who} goal graph"] = route(sess, "GET", "/api/method/frappe.utils.goal.get_monthly_goal_graph_data",
+                                       {"title": "x", "doctype": "Company", "docname": COMPANY, "goal_value_field": "monthly_sales_target", "goal_total_field": "total_monthly_sales",
+                                        "goal_history_field": "sales_monthly_history", "goal_doctype": "Sales Invoice", "goal_doctype_link": "company", "goal_field": "base_grand_total",
+                                        "date_field": "posting_date", "filters": "{}", "aggregation": "sum"})
+    r = OWN.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=120)
+    d = r.json().get("data", {}) if r.status_code < 400 else {}
+    t["owner control: REST Company has transactions_annual_history"] = d.get("transactions_annual_history") not in (None, "")
+    t["owner control: get_open_count Company"] = route(OWN, "GET", "/api/method/frappe.desk.notifications.get_open_count", {"doctype": "Company", "name": COMPANY})
+    info(f"R8_05 {t}")
+    want = {k: [] for k in t if k.endswith("has the figures") and "control" not in k}
+    want.update({k: "COMPANY_FIGURES" for k in t if "get_open_count Company" in k and "control" not in k})
+    want.update({k: "PERMISSION" for k in t if k.endswith("goal graph")})
+    want.update({"owner control: REST Company has transactions_annual_history": True, "owner control: get_open_count Company": "ok"})
+    R.check("R8_05_company_wide_figures_are_owner_only", t, want)
+
+
+@test
+def R8_06_setup_load_mode_is_logged_and_warned_about():
+    """R8-4: the install-time switch-on is a PARIS Audit Log row; the digest of a day stores the mode and a warning while it is on
+    (and none when off). [REST]"""
+    t = {}
+    inst = audit_logs(event="limit_change", reference_name="PARIS Settings", reason=["like", "%when PARIS ERP was installed%"])
+    t["install switch-on logged"] = (len(inst) >= 1, "setup_load" in ((inst or [{}])[0].get("details") or ""))
+    t["mode on"] = int(settings().get("setup_load_mode") or 0)
+    d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
+    t["digest stores the mode, on"] = dg.get("setup_load_mode")
+    t["digest warns while on"] = "WARNING" in (dg.get("warnings") or "")
+    t["report warns while on"] = bool(OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": today}, timeout=300).json().get("message", {}).get("warnings"))
+    r1 = settings_set(OWN, {"setup_load_mode": 0}, f"TEST R8-4 switching the mode off to see the digest without the warning {R8['tag']}")
+    d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
+    t["switched off"] = r1
+    t["digest stores the mode, off"] = dg.get("setup_load_mode")
+    t["digest has no warning when off"] = not (dg.get("warnings") or "")
+    r2 = settings_set(OWN, {"setup_load_mode": 1}, f"TEST R8-4 switching the mode on again for the expiry test {R8['tag']}")
+    t["switched on again by the owner"] = r2
+    t["end date set to today + the days"] = (settings().get("setup_load_mode_expires") == mdy(int(settings().get("setup_load_mode_days") or 14)), int(settings().get("setup_load_mode_days") or 0))
+    info(f"R8_06 {t}")
+    R.check("R8_06_setup_load_mode_is_logged_and_warned_about", t, {
+        "install switch-on logged": (True, True), "mode on": 1, "digest stores the mode, on": 1, "digest warns while on": True, "report warns while on": True,
+        "switched off": "ok", "digest stores the mode, off": 0, "digest has no warning when off": True, "switched on again by the owner": "ok",
+        "end date set to today + the days": (True, 14)})
+
+
+@test
+def R8_07_setup_load_mode_switches_itself_off():
+    """R8-4: past its end date the mode counts as off at once (no reason-free data load) and the daily job (the scheduler's own entry
+    point) switches it off with a log row; the end date follows the configurable days (default 14). Nobody but the designated owner
+    switches it on again or extends it: not Administrator, not another System Manager. [REST + SERVER-CALL]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    cust = {"doctype": "Customer", "customer_type": "Individual", "customer_group": get_list("Customer Group", ["name"], {"is_group": 0})[0]["name"],
+            "territory": get_list("Territory", ["name"], {"is_group": 0})[0]["name"], "credit_limits": [{"company": COMPANY, "credit_limit": 321}]}
+    t = {}
+    t["owner on: data load without a reason"] = code_r(OWN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST R8 own on {tag}"), timeout=120))
+    t["Administrator on: data load without a reason"] = code_r(ADMIN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST R8 adm on {tag}"), timeout=120))
+    t["another System Manager on: data load without a reason"] = code_r(R8["sm2"].post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST R8 sm on {tag}"), timeout=120))
+    rc, _o = bench("frappe.db.set_single_value", "PARIS Settings", "setup_load_mode_expires", mdy(-1))
+    t["end date moved to yesterday"] = (rc, settings().get("setup_load_mode_expires") == mdy(-1))
+    t["still stored on"] = int(settings().get("setup_load_mode") or 0)
+    t["owner after the end date: data load without a reason"] = code_r(OWN.post(f"{URL}/api/resource/Customer", json=dict(cust, customer_name=f"TEST R8 own late {tag}"), timeout=120))
+    rc, o = bench("paris_erp.exceptions_report.scheduled_digest")
+    t["scheduled job ran"] = (rc, "EXC-" in o)
+    t["mode now off"] = int(settings().get("setup_load_mode") or 0)
+    t["end date cleared"] = settings().get("setup_load_mode_expires") in (None, "")
+    lg = audit_logs(event="limit_change", reference_name="PARIS Settings", reason=["like", "[SETUP_LOAD_EXPIRED]%"])
+    t["switch-off logged"] = (len(lg) >= 1, "\"auto\": 1" in ((lg or [{}])[0].get("details") or ""))
+    for who, sess in (("Administrator", ADMIN), ("another System Manager", R8["sm2"])):
+        t[f"{who} switches it on again"] = settings_set(sess, {"setup_load_mode": 1}, f"TEST R8-9 {who} tries to re-open the setup load mode {tag}")
+    t["still off"] = int(settings().get("setup_load_mode") or 0)
+    t["owner sets 3 days"] = settings_set(OWN, {"setup_load_mode_days": 3}, f"TEST R8-4 the owner shortens the setup window to three days {tag}")
+    t["owner switches it on again"] = settings_set(OWN, {"setup_load_mode": 1}, f"TEST R8-4 the owner re-opens the setup load mode for a day of loading {tag}")
+    t["end date = today + 3"] = settings().get("setup_load_mode_expires") == mdy(3)
+    for who, sess in (("Administrator", ADMIN), ("another System Manager", R8["sm2"])):
+        t[f"{who} extends it to 30 days"] = settings_set(sess, {"setup_load_mode_days": 30}, f"TEST R8-9 {who} tries to extend the setup load mode {tag}")
+    t["end date still today + 3"] = settings().get("setup_load_mode_expires") == mdy(3)
+    t["owner restores 14 days"] = settings_set(OWN, {"setup_load_mode_days": 14}, f"TEST R8-4 the owner restores the default of fourteen days {tag}")
+    info(f"R8_07 {t}")
+    R.check("R8_07_setup_load_mode_switches_itself_off", t, {
+        "owner on: data load without a reason": "ok", "Administrator on: data load without a reason": "REASON_REQUIRED",
+        "another System Manager on: data load without a reason": "REASON_REQUIRED", "end date moved to yesterday": (0, True), "still stored on": 1,
+        "owner after the end date: data load without a reason": "REASON_REQUIRED", "scheduled job ran": (0, True), "mode now off": 0, "end date cleared": True,
+        "switch-off logged": (True, True), "Administrator switches it on again": "OWNER_ONLY", "another System Manager switches it on again": "OWNER_ONLY",
+        "still off": 0, "owner sets 3 days": "ok", "owner switches it on again": "ok", "end date = today + 3": True,
+        "Administrator extends it to 30 days": "OWNER_ONLY", "another System Manager extends it to 30 days": "OWNER_ONLY",
+        "end date still today + 3": True, "owner restores 14 days": "ok"})
+
+
+@test
+def R8_08_owner_exemptions_belong_to_the_designated_account():
+    """R8-9 (D-033): with the owner designated, System Manager alone grants nothing. A user who holds System Manager + Stock Manager +
+    Accounts Manager (not the designated account) cannot be listed on a POS Profile by Administrator, by the designated owner or by the
+    chief accountant; the designated account itself can be listed (control). Nobody but the designated owner changes or clears the
+    designation: not Administrator, not another System Manager. [REST]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    smx = f"aud.r8.smx.{tag}@test.example"
+    PW[smx] = PW[AC1]
+    ensure_user(smx, ["System Manager", "Stock Manager", "Accounts Manager"], PW[smx])
+    prof = f"TEST AUDIT R8 OWN {tag}"
+    ensure_profile(prof, W, [], None)
+    t = {}
+    for subject, label in ((smx, "SM + Stock Manager + Accounts Manager"), (R8["sm2_user"], "another System Manager")):
+        for who, sess in (("Administrator", ADMIN), ("designated owner", OWN), ("chief accountant", ACCM)):
+            r = sess.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": subject, "default": 0}]}, timeout=120)
+            t[f"{who} lists {label}"] = code_r(r)
+            t[f"{who}: {label} is listed afterwards"] = subject in [x["user"] for x in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile")]
+    r = ADMIN.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": AOWN, "default": 0}]}, timeout=120)
+    t["control: the designated account itself is listed"] = (code_r(r), AOWN in [x["user"] for x in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile")])
+    put(f"POS Profile/{prof}", {"applicable_for_users": []})
+    for who, sess in (("Administrator", ADMIN), ("another System Manager", R8["sm2"])):
+        t[f"{who} changes the designation"] = settings_set(sess, {"owner_account": smx}, f"TEST R8-9 {who} tries to take over the owner account {tag}")
+        t[f"{who} clears the designation"] = settings_set(sess, {"owner_account": None}, f"TEST R8-9 {who} tries to clear the owner account {tag}")
+    t["designation unchanged"] = settings().get("owner_account")
+    info(f"R8_08 {t}")
+    want = {}
+    for subject_label in ("SM + Stock Manager + Accounts Manager", "another System Manager"):
+        for who in ("Administrator", "designated owner", "chief accountant"):
+            want[f"{who} lists {subject_label}"] = "CASHIER_ROLES"
+            want[f"{who}: {subject_label} is listed afterwards"] = False
+    want.update({"control: the designated account itself is listed": ("ok", True),
+                 "Administrator changes the designation": "OWNER_ONLY", "Administrator clears the designation": "OWNER_ONLY",
+                 "another System Manager changes the designation": "OWNER_ONLY", "another System Manager clears the designation": "OWNER_ONLY",
+                 "designation unchanged": AOWN})
+    R.check("R8_08_owner_exemptions_belong_to_the_designated_account", t, want)
+
+
+@test
+def R8_09_digest_is_never_deleted():
+    """R8-5: nobody deletes a PARIS Exceptions Digest: not Administrator, not the owner, not a System Manager, not the chief accountant
+    (REST DELETE, v2, frappe.client.delete, bulk delete). It is still there. [REST]"""
+    from erp_api import S as ADMIN
+    OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    name = f"EXC-{today}"
+    t = {}
+    for who, sess in (("Administrator", ADMIN), ("owner", OWN), ("another System Manager", R8["sm2"]), ("chief accountant", ACCM)):
+        t[f"{who} DELETE resource"] = code_r(sess.delete(f"{URL}/api/resource/PARIS Exceptions Digest/{name}", timeout=120))
+        t[f"{who} DELETE v2"] = code_r(sess.delete(f"{URL}/api/v2/document/PARIS Exceptions Digest/{name}", timeout=120))
+        t[f"{who} client.delete"] = code_r(sess.post(f"{URL}/api/method/frappe.client.delete", data={"doctype": "PARIS Exceptions Digest", "name": name}, timeout=120))
+    t["Administrator bulk delete"] = code_r(ADMIN.post(f"{URL}/api/method/frappe.desk.reportview.delete_items", data={"items": json.dumps([name]), "doctype": "PARIS Exceptions Digest"}, timeout=120))
+    t["digest still there"] = bool(get_list("PARIS Exceptions Digest", ["name"], {"name": name}))
+    info(f"R8_09 {t}")
+    R.check("R8_09_digest_is_never_deleted", {k: ("refused" if v not in ("ok", True) and v != "http200" else v) if k != "digest still there" else v for k, v in t.items()},
+            {k: ("refused" if k != "digest still there" else True) for k in t})
+
+
+@test
+def R8_10_mutual_approvals_count_approvals_in_a_rolling_window():
+    """R8-6: a rejection is never half of a mutual approval; two approvals in opposite directions count when they lie within
+    the window (default 7 days), not only on the same day; the window is configurable. [REST + DB-DIRECT (log time moved back 3 days)]"""
+    tag = R8["tag"]
+    ua, pa, sa = selling_manager(tag, "wa", "WINA")
+    ub, pb, sb = selling_manager(tag, "wb", "WINB")
+    def pair(day=today):
+        msg = OWN.post(f"{URL}/api/method/{EXC}daily_exceptions", data={"day": day}, timeout=300).json().get("message", {})
+        return next((x for x in msg.get("mutual_approvals", []) if x.get("parties") == sorted([ua, ub])), None)
+    t = {}
+    ok1, m1 = api("cash_move", sess=sa, pos_profile=pa, direction="out", amount=CAP + 11, reason=REASON_OUT)
+    ok2, m2 = api("cash_move", sess=sb, pos_profile=pb, direction="out", amount=CAP + 12, reason=REASON_OUT)
+    t["requests wait"] = (out((ok1, m1)), out((ok2, m2)))
+    t["b approves a"] = out(api("approve_cash_move", sess=sb, cash_move=m1["cash_move"], approve=1))
+    t["a REJECTS b"] = out(api("approve_cash_move", sess=sa, cash_move=m2["cash_move"], approve=0))
+    t["approve + reject is not a mutual approval"] = pair() is None
+    lg = audit_logs(reference_name=m1["cash_move"], event="cash_limit_approval")
+    rc = db_sql("update `tabPARIS Audit Log` set logged_at=%s where name=%s", [f"{mdy(-3)} 10:00:00", lg[0]["name"]]) if lg else "no log"
+    t["first approval moved back 3 days"] = rc
+    ok3, m3 = api("cash_move", sess=sb, pos_profile=pb, direction="out", amount=CAP + 13, reason=REASON_OUT)
+    t["a approves b three days later"] = out(api("approve_cash_move", sess=sa, cash_move=m3["cash_move"], approve=1)) if ok3 else m3
+    pr = pair()
+    t["pair shown within the 7-day window"] = bool(pr)
+    t["only approvals are in it"] = sorted(o["transaction"] for o in pr["operations"]) == sorted([f"PARIS Cash Move {m1['cash_move']}", f"PARIS Cash Move {m3['cash_move']}"]) if pr else None
+    t["window_days in the answer"] = pr.get("window_days") if pr else None
+    t["owner narrows the window to 2 days"] = settings_set(OWN, {"mutual_approval_window_days": 2}, f"TEST R8-6 the owner narrows the mutual approvals window {tag}")
+    t["pair not shown with a 2-day window"] = pair() is None
+    t["owner restores 7 days"] = settings_set(OWN, {"mutual_approval_window_days": 7}, f"TEST R8-6 the owner restores the seven day window {tag}")
+    d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
+    dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
+    t["digest keeps the pair and its window"] = (any(x.get("parties") == sorted([ua, ub]) for x in json.loads(dg.get("mutual_approvals") or "[]")), dg.get("mutual_window_days"))
+    info(f"R8_10 {t}")
+    R.check("R8_10_mutual_approvals_count_approvals_in_a_rolling_window", t, {
+        "requests wait": ("pending_approval", "pending_approval"), "b approves a": "approved", "a REJECTS b": "rejected",
+        "approve + reject is not a mutual approval": True, "first approval moved back 3 days": 0, "a approves b three days later": "approved",
+        "pair shown within the 7-day window": True, "only approvals are in it": True, "window_days in the answer": 7, "owner narrows the window to 2 days": "ok",
+        "pair not shown with a 2-day window": True, "owner restores 7 days": "ok", "digest keeps the pair and its window": (True, 7)})
+
+
+@test
+def R8_11_role_profile_edit_fails_loudly_and_is_logged():
+    """R8-7: a Role Profile edit that would give a LISTED non-cashier (PARIS Branch Manager from the profile, no PARIS Cashier role) a
+    forbidden role fails in the editor's own request (403 with the reason), the profile is unchanged, and a control_change_refused
+    row for the Role Profile appears in the owner's report. [REST]"""
+    from erp_api import S as ADMIN
+    tag = R8["tag"]
+    rp = f"TEST R8 RP {tag}"
+    lz = f"aud.r8.lz.{tag}@test.example"
+    PW[lz] = PW[AC1]
+    ensure_user(lz, [], PW[lz])
+    t = {}
+    r = ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": APPROVER_ROLE}]}, timeout=120)
+    t["role profile made"] = code_r(r)
+    r = ADMIN.put(f"{URL}/api/resource/User/{lz}", json={"role_profiles": [{"role_profile": rp}]}, timeout=120)
+    t["user gets the profile"] = (code_r(r), APPROVER_ROLE in [x["role"] for x in get_list("Has Role", ["role"], {"parent": lz}, parent="User")])
+    prof = f"TEST AUDIT R8 RPL {tag}"
+    ensure_profile(prof, W, [lz], lz)
+    t["user listed"] = lz in [x["user"] for x in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile")]
+    r = ADMIN.put(f"{URL}/api/resource/Role Profile/{rp}", json={"roles": [{"role": APPROVER_ROLE}, {"role": "Stock Manager"}]}, timeout=120)
+    t["edit adding Stock Manager"] = (r.status_code, code_r(r))
+    t["profile unchanged"] = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": rp}, parent="Role Profile")) == [APPROVER_ROLE]
+    rows = audit_logs(event="control_change_refused", reference_doctype="Role Profile", reference_name=rp)
+    t["refusal in the exceptions log"] = (len(rows), "Stock Manager" in ((rows or [{}])[0].get("details") or ""), (rows or [{}])[0].get("user"))
+    rep = [x for x in _today_rows() if x.get("event") == "control_change_refused" and x.get("reference_name") == rp]
+    t["refusal in the owner's report"] = len(rep) >= 1
+    info(f"R8_11 {t}")
+    R.check("R8_11_role_profile_edit_fails_loudly_and_is_logged", t, {
+        "role profile made": "ok", "user gets the profile": ("ok", True), "user listed": True, "edit adding Stock Manager": (403, "CASHIER_ROLES"),
+        "profile unchanged": True, "refusal in the exceptions log": (1, True, "Administrator"), "refusal in the owner's report": True})
+
+
+@test
+def R8_12_listed_user_with_legacy_roles_guards_still_fire():
+    """Test strength restored (review 2 P01, P05, B02, Q01, Q03, Q06; review 3 S01, B03 lost it when their fixtures were moved to PARIS
+    Cashier): a user LISTED on a POS Profile who holds the legacy roles Sales User, Sales Manager, Stock User (given by a direct database
+    insert, as on a site whose cashiers had them before D-032, like review 8 L01) must still meet the PARIS guards themselves. The same
+    attacks as those checks, with that user. [DB-DIRECT roles, REST]"""
+    tag = R8["tag"]
+    u = f"aud.r8.legacy.{tag}@test.example"
+    PW[u] = PW[AC1]
+    ensure_user(u, CASHIER_ROLES, PW[u])
+    prof = f"TEST AUDIT R8 LEG {tag}"
+    ensure_profile(prof, W, [u], u)
+    t = {}
+    for role in ("Sales User", "Sales Manager", "Stock User"):
+        sql = ("insert into `tabHas Role` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role) "
+               "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 90, %s, 'roles', 'User', %s)")
+        db_sql(sql, [f"r8leg{tag}{role.replace(' ', '')[:12]}", u, role])
+    bench("frappe.clear_cache", kwargs={"user": u})
+    held = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": u}, parent="User"))
+    t["roles in place"] = sorted(set(held) & {"Sales User", "Sales Manager", "Stock User"})
+    s = login(u, PW[u])
+    sh = open_shift(prof, s, u)["name"]
+    s4, p4 = take()
+    ok, sl = api("submit_invoice", sess=s, payload=sale([(s4, 1, 0)], [("Cash", p4)], profile=prof))
+    # a canary sale in another branch (BR5) by that branch's cashier
+    s5, p5 = take(warehouse=W2)
+    ok5, sl5 = api("submit_invoice", sess=C2, payload=sale([(s5, 1, 0)], [("Cash", p5)], profile=P2))
+    inv5 = sl5["invoice"] if ok5 else "NO-CANARY"
+    canary_name = get_doc("Sales Invoice", inv5)["customer_name"] if ok5 else "NO-CANARY"
+    s6, _p6 = take(warehouse=W2)
+    s7, _p7 = take()
+    st0 = (onhand(s6, W2), onhand(s7, W))
+
+    def post(dt, body, v="/api/resource/"):
+        return "denied" if s.post(f"{URL}{v}{dt}", json=body, timeout=120).status_code >= 400 else "ALLOWED"
+    # P01 / S01: stock moves and masters
+    t["P01 material issue of BR5 stock"] = post("Stock Entry", {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "docstatus": 1, "items": [{"item_code": s6, "qty": 1, "s_warehouse": wh(W2)}]})
+    t["P01 transfer BR5 to BR4"] = post("Stock Entry", {"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": COMPANY, "docstatus": 1, "items": [{"item_code": s6, "qty": 1, "s_warehouse": wh(W2), "t_warehouse": wh(W)}]})
+    t["P01 delivery note at 1 EGP"] = post("Delivery Note", {"doctype": "Delivery Note", "company": COMPANY, "customer": CUST, "selling_price_list": "TEST RETAIL", "currency": "EGP", "docstatus": 1, "set_warehouse": wh(W), "items": [{"item_code": s7, "qty": 1, "rate": 1, "warehouse": wh(W)}]})
+    t["P01 stock moved"] = (st0[0] - onhand(s6, W2), st0[1] - onhand(s7, W))
+    t["S01 pick list"] = post("Pick List", {"doctype": "Pick List", "company": COMPANY, "purpose": "Delivery", "locations": [{"item_code": s7, "qty": 1, "warehouse": wh(W)}]})
+    t["S01 pricing rule"] = post("Pricing Rule", {"doctype": "Pricing Rule", "title": f"R8 leg {tag}", "apply_on": "Item Code", "items": [{"item_code": s7}], "selling": 1, "rate_or_discount": "Rate", "rate": 1, "company": COMPANY})
+    t["S01 stock entry v2"] = post("Stock Entry", {"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": COMPANY, "items": [{"item_code": s7, "qty": 1, "s_warehouse": wh(W)}]}, "/api/v2/document/")
+    price = get_list("Item Price", ["name", "price_list_rate"], {"item_code": s7, "price_list": "TEST RETAIL"})[0]
+    t["S01 item price edit"] = "denied" if s.put(f"{URL}/api/resource/Item Price/{price['name']}", json={"price_list_rate": 1}, timeout=60).status_code >= 400 else "ALLOWED"
+    t["S01 item price unchanged"] = get_list("Item Price", ["price_list_rate"], {"name": price["name"]})[0]["price_list_rate"] == price["price_list_rate"]
+    # B03 / Q03: reports
+    f = json.dumps({"company": COMPANY, "from_date": today, "to_date": today, "warehouse": wh(W2)})
+    for label, path in (("v1", "/api/method/frappe.desk.query_report.run"), ("v2", "/api/v2/method/frappe.desk.query_report.run")):
+        r = s.post(URL + path, data={"report_name": "Stock Ledger", "filters": f}, timeout=300)
+        t[f"B03 Stock Ledger {label}"] = "refused" if r.status_code >= 400 else ("LEAK" if inv5 in r.text or wh(W2) in r.text else "ran")
+    for name in ("Sales Register", "Item-wise Sales History", "Sales Analytics", "General Ledger"):
+        r = s.post(f"{URL}/api/method/frappe.desk.query_report.run", data={"report_name": name, "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}, timeout=300)
+        t[f"Q03 report {name}"] = "refused" if r.status_code >= 400 else ("LEAK" if inv5 in r.text or canary_name in r.text else "ran")
+
+    def leak(r):
+        return "refused" if r.status_code >= 400 else ("LEAK" if (inv5 in r.text or canary_name in r.text) else "none")
+    # Q01: reads of the other branch
+    t["Q01 get_doc"] = leak(s.get(f"{URL}/api/resource/Sales Invoice/{inv5}", timeout=120))
+    t["Q01 get_list or_filters"] = leak(s.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Sales Invoice", "fields": '["name","customer"]', "or_filters": json.dumps({"name": inv5})}, timeout=120))
+    t["Q01 get_value"] = leak(s.post(f"{URL}/api/method/frappe.client.get_value", data={"doctype": "Sales Invoice", "filters": json.dumps({"name": inv5}), "fieldname": '["customer","grand_total"]'}, timeout=120))
+    t["Q01 reportview"] = leak(s.post(f"{URL}/api/method/frappe.desk.reportview.get", data={"doctype": "Sales Invoice", "fields": '["name","customer"]', "filters": json.dumps([["name", "=", inv5]])}, timeout=120))
+    t["Q01 child items"] = leak(s.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Sales Invoice Item", "fields": '["parent","item_code","rate"]', "filters": json.dumps({"parent": inv5}), "parent": "Sales Invoice"}, timeout=120))
+    t["Q01 child payments"] = leak(s.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Sales Invoice Payment", "fields": '["parent","amount"]', "filters": json.dumps({"parent": inv5}), "parent": "Sales Invoice"}, timeout=120))
+    t["Q01 stock ledger"] = leak(s.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Stock Ledger Entry", "fields": '["voucher_no","item_code","actual_qty"]', "filters": json.dumps({"voucher_no": inv5})}, timeout=120))
+    t["Q01 gl entry"] = leak(s.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "GL Entry", "fields": '["voucher_no","debit"]', "filters": json.dumps({"voucher_no": inv5})}, timeout=120))
+    t["Q01 form getdoc"] = leak(s.get(f"{URL}/api/method/frappe.desk.form.load.getdoc", params={"doctype": "Sales Invoice", "name": inv5}, timeout=120))
+    # P05 / B02: his own shift and closing
+    t["P05 cancel own shift opening after a sale"] = "denied" if s.post(f"{URL}/api/method/frappe.client.cancel", data={"doctype": "POS Opening Entry", "name": sh}, timeout=120).status_code >= 400 else "ALLOWED"
+    t["blind: own sales sum"] = route(s, "POST", "/api/method/frappe.client.get_list", {"doctype": "Sales Invoice", "fields": json.dumps([{"SUM": "paid_amount"}]), "filters": json.dumps([["pos_profile", "=", prof]])})
+    ok, cl = api("close_shift", sess=s, pos_profile=prof, counted={"Cash": 1.0})
+    if ok:
+        r = s.post(f"{URL}/api/method/frappe.client.cancel", data={"doctype": "POS Closing Entry", "name": cl["closing"]}, timeout=120)
+        t["B02 cancel own closing to erase a shortage"] = ("denied" if r.status_code >= 400 else "ALLOWED", get_doc("Journal Entry", cl["journal_entry"])["docstatus"] if cl.get("journal_entry") else None,
+                                                          get_doc("POS Opening Entry", sh)["status"])
+    else:
+        t["B02 cancel own closing to erase a shortage"] = f"close_shift refused: {cl}"
+    # Q06: a user with the legacy roles on no POS Profile at all (not listed: the API accepts that) is not branch-restricted by the profile
+    nl = f"aud.r8.nolist.{tag}@test.example"
+    PW[nl] = PW[AC1]
+    ensure_user(nl, ["Sales User", "Sales Manager", "Stock User"], PW[nl])
+    sn = login(nl, PW[nl])
+    r = sn.post(f"{URL}/api/method/frappe.client.get_list", data={"doctype": "Sales Invoice", "fields": '["name","customer"]', "filters": json.dumps({"name": inv5})}, timeout=120)
+    t["Q06 unlisted legacy-role user list"] = leak(r)
+    t["Q06 unlisted legacy-role user doc"] = leak(sn.get(f"{URL}/api/resource/Sales Invoice/{inv5}", timeout=120))
+    info(f"R8_12 {t}")
+    leaks = {k: v for k, v in t.items() if v == "LEAK" or v == "ALLOWED"}
+    R.check("R8_12a_no_guard_gives_way_for_the_legacy_role_listed_user", leaks, {})
+    R.check("R8_12b_the_attacks_ran", {k: t[k] for k in ("roles in place", "P01 stock moved", "S01 item price unchanged", "P05 cancel own shift opening after a sale", "blind: own sales sum",
+                                                          "B02 cancel own closing to erase a shortage", "Q01 get_doc")},
+            {"roles in place": ["Sales Manager", "Sales User", "Stock User"], "P01 stock moved": (0, 0), "S01 item price unchanged": True,
+             "P05 cancel own shift opening after a sale": "denied", "blind: own sales sum": "BLIND_COUNT",
+             "B02 cancel own closing to erase a shortage": ("denied", 1, "Closed"), "Q01 get_doc": "refused"})
+
+
+@test
+def R8_99_owner_designation_is_cleared_at_the_end():
+    """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
+    install's rule (owner not designated: only Administrator is the owner)."""
+    t = {"owner clears the designation": settings_set(OWN, {"owner_account": None}, f"TEST R8-9 fixture: the owner clears the designation at the end of the owner tests {R8['tag']}")}
+    t["owner account empty"] = settings().get("owner_account") in (None, "")
+    t["setup load mode left on, with an end date"] = (int(settings().get("setup_load_mode") or 0), bool(settings().get("setup_load_mode_expires")))
+    R.check("R8_99_owner_designation_is_cleared_at_the_end", t, {"owner clears the designation": "ok", "owner account empty": True, "setup load mode left on, with an end date": (1, True)})
 
 
 # =============================================================== closing check last (state after all attacks)

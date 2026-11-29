@@ -149,6 +149,9 @@ jobs:
       - name: Independent review 7 attacks (tests/paris/review7_attacks.py, copied unchanged from paris-review2)
         if: always()
         run: python3 tests/paris/review7_attacks.py
+      - name: Independent review 8 attacks (allow-list routes, manager blind while selling, onload sweep, setup load mode, mutual approvals, legacy-role listed user; paris-review2 only)
+        if: always()
+        run: python3 tests/paris/review8_attacks.py
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |
