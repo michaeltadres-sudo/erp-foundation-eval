@@ -120,6 +120,8 @@ DOCTYPE_AGG_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.r
                        "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.reportview.get_count",
                        "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count", "frappe.core.doctype.data_import.data_import.get_export_count",
                        "frappe.desk.reportview.export_query", "frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+# R10-8: doctypes outside MONEY_DOCTYPES that move with every sale: a total / count / grouping over them is an indicator of the company's volume too
+VOLUME_DOCTYPES = MONEY_DOCTYPES | {"PARIS Gift Card", "Version", "Stock Ledger Entry", "Loyalty Point Entry", "Sales Taxes and Charges"}
 COMPANY_FIGURE_FIELDS = ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history")
 
 
@@ -214,9 +216,9 @@ def company_wide_guard(path, fd, cmd):
         _closed("Company transaction counts")
     if cmd in OWNER_ONLY_METHODS or cmd in COMPANY_BALANCE_METHODS:
         _closed(cmd)
-    if cmd in DOCTYPE_AGG_METHODS and (dt in MONEY_DOCTYPES or dt == "Company"):
+    if cmd in DOCTYPE_AGG_METHODS and (dt in VOLUME_DOCTYPES or dt == "Company"):
         _closed(f"{cmd} over {dt}")
-    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(path)):
+    if dt in VOLUME_DOCTYPES and (_aggregate(fd) or _count_route(path)):
         _closed(f"A total, count or grouping over {dt}")
     if dt == "Company":
         text = _text(fd.get("fields")) + _text(fd.get("fieldname")) + _text(fd.get("filters")) + _text(fd.get("order_by")) + _text(fd.get("group_by"))
