@@ -64,7 +64,7 @@ def refuse(what, name, before=None, after=None, direct=False):
 
 
 def _log_console(what, name):
-    audit_log.log("owner_account_change", USER, name, reason=what, details={"via": "bench console", "attempt": what, "before": {"owner_account_protected": True}, "after": {"changed_on": "bench console"}})
+    audit_log.log("owner_account_change", USER, name, reason=what, branch="(owner account)", details={"via": "bench console", "attempt": what, "before": {"owner_account_protected": True}, "after": {"changed_on": "bench console"}})
 
 
 def check(what, name, direct=False):
