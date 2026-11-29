@@ -378,7 +378,8 @@ def before_request():
         owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
     if not user or user in ("Guest", "Administrator"):
         return
-    if not (path.startswith("/api/") or path.startswith("/printview")):
+    # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/
+    if not (path.startswith("/api/") or path.startswith("/printview") or isinstance(fd.get("cmd"), str) and fd.get("cmd")):
         return
     cmd = method_of(path, fd)
     if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
