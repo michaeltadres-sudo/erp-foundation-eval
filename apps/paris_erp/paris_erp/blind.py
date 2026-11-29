@@ -474,7 +474,7 @@ def check_method(cmd, fd, user=None):
                        "within his own branch / shift."), frappe.PermissionError)
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
-    if cmd == DATA_EXPORT and fd.get("export_records") not in (None, "", "blank_template"):
+    if cmd == DATA_EXPORT and fd.get("export_records") != "blank_template":     # review 10 R10-7: Frappe exports data for ANY other value (omitted, empty, odd case)
         # review 9 R9-6: the Data Import template download exports rows of any doctype the user can read (invoice ids and amounts
         # included); branch staff download blank templates only (reportview / report exports are refused the same way)
         _refuse(_("A data export ({0})").format(fd.get("export_records")))
@@ -558,8 +558,9 @@ def before_request():
     if docm and docm in BLIND_DOC_METHOD_NAMES:     # review 8 R8-3: document methods reached through run_doc_method
         _refuse(_("Document method {0}").format(docm))
     dt = _doctype_of(rpath, fd)
-    if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
-        _refuse(_("Printing a {0}").format(dt))
+    shift_named = _doctypes_named(fd) & SHIFT_DOCTYPES     # review 10 R10-7: doctype and doc parameters, as string / JSON / {doctype: [names]}
+    if (cmd in PRINT_LAYER_METHODS or path.startswith("/printview")) and (dt in SHIFT_DOCTYPES or shift_named):
+        _refuse(_("Printing a {0}").format(dt if dt in SHIFT_DOCTYPES else sorted(shift_named)[0]))
     if dt in NO_READ_DOCTYPES:
         _refuse(dt)
     if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(rpath)) and not sees_branch_figures(user):
