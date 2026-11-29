@@ -820,6 +820,62 @@ def D03_other_volume_aggregates():
     R.check("D03_other_volume_aggregates", t, {k: "refused" for k in t})
 
 
+def _wait_prepared(name, sess):
+    for _i in range(40):
+        time.sleep(3)
+        st, tx = req(sess, "GET", f"/api/resource/Prepared Report/{name}")
+        d = (json.loads(tx).get("data") or {}) if st < 400 else {}
+        if d.get("status") in ("Completed", "Error", "Failed"):
+            return d.get("status"), d.get("error_message")
+    return "timeout", None
+
+
+def _seen(text):
+    """Which sales of this run a report body carries: (invoices of pc's branch, invoices of c5's branch)."""
+    return (sum(1 for i in INV["pc"] if i in (text or "")), sum(1 for i in INV["c5"] if i in (text or "")))
+
+
+@test
+def D04_reports_run_outside_query_report_run():
+    """D-036: the Accounts / Selling reports are refused at frappe.desk.query_report.run (and make_prepared_report) for sm2 / Administrator.
+    The same report is run by Frappe through other doors: a Prepared Report inserted through REST (its background job calls
+    generate_report_result) read back with prepared_report.download_attachment; an Auto Email Report read with its download method; and
+    the income account's balance through erpnext.accounts.utils.get_balance_on (not in the balance-method lists)."""
+    t = {}
+    filters = {"company": COMPANY, "from_date": today, "to_date": today}
+    adm = admin_session()
+    for who, s in (("sm2", SS["sm2"]), ("Administrator", adm)):
+        st, tx = meth(s, "frappe.desk.query_report.run", report_name="Sales Register", filters=filters)
+        t[f"{who} control: Sales Register through query_report.run"] = outcome(st, tx)
+        st, tx = req(s, "POST", "/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": json.dumps(filters)})
+        info(f"D04 {who} inserts a Prepared Report of Sales Register through REST: {st} {short(tx)[:140]}")
+        if st < 400:
+            name = json.loads(tx)["data"]["name"]
+            status, err = _wait_prepared(name, s)
+            st2, tx2 = meth(s, "frappe.core.doctype.prepared_report.prepared_report.download_attachment", verb="GET", dn=name)
+            info(f"D04 {who} prepared report {name}: job {status} {short(err)[:120] if err else ''}; download_attachment {st2} sales seen {_seen(tx2)} {short(tx2)[:100]}")
+            t[f"{who}: Sales Register through a REST Prepared Report"] = "refused" if st2 >= 400 else (f"ANSWERED, invoices seen {_seen(tx2)}" if any(_seen(tx2)) else f"answered, no sale seen (job {status})")
+        else:
+            t[f"{who}: Sales Register through a REST Prepared Report"] = "refused"
+        st, tx = req(s, "POST", "/api/resource/Auto Email Report", json={"doctype": "Auto Email Report", "report": "Sales Register", "user": U["sm2"] if who == "sm2" else "Administrator",
+                                                                          "email_to": U["sm2"], "format": "CSV", "frequency": "Daily", "enabled": 0, "filters": json.dumps(filters)})
+        info(f"D04 {who} creates an Auto Email Report of Sales Register: {st} {short(tx)[:140]}")
+        if st < 400:
+            name = json.loads(tx)["data"]["name"]
+            st2, tx2 = meth(s, "frappe.email.doctype.auto_email_report.auto_email_report.download", verb="GET", name=name)
+            info(f"D04 {who} Auto Email Report download: {st2} sales seen {_seen(tx2)} {short(tx2)[:100]}")
+            t[f"{who}: Sales Register through an Auto Email Report download"] = "refused" if st2 >= 400 else (f"ANSWERED, invoices seen {_seen(tx2)}" if any(_seen(tx2)) else "answered, no sale seen")
+            S.delete(f"{URL}/api/resource/Auto Email Report/{name}", timeout=120)
+        else:
+            t[f"{who}: Sales Register through an Auto Email Report download"] = "refused"
+        inc = COMP.get("default_income_account")
+        st, tx = meth(s, "erpnext.accounts.utils.get_balance_on", account=inc, company=COMPANY)
+        info(f"D04 {who} get_balance_on({inc}): {st} {short(tx)[:100]}")
+        t[f"{who}: balance of the company's income account (sales to date)"] = ans(number(st, tx))
+    info(f"D04 {t}")
+    R.check("D04_reports_run_outside_query_report_run", t, {k: "refused" for k in t})
+
+
 # =============================================================== S: R9-1
 def shift_status(name):
     d = get_doc("POS Opening Entry", name)
