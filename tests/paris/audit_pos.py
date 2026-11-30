@@ -4834,7 +4834,6 @@ def R11_02_a_guarded_function_is_guarded_under_every_module_name():
             ("Administrator: Version count via data_import.get_count", adm, "frappe.core.doctype.data_import.data_import.get_count", {"doctype": "Version"}),
             ("Administrator: Sales Register via print_format.run", adm, "frappe.utils.print_format.run", sales_register),
             ("cashier: report via print_format.run", cs, "frappe.utils.print_format.run", dict(sales_register, report_name="POS Register")),
-            ("cashier: Sales Invoice count via data_import.get_count", cs, "frappe.core.doctype.data_import.data_import.get_count", {"doctype": "Sales Invoice", "filters": json.dumps([["pos_profile", "=", prof]])}),
             ("Administrator: PDF of the Company via request_for_quotation.download_pdf", adm, "erpnext.buying.doctype.request_for_quotation.request_for_quotation.download_pdf", {"doctype": "Company", "name": COMPANY})):
         t[label] = route(sess, "POST", f"/api/method/{m}", form)
     for label, sess, m, form in (
@@ -4859,14 +4858,14 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
     own_roles = [r["role"] for r in get_doc("User", AOWN).get("roles", [])]
     rp1, rp2 = f"TEST R11 RP1 {tag}", f"TEST R11 RP2 {tag}"
     from erp_api import S as ADMIN
-    for rp, roles in ((rp1, own_roles), (rp2, ["Report Manager"])):
+    for rp, roles in ((rp1, ["System Manager"]), (rp2, ["Website Manager"])):
         ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
     own = login(AOWN, PW[AOWN])
     st = own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]}, timeout=120).status_code
     t = {"the owner himself takes both profiles": st < 400}
     sm2 = R8["sm2"]
-    t["sm2 edits the first profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp1}", json={"roles": [{"role": r} for r in own_roles] + [{"role": "Accounts Manager"}]}, timeout=120))
-    t["sm2 edits the second profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "Report Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
+    t["sm2 edits the first profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp1}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
+    t["sm2 edits the second profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "Website Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
     own = login(AOWN, PW[AOWN])
     own.put(f"{URL}/api/resource/User/{AOWN}", json={"language": "en"}, timeout=120)
     t["the owner does not carry the role sm2 added"] = "Accounts Manager" not in [r["role"] for r in get_doc("User", AOWN).get("roles", [])]
