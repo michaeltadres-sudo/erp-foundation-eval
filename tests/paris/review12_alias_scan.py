@@ -111,9 +111,13 @@ for f in wl:
                     try:
                         for part in expr.split(".")[1:]:
                             obj = getattr(obj, part)
-                    except AttributeError:
+                    except Exception:  # noqa: BLE001  (LocalProxy objects unbound outside a request, properties that fail)
                         continue
-                    if obj in gfn and obj is not f:
+                    try:
+                        hit = obj in gfn and obj is not f
+                    except TypeError:
+                        continue
+                    if hit:
                         called.add(gfn[obj])
         if called:
             delegates.append(f"{home} calls {sorted(called)}")

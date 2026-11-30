@@ -62,3 +62,17 @@ Findings of this run (to be confirmed by a rerun):
 - M03: frappe.handler.run_doc_method answered a bare PermissionError (not reached); next run adds run_doc_method/x.
 - C01: real lock wait timeout (REST 500 QueryTimeoutError 1205) detected; controls not detected; the deadlock was not provoked (timing), redone.
 - S01 runtime scan: did not finish (pkgutil.walk_packages propagates non-ImportError exceptions): test defect, fixed.
+
+### Run 46359573000 (app 6747976, regression=yes, tests @ a138df0) = rerun of every finding
+erpnext 13/0; paris_audit 148/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1; review10 13/1 (D01 = R10-4, out of scope); review11 7/3 (L01 = R11-1, T01 = R11-4, T02 = R11-6, out of scope; L02, L03, M01, M02, M03,
+V01, G01 PASS = R11-2 / R11-3 / R11-5 fixed for the reviewer's own review 11 cases). Developer alias scan: NONE (1079 / 36 / 837).
+RESULT paris_review12 pass=3 fail=5 not_tested=1 blocked=1. Reproduced (second run): M01 (Administrator 31599.0 = company paid total; pc 440.0 = his
+shift's sales, also via cmd on /), M02 (Administrator count 157, Version 572, Sales Register, goal graph; sm2 Version 572; Administrator impersonate/x),
+M04 (sm2 API key, alias/x: 573), N02 (owner renamed by upper-case id and by trailing space; designation left on the dead id; renamed person: grant
+OWNER_ONLY), P01 (role disable, role merge, Module Profile edit, Role Profile merge after a Property Setter: all 200).
+N01 now reaches the app: Administrator Employee with user_id = owner -> 403 OWNER_ACCOUNT (change of roles); sm2 Personal Data Deletion Request for
+the owner, Pending Approval, trigger_data_deletion -> 403 OWNER_ACCOUNT (change of enabled). M03: run_doc_method/x, v1 run_doc_method/x,
+frappe.handler.run_doc_method -> 403 (Frappe's own PermissionError, set_advances not run). C01: lock wait timeout detected; deadlock not provoked
+in 3 attempts (the REST save never overlapped the database session's lock window); classification otherwise verified.
+S01: RuntimeError "object is not bound" (a LocalProxy in a module namespace) - test defect, fixed.
