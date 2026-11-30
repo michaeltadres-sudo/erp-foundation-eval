@@ -5041,12 +5041,16 @@ def R13_01_mcp_and_flow_are_open_to_the_designated_owner_only():
     calls0 = len(get_list("PARIS Audit Log", ["name"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or [])
     own.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "call_method", "arguments": {"method": "frappe.ping", "args": {}}}}), headers=hdr, timeout=120)
     t["the owner's own MCP call is logged too (1 row)"] = len(get_list("PARIS Audit Log", ["name"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or []) - calls0
+    lr = max(get_list("PARIS Audit Log", ["branch", "details", "creation"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or [{"creation": ""}], key=lambda x: str(x.get("creation")))
+    ld = json.loads(lr.get("details") or "{}")
+    t["the owner's call row is complete (branch, before, after: the report's N03 rule)"] = bool(lr.get("branch")) and bool(ld.get("before")) and bool(ld.get("after"))
     after = len(get_list("PARIS Audit Log", ["name"], {"event": "control_change_refused", "reference_doctype": "(MCP / Flow)"}) or [])
     t["the refused attempts are logged (3 rows)"] = after - before
     want = {k: "OWNER_ACCOUNT" for k in t}
     want["control: the owner is not refused by PARIS on MCP"] = True
     want["the refused attempts are logged (3 rows)"] = 3
     want["the owner's own MCP call is logged too (1 row)"] = 1
+    want["the owner's call row is complete (branch, before, after: the report's N03 rule)"] = True
     R.check("R13_01_mcp_and_flow_are_open_to_the_designated_owner_only", t, want)
 
 
