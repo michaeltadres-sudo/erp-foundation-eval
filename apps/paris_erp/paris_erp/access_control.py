@@ -164,6 +164,8 @@ def _changed(doc, harmless=(), fields=None):
 def delta(doc, event, rule):
     """(op, changed fields) of the security change this event carries, or None when it carries none."""
     new = doc.is_new()
+    if rule.kind == "docshare" and not _share_is_logged(doc):
+        return None                             # D-045 item 4: see _share_is_logged
     if event == "on_trash":
         return "delete", []
     if event == "before_rename":
@@ -190,7 +192,7 @@ def delta(doc, event, rule):
     if kind in ("role", "children", "fields", "settings", "doctype"):
         ch = [f for f in ch if f in rule.fields]
     if kind == "docshare":
-        return ("update", ch) if ch and _share_is_sensitive(doc) else None
+        return ("update", ch) if ch else None
     if kind == "import":
         return ("update", ch) if ch and _import_is_security(doc) else None
     return ("update", ch) if ch else None
@@ -207,7 +209,20 @@ def classify_user_ids(ids):
 
 def _share_is_sensitive(doc):
     dt = doc.get("share_doctype") or ""
-    return key(dt) in {key(x) for x in REG.SENSITIVE_SHARE_DOCTYPES} or key(dt).startswith("paris") or any(doc.get(p) for p in ("write", "share", "submit"))
+    return key(dt) in {key(x) for x in REG.SENSITIVE_SHARE_DOCTYPES} or key(dt).startswith("paris") or any(doc.get(p) for p in ("write", "share", "submit", "everyone"))
+
+
+def _share_is_automatic(doc):
+    """What Frappe writes by itself on every user creation: the new user's read share of his own User record."""
+    return (key(doc.get("share_doctype")) == "user" and bool(doc.get("share_name")) and same_user(doc.get("share_name"), doc.get("user"))
+            and not any(doc.get(p) for p in ("write", "share", "submit", "everyone")))
+
+
+def _share_is_logged(doc):
+    """D-045 item 4. A share (insert, change or removal) is logged when it grants or removes access that matters: the record is of a sensitive doctype
+    (users, roles, profiles, permissions, invoices, payments, journal entries, anything PARIS), or the share gives write / share / submit, or is for everyone.
+    Not logged: Frappe's own self-share on user creation (_share_is_automatic), and a read-only share of an ordinary record, which is plain collaboration."""
+    return not _share_is_automatic(doc) and _share_is_sensitive(doc)
 
 
 def _target_user(doc):
