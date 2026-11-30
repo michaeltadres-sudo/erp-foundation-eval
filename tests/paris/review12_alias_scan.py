@@ -6,7 +6,8 @@ It imports every non-test module of the installed apps, then for every module at
   aliases   other names of the SAME object (module-level imports, assignments, star imports, nested imports executed at import time)
   unguarded aliases that paris_erp.blind.canonical_method does not resolve to a guarded name (and that is_test_module does not refuse)
   wrapped   whitelisted functions whose __wrapped__ chain reaches a guarded function (functools.wraps decorators)
-  copies    whitelisted functions with the same code (bytecode, constants, names) as a guarded function but another object
+  copies    whitelisted functions with the same code (bytecode, constants, names) as a guarded function but another object and another code object,
+            compared after inspect.unwrap (review 13: a decorator's shared closure code is not a copy)
   delegates whitelisted functions (not guarded) whose own body calls a guarded function by a name resolved in their module (informational)
 Prints one JSON object on the last line, prefixed with R12SCAN."""
 import ast
@@ -75,12 +76,23 @@ for fn, names in names_of.items():
                 unguarded.append(f"{a} -> {gfn[fn]} (canonical_method gives {c})")
 
 
+def _inner(f):
+    # review 13 (S01 fix): compare the function a decorator wraps, not the decorator's own closure. Every function decorated by the same
+    # decorator shares the closure's code object (e.g. frappe.www.printview.get_rendered_raw_commands), which made the review 12 "copies" list
+    # name unrelated functions (a false positive).
+    try:
+        return inspect.unwrap(f)
+    except ValueError:
+        return f
+
+
 def code_key(f):
-    c = getattr(f, "__code__", None)
+    c = getattr(_inner(f), "__code__", None)
     return (c.co_code, repr(c.co_consts), c.co_names) if c else None
 
 
 gkeys = {code_key(f): n for f, n in gfn.items() if code_key(f)}
+gcode = {getattr(_inner(f), "__code__", None): n for f, n in gfn.items()}
 wrapped, copies, delegates = [], [], []
 for f in wl:
     if f in gfn:
@@ -95,7 +107,7 @@ for f in wl:
             break
         w, seen = getattr(w, "__wrapped__", None), seen + 1
     k = code_key(f)
-    if k and k in gkeys:
+    if k and k in gkeys and getattr(_inner(f), "__code__", None) not in gcode:     # the SAME code object is a shared closure, not a copy
         copies.append(f"{home} has the code of {gkeys[k]}")
     try:
         src = textwrap.dedent(inspect.getsource(f))

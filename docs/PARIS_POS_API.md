@@ -38,6 +38,217 @@ Invoice with its original date and data, outside any shift (`is_created_using_po
 ledger or closing), and a **PARIS Sync Issue** keeps the full payload for the manager/accountant. Only an entry that
 is not marked offline (`NOT_OFFLINE`), has no uuid, or comes from a user who is not a cashier of the profile is refused.
 
+## Owner decision D-034 — who sees sales figures is set by the owner, per person
+
+- **Default:** every cashier and every branch manager is blind (D-025 #6, D-032 (3)), exactly as before.
+- **The grant:** the doctype **PARIS Figures Grant** (Arabic: "صلاحية رؤية أرقام المبيعات"; fields: المستخدم / User, السبب / Reason,
+  منحها / Granted by, تاريخ المنح / Granted on). To grant: the owner opens the list (search "PARIS Figures Grant"), presses
+  "New" (جديد), picks the person, writes the reason (at least 10 characters) and saves; to remove: opens the row and presses
+  Delete (حذف). One row = one person.
+- **Who may:** only the designated owner account (`owner_account`, D-033). Administrator, any other System Manager, the chief
+  accountant, a branch manager and a cashier are refused (`[OWNER_ONLY]` or no permission) on every route, because the check is on
+  the document (insert, save, delete, rename): /api/resource, /api/v1/resource, /api/v2/document, frappe.client.*, set_value,
+  bulk update / delete, Data Import. A refused attempt is logged.
+- **What a granted user sees:** the sales and totals of his OWN branch (SUM / COUNT over Sales Invoice and the shift documents,
+  group-by counts, list-view counts), limited by the branch permission conditions. Other branches stay closed, and so does every
+  company-wide figure (account balances, reports, number cards and charts, GL / Payment / Journal reads, the Customer overview,
+  the Company counts: D-033).
+- **His own drawer stays blind:** the grant applies only while he has NO open shift of his own. While his shift is open, every figure
+  route is blind again, `shift_summary` is refused and the closing preview shows no expected amount; after the shift is closed the
+  figures return. (This is how "expected cash of the shift he is closing is revealed by no route" is enforced: a branch total includes
+  that drawer's sales, so it cannot be allowed while the drawer is open.)
+- **Log and effect:** every grant and removal is a PARIS Audit Log row (`figures_grant`: who, for whom, when, before / after, reason)
+  and appears in the daily exceptions digest. The table is read on every request, so a removal applies at once.
+
+
+### D-035 - shift boundaries for a granted user
+
+The "may see figures" grant applies only while the user has no open shift. From the instant his POS Opening Entry is
+submitted he is blind on every route the blind count covers (the same list as an ungranted cashier). A draft POS
+Closing Entry, a refused or failed close, or a closing the owner cancelled afterwards (the shift is Open again) do not
+restore figures; only a submitted, valid closing does, and then only his own branch (not another branch, not
+company-wide, not balances or reports). If the owner removes the grant during the shift, he stays blind after closing.
+Data Import cannot create, change or remove a grant: the doctype is not importable as shipped, and even if a System
+Manager makes it importable the controller refuses and logs everyone but the designated owner account.
+
+
+## Review 9 fixes (R9-1 .. R9-6)
+
+**R9-1 shift state is derived, never typed.** `POS Opening Entry.status` / `pos_closing_entry` are allow-on-submit in ERPNext. A save
+of a submitted opening entry (any route: resource, v1, v2 PUT / PATCH, `frappe.client.set_value` / `save` / `bulk_update`, `savedocs`, the
+`cmd` route, Data Import update) is accepted only if it writes the state derived from the closings (a submitted, not failed POS Closing Entry
+of that shift gives `Closed` + that closing, none gives `Open`), which is what ERPNext's own closing and cancel path writes. Anything else is
+refused (`[SHIFT_STATE]`, Administrator included) and logged (`control_change_refused`, real actor). A shift is also *open* for the PARIS rules
+(blind count, `close_shift`, one open shift) while it has no submitted closing, whatever its status field says (`shift_guard.open_shifts`).
+
+Allow-on-submit fields of the money / shift documents (ERPNext v16.60.0), and what is done with each:
+
+| Document | Guarded after submit (refused on every route) | Allow-on-submit but not money, branch or shift state (not guarded) |
+| --- | --- | --- |
+| POS Opening Entry | `status`, `pos_closing_entry` (only the derived state is accepted) | - |
+| POS Closing Entry | `status` | `paris_exception_reason` (the owner's logged reason for a cancel) |
+| Sales Invoice / POS Invoice | `cost_center`, `project`, `loyalty_redemption_account`, `cash_bank_account`, `account_for_change_amount`, `write_off_account`, `unrealized_profit_loss_account`, `additional_discount_account` | `po_no`, `po_date`, `letter_head`, `group_same_items`, `select_print_heading`, `sales_team` (table), `from_date`, `to_date`, `auto_repeat`, `update_auto_repeat_reference`, `consolidated_invoice`, `dispatch_address_name`, `dispatch_address`, `title` |
+| Sales Invoice Item / POS Invoice Item | `income_account`, `expense_account`, `cost_center`, `project`, `discount_account` | `service_stop_date`, `actual_batch_qty`, `actual_qty`, `page_break`, `company_total_stock` |
+| Sales Taxes and Charges (rows) | `account_head`, `cost_center`, `project`; rows added or removed | - |
+| Sales Team (rows) | `sales_person`, `allocated_percentage`, `allocated_amount`, `commission_rate`, `incentives`; rows added or removed | `contact_no` |
+| Packed Item, Sales Invoice Timesheet | - | `actual_qty`, `projected_qty`, `ordered_qty`, `page_break`, `timesheet_detail` |
+
+`shift_guard.unaccounted()` lists any allow-on-submit field of these documents that is in neither column; a test (D36_02) requires it to be empty,
+so a field added by an ERPNext update shows up there.
+
+**R9-2 the owner account is protected.** While `owner_account` is designated, only that account (signed in as himself, not through an
+impersonation session) changes its password, email, username, enabled flag, user type, roles / role profile, API key / secret, login window and IP
+restriction, deletes or renames it, resets its 2FA secret, or is impersonated. Administrator and every other System Manager are refused on every
+route (`[OWNER_ACCOUNT]`, logged with the real actor). An audit row written during an impersonation session names the impersonator as the user
+and carries `impersonated_by` / `acting_as` in its details. A person acting as the owner through impersonation is not the owner (`owner.is_owner`).
+**Lost owner account (recovery):** server access only. On the bench console (`bench --site <site> console` or `bench execute`: no web request and
+no background job) the change is allowed and every change to the owner account is written as a PARIS Audit Log row `owner_account_change`.
+Then designate the new account as described under D-033.
+
+**R9-3 a grant follows the person.** When a user ID that holds a figures grant is renamed, the grant is dropped with the rename and logged (`figures_grant`, action removed,
+via user rename); the owner grants again to the new id. `has_figures_grant` also requires the grant's `user` field to equal the id, so a stale row is never a grant for whoever carries the id.
+
+**R9-4** `frappe.desk.notifications.get_open_count` is re-counted with the user's own permissions (his branch's documents) for every branch
+user, for every doctype, and its per-day timeline is removed. A count of a linked table that cannot be tied to one link field is shown as 0.
+**R9-5** the rules of `before_request` apply on the legacy `cmd=` route for any path. **R9-6** `download_template` with `export_records` other
+than `blank_template` is refused to branch staff on every route (reportview and report exports were already refused).
+
+**R9-3 (stable identifier).** The grant also records `user_creation`, the creation time of the User record it was made for (set by the server at
+grant time, never typed; only the owner changes a grant). `has_figures_grant` requires the grant's `user` field to equal the id AND the recorded
+creation time to equal the creation time of the record that now carries the id, so a deleted and re-created id, a stale row or a renamed-into id
+never inherits a grant. A grant made before this rule (no creation time) is not a grant until the owner grants again.
+
+## Owner decision D-036 - the company's volume of activity is for the owner account only
+
+While an owner account is designated (D-033), the company-wide indicators are closed to the designated owner's peers: Administrator and a System
+Manager who is not the owner and holds no accountant role (an Accounts Manager / Accounts User keeps his accounting reports). They keep every
+technical duty (users, roles, settings, doctypes, backups, plain document lists and single documents). Closed on every route (/api/resource, v1,
+v2, `frappe.client.*`, reportview, the `cmd` route, desk getdoc): Company open counts; the Company's figure fields (`transactions_annual_history`,
+`total_monthly_sales`, `sales_monthly_history`: removed from the Company document, refused in a list / value / filter naming them or `*`); the goal
+graph; Number Card and Dashboard Chart results; stock / balance chart sources and balance methods; group-by, sidebar, stats, filter-dashboard and
+counts over the money doctypes; SUM / COUNT in any syntax over the money doctypes; Accounts / Selling reports. Refusal: `[COMPANY_FIGURES]`, logged
+(`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
+is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
+
+## Independent review 12 fixes (R12-1, R12-2, R12-3) - implementation on `paris-audit`
+(R12-4 the owner's roles changed through a role disable / merge, a Module Profile or a Property Setter, and R10-4, R11-1, R11-4, R11-6 wait for the owner's
+decision D-041 and are not changed.)
+
+**R12-1 one account, however its id is typed.** MariaDB matches a user id case-insensitively and ignores trailing spaces, and Frappe's rename / merge / link
+code finds the record that way, so a comparison of ids by `==` is not the comparison the database makes (a rename of the owner typed in UPPER CASE passed
+`owner_guard.protected`). `owner.same_user(a, b)` resolves each id to the stored name (`owner.stored_name`) and compares strip + casefold; it is used by
+`owner_guard.protected`, `owner.is_owner`, the owner-only checks of `limits`, the figures grant (`blind.has_figures_grant`, `PARIS Figures Grant.validate`).
+Session users are already stored names; only ids typed in a request (rename_doc old / new name, impersonate, reset_otp_secret, grants) needed it.
+
+**R12-2 a method named in an argument runs under the rules of that method.** `frappe.model.mapper.make_mapped_doc` / `map_docs` (`method`),
+`frappe.desk.treeview.get_all_nodes` (`tree_method`), `frappe.desk.search.search_widget` / `search_link` / `frappe.client.validate_link_and_fetch` (`query`) and
+`frappe.handler.upload_file` (`method`) call another whitelisted method with arguments taken from other parameters, so the rules keyed on the request (doctype,
+field specs in `fields` / `fieldname`, the method) saw a harmless dispatcher (`map_docs(method="frappe.client.get_value", target_doc='[{"SUM": ...}]')` gave a
+blind cashier his shift total and Administrator the company total). `blind.guard_dispatch` computes the arguments the inner method really gets
+(`blind.DISPATCH_ARGUMENTS`, bound to its signature) and runs the whole rule set on them (`blind.apply_rules`, the same function `before_request` uses): a
+test-module method is refused, a guarded method keeps its rules, an aggregate over a money doctype is refused for the blind cashier and for every non-owner.
+It runs in `before_request` (every route, `cmd=` on `/` included) and in `override_whitelisted_methods` wrappers (`guarded_methods.DISPATCHER_METHODS`), so it
+also holds where a dispatcher is reached without a request. `upload_file` is a guest route and is guarded in `before_request` only. **Flow** (the agent's
+`call_api` / `run_action` tools, `frappe.flow.*`) and **MCP** (`/api/v2/mcp`, `tools/call`) run any whitelisted method the caller names with the caller's
+arguments: closed to every user the blind count or the company-figure rule applies to (cashier, branch manager, Administrator and System Manager who are not the
+owner). CI step "Alias scan" now also runs `paris_erp.dispatch_scan` (AST: every whitelisted function that hands a parameter-derived value to
+`get_attr` / `frappe.call` / `override_whitelisted_method` / `run_method` or to another dispatcher) over every installed app and fails when a dispatcher is
+neither routed through `guard_dispatch` nor in `alias_scan.NOT_DISPATCHERS` (reviewed, with the reason).
+
+**R12-3 the method is resolved as the router resolves it.** `blind.raw_method_of` copies Frappe's parsing: v1 (`/api/method/<path:method>`, `/api/v1/method/...`)
+runs `method.split("/")[0]` (so `/api/method/<m>/x` is `<m>`); v2 has `/method/<method>` and `/method/<doctype>/<method>` (the doctype's controller module) and
+nothing longer; `cmd=` wins over any path. A name without a dot is Frappe's deprecated shorthand (looked up in `frappe.handler`): `canonical_method` resolves it
+(`upload_file`, `run_doc_method`, ...), then by function identity as before (R11-3).
+
+## Independent review 11 fixes (R11-2, R11-3, R11-5, TI-1, CC6a) - implementation on `paris-audit`
+(R11-1 email-link login / Email Account / System Settings / reset-password commit, R11-4 Jinja templates with SQL, R11-6 Administrator Stock Ledger report and
+R10-4 wait for the owner's decision D-041 and are not changed.)
+
+**R11-2 merge into the owner.** `owner_guard.before_rename` checks the old AND the new name: a rename or merge whose old or new name is the owner account is
+refused on every route (a merge rewrites every link to the old user onto the new name by SQL, so it moved OAuth tokens and User Permissions).
+
+**R11-3 rules follow the function.** `blind.method_of` resolves the requested method to the guarded method that is the same function object
+(`blind.canonical_method`; `frappe.get_attr` returns one object for every module that imports a whitelisted function, e.g. `data_import.get_count` is
+`reportview.get_count`, `print_format.run` is `query_report.run`). A method of a test module (`frappe.tests.*`, `erpnext.tests.*`, any `*.test_*`
+module) is refused for everybody (`[TEST_MODULE]`). CI step "Alias scan" (`paris_erp.alias_scan.report`): finds every alias of a whitelisted function by
+AST (module-level `from X import name`, chains followed) and fails when an alias of a guarded function does not resolve to the guarded method.
+
+**R11-5 every Role Profile.** Editing the roles of any Role Profile the owner carries (`role_profile_name` and every `User Role Profile` row) is owner only.
+
+**TI-1.** `tests/paris/audit_static.py` exits 1 on a failed check and the static step keeps that exit code; a CI self-test plants a failing static check and
+asserts the step would fail. No line of the four workflow files contains the literal text of a failed check (the word comes from `$FW`), and the
+feature-off negative control of paris-erp is printed as `NEGCTL-CHECK` / `NEGCTL-RESULT`, so a log grep of `CHECK ...=FAIL` / `RESULT` finds only executed checks.
+
+**CC6a.** `paris_concurrency.has_deadlock` matches the deadlock error type / text (`QueryDeadlockError`, "Deadlock found") in the error of a request that failed only.
+
+## Independent review 10 fixes (R10-1 .. R10-3, R10-5 .. R10-8) - implementation on `paris-audit`
+(R10-4, a System Manager giving himself accounting roles / creating accountants / setting passwords, waits for an owner decision and is not changed.)
+
+**R10-1 / R10-3 the owner's User record is an allow-list.** While an owner is designated, any field or child row of that User record (and of
+the documents below) that differs from the stored record is refused when the actor is anybody but the owner himself (not through an impersonation),
+unless the field is on the harmless list in `owner_guard.HARMLESS_USER_FIELDS` (modified, modified_by, last_login, last_active, last_ip,
+last_known_versions, language, time_zone, desk_theme, mute_sounds, thread_notify, send_me_a_copy, allowed_in_mentions, banner_image, user_image,
+bio, location, interest, gender, birth_date, the name fields). Everything else is refused, `reset_password_key` and
+`last_reset_password_key_generated_on` included, and every child table (roles, social logins, user emails, defaults, blocked modules). The same
+rule applies to an OAuth Bearer Token, an OAuth Authorization Code, a User Permission and a Contact that names the owner account (a Guest session, the
+OAuth token endpoint, is not a person and is not refused), and to editing the roles of the Role Profile the owner carries. Each refusal is a
+`control_change_refused` row under the real actor. Lost-owner recovery is unchanged (bench console only, logged). Not covered here: an external
+login provider (LDAP, social login key) that signs in as the owner by itself; that is a deployment decision.
+
+**R10-2 `cmd` wins.** Frappe runs `form_dict.cmd` before it routes an `/api/` path. `blind.method_of` returns `cmd` first, on every path and verb, and
+the doctype / count / document-method rules ignore the path when `cmd` is set.
+
+**R10-5 print, export, attachment.** D-036 for a non-owner: a print of the Company (any print method or `/printview`, whichever parameter names the
+doctype), a Data Import template or Data Export with data over a money doctype or the Company, `download_attachment` / `download` / `send_now` of a
+Prepared Report / Auto Email Report of an Accounts or Selling report, the attachment file of such a Prepared Report, and inserting such a Prepared
+Report or Auto Email Report, are refused (`[COMPANY_FIGURES]`).
+
+**R10-6 linked documents.** `frappe.desk.form.linked_with.get` and `get_submitted_linked_docs` are wrapped (`overrides.py`): branch staff get only the
+documents they may read, no hidden count, no names of other branches.
+
+**R10-7 exports and prints.** `download_template` is an export unless `export_records` is exactly `blank_template` (omitted, empty, other case are
+exports). The shift-document print rule reads `doctype` and `doc` (string, JSON, or `{doctype: [names]}`) and covers `download_multi_pdf_async`.
+
+**R10-8 other volume.** D-036 totals / counts / groupings also cover `PARIS Gift Card`, `Version`, `Stock Ledger Entry`, `Loyalty Point Entry` and
+`Sales Taxes and Charges` (`blind.VOLUME_DOCTYPES`).
+
+## Independent review 8 and owner decisions D-033 (R8-1 to R8-9) — implementation on `paris-audit`
+
+- **R8-1 child rows.** A child doctype (Sales Invoice Payment, Sales Invoice Item, POS Opening / Closing Entry Detail, POS Invoice
+  Reference, Payment Entry Reference, Journal Entry Account, POS Profile User ...) is never written on its own: `child_guard.route`
+  refuses POST / PUT / PATCH / DELETE on `/api/resource/`, `/api/v1/resource/` and `/api/v2/document/` for any child doctype, and a `"*"`
+  hook (`child_guard.refuse_alone`, before_insert / validate / before_update_after_submit / on_trash) refuses a child row saved
+  without its parent's save (`frappe.client.insert`, `set_value`, `delete`, bulk routes); error `[CHILD_ROW_ALONE]`. The one
+  allow-listed child is `DefaultValue`. A row saved with its parent has the parent's `creation`; a row inserted on its own does not, so
+  the server's expected cash (`drawer.trusted_payments`, `trusted_opening`, used by `shift_summary`, `close_shift` and the cash
+  difference) counts only rows of a submitted parent that were saved with it: a row already in the database that was written some
+  other way moves no figure.
+- **R8-2.** `POS Profile User` rows are validated on their own (`roles.validate_pos_profile_user`): the allow-list (D-032 (2)) and the
+  cashier-is-never-an-accountant rule.
+- **R8-3.** `customer_overview.get_customer_overview` / `get_customer_receivables` are balance methods (refused to a blind cashier);
+  document methods reachable through `run_doc_method` and `/api/v2/document/<dt>/<name>/method/<m>` are scanned (`docmethods` in
+  `tests/paris/scan_aggregates.py`) and `set_advances` / `add_timesheet_data` are refused to a blind user. The scan follows helper calls
+  one level. Every baseline hit has a reason (category + one line), checked by `aggregate_scan_check.py`.
+- **R8-4 setup load mode.** The mode is stored in the daily digest with a warning while it is on; the install-time switch-on is a log
+  row; it ends by itself after `setup_load_mode_days` (default 14) days: past its end date it counts as off at once and the daily job
+  switches it off with a log row. Only the designated owner switches it on again or extends it.
+- **R8-5.** A PARIS Exceptions Digest is never deleted, by anyone (Administrator included).
+- **R8-6.** Mutual approvals count `approved` decisions only (a rejection is never half of a pair) inside a rolling window
+  (`mutual_approval_window_days`, default 7).
+- **R8-7.** A Role Profile edit that would give a listed user a role outside the allow-list fails in the editor's request and
+  leaves a `control_change_refused` row in the log (written after the request, since the failed request rolls back).
+- **R8-8 (D-033).** The company-wide figures of the Company (`transactions_annual_history`, `total_monthly_sales`,
+  `sales_monthly_history`) are permission level 1, readable by System Manager / PARIS Owner only; `get_open_count` for Company and
+  `frappe.utils.goal.get_monthly_goal_graph_data` are refused to branch users. Counts inside a branch / shift scope stay.
+- **R8-9 (D-033) owner account.** PARIS Settings `owner_account` (Link to User, permission level 1). The exemption from the POS
+  Profile allow-list, from the cashier-role rules and from the setup-mode restrictions belongs to this account only
+  (`paris_erp.owner.is_owner`); System Manager or Administrator alone grants nothing. Setting or changing it needs a reason and is
+  logged. **Safe default on a fresh install** (no owner set): only `Administrator` is the owner, it alone may set `owner_account`,
+  once; afterwards only the designated owner changes it (`[OWNER_ONLY]` for everyone else). **Lost account:** a System Manager cannot
+  recover it through the desk; on the server, `bench --site <site> execute frappe.db.set_single_value --args "['PARIS Settings','owner_account','']"`
+  (a bench operator, logged in the server's own history) resets it so that Administrator is the owner again, then designate again.
+  Review 8's K03 / S02 expectation that a second System Manager is exempt is superseded by D-033 and fails by design.
+
 ## Owner decision D-032, 29 Nov 2026 00:14 — implementation on `paris-audit`
 1. **Blind count: strong, not absolute; scan after every update.** `tests/paris/scan_aggregates.py` scans the
    installed frappe / erpnext (whitelisted methods building aggregates from a doctype / chart / card, balance /

@@ -11,6 +11,8 @@ import os
 import frappe
 
 from paris_erp import blind
+from paris_erp import dispatch_scan
+from paris_erp import guarded_methods as G
 
 
 def _is_whitelisted(fn):
@@ -58,7 +60,31 @@ def aliases():
     return {f"{m}.{a}": f"{o[0]}.{o[1]}" for (m, a), o in origin.items() if (m, a) != o}
 
 
+# Review 12 R12-2: whitelisted functions that look like dispatchers (a method named by the caller) and are NOT routed through blind.guard_dispatch, each with
+# the reason it is not a route to an unchecked method.
+NOT_DISPATCHERS = {
+    "erpnext.manufacturing.doctype.workstation.workstation.update_job_card": "the document method is checked against ALLOWED_JOB_CARD_METHODS (a fixed list of Job Card methods)",
+    "frappe.contacts.doctype.address.address.address_query": "calls search_widget with no `query`: the standard Address search",
+    "frappe.desk.reportview.get_sidebar_stats": "frappe.call(controller.get_stats): the doctype controller's own hook of a fixed name (the rules of get_sidebar_stats apply to the call itself)",
+    "frappe.integrations.google_oauth.callback": "callback_method is read from the server-side, single-use OAuth state, not from the request",
+}
+
+
+def dispatcher_report():
+    """(unrouted, found): the dispatchers found by AST in every installed app that are neither in guarded_methods (DISPATCHER_METHODS, BEFORE_REQUEST_DISPATCHERS)
+    nor in NOT_DISPATCHERS; plus the guarded ones the scan did not find any more (a stale name after an upgrade)."""
+    roots = {app: os.path.join(os.path.dirname(frappe.get_app_path(app)), app) for app in frappe.get_installed_apps()}
+    found = dispatch_scan.dispatchers(roots, known_short=("search_widget",))
+    covered = set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS)
+    unrouted = sorted(k for k in found if k not in covered and k not in NOT_DISPATCHERS)
+    stale = sorted(k for k in covered if k.split(".")[0] in roots and k not in found)
+    return unrouted, stale, found
+
+
 def report():
+    unrouted, stale, dispatchers_found = dispatcher_report()
+    if unrouted or stale:
+        return "UNGUARDED: " + json.dumps({"dispatchers_not_routed": unrouted, "guarded_dispatchers_not_found": stale})
     found = aliases()
     guarded = blind.guarded_names()
     canon = {n: blind.canonical_method(n) for n in guarded}
@@ -75,4 +101,5 @@ def report():
                 bad.append(alias)
     if bad:
         return "UNGUARDED: " + json.dumps(bad)
-    return f"NONE ({len(found)} aliases of whitelisted functions, {mine} of guarded ones, {tests} in test modules)"
+    return (f"NONE ({len(found)} aliases of whitelisted functions, {mine} of guarded ones, {tests} in test modules; "
+            f"{len(dispatchers_found)} dispatchers found, {len(set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS))} routed through guard_dispatch, {len(NOT_DISPATCHERS)} reviewed as not a route)")

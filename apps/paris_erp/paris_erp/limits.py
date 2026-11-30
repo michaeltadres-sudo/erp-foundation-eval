@@ -11,7 +11,7 @@ from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, getdate, nowdate
 
 from paris_erp import reason as RQ
-from paris_erp.owner import is_owner
+from paris_erp.owner import is_owner, same_user
 
 PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 PROFILE_REASON = "paris_limit_change_reason"
@@ -179,7 +179,7 @@ def _owner_changes(doc, before):
     old, new = before.get("owner_account") or None, doc.get("owner_account") or None
     if old != new:
         user = frappe.session.user
-        if (user != old) if old else (user != "Administrator"):
+        if (not same_user(user, old)) if old else (not same_user(user, "Administrator")):
             _refuse_owner(_("Changing the owner account"))
         out["owner_account"] = [old, new]
     was_on, now_on = cint(before.get("setup_load_mode")), cint(doc.get("setup_load_mode"))

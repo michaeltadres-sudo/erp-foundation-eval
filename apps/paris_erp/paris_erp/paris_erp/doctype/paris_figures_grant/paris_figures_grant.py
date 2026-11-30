@@ -14,7 +14,7 @@ from frappe.utils import now_datetime
 
 from paris_erp import audit_log
 from paris_erp import branch as B
-from paris_erp.owner import is_owner
+from paris_erp.owner import is_owner, same_user
 
 
 def _branch_of(user):
@@ -41,9 +41,9 @@ class PARISFiguresGrant(Document):
     def validate(self):
         before = None if self.is_new() else self.get_doc_before_save()
         _only_owner("grant" if before is None else "change", self)
-        if frappe.session.user == self.user or is_owner(self.user):
+        if same_user(frappe.session.user, self.user) or is_owner(self.user):
             frappe.throw(_("[BAD_PAYLOAD] The owner account needs no grant, and nobody grants himself."))
-        if before is not None and before.user != self.user:
+        if before is not None and not same_user(before.user, self.user):
             frappe.throw(_("[BAD_PAYLOAD] The user of a grant cannot be changed: remove it and grant again."))
         if len((self.reason or "").strip()) < 10:
             frappe.throw(_("[BAD_PAYLOAD] Give the reason for this grant (at least 10 characters)."))

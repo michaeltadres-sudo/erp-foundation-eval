@@ -19,7 +19,7 @@ from frappe import _
 from frappe.utils import cstr
 
 from paris_erp import audit_log
-from paris_erp.owner import owner_account
+from paris_erp.owner import owner_account, same_user
 
 USER = "User"
 # R10-1: the owner's User record is an ALLOW-LIST, not a block-list: any field or child row that differs from the stored record is a change,
@@ -45,12 +45,14 @@ def _console():
 
 
 def protected(name):
+    """R12-1: the designated owner account, however the id is typed (case, surrounding spaces): compared as the database matches it."""
     designated = owner_account()
-    return bool(designated) and name == designated
+    return bool(designated) and same_user(name, designated)
 
 
 def _is_the_owner_himself():
-    return frappe.session.user == owner_account() and not audit_log.impersonator()
+    designated = owner_account()
+    return bool(designated) and same_user(frappe.session.user, designated) and not audit_log.impersonator()
 
 
 def refuse(what, name, before=None, after=None, direct=False):

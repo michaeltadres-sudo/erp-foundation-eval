@@ -237,7 +237,9 @@ def has_figures_grant(user):
     if not user or not frappe.db.table_exists("PARIS Figures Grant"):
         return False
     row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation"], as_dict=True)
-    if not row or row.user != user or not row.user_creation:
+    from paris_erp import owner
+
+    if not row or not owner.same_user(row.user, user) or not row.user_creation:       # R12-1: the id as the database matches it
         return False
     return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
 
@@ -286,6 +288,7 @@ def guarded_names():
     names = set(BLOCKED_METHODS) | set(SERVER_AGGREGATE_METHODS) | set(REPORT_METHODS) | set(PRINT_LAYER_METHODS) | set(OWNER_ONLY_METHODS) | set(COMPANY_BALANCE_METHODS)
     names |= set(DOCTYPE_AGG_METHODS) | set(DATA_EXPORT_METHODS) | set(REPORT_ATTACHMENT_METHODS) | set(CLOSING_HELPERS) | set(G.BRANCH_REFUSED_METHODS)
     names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+    names |= set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS)       # review 12 R12-2
     return names
 
 
@@ -293,6 +296,12 @@ def canonical_method(name):
     """Review 11 R11-3: the guarded method Frappe will really run for `name`. frappe.get_attr('<module>.<name>') returns the SAME function object for a
     whitelisted function imported into another module (data_import.get_count is reportview.get_count, print_format.run is query_report.run, ...), so
     the rules follow the function object: the name of the guarded method that is that function, else `name` unchanged."""
+    if name and "." not in name and name.isidentifier():
+        # frappe.handler.get_attr: a name without a dot is looked up in the handler module's namespace (the deprecated shorthand: upload_file, run_doc_method, ping ...)
+        from importlib import import_module      # (not `import frappe.handler`: that would make `frappe` a local name of this function)
+
+        if callable(vars(import_module("frappe.handler")).get(name)):
+            name = "frappe.handler." + name
     if not name or not _NAME.match(name):
         return name
     if name in _CANONICAL:
@@ -321,19 +330,26 @@ def method_of(path, fd):
 
 
 def raw_method_of(path, fd):
-    """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
-    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd.
-    Review 10 R10-2: frappe/app.py runs form_dict.cmd BEFORE it routes an /api/ path, so a request that carries cmd runs THAT method whatever its
-    path and verb: cmd wins, and the path then says nothing about what the request does (see by_cmd)."""
+    """The whitelisted method a request runs, resolved as Frappe's router resolves it (frappe/api/__init__.py API_URL_MAP, v1.py, v2.py), for
+    every form (review 3 F1, review 12 R12-3):
+    - form_dict.cmd wins over any path (frappe/app.py runs it BEFORE it routes /api/; review 10 R10-2, see by_cmd);
+    - v1, /api/method/<path:method> and /api/v1/method/<path:method>: handle_rpc_call takes method.split("/")[0], so /api/method/<m>/<anything>
+      runs <m>;
+    - v2, /api/v2/method/<method> and /api/v2/method/<doctype>/<method> (the doctype controller's module): the converters do not match "/", so
+      one segment is the method, two segments are doctype + method, anything longer is a 404 in Frappe (returned whole, it names no method).
+    Frappe's map has strict_slashes=False (a trailing slash is the same route) and merge_slashes=False (a leading slash after the prefix is no
+    route at all; here it is stripped, the conservative reading)."""
     cmd = fd.get("cmd")
     if isinstance(cmd, str) and cmd:
         return cmd
     for prefix in METHOD_PREFIXES:
         if path.startswith(prefix):
             rest = unquote(path[len(prefix):]).strip("/")
-            if prefix == "/api/v2/method/" and "/" in rest:
+            if prefix != "/api/v2/method/":
+                return rest.split("/")[0]
+            if "/" in rest:
                 dt, meth = rest.split("/", 1)
-                if dt == "run_doc_method":
+                if dt == "run_doc_method" or "/" in meth:
                     return rest
                 try:
                     from frappe.modules.utils import load_doctype_module
@@ -356,7 +372,7 @@ BLIND_DOC_METHOD_NAMES = {m.rsplit(".", 1)[1] for m in G.BLIND_DOC_METHODS}
 def doc_method_of(path, cmd, fd):
     """The document method a request runs: run_doc_method (/api/method, /api/v1/method, /api/v2/method: form_dict.method)
     or /api/v2/document/<doctype>/<name>/method/<method>."""
-    if cmd == "run_doc_method":
+    if cmd in ("run_doc_method", "frappe.handler.run_doc_method"):      # R12-3: the shorthand and the full path are one function
         m = fd.get("method")
         return m if isinstance(m, str) else ""
     if path.startswith("/api/v2/document/") and "/method/" in path:
@@ -573,32 +589,139 @@ def after_auth():
     before_request()
 
 
-def before_request():
-    """Frappe before_request hook (runs for every request after the session is known)."""
-    request = getattr(frappe.local, "request", None)
-    path = (getattr(request, "path", "") or "") if request else ""
-    if request is not None and path.startswith("/api/"):
-        child_guard.route(path, request.method)       # review 8 R8-1: for every user, Administrator included
+# ---------------------------------------------------------------------------------------------------------------------------------------------
+# Review 12 R12-2: dispatchers. A whitelisted function that calls ANOTHER whitelisted method named in one of its arguments (guarded_methods.
+# DISPATCHER_METHODS) is a route to that method whose request names only the dispatcher: the rules keyed on the method, the doctype or a field spec in
+# fields / fieldname saw `map_docs` and a harmless target_doc. The method named runs under the same rules, with the arguments it really gets.
+def _json(v):
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def _mapper_one(fd):
+    return fd.get("method"), [((fd.get("source_name"),), {})]
+
+
+def _mapper_many(fd):
+    sources = _json(fd.get("source_names"))
+    args = fd.get("args")
+    calls = []
+    for src in sources if isinstance(sources, list) else []:
+        calls.append((((src, fd.get("target_doc"), _json(args)) if args else (src, fd.get("target_doc"))), {}))
+    return fd.get("method"), calls
+
+
+def _tree(fd):
+    skip = ("doctype", "label", "parent", "tree_method", "cmd", "data")
+    return fd.get("tree_method"), [((fd.get("doctype"), fd.get("parent")), {k: v for k, v in fd.items() if k not in skip})]
+
+
+def _search(fd):
+    query = fd.get("query")
+    start = fd.get("start", 0)
+    length = fd.get("page_length", 10)
+    return query, [((fd.get("doctype"), fd.get("txt"), fd.get("searchfield") or "name", start, length, fd.get("filters")), {})] if query else []
+
+
+def _link_validation(fd):
+    return fd.get("query"), [((fd.get("doctype"), fd.get("docname"), fd.get("searchfield") or "name", 0, 10, fd.get("filters")), {})] if fd.get("query") else []
+
+
+def _no_arguments(fd):
+    return fd.get("method"), [((), {})]
+
+
+DISPATCH_ARGUMENTS = {
+    "frappe.model.mapper.make_mapped_doc": _mapper_one,
+    "frappe.model.mapper.map_docs": _mapper_many,
+    "frappe.desk.treeview.get_all_nodes": _tree,
+    "frappe.desk.search.search_widget": _search,
+    "frappe.desk.search.search_link": _search,
+    "frappe.client.validate_link_and_fetch": _link_validation,
+    "frappe.handler.upload_file": _no_arguments,        # `method()` with no arguments: it reads form_dict, which the merged fd below stands for
+}
+
+
+def _bound(fn, args, kwargs):
+    """The arguments fn really gets, by name (a **kwargs parameter flattened); None when the call does not bind (Frappe's call fails with a TypeError)."""
+    import inspect
+
     try:
-        user = frappe.session.user
-    except AttributeError:
+        sig = inspect.signature(fn)
+        bound = sig.bind(*args, **kwargs)
+    except (TypeError, ValueError):
+        return None
+    out = {}
+    for name, value in bound.arguments.items():
+        kind = sig.parameters[name].kind
+        if kind is inspect.Parameter.VAR_KEYWORD:
+            out.update(value)
+        elif kind is not inspect.Parameter.VAR_POSITIONAL:
+            out[name] = value
+    return out
+
+
+def guard_dispatch(cmd, fd, user=None):
+    """R12-2: `cmd` is a dispatcher: apply the rules of the method it is told to run, with the arguments that method gets. A no-op for any other cmd."""
+    maker = DISPATCH_ARGUMENTS.get(cmd)
+    user = user or frappe.session.user
+    if not maker or not user or user == "Guest":
         return
-    fd = frappe.local.form_dict or {}
-    if request is not None and (path.startswith("/api/") or fd.get("cmd")) and is_test_module(raw_method_of(path, fd)):
+    fd = fd or {}
+    method, calls = maker(fd)
+    if not isinstance(method, str) or not method:
+        return
+    inner = canonical_method(method)
+    if is_test_module(method) or is_test_module(inner):
         frappe.local.message_log = []
         frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
-    rpath = "" if by_cmd(fd) else path      # R10-2: with cmd= the path names nothing the request runs (doctype / document-method / count routes)
-    if user and user != "Guest" and request is not None:
-        owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
-    if user and user != "Guest" and (path.startswith("/api/") or path.startswith(("/printview", "/private/files/")) or fd.get("cmd")) and owner_only_figures(user):
-        company_wide_guard(rpath, fd, method_of(path, fd))                      # D-036
+    try:
+        fn = frappe.get_attr(method)
+    except Exception:  # noqa: BLE001  (not a method: Frappe refuses the call itself)
+        return
+    if not calls:
+        calls = [((), {})]
+    for args, kwargs in calls:
+        got = _bound(fn, args, kwargs)
+        if got is None:
+            continue
+        http = getattr(getattr(frappe.local, "request", None), "method", "POST")
+        apply_rules(user, "", dict({k: v for k, v in fd.items() if k != "cmd"}, **got), inner, http)
+
+
+def _caller_named(cmd, path):
+    return cmd.startswith(G.CALLER_NAMED_PREFIXES) or path.startswith("/api/v2/mcp")
+
+
+def _not_open_here(what):
+    frappe.local.message_log = []
+    frappe.throw(_("[PERMISSION] {0} runs methods chosen by its caller (any whitelisted method, any arguments) and is not open to this user.").format(what),
+                 frappe.PermissionError)
+
+
+def apply_rules(user, path, fd, cmd, http, inner=False):
+    """Every PARIS rule on a request or on a method call, in one place: before_request applies it to the request (path, form_dict, the method the
+    router resolves); guard_dispatch applies it to the method a dispatcher is told to run (path "", the arguments that method gets)."""
+    rpath = "" if (inner or not path or by_cmd(fd)) else path      # R10-2: with cmd= the path names nothing the request runs
+    api = path.startswith("/api/") or bool(fd.get("cmd")) or not path
+    if user and user != "Guest":
+        owner_guard.route(cmd if api else "", fd)       # review 9 R9-2: every user, Administrator included
+    if user and user != "Guest" and (path.startswith(("/api/", "/printview", "/private/files/")) or fd.get("cmd") or not path) and owner_only_figures(user):
+        company_wide_guard(rpath, fd, cmd)                      # D-036
+        if _caller_named(cmd, path):
+            _closed(f"{cmd or path}: a method chosen by the caller")
+    if user and user != "Guest" and cmd in DISPATCH_ARGUMENTS:
+        guard_dispatch(cmd, fd, user)
     if not user or user in ("Guest", "Administrator"):
         return
     # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/
-    if not (path.startswith("/api/") or path.startswith("/printview") or isinstance(fd.get("cmd"), str) and fd.get("cmd")):
+    if not (path.startswith("/api/") or path.startswith("/printview") or isinstance(fd.get("cmd"), str) and fd.get("cmd") or not path):
         return
-    cmd = method_of(path, fd)
-    if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
+    if (http in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
             and _limit_change(rpath, fd)):
         _log_refused_control()
         frappe.local.message_log = []
@@ -608,6 +731,8 @@ def before_request():
         return
     if path.startswith("/api/v2/mcp"):
         _refuse("/api/v2/mcp")
+    if cmd.startswith(G.CALLER_NAMED_PREFIXES):
+        _not_open_here(cmd)
     check_method(cmd, fd, user)
     if not is_blind(user):
         return
@@ -622,3 +747,25 @@ def before_request():
         _refuse(dt)
     if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(rpath)) and not sees_branch_figures(user):
         _refuse(_("A total or grouping over {0}").format(dt))
+
+
+def before_request():
+    """Frappe before_request hook (runs for every request after the session is known)."""
+    request = getattr(frappe.local, "request", None)
+    path = (getattr(request, "path", "") or "") if request else ""
+    if request is not None and path.startswith("/api/"):
+        child_guard.route(path, request.method)       # review 8 R8-1: for every user, Administrator included
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    fd = frappe.local.form_dict or {}
+    if request is not None and (path.startswith("/api/") or fd.get("cmd")) and is_test_module(raw_method_of(path, fd)):
+        frappe.local.message_log = []
+        frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
+    if not user or user == "Guest" or request is None:
+        return
+    routed = path.startswith("/api/") or bool(fd.get("cmd"))
+    if not (routed or path.startswith(("/printview", "/private/files/"))):
+        return
+    apply_rules(user, path, fd, method_of(path, fd) if routed else "", request.method)

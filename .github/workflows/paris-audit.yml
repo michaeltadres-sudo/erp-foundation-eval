@@ -1,8 +1,9 @@
 name: paris-audit
-# REVIEW 12 (paris-review12): the developer's workflow of paris-audit @ 6747976, plus the independent review 12 step and a TI-1 proof step.
-# With app_commit, the app AND tests/paris/* (all suites incl. review2..11, see docs/REVIEW12_FINDINGS.md) come from that commit; only
-# tests/paris/review12_attacks.py and tests/paris/review12_alias_scan.py come from this branch. Input regression=no skips review2..8 and the
-# review 3 runtime (fast iteration); only=<check id prefixes> limits review 12.
+# REVIEW 13 (paris-review13, from paris-review12): the developer's workflow of paris-audit @ dde49d9 (its review 12 step is the step below), plus the
+# independent review 13 step and two static proof steps. With app_commit, the app AND tests/paris/* (all suites incl. review2..11, audit_pos,
+# audit_static) come from that commit; only tests/paris/review13_attacks.py, tests/paris/review12_attacks.py (byte-identical at dde49d9) and
+# tests/paris/review12_alias_scan.py (S01 copy-detector fix, docs/REVIEW13_FINDINGS.md) come from this branch. Input regression=no skips review2..8
+# and the review 3 runtime (fast iteration); only=<check id prefixes> limits review 13 (review 12 always runs whole).
 # INDEPENDENT ADVERSARIAL AUDIT of the PARIS cashier system on the integrated branch paris-audit
 # (paris-erp-app + paris-pos-api + paris-pos-ui). Same pins as paris-pos-api.yml (frappe_docker commit from
 # scripts/demo_up.sh, ERPNext 16.60.0, MariaDB). Manual dispatch only.
@@ -18,11 +19,11 @@ on:
         required: false
         default: ""
       regression:
-        description: "yes = run every earlier suite (review2..8, review3 runtime); no = audit_pos + review9 + review10 + review11 + review12 only"
+        description: "yes = run every earlier suite (review2..8, review3 runtime); no = audit_pos + review9..review13 only"
         required: false
         default: "yes"
       only:
-        description: "review 12 checks to run (comma list of id prefixes, e.g. N01,M01); empty = all"
+        description: "review 13 checks to run (comma list of id prefixes, e.g. U01,D02); empty = all"
         required: false
         default: ""
       mutation:
@@ -30,7 +31,7 @@ on:
         required: false
         default: ""
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
-    branches: [paris-review12-never]
+    branches: [paris-review13-never]
     paths:
       - apps/paris_erp/**
       - tests/paris/**
@@ -95,6 +96,33 @@ jobs:
           ok=$FW; [ "$fails" -gt 0 ] && [ "$rc" != 0 ] && [ "$rc0" = 0 ] && ok=PASS
           echo "CHECK paris_review12 TI1_static_fail_fails_the_step=$ok expected=unplanted step exit 0; a planted failing check makes the developer's step exit non-zero actual=unplanted exit $rc0; planted: failing lines $fails, step exit $rc"
           [ "$ok" = PASS ]
+      - name: "Review 13 U05: the R12-1 static check (no_exact_comparison_with_the_owner_account) on planted exact comparisons of a user id with the owner"
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin dde49d9884895478846e432b5b1a2bb6a3e7fcc4
+          rm -rf /tmp/u05 && mkdir -p /tmp/u05 && git archive FETCH_HEAD apps/paris_erp tests/paris/audit_static.py | tar -x -C /tmp/u05
+          probe() {  # label, function body (one line, 4-space indent), appended to a fresh copy of owner_guard.py
+            rm -rf /tmp/u05/p && cp -r /tmp/u05/apps/paris_erp /tmp/u05/p
+            printf '\n\ndef _r13_probe(user):\n%s\n' "$2" >> /tmp/u05/p/paris_erp/owner_guard.py
+            out=$(python3 /tmp/u05/tests/paris/audit_static.py /tmp/u05/p 2>&1 | grep "no_exact_comparison_with_the_owner_account" | tr -d '\r')
+            d=PASS; echo "$out" | grep -q "=$FW" && d=$FW
+            echo "INFO review13 U05 probe '$1': planted comparison detected: $([ "$d" = "$FW" ] && echo yes || echo NO) ($out)"
+            [ "$d" = "$FW" ] && echo yes >> /tmp/u05/hits || echo "$1" >> /tmp/u05/missed
+          }
+          rm -f /tmp/u05/hits /tmp/u05/missed; touch /tmp/u05/missed /tmp/u05/hits
+          base=$(python3 /tmp/u05/tests/paris/audit_static.py /tmp/u05/apps/paris_erp 2>&1 | grep "no_exact_comparison_with_the_owner_account" | tr -d '\r')
+          echo "INFO review13 U05 unplanted dde49d9: $base"
+          probe "owner_account() == user (control)" "    return owner_account() == user"
+          probe "owner = owner_account(); user == owner" "    owner = owner_account(); return user == owner"
+          probe "user in (owner_account(), ...)" "    return user in (owner_account(), 'Administrator')"
+          probe "user == frappe.db.get_single_value(PARIS Settings, owner_account)" "    return user == frappe.db.get_single_value('PARIS Settings', 'owner_account')"
+          probe "{owner_account(): True}.get(user)" "    return {owner_account(): True}.get(user, False)"
+          probe "user.__eq__(owner_account())" "    return user.__eq__(owner_account())"
+          probe "user in {owner_account()}" "    return user in {owner_account()}"
+          missed=$(paste -sd ';' /tmp/u05/missed)
+          ok=$FW; [ -z "$missed" ] && ok=PASS
+          echo "CHECK paris_review13 U05_static_check_detects_exact_comparisons_with_the_owner=$ok expected=every planted exact comparison detected actual=missed: [$missed]"
+          [ "$ok" = PASS ]
 
   integration:
     if: github.event_name == 'workflow_dispatch'
@@ -113,12 +141,12 @@ jobs:
           if [ -n "$APP_COMMIT" ]; then
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
             rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
-            cp tests/paris/review12_attacks.py tests/paris/review12_alias_scan.py /tmp/
+            cp tests/paris/review13_attacks.py tests/paris/review12_attacks.py tests/paris/review12_alias_scan.py /tmp/
             git checkout -q FETCH_HEAD -- tests/paris tests/common.py tests/erp_api.py tests/erpnext_load.py data scripts || exit 1
-            cp /tmp/review12_attacks.py /tmp/review12_alias_scan.py tests/paris/
-            echo "INFO review12 tests/paris (except review12_*.py), tests/common.py, tests/erp_api.py, data, scripts from $APP_COMMIT"
-            git diff --stat FETCH_HEAD -- tests apps | sed 's/^/INFO review12 diff vs app commit: /'
-            for f in tests/paris/review*_attacks.py tests/paris/review3_runtime.py tests/paris/audit_pos.py; do echo "INFO review12 blob $f $(git hash-object $f)"; done
+            cp /tmp/review13_attacks.py /tmp/review12_attacks.py /tmp/review12_alias_scan.py tests/paris/
+            echo "INFO review13 tests/paris (except review13_attacks.py, review12_*.py), tests/common.py, tests/erp_api.py, data, scripts from $APP_COMMIT"
+            git diff --stat FETCH_HEAD -- tests apps | sed 's/^/INFO review13 diff vs app commit: /'
+            for f in tests/paris/review*_attacks.py tests/paris/review12_alias_scan.py tests/paris/review3_runtime.py tests/paris/audit_pos.py; do echo "INFO review13 blob $f $(git hash-object $f)"; done
             echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris_audit app code and tests from $(git rev-parse --short HEAD)"
@@ -219,11 +247,14 @@ jobs:
           ok=$FW; echo "$out" | grep -q '^NONE' && ok=PASS
           echo "CHECK paris_audit alias_scan_every_alias_of_a_guarded_function_is_guarded=$ok expected=NONE actual=$out"
           [ "$ok" = PASS ]
-      - name: Independent review 12 attacks (tests/paris/review12_attacks.py, paris-review12 only)
+      - name: Independent review 12 attacks (tests/paris/review12_attacks.py, byte-identical to paris-review12 and dde49d9; its alias scan with the review 13 S01 fix)
+        if: always()
+        run: python3 tests/paris/review12_attacks.py
+      - name: Independent review 13 attacks (tests/paris/review13_attacks.py, paris-review13 only)
         if: always()
         env:
-          R12_ONLY: ${{ inputs.only }}
-        run: python3 tests/paris/review12_attacks.py
+          R13_ONLY: ${{ inputs.only }}
+        run: python3 tests/paris/review13_attacks.py
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

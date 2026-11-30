@@ -25,6 +25,28 @@ def owner_account():
     return frappe.db.get_single_value(SETTINGS, "owner_account") or None
 
 
+def stored_name(name):
+    """R12-1: the id the database stores for a user id as TYPED. MariaDB matches names case-insensitively and ignores trailing spaces, and Frappe's
+    rename / merge / link code finds the record that way, so a comparison of ids by Python string equality is not the comparison the database makes.
+    The typed id (stripped) is resolved to the stored one; an unknown id stays as typed."""
+    if not isinstance(name, str):
+        return None
+    typed = name.strip()
+    if not typed:
+        return None
+    try:
+        return frappe.db.get_value("User", typed, "name") or typed
+    except Exception:  # noqa: BLE001  (no User table yet: install)
+        return typed
+
+
+def same_user(a, b):
+    """R12-1: True when `a` and `b` name the same account, as the database matches them: stored names resolved, then strip + casefold.
+    Every comparison of a user id typed by a person (owner, protected accounts, grant identity) goes through this, never through ==."""
+    ka, kb = stored_name(a), stored_name(b)
+    return ka is not None and kb is not None and ka.casefold() == kb.casefold()
+
+
 def _impersonated():
     try:
         return bool((frappe.session.data or {}).get("impersonated_by"))
@@ -34,7 +56,7 @@ def _impersonated():
 
 def is_owner(user=None):
     user = user or frappe.session.user
-    if user == frappe.session.user and _impersonated():
+    if same_user(user, frappe.session.user) and _impersonated():
         return False        # review 9 R9-2: somebody acting as the owner account (an impersonation session) is not the owner
     designated = owner_account()
-    return user == designated if designated else user == "Administrator"
+    return same_user(user, designated) if designated else same_user(user, "Administrator")
