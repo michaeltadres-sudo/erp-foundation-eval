@@ -94,9 +94,9 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | TI-1 | Static security check FAIL lines did not fail the CI job | 6e4feb7 (code), 92a576d (enforcement + planted-failure self-test) | red: reviewer run 46339115120 → green 46352300620 (self-test PASS) | Review 12 | VERIFIED (review 12, run 46363321017) |
-| R12-1 | Owner renamed via upper-case / trailing-space id (exact-string compare) | — | — | Review 13 | DEV |
-| R12-2 | map_docs / make_mapped_doc dispatch any whitelisted method (blind count + D-036) | — | — | Review 13 | DEV |
-| R12-3 | /api/method/<m>/<anything> runs <m>, PARIS checks '<m>/x' | — | — | Review 13 | DEV |
+| R12-1 | Owner renamed via upper-case / trailing-space id (exact-string compare) | e7b1e43, 60834e6 (static check) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | IMPL |
+| R12-2 | map_docs / make_mapped_doc dispatch any whitelisted method (blind count + D-036) | 32f1510 (+ dispatch scan) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | IMPL |
+| R12-3 | /api/method/<m>/<anything> runs <m>, PARIS checks '<m>/x' | be9eb7d, 52b1c4f (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | IMPL |
 | R12-4 | Owner's roles changed without editing his profile (role disable/merge, Module Profile, Property Setter) | — | — | — | OPEN (D-041 choke point) |
 | R11-1 | sm2 enables email-link login + own Email Account, reads owner's key from Email Queue; reset-password commits before refusal | — | — | — | OPEN (root fix via D-041; interim fix below) |
 | R11-2 | Merge-rename another user into the owner moves tokens/permissions | 863e574 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED for merge/rename into owner; REOPENED by R12-1 (rename OF owner by case variant) |
@@ -154,6 +154,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | R12-1..R12-3 IMPL at dde49d9 (red 46367619111; green 46377201762 integration job 141707417903, paris_audit 151/0/9; review12 7/2/1: P01 = R12-4, S01 = reviewer scan defect); review 13 started |
 | 30 Nov 2026 | Review 12 NOT READY (run 46363321017); R11-3/5, TI-1, CC6a VERIFIED; R12-1..R12-4 added |
 | 30 Nov 2026 | R11-2, R11-3, R11-5, TI-1, CC6a IMPL at 6747976 (red 46352318761; green 46352300620/46352303147/46352305696/46352308145; only D01, L01, T01, T02 red = owner-decision items); review 12 started |
 | 30 Nov 2026 | Review 11 NOT READY (run 46339115120); R11-1..R11-6 + CC6a added; R11-2/3/5, TI-1, CC6a sent to developer |
