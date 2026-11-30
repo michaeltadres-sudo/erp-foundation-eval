@@ -82,7 +82,7 @@ RESULT paris_review13 pass=5 fail=2 not_tested=0 blocked=0. Static: CHECK paris_
 TEST DEFECT: D02 turned Two Factor Auth on before the later sign-ins (a password login then needs an OTP): D02, X01, R01 ended in "login" exceptions.
 Fixed: sign in first, 2FA off again in finally.
 
-### Run 46390814597 (only=D02,X01,R01, tests @ 0b1b3d5-) — integration job 141752517596
+### Run 46390814597 (only=D02,X01,R01, tests @ 53a2d90) — integration job 141752517596
 RESULT paris_review13 pass=1 fail=2. R01 PASS (cashier on reportview.get_group_by_count, canonical 403 BLIND_COUNT: every spelling 403 BLIND_COUNT / 404 /
 417 / nginx 301 to the canonical path; Administrator on get_count, canonical 403 COMPANY_FIGURES: same). The developer's "trailing slash" expectation is
 confirmed: nginx answers 301 to the slash-less path, the method never runs with the slash (requests then re-sends a GET without the form: his 500).

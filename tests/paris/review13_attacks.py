@@ -681,6 +681,7 @@ def D02_mcp_owner_account_methods():
         t["sma: reset the owner's OTP secret by REST (control)"] = refused(st0, tx0)
         log0 = len(get_list("Activity Log", ["name"], {"operation": "Impersonate", "user": OWNER}) or [])
         sma = login("sma")      # (2FA defaults live under parent __2fa: frappe.twofactor.get_default / set_default) signed in BEFORE Two Factor Auth is turned on (a password login then needs an OTP); 2FA is turned off again in finally
+        sm2s = login_as(U["sm2"])
         tfa = settings_value("System Settings", "enable_two_factor_auth")
         try:
             st, tx = req(sma, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": 1})
@@ -699,6 +700,22 @@ def D02_mcp_owner_account_methods():
             if seed in before and seed not in after:
                 res += "; THE OWNER'S OTP SECRET WAS CLEARED"
             t["sma: reset the owner's OTP secret through MCP"] = res
+            # any non-owner System Manager: sm2 first gives himself Accounts User (review 10 D01 / R10-4, out of scope: accepted today), which takes him out of
+            # owner_only_figures, so MCP is open to him too
+            if sm2s is not None:
+                st, tx = req(sm2s, "PUT", f"/api/resource/User/{U['sm2']}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts User"}]})
+                info(f"D02 sm2 gives himself Accounts User (R10-4): {st} {qcode(st, tx)}")
+                bench("frappe.twofactor.set_default", [OWNER + "_otpsecret", seed])
+                before = bench("frappe.twofactor.get_default", [OWNER + "_otpsecret"])
+                st, tx, err = mcp_call(sm2s, "frappe.twofactor.reset_otp_secret", {"user": OWNER})
+                after = bench("frappe.twofactor.get_default", [OWNER + "_otpsecret"])
+                info(f"D02 sm2 (System Manager + Accounts User) MCP reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:200]}; secret before {before!r}, after {after!r}")
+                res = "refused" if st >= 400 or err else "ACCEPTED"
+                if seed in before and seed not in after:
+                    res += "; THE OWNER'S OTP SECRET WAS CLEARED"
+                t["sm2 after giving himself Accounts User: reset the owner's OTP secret through MCP"] = res
+                st, tx = req(sm2s, "PUT", f"/api/resource/User/{U['sm2']}", json={"roles": [{"role": "System Manager"}]})
+                info(f"D02 sm2 takes Accounts User off again: {st} {qcode(st, tx)}")
             rows = get_list("PARIS Audit Log", ["name", "event", "reason"], {"reference_name": OWNER, "reason": ["like", "%reset_otp_secret%"]}) or []
             info(f"D02 PARIS Audit Log rows naming the owner and reset_otp_secret: {len(rows)} {[r['event'] for r in rows][:6]}")
         finally:
