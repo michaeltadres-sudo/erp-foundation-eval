@@ -3436,6 +3436,7 @@ def R8_10_mutual_approvals_count_approvals_in_a_rolling_window():
     t["a REJECTS b"] = out(api("approve_cash_move", sess=sa, cash_move=m2["cash_move"], approve=0))
     t["approve + reject is not a mutual approval"] = pair() is None
     lg = audit_logs(reference_name=m1["cash_move"], event="cash_limit_approval")
+    orig_logged_at = (get_list("PARIS Audit Log", ["logged_at"], {"name": lg[0]["name"]}) or [{}])[0].get("logged_at") if lg else None
     rc = db_sql("update `tabPARIS Audit Log` set logged_at=%s where name=%s", [f"{mdy(-3)} 10:00:00", lg[0]["name"]]) if lg else "no log"
     t["first approval moved back 3 days"] = rc
     ok3, m3 = api("cash_move", sess=sb, pos_profile=pb, direction="out", amount=CAP + 13, reason=REASON_OUT)
@@ -3450,6 +3451,8 @@ def R8_10_mutual_approvals_count_approvals_in_a_rolling_window():
     d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
     dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
     t["digest keeps the pair and its window"] = (any(x.get("parties") == sorted([ua, ub]) for x in json.loads(dg.get("mutual_approvals") or "[]")), dg.get("mutual_window_days"))
+    if lg and orig_logged_at:           # D-041 WP1: the fixture moved a log row back by SQL (a tamper the audit chain detects); put it back exactly
+        db_sql("update `tabPARIS Audit Log` set logged_at=%s where name=%s", [orig_logged_at, lg[0]["name"]])
     info(f"R8_10 {t}")
     R.check("R8_10_mutual_approvals_count_approvals_in_a_rolling_window", t, {
         "requests wait": ("pending_approval", "pending_approval"), "b approves a": "approved", "a REJECTS b": "rejected",
@@ -5071,9 +5074,10 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
     branches = ((PM, W, AM1), (pm2, W2, am2))
 
     def skus(whs):
-        bins = [b for b in get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(whs), "actual_qty": [">=", 4]}) if b["item_code"] in PRICE]
+        bins = [b for b in get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(whs), "actual_qty": [">=", 2]}) if b["item_code"] in PRICE]
         return [b["item_code"] for b in sorted(bins, key=lambda b: (-b["actual_qty"], b["item_code"]))][:n]
     items = {w: skus(w) for _, w, _ in branches}
+    info(f"AU15 items per branch {[(w, len(v)) for w, v in items.items()]}")
 
     def phase(label):
         jobs = [(prof, whs, mail, sku) for prof, whs, mail in branches for sku in items[whs]]
