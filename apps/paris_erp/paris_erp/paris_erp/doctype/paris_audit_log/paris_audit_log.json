@@ -43,13 +43,13 @@
   },
   {
    "fieldname": "user",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "User",
-   "options": "User",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "read_only": 1
+   "read_only": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "roles",
@@ -66,34 +66,34 @@
   },
   {
    "fieldname": "reference_doctype",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Document Type",
-   "options": "DocType",
-   "read_only": 1
+   "read_only": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "reference_name",
-   "fieldtype": "Dynamic Link",
+   "fieldtype": "Data",
    "label": "Document",
-   "options": "reference_doctype",
    "read_only": 1,
    "in_list_view": 1,
-   "search_index": 1
+   "search_index": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "pos_profile",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "POS Profile",
-   "options": "POS Profile",
-   "read_only": 1
+   "read_only": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "branch",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Branch (warehouse)",
-   "options": "Warehouse",
    "read_only": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "reason",
@@ -110,12 +110,12 @@
   },
   {
    "fieldname": "actor",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Actor (real person)",
    "read_only": 1,
-   "options": "User",
    "search_index": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "acting_as",
@@ -152,11 +152,11 @@
   },
   {
    "fieldname": "target_user",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "label": "Target user",
    "read_only": 1,
-   "options": "User",
-   "search_index": 1
+   "search_index": 1,
+   "description": "Text snapshot of the value at the time of the event; never updated by rename or link updates (D-045)"
   },
   {
    "fieldname": "sensitivity",
