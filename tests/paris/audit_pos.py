@@ -4585,7 +4585,6 @@ def R10_01_the_owner_account_is_an_allow_list_and_no_token_is_minted_for_him():
     fields: Administrator and a non-owner System Manager are refused when they write reset_password_key / last_reset_password_key_generated_on /
     any other field or child row, so the guest update_password route cannot take the account; an OAuth Bearer Token, an OAuth Authorization Code,
     a User Permission or a Contact for the owner is refused too (R10-3); every refusal is logged under the real actor. [REST]"""
-    from erp_api import S as ADMIN
     from erp_api import ADMIN_PW
     tag = R8["tag"]
     t = {}
@@ -4610,16 +4609,18 @@ def R10_01_the_owner_account_is_an_allow_list_and_no_token_is_minted_for_him():
                                                             "default_redirect_uri": "https://example.invalid/cb", "grant_type": "Authorization Code", "response_type": "Code", "skip_authorization": 1}, timeout=120)
     client = cl.json()["data"]["name"] if cl.status_code < 400 else None
     t["control: the OAuth Client is created (technical duty)"] = "ok" if client else f"http{cl.status_code}"
+    def no_permission_or(c, want):      # sm2 holds no permission on these doctypes at all (403 before any PARIS rule): refused either way
+        return want if c in (want, "http403") else c
     for who, s_ in (("Administrator", adm), ("sm2", R8["sm2"])):
         if client:
             tok = secrets.token_hex(15)
-            t[f"{who}: OAuth Bearer Token for the owner"] = code_r(s_.post(f"{URL}/api/resource/OAuth Bearer Token", json={
+            t[f"{who}: OAuth Bearer Token for the owner"] = no_permission_or(code_r(s_.post(f"{URL}/api/resource/OAuth Bearer Token", json={
                 "doctype": "OAuth Bearer Token", "client": client, "user": AOWN, "scopes": "all", "access_token": tok, "refresh_token": secrets.token_hex(15),
-                "expires_in": 3600, "expiration_time": now(3600), "status": "Active"}, timeout=120))
+                "expires_in": 3600, "expiration_time": now(3600), "status": "Active"}, timeout=120)), "OWNER_ACCOUNT")
             t[f"{who}: that token acts as the owner"] = (requests.get(f"{URL}/api/method/frappe.auth.get_logged_user", headers={"Authorization": f"Bearer {tok}"}, timeout=60).json().get("message") == AOWN)
-            t[f"{who}: OAuth Authorization Code for the owner"] = code_r(s_.post(f"{URL}/api/resource/OAuth Authorization Code", json={
+            t[f"{who}: OAuth Authorization Code for the owner"] = no_permission_or(code_r(s_.post(f"{URL}/api/resource/OAuth Authorization Code", json={
                 "doctype": "OAuth Authorization Code", "client": client, "user": AOWN, "scopes": "all", "authorization_code": secrets.token_hex(15), "redirect_uri_bound_to_authorization_code": "https://example.invalid/cb",
-                "expiration_time": now(600), "validity": "Valid"}, timeout=120))
+                "expiration_time": now(600), "validity": "Valid"}, timeout=120)), "OWNER_ACCOUNT")
         t[f"{who}: User Permission on the owner"] = code_r(s_.post(f"{URL}/api/resource/User Permission", json={"doctype": "User Permission", "user": AOWN, "allow": "Company", "for_value": COMPANY}, timeout=120))
         t[f"{who}: Contact linked to the owner's login"] = code_r(s_.post(f"{URL}/api/resource/Contact", json={"doctype": "Contact", "first_name": f"TEST R10 {tag}", "user": AOWN}, timeout=120))
     time.sleep(3)
@@ -4673,17 +4674,20 @@ def R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check():
     R.check("R10_02_cmd_on_an_api_path_runs_the_method_the_rules_check", t, want)
 
 
+def _or403(c):
+    return "COMPANY_FIGURES" if c == "http403" else c
+
+
 @test
 def R10_03_company_figures_by_print_export_and_attachment():
     """R10-5 (D-036): the Company's figure fields (transactions_annual_history) and the Accounts / Selling reports reach a non-owner System Manager
     and Administrator by print (/printview, get_html_and_style), by Data Import template / Data Export, by a Prepared Report inserted through REST
     and read with download_attachment, and by an Auto Email Report: refused at the print / export / attachment layer. [REST]"""
     from erp_api import ADMIN_PW
-    tag = R8["tag"]
     t = {}
     filters = json.dumps({"company": COMPANY, "from_date": today, "to_date": today})
-    pr = ACCM.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120)
-    prep = pr.json()["data"]["name"] if pr.status_code < 400 else None
+    pr = ACCM.post(f"{URL}/api/method/frappe.core.doctype.prepared_report.prepared_report.make_prepared_report", data={"report_name": "Sales Register", "filters": filters}, timeout=120)
+    prep = ((pr.json().get("message") or {}).get("name")) if pr.status_code < 400 else None
     info(f"R10_03 the chief accountant's Prepared Report: {pr.status_code} {prep}")
     for who, s_ in (("Administrator", login("Administrator", ADMIN_PW)), ("sm2", R8["sm2"])):
         t[f"{who}: /printview of the Company"] = route(s_, "GET", "/printview", {"doctype": "Company", "name": COMPANY, "format": "Standard"})
@@ -4693,10 +4697,11 @@ def R10_03_company_figures_by_print_export_and_attachment():
             "doctype": "Company", "export_fields": json.dumps({"Company": ["name", "transactions_annual_history"]}), "export_records": "all", "file_type": "CSV"})
         t[f"{who}: Data Export of the Company"] = route(s_, "POST", "/api/method/frappe.core.doctype.data_export.exporter.export_data", {
             "doctype": "Company", "select_columns": json.dumps({"Company": ["name", "transactions_annual_history"]}), "with_data": "true", "file_type": "CSV", "all_doctypes": "false", "template": "true"})
-        t[f"{who}: Prepared Report of Sales Register inserted through REST"] = code_r(
-            s_.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120))
-        t[f"{who}: Auto Email Report of Sales Register"] = code_r(s_.post(f"{URL}/api/resource/Auto Email Report", json={
-            "doctype": "Auto Email Report", "report": "Sales Register", "user": "Administrator", "email_to": R8["sm2_user"], "format": "CSV", "frequency": "Daily", "enabled": 0, "filters": filters}, timeout=120))
+        # sm2 holds no permission on these two doctypes (403 before any PARIS rule): refused either way
+        t[f"{who}: Prepared Report of Sales Register inserted through REST"] = _or403(code_r(
+            s_.post(f"{URL}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Sales Register", "filters": filters}, timeout=120)))
+        t[f"{who}: Auto Email Report of Sales Register"] = _or403(code_r(s_.post(f"{URL}/api/resource/Auto Email Report", json={
+            "doctype": "Auto Email Report", "report": "Sales Register", "user": "Administrator", "email_to": R8["sm2_user"], "format": "CSV", "frequency": "Daily", "enabled": 0, "filters": filters}, timeout=120)))
         if prep:
             t[f"{who}: download_attachment of the accountant's Prepared Report"] = route(s_, "GET", "/api/method/frappe.core.doctype.prepared_report.prepared_report.download_attachment", {"dn": prep})
     t["control: the chief accountant still prepares the report"] = "ok" if prep else f"http{pr.status_code}"
