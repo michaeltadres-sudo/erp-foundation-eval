@@ -56,6 +56,42 @@ jobs:
           echo "INFO paris_audit_static grep allow_guest: $(grep -rn 'allow_guest' apps/paris_erp --include=*.py | wc -l) lines"
           grep -rnE 'frappe\.db\.sql\((f"|f\x27|".*"\s*%[^s(]|.*\.format\()' apps/paris_erp --include=*.py | sed 's/^/INFO paris_audit_static sql-format candidate: /' || true
           exit $rc
+      - name: "Review 13 U05: the R12-1 static check (no_exact_comparison_with_the_owner_account) on planted exact comparisons of a user id with the owner"
+        if: always()
+        run: |
+          rm -rf /tmp/u05 && mkdir -p /tmp/u05 && git archive HEAD apps/paris_erp tests/paris/audit_static.py | tar -x -C /tmp/u05
+          probe() {  # label, function body (one line, 4-space indent), appended to a fresh copy of owner_guard.py
+            rm -rf /tmp/u05/p && cp -r /tmp/u05/apps/paris_erp /tmp/u05/p
+            printf '\n\ndef _r13_probe(user):\n%s\n' "$2" >> /tmp/u05/p/paris_erp/owner_guard.py
+            out=$(python3 /tmp/u05/tests/paris/audit_static.py /tmp/u05/p 2>&1 | grep "no_exact_comparison_with_the_owner_account" | tr -d '\r')
+            d=PASS; echo "$out" | grep -q "=$FW" && d=$FW
+            echo "INFO review13 U05 probe '$1': planted comparison detected: $([ "$d" = "$FW" ] && echo yes || echo NO) ($out)"
+            [ "$d" = "$FW" ] && echo yes >> /tmp/u05/hits || echo "$1" >> /tmp/u05/missed
+          }
+          rm -f /tmp/u05/hits /tmp/u05/missed; touch /tmp/u05/missed /tmp/u05/hits
+          base=$(python3 /tmp/u05/tests/paris/audit_static.py /tmp/u05/apps/paris_erp 2>&1 | grep "no_exact_comparison_with_the_owner_account" | tr -d '\r')
+          echo "INFO review13 U05 unplanted head: $base"
+          probe "owner_account() == user (control)" "    return owner_account() == user"
+          probe "owner = owner_account(); user == owner" "    owner = owner_account(); return user == owner"
+          probe "user in (owner_account(), ...)" "    return user in (owner_account(), 'Administrator')"
+          probe "user == frappe.db.get_single_value(PARIS Settings, owner_account)" "    return user == frappe.db.get_single_value('PARIS Settings', 'owner_account')"
+          probe "{owner_account(): True}.get(user)" "    return {owner_account(): True}.get(user, False)"
+          probe "user.__eq__(owner_account())" "    return user.__eq__(owner_account())"
+          probe "user in {owner_account()}" "    return user in {owner_account()}"
+          missed=$(paste -sd ';' /tmp/u05/missed)
+          ok=$FW; [ -z "$missed" ] && ok=PASS
+          echo "CHECK paris_review13 U05_static_check_detects_exact_comparisons_with_the_owner=$ok expected=every planted exact comparison detected actual=missed: [$missed]"
+          [ "$ok" = PASS ]
+
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
       - name: "TI-1 self-test: a planted failing static check must fail the static step"
         if: always()
         run: |
@@ -187,6 +223,11 @@ jobs:
       - name: Independent review 12 attacks (R12-1 case variants of the owner id, R12-2 methods named in an argument, R12-3 router forms; tests/paris/review12_attacks.py, copied unchanged from paris-review12)
         if: always()
         run: python3 tests/paris/review12_attacks.py
+      - name: Independent review 13 attacks (tests/paris/review13_attacks.py, paris-review13 only)
+        if: always()
+        env:
+          R13_ONLY: ${{ inputs.only }}
+        run: python3 tests/paris/review13_attacks.py
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

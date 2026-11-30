@@ -5003,14 +5003,47 @@ def R12_03_the_method_is_resolved_as_the_router_resolves_it():
                                      ("v2 /api/v2/method/<m>", "/api/v2/method/frappe.client.get_count", {}, GC),
                                      ("v2 three segments name no method", "/api/v2/method/a/b/c", {}, "a/b/c"),
                                      ("cmd wins over the path", "/api/method/frappe.client.get_list/x", {"cmd": GC}, GC),
-                                     ("not a method path", "/api/resource/Item", {}, "")):
+                                     ):
         rc, o = bench("paris_erp.blind.raw_method_of", path, fd_)
         lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
         t[f"parse: {label}"] = (rc == 0 and bool(lines) and lines[-1] == expect) if expect else (rc == 0 and not any(x in ("", "\"\"") for x in lines) and "true" not in lines)
+    rc, o = bench("repr(__import__('paris_erp.blind', fromlist=['x']).raw_method_of('/api/resource/Item', {}))")      # R13-3: bench prints a falsy result as nothing, so the empty string is shown by repr
+    lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
+    t["parse: not a method path is the empty method"] = rc == 0 and bool(lines) and lines[-1] == "''"
     t["Administrator: impersonate the owner via /api/method/<m>/x"] = route(adm, "POST", "/api/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     t["Administrator: impersonate the owner via /api/v1/method/<m>/x"] = route(adm, "POST", "/api/v1/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     want = {k: (True if k.startswith("parse:") else "not answered" if "trailing slash" in k and not k.startswith("cashier") else "BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
     R.check("R12_03_the_method_is_resolved_as_the_router_resolves_it", t, want)
+
+
+@test
+def R13_01_mcp_and_flow_are_open_to_the_designated_owner_only():
+    """R13-1 (D-041 direction): MCP (/api/v2/mcp, tools/call call_method) and Flow (frappe.flow.*) run ANY whitelisted method named by the caller inside a request
+    whose path is not that method, so the per-method rules never saw it: a System Manager who also holds an accounting role (neither restricted nor
+    owner_only_figures) cleared the owner's OTP secret that way. They are open to the designated owner only; every other user is refused (OWNER_ACCOUNT) and the
+    attempt is a PARIS Audit Log row. [REST]"""
+    tag = R8["tag"]
+    sma = f"aud.r13.sma.{tag}@test.example"
+    PW[sma] = PW[AC1]
+    ensure_user(sma, ["System Manager", "Accounts Manager"], PW[sma])
+    s_ = login(sma, PW[sma])
+    before = len(get_list("PARIS Audit Log", ["name"], {"event": "control_change_refused", "reference_doctype": "(MCP / Flow)"}) or [])
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "call_method", "arguments": {"method": "frappe.twofactor.reset_otp_secret", "args": {"user": AOWN}}}})
+    hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    t = {}
+    r = s_.post(f"{URL}/api/v2/mcp", data=body, headers=hdr, timeout=120)
+    t["System Manager + Accounts Manager: MCP call_method reset_otp_secret(owner)"] = code_r(r)
+    t["System Manager + Accounts Manager: MCP tools/list"] = code_r(s_.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}), headers=hdr, timeout=120))
+    t["System Manager + Accounts Manager: Flow API"] = route(s_, "POST", "/api/method/frappe.flow.api.chat", {"x": "1"})
+    own = login(AOWN, PW[AOWN])
+    ro = own.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}), headers=hdr, timeout=120)
+    t["control: the owner is not refused by PARIS on MCP"] = code_r(ro) != "OWNER_ACCOUNT"
+    after = len(get_list("PARIS Audit Log", ["name"], {"event": "control_change_refused", "reference_doctype": "(MCP / Flow)"}) or [])
+    t["the refused attempts are logged (3 rows)"] = after - before
+    want = {k: "OWNER_ACCOUNT" for k in t}
+    want["control: the owner is not refused by PARIS on MCP"] = True
+    want["the refused attempts are logged (3 rows)"] = 3
+    R.check("R13_01_mcp_and_flow_are_open_to_the_designated_owner_only", t, want)
 
 
 @test
