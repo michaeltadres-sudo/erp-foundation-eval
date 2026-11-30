@@ -5003,7 +5003,7 @@ def R12_03_the_method_is_resolved_as_the_router_resolves_it():
                                      ("not a method path", "/api/resource/Item", {}, "")):
         rc, o = bench("paris_erp.blind.raw_method_of", path, fd_)
         lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
-        t[f"parse: {label}"] = rc == 0 and bool(lines) and lines[-1] == json.dumps(expect) if expect else rc == 0 and "\"\"" not in lines and "true" not in lines
+        t[f"parse: {label}"] = (rc == 0 and bool(lines) and lines[-1] == expect) if expect else (rc == 0 and not any(x in ("", "\"\"") for x in lines) and "true" not in lines)
     t["Administrator: impersonate the owner via /api/method/<m>/x"] = route(adm, "POST", "/api/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     t["Administrator: impersonate the owner via /api/v1/method/<m>/x"] = route(adm, "POST", "/api/v1/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     want = {k: (True if k.startswith("parse:") else "BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
