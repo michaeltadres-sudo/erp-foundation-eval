@@ -128,11 +128,11 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
 | WP0 | Test harness for the access batch (tests/paris/d041_fixtures.py, 3 workflow steps) | D-043 | 8e53f42 | no red by design; green 46417685967 (job 141844458860: paris_audit 152/0/9, paris_d041 7/0/1 — H08 owner 2FA session NOT TESTED until WP3b) | Review A | IMPL |
 | WP1 | Audit log fields + per-row hash + PARIS Audit Seal chain (sealer outside the sale, never waits) + verify_day + daily head file (CI artifact) + secret mask | D-043 | 6ffcd59 (+ 6e9575f, 989ca40, ee4659a, 2aa76b7; tests bc58e06) | red 46423581132 → green 46448500683 (job 141952266706: paris_audit 153/0/9, wp1 14/0/1) | Review A (check R8_10 fixture restore in 989ca40) | IMPL |
-| WP2 | access_control choke point, audit-only mode | D-043 | 176cb8d, 03dd8df (tests 20fdb33) | red 46455733828 → run 46456267543 NOT green (job 141980011445) | Review A | RESUMED under D-045 (WP2 scope only) |
+| WP2 | access_control choke point, audit-only mode; audit fields as Data snapshots; narrowed DocShare rule | D-043, D-045 | 176cb8d, 03dd8df, e08f52f, 861ed4a, 68b235e, 46f7f51, d0c1afe, 55723a3, 0f59e06 (tests 20fdb33, e047ee1) | red 46455733828, 46520759430 → green 46534191615 (job 142255681614: paris_audit 153/0/9, wp1 14/0/1, wp2 13/0/1, wp2b 9/0) | Review A | IMPL; stopped, awaiting Michael before WP3 |
 | WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED, queued |
 | WP3b | Fresh 2FA for owner security changes (OD-7) | D-043 | — | — | Review A | APPROVED, queued |
 | WP4..WP11 | Remaining access work packages | D-042 plan | — | — | — | NOT APPROVED |
-| WP2-F1 | Renaming a user rewrites Link fields of PARIS Audit Log rows (Frappe rename updates every Link column): audit content silently changes and the chain raises false tamper alarms (8 bad_hash rows) | — | — | — | APPROVED (D-045): snapshot text fields, in WP2 |
+| WP2-F1 | Renaming a user rewrites Link fields of PARIS Audit Log rows (Frappe rename updates every Link column): audit content silently changes and the chain raises false tamper alarms (8 bad_hash rows) | — | — | — | IMPL (861ed4a; RENAME01–03 PASS) |
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
@@ -165,6 +165,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 1 Dec 2026 | WP2 final at 0f59e06 (green 46534191615); stopped, WP3 awaits Michael |
 | 30 Nov 2026 | D-045: WP2 completion approved (scope only); stop after WP2 |
 | 30 Nov 2026 | WP2 stopped on new finding WP2-F1 (user rename rewrites audit rows); 3 test bugs; owner false positives to explain |
 | 30 Nov 2026 | WP1 IMPL at 2aa76b7; AUD-HMAC option recorded; WP2 started |
