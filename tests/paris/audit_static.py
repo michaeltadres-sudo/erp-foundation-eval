@@ -2,6 +2,7 @@
 - allow_guest whitelisted methods (expected none)
 - frappe.db.sql whose query is built from non-constant text (f-string, .format, %, a variable): SQL injection risk
 - every whitelisted method must reach a permission gate (_profile, _require_manager, frappe.has_permission, only_for)
+- review 12 R12-1: no exact (==, !=) comparison of a user id with the designated owner account (MariaDB matches ids case-insensitively: owner.same_user)
 - ignore_permissions sites are listed for review (not a failure by themselves)"""
 import ast
 import pathlib
@@ -45,7 +46,7 @@ def called_names(node):
     return out
 
 
-bad_sql, guest, ungated, ip_sites, wl = [], [], [], [], []
+bad_sql, guest, ungated, ip_sites, wl, exact_owner = [], [], [], [], [], []
 for path in sorted(ROOT.rglob("*.py")):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     rel = str(path.relative_to(ROOT.parent))
@@ -55,6 +56,11 @@ for path in sorted(ROOT.rglob("*.py")):
                 bad_sql.append(f"{rel}:{n.lineno}")
             elif isinstance(n.args[0], ast.Call):
                 print(f"INFO paris_audit_static sql formatted with a module constant only: {rel}:{n.lineno}")
+        if isinstance(n, ast.Compare) and any(isinstance(o, (ast.Eq, ast.NotEq)) for o in n.ops):
+            for side in [n.left] + n.comparators:
+                text = ast.unparse(side)
+                if "owner_account()" in text or (isinstance(side, ast.Name) and side.id in ("designated", "owner_id")):
+                    exact_owner.append(f"{rel}:{n.lineno}")
         if isinstance(n, ast.Attribute) and n.attr == "ignore_permissions":
             ip_sites.append(f"{rel}:{n.lineno}")
         if isinstance(n, ast.keyword) and n.arg == "ignore_permissions":
@@ -78,5 +84,6 @@ def check(name, actual, want):
 
 
 ok = all([check("no_allow_guest", guest, []), check("no_sql_built_from_variable_text", bad_sql, []),
-          check("every_whitelisted_method_has_a_permission_gate", ungated, [])])
+          check("every_whitelisted_method_has_a_permission_gate", ungated, []),
+          check("no_exact_comparison_with_the_owner_account", exact_owner, [])])
 sys.exit(0 if ok else 1)   # review 11 TI-1: a failed static check fails the job (it printed 'exit 0' before)
