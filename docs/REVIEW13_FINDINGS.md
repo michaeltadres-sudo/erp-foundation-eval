@@ -91,3 +91,11 @@ logged); the SAME call through MCP tools/call call_method -> 200 isError=false, 
 both from the REST controls). The secret check read the wrong defaults parent (2FA keeps its secrets under parent "__2fa": test defect), redone.
 MCP impersonate by sma: refused by Frappe itself (only Administrator may impersonate in Frappe 16); Administrator / sm2 / pc on MCP: 403.
 X01: Query Report again {"count(*)":114,"sum(paid_amount)":24713.0}; Notification rows matched the echoed document text, not the reply (test defect), redone.
+
+### Run 46394128972 (only=D02,X01, tests @ 169c031) — integration job 141763693721
+RESULT paris_review13 pass=0 fail=2.
+D02 REPRODUCED with evidence: Two Factor Auth on, the owner's secret seeded under parent __2fa ("R13SEED9D2440"); sma reset_otp_secret(owner) by REST ->
+403 OWNER_ACCOUNT (secret unchanged); the same through POST /api/v2/mcp {"method":"tools/call","params":{"name":"call_method","arguments":{"method":
+"frappe.twofactor.reset_otp_secret","args":{"user":<owner>}}}} -> 200 isError=false; the owner's OTP secret after: none (cleared); no PARIS refusal row.
+X01 (status): sm2 Notification preview_message (Jinja) through run_doc_method -> "R13[((114, 24713.0),)]R13" = company invoice count and paid total
+(R11-4 class); the safe_eval condition has no `str` (the error-text channel needs another expression; not pursued, same class). Query Report again.
