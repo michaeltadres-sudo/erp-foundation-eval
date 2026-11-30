@@ -130,6 +130,36 @@ counts over the money doctypes; SUM / COUNT in any syntax over the money doctype
 (`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
 is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
 
+## Independent review 12 fixes (R12-1, R12-2, R12-3) - implementation on `paris-audit`
+(R12-4 the owner's roles changed through a role disable / merge, a Module Profile or a Property Setter, and R10-4, R11-1, R11-4, R11-6 wait for the owner's
+decision D-041 and are not changed.)
+
+**R12-1 one account, however its id is typed.** MariaDB matches a user id case-insensitively and ignores trailing spaces, and Frappe's rename / merge / link
+code finds the record that way, so a comparison of ids by `==` is not the comparison the database makes (a rename of the owner typed in UPPER CASE passed
+`owner_guard.protected`). `owner.same_user(a, b)` resolves each id to the stored name (`owner.stored_name`) and compares strip + casefold; it is used by
+`owner_guard.protected`, `owner.is_owner`, the owner-only checks of `limits`, the figures grant (`blind.has_figures_grant`, `PARIS Figures Grant.validate`).
+Session users are already stored names; only ids typed in a request (rename_doc old / new name, impersonate, reset_otp_secret, grants) needed it.
+
+**R12-2 a method named in an argument runs under the rules of that method.** `frappe.model.mapper.make_mapped_doc` / `map_docs` (`method`),
+`frappe.desk.treeview.get_all_nodes` (`tree_method`), `frappe.desk.search.search_widget` / `search_link` / `frappe.client.validate_link_and_fetch` (`query`) and
+`frappe.handler.upload_file` (`method`) call another whitelisted method with arguments taken from other parameters, so the rules keyed on the request (doctype,
+field specs in `fields` / `fieldname`, the method) saw a harmless dispatcher (`map_docs(method="frappe.client.get_value", target_doc='[{"SUM": ...}]')` gave a
+blind cashier his shift total and Administrator the company total). `blind.guard_dispatch` computes the arguments the inner method really gets
+(`blind.DISPATCH_ARGUMENTS`, bound to its signature) and runs the whole rule set on them (`blind.apply_rules`, the same function `before_request` uses): a
+test-module method is refused, a guarded method keeps its rules, an aggregate over a money doctype is refused for the blind cashier and for every non-owner.
+It runs in `before_request` (every route, `cmd=` on `/` included) and in `override_whitelisted_methods` wrappers (`guarded_methods.DISPATCHER_METHODS`), so it
+also holds where a dispatcher is reached without a request. `upload_file` is a guest route and is guarded in `before_request` only. **Flow** (the agent's
+`call_api` / `run_action` tools, `frappe.flow.*`) and **MCP** (`/api/v2/mcp`, `tools/call`) run any whitelisted method the caller names with the caller's
+arguments: closed to every user the blind count or the company-figure rule applies to (cashier, branch manager, Administrator and System Manager who are not the
+owner). CI step "Alias scan" now also runs `paris_erp.dispatch_scan` (AST: every whitelisted function that hands a parameter-derived value to
+`get_attr` / `frappe.call` / `override_whitelisted_method` / `run_method` or to another dispatcher) over every installed app and fails when a dispatcher is
+neither routed through `guard_dispatch` nor in `alias_scan.NOT_DISPATCHERS` (reviewed, with the reason).
+
+**R12-3 the method is resolved as the router resolves it.** `blind.raw_method_of` copies Frappe's parsing: v1 (`/api/method/<path:method>`, `/api/v1/method/...`)
+runs `method.split("/")[0]` (so `/api/method/<m>/x` is `<m>`); v2 has `/method/<method>` and `/method/<doctype>/<method>` (the doctype's controller module) and
+nothing longer; `cmd=` wins over any path. A name without a dot is Frappe's deprecated shorthand (looked up in `frappe.handler`): `canonical_method` resolves it
+(`upload_file`, `run_doc_method`, ...), then by function identity as before (R11-3).
+
 ## Independent review 11 fixes (R11-2, R11-3, R11-5, TI-1, CC6a) - implementation on `paris-audit`
 (R11-1 email-link login / Email Account / System Settings / reset-password commit, R11-4 Jinja templates with SQL, R11-6 Administrator Stock Ledger report and
 R10-4 wait for the owner's decision D-041 and are not changed.)

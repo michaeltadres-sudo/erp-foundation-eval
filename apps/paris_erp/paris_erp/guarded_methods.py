@@ -52,3 +52,23 @@ MONEY_ONLOAD_KEYS = ("dashboard_info", "opening_invoices_summary", "activity_sum
 
 def wrapper_name(method):
     return "g_" + method.replace(".", "_")
+
+
+# Review 12 R12-2: whitelisted DISPATCHERS: functions that call another whitelisted method named in an argument (frappe.model.mapper.make_mapped_doc /
+# map_docs: `method`; frappe.desk.treeview.get_all_nodes: `tree_method`; frappe.desk.search.search_widget / search_link and
+# frappe.client.validate_link_and_fetch: `query`). Found by the AST scan of paris_erp.alias_scan.dispatchers over the installed Frappe and ERPNext.
+# The method they call runs under the rules of THAT method with the arguments it really gets (blind.guard_dispatch); each is also routed through
+# paris_erp.overrides so that the rule holds on every route that resolves overrides (REST, v2, desk, Flow tools, MCP).
+DISPATCHER_METHODS = (
+    "frappe.model.mapper.make_mapped_doc",
+    "frappe.model.mapper.map_docs",
+    "frappe.desk.treeview.get_all_nodes",
+    "frappe.desk.search.search_widget",
+    "frappe.desk.search.search_link",
+    "frappe.client.validate_link_and_fetch",
+)
+# frappe.handler.upload_file runs `method` (no arguments) and is a guest route (a wrapper would be a guest-whitelisted method of this app): guarded in
+# before_request only. Flow (the agent's call_api / run_action tools) and MCP (/api/v2/mcp, tools/call) run ANY whitelisted method named by the caller with the
+# caller's arguments: closed to every user the blind count or the company-figure rule applies to.
+BEFORE_REQUEST_DISPATCHERS = ("frappe.handler.upload_file",)
+CALLER_NAMED_PREFIXES = ("frappe.flow.", "frappe.mcp.")
