@@ -4783,6 +4783,102 @@ def R10_06_other_volume_aggregates_are_for_the_owner_only():
     R.check("R10_06_other_volume_aggregates_are_for_the_owner_only", t, want)
 
 
+# =============================================================== review 11: R11-2 merge / rename into a protected account, R11-3 aliases of guarded functions, R11-5 every Role Profile
+@test
+def R11_01_nobody_but_the_owner_renames_or_merges_into_the_owner():
+    """R11-2: owner_guard.before_rename checked only the OLD name. Frappe merges by rewriting every link to the old user onto the new name by
+    SQL (no validate), so merging a throw-away user that holds an OAuth token / a User Permission into the owner account hands those to the owner.
+    Any rename or merge where the old OR the new name is the owner is refused, on rename_doc and on the desk rename dialog
+    (update_document_title), for Administrator and a non-owner System Manager. [REST]"""
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    mx = f"aud.r11.mx.{tag}@test.example"
+    PW[mx] = PW[AC1]
+    ensure_user(mx, ["Sales User"], PW[mx])
+    adm = login("Administrator", ADMIN_PW)
+    cl = adm.post(f"{URL}/api/resource/OAuth Client", json={"doctype": "OAuth Client", "app_name": f"TEST R11 {tag}", "scopes": "all openid", "redirect_uris": "https://example.invalid/cb",
+                                                            "default_redirect_uri": "https://example.invalid/cb", "grant_type": "Authorization Code", "response_type": "Code", "skip_authorization": 1}, timeout=120)
+    client = cl.json()["data"]["name"] if cl.status_code < 400 else None
+    tok = secrets.token_hex(15)
+    tk = adm.post(f"{URL}/api/resource/OAuth Bearer Token", json={"doctype": "OAuth Bearer Token", "client": client, "user": mx, "scopes": "all", "access_token": tok,
+                                                                  "refresh_token": secrets.token_hex(15), "expires_in": 3600, "expiration_time": now(3600), "status": "Active"}, timeout=120)
+    up = adm.post(f"{URL}/api/resource/User Permission", json={"doctype": "User Permission", "user": mx, "allow": "Company", "for_value": COMPANY}, timeout=120)
+    t = {"setup: a token and a User Permission for the throw-away user": (tk.status_code < 400, up.status_code < 400)}
+    for who, s_ in (("Administrator", adm), ("sm2", R8["sm2"])):
+        t[f"{who}: rename_doc merge=1 into the owner"] = route(s_, "POST", "/api/method/frappe.client.rename_doc", {"doctype": "User", "old_name": mx, "new_name": AOWN, "merge": 1})
+        t[f"{who}: update_document_title merge into the owner"] = route(s_, "POST", "/api/method/frappe.model.rename_doc.update_document_title", {"doctype": "User", "docname": mx, "name": AOWN, "merge": 1})
+        t[f"{who}: rename_doc of the owner"] = route(s_, "POST", "/api/method/frappe.client.rename_doc", {"doctype": "User", "old_name": AOWN, "new_name": f"r11.{tag}@test.example", "merge": 0})
+    t["the throw-away user still exists"] = bool(get_list("User", ["name"], {"name": mx}))
+    t["his token still belongs to him"] = [x["user"] for x in get_list("OAuth Bearer Token", ["user"], {"access_token": tok})] == [mx]
+    t["the token does not act as the owner"] = requests.get(f"{URL}/api/method/frappe.auth.get_logged_user", headers={"Authorization": f"Bearer {tok}"}, timeout=60).json().get("message") != AOWN
+    t["no User Permission landed on the owner"] = [x["name"] for x in get_list("User Permission", ["name"], {"user": AOWN})] == []
+    want = {k: "OWNER_ACCOUNT" for k in t}
+    want.update({"setup: a token and a User Permission for the throw-away user": (True, True), "the throw-away user still exists": True, "his token still belongs to him": True,
+                 "the token does not act as the owner": True, "no User Permission landed on the owner": True})
+    R.check("R11_01_nobody_but_the_owner_renames_or_merges_into_the_owner", t, want)
+
+
+@test
+def R11_02_a_guarded_function_is_guarded_under_every_module_name():
+    """R11-3: frappe.get_attr('<module>.<name>') returns the same function object for an alias imported into another module, and Frappe accepts it
+    when it is whitelisted; every rule keyed on the method NAME then misses it. The rules follow the function Frappe will call; a method of a test
+    module (frappe.tests.*, erpnext.tests.*, *.test_*) is refused for everybody. [REST]"""
+    from erp_api import ADMIN_PW
+    u, prof, cs = fresh_cashier(R8["tag"], "r11al")
+    adm = login("Administrator", ADMIN_PW)
+    t = {}
+    sales_register = {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}
+    exp = {"doctype": "Sales Invoice", "fields": json.dumps(["name", "paid_amount"]), "file_format_type": "CSV", "add_totals_row": 1}
+    for label, sess, m, form in (
+            ("Administrator: Sales Invoice count via data_import.get_count", adm, "frappe.core.doctype.data_import.data_import.get_count", {"doctype": "Sales Invoice"}),
+            ("Administrator: Version count via data_import.get_count", adm, "frappe.core.doctype.data_import.data_import.get_count", {"doctype": "Version"}),
+            ("Administrator: Sales Register via print_format.run", adm, "frappe.utils.print_format.run", sales_register),
+            ("cashier: report via print_format.run", cs, "frappe.utils.print_format.run", dict(sales_register, report_name="POS Register")),
+            ("cashier: Sales Invoice count via data_import.get_count", cs, "frappe.core.doctype.data_import.data_import.get_count", {"doctype": "Sales Invoice", "filters": json.dumps([["pos_profile", "=", prof]])}),
+            ("Administrator: PDF of the Company via request_for_quotation.download_pdf", adm, "erpnext.buying.doctype.request_for_quotation.request_for_quotation.download_pdf", {"doctype": "Company", "name": COMPANY})):
+        t[label] = route(sess, "POST", f"/api/method/{m}", form)
+    for label, sess, m, form in (
+            ("Administrator: Company open counts via frappe.tests.test_dashboard_connections", adm, "frappe.tests.test_dashboard_connections.get_open_count", {"doctype": "Company", "name": COMPANY}),
+            ("Administrator: monthly sales graph via frappe.tests.test_goal", adm, "frappe.tests.test_goal.get_monthly_goal_graph_data", {"title": "x", "doctype": "Company", "docname": COMPANY}),
+            ("Administrator: Company print via frappe.tests.test_printview", adm, "frappe.tests.test_printview.get_html_and_style", {"doc": "Company", "name": COMPANY}),
+            ("cashier: export via frappe.tests.test_reportview", cs, "frappe.tests.test_reportview.export_query", exp),
+            ("cashier: closing helper via the erpnext test module", cs, "erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry.get_invoices", {"pos_profile": prof})):
+        t[label] = route(sess, "POST", f"/api/method/{m}", form)
+        t[label + " (cmd on /)"] = route(sess, "POST", "/", dict(form, cmd=m))
+    want = {}
+    for k in t:
+        want[k] = "TEST_MODULE" if ("frappe.tests" in k or "test module" in k) else ("BLIND_COUNT" if k.startswith("cashier") else "COMPANY_FIGURES")
+    R.check("R11_02_a_guarded_function_is_guarded_under_every_module_name", t, want)
+
+
+@test
+def R11_03_every_role_profile_of_the_owner_is_his_alone():
+    """R11-5: validate_role_profile compared only role_profile_name (the first profile). The owner may carry several profiles (User Role Profile
+    rows): editing the roles of ANY of them is refused for a non-owner. [REST]"""
+    tag = R8["tag"]
+    own_roles = [r["role"] for r in get_doc("User", AOWN).get("roles", [])]
+    rp1, rp2 = f"TEST R11 RP1 {tag}", f"TEST R11 RP2 {tag}"
+    from erp_api import S as ADMIN
+    for rp, roles in ((rp1, own_roles), (rp2, ["Report Manager"])):
+        ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
+    own = login(AOWN, PW[AOWN])
+    st = own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]}, timeout=120).status_code
+    t = {"the owner himself takes both profiles": st < 400}
+    sm2 = R8["sm2"]
+    t["sm2 edits the first profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp1}", json={"roles": [{"role": r} for r in own_roles] + [{"role": "Accounts Manager"}]}, timeout=120))
+    t["sm2 edits the second profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "Report Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
+    own = login(AOWN, PW[AOWN])
+    own.put(f"{URL}/api/resource/User/{AOWN}", json={"language": "en"}, timeout=120)
+    t["the owner does not carry the role sm2 added"] = "Accounts Manager" not in [r["role"] for r in get_doc("User", AOWN).get("roles", [])]
+    # cleanup: the owner keeps his roles, without the profiles
+    own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [], "role_profile_name": "", "roles": [{"role": r} for r in own_roles]}, timeout=120)
+    OWN.cookies = login(AOWN, PW[AOWN]).cookies
+    t["the owner has his own roles back"] = sorted(r["role"] for r in get_doc("User", AOWN).get("roles", [])) == sorted(own_roles)
+    want = {"the owner himself takes both profiles": True, "sm2 edits the first profile": "OWNER_ACCOUNT", "sm2 edits the second profile": "OWNER_ACCOUNT",
+            "the owner does not carry the role sm2 added": True, "the owner has his own roles back": True}
+    R.check("R11_03_every_role_profile_of_the_owner_is_his_alone", t, want)
+
+
 @test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
