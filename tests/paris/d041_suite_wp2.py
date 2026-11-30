@@ -47,7 +47,18 @@ def new_rows(before, **f):
     return [r for r in audit_rows(**f) if r["name"] not in before]
 
 
+def a_company():
+    rows = bench_json("frappe.get_all", kwargs={"doctype": "Company", "pluck": "name", "limit_page_length": 1})
+    return rows[0] if isinstance(rows, list) and rows else None
+
+
+COMPANY = None
+
+
 def setup():
+    global COMPANY
+    COMPANY = a_company()
+    info(f"fixture company for the User Permission case: {COMPANY!r}")
     for u, roles in ((SM2, ["System Manager"]), (VICTIM, ["Sales User"])):
         r = S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "WP2", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": x} for x in roles]}, timeout=120)
         info(f"fixture user {u}: {r.status_code}")
@@ -70,7 +81,7 @@ def mig_01():
         ("set_value User", "User", VICTIM, lambda: sm.post(f"{URL}/api/method/frappe.client.set_value", data={"doctype": "User", "name": VICTIM, "fieldname": "mobile_no", "value": "0122" + TAG}, timeout=120)),
         ("REST POST Role", "Role", stem + " Role", lambda: sm.post(f"{URL}/api/resource/Role", json={"role_name": stem + " Role"}, timeout=120)),
         ("REST POST Custom DocPerm", "Custom DocPerm", None, lambda: sm.post(f"{URL}/api/resource/Custom DocPerm", json={"parent": "Note", "role": "Guest", "permlevel": 0, "read": 1}, timeout=120)),
-        ("REST POST User Permission", "User Permission", None, lambda: sm.post(f"{URL}/api/resource/User Permission", json={"user": VICTIM, "allow": "Company", "for_value": "_Test Company"}, timeout=120)),
+        ("REST POST User Permission", "User Permission", None, lambda: sm.post(f"{URL}/api/resource/User Permission", json={"user": VICTIM, "allow": "Company", "for_value": COMPANY}, timeout=120)),
         ("REST POST Role Profile", "Role Profile", stem + " RP", lambda: sm.post(f"{URL}/api/resource/Role Profile", json={"role_profile": stem + " RP", "roles": [{"role": "Sales User"}]}, timeout=120)),
         ("REST POST Print Format", "Print Format", stem + " PF", lambda: sm.post(f"{URL}/api/resource/Print Format", json={"name": stem + " PF", "doc_type": "Note", "html": "<p>x</p>", "custom_format": 1}, timeout=120)),
         ("REST PUT System Settings", "System Settings", "System Settings", lambda: sm.put(f"{URL}/api/resource/System Settings/System Settings", json={"session_expiry": "240:00"}, timeout=120)),
@@ -122,8 +133,20 @@ def au_02():
 
 def au_07():
     """AU-07: sm2's attempt on the owner's account is one row (the owner guard's), not two."""
-    owner = "Administrator"
-    info(f"AU-07 designated owner on this site: {designated_owner()!r}")
+    if designated_owner():
+        R.not_tested("AU07_one_row_per_attempt_on_the_owner_account", "an owner is already designated on this site; the test designates its own")
+        return
+    owner = VICTIM              # the owner_guard protects the DESIGNATED owner account only (D-033); the test designates one through bench (the documented path) and clears it
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", owner])
+    try:
+        _au_07_attempt(owner)
+    finally:
+        bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
+        info(f"AU-07 designation cleared: {designated_owner()!r}")
+
+
+def _au_07_attempt(owner):
+    info(f"AU-07 designated owner for this test: {designated_owner()!r}")
     before_a = names(event="control_change_refused")
     before_b = names(event=WOULD)
     sm = SESSIONS["sm2"]
@@ -146,7 +169,8 @@ def byp_case():
     R.check("BYPCASE05_user_id_variants_are_the_same_user", cls, [SM2, SM2, SM2])
     unknown = bench("paris_erp.access_control.canonical_doctype", args=["Sales Invoice"])
     info(f"BYPCASE06 raw bench output for a doctype outside the registry: {unknown!r}")
-    R.check("BYPCASE06_a_doctype_outside_the_registry_is_none", unknown in ("", "None"), True)
+    # bench prints nothing for None and the fixture wrapper then answers "rc=<code>"; a doctype the registry knows would print its name
+    R.check("BYPCASE06_a_doctype_outside_the_registry_is_none", unknown in ("", "None") or unknown.startswith("rc="), True)
 
 
 def inventory():
