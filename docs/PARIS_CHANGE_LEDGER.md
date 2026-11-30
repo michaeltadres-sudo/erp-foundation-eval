@@ -128,10 +128,11 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
 | WP0 | Test harness for the access batch (tests/paris/d041_fixtures.py, 3 workflow steps) | D-043 | 8e53f42 | no red by design; green 46417685967 (job 141844458860: paris_audit 152/0/9, paris_d041 7/0/1 — H08 owner 2FA session NOT TESTED until WP3b) | Review A | IMPL |
 | WP1 | Audit log fields + per-row hash + PARIS Audit Seal chain (sealer outside the sale, never waits) + verify_day + daily head file (CI artifact) + secret mask | D-043 | 6ffcd59 (+ 6e9575f, 989ca40, ee4659a, 2aa76b7; tests bc58e06) | red 46423581132 → green 46448500683 (job 141952266706: paris_audit 153/0/9, wp1 14/0/1) | Review A (check R8_10 fixture restore in 989ca40) | IMPL |
-| WP2 | access_control choke point, audit-only mode | D-043 | — | — | Review A | APPROVED, started 30 Nov |
+| WP2 | access_control choke point, audit-only mode | D-043 | 176cb8d, 03dd8df (tests 20fdb33) | red 46455733828 → run 46456267543 NOT green (job 141980011445) | Review A | STOPPED: new finding WP2-F1, awaiting Michael |
 | WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED, queued |
 | WP3b | Fresh 2FA for owner security changes (OD-7) | D-043 | — | — | Review A | APPROVED, queued |
 | WP4..WP11 | Remaining access work packages | D-042 plan | — | — | — | NOT APPROVED |
+| WP2-F1 | Renaming a user rewrites Link fields of PARIS Audit Log rows (Frappe rename updates every Link column): audit content silently changes and the chain raises false tamper alarms (8 bad_hash rows) | — | — | — | OWNER DECISION (proposed: make audit user/reference fields plain Data) |
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
@@ -164,6 +165,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | WP2 stopped on new finding WP2-F1 (user rename rewrites audit rows); 3 test bugs; owner false positives to explain |
 | 30 Nov 2026 | WP1 IMPL at 2aa76b7; AUD-HMAC option recorded; WP2 started |
 | 30 Nov 2026 | WP0 IMPL at 8e53f42; WP1 started |
 | 30 Nov 2026 | R13 round IMPL at 376056b (green 46412772344 job 141827660689: paris_audit 152/0/9; only owner-decision items fail); WP0 started |
