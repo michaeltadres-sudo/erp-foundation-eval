@@ -323,19 +323,26 @@ def method_of(path, fd):
 
 
 def raw_method_of(path, fd):
-    """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
-    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd.
-    Review 10 R10-2: frappe/app.py runs form_dict.cmd BEFORE it routes an /api/ path, so a request that carries cmd runs THAT method whatever its
-    path and verb: cmd wins, and the path then says nothing about what the request does (see by_cmd)."""
+    """The whitelisted method a request runs, resolved as Frappe's router resolves it (frappe/api/__init__.py API_URL_MAP, v1.py, v2.py), for
+    every form (review 3 F1, review 12 R12-3):
+    - form_dict.cmd wins over any path (frappe/app.py runs it BEFORE it routes /api/; review 10 R10-2, see by_cmd);
+    - v1, /api/method/<path:method> and /api/v1/method/<path:method>: handle_rpc_call takes method.split("/")[0], so /api/method/<m>/<anything>
+      runs <m>;
+    - v2, /api/v2/method/<method> and /api/v2/method/<doctype>/<method> (the doctype controller's module): the converters do not match "/", so
+      one segment is the method, two segments are doctype + method, anything longer is a 404 in Frappe (returned whole, it names no method).
+    Frappe's map has strict_slashes=False (a trailing slash is the same route) and merge_slashes=False (a leading slash after the prefix is no
+    route at all; here it is stripped, the conservative reading)."""
     cmd = fd.get("cmd")
     if isinstance(cmd, str) and cmd:
         return cmd
     for prefix in METHOD_PREFIXES:
         if path.startswith(prefix):
             rest = unquote(path[len(prefix):]).strip("/")
-            if prefix == "/api/v2/method/" and "/" in rest:
+            if prefix != "/api/v2/method/":
+                return rest.split("/")[0]
+            if "/" in rest:
                 dt, meth = rest.split("/", 1)
-                if dt == "run_doc_method":
+                if dt == "run_doc_method" or "/" in meth:
                     return rest
                 try:
                     from frappe.modules.utils import load_doctype_module
