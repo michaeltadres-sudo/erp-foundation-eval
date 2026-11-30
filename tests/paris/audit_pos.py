@@ -5079,8 +5079,11 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
     items = {w: skus(w) for _, w, _ in branches}
     info(f"AU15 items per branch {[(w, len(v)) for w, v in items.items()]}")
 
+    jobs_of_phase = []
+
     def phase(label):
         jobs = [(prof, whs, mail, sku) for prof, whs, mail in branches for sku in items[whs]]
+        jobs_of_phase[:] = jobs
         sess = [login(mail, PW[mail]) for _, _, mail, _ in jobs]
         gate, out = threading.Barrier(len(jobs)), [None] * len(jobs)
 
@@ -5101,8 +5104,12 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
             t.join()
         return out
 
+    def failures(res, label):
+        bad = [(jobs_of_phase[k][0], x[2]) for k, x in enumerate(res) if not x[1]]
+        info(f"AU15 {label}: {len(bad)} sale(s) not created: {sorted(set((p, str(e)[:160]) for p, e in bad))}")
     seq0 = (F.sql("select max(seq) as s from `tabPARIS Audit Seal`") or [{}])[0].get("s")
     base = phase("baseline")
+    failures(base, "baseline")
     proc = F.hold_chain_lock(45)
     for _ in range(30):
         if F.chain_lock_held():
@@ -5111,6 +5118,7 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
     held = F.chain_lock_held()
     busy = F.bench_json("paris_erp.audit_chain.seal_pending").get("status")
     loaded = phase("loaded")
+    failures(loaded, "loaded")
     still_held = F.chain_lock_held()
     proc.wait(timeout=120)
     sealed = F.bench_json("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
