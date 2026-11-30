@@ -5069,6 +5069,10 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
     PW[am2] = PW[AM1]
     ensure_user(am2, CASHIER_ROLES + [APPROVER_ROLE], PW[am2])
     ensure_profile(pm2, W2, [am2], am2)
+    # the owner is designated at this point of the run, so the profile's limits are set by the owner, with a reason (the module-level helper cannot)
+    caps = OWN.put(f"{URL}/api/resource/POS Profile/{pm2}", json={"paris_max_discount_percent": MAX_DISC, "paris_max_discount_percent_manager": MAX_DISC_MANAGER,
+                                                                    "paris_cash_move_cap": CAP, "paris_limit_change_reason": f"TEST AU15 limits of the second manager profile {tag}"}, timeout=120)
+    info(f"AU15 limits of {pm2}: {code_r(caps)}")
     if not get_list("POS Opening Entry", ["name"], {"user": am2, "status": "Open", "docstatus": 1}):
         open_shift(pm2, login(am2, PW[am2]), am2)
     branches = ((PM, W, AM1), (pm2, W2, am2))
