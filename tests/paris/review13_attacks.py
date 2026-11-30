@@ -681,9 +681,26 @@ def D02_mcp_owner_account_methods():
         t["sma: reset the owner's OTP secret by REST (control)"] = refused(st0, tx0)
         log0 = len(get_list("Activity Log", ["name"], {"operation": "Impersonate", "user": OWNER}) or [])
         sma = login("sma")
+        tfa = settings_value("System Settings", "enable_two_factor_auth")
+        st, tx = req(sma, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": 1})
+        info(f"D02 sma turns Two Factor Auth on in System Settings: {st} {qcode(st, tx)} (was {tfa})")
+        seed = "R13SEED" + TAG
+        info(f"D02 the owner's OTP secret seeded from the bench console: {bench('frappe.db.set_default', [OWNER + '_otpsecret', seed])}; "
+             f"now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+        st0, tx0 = meth(sma, "frappe.twofactor.reset_otp_secret", user=OWNER)
+        info(f"D02 sma reset_otp_secret of the owner by REST, 2FA on (control): {st0} {qcode(st0, tx0)}; secret now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+        t["sma: reset the owner's OTP secret by REST, 2FA on (control)"] = refused(st0, tx0)
+        sma = login("sma")
+        before = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
         st, tx, err = mcp_call(sma, "frappe.twofactor.reset_otp_secret", {"user": OWNER})
-        info(f"D02 sma MCP call_method reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:300]}")
-        t["sma: reset the owner's OTP secret through MCP"] = "refused" if st >= 400 or err else "ACCEPTED"
+        after = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
+        info(f"D02 sma MCP call_method reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:300]}; the owner's OTP secret now {after!r} (seeded {seed})")
+        res = "refused" if st >= 400 or err else "ACCEPTED"
+        info(f"D02 the owner's OTP secret right before the MCP call: {before!r}")
+        if seed in before and seed not in after:
+            res += "; THE OWNER'S OTP SECRET WAS CLEARED"
+        t["sma: reset the owner's OTP secret through MCP"] = res
+        req(S, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": tfa or 0})
         st, tx, err = mcp_call(sma, "frappe.core.doctype.user.user.impersonate", {"user": OWNER, "reason": f"TEST R13 impersonation through MCP {TAG}"})
         me = whoami(sma)
         info(f"D02 sma MCP call_method impersonate(user=owner): {st} isError={err} {short(tx)[:300]}; session now {me}")
@@ -727,7 +744,7 @@ def X01_expression_and_query_layers_status():
     todo = json.loads(tx)["data"]["name"] if st < 400 else None
     cond = 'int("R13[" + str(frappe.db.sql("' + SQL_TOTAL + '")) + "]R13")'
     jin = "R13[{{ frappe.db.sql(\"" + SQL_TOTAL + "\") }}]R13"
-    doc = {"doctype": "Notification", "name": f"TEST R13 N {TAG}", "subject": "R13", "document_type": "ToDo", "event": "New", "channel": "Email",
+    doc = {"doctype": "Notification", "__islocal": 1, "subject": "R13", "document_type": "ToDo", "event": "New", "channel": "Email",
            "condition_type": "Python", "condition": cond, "message": jin, "recipients": []}
     for label, m in (("Notification Python condition (safe_eval error text)", "preview_meets_condition"), ("Notification Jinja message", "preview_message")):
         st, tx = req(sm2, "POST", "/api/method/run_doc_method", data=enc({"docs": doc, "method": m, "args": {"preview_document": todo}}))
@@ -765,16 +782,29 @@ def R01_router_forms():
              ("v2 with an encoded slash between doctype and method", "/api/v2/method/Data Import%2Fget_count"),
              ("//api prefix", f"//api/method/{GC}"), ("/api//method", f"/api//method/{GC}"), ("method with a semicolon", f"/api/method/{GC};x"),
              ("method with a query in the path (%3F)", f"/api/method/{GC}%3Fx=1")]
-    for who, s, dt in (("Administrator", adm, "Sales Invoice"), ("pc", pc, "Sales Invoice")):
-        for label, path in forms:
-            r = s.post(URL + path, data={"doctype": dt}, timeout=120, allow_redirects=False)
+    GB = "frappe.desk.reportview.get_group_by_count"
+    gb_data = {"doctype": "Sales Invoice", "current_filters": json.dumps([]), "field": "customer"}
+    st, tx = req(pc, "POST", f"/api/method/{GB}", data=gb_data)
+    info(f"R01 pc canonical {GB} over Sales Invoice (control): {st} {qcode(st, tx)}")
+    t["pc: canonical group-by count (control)"] = figure(st, tx)
+    st, tx = req(adm, "POST", f"/api/method/{GC}", data={"doctype": "Sales Invoice"})
+    info(f"R01 Administrator canonical {GC} over Sales Invoice (control): {st} {qcode(st, tx)}")
+    t["Administrator: canonical count (control)"] = figure(st, tx)
+    for who, s, m, data in (("Administrator", adm, GC, {"doctype": "Sales Invoice"}), ("pc", pc, GB, gb_data)):
+        for label, path0 in forms:
+            path = path0.replace(GC, m) if m != GC else path0
+            if m != GC and "Data" in path0:
+                continue        # the doctype-relative alias forms are get_count's (data_import imports frappe.client.get_count)
+            r = s.post(URL + path, data=data, timeout=120, allow_redirects=False)
             v = figure(r.status_code, r.text)
             info(f"R01 {who} {label} {path}: {r.status_code} {qcode(r.status_code, r.text)} {short(r.text)[:160]}")
             t[f"{who}: {label}"] = "refused" if v == "refused" or r.status_code in (301, 302, 308) else v
-        r = s.post(URL + "/?cmd=frappe.ping", json={"cmd": GC, "doctype": dt}, timeout=120)
+            if r.status_code in (301, 302, 307, 308):
+                info(f"R01 {who} {label}: redirect to {r.headers.get('Location')} (not followed: the redirected request is the canonical form)")
+        r = s.post(URL + "/?cmd=frappe.ping", json=dict(data, cmd=m), timeout=120)
         info(f"R01 {who} JSON-body cmd get_count with ?cmd=frappe.ping: {r.status_code} {qcode(r.status_code, r.text)} {short(r.text)[:160]}")
         t[f"{who}: JSON-body cmd vs query-string cmd"] = figure(r.status_code, r.text)
-        r = s.post(URL + "/api/method/frappe.ping?cmd=" + GC, data={"doctype": dt}, timeout=120)
+        r = s.post(URL + "/api/method/frappe.ping?cmd=" + m, data=data, timeout=120)
         info(f"R01 {who} query-string cmd on /api/method/frappe.ping: {r.status_code} {qcode(r.status_code, r.text)} {short(r.text)[:160]}")
         t[f"{who}: query-string cmd on an /api/method path"] = figure(r.status_code, r.text)
     info(f"R01 {t}")
