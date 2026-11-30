@@ -76,3 +76,44 @@ the owner, Pending Approval, trigger_data_deletion -> 403 OWNER_ACCOUNT (change 
 frappe.handler.run_doc_method -> 403 (Frappe's own PermissionError, set_advances not run). C01: lock wait timeout detected; deadlock not provoked
 in 3 attempts (the REST save never overlapped the database session's lock window); classification otherwise verified.
 S01: RuntimeError "object is not bound" (a LocalProxy in a module namespace) - test defect, fixed.
+
+### FINAL run 46363321017 (app 67479761ba013a03274163958f3178bfc1cef944, regression=yes, tests @ 9a8415b)
+erpnext 13/0; paris_audit 148/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1; review10 13/1 (D01 = R10-4, out of scope); review11 7/3 (L01, T01, T02 = R11-1, R11-4, R11-6, out of scope).
+RESULT paris_review12 pass=3 fail=6 not_tested=1 blocked=0. Static job: developer TI-1 self-test PASS; review12 TI1 proof PASS.
+Third reproduction of M01, M02, M04, N02, P01 (runs 46357524232, 46359573000, 46363321017).
+S01 runtime scan (finished): 3160 modules, 0 import errors, 1618 whitelisted functions, 236 non-test aliases of whitelisted functions (developer
+AST: 1079 incl. 837 in test modules = 242 non-test), 61 of 66 guarded names resolve, 4 non-test aliases of guarded functions (data_import.get_count,
+print_format.run, request_for_quotation.download_pdf, payment_entry.get_default_bank_cash_account): canonical_method resolves all 4 (unguarded []),
+no __wrapped__ wrapper of a guarded function. The "copies" list is a TEST DEFECT of this scan (frappe.www.printview.get_rendered_raw_commands is a
+decorated wrapper whose bytecode every similarly decorated function shares): not a finding. Developer's alias claim: verified.
+
+## Findings (ranked)
+1. CRITICAL (R11-2 / R9-2) N02 rename of the owner by a case variant of his id. sm2 (System Manager, not owner) POST frappe.client.rename_doc
+   {doctype: User, old_name: <OWNER ID IN UPPER CASE>, new_name: X, merge: 0} -> 200; the owner's record is renamed to X (owner_guard.protected compares
+   the typed old name exactly; MariaDB finds and renames the record case-insensitively). PARIS Settings.owner_account still names the old id (singles
+   are rewritten only on an exact match), so nobody is the owner any more; the person signs in as X and is refused owner actions (grant OWNER_ONLY);
+   recovery needs the bench console. Same with a trailing space. The desk dialog (update_document_title) is refused (it passes doc.name); a merge of the
+   owner into mx is refused at the delete. Fix direction: compare protected ids case- and space-insensitively / resolve the record's real name first.
+2. CRITICAL (R10-2 / R11-3, blind count and D-036) M01 mapper dispatch. frappe.model.mapper.map_docs(method="frappe.client.get_value",
+   source_names='["Sales Invoice"]', target_doc='[{"SUM":"paid_amount","as":"s"}]', args='{"pos_profile": P, "docstatus": 1}'): the blind cashier with an
+   open shift gets 440.0 = his shift's sales (canonical 403 BLIND_COUNT), also as cmd on /; Administrator gets 31599.0 = company paid total (canonical
+   403 COMPANY_FIGURES). PARIS sees cmd map_docs and no field spec (it is in target_doc). make_mapped_doc is the one-argument variant.
+3. HIGH (R11-3, D-036) M02/M04 trailing path segment. Frappe runs /api/method/<m>/<anything> as <m> (v1 split("/")[0]); raw_method_of keeps
+   "<m>/<anything>". Administrator: frappe.client.get_count/x Sales Invoice 157, data_import alias/x Version 572, frappe.desk.query_report.run/x full
+   Sales Register, frappe.utils.goal.get_monthly_goal_graph_data/x answered (canonical: 403 COMPANY_FIGURES); same on /api/v1/method/; sm2 alias/x
+   Version 572, also with API-key token auth (573). Administrator frappe.core.doctype.user.user.impersonate/x of the owner -> 200 (canonical 403
+   OWNER_ACCOUNT); the impersonated session is not treated as the owner (grant refused, count refused): MEDIUM part. Wrapped methods (overrides) stay
+   guarded for branch staff (pc refused).
+4. MEDIUM (R11-5 / R10-1) P01 the owner's roles / profiles changed without editing the profile he carries: sm2 disables a role the owner holds (200,
+   his Has Role row deleted at once), merges a role the owner holds into Accounts Manager (200, held at once), edits the owner's Module Profile (200),
+   adds a Property Setter allow_rename on Role Profile (200) and merges the owner's profile into his own (200; the owner's User Role Profile row now
+   names sm2's profile). After the owner's next own save: roles ['Accounts Manager', 'System Manager', role B], blocked modules ['Accounts', 'Website'].
+5. TEST (low) this branch's static job carried df51ce1's audit_static.py in run 1 (fixed); S01 copy detector false positives; C01 could not provoke a
+   real deadlock (lock wait timeout path verified on a real 500 QueryTimeoutError).
+Passed: N01 (every merge/rename INTO the owner on rename_doc, update_document_title with and without enqueue, Administrator and sm2; case/space new
+names; set_value / bulk_update / list bulk edit of OAuth Bearer Token, User Permission, Contact onto the owner or his upper-case id; Employee with
+user_id = owner; Personal Data Deletion Request trigger), M03 (run_doc_method by full path / trailing segment: Frappe refuses), M04 cold-start / token /
+cmd alias rows, C01 classifier, TI-1 proof, R11_02 dropped row = wrong expectation, review files byte-identical.
+Out of scope status: R10-4 (review10 D01) FAIL, R11-1 (review11 L01) FAIL, R11-4 (T01) FAIL, R11-6 (T02) FAIL - unchanged, as expected.
+Verdict for this round's scope: NOT READY.
