@@ -72,16 +72,12 @@ def unaccounted():
 
 def open_shifts(user=None, pos_profile=None):
     """Submitted POS Opening Entries with no submitted, not failed POS Closing Entry (the status field is not read)."""
-    cond, vals = ["poe.docstatus = 1", "not exists (select 1 from `tabPOS Closing Entry` pce where pce.pos_opening_entry = poe.name "
-                  "and pce.docstatus = 1 and ifnull(pce.status, '') != 'Failed')"], []
-    if user:
-        cond.append("poe.user = %s")
-        vals.append(user)
-    if pos_profile:
-        cond.append("poe.pos_profile = %s")
-        vals.append(pos_profile)
-    return frappe.db.sql("select poe.name, poe.period_start_date, poe.user, poe.pos_profile from `tabPOS Opening Entry` poe where "
-                         + " and ".join(cond) + " order by poe.period_start_date desc", vals, as_dict=True)
+    vals = [v for v in (user, pos_profile) if v]
+    return frappe.db.sql("select poe.name, poe.period_start_date, poe.user, poe.pos_profile from `tabPOS Opening Entry` poe where poe.docstatus = 1 "
+                         "and not exists (select 1 from `tabPOS Closing Entry` pce where pce.pos_opening_entry = poe.name "
+                         "and pce.docstatus = 1 and ifnull(pce.status, '') != 'Failed') "
+                         + ("and poe.user = %s " if user else "") + ("and poe.pos_profile = %s " if pos_profile else "")
+                         + "order by poe.period_start_date desc", vals, as_dict=True)
 
 
 def derived_state(opening):
