@@ -137,10 +137,9 @@ def validate_user(doc, method=None):
         if _console():
             _log_console("changed " + ", ".join(changed), doc.name)
             return
-        secret = ("new_password", "api_secret", "reset_password_key")
         stored = frappe.db.get_value(USER, doc.name, "*", as_dict=True) or {}
-        refuse("change of " + ", ".join(changed), doc.name, before={f: ("(secret)" if f in secret else cstr(stored.get(f))) for f in changed},
-               after={f: ("(secret)" if f in secret else (cstr(doc.get(f)) if not isinstance(doc.get(f), list) else f"{len(doc.get(f))} row(s)")) for f in changed})
+        refuse("change of " + ", ".join(changed), doc.name, before=audit_log.mask({f: cstr(stored.get(f)) for f in changed}),
+               after=audit_log.mask({f: (cstr(doc.get(f)) if not isinstance(doc.get(f), list) else f"{len(doc.get(f))} row(s)") for f in changed}))
 
 
 def _account_of(doc, field):

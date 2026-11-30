@@ -804,3 +804,9 @@ Open questions for the owner:
   go below zero (blocks redeeming until it is positive again). Keep that, or take the value off the cash refund instead?
 - Q8 (review 14b) The offline cache holds every customer's name, phone and balance in the browser. Keep it, limit it
   (e.g. only customers with credit), or look phones up online only? Not changed until the owner decides.
+
+## D-041 WP1: audit-log fields, row hash, seals (hash chain), published heads
+
+- PARIS Audit Log (and PARIS Audit Log Access) rows carry new fields: `actor` (the real person), `acting_as`, `auth_method` (cookie / token / basic / oauth / bench / job / guest), `route`, `target_doctype`, `target_name`, `target_user`, `sensitivity`, `outcome`, `ip`, `request_id`, `row_hash` (log only: `rule`, `derived_from`). Secrets never reach `details` (`audit_log.mask`). The doctypes are not importable, renamable or change-tracked; the controller also refuses a row whose hash is not the hash of its own content. Old rows keep empty new fields.
+- `audit_chain.seal_pending` appends PARIS Audit Seal rows (`seal_hash = sha256(prev_hash | seq | rows)`) outside any sale transaction: after a request that wrote audit rows (it never waits for its lock, a busy sealer is skipped), every five minutes, and in a nightly full sweep. `audit_chain.verify_day(day)` recomputes row hashes and seal links (edited row, missing row, row in no seal or two seals, broken seal). `audit_chain.publish_head(day)` appends the day's row count and last seal hash to the site's `private/paris-audit-heads.jsonl` (the stub off-box channel; the CI workflow uploads it as artifact `paris-audit-heads`).
+- Limits: a row inserted by raw SQL before the next seal is sealed like any other (the hash is not keyed); detection covers edits, deletions and chain tampering. The digest section and the off-box comparison are WP9.

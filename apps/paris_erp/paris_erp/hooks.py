@@ -100,7 +100,11 @@ before_request = ["paris_erp.blind.before_request"]
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
 # D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
-scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
+# D-041 WP1: the audit seals every five minutes (rows a request did not seal), and at 00:10 the full sweep, the chain check of the day that
+# ended and its head for off-box storage, before the 00:15 digest.
+scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
+                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending"],
+                             "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"]}}
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -140,7 +144,7 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
-after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred"]
+after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
 override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036

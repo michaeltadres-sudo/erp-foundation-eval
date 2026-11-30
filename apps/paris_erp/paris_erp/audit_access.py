@@ -56,13 +56,24 @@ def after_request(response=None, request=None):
         return
     frappe.local.paris_audit_reads = []
     try:
+        from paris_erp import audit_log
+        from paris_erp.audit_chain import content_hash
+
+        ctx = audit_log.context()
         for p in pend:
             doc = frappe.get_doc(dict(p, doctype=ACCESS, roles=", ".join(sorted(
-                r for r in frappe.get_roles(p["user"]) if r not in ("All", "Guest", "Desk User")))[:1000]))
+                r for r in frappe.get_roles(p["user"]) if r not in ("All", "Guest", "Desk User")))[:1000],
+                actor=p["user"], auth_method=ctx["auth_method"], route=ctx["route"], ip=ctx["ip"], request_id=ctx["request_id"],
+                target_doctype=DOCTYPE, target_name=p.get("reference_name"), sensitivity="sensitive", outcome="allowed"))
+            doc.row_hash = content_hash(ACCESS, doc)
             doc.flags.ignore_permissions = True
             doc.flags.ignore_links = True
             doc.flags.paris_audit_access = True
             doc.insert()
+            stored = frappe.db.sql("select * from `tabPARIS Audit Log Access` where name = %s", (doc.name,), as_dict=True)[0]
+            if content_hash(ACCESS, stored) != doc.row_hash:
+                frappe.db.set_value(ACCESS, doc.name, "row_hash", content_hash(ACCESS, stored), update_modified=False)
+            frappe.local.paris_audit_wrote = True
         frappe.db.commit()  # nosemgrep: the access record is kept even for a GET (never committed by Frappe)
     except Exception:
         frappe.db.rollback()

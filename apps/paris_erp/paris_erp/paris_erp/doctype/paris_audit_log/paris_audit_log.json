@@ -15,7 +15,21 @@
   "pos_profile",
   "branch",
   "reason",
-  "details"
+  "details",
+  "actor",
+  "acting_as",
+  "auth_method",
+  "route",
+  "target_doctype",
+  "target_name",
+  "target_user",
+  "sensitivity",
+  "outcome",
+  "rule",
+  "derived_from",
+  "ip",
+  "request_id",
+  "row_hash"
  ],
  "fields": [
   {
@@ -93,6 +107,103 @@
    "label": "Details",
    "options": "JSON",
    "read_only": 1
+  },
+  {
+   "fieldname": "actor",
+   "fieldtype": "Link",
+   "label": "Actor (real person)",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "acting_as",
+   "fieldtype": "Data",
+   "label": "Acting as",
+   "read_only": 1
+  },
+  {
+   "fieldname": "auth_method",
+   "fieldtype": "Select",
+   "label": "Authentication",
+   "read_only": 1,
+   "options": "cookie\ntoken\nbasic\noauth\nbench\njob\nguest",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "route",
+   "fieldtype": "Small Text",
+   "label": "Route",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_doctype",
+   "fieldtype": "Data",
+   "label": "Target document type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_name",
+   "fieldtype": "Data",
+   "label": "Target document",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "target_user",
+   "fieldtype": "Link",
+   "label": "Target user",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1
+  },
+  {
+   "fieldname": "sensitivity",
+   "fieldtype": "Select",
+   "label": "Sensitivity",
+   "read_only": 1,
+   "options": "owner\nsensitive\nnormal",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "read_only": 1,
+   "options": "allowed\nrefused\nwould_refuse\nerror",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "rule",
+   "fieldtype": "Data",
+   "label": "Rule",
+   "read_only": 1
+  },
+  {
+   "fieldname": "derived_from",
+   "fieldtype": "Data",
+   "label": "Derived from",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ip",
+   "fieldtype": "Data",
+   "label": "IP address",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "Request id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "row_hash",
+   "fieldtype": "Data",
+   "label": "Row hash (sha256)",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,
@@ -116,6 +227,8 @@
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
- "track_changes": 1,
- "title_field": "event"
+ "track_changes": 0,
+ "title_field": "event",
+ "allow_import": 0,
+ "allow_rename": 0
 }

@@ -240,6 +240,19 @@ jobs:
           done
           echo "INFO paris_d041 suites found: $n"
           [ -z "${rc:-}" ]
+      - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
+        if: always()
+        run: |
+          mkdir -p /tmp/heads
+          $COMPOSE exec -T backend bash -c 'cat sites/frontend/private/paris-audit-heads.jsonl 2>/dev/null || true' > /tmp/heads/paris-audit-heads.jsonl
+          echo "INFO paris_d041 heads published: $(wc -l < /tmp/heads/paris-audit-heads.jsonl) line(s); last: $(tail -1 /tmp/heads/paris-audit-heads.jsonl | cut -c1-300)"
+      - name: Upload paris-audit-heads
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paris-audit-heads
+          path: /tmp/heads/paris-audit-heads.jsonl
+          if-no-files-found: warn
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

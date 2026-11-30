@@ -13,7 +13,19 @@
   "reference_name",
   "method",
   "path",
-  "filters"
+  "filters",
+  "actor",
+  "acting_as",
+  "auth_method",
+  "route",
+  "target_doctype",
+  "target_name",
+  "target_user",
+  "sensitivity",
+  "outcome",
+  "ip",
+  "request_id",
+  "row_hash"
  ],
  "fields": [
   {
@@ -71,6 +83,91 @@
    "fieldtype": "Small Text",
    "label": "Filters / fields asked",
    "read_only": 1
+  },
+  {
+   "fieldname": "actor",
+   "fieldtype": "Link",
+   "label": "Actor (real person)",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "acting_as",
+   "fieldtype": "Data",
+   "label": "Acting as",
+   "read_only": 1
+  },
+  {
+   "fieldname": "auth_method",
+   "fieldtype": "Select",
+   "label": "Authentication",
+   "read_only": 1,
+   "options": "cookie\ntoken\nbasic\noauth\nbench\njob\nguest",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "route",
+   "fieldtype": "Small Text",
+   "label": "Route",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_doctype",
+   "fieldtype": "Data",
+   "label": "Target document type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_name",
+   "fieldtype": "Data",
+   "label": "Target document",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "target_user",
+   "fieldtype": "Link",
+   "label": "Target user",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1
+  },
+  {
+   "fieldname": "sensitivity",
+   "fieldtype": "Select",
+   "label": "Sensitivity",
+   "read_only": 1,
+   "options": "owner\nsensitive\nnormal",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "read_only": 1,
+   "options": "allowed\nrefused\nwould_refuse\nerror",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "ip",
+   "fieldtype": "Data",
+   "label": "IP address",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "Request id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "row_hash",
+   "fieldtype": "Data",
+   "label": "Row hash (sha256)",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,
@@ -91,5 +188,7 @@
  "sort_order": "DESC",
  "states": [],
  "track_changes": 0,
- "title_field": "user"
+ "title_field": "user",
+ "allow_import": 0,
+ "allow_rename": 0
 }
