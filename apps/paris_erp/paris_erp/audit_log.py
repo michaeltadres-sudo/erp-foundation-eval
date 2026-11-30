@@ -87,7 +87,7 @@ def context():
 
 
 def log(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None, target_doctype=None,
-        target_name=None, target_user=None, sensitivity=None, outcome=None, rule=None, derived_from=None):
+        target_name=None, target_user=None, sensitivity=None, outcome=None, rule=None, derived_from=None, route=None):
     from paris_erp.audit_chain import content_hash
 
     user = frappe.session.user
@@ -103,7 +103,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
         "reference_doctype": reference_doctype, "reference_name": reference_name, "pos_profile": pos_profile or None,
         "branch": branch or (frappe.db.get_value("POS Profile", pos_profile, "warehouse") if pos_profile else None), "reason": cstr(reason)[:2000] or None,
         "logged_at": now_datetime(), "details": json.dumps(mask(details or {}), default=str, ensure_ascii=False, indent=1),
-        "actor": user, "acting_as": acting_as, "auth_method": ctx["auth_method"], "route": ctx["route"], "ip": ctx["ip"], "request_id": ctx["request_id"],
+        "actor": user, "acting_as": acting_as, "auth_method": ctx["auth_method"], "route": (route or ctx["route"])[:500], "ip": ctx["ip"], "request_id": ctx["request_id"],
         "target_doctype": (target_doctype or reference_doctype or None), "target_name": (cstr(target_name or reference_name)[:140] or None), "target_user": target_user or None,
         "sensitivity": sensitivity or sensitivity_of(event),
         "outcome": outcome or ("refused" if event.endswith("_refused") else "allowed"), "rule": (cstr(rule)[:140] or None), "derived_from": (cstr(derived_from)[:140] or None)})
@@ -120,7 +120,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
     return doc.name
 
 
-def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None):
+def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None, extra=None):
     """Queue a PARIS Audit Log row for the end of the request (flush_deferred, hooks.after_request). For a refusal: the
     refusal rolls the request's transaction back and a document hook cannot commit, so the record of the refused attempt is
     written after the response is built, in its own commit."""
@@ -128,7 +128,7 @@ def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_p
     if real and real != frappe.session.user:
         details = dict(details or {}, impersonated_by=real, acting_as=frappe.session.user)
     row = {"user": real or frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
-           "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details}
+           "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details, "extra": extra or {}}
     if not getattr(frappe.local, "request", None) and not (frappe.flags.in_test or frappe.flags.in_install or frappe.flags.in_migrate):
         # No request means no after_request (a Data Import or other background job): the surrounding work rolls back on the refusal,
         # so the record goes to the queue (not tied to this transaction) and a worker writes it in its own commit.
@@ -146,7 +146,7 @@ def write_row(row):
     try:
         frappe.session.user = row["user"]
         log(row["event"], row["reference_doctype"], row["reference_name"], reason=row["reason"], pos_profile=row["pos_profile"],
-            branch=row["branch"], details=row["details"])
+            branch=row["branch"], details=row["details"], **(row.get("extra") or {}))
         frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
     finally:
         frappe.session.user = user
@@ -163,7 +163,7 @@ def flush_deferred(response=None, request=None):
             try:
                 frappe.session.user = p["user"]          # the log row names the person who tried
                 log(p["event"], p["reference_doctype"], p["reference_name"], reason=p["reason"], pos_profile=p["pos_profile"],
-                    branch=p["branch"], details=p["details"])
+                    branch=p["branch"], details=p["details"], **(p.get("extra") or {}))
             finally:
                 frappe.session.user = user
         frappe.db.commit()  # nosemgrep: the record of a refused attempt survives the refusal

@@ -44,6 +44,13 @@ LABELS = {
     "gift_card_cancel": "Gift card issue / top-up cancelled",
     "cash_move_cancel": "Posted cash move cancelled",
     "credit_limit_change": "Customer credit limit changed",
+    "access_would_refuse": "Access change the owner-only rule would refuse (audit mode, not refused)",
+    "access_change": "Access, role or permission changed",
+    "credential_change": "Password or sign-in credential changed",
+    "credential_self": "Own password changed",
+    "security_setting_change": "Security setting changed",
+    "customisation_change": "Script, template or customisation changed",
+    "reset_requested": "Password reset requested",
 }
 
 

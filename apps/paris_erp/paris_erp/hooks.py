@@ -195,5 +195,12 @@ for _dt in ("Prepared Report", "Auto Email Report"):
 # Review 8 R8-1: a child row saved or deleted on its own (not by its parent's save) is refused, for every doctype
 # (paris_erp.child_guard: the REST routes are refused at before_request, this covers every other route to a child's own save)
 doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("before_insert", "validate", "before_update_after_submit", "on_trash")})
+# D-041 WP2: the access_control choke point (audit-only: nothing is refused by it). It is APPENDED to what the line above set for "*", for every document event
+# the registry uses; the doctype is looked up in paris_erp.access_registry inside the guard (one dict lookup for a doctype outside it).
+for _ev in ("before_insert", "before_validate", "validate", "on_trash", "before_rename"):
+    _cur = doc_events["*"].get(_ev)
+    doc_events["*"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.guard"]
+_cur = doc_events.setdefault("User", {}).get("validate_reset_password")
+doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}

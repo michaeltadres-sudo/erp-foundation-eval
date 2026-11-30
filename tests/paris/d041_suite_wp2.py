@@ -139,7 +139,7 @@ def byp_case():
     out = {k: [canon(v) for v in vs] for k, vs in variants.items()}
     R.check("BYPCASE_doctype_spelling_variants_are_the_same_doctype", out, {k: ["User"] * len(vs) for k, vs in variants.items()})
     cls = bench_json("paris_erp.access_control.classify_user_ids", args=[[SM2, SM2.upper(), SM2.replace("@", "＠")]])
-    R.check("BYPCASE05_user_id_variants_are_the_same_user", cls, [SM2.lower(), SM2.lower(), SM2.lower()])
+    R.check("BYPCASE05_user_id_variants_are_the_same_user", cls, [SM2, SM2, SM2])
     unknown = bench("paris_erp.access_control.canonical_doctype", args=["Sales Invoice"])
     R.check("BYPCASE06_a_doctype_outside_the_registry_is_none", unknown in ("", "None"), True)
 

@@ -361,8 +361,16 @@ def _current(user):
         fields=["name", "for_value", "applicable_for"])}
 
 
-def sync_user_permissions(users):
-    """Make each user's User Permission rows (allow POS Profile, applicable for UP_DOCTYPES) equal to their branches."""
+def sync_user_permissions(users, cause=None):
+    """Make each user's User Permission rows (allow POS Profile, applicable for UP_DOCTYPES) equal to their branches.
+    D-041 WP2: a registered derived flow (access_control.system_flow "branch_sync"): its writes are one summary row, derived_from the cause."""
+    from paris_erp import access_control
+
+    with access_control.system_flow("branch_sync", cause=cause or "sync_user_permissions"):
+        _sync_user_permissions(users)
+
+
+def _sync_user_permissions(users):
     clear_cache()
     for user in sorted(set(u for u in users if u and u not in ("Administrator", "Guest"))):
         if not frappe.db.exists("User", user):
@@ -393,7 +401,7 @@ def on_pos_profile_change(doc, method=None):
     branches = {doc.get("warehouse")} | ({before.get("warehouse")} if before else set())
     for p in profiles_of_branches([b for b in branches if b]):
         users.update(frappe.get_all("POS Profile User", filters={"parent": p, "parenttype": "POS Profile"}, pluck="user"))
-    sync_user_permissions(users)
+    sync_user_permissions(users, cause=f"POS Profile {doc.name} saved by {frappe.session.user}")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -402,7 +410,7 @@ def resync_user_permissions():
     frappe.only_for("System Manager")
     users = set(frappe.get_all("POS Profile User", filters={"parenttype": "POS Profile"}, pluck="user"))
     users.update(frappe.get_all("User Permission", filters={"allow": "POS Profile", "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="user"))
-    sync_user_permissions(users)
+    sync_user_permissions(users, cause=f"resync_user_permissions by {frappe.session.user}")
     return {"users": len(users)}
 
 
