@@ -237,7 +237,9 @@ def has_figures_grant(user):
     if not user or not frappe.db.table_exists("PARIS Figures Grant"):
         return False
     row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation"], as_dict=True)
-    if not row or row.user != user or not row.user_creation:
+    from paris_erp import owner
+
+    if not row or not owner.same_user(row.user, user) or not row.user_creation:       # R12-1: the id as the database matches it
         return False
     return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
 
