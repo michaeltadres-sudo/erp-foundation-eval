@@ -680,20 +680,20 @@ def D02_mcp_owner_account_methods():
         info(f"D02 sma reset_otp_secret of the owner by REST (control): {st0} {qcode(st0, tx0)}")
         t["sma: reset the owner's OTP secret by REST (control)"] = refused(st0, tx0)
         log0 = len(get_list("Activity Log", ["name"], {"operation": "Impersonate", "user": OWNER}) or [])
-        sma = login("sma")      # signed in BEFORE Two Factor Auth is turned on (a password login then needs an OTP); 2FA is turned off again in finally
+        sma = login("sma")      # (2FA defaults live under parent __2fa: frappe.twofactor.get_default / set_default) signed in BEFORE Two Factor Auth is turned on (a password login then needs an OTP); 2FA is turned off again in finally
         tfa = settings_value("System Settings", "enable_two_factor_auth")
         try:
             st, tx = req(sma, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": 1})
             info(f"D02 sma turns Two Factor Auth on in System Settings: {st} {qcode(st, tx)} (was {tfa})")
             seed = "R13SEED" + TAG
-            bench("frappe.db.set_default", [OWNER + "_otpsecret", seed])
-            info(f"D02 the owner's OTP secret seeded from the bench console: now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+            bench("frappe.twofactor.set_default", [OWNER + "_otpsecret", seed])
+            info(f"D02 the owner's OTP secret seeded from the bench console: now {bench('frappe.twofactor.get_default', [OWNER + '_otpsecret'])}")
             st0, tx0 = meth(sma, "frappe.twofactor.reset_otp_secret", user=OWNER)
-            info(f"D02 sma reset_otp_secret of the owner by REST, 2FA on (control): {st0} {qcode(st0, tx0)}; secret now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+            info(f"D02 sma reset_otp_secret of the owner by REST, 2FA on (control): {st0} {qcode(st0, tx0)}; secret now {bench('frappe.twofactor.get_default', [OWNER + '_otpsecret'])}")
             t["sma: reset the owner's OTP secret by REST, 2FA on (control)"] = refused(st0, tx0)
-            before = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
+            before = bench("frappe.twofactor.get_default", [OWNER + "_otpsecret"])
             st, tx, err = mcp_call(sma, "frappe.twofactor.reset_otp_secret", {"user": OWNER})
-            after = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
+            after = bench("frappe.twofactor.get_default", [OWNER + "_otpsecret"])
             info(f"D02 sma MCP call_method reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:300]}; the owner's OTP secret before {before!r}, after {after!r}")
             res = "refused" if st >= 400 or err else "ACCEPTED"
             if seed in before and seed not in after:
@@ -751,8 +751,9 @@ def X01_expression_and_query_layers_status():
            "condition_type": "Python", "condition": cond, "message": jin, "recipients": []}
     for label, m in (("Notification Python condition (safe_eval error text)", "preview_meets_condition"), ("Notification Jinja message", "preview_message")):
         st, tx = req(sm2, "POST", "/api/method/run_doc_method", data=enc({"docs": doc, "method": m, "args": {"preview_document": todo}}))
-        hit = re.search(r"R13\[(.*?)\]R13", (tx or "").replace("\\\"", "\""))
-        info(f"X01 sm2 {label}: {st} {qcode(st, tx)} {hit.group(1)[:120] if hit else short(tx)[:200]}")
+        reply = str(msg(tx)) if st < 400 else ""          # the method's reply only (the response also echoes the document, whose text holds the template)
+        hit = re.search(r"R13\[(.*?)\]R13", reply)
+        info(f"X01 sm2 {label}: {st} {qcode(st, tx)} reply {short(reply)[:200]}")
         t[f"sm2: {label}"] = "refused" if st >= 400 else (f"ANSWERED {hit.group(1)[:60]}" if hit else "answered, nothing rendered")
     rn = f"TEST R13 QR {TAG}"
     st, tx = req(adm, "POST", "/api/resource/Report", json={"doctype": "Report", "report_name": rn, "ref_doctype": "ToDo", "module": "Desk", "is_standard": "No",
