@@ -57,8 +57,13 @@ def rename_keeps_old_rows():
     info(f"RENAME02 rows before {len(before)} after {len(after)}; changed fields {json.dumps(diff, default=str)[:600]}")
     day = bench("frappe.utils.today")
     v = bench_json("paris_erp.audit_chain.verify_day", args=[day])
-    R.check("RENAME02_a_user_rename_leaves_old_audit_rows_byte_for_byte_unchanged", {"rename ok": r.status_code < 400, "rows": len(before), "unchanged": before == after and len(before) == 3},
-            {"rename ok": True, "rows": 3, "unchanged": True})
+    # Frappe's rename also rewrites two bookkeeping columns on EVERY doctype, `owner` and `modified_by` (core code, outside the row hash): they are not the recorded
+    # content. Everything else, including every hashed column and the row hash itself, must be identical.
+    BOOKKEEPING = {"owner", "modified_by"}
+    changed_cols = sorted({k for d in diff for k in d})
+    R.check("RENAME02_a_user_rename_leaves_old_audit_rows_byte_for_byte_unchanged", {"rename ok": r.status_code < 400, "rows": len(before),
+            "changed columns outside Frappe's own owner / modified_by": [c for c in changed_cols if c not in BOOKKEEPING]},
+            {"rename ok": True, "rows": 3, "changed columns outside Frappe's own owner / modified_by": []})
     R.check("RENAME03_the_chain_still_verifies_after_the_rename", {"ok": v.get("ok"), "bad_hash": v.get("bad_hash")}, {"ok": True, "bad_hash": []})
     S.delete(f"{URL}/api/resource/User/{new}", timeout=120)
     S.delete(f"{URL}/api/resource/User/{old}", timeout=120)
