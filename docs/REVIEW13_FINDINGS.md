@@ -77,3 +77,17 @@ RESULT paris_review13 pass=5 fail=2 not_tested=0 blocked=0. Static: CHECK paris_
 - X01 (status, out-of-scope class): Administrator saves a Query Report (module Desk, ref_doctype ToDo, SQL count + sum over Sales Invoice) and runs it:
   {"count(*)":114,"sum(paid_amount)":24713.0} = the company's invoice count and paid total (bench: [[114, 24713.0]]). Notification rows: test defect
   (the document carried a name: 404), redone.
+
+### Run 46387729929 (only=D02,X01,R01, tests @ eabcd8d) — integration job 141742189426
+TEST DEFECT: D02 turned Two Factor Auth on before the later sign-ins (a password login then needs an OTP): D02, X01, R01 ended in "login" exceptions.
+Fixed: sign in first, 2FA off again in finally.
+
+### Run 46390814597 (only=D02,X01,R01, tests @ 0b1b3d5-) — integration job 141752517596
+RESULT paris_review13 pass=1 fail=2. R01 PASS (cashier on reportview.get_group_by_count, canonical 403 BLIND_COUNT: every spelling 403 BLIND_COUNT / 404 /
+417 / nginx 301 to the canonical path; Administrator on get_count, canonical 403 COMPANY_FIGURES: same). The developer's "trailing slash" expectation is
+confirmed: nginx answers 301 to the slash-less path, the method never runs with the slash (requests then re-sends a GET without the form: his 500).
+D02: sma (System Manager + Accounts Manager), Two Factor Auth on: frappe.twofactor.reset_otp_secret(user=owner) by REST -> 403 OWNER_ACCOUNT (control,
+logged); the SAME call through MCP tools/call call_method -> 200 isError=false, result null, and NO PARIS refusal row (2 control_change_refused rows,
+both from the REST controls). The secret check read the wrong defaults parent (2FA keeps its secrets under parent "__2fa": test defect), redone.
+MCP impersonate by sma: refused by Frappe itself (only Administrator may impersonate in Frappe 16); Administrator / sm2 / pc on MCP: 403.
+X01: Query Report again {"count(*)":114,"sum(paid_amount)":24713.0}; Notification rows matched the echoed document text, not the reply (test defect), redone.
