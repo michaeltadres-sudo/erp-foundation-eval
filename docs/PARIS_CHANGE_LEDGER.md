@@ -126,6 +126,12 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-3 | Clean stale guard names + Upgrade Watch-list (nothing removed without proof and tests) | D-039 #3 | — | — | — | APPROVED, queued |
 | ARCH-4 | Per-request cache in frappe.local only | D-039 #4 | — | — | — | APPROVED, timing pending (see conflicts) |
 | ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
+| WP0 | Test harness for the access batch | D-043 | — | — | Review A | APPROVED, queued after R13 round |
+| WP1 | Audit log fields + hash chain + off-box daily head | D-043 | — | — | Review A | APPROVED, queued |
+| WP2 | access_control choke point, audit-only mode | D-043 | — | — | Review A | APPROVED, queued |
+| WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED, queued |
+| WP3b | Fresh 2FA for owner security changes (OD-7) | D-043 | — | — | Review A | APPROVED, queued |
+| WP4..WP11 | Remaining access work packages | D-042 plan | — | — | — | NOT APPROVED |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
 | ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
@@ -157,6 +163,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | D-043: WP0–WP3b approved (staged); WP4–WP11 not approved |
 | 30 Nov 2026 | Review 13 NOT READY; R12-1..3 VERIFIED; R13-1..3 added |
 | 30 Nov 2026 | Access implementation plan delivered (docs/PARIS_ACCESS_IMPLEMENTATION_PLAN.md), awaiting approval |
 | 30 Nov 2026 | R12-1..R12-3 IMPL at dde49d9 (red 46367619111; green 46377201762 integration job 141707417903, paris_audit 151/0/9; review12 7/2/1: P01 = R12-4, S01 = reviewer scan defect); review 13 started |
