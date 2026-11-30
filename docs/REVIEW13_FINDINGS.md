@@ -99,3 +99,45 @@ D02 REPRODUCED with evidence: Two Factor Auth on, the owner's secret seeded unde
 "frappe.twofactor.reset_otp_secret","args":{"user":<owner>}}}} -> 200 isError=false; the owner's OTP secret after: none (cleared); no PARIS refusal row.
 X01 (status): sm2 Notification preview_message (Jinja) through run_doc_method -> "R13[((114, 24713.0),)]R13" = company invoice count and paid total
 (R11-4 class); the safe_eval condition has no `str` (the error-text channel needs another expression; not pursued, same class). Query Report again.
+
+### FINAL run 46396946756 (app dde49d9884895478846e432b5b1a2bb6a3e7fcc4, regression=yes, tests @ 8f722a2) — static job 141773275699, integration job 141773275142
+erpnext 13/0; paris_audit 151/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1; review10 13/1 (D01 = R10-4, out of scope); review11 7/3 (L01, T01, T02 = R11-1, R11-4, R11-6, out of scope); review12 8/1/1 (P01 = R12-4 out
+of scope; S01 PASS with this branch's fix; C01 NOT TESTED, deadlock not provoked); developer alias + dispatcher scan: NONE (1079 aliases, 43 of guarded
+ones, 837 in test modules; 11 dispatchers found, 7 routed, 4 reviewed); paris_scan 3/3; scheduled digest PASS; uninstall PASS.
+RESULT paris_review13 pass=5 fail=2 not_tested=0 blocked=0 (D02 FAIL = finding; X01 FAIL = status of the out-of-scope class). Static:
+paris_review13 U05 FAIL (test weakness); developer TI-1 self-test PASS; review12 TI1 proof PASS. Blobs in the integration job: review2..review11 and
+review3_runtime unchanged; review12_attacks.py 285ef56 (byte-identical to dde49d9 / paris-review12); review12_alias_scan.py d5641f9 (this branch's fix).
+D02 third reproduction: sma MCP reset_otp_secret(owner) -> 200 isError=false, secret "R13SEEDA19E35" -> none; sm2 after giving himself Accounts User
+(R10-4, 200) -> the same (secret cleared); REST controls 403 OWNER_ACCOUNT; no PARIS refusal row for either MCP call.
+
+## Findings (ranked)
+1. MEDIUM (R12-2 / R9-2) MCP runs the owner-account methods for a System Manager who holds an accounting role. blind.apply_rules closes /api/v2/mcp
+   and frappe.flow.* only to restricted users and to owner_only_figures users; a System Manager with Accounts Manager / Accounts User is neither. MCP
+   tools/call call_method runs the named method inside a request whose method (for PARIS) is the MCP endpoint, so owner_guard.route ("every user,
+   Administrator included") never sees frappe.twofactor.reset_otp_secret / user.impersonate. Reproduction (runs 46390814597, 46394128972, 46396946756):
+   sma (System Manager + Accounts Manager) PUT System Settings {enable_mcp: 1, enable_two_factor_auth: 1} (both 200), then
+   POST /api/v2/mcp (Content-Type and Accept application/json) {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_method",
+   "arguments":{"method":"frappe.twofactor.reset_otp_secret","args":{"user":"<owner>"}}}} -> 200, isError false; the owner's OTP secret (parent __2fa) is
+   cleared; no PARIS Audit Log row. The same call by REST -> 403 OWNER_ACCOUNT (logged). Any non-owner System Manager reaches this after giving himself
+   Accounts User (review 10 D01 / R10-4, accepted today): sm2 did so in the final run. impersonate through MCP is refused by Frappe itself (only
+   Administrator may impersonate; Administrator is closed on MCP). Flow (frappe.flow call_api / run_action) has the same shape: NOT TESTED (needs a
+   model provider). Fix direction: run the method named in tools/call (and Flow tool calls) through blind.apply_rules like guard_dispatch, or close
+   MCP / Flow to everyone but the owner.
+2. LOW (TEST) U05: audit_static.py no_exact_comparison_with_the_owner_account detects only a literal `owner_account()` or a Name `designated` /
+   `owner_id` in an ==/!= comparison; 6 of 7 planted shapes are missed (variable `owner`, `in` tuple / set, get_single_value, dict key, __eq__). No
+   such comparison exists in the app at dde49d9 (reviewer's grep), so no app defect follows from it today.
+3. LOW (TEST) R12_03 row "parse: not a method path" is vacuous (passes whatever raw_method_of returns).
+4. INFO D01: a positional call of the PARIS wrapper of make_mapped_doc (map_docs -> make_mapped_doc) ends in a 500 TypeError (the wrapper takes keyword
+   arguments only): no figure, no security effect.
+Passed (this round's scope): U01 (22 typed variants; every variant the database resolves to the owner is protected; no rename, no impersonation of the
+owner), U02 (no look-alike account the database keeps apart is treated as the owner; long s / Kelvin sign are duplicates in utf8mb4_unicode_ci, dotless i
+is a separate, powerless account), U03 (Contact / User Permission for the owner by variants: 403), D01 (nested dispatchers, alias inside a dispatcher,
+/x, v2, JSON-body cmd: refused for the blind cashier, Administrator and sm2), R01 (double slash, %2F, %252F, trailing dot / slash, case, v2
+doctype-relative alias forms, //api, /api//method, ';', %3F, JSON-body vs query cmd: no figure), the 4 NOT_DISPATCHERS reasons, test integrity, S01
+(after the copy-detector fix), regression review2..review12 (only out-of-scope FAILs).
+Status of the out-of-scope class (X01, for D-041): sm2 Notification preview_message (Jinja) through run_doc_method -> ((141, 32039.0),) = the company's
+invoice count and paid total (bench: [[141, 32039.0]]); Administrator saves and runs a Query Report (module Desk, ref_doctype ToDo) -> the same figures.
+Same root as R11-4 (T01) / R11-6 (T02).
+Out of scope status: R10-4 (review10 D01) FAIL, R11-1 (review11 L01) FAIL, R11-4 (T01) FAIL, R11-6 (T02) FAIL, R12-4 (review12 P01) FAIL - unchanged.
+Verdict for this round's scope: NOT READY (finding 1).
