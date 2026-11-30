@@ -19,3 +19,26 @@ Out of scope: R10-4 / review 10 D01 (waiting for the owner's decision).
 
 ## Runs
 (see below)
+
+### Run 46332651985 (app df51ce1, regression=no, tests @ 21d15ef)
+paris_audit 145/0/9; review9 15/0/1; review10 13/1 (D01 only, out of scope); RESULT paris_review11 pass=3 fail=7 not_tested=0 blocked=0.
+TI-1 proof (static job 141565793816, job concluded success): the developer's own "Static security checks" step of df51ce1, run unchanged on the
+df51ce1 app plus one planted f-string SQL line -> CHECK paris_audit_static no_sql_built_from_variable_text=FAIL, step exit code 0.
+App findings in this run (to be confirmed by a rerun):
+- L01 CRITICAL: sm2 makes an outgoing Email Account (no SMTP check), switches System Settings login_with_email_link on, a guest asks
+  send_login_link(owner), sm2 reads the key in Email Queue, a guest opens login_via_key -> session IS the owner (not an impersonation), figures grant
+  accepted, grant row names the owner. Also: guest reset_password(owner) -> sm2 reads the update-password key in Email Queue -> guest update_password
+  answers 403 [OWNER_ACCOUNT] BUT the new password is committed (frappe.utils.password.update_password -> clear_sessions -> delete_session runs
+  frappe.db.commit() BEFORE reset_user_data saves the User and owner_guard refuses): sign-in with the new password works.
+- M01 HIGH: the same whitelisted functions under another module name bypass every name-keyed rule and override: Administrator gets Sales Invoice
+  count 124 (frappe.core.doctype.data_import.data_import.get_count), Version count, the full Sales Register (frappe.utils.print_format.run), Company
+  open counts and monthly sales graph (frappe.tests.*); sm2 and Administrator get the Company print with transactions_annual_history
+  (frappe.tests.test_printview.get_html_and_style); the blind cashier exports his invoices with paid amounts and totals row
+  (frappe.tests.test_reportview.export_query). Canonical names are refused in the same run.
+- T01 HIGH: Jinja templates carry frappe.db.sql: sm2 (and Administrator) get ((107, 23173.0),) = company invoice count and paid total through an
+  Email Template (get_email_template), a Print Format (/printview of a ToDo) and a Letter Head (render_letterhead_for_print).
+- T02 MEDIUM: Administrator runs the Stock Ledger report (1753 rows) and a REST Prepared Report of it while SLE counts are refused (R10-8).
+Test defects fixed after this run: L02 KeyError (session of user "my" not opened); L03 used role "Blogger" (absent in v16) and the owner's session had
+been logged out by L01's password reset (so the Role Profile part did not run); G01 customer overview needs company; weasyprint not asserted
+(Chromium cannot start in CI); Bin SUM only recorded. Passed: M02 (upload_file method= fails with TypeError), M03 cmd encodings, G01, L03 child rows /
+delete / OAuth code for the owner refused. V01: one sale grows only GL Entry, PLE, Sales Invoice(+Item, Payment), SLE, Version: all covered.
