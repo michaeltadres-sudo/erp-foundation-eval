@@ -157,11 +157,16 @@ def validate_account_doc(doc, method=None):
 
 
 def validate_role_profile(doc, method=None):
-    """R10-1 (Role Profile cascade): editing the Role Profile the owner carries changes the owner's roles on save: owner only."""
+    """R10-1 / R11-5 (Role Profile cascade): editing ANY Role Profile the owner carries (the first one in role_profile_name and every row of his
+    User Role Profile table) changes the owner's roles at his next save: owner only."""
     if _skip() or doc.is_new():
         return
     owner = owner_account()
-    if owner and frappe.db.get_value(USER, owner, "role_profile_name") == doc.name:
+    if not owner:
+        return
+    carried = set(frappe.get_all("User Role Profile", filters={"parent": owner, "parenttype": USER}, pluck="role_profile"))
+    carried.add(frappe.db.get_value(USER, owner, "role_profile_name"))
+    if doc.name in carried:
         if sorted(r.role for r in doc.get("roles") or []) != sorted(frappe.get_all("Has Role", filters={"parent": doc.name, "parenttype": "Role Profile"}, pluck="role")):
             check(f"change of the roles of Role Profile {doc.name}, which the owner account carries", owner)
 
