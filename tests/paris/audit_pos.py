@@ -4866,7 +4866,7 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
     sm2 = R8["sm2"]
     t["sm2 edits the first profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp1}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
     r2 = sm2.put(f"{URL}/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "Website Manager"}, {"role": "Accounts Manager"}]}, timeout=120)
-    info(f"R11_03 sm2 edits the second profile: {r2.status_code} {' '.join(r2.text.split())[:400]}; the owner carries {[x['role_profile'] for x in get_list('User Role Profile', ['role_profile'], {'parent': AOWN, 'parenttype': 'User'})]}")
+    info(f"R11_03 sm2 edits the second profile: {r2.status_code} {' '.join(r2.text.split())[:400]}; the owner carries {[x.get('role_profile') for x in get_doc('User', AOWN).get('role_profiles', [])]}")
     t["sm2 edits the second profile"] = code_r(r2)
     own = login(AOWN, PW[AOWN])
     own.put(f"{URL}/api/resource/User/{AOWN}", json={"language": "en"}, timeout=120)
