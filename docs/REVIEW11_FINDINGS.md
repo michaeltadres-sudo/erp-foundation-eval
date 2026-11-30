@@ -55,3 +55,11 @@ New in this run (L02 ran for the first time): Administrator inserts a bearer tok
 a User Permission sm2 made for mz is now on the owner (Company restriction). Owner roles unchanged; the owner still signs in.
 L03: child rows / delete / OAuth code for the owner refused; the Role Profile part did not run (the owner's session had expired, test defect, fixed).
 V01 PASS (one sale grows only doctypes already in VOLUME_DOCTYPES). G01 PASS. M02 / M03 PASS.
+
+### Run 46337370972 (app df51ce1, regression=no, only=L02,L03, tests @ 7fbdf24)
+RESULT paris_review11 pass=0 fail=2. L02 reproduced (second run): Administrator merges mx into the owner -> mx's token acts as THE OWNER, figures grant
+accepted (grant row names the owner); sm2 merges my and mz (200); mz's User Permission now restricts the owner. sm2's own OAuth client: authorize
+answered "Invalid client_id" (sm2's token path not obtained; not needed: sm2 can merge any user into the owner).
+L03 Role Profile (first run where the owner really carried two profiles, role_profile_name = RP1): sm2 editing RP1 refused [OWNER_ACCOUNT]; sm2
+editing RP2 accepted (200); owner's roles unchanged at once; after the owner's next own save (language) his roles are
+['Accounts Manager', 'System Manager', 'Website Manager'] (Accounts Manager added by sm2). To be confirmed by the final run.
