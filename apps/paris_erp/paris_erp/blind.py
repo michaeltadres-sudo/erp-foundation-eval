@@ -298,9 +298,9 @@ def canonical_method(name):
     the rules follow the function object: the name of the guarded method that is that function, else `name` unchanged."""
     if name and "." not in name and name.isidentifier():
         # frappe.handler.get_attr: a name without a dot is looked up in the handler module's namespace (the deprecated shorthand: upload_file, run_doc_method, ping ...)
-        import frappe.handler
+        from importlib import import_module      # (not `import frappe.handler`: that would make `frappe` a local name of this function)
 
-        if callable(vars(frappe.handler).get(name)):
+        if callable(vars(import_module("frappe.handler")).get(name)):
             name = "frappe.handler." + name
     if not name or not _NAME.match(name):
         return name
