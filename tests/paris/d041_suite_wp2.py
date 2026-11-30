@@ -14,7 +14,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
-from d041_fixtures import audit_rows, bench, bench_json, designated_owner  # noqa: E402
+from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql  # noqa: E402
 from erp_api import S, URL  # noqa: E402
 
 R = Report("paris_d041_wp2")
@@ -174,12 +174,24 @@ def bench_row():
     R.check("BENCH01_a_bench_write_is_not_a_would_refuse", len(new_rows(before, event=WOULD)), 0)
 
 
+def false_positive_review():
+    """Every would_refuse row of the whole run (all suites before this one included), grouped by rule and user, for the review before enforcement."""
+    rows = sql("select rule, user, route, count(*) as n from `tabPARIS Audit Log` where event = %s group by rule, user, route order by n desc", [WOULD])
+    for r in rows:
+        info(f"WOULD_REFUSE rule={r.get('rule')} user={r.get('user')} route={r.get('route')} n={r.get('n')}")
+    allowed = sql("select event, rule, user, count(*) as n from `tabPARIS Audit Log` where event in ('access_change','credential_change','credential_self','security_setting_change','customisation_change','reset_requested') group by event, rule, user order by n desc")
+    for r in allowed:
+        info(f"ACCESS_ROW event={r.get('event')} rule={r.get('rule')} user={r.get('user')} n={r.get('n')}")
+    info(f"WOULD_REFUSE total groups {len(rows)}; ACCESS_ROW groups {len(allowed)}")
+    R.check("FP01_the_false_positive_listing_was_produced", isinstance(rows, list) and isinstance(allowed, list), True)
+
+
 def main():
     try:
         setup()
     except Exception as e:  # noqa: BLE001
         R.check("setup", f"error: {' '.join(str(e).split())[:400]}", "no error")
-    for fn in (mig_01, au_02, au_07, byp_case, inventory, flow, bench_row):
+    for fn in (mig_01, au_02, au_07, byp_case, inventory, flow, bench_row, false_positive_review):
         try:
             fn()
         except Exception as e:  # noqa: BLE001 - any error is a FAIL of that test
