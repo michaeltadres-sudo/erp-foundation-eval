@@ -154,6 +154,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | Access implementation plan delivered (docs/PARIS_ACCESS_IMPLEMENTATION_PLAN.md), awaiting approval |
 | 30 Nov 2026 | R12-1..R12-3 IMPL at dde49d9 (red 46367619111; green 46377201762 integration job 141707417903, paris_audit 151/0/9; review12 7/2/1: P01 = R12-4, S01 = reviewer scan defect); review 13 started |
 | 30 Nov 2026 | Review 12 NOT READY (run 46363321017); R11-3/5, TI-1, CC6a VERIFIED; R12-1..R12-4 added |
 | 30 Nov 2026 | R11-2, R11-3, R11-5, TI-1, CC6a IMPL at 6747976 (red 46352318761; green 46352300620/46352303147/46352305696/46352308145; only D01, L01, T01, T02 red = owner-decision items); review 12 started |
