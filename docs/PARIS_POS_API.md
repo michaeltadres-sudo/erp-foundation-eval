@@ -130,6 +130,16 @@ counts over the money doctypes; SUM / COUNT in any syntax over the money doctype
 (`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
 is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
 
+## Independent review 13 fixes (R13-1, R13-2, R13-3)
+**R13-1 MCP and Flow are open to the designated owner only (D-041 direction).** `/api/v2/mcp` (tools/call `call_method`) and `frappe.flow.*` run any whitelisted
+method the caller names inside a request whose path is not that method, so owner_guard.route and the other per-method rules never saw it (a System Manager who also
+holds an accounting role cleared the owner's OTP secret). `blind.caller_named_rule`: anyone but the owner (Administrator while none is designated) is refused
+(`[OWNER_ACCOUNT]`) and the attempt is a PARIS Audit Log row (`control_change_refused`, `(MCP / Flow)`); for the owner the named method is run through
+`blind.apply_rules` as a second layer. Restricted users and owner-only-figures users keep their earlier refusals.
+**R13-2** the static check `no_exact_comparison_with_the_owner_account` follows the owner account by data flow (assignment, unpacking, walrus, `in` over a tuple / list /
+set, dict keys, `__eq__` / `__contains__`) to any exact comparison; CI step U05 (the reviewer's) plants eight such shapes. **R13-3** the router-parsing test asserts the
+concrete empty method for a non-method path.
+
 ## Independent review 12 fixes (R12-1, R12-2, R12-3) - implementation on `paris-audit`
 (R12-4 the owner's roles changed through a role disable / merge, a Module Profile or a Property Setter, and R10-4, R11-1, R11-4, R11-6 wait for the owner's
 decision D-041 and are not changed.)

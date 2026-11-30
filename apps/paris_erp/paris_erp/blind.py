@@ -703,6 +703,48 @@ def _not_open_here(what):
                  frappe.PermissionError)
 
 
+def _mcp_call():
+    """(method, args) of an MCP tools/call call_method request body (JSON-RPC), else (None, None)."""
+    try:
+        body = json.loads(frappe.local.request.get_data(as_text=True) or "{}")
+        params = body.get("params") or {}
+        a = params.get("arguments") or {}
+        if body.get("method") == "tools/call" and params.get("name") == "call_method" and isinstance(a.get("method"), str):
+            return a["method"], (a.get("args") if isinstance(a.get("args"), dict) else {})
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
+def caller_named_rule(user, cmd, path, fd, http):
+    """R13-1 (D-041 direction): MCP (/api/v2/mcp, tools/call call_method) and Flow (frappe.flow.*) run ANY whitelisted method the caller names, inside a
+    request whose path is not that method, so the per-method rules never saw it (a System Manager with an accounting role cleared the owner's 2FA
+    secret). They are open to the designated owner only (Administrator while none is designated); everybody else is refused and the attempt is logged.
+    For the owner a second layer runs the named method through the same rules as a dispatcher's inner call. Restricted users keep their own refusals."""
+    from paris_erp import owner
+
+    if not user or user == "Guest" or not (path.startswith("/api/v2/mcp") or (cmd or "").startswith(G.CALLER_NAMED_PREFIXES)):
+        return
+    if B.is_restricted(user) and user != "Administrator":
+        return
+    what = cmd or path
+    if not owner.is_owner(user):
+        from paris_erp import audit_log
+
+        try:
+            audit_log.log("control_change_refused", "(MCP / Flow)", what[:140], reason=what,
+                          details={"control": "caller-named methods (MCP / Flow)", "attempt": what, "before": {"open_to": "owner account only"}, "after": {"attempted": what}})
+            frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+        except Exception:  # noqa: BLE001
+            frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.throw(_("[OWNER_ACCOUNT] {0} runs methods chosen by its caller; it is open to the designated owner account only.").format(what),
+                     frappe.PermissionError, title=_("PARIS owner"))
+    inner, args = _mcp_call() if path.startswith("/api/v2/mcp") else (None, None)
+    if inner:
+        apply_rules(user, "", dict(args or {}), canonical_method(inner), http)
+
+
 def apply_rules(user, path, fd, cmd, http, inner=False):
     """Every PARIS rule on a request or on a method call, in one place: before_request applies it to the request (path, form_dict, the method the
     router resolves); guard_dispatch applies it to the method a dispatcher is told to run (path "", the arguments that method gets)."""
@@ -716,6 +758,7 @@ def apply_rules(user, path, fd, cmd, http, inner=False):
             _closed(f"{cmd or path}: a method chosen by the caller")
     if user and user != "Guest" and cmd in DISPATCH_ARGUMENTS:
         guard_dispatch(cmd, fd, user)
+    caller_named_rule(user, cmd, path, fd, http)
     if not user or user in ("Guest", "Administrator"):
         return
     # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/
