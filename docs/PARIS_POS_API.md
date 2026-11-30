@@ -130,6 +130,27 @@ counts over the money doctypes; SUM / COUNT in any syntax over the money doctype
 (`control_change_refused`, details.control "company-wide figures") under the actor. Before an owner is designated Administrator is the owner (nothing
 is closed). Not covered: a plain list of rows (one row each) is a technical read and stays open.
 
+## Independent review 11 fixes (R11-2, R11-3, R11-5, TI-1, CC6a) - implementation on `paris-audit`
+(R11-1 email-link login / Email Account / System Settings / reset-password commit, R11-4 Jinja templates with SQL, R11-6 Administrator Stock Ledger report and
+R10-4 wait for the owner's decision D-041 and are not changed.)
+
+**R11-2 merge into the owner.** `owner_guard.before_rename` checks the old AND the new name: a rename or merge whose old or new name is the owner account is
+refused on every route (a merge rewrites every link to the old user onto the new name by SQL, so it moved OAuth tokens and User Permissions).
+
+**R11-3 rules follow the function.** `blind.method_of` resolves the requested method to the guarded method that is the same function object
+(`blind.canonical_method`; `frappe.get_attr` returns one object for every module that imports a whitelisted function, e.g. `data_import.get_count` is
+`reportview.get_count`, `print_format.run` is `query_report.run`). A method of a test module (`frappe.tests.*`, `erpnext.tests.*`, any `*.test_*`
+module) is refused for everybody (`[TEST_MODULE]`). CI step "Alias scan" (`paris_erp.alias_scan.report`): finds every alias of a whitelisted function by
+AST (module-level `from X import name`, chains followed) and fails when an alias of a guarded function does not resolve to the guarded method.
+
+**R11-5 every Role Profile.** Editing the roles of any Role Profile the owner carries (`role_profile_name` and every `User Role Profile` row) is owner only.
+
+**TI-1.** `tests/paris/audit_static.py` exits 1 on a failed check and the static step keeps that exit code; a CI self-test plants a failing static check and
+asserts the step would fail. No line of the four workflow files contains the literal text of a failed check (the word comes from `$FW`), and the
+feature-off negative control of paris-erp is printed as `NEGCTL-CHECK` / `NEGCTL-RESULT`, so a log grep of `CHECK ...=FAIL` / `RESULT` finds only executed checks.
+
+**CC6a.** `paris_concurrency.has_deadlock` matches the deadlock error type / text (`QueryDeadlockError`, "Deadlock found") in the error of a request that failed only.
+
 ## Independent review 10 fixes (R10-1 .. R10-3, R10-5 .. R10-8) - implementation on `paris-audit`
 (R10-4, a System Manager giving himself accounting roles / creating accountants / setting passwords, waits for an owner decision and is not changed.)
 
