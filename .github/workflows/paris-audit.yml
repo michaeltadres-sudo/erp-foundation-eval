@@ -56,6 +56,17 @@ jobs:
           echo "INFO paris_audit_static grep allow_guest: $(grep -rn 'allow_guest' apps/paris_erp --include=*.py | wc -l) lines"
           grep -rnE 'frappe\.db\.sql\((f"|f\x27|".*"\s*%[^s(]|.*\.format\()' apps/paris_erp --include=*.py | sed 's/^/INFO paris_audit_static sql-format candidate: /' || true
           exit $rc
+      - name: "TI-1 self-test: a planted failing static check must fail the static step"
+        if: always()
+        run: |
+          rm -rf /tmp/ti1 && mkdir -p /tmp/ti1/apps && cp -r apps/paris_erp /tmp/ti1/apps/
+          printf '\n\ndef _ti1_probe(x):\n    import frappe\n    return frappe.db.sql(f"select name from tabUser where name = {x}")\n' >> /tmp/ti1/apps/paris_erp/paris_erp/sw.py
+          rc=0; python3 tests/paris/audit_static.py /tmp/ti1/apps/paris_erp > /tmp/ti1.log 2>&1 || rc=$?
+          n=$(grep -c "^CHECK paris_audit_static .*=FA[I]L" /tmp/ti1.log || true)
+          ok=$FW; [ "$n" -gt 0 ] && [ "$rc" != 0 ] && ok=PASS
+          echo "CHECK paris_audit_static ti1_selftest_planted_failure_fails_the_step=$ok expected=planted check fails and exit code non-zero actual=failing checks $n, exit code $rc"
+          [ "$ok" = PASS ]
+
       - name: "Review 13 U05: the R12-1 static check (no_exact_comparison_with_the_owner_account) on planted exact comparisons of a user id with the owner"
         if: always()
         run: |
@@ -81,26 +92,6 @@ jobs:
           missed=$(paste -sd ';' /tmp/u05/missed)
           ok=$FW; [ -z "$missed" ] && ok=PASS
           echo "CHECK paris_review13 U05_static_check_detects_exact_comparisons_with_the_owner=$ok expected=every planted exact comparison detected actual=missed: [$missed]"
-          [ "$ok" = PASS ]
-
-  integration:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    env:
-      COMPOSE: docker compose -f frappe_docker/pwd.yml
-      TZ: Africa/Cairo
-    steps:
-      - uses: actions/checkout@v4
-      - name: "TI-1 self-test: a planted failing static check must fail the static step"
-        if: always()
-        run: |
-          rm -rf /tmp/ti1 && mkdir -p /tmp/ti1/apps && cp -r apps/paris_erp /tmp/ti1/apps/
-          printf '\n\ndef _ti1_probe(x):\n    import frappe\n    return frappe.db.sql(f"select name from tabUser where name = {x}")\n' >> /tmp/ti1/apps/paris_erp/paris_erp/sw.py
-          rc=0; python3 tests/paris/audit_static.py /tmp/ti1/apps/paris_erp > /tmp/ti1.log 2>&1 || rc=$?
-          n=$(grep -c "^CHECK paris_audit_static .*=FA[I]L" /tmp/ti1.log || true)
-          ok=$FW; [ "$n" -gt 0 ] && [ "$rc" != 0 ] && ok=PASS
-          echo "CHECK paris_audit_static ti1_selftest_planted_failure_fails_the_step=$ok expected=planted check fails and exit code non-zero actual=failing checks $n, exit code $rc"
           [ "$ok" = PASS ]
 
   integration:
