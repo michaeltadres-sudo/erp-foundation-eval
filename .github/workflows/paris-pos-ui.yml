@@ -24,6 +24,10 @@ permissions:
 concurrency:
   group: paris-pos-ui-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}
   cancel-in-progress: true
+# TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
+# script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
+env:
+  FW: FAIL
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -33,11 +37,11 @@ jobs:
       - name: Lint (ruff) and syntax of the screen's JavaScript
         run: |
           pip install -q ruff==0.8.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_ui_static ruff=PASS" || { echo "CHECK paris_pos_ui_static ruff=FAIL"; exit 1; }
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_ui_static ruff=PASS" || { echo "CHECK paris_pos_ui_static ruff=$FW"; exit 1; }
           rc=0
           for f in apps/paris_erp/paris_erp/paris_erp/page/paris_pos/paris_pos.js apps/paris_erp/paris_erp/public/js/paris_pos_sw.js; do
             if [ -f "$f" ] && node --check "$f"; then echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=PASS"
-            else echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=FAIL"; rc=1; fi
+            else echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=$FW"; rc=1; fi
           done
           exit $rc
 
@@ -93,7 +97,7 @@ jobs:
           c="${{ inputs.app_commit }}"
           if [ -n "$c" ]; then
             # fail hard: a commit that cannot be resolved must never fall back to the branch head
-            git cat-file -e "$c^{commit}" || { echo "CHECK paris_pos_ui app_commit_resolved=FAIL commit=$c"; exit 1; }
+            git cat-file -e "$c^{commit}" || { echo "CHECK paris_pos_ui app_commit_resolved=$FW commit=$c"; exit 1; }
             rm -rf apps/paris_erp && git checkout -q "$c" -- apps/paris_erp || exit 1
             echo "INFO paris_pos_ui app installed from commit $(git rev-parse --short "$c") (red evidence); tests from $(git rev-parse --short HEAD)"
             if [ -d apps/paris_erp/paris_erp/paris_erp/page/paris_pos ]; then echo "INFO paris_pos_ui screen files present"; else echo "INFO paris_pos_ui screen files absent"; fi

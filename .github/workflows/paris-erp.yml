@@ -32,6 +32,10 @@ permissions:
 concurrency:
   group: paris-erp-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
   cancel-in-progress: true
+# TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
+# script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
+env:
+  FW: FAIL
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -41,18 +45,18 @@ jobs:
       - name: Lint (ruff)
         run: |
           pip install -q ruff==0.8.4 pytest==8.3.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=FAIL"; exit 1; }
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=$FW"; exit 1; }
       - name: Unit tests U1-U11 on cash_logic.py and R1-R2 on the runtime script
         if: always()
         run: |
           rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py tests/paris/test_runtime_scripts.py > /tmp/u.log 2>&1 || rc=$?
           tail -40 /tmp/u.log
-          sed -nE 's/.*::test_([UR][0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=FAIL/'
+          sed -nE 's/.*::test_([UR][0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=\x46AIL/'
           exit $rc
       - name: Shell syntax of the runtime scripts
         if: always()
         run: |
-          for f in scripts/app_runtime.sh scripts/apps_txt.sh; do bash -n "$f" && echo "CHECK paris_static bash_syntax_$(basename $f .sh)=PASS" || { echo "CHECK paris_static bash_syntax_$(basename $f .sh)=FAIL"; exit 1; }; done
+          for f in scripts/app_runtime.sh scripts/apps_txt.sh; do bash -n "$f" && echo "CHECK paris_static bash_syntax_$(basename $f .sh)=PASS" || { echo "CHECK paris_static bash_syntax_$(basename $f .sh)=$FW"; exit 1; }; done
 
   integration:
     if: github.event_name == 'workflow_dispatch'
@@ -143,13 +147,13 @@ jobs:
           python3 tests/paris/paris_setup.py --feature off
           rc=0; python3 tests/erpnext_pos.py > /tmp/off.log 2>&1 || rc=$?
           python3 tests/paris/paris_setup.py --feature on   # always back on before any assertion below
-          grep -E "^CHECK erpnext (F_|K1.9)|^RESULT|^INFO erpnext possible" /tmp/off.log | sed 's/^/INFO paris feature_off: /'
+          grep -E "^CHECK erpnext (F_|K1.9)|^RESULT|^INFO erpnext possible" /tmp/off.log | sed 's/CHECK /NEGCTL-CHECK /; s/RESULT /NEGCTL-RESULT /' | sed 's/^/INFO paris feature_off: /'
           # On a shared site this run also sees branch 1's sales in the day's ledger, so other F_ totals differ; only the
           # closing-specific checks below are the evidence here.
           f=$(grep -oE "^CHECK erpnext F_cash_shortage_booked=[A-Z]+" /tmp/off.log | cut -d= -f2)
           l=$(grep -oE "^CHECK erpnext F_cash_shortage_linked_to_closing=[A-Z]+" /tmp/off.log | cut -d= -f2)
           s=$(grep -oE "^CHECK erpnext K1.9_session_closed=[A-Z]+" /tmp/off.log | cut -d= -f2)
-          ok=FAIL; [ "$f" = FAIL ] && [ "$l" = FAIL ] && [ "$s" = PASS ] && [ "$rc" != 0 ] && ok=PASS
+          ok=$FW; [ "$f" = FAIL ] && [ "$l" = FAIL ] && [ "$s" = PASS ] && [ "$rc" != 0 ] && ok=PASS
           echo "CHECK paris feature_off_F_check_fails=$ok expected=F_cash_shortage_booked:FAIL,linked:FAIL,session_closed:PASS,exit!=0 actual=$f,$l,$s,exit=$rc"
           [ "$ok" = PASS ]
       - name: Stop/start survival
@@ -170,7 +174,7 @@ jobs:
         run: |
           $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -6
           apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r')
-          if echo "$apps" | grep -q "^paris_erp"; then echo "CHECK paris uninstall_app_removed_from_site=FAIL actual=$(echo $apps)"; exit 1
+          if echo "$apps" | grep -q "^paris_erp"; then echo "CHECK paris uninstall_app_removed_from_site=$FW actual=$(echo $apps)"; exit 1
           else echo "CHECK paris uninstall_app_removed_from_site=PASS expected=absent actual=absent"; fi
           $COMPOSE restart backend frontend websocket queue-short queue-long scheduler > /dev/null 2>&1
           for i in $(seq 1 60); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && break; sleep 5; done
