@@ -4863,6 +4863,7 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
     own = login(AOWN, PW[AOWN])
     st = own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]}, timeout=120).status_code
     t = {"the owner himself takes both profiles": st < 400}
+    time.sleep(25)      # Frappe queues a job that re-saves the users of the profiles and locks the Role Profile meanwhile (DocumentLockedError, 417)
     sm2 = R8["sm2"]
     t["sm2 edits the first profile"] = code_r(sm2.put(f"{URL}/api/resource/Role Profile/{rp1}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts Manager"}]}, timeout=120))
     r2 = sm2.put(f"{URL}/api/resource/Role Profile/{rp2}", json={"roles": [{"role": "Website Manager"}, {"role": "Accounts Manager"}]}, timeout=120)
