@@ -240,6 +240,15 @@ def decide(doc, rule, op, fields):
     return False, "not the owner"
 
 
+def _context():
+    """Why the decision came out as it did (D-045 item 3): the facts decide() used, written into every would_refuse row so that a false positive can be explained from the row."""
+    try:
+        return {"session_user": frappe.session.user, "auth_method": _auth_method(), "is_owner": bool(is_owner()), "owner_account": owner_account(),
+                "impersonator": audit_log.impersonator(), "has_authorization_header": bool(frappe.get_request_header("Authorization")) if getattr(frappe.local, "request", None) else False}
+    except Exception:  # noqa: BLE001
+        return {"context": "unavailable"}
+
+
 def _details(doc, rule, op, fields, event):
     if op == "insert":
         before, after = {"exists": False}, {"created": doc.name or "(new)"}
@@ -304,7 +313,7 @@ def _guard(doc, method, rule):
         audit_log.log(event, *ref, reason=f"{rule.rule_id}: {op} by {why}", branch="(access control)", details=dict(details, via=why), outcome="allowed", **common)
         return
     if mode() == "audit":
-        details = dict(details, would_refuse="the owner only (enforcement not active)", mode="audit")
+        details = dict(details, would_refuse="the owner only (enforcement not active)", mode="audit", context=_context())
         audit_log.defer("access_would_refuse", *ref, reason=f"{rule.rule_id}: {op} would be refused (owner only)", branch="(access control)", details=details,
                         extra=dict(common, outcome="would_refuse"))
         return
