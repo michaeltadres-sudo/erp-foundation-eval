@@ -4947,6 +4947,12 @@ def R12_02_a_method_named_in_an_argument_runs_under_the_rules_of_that_method():
             t[f"{who}: {label}"] = route(s_, "POST", path, form)
             t[f"{who}: {label} (cmd on /)"] = route(s_, "POST", "/", dict(form, cmd=path[len("/api/method/"):]))
             t[f"{who}: {label} (v2)"] = route(s_, "POST", "/api/v2/method/" + path[len("/api/method/"):], form)
+    up = {"method": "frappe.desk.reportview.export_query", "doctype": "Sales Invoice", "file_format_type": "CSV"}
+    for who, s_ in (("cashier", cs), ("Administrator", adm), ("sm2", sm2)):
+        t[f"{who}: upload_file(method=reportview.export_query), the arguments in form_dict"] = route(s_, "POST", "/api/method/frappe.handler.upload_file", up)
+        t[f"{who}: upload_file by its shorthand name (cmd on /)"] = route(s_, "POST", "/", dict(up, cmd="upload_file"))
+        t[f"{who}: Flow API (a tool that runs any method named by its caller)"] = route(s_, "POST", "/api/method/frappe.flow.api.chat", {"x": "1"})
+        t[f"{who}: MCP endpoint (tools/call runs any whitelisted method)"] = route(s_, "POST", "/api/v2/mcp", {"x": "1"})
     t["cashier: map_docs of a test-module method"] = route(cs, "POST", forms["map_docs get_value SUM"][0], dict(forms["map_docs get_value SUM"][1], method="frappe.tests.test_client.get_value"))
     t["Administrator: map_docs of a test-module method"] = route(adm, "POST", forms["map_docs get_value SUM"][0], dict(forms["map_docs get_value SUM"][1], method="frappe.tests.test_client.get_value"))
     t["Administrator: map_docs of a guarded method (query_report.run)"] = route(adm, "POST", forms["map_docs get_value SUM"][0], {
@@ -4959,6 +4965,8 @@ def R12_02_a_method_named_in_an_argument_runs_under_the_rules_of_that_method():
             want[k] = "TEST_MODULE"
         elif k.startswith("control"):
             want[k] = True
+        elif k.startswith("cashier") and "Flow API" in k:
+            want[k] = "PERMISSION"
         elif k.startswith("cashier"):
             want[k] = "BLIND_COUNT"
         else:
