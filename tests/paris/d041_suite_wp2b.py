@@ -105,6 +105,18 @@ def owner_context():
     for k, n in sorted(groups.items(), key=lambda x: -x[1]):
         info(f"OWNERCTX (is_owner, auth_method, authorization_header, session_is_designated_owner) = {k}: {n} row(s)")
     owners = [r for r in rows if "aud.owner" in (r.get("user") or "")]
+    by_designation = {}
+    for r in owners:
+        try:
+            oa = (json.loads(r["details"]).get("context") or {}).get("owner_account")
+        except ValueError:
+            oa = "unparsed"
+        by_designation[str(oa)] = by_designation.get(str(oa), 0) + 1
+    info(f"OWNERCTX aud.owner would_refuse rows by the owner_account value at that moment: {by_designation}")
+    for d in sql("select name, logged_at, user, reason from `tabPARIS Audit Log` where event in ('limit_change', 'owner_account_change') and reason like %s order by logged_at", ["%owner%"])[:6]:
+        info(f"OWNERCTX designation row {d.get('name')} at {d.get('logged_at')} by {d.get('user')}: {str(d.get('reason'))[:120]}")
+    span = sql("select min(logged_at) as first, max(logged_at) as last from `tabPARIS Audit Log` where user = 'aud.owner@test.example' and event = 'access_would_refuse'")
+    info(f"OWNERCTX aud.owner would_refuse rows span {span}")
     info(f"OWNERCTX rows of aud.owner with a context: {len(owners)}; first: {json.dumps(owners[:1], default=str)[:700]}")
     R.check("OWNERCTX01_no_would_refuse_row_for_the_designated_owners_own_interactive_session", bad[:5], [])
 
