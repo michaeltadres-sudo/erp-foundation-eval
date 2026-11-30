@@ -26,7 +26,9 @@ import frappe
 from frappe import _
 
 from paris_erp import branch as B
+from paris_erp import child_guard
 from paris_erp import guarded_methods as G
+from paris_erp import owner_guard
 
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
@@ -72,12 +74,14 @@ PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_f
 PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
 
 
+DATA_EXPORT = "frappe.core.doctype.data_import.data_import.download_template"
+
+
 def sells_now(user, pos_profile=None):
     """True while the user has his own open shift (in the given profile, or any): the cashier / sales context."""
-    f = {"user": user, "status": "Open", "docstatus": 1}
-    if pos_profile:
-        f["pos_profile"] = pos_profile
-    return bool(frappe.db.exists("POS Opening Entry", f))
+    from paris_erp import shift_guard      # review 9 R9-1: a shift is open until a submitted closing exists; the status field alone is not trusted
+
+    return bool(shift_guard.open_shifts(user=user, pos_profile=pos_profile))
 
 
 def is_blind(user=None):
@@ -90,6 +94,162 @@ def is_blind(user=None):
     if roles & set(EXPECTED_READERS):
         return False
     return B.MANAGER_ROLE not in roles or sells_now(user)
+
+
+# D-034: the methods a granted user may use. All of them read through frappe.get_list, so the branch permission conditions limit
+# them to his own branch; everything else the blind count closes stays closed for him (company-wide / balance methods, number
+# cards, charts, reports, closing helpers, prints of shift documents, Mode of Payment / GL / Payment / Journal reads).
+GRANT_OPEN_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.reportview.get_group_by_count", "frappe.desk.reportview.get_sidebar_stats",
+                      "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.notifications.get_open_count"}
+
+
+# Owner decision D-036: the company's volume of activity is for the designated owner account ONLY. A System Manager who is not the owner
+# and Administrator (while an owner is designated) keep every technical / admin duty (users, settings, doctypes, backups, lists and single
+# documents) but are refused every aggregate indicator: Company open counts and the Company's own figure fields, goal graphs, number cards,
+# dashboard charts, counts / totals / groupings over the money doctypes on every route (resource, v1, v2, frappe.client.*, reportview, the cmd
+# route), group-by / sidebar / stats, and the Accounts / Selling reports. An accountant (Accounts Manager / Accounts User) keeps his reports.
+ACCOUNTING_ROLES = ("Accounts Manager", "Accounts User")
+OWNER_ONLY_METHODS = {"frappe.desk.doctype.number_card.number_card.get_result", "frappe.desk.doctype.number_card.number_card.get_percentage_difference",
+                      "frappe.desk.doctype.dashboard_chart.dashboard_chart.get", "frappe.utils.goal.get_monthly_goal_graph_data",
+                      "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get"}
+# the balance / volume methods of the company (not the per-customer or per-document ones, e.g. the Customer overview, outstanding of one invoice)
+COMPANY_BALANCE_METHODS = set(G.BALANCE_METHODS[:5]) | {"erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get",
+                                                        "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details",
+                                                        "erpnext.selling.page.sales_funnel.sales_funnel.get_funnel_data"}
+DOCTYPE_AGG_METHODS = {"frappe.desk.listview.get_group_by_count", "frappe.desk.reportview.get_group_by_count", "frappe.desk.reportview.get_sidebar_stats",
+                       "frappe.desk.reportview.get_stats", "frappe.desk.reportview.get_filter_dashboard_data", "frappe.desk.reportview.get_count",
+                       "frappe.workflow.doctype.workflow.workflow.get_workflow_state_count", "frappe.core.doctype.data_import.data_import.get_export_count",
+                       "frappe.desk.reportview.export_query", "frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+# R10-8: doctypes outside MONEY_DOCTYPES that move with every sale: a total / count / grouping over them is an indicator of the company's volume too
+VOLUME_DOCTYPES = MONEY_DOCTYPES | {"PARIS Gift Card", "Version", "Stock Ledger Entry", "Loyalty Point Entry", "Sales Taxes and Charges"}
+COMPANY_FIGURE_FIELDS = ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history")
+
+
+def owner_only_figures(user=None):
+    """True for a user to whom the company-wide figures are closed (D-036): not the designated owner, and Administrator or a System Manager
+    who is no accountant. Before an owner is designated Administrator is the owner (D-033), so nothing is closed."""
+    from paris_erp import owner
+
+    user = user or frappe.session.user
+    if not user or user == "Guest" or not owner.owner_account() or owner.is_owner(user):
+        return False
+    if user == "Administrator":
+        return True
+    roles = set(frappe.get_roles(user))
+    return "System Manager" in roles and not roles & set(ACCOUNTING_ROLES)
+
+
+def _closed(what):
+    from paris_erp import audit_log
+
+    try:
+        audit_log.log("control_change_refused", "(company-wide figures)", what[:140], reason=what,
+                      details={"control": "company-wide figures", "attempt": what, "before": {"company_figures": "owner account only"}, "after": {"attempted": what}})
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    frappe.local.message_log = []
+    frappe.throw(_("[COMPANY_FIGURES] {0}: the company-wide figures are for the designated owner account only.").format(what),
+                 frappe.PermissionError, title=_("PARIS owner"))
+
+
+# R10-5: the print / export / attachment layer of D-036. The Company's own figures and the Accounts / Selling reports reach a non-owner by a print
+# (any print method or /printview, whichever parameter names the doctype), a Data Import template / Data Export with data, a Prepared Report or an
+# Auto Email Report (inserted through REST, read back through its attachment / download).
+PRINT_LAYER_METHODS = PRINT_METHODS | {"frappe.utils.print_format.download_multi_pdf_async", "frappe.utils.print_format.print_by_server"}
+DATA_EXPORT_METHODS = {DATA_EXPORT, "frappe.core.doctype.data_export.exporter.export_data"}
+REPORT_ATTACHMENT_METHODS = {"frappe.core.doctype.prepared_report.prepared_report.download_attachment": ("Prepared Report", "dn", "report_name"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.download": ("Auto Email Report", "name", "report"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.send_now": ("Auto Email Report", "name", "report"),
+                             "frappe.email.doctype.auto_email_report.auto_email_report.view": ("Auto Email Report", "name", "report")}
+
+
+def _doctypes_named(fd):
+    """Every doctype a request names, in any parameter a print / export method reads: doctype, doc, ref_doctype, dt, as a string, as JSON
+    ({"doctype": X, "name": N}) or as {doctype: [names]} (R10-7)."""
+    out = set()
+    for key in ("doctype", "doc", "ref_doctype", "dt", "parent_doctype"):
+        v = (fd or {}).get(key)
+        if isinstance(v, str):
+            v = v.strip()
+            if v[:1] in ("{", "["):
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+        if isinstance(v, str):
+            out.add(v)
+        elif isinstance(v, dict):
+            out |= {v["doctype"]} if isinstance(v.get("doctype"), str) else {k for k in v if isinstance(k, str)}
+    return out
+
+
+def report_doc_guard(doc, method=None):
+    """R10-5, doc_events validate of Prepared Report / Auto Email Report: a non-owner (owner_only_figures) does not make one of an Accounts / Selling report."""
+    if not getattr(frappe.local, "request", None) or not owner_only_figures():
+        return
+    name = doc.get("report_name") or doc.get("report")
+    if _report_blocked(name):
+        _closed(f"{doc.doctype} of the report {name}")
+
+
+def company_wide_guard(path, fd, cmd):
+    """before_request, for owner_only_figures(user): every route (path or cmd=), Administrator included."""
+    dt = _doctype_of(path, fd)
+    named = _doctypes_named(fd)
+    if (cmd in PRINT_LAYER_METHODS or path.startswith("/printview")) and "Company" in named:
+        _closed("A print of the Company")
+    if cmd in DATA_EXPORT_METHODS and named & (MONEY_DOCTYPES | {"Company"}):
+        with_data = fd.get("export_records") != "blank_template" if cmd == DATA_EXPORT else _truthy(fd.get("with_data"))
+        if with_data:
+            _closed(f"{cmd} with data over {', '.join(sorted(named & (MONEY_DOCTYPES | {'Company'})))}")
+    if cmd in REPORT_ATTACHMENT_METHODS:
+        doctype, arg, field = REPORT_ATTACHMENT_METHODS[cmd]
+        ref = fd.get(arg)
+        if isinstance(ref, str) and _report_blocked(frappe.db.get_value(doctype, ref, field)):
+            _closed(f"{cmd} of {doctype} {ref}")
+    if path.startswith("/private/files/"):
+        f = frappe.db.get_value("File", {"file_url": unquote(path)}, ["attached_to_doctype", "attached_to_name"], as_dict=True)
+        if f and f.attached_to_doctype == "Prepared Report" and _report_blocked(frappe.db.get_value("Prepared Report", f.attached_to_name, "report_name")):
+            _closed("The attachment of a Prepared Report")
+    if cmd == "frappe.desk.notifications.get_open_count" and dt == "Company":
+        _closed("Company transaction counts")
+    if cmd in OWNER_ONLY_METHODS or cmd in COMPANY_BALANCE_METHODS:
+        _closed(cmd)
+    if cmd in DOCTYPE_AGG_METHODS and (dt in VOLUME_DOCTYPES or dt == "Company"):
+        _closed(f"{cmd} over {dt}")
+    if dt in VOLUME_DOCTYPES and (_aggregate(fd) or _count_route(path)):
+        _closed(f"A total, count or grouping over {dt}")
+    if dt == "Company":
+        text = _text(fd.get("fields")) + _text(fd.get("fieldname")) + _text(fd.get("filters")) + _text(fd.get("order_by")) + _text(fd.get("group_by"))
+        if any(f in text for f in COMPANY_FIGURE_FIELDS) or "*" in _text(fd.get("fields")):
+            _closed("Company figure fields")
+    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
+        _closed(f"Report {fd.get('report_name')}")
+
+
+def has_figures_grant(user):
+    """The owner's grant (PARIS Figures Grant, name = user). Read from the database on every call: a removal applies at once."""
+    # review 9 R9-3: the grant belongs to the person, not to a name. It is bound to the creation time of the User record it was made for
+    # (user_creation, set by the server at grant time; only the owner changes a grant): a grant row whose user field is another id, or
+    # whose recorded creation time differs from the record that now carries the id (a deleted and re-created user, a renamed-into id),
+    # is not a grant. A row without the recorded creation time (made before this rule) is not a grant until the owner grants again.
+    if not user or not frappe.db.table_exists("PARIS Figures Grant"):
+        return False
+    row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation"], as_dict=True)
+    if not row or row.user != user or not row.user_creation:
+        return False
+    return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
+
+
+def sees_branch_figures(user=None):
+    """D-034: a granted branch user sees today's sales and totals of his OWN branch (the aggregate routes, limited by the branch
+    permission conditions) while he has no open shift of his own. While he has one (the shift he is closing) the blind count
+    holds in full: no route may let him add up the expected cash of that drawer."""
+    user = user or frappe.session.user
+    if user in ("Administrator", "Guest") or not B.is_restricted(user) or set(frappe.get_roles(user)) & set(EXPECTED_READERS):
+        return False
+    return has_figures_grant(user) and not sells_now(user)
 
 
 def _refuse(what):
@@ -108,9 +268,66 @@ RESOURCE_PREFIXES = ("/api/resource/", "/api/v1/resource/", "/api/v2/document/",
 METHOD_PREFIXES = ("/api/method/", "/api/v1/method/", "/api/v2/method/")
 
 
+_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$")
+_CANONICAL = {}
+
+
+def is_test_module(cmd):
+    """Review 11 R11-3: a method of a test module (frappe.tests.*, erpnext.tests.*, anything.test_*) is not a route for anybody: those modules ship in the
+    image and import (so alias) whitelisted functions of the real modules."""
+    parts = (cmd or "").split(".")[:-1]
+    return any(p in ("tests", "test") or p.startswith("test_") for p in parts)
+
+
+def guarded_names():
+    """Every method name any PARIS rule is keyed on (before_request rules and override_whitelisted_methods wrappers)."""
+    from paris_erp import overrides
+
+    names = set(BLOCKED_METHODS) | set(SERVER_AGGREGATE_METHODS) | set(REPORT_METHODS) | set(PRINT_LAYER_METHODS) | set(OWNER_ONLY_METHODS) | set(COMPANY_BALANCE_METHODS)
+    names |= set(DOCTYPE_AGG_METHODS) | set(DATA_EXPORT_METHODS) | set(REPORT_ATTACHMENT_METHODS) | set(CLOSING_HELPERS) | set(G.BRANCH_REFUSED_METHODS)
+    names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+    return names
+
+
+def canonical_method(name):
+    """Review 11 R11-3: the guarded method Frappe will really run for `name`. frappe.get_attr('<module>.<name>') returns the SAME function object for a
+    whitelisted function imported into another module (data_import.get_count is reportview.get_count, print_format.run is query_report.run, ...), so
+    the rules follow the function object: the name of the guarded method that is that function, else `name` unchanged."""
+    if not name or not _NAME.match(name):
+        return name
+    if name in _CANONICAL:
+        return _CANONICAL[name]
+    result = name
+    try:
+        if name.split(".")[0] in frappe.get_installed_apps() and not is_test_module(name):
+            if "functions" not in _CANONICAL:
+                table = {}
+                for n in sorted(guarded_names()):
+                    try:
+                        table.setdefault(frappe.get_attr(n), n)
+                    except Exception:  # noqa: BLE001  (a name this version of the apps does not have)
+                        continue
+                _CANONICAL["functions"] = table
+            result = _CANONICAL["functions"].get(frappe.get_attr(name), name)
+    except Exception:  # noqa: BLE001  (not a function of an installed app: Frappe refuses the call itself)
+        result = name
+    _CANONICAL[name] = result
+    return result
+
+
 def method_of(path, fd):
+    """The guarded method a request runs: the method named by the request (raw_method_of), resolved to the function Frappe will call."""
+    return canonical_method(raw_method_of(path, fd))
+
+
+def raw_method_of(path, fd):
     """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
-    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd."""
+    /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd.
+    Review 10 R10-2: frappe/app.py runs form_dict.cmd BEFORE it routes an /api/ path, so a request that carries cmd runs THAT method whatever its
+    path and verb: cmd wins, and the path then says nothing about what the request does (see by_cmd)."""
+    cmd = fd.get("cmd")
+    if isinstance(cmd, str) and cmd:
+        return cmd
     for prefix in METHOD_PREFIXES:
         if path.startswith(prefix):
             rest = unquote(path[len(prefix):]).strip("/")
@@ -125,8 +342,26 @@ def method_of(path, fd):
                 except Exception:  # noqa: BLE001  (an unknown doctype: Frappe refuses the call itself)
                     return rest
             return rest
-    cmd = fd.get("cmd")
-    return cmd if isinstance(cmd, str) else ""
+    return ""
+
+
+def by_cmd(fd):
+    """True when Frappe runs form_dict.cmd for this request (R10-2): the path is then not what the request does."""
+    return bool((fd or {}).get("cmd"))
+
+
+BLIND_DOC_METHOD_NAMES = {m.rsplit(".", 1)[1] for m in G.BLIND_DOC_METHODS}
+
+
+def doc_method_of(path, cmd, fd):
+    """The document method a request runs: run_doc_method (/api/method, /api/v1/method, /api/v2/method: form_dict.method)
+    or /api/v2/document/<doctype>/<name>/method/<method>."""
+    if cmd == "run_doc_method":
+        m = fd.get("method")
+        return m if isinstance(m, str) else ""
+    if path.startswith("/api/v2/document/") and "/method/" in path:
+        return unquote(path.rsplit("/method/", 1)[1]).strip("/")
+    return ""
 
 
 def _doctype_of(path, fd):
@@ -171,6 +406,11 @@ def _truthy(v):
     return v not in (None, "", 0, "0", False, "false", "False", "null")
 
 
+def _count_route(path):
+    """ARCH-6: GET /api/v2/doctype/<doctype>/count is a COUNT over the doctype built from the path alone (no field spec in the request)."""
+    return path.startswith("/api/v2/doctype/") and path.rstrip("/").endswith("/count")
+
+
 def _aggregate(fd):
     if any(_truthy(fd.get(k)) for k in ("group_by", "aggregate_on_field", "aggregate_function", "distinct")):
         return True
@@ -185,7 +425,7 @@ def guard_aggregate_query(doctype):
         user = frappe.session.user
     except AttributeError:
         return
-    if doctype not in MONEY_DOCTYPES or not getattr(frappe.local, "request", None) or not is_blind(user):
+    if doctype not in MONEY_DOCTYPES or not getattr(frappe.local, "request", None) or not is_blind(user) or sees_branch_figures(user):
         return
     if _aggregate(frappe.local.form_dict or {}):
         _refuse(_("A total or grouping over {0}").format(doctype))
@@ -206,7 +446,8 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 # a lower-level write of them silently; a request that would change one is refused explicitly instead.
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
+                   "setup_load_mode_days", "mutual_approval_window_days")
 
 
 def _limit_change(path, fd):
@@ -280,8 +521,17 @@ def check_method(cmd, fd, user=None):
     if cmd in G.BRANCH_REFUSED_METHODS:     # review 7: inserts with ignore_permissions; not for branch staff
         frappe.local.message_log = []
         frappe.throw(_("[PERMISSION] {0} is not open to branch staff.").format(cmd), frappe.PermissionError)
+    if cmd == "frappe.desk.notifications.get_open_count" and fd.get("doctype") == "Company":
+        # D-033 (R8-8): the Company form's transaction counts and per-day history are company-wide: owner only
+        frappe.local.message_log = []
+        frappe.throw(_("[COMPANY_FIGURES] The company-wide transaction counts are for the owner only; a branch user sees counts "
+                       "within his own branch / shift."), frappe.PermissionError)
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
+    if cmd == DATA_EXPORT and fd.get("export_records") != "blank_template":     # review 10 R10-7: Frappe exports data for ANY other value (omitted, empty, odd case)
+        # review 9 R9-6: the Data Import template download exports rows of any doctype the user can read (invoice ids and amounts
+        # included); branch staff download blank templates only (reportview / report exports are refused the same way)
+        _refuse(_("A data export ({0})").format(fd.get("export_records")))
     if cmd in CLOSING_HELPERS:
         prof = fd.get("pos_profile")
         if not isinstance(prof, str) or prof not in B.allowed_profiles(user):
@@ -289,7 +539,8 @@ def check_method(cmd, fd, user=None):
     if not is_blind(user):
         return
     if cmd in BLOCKED_METHODS or cmd in SERVER_AGGREGATE_METHODS:
-        _refuse(cmd)
+        if not (cmd in GRANT_OPEN_METHODS and sees_branch_figures(user)):
+            _refuse(cmd)
     if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
         _refuse(_("Report {0}").format(fd.get("report_name")))
 
@@ -310,22 +561,45 @@ def strip_onload(doc, method=None):
             onload.pop(key, None)
 
 
+def after_auth():
+    """ARCH-1: Frappe runs the before_request hooks inside init_request, BEFORE validate_auth(); for an API key / token / OAuth request the
+    user is still Guest then, so every rule of before_request was skipped. This auth_hooks entry runs the same checks once the request
+    is authenticated (frappe.auth.validate_auth_via_hooks, after validate_oauth / validate_auth_via_api_keys). Cookie sessions are
+    already authenticated in init_request and are checked there; this runs only for a request that carries an Authorization header."""
+    if not getattr(frappe.local, "request", None) or not frappe.get_request_header("Authorization"):
+        return
+    if frappe.session.user in ("", "Guest"):
+        return
+    before_request()
+
+
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
+    request = getattr(frappe.local, "request", None)
+    path = (getattr(request, "path", "") or "") if request else ""
+    if request is not None and path.startswith("/api/"):
+        child_guard.route(path, request.method)       # review 8 R8-1: for every user, Administrator included
     try:
         user = frappe.session.user
     except AttributeError:
         return
+    fd = frappe.local.form_dict or {}
+    if request is not None and (path.startswith("/api/") or fd.get("cmd")) and is_test_module(raw_method_of(path, fd)):
+        frappe.local.message_log = []
+        frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
+    rpath = "" if by_cmd(fd) else path      # R10-2: with cmd= the path names nothing the request runs (doctype / document-method / count routes)
+    if user and user != "Guest" and request is not None:
+        owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included
+    if user and user != "Guest" and (path.startswith("/api/") or path.startswith(("/printview", "/private/files/")) or fd.get("cmd")) and owner_only_figures(user):
+        company_wide_guard(rpath, fd, method_of(path, fd))                      # D-036
     if not user or user in ("Guest", "Administrator"):
         return
-    request = getattr(frappe.local, "request", None)
-    path = (getattr(request, "path", "") or "") if request else ""
-    if not (path.startswith("/api/") or path.startswith("/printview")):
+    # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/
+    if not (path.startswith("/api/") or path.startswith("/printview") or isinstance(fd.get("cmd"), str) and fd.get("cmd")):
         return
-    fd = frappe.local.form_dict or {}
     cmd = method_of(path, fd)
     if (frappe.local.request.method in ("POST", "PUT", "PATCH") and "System Manager" not in frappe.get_roles(user)
-            and _limit_change(path, fd)):
+            and _limit_change(rpath, fd)):
         _log_refused_control()
         frappe.local.message_log = []
         frappe.throw(_("[PERMISSION] The PARIS limits and controls (POS Profile limits, PARIS Settings) are set by the owner "
@@ -337,10 +611,14 @@ def before_request():
     check_method(cmd, fd, user)
     if not is_blind(user):
         return
-    dt = _doctype_of(path, fd)
-    if (cmd in PRINT_METHODS or path.startswith("/printview")) and dt in SHIFT_DOCTYPES:
-        _refuse(_("Printing a {0}").format(dt))
+    docm = doc_method_of(rpath, cmd, fd)
+    if docm and docm in BLIND_DOC_METHOD_NAMES:     # review 8 R8-3: document methods reached through run_doc_method
+        _refuse(_("Document method {0}").format(docm))
+    dt = _doctype_of(rpath, fd)
+    shift_named = _doctypes_named(fd) & SHIFT_DOCTYPES     # review 10 R10-7: doctype and doc parameters, as string / JSON / {doctype: [names]}
+    if (cmd in PRINT_LAYER_METHODS or path.startswith("/printview")) and (dt in SHIFT_DOCTYPES or shift_named):
+        _refuse(_("Printing a {0}").format(dt if dt in SHIFT_DOCTYPES else sorted(shift_named)[0]))
     if dt in NO_READ_DOCTYPES:
         _refuse(dt)
-    if dt in MONEY_DOCTYPES and _aggregate(fd):
+    if dt in MONEY_DOCTYPES and (_aggregate(fd) or _count_route(rpath)) and not sees_branch_figures(user):
         _refuse(_("A total or grouping over {0}").format(dt))

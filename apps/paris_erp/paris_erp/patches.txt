@@ -4,3 +4,4 @@
 [post_model_sync]
 # Patches added in this folder will be executed after doctypes are migrated
 paris_erp.patches.add_closing_opening_index
+paris_erp.patches.arm_setup_mode_expiry

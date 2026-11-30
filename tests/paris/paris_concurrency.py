@@ -39,7 +39,8 @@ BR = {  # profile: (warehouse, user)
     "TEST PARIS CC OPS": ("TEST-WH-MAIN", "paris.cc.ops@test.example"),
 }
 P1, P2, P3 = list(BR)
-DEADLOCK = ("deadlock", "1213", "lock wait timeout", "1205")
+# review 11 CC6a: the error TYPE / text MariaDB and Frappe give, never bare numbers (1213 / 1205 also occur in timestamps and amounts)
+DEADLOCK = ("querydeadlockerror", "deadlock found", "lock wait timeout exceeded", "querytimeouterror")
 
 
 def db(sql, timeout=120):
@@ -100,8 +101,19 @@ def timed_submit(doc, s):
     return ok, res, round(time.monotonic() - t, 2)
 
 
+def _error_texts(x):
+    """Only the error of a request that FAILED: a (ok, result, seconds) tuple with ok False; a succeeded request's document is not searched."""
+    if isinstance(x, tuple) and len(x) == 3 and isinstance(x[0], bool):
+        return [] if x[0] else [x[1]]
+    if isinstance(x, list):
+        return [e for i in x for e in _error_texts(i)]
+    if isinstance(x, dict) or x is None:
+        return []
+    return [x]
+
+
 def has_deadlock(texts):
-    return any(any(k in str(t).lower() for k in DEADLOCK) for t in texts)
+    return any(any(k in str(t).lower() for k in DEADLOCK) for t in _error_texts(list(texts)))
 
 
 def je_state(closing):

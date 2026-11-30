@@ -8,14 +8,18 @@ One case needs no reason: the first configuration of a new POS Profile (its crea
 or the first change of a profile whose limits were never set). It is logged all the same (details.initial = 1)."""
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt
+from frappe.utils import add_days, cint, cstr, flt, getdate, nowdate
 
 from paris_erp import reason as RQ
+from paris_erp.owner import is_owner
 
 PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
-SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode")   # review 3 F3: the posting flag too
+SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
+                   "setup_load_mode_days", "mutual_approval_window_days")                                                  # review 8 R8-4 / R8-6
+SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
+MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
 EVENT = "limit_change"
 
@@ -54,15 +58,73 @@ def _fresh_reason(doc, field, before):
 SETUP_REASON = "[SETUP_LOAD] initial setup load while PARIS Settings 'Initial setup load in progress' is on (D-032 (5))"
 
 
+def setup_load_days():
+    return cint(frappe.db.get_single_value(SETTINGS, "setup_load_mode_days")) or SETUP_DAYS_DEFAULT
+
+
+def mutual_window_days():
+    return max(1, cint(frappe.db.get_single_value(SETTINGS, "mutual_approval_window_days")) or MUTUAL_DAYS_DEFAULT)
+
+
+def setup_load_expired():
+    """Review 8 R8-4: the mode has an end date (switch-on date + setup_load_mode_days); from that date it counts as off,
+    whether or not the daily job has switched it off yet."""
+    ends = frappe.db.get_single_value(SETTINGS, "setup_load_mode_expires")
+    return bool(ends) and getdate(nowdate()) >= getdate(ends)
+
+
 def setup_load_mode():
-    """D-032 (5): the initial data load is allowed without a typed reason only while the owner keeps this mode on."""
-    return bool(cint(frappe.db.get_single_value(SETTINGS, "setup_load_mode")))
+    """D-032 (5): the initial data load is allowed without a typed reason only while the owner keeps this mode on (and
+    review 8 R8-4: only until its end date)."""
+    return bool(cint(frappe.db.get_single_value(SETTINGS, "setup_load_mode"))) and not setup_load_expired()
+
+
+def switch_on_at_install():
+    """Review 8 R8-4: a fresh install starts in the setup load mode. The switch-on is logged like any other (PARIS Audit
+    Log, event limit_change, reason [SETUP_LOAD]) and carries its end date."""
+    from paris_erp.audit_log import log
+
+    ends = add_days(nowdate(), setup_load_days())
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode", 1)
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", ends)
+    log(EVENT, SETTINGS, SETTINGS, reason="[SETUP_LOAD] switched on automatically when PARIS ERP was installed (D-032 (5))",
+        details={"initial": 1, "setup_load": 1, "install": 1, "fields": ["setup_load_mode"], "before": {"setup_load_mode": 0},
+                 "after": {"setup_load_mode": 1, "ends_on": str(ends)}})
+
+
+def expire_setup_load_mode():
+    """Review 8 R8-4, the daily job: when the mode is still on at its end date it is switched off, with a log entry
+    (event limit_change, reason [SETUP_LOAD_EXPIRED]). A mode that is on without an end date (a site that had it on before
+    this rule) gets one now (switch-on date unknown: today + the days). Returns what it did."""
+    if not cint(frappe.db.get_single_value(SETTINGS, "setup_load_mode")):
+        return "off"
+    from paris_erp.audit_log import log
+
+    ends = frappe.db.get_single_value(SETTINGS, "setup_load_mode_expires")
+    if not ends:
+        ends = add_days(nowdate(), setup_load_days())
+        frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", ends)
+        log(EVENT, SETTINGS, SETTINGS, reason="[SETUP_LOAD] the setup load mode, on without an end date, got one (review 8 R8-4)",
+            details={"initial": 0, "setup_load": 1, "fields": ["setup_load_mode_expires"], "before": {"setup_load_mode_expires": None},
+                     "after": {"setup_load_mode_expires": str(ends)}})
+        frappe.db.commit()  # nosemgrep: a scheduled job commits its own work
+        return "armed"
+    if getdate(nowdate()) < getdate(ends):
+        return "on"
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode", 0)
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", None)
+    log(EVENT, SETTINGS, SETTINGS, reason=f"[SETUP_LOAD_EXPIRED] the setup load mode switched itself off on its end date {ends} "
+                                           f"(review 8 R8-4; PARIS Settings 'setup load mode ends')",
+        details={"initial": 0, "setup_load": 0, "auto": 1, "fields": ["setup_load_mode"], "before": {"setup_load_mode": 1},
+                 "after": {"setup_load_mode": 0, "ended_on": str(ends)}})
+    frappe.db.commit()  # nosemgrep: a scheduled job commits its own work
+    return "expired"
 
 
 def _require(doc, field, changes, before, initial, what):
     reason = _fresh_reason(doc, field, before)
     if initial and not reason:
-        if setup_load_mode() and (frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles()):
+        if setup_load_mode() and is_owner(frappe.session.user):       # D-033 (R8-9): the designated owner account only
             doc.flags.paris_limit_change = {"changes": changes, "reason": SETUP_REASON, "initial": 1, "setup_load": 1}
             return
         initial = False         # outside the setup mode a first configuration needs a reason like any change
@@ -104,13 +166,48 @@ def on_update_pos_profile(doc, method=None):
     _log(doc, pos_profile=doc.name)
 
 
+def _refuse_owner(what):
+    frappe.throw(_("[OWNER_ONLY] {0}: only the designated owner account (PARIS Settings 'Owner account') may do this; the System "
+                   "Manager role and Administrator do not (D-033). While no owner is designated only Administrator is the owner.").format(what),
+                 frappe.PermissionError, title=_("PARIS owner"))
+
+
+def _owner_changes(doc, before):
+    """D-033 (R8-9): who may do what to the owner designation and to the setup load mode's life. Returns the changes to
+    log (the designation), after refusing the ones this user may not make."""
+    out = {}
+    old, new = before.get("owner_account") or None, doc.get("owner_account") or None
+    if old != new:
+        user = frappe.session.user
+        if (user != old) if old else (user != "Administrator"):
+            _refuse_owner(_("Changing the owner account"))
+        out["owner_account"] = [old, new]
+    was_on, now_on = cint(before.get("setup_load_mode")), cint(doc.get("setup_load_mode"))
+    if now_on and not is_owner(frappe.session.user) and (
+            not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
+        _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    return out
+
+
 def validate_settings(doc, method=None):
     if _skip():
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON,)})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account")})
+    changes_extra = _owner_changes(doc, before)
+    for f in ("setup_load_mode_days", "mutual_approval_window_days"):
+        if doc.get(f) is not None and cint(doc.get(f)) < 1:
+            frappe.throw(_("[BAD_PAYLOAD] {0} must be at least 1 day.").format(f), frappe.ValidationError, title=_("PARIS limits"))
+    # review 8 R8-4: the end date is the server's: set when the mode is switched on, cleared when it is switched off, else kept
+    if cint(doc.get("setup_load_mode")) and not cint(before.get("setup_load_mode")):
+        doc.setup_load_mode_expires = add_days(nowdate(), cint(doc.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)
+    elif not cint(doc.get("setup_load_mode")):
+        doc.setup_load_mode_expires = None
+    else:
+        doc.setup_load_mode_expires = before.get("setup_load_mode_expires")
     changes = _changes(doc, SETTINGS_FIELDS, before)
+    changes.update(changes_extra)
     if changes:
         _require(doc, SETTINGS_REASON, changes, before, False, SETTINGS)
 

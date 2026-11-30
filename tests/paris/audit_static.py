@@ -79,4 +79,4 @@ def check(name, actual, want):
 
 ok = all([check("no_allow_guest", guest, []), check("no_sql_built_from_variable_text", bad_sql, []),
           check("every_whitelisted_method_has_a_permission_gate", ungated, [])])
-sys.exit(0)   # findings are reported as CHECK lines; the audit job does not stop on them
+sys.exit(0 if ok else 1)   # review 11 TI-1: a failed static check fails the job (it printed 'exit 0' before)

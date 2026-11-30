@@ -34,6 +34,11 @@ doc_events = {
         "on_submit": "paris_erp.cash_difference.on_submit",
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.cash_difference.before_cancel"],
         "on_cancel": "paris_erp.cash_difference.on_cancel",
+        "before_update_after_submit": "paris_erp.shift_guard.before_update_after_submit",
+    },
+    # Review 9 R9-1: the state of a submitted shift is derived from its closings, never typed (shift_guard)
+    "POS Opening Entry": {
+        "before_update_after_submit": "paris_erp.shift_guard.before_update_after_submit",
     },
     "Journal Entry": {
         "before_cancel": ["paris_erp.cash_difference.block_direct_je_cancel", "paris_erp.gift_card.block_direct_je_cancel"],
@@ -53,7 +58,7 @@ doc_events = {
         "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
                           "paris_erp.returns.before_submit"],
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
-        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
     },
@@ -61,7 +66,7 @@ doc_events = {
         "validate": "paris_erp.pos_guard.validate",
         "before_submit": "paris_erp.pos_guard.before_submit",
         "before_cancel": "paris_erp.pos_guard.before_cancel",
-        "before_update_after_submit": "paris_erp.pos_guard.before_update_after_submit",
+        "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
     },
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
@@ -71,10 +76,14 @@ doc_events = {
         "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
     },
     "User": {
-        "validate": "paris_erp.roles.validate_user",
+        "before_validate": "paris_erp.owner_guard.validate_user",   # review 9 R9-2: sees a typed new_password (the controller clears it in validate)
+        "validate": ["paris_erp.roles.validate_user", "paris_erp.owner_guard.validate_user"],
+        "on_trash": "paris_erp.owner_guard.on_trash",           # review 9 R9-2
+        "before_rename": "paris_erp.owner_guard.before_rename",  # review 9 R9-2
+        "after_rename": "paris_erp.owner_guard.after_rename",    # review 9 R9-3: the grant of a renamed user id is dropped and logged
     },
     "Role Profile": {
-        "validate": "paris_erp.roles.validate_role_profile",
+        "validate": ["paris_erp.roles.validate_role_profile", "paris_erp.owner_guard.validate_role_profile"],     # R10-1: the owner's role cascade
     },
     "Has Role": {
         "validate": "paris_erp.roles.validate_has_role",          # review 3 F2: a role row saved on its own
@@ -88,6 +97,8 @@ doc_events = {
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
 before_request = ["paris_erp.blind.before_request"]
+# ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
+auth_hooks = ["paris_erp.blind.after_auth"]
 # D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
 
@@ -129,9 +140,11 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
-after_request = ["paris_erp.audit_access.after_request"]
+after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
+override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036
+
 override_whitelisted_methods = {
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": "paris_erp.overrides.closing_get_invoices",
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.make_closing_entry_from_opening": "paris_erp.overrides.closing_make_from_opening",
@@ -154,6 +167,9 @@ override_whitelisted_methods = {
     "frappe.desk.notifications.get_open_count": "paris_erp.overrides.notifications_open_count",
     "frappe.core.doctype.data_import.data_import.get_export_count": "paris_erp.overrides.data_import_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get": "paris_erp.overrides.erpnext_warehouse_stock_value",
+    # review 10 R10-6: the documents linked to a document, for branch staff only those they may read (no hidden count, no foreign names)
+    "frappe.desk.form.linked_with.get": "paris_erp.overrides.linked_with_get",
+    "frappe.desk.form.linked_with.get_submitted_linked_docs": "paris_erp.overrides.linked_with_submitted",
 }
 
 # Review 7 R7-2 / chart creators: wrappers generated in paris_erp.overrides from paris_erp.guarded_methods
@@ -162,3 +178,17 @@ from paris_erp import guarded_methods as _G  # noqa: E402
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
+# Review 10 R10-3: documents that authenticate or act as an account (OAuth tokens, User Permission, Contact linked to a login) for the owner account
+for _dt in ("OAuth Bearer Token", "OAuth Authorization Code", "User Permission", "Contact"):
+    for _ev in ("validate", "on_trash"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        _new = "paris_erp.owner_guard.validate_account_doc"
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_new]
+# Review 10 R10-5: a Prepared Report / Auto Email Report of an Accounts / Selling report is not made by a non-owner System Manager / Administrator
+for _dt in ("Prepared Report", "Auto Email Report"):
+    doc_events.setdefault(_dt, {})["validate"] = "paris_erp.blind.report_doc_guard"
+# Review 8 R8-1: a child row saved or deleted on its own (not by its parent's save) is refused, for every doctype
+# (paris_erp.child_guard: the REST routes are refused at before_request, this covers every other route to a child's own save)
+doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("before_insert", "validate", "before_update_after_submit", "on_trash")})
+# Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
+doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}

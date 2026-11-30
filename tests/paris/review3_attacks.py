@@ -118,6 +118,11 @@ for k, roles in (("pc", ["PARIS Cashier"]), ("lc", LEGACY_ROLES), ("c5", ["PARIS
 ensure_profile(P4, W, ["pc", "m1"])     # D-032 (2) fixture migration (paris-audit): the legacy-role user lc cannot be listed
 ensure_profile(P4M, W, ["m1"])
 ensure_profile(P5, W2, ["c5"])
+# D-033 (R8-9) fixture migration (paris-audit, as D-032 (2) before it): the owner's exemption belongs to ONE designated account, so
+# the TEST owner "own" (a System Manager listed on a sales screen below) is designated while this file runs and cleared at its end.
+_r = S.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": U["own"], "limit_change_reason": f"TEST review 3 fixture: the TEST owner is the designated owner account {TAG}"}, timeout=120)
+if _r.status_code >= 400:
+    raise RuntimeError(f"designate the TEST owner: {short(_r.text)}")
 ensure_profile(P4O, W, ["own"])
 SS = {k: login(k) for k in ("pc", "lc", "c5", "m1", "acm", "own")}
 PRICE = {p["item_code"]: p["price_list_rate"] for p in get_list("Item Price", ["item_code", "price_list_rate"], {"price_list": "TEST RETAIL"})}
@@ -442,4 +447,6 @@ for fn in TESTS:
     except Exception as e:  # noqa: BLE001
         print(traceback.format_exc()[-1500:], flush=True)
         R.check(fn.__name__, f"exception: {type(e).__name__}: {str(e)[:300]}", "no exception")
+_c = SS["own"].put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": None, "limit_change_reason": f"TEST review 3 fixture: the designation is cleared again {TAG}"}, timeout=120)
+info(f"review3 fixture: owner designation cleared -> {_c.status_code}")
 R.finish("paris_review3.json")

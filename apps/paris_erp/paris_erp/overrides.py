@@ -31,6 +31,8 @@ GUARDED = (
     "frappe.desk.notifications.get_open_count",
     "frappe.core.doctype.data_import.data_import.get_export_count",
     "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
+    "frappe.desk.form.linked_with.get",
+    "frappe.desk.form.linked_with.get_submitted_linked_docs",
 )
 
 
@@ -134,7 +136,38 @@ def workflow_state_count(**kwargs):
 
 @frappe.whitelist(methods=["GET", "POST"])
 def notifications_open_count(**kwargs):
-    return _guarded_original(GUARDED[17], kwargs)
+    return _branch_counts(_guarded_original(GUARDED[17], kwargs), kwargs)
+
+
+def _branch_counts(result, kwargs):
+    """Review 9 R9-4: ERPNext counts the documents linked to a document with frappe.get_all (no permission filter) and adds the
+    doctype's per-day timeline over all documents. For a branch-restricted user every count is re-counted with frappe.get_list
+    (his own branch's documents only) and the timeline is removed."""
+    from paris_erp import branch as B
+
+    user = frappe.session.user
+    if not isinstance(result, dict) or user in ("Administrator", "Guest") or not B.is_restricted(user):
+        return result
+    from frappe.desk.notifications import get_filters_for
+
+    name = kwargs.get("name") or (frappe.local.form_dict or {}).get("name")
+    count = result.get("count")
+    if isinstance(count, dict):
+        for entry in count.get("external_links_found") or []:
+            dt, field = entry.get("doctype"), entry.get("fieldname")
+            if not dt or not field or not name:
+                entry["count"] = entry["open_count"] = 0
+                continue
+            try:
+                filters = {field: name}
+                entry["count"] = len(frappe.get_list(dt, filters=filters, pluck="name", limit_page_length=100))
+                open_filters = get_filters_for(dt)
+                entry["open_count"] = len(frappe.get_list(dt, filters=dict(filters, **open_filters), pluck="name", limit_page_length=100)) if open_filters else 0
+            except Exception:  # noqa: BLE001  (a doctype the user may not read: no count)
+                entry["count"] = entry["open_count"] = 0
+        count["external_links_found"] = [e for e in (count.get("external_links_found") or [])]
+    result.pop("timeline_data", None)
+    return result
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -147,10 +180,49 @@ def erpnext_warehouse_stock_value(**kwargs):
     return _guarded_original(GUARDED[19], kwargs)
 
 
+def _permitted_docs(entry):
+    """Review 10 R10-6: keep only the documents the user may read (the branch permission conditions apply) and recount."""
+    docs = [d for d in entry.get("docs") or [] if isinstance(d, dict) and d.get("name") and frappe.has_permission(d.get("doctype") or entry.get("doctype"), "read", doc=d["name"])]
+    return docs
+
+
+def _only_permitted(result):
+    from paris_erp import branch as B
+
+    user = frappe.session.user
+    if not isinstance(result, dict) or user in ("Administrator", "Guest") or not B.is_restricted(user):
+        return result
+    if isinstance(result.get("docs"), list):        # get_submitted_linked_docs: {"docs": [{"doctype", "name", "docstatus"}], "count": n}
+        result["docs"] = _permitted_docs(result)
+        result["count"] = len(result["docs"])
+        return result
+    for dt, entry in list(result.items()):          # linked_with.get: {doctype: {"count", "docs", "hidden_count"}}
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("docs"), list):
+            entry["docs"] = [d for d in entry["docs"] if not isinstance(d, dict) or not d.get("name") or frappe.has_permission(dt, "read", doc=d["name"])]
+            entry["count"] = len(entry["docs"])
+        entry.pop("hidden_count", None)
+        if "count" in entry and not isinstance(entry.get("docs"), list):
+            entry["count"] = 0
+    return result
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def linked_with_get(**kwargs):
+    return _only_permitted(_guarded_original(GUARDED[20], kwargs))
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def linked_with_submitted(**kwargs):
+    return _only_permitted(_guarded_original(GUARDED[21], kwargs))
+
+
 WRAPPERS = dict(zip(GUARDED, ("closing_get_invoices", "closing_make_from_opening", "closing_get_cashiers", "merge_log_get_pos_invoices",
                               "query_report_run", "query_report_export_query", "prepared_report_make", "prepared_report_queued",
                               "reportview_export_query", "reportview_sidebar_stats", "listview_group_by_count",
-                              "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value")))
+                              "number_card_get_result", "number_card_percentage_difference", "dashboard_chart_get", "reportview_get_stats", "reportview_filter_dashboard_data", "workflow_state_count", "notifications_open_count", "data_import_export_count", "erpnext_warehouse_stock_value",
+                              "linked_with_get", "linked_with_submitted")))
 
 
 def _make_wrapper(original):
@@ -165,3 +237,21 @@ def _make_wrapper(original):
 # Review 7: the balance methods and the chart / card creators, one wrapper each (names from guarded_methods.wrapper_name)
 for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS:
     globals()[G.wrapper_name(_m)] = _make_wrapper(_m)
+
+
+# Owner decision D-036: the Company's own figure fields (counts per day of the whole company's transactions, monthly sales totals) are not
+# part of any document a non-owner System Manager / Administrator reads through a request (REST, desk form, frappe.client.get): removed
+# from the document's dict for them. (Lists / exports naming them are refused in blind.company_wide_guard.)
+try:
+    from erpnext.setup.doctype.company.company import Company as _ERPNextCompany
+except ImportError:  # pragma: no cover
+    _ERPNextCompany = frappe.model.document.Document
+
+
+class PARISCompany(_ERPNextCompany):
+    def as_dict(self, *args, **kwargs):
+        d = super().as_dict(*args, **kwargs)
+        if getattr(frappe.local, "request", None) and blind.owner_only_figures():
+            for f in blind.COMPANY_FIGURE_FIELDS:
+                d.pop(f, None)
+        return d

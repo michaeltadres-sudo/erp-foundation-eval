@@ -32,3 +32,33 @@ Out of scope (waiting for the owner's D-041 decisions, status only): R10-4 (revi
 
 ## Runs
 (see below)
+
+### Run 46357524232 (app 6747976, regression=no, tests @ b89294f)
+erpnext 13/0; paris_audit 148/0/9; review9 15/0/1; review10 13/1 (D01 = R10-4, out of scope); review11 7/3 (L01 = R11-1, T01 = R11-4, T02 = R11-6, out of
+scope); developer alias scan: NONE (1079 aliases of whitelisted functions, 36 of guarded ones, 837 in test modules).
+RESULT paris_review12 pass=3 fail=5 not_tested=1 blocked=1. Static job 141644989034: CHECK paris_review12 TI1_static_fail_fails_the_step=PASS (the
+developer's 6747976 static step on a planted copy exits 1, unplanted exits 0). The developer's own TI-1 self-test failed in THIS branch's static job only
+because the branch still carried df51ce1's audit_static.py (sys.exit(0)): test-environment defect of this branch, fixed by syncing apps/ and tests/
+to 6747976 (the integration job always used 6747976).
+Findings of this run (to be confirmed by a rerun):
+- M02 trailing path segment: Administrator POST /api/method/frappe.client.get_count/x {doctype: Sales Invoice} -> 200 {"message":129} (canonical 403
+  COMPANY_FIGURES); same on /api/v1/method/; data_import alias /x -> Version 450 (Administrator and sm2); frappe.desk.query_report.run/x -> full
+  Sales Register; frappe.utils.goal.get_monthly_goal_graph_data/x -> answered; Administrator impersonate/x of the owner -> 200 (canonical 403
+  OWNER_ACCOUNT), the session acts as the owner (impersonated: grant OWNER_ONLY, count refused). M04: sm2 with API-key token auth, alias/x -> 451.
+- M01 mapper dispatch: Administrator map_docs(method=frappe.client.get_value, source_names=["Sales Invoice"], target_doc=[{"SUM":"paid_amount"}],
+  args={"docstatus":1}) -> {"s": 24273.0} = the company's paid total (canonical 403 COMPANY_FIGURES); the blind cashier pc (open shift) -> {"s": 440.0}
+  = his two sales (canonical 403 BLIND_COUNT), also via cmd on /. get_count through the mapper fails with a TypeError (no leak).
+- P01: sm2 disables a role the owner holds (200; the owner's Has Role row is deleted at once), merges a role the owner holds into Accounts Manager
+  (200; the owner holds Accounts Manager at once), edits the owner's Module Profile (200), makes Role Profile renamable with a Property Setter (200)
+  and merges the owner's second profile into his own RPX (200; the owner's profiles now RP1 + RPX); at the owner's next own save his roles are
+  ['Accounts Manager', 'System Manager', role B] and his blocked modules ['Accounts', 'Website']. Editing either profile directly: 403 OWNER_ACCOUNT.
+- N02: sm2 frappe.client.rename_doc(User, old_name=<owner id in UPPER CASE>, new_name=X) -> 200, the owner's record is renamed to X (MariaDB matches the
+  name case-insensitively, owner_guard compares exactly); the designation still names the old id; the person signs in as X and is no longer the owner
+  (grant OWNER_ONLY). Same with a trailing space. Merge of the owner (upper case) into mx: refused at the delete (on_trash). Desk dialog
+  (update_document_title) with the upper-case id: refused (it passes doc.name).
+- N01: every merge/rename route into the owner refused (403 OWNER_ACCOUNT); case / space variants of the NEW name fail in Frappe itself; links
+  re-pointed at the owner (OAuth token, User Permission, Contact; set_value, bulk_update, list bulk edit; upper-case id) refused. Employee (sm2 has no
+  Employee permission) and Personal Data Deletion Request (no outgoing mail account: 501) were refused by Frappe, not reached: redone in the next run.
+- M03: frappe.handler.run_doc_method answered a bare PermissionError (not reached); next run adds run_doc_method/x.
+- C01: real lock wait timeout (REST 500 QueryTimeoutError 1205) detected; controls not detected; the deadlock was not provoked (timing), redone.
+- S01 runtime scan: did not finish (pkgutil.walk_packages propagates non-ImportError exceptions): test defect, fixed.

@@ -1,7 +1,7 @@
 """Compare a scan (tests/paris/scan_aggregates.py, run in the backend container) with the reviewed baseline
 tests/paris/aggregate_scan_baseline.json and with what paris_erp guards (D-032 (1)). Prints CHECK paris_scan lines.
   python3 tests/paris/aggregate_scan_check.py scan.json            check
-  python3 tests/paris/aggregate_scan_check.py scan.json --baseline write a new baseline (after reviewing every new hit)"""
+  python3 tests/paris/aggregate_scan_check.py scan.json --baseline add new hits to the baseline (existing reasons are kept; every new hit needs a reason written by hand)"""
 import ast
 import json
 import pathlib
@@ -35,28 +35,41 @@ def check(name, ok, expected, actual):
     return ok
 
 
+CATEGORIES = ("guarded", "covered", "own-document", "not-readable", "no-money", "write-only", "money")
+KINDS = ("whitelisted", "balance", "docmethods")
+
+
+def reason_ok(text):
+    """A reason is a category, a colon and one real line (review 8 R8-3: no auto-generated text)."""
+    cat, _, rest = (text or "").partition(": ")
+    return cat in CATEGORIES and len(rest.strip()) >= 25 and not rest.startswith(("reviewed", "TODO"))
+
+
 scan = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 g, money = guarded(), money_onload_keys()
 if "--baseline" in sys.argv:
-    base = {"versions": scan["versions"], "whitelisted": {}, "balance": {}, "onload": {}}
-    for k in ("whitelisted", "balance"):
-        for m in scan[k]:
-            base[k][m] = "guarded" if m in g else "reviewed: no drawer / money total reachable by a blind cashier (docs/PARIS_POS_API.md)"
-    for m in scan["onload"]:
-        base["onload"][m] = "money: stripped for a blind cashier" if m.split(":", 1)[1] in money else "reviewed: no money total"
+    # Keeps every reason already written; a NEW hit gets a marker that fails the check until a person writes its reason.
+    old = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
+    base = {"versions": scan["versions"], **{k: {} for k in KINDS + ("onload",)}}
+    for k in KINDS + ("onload",):
+        for m in scan.get(k, []):
+            base[k][m] = (old.get(k) or {}).get(m) or "TODO: write the reason for this hit (category: one line)"
     BASELINE.write_text(json.dumps(base, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"baseline written: {sum(len(base[k]) for k in ('whitelisted', 'balance', 'onload'))} hits")
+    todo = sum(1 for k in KINDS + ("onload",) for c in base[k].values() if c.startswith("TODO"))
+    print(f"baseline written: {sum(len(base[k]) for k in KINDS + ('onload',))} hits, {todo} need a reason")
     sys.exit(0)
 base = json.loads(BASELINE.read_text(encoding="utf-8"))
 print(f"INFO paris_scan versions scanned {scan['versions']}; baseline reviewed on {base['versions']}", flush=True)
 ok = True
-for k in ("whitelisted", "balance", "onload"):
-    new = sorted(set(scan[k]) - set(base[k]))
+for k in KINDS + ("onload",):
+    new = sorted(set(scan.get(k, [])) - set(base.get(k, {})))
     ok &= check(f"no_unreviewed_{k}_hit", not new, [], new)
-stale = sorted(m for k in ("whitelisted", "balance") for m, c in base[k].items() if c == "guarded" and m not in g)
+stale = sorted(m for k in KINDS for m, c in base[k].items() if c.startswith("guarded") and m not in g)
 ok &= check("baseline_guarded_methods_are_guarded", not stale, [], stale)
 unguarded_money = sorted(m for m, c in base["onload"].items() if c.startswith("money") and m.split(":", 1)[1] not in money)
 ok &= check("money_onload_keys_are_stripped", not unguarded_money, [], unguarded_money)
-gone = sorted(m for k in ("whitelisted", "balance") for m in base[k] if m not in scan[k] and base[k][m] == "guarded")
+weak = sorted(m for k in KINDS + ("onload",) for m, c in base.get(k, {}).items() if not (reason_ok(c) or (k == "onload" and c.startswith(("money", "no-money")))))
+ok &= check("every_baseline_hit_has_a_real_reason", not weak, [], weak[:10])
+gone = sorted(m for k in KINDS for m in base[k] if m not in scan.get(k, []) and base[k][m].startswith("guarded"))
 print(f"INFO paris_scan guarded methods no longer found by the scan (renamed / removed upstream?): {gone}", flush=True)
 sys.exit(0 if ok else 1)

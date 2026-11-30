@@ -1,0 +1,78 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-11-29 12:00:00.000000",
+ "description": "D-034: who may see the sales figures of his own branch (today's sales and totals). Blind (no figures) is the default for every cashier and manager. Only the designated owner account grants or removes it, with a reason; every change is logged and shown in the daily exceptions digest. A grant never reveals the expected cash of the shift the user is closing. | الصلاحية الاستثنائية لرؤية أرقام مبيعات فرعه فقط. الأصل أن الكاشير والمدير لا يرون الأرقام. المالك المعيّن وحده يمنحها أو يسحبها.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "reason",
+  "granted_by",
+  "granted_on",
+  "user_creation"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User (المستخدم)",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason (السبب)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "granted_by",
+   "fieldtype": "Link",
+   "label": "Granted by (منحها)",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "granted_on",
+   "fieldtype": "Datetime",
+   "label": "Granted on (تاريخ المنح)",
+   "read_only": 1
+  },
+  {
+   "description": "R9-3: the creation time of the User record the grant was made for (set by the server at grant time, never typed): the grant counts only for the user whose record has this creation time, so a renamed, deleted or re-created user ID never inherits it.",
+   "fieldname": "user_creation",
+   "fieldtype": "Datetime",
+   "label": "User record created (تاريخ إنشاء المستخدم)",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-11-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Figures Grant",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -43,7 +43,9 @@ def _reason(doc, before, user):
     if not reason:
         from paris_erp.limits import SETUP_REASON, setup_load_mode
 
-        if user == "Administrator" and doc.is_new() and setup_load_mode():      # D-032 (5): initial data load only
+        from paris_erp.owner import is_owner
+
+        if is_owner(user) and doc.is_new() and setup_load_mode():      # D-032 (5) / D-033 (R8-9): initial data load, the designated owner only
             return SETUP_REASON
         frappe.throw(_("[REASON_REQUIRED] A credit limit change needs a new, specific reason (field PARIS reason for the credit limit "
                        "change)."), frappe.ValidationError, title=_("Reason required"))

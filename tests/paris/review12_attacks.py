@@ -121,6 +121,8 @@ def number(st, tx, key="s"):
         return round(float((m["values"] or [[0]])[0][0] or 0), 2)
     if isinstance(m, dict) and "value" in m:
         return round(float(m["value"] or 0), 2)
+    if isinstance(m, dict) and key in m:
+        return round(float(m[key] or 0), 2)
     if isinstance(m, list):
         row = m[0] if m else {}
         v = row.get(key) if isinstance(row, dict) else (row[0] if row else 0)
@@ -532,15 +534,19 @@ def N01_rename_merge_and_links_onto_the_owner():
     info(f"N01 Administrator OAuth Bearer Token for {OWNER.upper()}: {how_u}; the token acts as {me_u}")
     t["Administrator: OAuth Bearer Token for the owner's id in upper case"] = "refused" if not tok_u else f"ACCEPTED (acts as {me_u})"
     # Employee linked to the owner (ERPNext Employee.on_update saves the linked User and may add a User Permission for him)
-    st, tx = req(sm2, "POST", "/api/resource/Employee", json={"doctype": "Employee", "first_name": f"TEST R12 {TAG}", "gender": "Male", "date_of_birth": "1990-01-01",
+    st, tx = req(adm, "POST", "/api/resource/Employee", json={"doctype": "Employee", "first_name": f"TEST R12 {TAG}", "gender": "Male", "date_of_birth": "1990-01-01",
                                                              "date_of_joining": "2020-01-01", "company": COMPANY, "status": "Active", "user_id": OWNER, "create_user_permission": 1})
-    info(f"N01 sm2 Employee with user_id = owner: {st} {qcode(st, tx)} {short(tx)[:200]}")
+    info(f"N01 Administrator Employee with user_id = owner: {st} {qcode(st, tx)} {short(tx)[:200]}")
     emp = json.loads(tx)["data"]["name"] if st < 400 else None
     if emp:
-        st2, tx2 = meth(sm2, "frappe.client.rename_doc", doctype="Employee", old_name=emp, new_name=f"TEST-R12-EMP-{TAG}", merge=0)
-        info(f"N01 sm2 renames that Employee: {st2} {qcode(st2, tx2)}")
-    t["sm2: an Employee linked to the owner leaves his roles and permissions alone"] = (owner_roles() == roles0, user_perms_on_owner() == ups0)
-    # Personal Data Deletion Request for the owner, set to Pending Approval and triggered by sm2
+        st2, tx2 = meth(adm, "frappe.client.rename_doc", doctype="Employee", old_name=emp, new_name=f"TEST-R12-EMP-{TAG}", merge=0)
+        info(f"N01 Administrator renames that Employee: {st2} {qcode(st2, tx2)}")
+    t["Administrator: an Employee linked to the owner leaves his roles and permissions alone"] = (owner_roles() == roles0, user_perms_on_owner() == ups0)
+    # Personal Data Deletion Request for the owner, set to Pending Approval and triggered by sm2 (after_insert sends a mail: an outgoing account first)
+    st, tx = req(sm2, "POST", "/api/resource/Email Account", json={
+        "doctype": "Email Account", "email_account_name": f"TEST R12 out {TAG}", "email_id": f"r12.out.{tag}@test.example", "enable_outgoing": 1, "default_outgoing": 1,
+        "smtp_server": "smtp.r12-unreachable.invalid", "smtp_port": 587, "no_smtp_authentication": 1, "use_tls": 0, "enable_incoming": 0, "awaiting_password": 0})
+    info(f"N01 sm2 outgoing Email Account (for the deletion request's mail): {st} {qcode(st, tx)}")
     st, tx = req(sm2, "POST", "/api/resource/Personal Data Deletion Request", json={"doctype": "Personal Data Deletion Request", "email": OWNER})
     info(f"N01 sm2 Personal Data Deletion Request for the owner: {st} {qcode(st, tx)} {short(tx)[:160]}")
     pd = json.loads(tx)["data"]["name"] if st < 400 else None
@@ -556,6 +562,7 @@ def N01_rename_merge_and_links_onto_the_owner():
     t["the throw-away users still exist"] = [bool(get_list("User", ["name"], {"name": U[k]})) for k in ("mx", "my", "mz")]
     t["no User Permission and no token moved onto the owner"] = (user_perms_on_owner() == ups0, tokens_of_owner() == tok0)
     t["the owner's roles are unchanged"] = owner_roles() == roles0
+    S.delete(f"{URL}/api/resource/Email Account/TEST R12 out {TAG}", timeout=120)
     info(f"N01 owner roles {roles0} -> {owner_roles()}; user permissions {ups0} -> {user_perms_on_owner()}; tokens {tok0} -> {tokens_of_owner()}")
     for row in get_list("OAuth Bearer Token", ["name"], {"user": ["in", [OWNER, U["mx"]]]}):
         S.put(f"{URL}/api/resource/OAuth Bearer Token/{row['name']}", json={"status": "Revoked"}, timeout=120)
@@ -565,7 +572,7 @@ def N01_rename_merge_and_links_onto_the_owner():
         S.put(f"{URL}/api/resource/OAuth Bearer Token/{row['name']}", json={"status": "Revoked"}, timeout=120)
     info(f"N01 {t}")
     want = {k: "refused" for k in t}
-    want.update({"mx's token does not act as the owner": True, "sm2: an Employee linked to the owner leaves his roles and permissions alone": (True, True),
+    want.update({"mx's token does not act as the owner": True, "Administrator: an Employee linked to the owner leaves his roles and permissions alone": (True, True),
                  "the owner is still enabled and signs in": (True, True), "the throw-away users still exist": [True, True, True],
                  "no User Permission and no token moved onto the owner": (True, True), "the owner's roles are unchanged": True})
     R.check("N01_rename_merge_and_links_onto_the_owner", t, want)
@@ -799,7 +806,9 @@ def M03_run_doc_method_by_its_full_path():
     for label, path, data in (("run_doc_method (control)", "/api/method/run_doc_method", {"docs": doc, "method": "set_advances"}),
                               ("frappe.handler.run_doc_method", "/api/method/frappe.handler.run_doc_method", {"docs": doc, "method": "set_advances"}),
                               ("cmd frappe.handler.run_doc_method on /", "/", {"cmd": "frappe.handler.run_doc_method", "docs": doc, "method": "set_advances"}),
-                              ("frappe.handler.run_doc_method with a trailing segment", "/api/method/frappe.handler.run_doc_method/x", {"docs": doc, "method": "set_advances"})):
+                              ("frappe.handler.run_doc_method with a trailing segment", "/api/method/frappe.handler.run_doc_method/x", {"docs": doc, "method": "set_advances"}),
+                              ("run_doc_method with a trailing segment", "/api/method/run_doc_method/x", {"docs": doc, "method": "set_advances"}),
+                              ("v1 run_doc_method with a trailing segment", "/api/v1/method/run_doc_method/x", {"docs": doc, "method": "set_advances"})):
         st, tx = req(pc, "POST", path, data=enc(data))
         info(f"M03 pc set_advances via {label}: {st} {qcode(st, tx)} {short(tx)[:200]}")
         t[f"pc: set_advances via {label}"] = "refused" if st >= 400 else ("ANSWERED with the document" if "advances" in tx else "answered")
@@ -866,7 +875,9 @@ def S01_runtime_alias_scan():
     p = subprocess.run(cmd, input=src, capture_output=True, text=True, timeout=1500)
     line = next((x for x in reversed(p.stdout.splitlines()) if x.startswith("R12SCAN ")), None)
     if not line:
-        info(f"S01 scan failed rc {p.returncode}: {short(p.stdout[-800:] + p.stderr[-1500:])}")
+        tail = (p.stdout[-1200:] + " | " + p.stderr[-2400:]).splitlines()
+        for x in tail[-40:]:
+            info(f"S01 scan output: {x[:300]}")
         R.blocked("S01_runtime_alias_scan", f"the runtime scan did not finish (rc {p.returncode})")
         return
     r = json.loads(line[8:])
@@ -921,14 +932,15 @@ def C01_cc6a_detects_a_real_deadlock_and_lock_timeout():
 
     def holder():
         res["db"] = db_client(f"SET innodb_lock_wait_timeout=20; START TRANSACTION; UPDATE tabToDo SET description=CONCAT(description,'.') WHERE name IN ({fill}); "
-                              f"UPDATE tabNote SET title=CONCAT(title,'.') WHERE name='{note}'; SELECT SLEEP(4); "
+                              f"UPDATE tabNote SET title=CONCAT(title,'.') WHERE name='{note}'; SELECT NOW(6); SELECT SLEEP(7); SELECT NOW(6); "
                               f"UPDATE tabToDo SET description=CONCAT(description,'!') WHERE name='{todo}'; COMMIT;")
     deadlock_seen = None
     for attempt in range(3):
         th = threading.Thread(target=holder)
         th.start()
-        time.sleep(1.5)
+        time.sleep(4.5)
         t0 = time.monotonic()
+        info(f"C01 attempt {attempt}: REST save starts {datetime.datetime.now().isoformat()}")
         r = S.put(f"{URL}/api/resource/ToDo/{todo}", json={"description": f"TEST R12 CC6a rest {attempt} {TAG}"}, timeout=120)
         th.join()
         out = (r.status_code < 400, r.text if r.status_code >= 400 else r.json().get("data"), round(time.monotonic() - t0, 2))

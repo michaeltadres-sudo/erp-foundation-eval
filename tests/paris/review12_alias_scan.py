@@ -10,6 +10,7 @@ It imports every non-test module of the installed apps, then for every module at
   delegates whitelisted functions (not guarded) whose own body calls a guarded function by a name resolved in their module (informational)
 Prints one JSON object on the last line, prefixed with R12SCAN."""
 import ast
+import warnings
 import importlib
 import inspect
 import json
@@ -17,7 +18,8 @@ import pkgutil
 import sys
 import textwrap
 
-import frappe
+warnings.simplefilter("ignore")
+import frappe  # noqa: E402
 
 site = sys.argv[1] if len(sys.argv) > 1 else "frontend"
 frappe.init(site=site, sites_path=".")
@@ -32,7 +34,7 @@ for app in frappe.get_installed_apps():
     except Exception:  # noqa: BLE001
         errors += 1
         continue
-    for info in pkgutil.walk_packages(pkg.__path__, app + "."):
+    for info in pkgutil.walk_packages(pkg.__path__, app + ".", onerror=lambda _n: None):
         name = info.name
         parts = name.split(".")
         if blind.is_test_module(name + ".x") or any(p in SKIP_PARTS for p in parts):

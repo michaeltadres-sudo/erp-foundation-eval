@@ -28,7 +28,7 @@ def ensure_custom_fields():
 
 
 # Owner decisions D-025 #5 (1,500: a PROPOSED default) and #7.
-LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000}
+LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "setup_load_mode_days": 14, "mutual_approval_window_days": 7}
 
 
 def ensure_settings_default():
@@ -96,7 +96,13 @@ MANAGER_PERMS = {"Customer": ("read", "write", "select")}
 # Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
 # ERPNext gives System Manager no POS Profile permission at level 0, so without it the owner could not save a profile
 # at all (and so not change a limit): read / write at level 0 too (no create, no delete).
-LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 0): ("read", "write"), ("POS Profile", "System Manager", 1): ("read", "write")}
+# Owner decision D-033 (R8-8): the company-wide transaction figures ERPNext keeps on the Company (counts per day of the whole
+# company's transactions, monthly sales totals) are permission level 1 on Company, readable by the owner roles only: a
+# cashier or branch user reads the Company at level 0 and no longer gets these fields (REST, desk form, lists, exports).
+COMPANY_FIGURE_FIELDS = ("transactions_annual_history", "total_monthly_sales", "sales_monthly_history")
+COMPANY_FIGURE_READERS = ("System Manager", "PARIS Owner")
+LIMIT_LEVEL_PERMS = {("POS Profile", "System Manager", 0): ("read", "write"), ("POS Profile", "System Manager", 1): ("read", "write"),
+                     **{("Company", role, 1): ("read",) for role in COMPANY_FIGURE_READERS}}
 
 
 def _rules():
@@ -107,6 +113,22 @@ def _rules():
         out[(dt, APPROVER_ROLE, 0)] = ptypes
     out.update(LIMIT_LEVEL_PERMS)
     return out
+
+
+def ensure_company_figures():
+    """D-033 (R8-8): Company's company-wide transaction figures move to permission level 1 (Property Setters of module PARIS
+    ERP, removed again by uninstall-app)."""
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    for field in COMPANY_FIGURE_FIELDS:
+        filters = {"doc_type": "Company", "field_name": field, "property": "permlevel"}
+        name = frappe.db.get_value("Property Setter", filters, "name")
+        if not name:
+            name = make_property_setter("Company", field, "permlevel", "1", "Int", validate_fields_for_doctype=False).name
+        elif frappe.db.get_value("Property Setter", name, "value") != "1":
+            frappe.db.set_value("Property Setter", name, "value", "1")
+        frappe.db.set_value("Property Setter", name, "module", "PARIS ERP")
+    frappe.clear_cache(doctype="Company")
 
 
 def ensure_role_perms():
@@ -133,15 +155,19 @@ def after_install():
     ensure_settings_default()
     # D-032 (5): a fresh install starts in the initial setup load mode; the owner switches it off when the setup is done.
     # (Not on migrate: an existing site never gets it switched on silently.)
-    frappe.db.set_single_value(SETTINGS, "setup_load_mode", 1)
+    from paris_erp.limits import switch_on_at_install
+
+    switch_on_at_install()      # review 8 R8-4: logged, with an end date (setup_load_mode_days, default 14)
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
     ensure_role_perms()
+    ensure_company_figures()
 
 
 def after_migrate():
     ensure_roles()
     ensure_role_perms()
+    ensure_company_figures()
     ensure_settings_default()
 
 

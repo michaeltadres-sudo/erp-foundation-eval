@@ -11,5 +11,6 @@ class PARISExceptionsDigest(Document):
             frappe.throw(_("[DIGEST_READ_ONLY] The daily exceptions digest is written by the server only."), frappe.PermissionError)
 
     def on_trash(self):
-        if not (frappe.flags.in_uninstall or frappe.session.user == "Administrator"):
-            frappe.throw(_("[DIGEST_READ_ONLY] The daily exceptions digest is not deleted."), frappe.PermissionError)
+        # review 8 R8-5: nobody deletes a digest, Administrator included (only removing the whole app does)
+        if not frappe.flags.in_uninstall:
+            frappe.throw(_("[DIGEST_READ_ONLY] The daily exceptions digest is not deleted (not even by Administrator)."), frappe.PermissionError)

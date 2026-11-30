@@ -97,8 +97,9 @@ def _check_invoice_type():
 
 
 def _open_shift(profile, required=True):
-    rows = frappe.get_all("POS Opening Entry", filters={"pos_profile": profile.name, "status": "Open", "docstatus": 1},
-                          fields=["name", "period_start_date", "user"], order_by="period_start_date desc")
+    from paris_erp import shift_guard      # review 9 R9-1: open = submitted and no submitted closing (status is not trusted)
+
+    rows = shift_guard.open_shifts(pos_profile=profile.name)
     if not rows:
         if required:
             fail("NO_OPEN_SHIFT", f"no open POS shift for {profile.name}")
@@ -1277,22 +1278,22 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
 
 # ---------------------------------------------------------------- shift closing (finding 3)
 def _shift_numbers(profile, shift):
-    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_payments, get_session_invoices
+    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_session_invoices
 
-    from paris_erp.drawer import drawer_extras, pending_moves, shift_moves
+    from paris_erp.drawer import drawer_extras, pending_moves, shift_moves, trusted_opening, trusted_payments
 
     end = str(frappe.utils.add_to_date(now_datetime(), minutes=1))[:19]
     invoices = get_session_invoices(shift.period_start_date, end, profile.name, shift.user)
     paid = {}
-    for p in get_payments(invoices):
+    for p in trusted_payments(invoices):             # review 8 R8-1: only rows saved with their submitted parent
         paid[p.mode_of_payment] = flt(paid.get(p.mode_of_payment)) + flt(p.amount)
     extras = drawer_extras(shift.name)
     opening = frappe.get_doc("POS Opening Entry", shift.name)
+    opening_amounts = trusted_opening(shift.name)
     modes = []
-    for b in opening.balance_details:
-        m = b.mode_of_payment
-        modes.append({"mode_of_payment": m, "opening_amount": flt(b.opening_amount), "invoice_payments": flt(paid.get(m), 2),
-                      "drawer_moves": flt(extras.get(m), 2), "expected_amount": flt(flt(b.opening_amount) + flt(paid.get(m)) + flt(extras.get(m)), 2)})
+    for m in opening_amounts:
+        modes.append({"mode_of_payment": m, "opening_amount": flt(opening_amounts.get(m)), "invoice_payments": flt(paid.get(m), 2),
+                      "drawer_moves": flt(extras.get(m), 2), "expected_amount": flt(flt(opening_amounts.get(m)) + flt(paid.get(m)) + flt(extras.get(m)), 2)})
     return opening, invoices, end, modes, shift_moves(shift.name), pending_moves(shift.name)
 
 
