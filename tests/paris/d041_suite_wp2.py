@@ -82,6 +82,8 @@ def mig_01():
         rows = [x for x in new_rows(before, event=WOULD) if x.get("target_doctype") == doctype]
         row = rows[0] if rows else {}
         body = r.text or ""
+        if r.status_code >= 400:
+            info(f"MIG-01 {label}: HTTP {r.status_code} body: {' '.join(body.split())[:500]}")
         info(f"MIG-01 {label}: status {r.status_code}; rows {len(rows)}; {json.dumps({k: row.get(k) for k in ('actor', 'route', 'target_doctype', 'target_name', 'sensitivity', 'outcome', 'rule')}, default=str)}")
         out[label] = {"not refused by the new layer": "ACCESS_OWNER_ONLY" not in body,
                       "one would_refuse row": len(rows) == 1,
@@ -121,12 +123,14 @@ def au_02():
 def au_07():
     """AU-07: sm2's attempt on the owner's account is one row (the owner guard's), not two."""
     owner = "Administrator"
+    info(f"AU-07 designated owner on this site: {designated_owner()!r}")
     before_a = names(event="control_change_refused")
     before_b = names(event=WOULD)
     sm = SESSIONS["sm2"]
     r = sm.put(f"{URL}/api/resource/User/{owner}", json={"mobile_no": "0100" + TAG}, timeout=120)
     a = new_rows(before_a, event="control_change_refused")
     b = [x for x in new_rows(before_b, event=WOULD) if x.get("target_name") == owner]
+    info(f"AU-07 sm2 PUT on {owner}: HTTP {r.status_code} body: {' '.join((r.text or '').split())[:400]}")
     R.check("AU07_one_row_per_attempt_on_the_owner_account", {"refused": r.status_code >= 400, "owner guard rows": len(a), "second would_refuse rows": len(b)},
             {"refused": True, "owner guard rows": 1, "second would_refuse rows": 0})
 
@@ -141,6 +145,7 @@ def byp_case():
     cls = bench_json("paris_erp.access_control.classify_user_ids", args=[[SM2, SM2.upper(), SM2.replace("@", "＠")]])
     R.check("BYPCASE05_user_id_variants_are_the_same_user", cls, [SM2, SM2, SM2])
     unknown = bench("paris_erp.access_control.canonical_doctype", args=["Sales Invoice"])
+    info(f"BYPCASE06 raw bench output for a doctype outside the registry: {unknown!r}")
     R.check("BYPCASE06_a_doctype_outside_the_registry_is_none", unknown in ("", "None"), True)
 
 
