@@ -42,3 +42,16 @@ Test defects fixed after this run: L02 KeyError (session of user "my" not opened
 been logged out by L01's password reset (so the Role Profile part did not run); G01 customer overview needs company; weasyprint not asserted
 (Chromium cannot start in CI); Bin SUM only recorded. Passed: M02 (upload_file method= fails with TypeError), M03 cmd encodings, G01, L03 child rows /
 delete / OAuth code for the owner refused. V01: one sale grows only GL Entry, PLE, Sales Invoice(+Item, Payment), SLE, Version: all covered.
+
+### Run 46334372077 (app df51ce1, regression=yes, tests @ 4665797) = rerun
+erpnext 13/0; paris_audit 145/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1; review10 13/1 (D01 only = R10-4, out of scope); RESULT paris_review11 pass=4 fail=6 not_tested=0 blocked=0.
+Reproduced (second run): L01 (login link -> SIGNED IN AS THE OWNER; GRANTED FIGURES; reset-password key -> update_password 403 but OWNER PASSWORD
+CHANGED), M01 (aliases: Administrator count 152 / Version 548 / Sales Register / Company open counts / goal graph; sm2 + Administrator Company print
+with history; blind cashier export with totals), T01 ((134, 30499.0) through Email Template / Print Format / Letter Head for sm2 and Administrator),
+T02 (Stock Ledger report 1781 rows + Prepared Report for Administrator).
+New in this run (L02 ran for the first time): Administrator inserts a bearer token for mx (allowed), merges mx into the owner
+(frappe.client.rename_doc merge=1: 200) -> mx's token acts as THE OWNER and the figures grant is accepted; sm2 merges my and mz into the owner (200);
+a User Permission sm2 made for mz is now on the owner (Company restriction). Owner roles unchanged; the owner still signs in.
+L03: child rows / delete / OAuth code for the owner refused; the Role Profile part did not run (the owner's session had expired, test defect, fixed).
+V01 PASS (one sale grows only doctypes already in VOLUME_DOCTYPES). G01 PASS. M02 / M03 PASS.

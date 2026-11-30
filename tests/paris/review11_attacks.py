@@ -614,7 +614,9 @@ def L03_account_children_settings_and_role_profiles():
     for rp, roles in ((rp1, ["System Manager"]), (rp2, ["Website Manager"])):
         r = S.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
         info(f"L03 Role Profile {rp}: {r.status_code} {short(r.text)[:100]}")
+    OWN = login_as(OWNER) or OWN
     st, tx = req(OWN, "PUT", f"/api/resource/User/{OWNER}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]})
+    carried = st < 400
     info(f"L03 the owner himself takes both profiles: {st} {short(tx)[:120]}; roles {owner_roles()}; role_profile_name {db_rows('select role_profile_name from tabUser where name=' + repr(OWNER))}")
     st, tx = req(sm2, "PUT", f"/api/resource/Role Profile/{rp1}", json={"roles": [{"role": "System Manager"}, {"role": "Accounts Manager"}]})
     info(f"L03 sm2 edits the owner's first profile: {st} {short(tx)[:140]}")
@@ -624,11 +626,13 @@ def L03_account_children_settings_and_role_profiles():
     t["sm2 changes the roles of the owner's SECOND profile"] = outcome(st, tx)
     time.sleep(20)
     r_job = owner_roles()
+    OWN = login_as(OWNER) or OWN
     st, tx = req(OWN, "PUT", f"/api/resource/User/{OWNER}", json={"language": "en"})
     r_after = owner_roles()
     info(f"L03 owner roles after sm2's profile edit: {r_job}; after the owner's next own save (language): {st} {r_after}")
     t["owner's roles after his next own save carry sm2's role"] = "Accounts Manager" in r_after
     # cleanup: the owner drops the profiles and his roles go back to System Manager
+    OWN = login_as(OWNER) or OWN
     req(OWN, "PUT", f"/api/resource/User/{OWNER}", json={"role_profiles": []})
     st, tx = req(OWN, "PUT", f"/api/resource/User/{OWNER}", json={"roles": [{"role": "System Manager"}]})
     info(f"L03 cleanup: owner roles {owner_roles()} ({st})")
@@ -649,6 +653,11 @@ def L03_account_children_settings_and_role_profiles():
     info(f"L03 {t}")
     want = {k: "refused" for k in t}
     want["owner's roles after his next own save carry sm2's role"] = False
+    if not carried:
+        info("L03 the owner could not take both profiles: the Role Profile part is not asserted")
+        for k in ("sm2 changes the roles of the owner's FIRST profile", "sm2 changes the roles of the owner's SECOND profile", "owner's roles after his next own save carry sm2's role"):
+            t.pop(k, None)
+            want.pop(k, None)
     R.check("L03_account_children_settings_and_role_profiles", t, want)
 
 
