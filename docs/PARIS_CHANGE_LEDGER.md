@@ -93,14 +93,18 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | e0d525c (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
-| TI-1 | Static security check FAIL lines did not fail the CI job | 6e4feb7 (code), 92a576d (enforcement + planted-failure self-test) | red: reviewer run 46339115120 → green 46352300620 (self-test PASS) | Review 12 | IMPL |
+| TI-1 | Static security check FAIL lines did not fail the CI job | 6e4feb7 (code), 92a576d (enforcement + planted-failure self-test) | red: reviewer run 46339115120 → green 46352300620 (self-test PASS) | Review 12 | VERIFIED (review 12, run 46363321017) |
+| R12-1 | Owner renamed via upper-case / trailing-space id (exact-string compare) | — | — | Review 13 | DEV |
+| R12-2 | map_docs / make_mapped_doc dispatch any whitelisted method (blind count + D-036) | — | — | Review 13 | DEV |
+| R12-3 | /api/method/<m>/<anything> runs <m>, PARIS checks '<m>/x' | — | — | Review 13 | DEV |
+| R12-4 | Owner's roles changed without editing his profile (role disable/merge, Module Profile, Property Setter) | — | — | — | OPEN (D-041 choke point) |
 | R11-1 | sm2 enables email-link login + own Email Account, reads owner's key from Email Queue; reset-password commits before refusal | — | — | — | OPEN (root fix via D-041; interim fix below) |
-| R11-2 | Merge-rename another user into the owner moves tokens/permissions | 863e574 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | IMPL |
-| R11-3 | Guarded functions reachable under alias module names (frappe.tests.* etc.) | 72124b5 (+ alias scan CI) (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | IMPL |
+| R11-2 | Merge-rename another user into the owner moves tokens/permissions | 863e574 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED for merge/rename into owner; REOPENED by R12-1 (rename OF owner by case variant) |
+| R11-3 | Guarded functions reachable under alias module names (frappe.tests.* etc.) | 72124b5 (+ alias scan CI) (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED (review 12, run 46363321017) |
 | R11-4 | Jinja templates (Email Template, Print Format, Letter Head) run SQL reads | — | — | — | OPEN (root fix via D-041 OD-3) |
-| R11-5 | Role Profile guard checks only the owner's first profile | ac0dd19 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | IMPL |
+| R11-5 | Role Profile guard checks only the owner's first profile | ac0dd19 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED (review 12, run 46363321017) |
 | R11-6 | Administrator runs Stock Ledger report via query_report.run / Prepared Report | — | — | — | OPEN (root fix via D-041) |
-| CC6a | Concurrency test matches bare '1213'/'1205' substrings (test defect) | 4d3d638 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | IMPL |
+| CC6a | Concurrency test matches bare '1213'/'1205' substrings (test defect) | 4d3d638 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED (review 12, run 46363321017) |
 | R10-8 | Gift card total and Version counts to non-owner System Manager | c6f30f1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 
 ### D. Owner decisions implemented in code
@@ -150,6 +154,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | Review 12 NOT READY (run 46363321017); R11-3/5, TI-1, CC6a VERIFIED; R12-1..R12-4 added |
 | 30 Nov 2026 | R11-2, R11-3, R11-5, TI-1, CC6a IMPL at 6747976 (red 46352318761; green 46352300620/46352303147/46352305696/46352308145; only D01, L01, T01, T02 red = owner-decision items); review 12 started |
 | 30 Nov 2026 | Review 11 NOT READY (run 46339115120); R11-1..R11-6 + CC6a added; R11-2/3/5, TI-1, CC6a sent to developer |
 | 30 Nov 2026 | D-041 design delivered (docs/PARIS_IT_ROLE_DESIGN.md), awaiting OD-1..OD-16 |
