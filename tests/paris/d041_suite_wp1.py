@@ -84,7 +84,9 @@ def schema():
 def au_08():
     s = seal_all()
     v = verify()
-    info(f"AU-08 seal {s}; verify {v}")
+    info(f"AU-08 seal {s}; verify {json.dumps({k: (x[:12] if isinstance(x, list) else x) for k, x in v.items()}, default=str)}")
+    for name in (v.get("bad_hash") or [])[:5]:
+        info(f"AU-08 bad row {name}: {json.dumps(sql('select * from `tabPARIS Audit Log` where name = %s', [name]), default=str)[:1500]}")
     R.check("AU08_the_chain_verifies_on_a_clean_day", {"ok": v.get("ok"), "bad_hash": v.get("bad_hash"), "missing": v.get("missing"), "unsealed": v.get("unsealed"),
                                                         "double": v.get("double"), "chain": v.get("chain")},
             {"ok": True, "bad_hash": [], "missing": [], "unsealed": [], "double": [], "chain": []})

@@ -110,7 +110,7 @@ def seal_pending(response=None, request=None, full=False):
             rows = [r for r in rows_between(cutoff, None) if (r["doctype"], r["name"]) not in sealed]
             seq, prev = last[0]["seq"] + 1, last[0]["seal_hash"]
         else:
-            rows, seq, prev = _rows_since(None), 0, GENESIS_PREV
+            rows, seq, prev = rows_between(None, None), 0, GENESIS_PREV
         if not rows and last:
             return {"status": "nothing"}
         entries = sorted(([r["doctype"], r["name"], r.get("row_hash") or content_hash(r["doctype"], r)] for r in rows), key=_order)

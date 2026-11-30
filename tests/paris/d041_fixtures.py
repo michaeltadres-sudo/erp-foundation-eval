@@ -60,7 +60,7 @@ def hold_chain_lock(seconds):
     """A separate database connection takes the sealer's named lock and keeps it for `seconds` (a stand-in for a slow sealer); returns the process."""
     cmd = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split() + [
         "exec", "-T", "backend", "bench", "--site", SITE, "execute", "frappe.db.sql", "--args",
-        json.dumps(["select get_lock(%s, 0), sleep(%s)", [f"paris_audit_chain:{SITE}", seconds]])]
+        repr(["select get_lock(%s, 0), sleep(%s)", [f"paris_audit_chain:{SITE}", seconds]])]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
@@ -72,9 +72,9 @@ def chain_lock_held():
 def bench(method, args=None, kwargs=None):
     a = ["exec", "-T", "backend", "bench", "--site", SITE, "execute", method]
     if args is not None:
-        a += ["--args", json.dumps(args)]
+        a += ["--args", repr(args)]          # bench execute evaluates both as Python literals: None / True, not null / true
     if kwargs is not None:
-        a += ["--kwargs", json.dumps(kwargs)]
+        a += ["--kwargs", repr(kwargs)]
     rc, out = compose(*a)
     lines = [x for x in out.strip().splitlines() if x.strip()]
     return lines[-1].strip() if lines else f"rc={rc}"
