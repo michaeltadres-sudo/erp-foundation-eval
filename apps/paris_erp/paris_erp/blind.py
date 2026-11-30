@@ -741,6 +741,15 @@ def caller_named_rule(user, cmd, path, fd, http):
         frappe.throw(_("[OWNER_ACCOUNT] {0} runs methods chosen by its caller; it is open to the designated owner account only.").format(what),
                      frappe.PermissionError, title=_("PARIS owner"))
     inner, args = _mcp_call() if path.startswith("/api/v2/mcp") else (None, None)
+    if inner or not path.startswith("/api/v2/mcp"):       # D-043: every call the owner makes through MCP / Flow is a PARIS Audit Log row too
+        from paris_erp import audit_log
+
+        try:
+            audit_log.log("caller_named_call", "(MCP / Flow)", (inner or what)[:140], reason=what,
+                          details={"control": "caller-named methods (MCP / Flow)", "via": what, "method": inner, "arguments": sorted((args or {}).keys())})
+            frappe.db.commit()  # nosemgrep: the record of a sensitive call is written before it runs
+        except Exception:  # noqa: BLE001
+            frappe.db.rollback()
     if inner:
         apply_rules(user, "", dict(args or {}), canonical_method(inner), http)
 
