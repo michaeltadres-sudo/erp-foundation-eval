@@ -174,8 +174,11 @@ def before_rename(doc, method=None, old=None, new=None, *a, **kw):
     if _skip():
         return
     old = old or doc.name
-    if protected(old):
-        check("rename to " + cstr(new), old)
+    # review 11 R11-2: the OLD and the NEW name. A merge into the owner (new = the owner) rewrites every link to the old user onto the owner by SQL
+    # (OAuth tokens, User Permissions, ...) without any validate: refused like a rename of the owner.
+    for account in (old, new):
+        if account and protected(account):
+            check(f"rename of {old} to {cstr(new)}" + (" (merge)" if kw.get("merge") or (a and a[0]) else ""), account)
 
 
 def after_rename(doc, method=None, old=None, new=None, *a, **kw):
