@@ -184,6 +184,9 @@ jobs:
           ok=$FW; echo "$out" | grep -q '^NONE' && ok=PASS
           echo "CHECK paris_audit alias_scan_every_alias_of_a_guarded_function_is_guarded=$ok expected=NONE actual=$out"
           [ "$ok" = PASS ]
+      - name: Independent review 12 attacks (R12-1 case variants of the owner id, R12-2 methods named in an argument, R12-3 router forms; tests/paris/review12_attacks.py, copied unchanged from paris-review12)
+        if: always()
+        run: python3 tests/paris/review12_attacks.py
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

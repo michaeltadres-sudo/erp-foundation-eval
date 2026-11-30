@@ -4882,6 +4882,117 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
 
 
 @test
+def R12_01_the_owner_is_the_same_account_however_his_id_is_typed():
+    """R12-1: MariaDB matches a user id case-insensitively (and ignores trailing spaces); owner_guard.protected compared the typed name EXACTLY, so
+    frappe.client.rename_doc with the owner's id in upper case, or with a trailing space, renamed his record and left the designation on a dead id.
+    Every identity comparison of a user id (owner_guard, is_owner, the figures grant) now resolves the stored name first and compares strip + casefold.
+    [REST for the rename; SERVER-CALL for the identity functions]"""
+    from erp_api import ADMIN_PW
+    tag = R8["tag"]
+    adm = login("Administrator", ADMIN_PW)
+    sm2 = R8["sm2"]
+    t = {}
+    for who, s_ in (("Administrator", adm), ("sm2", sm2)):
+        for label, typed in (("upper case", AOWN.upper()), ("trailing space", AOWN + " "), ("mixed case", AOWN.title())):
+            t[f"{who}: rename_doc of the owner, id in {label}"] = route(s_, "POST", "/api/method/frappe.client.rename_doc",
+                                                                       {"doctype": "User", "old_name": typed, "new_name": f"r12.{who[:3].lower()}.{tag}@test.example", "merge": 0})
+    renamed = [x["name"] for x in get_list("User", ["name"], {"name": ["like", f"r12.%.{tag}@test.example"]})]
+    if renamed:
+        for nm in renamed:
+            info(f"R12_01 the owner was renamed to {nm}: renamed back from the bench console: {bench('frappe.rename_doc', 'User', nm, AOWN)}")
+    t["the owner's record still has his id"] = bool(get_list("User", ["name"], {"name": AOWN})) and not renamed
+    for label, fn, arg, expect in (("protected(upper case id)", "paris_erp.owner_guard.protected", AOWN.upper(), "True"),
+                                   ("protected(id with a trailing space)", "paris_erp.owner_guard.protected", AOWN + " ", "True"),
+                                   ("protected(the exact id)", "paris_erp.owner_guard.protected", AOWN, "True"),
+                                   ("protected(another user)", "paris_erp.owner_guard.protected", R8["sm2_user"], "False"),
+                                   ("is_owner(upper case id)", "paris_erp.owner.is_owner", AOWN.upper(), "True"),
+                                   ("is_owner(another user)", "paris_erp.owner.is_owner", R8["sm2_user"], "False")):
+        rc, o = bench(fn, arg)
+        lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
+        t[f"identity: {label}"] = (rc == 0 and bool(lines) and lines[-1] == expect)
+    own = login(AOWN, PW[AOWN])
+    t["the owner signs in with his id afterwards"] = own is not None
+    want = {k: "OWNER_ACCOUNT" for k in t}
+    want["the owner's record still has his id"] = True
+    want["the owner signs in with his id afterwards"] = True
+    want.update({k: True for k in t if k.startswith("identity:")})
+    R.check("R12_01_the_owner_is_the_same_account_however_his_id_is_typed", t, want)
+
+
+SUM_SPEC12 = json.dumps([{"SUM": "paid_amount", "as": "s"}])
+
+
+@test
+def R12_02_a_method_named_in_an_argument_runs_under_the_rules_of_that_method():
+    """R12-2: frappe.model.mapper.map_docs / make_mapped_doc, frappe.desk.treeview.get_all_nodes and frappe.desk.search.search_widget / search_link
+    call a whitelisted method NAMED IN AN ARGUMENT with arguments taken from other parameters, so the rules keyed on the request (method, doctype,
+    field specs in fields / fieldname) saw a harmless dispatcher. The inner method now runs under the same rules, with its real arguments
+    (blind.inner_call): a blind cashier gets no total of his shift, Administrator and every non-owner no company figure, whatever the route. [REST]"""
+    from erp_api import ADMIN_PW
+    u, prof, cs = fresh_cashier(R8["tag"], "r12map")
+    adm = login("Administrator", ADMIN_PW)
+    sm2 = R8["sm2"]
+    flt = json.dumps({"pos_profile": prof, "docstatus": 1})
+    GV = "frappe.client.get_value"
+    forms = {
+        "map_docs get_value SUM": ("/api/method/frappe.model.mapper.map_docs", {"method": GV, "source_names": json.dumps(["Sales Invoice"]), "target_doc": SUM_SPEC12, "args": flt}),
+        "make_mapped_doc report run": ("/api/method/frappe.model.mapper.make_mapped_doc", {"method": "frappe.desk.query_report.run", "source_name": "Sales Register"}),
+        "get_all_nodes get_value SUM": ("/api/method/frappe.desk.treeview.get_all_nodes", {"doctype": "Sales Invoice", "label": "x", "parent": SUM_SPEC12, "tree_method": GV}),
+        "search_widget get_value SUM": ("/api/method/frappe.desk.search.search_widget", {"doctype": "Sales Invoice", "txt": SUM_SPEC12, "query": GV, "searchfield": "name"}),
+        "search_link get_value SUM": ("/api/method/frappe.desk.search.search_link", {"doctype": "Sales Invoice", "txt": SUM_SPEC12, "query": GV}),
+    }
+    t = {}
+    for who, s_ in (("cashier", cs), ("Administrator", adm), ("sm2", sm2)):
+        for label, (path, form) in forms.items():
+            t[f"{who}: {label}"] = route(s_, "POST", path, form)
+            t[f"{who}: {label} (cmd on /)"] = route(s_, "POST", "/", dict(form, cmd=path[len("/api/method/"):]))
+            t[f"{who}: {label} (v2)"] = route(s_, "POST", "/api/v2/method/" + path[len("/api/method/"):], form)
+    t["cashier: map_docs of a test-module method"] = route(cs, "POST", forms["map_docs get_value SUM"][0], dict(forms["map_docs get_value SUM"][1], method="frappe.tests.test_client.get_value"))
+    t["Administrator: map_docs of a test-module method"] = route(adm, "POST", forms["map_docs get_value SUM"][0], dict(forms["map_docs get_value SUM"][1], method="frappe.tests.test_client.get_value"))
+    t["Administrator: map_docs of a guarded method (query_report.run)"] = route(adm, "POST", forms["map_docs get_value SUM"][0], {
+        "method": "frappe.desk.query_report.run", "source_names": json.dumps(["Sales Register"]), "target_doc": json.dumps({"company": COMPANY}), "args": "{}"})
+    t["control: a legitimate mapper (Sales Order -> Sales Invoice) is not refused by PARIS"] = route(adm, "POST", "/api/method/frappe.model.mapper.make_mapped_doc", {
+        "method": "erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice", "source_name": "TEST-NOT-A-REAL-ORDER"}) not in ("BLIND_COUNT", "COMPANY_FIGURES", "TEST_MODULE", "OWNER_ACCOUNT")
+    want = {}
+    for k in t:
+        if k.startswith("cashier: map_docs of a test") or k.startswith("Administrator: map_docs of a test"):
+            want[k] = "TEST_MODULE"
+        elif k.startswith("control"):
+            want[k] = True
+        elif k.startswith("cashier"):
+            want[k] = "BLIND_COUNT"
+        else:
+            want[k] = "COMPANY_FIGURES"
+    R.check("R12_02_a_method_named_in_an_argument_runs_under_the_rules_of_that_method", t, want)
+
+
+@test
+def R12_03_the_method_is_resolved_as_the_router_resolves_it():
+    """R12-3: Frappe v1 runs /api/method/<m>/<anything> as <m> (method.split("/")[0]); the rules saw '<m>/<anything>', which names no rule. The method
+    is resolved with the router's own parsing rules, one test per router form, then by function identity. [REST]"""
+    from erp_api import ADMIN_PW
+    u, prof, cs = fresh_cashier(R8["tag"], "r12rt")
+    adm = login("Administrator", ADMIN_PW)
+    sm2 = R8["sm2"]
+    rep = {"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}
+    GC, DI, QR = "frappe.client.get_count", "frappe.core.doctype.data_import.data_import.get_count", "frappe.desk.query_report.run"
+    t = {}
+    for form_label, build in (("/api/method/<m>/x", lambda m: f"/api/method/{m}/x"), ("/api/v1/method/<m>/x", lambda m: f"/api/v1/method/{m}/x"),
+                              ("/api/method/<m>/a/b", lambda m: f"/api/method/{m}/a/b"), ("/api/method/<m>/ (trailing slash)", lambda m: f"/api/method/{m}/"),
+                              ("/api/v2/method/<m>", lambda m: f"/api/v2/method/{m}"), ("/api/v1/method/<m>", lambda m: f"/api/v1/method/{m}")):
+        for who, s_, m, form, label in (("Administrator", adm, GC, {"doctype": "Sales Invoice"}, "Sales Invoice count"),
+                                        ("Administrator", adm, DI, {"doctype": "Version"}, "Version count via the data_import alias"),
+                                        ("Administrator", adm, QR, rep, "Sales Register"),
+                                        ("sm2", sm2, DI, {"doctype": "Version"}, "Version count via the data_import alias"),
+                                        ("cashier", cs, QR, dict(rep, report_name="POS Register"), "POS Register")):
+            t[f"{who}: {label} via {form_label}"] = route(s_, "POST", build(m), form)
+    t["Administrator: impersonate the owner via /api/method/<m>/x"] = route(adm, "POST", "/api/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
+    t["Administrator: impersonate the owner via /api/v1/method/<m>/x"] = route(adm, "POST", "/api/v1/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
+    want = {k: ("BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
+    R.check("R12_03_the_method_is_resolved_as_the_router_resolves_it", t, want)
+
+
+@test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
     install's rule (owner not designated: only Administrator is the owner)."""
