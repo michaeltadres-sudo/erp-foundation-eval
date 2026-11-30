@@ -5055,6 +5055,85 @@ def R13_01_mcp_and_flow_are_open_to_the_designated_owner_only():
 
 
 @test
+def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
+    """D-041 WP1 (plan AU-15): 16 sales at once in two branches, each writing its own exceptional_discount audit row inside the sale's
+    transaction, run (a) with nothing else going on and (b) while a separate connection holds the audit sealer's lock and the sealer is
+    asked to run. No sale fails, none waits for the lock (the sealer is outside the sale transaction and never waits), the mean latency
+    stays within +10% of (a) plus 0.25 s of noise, and afterwards every row is in exactly one seal and the chain verifies."""
+    import d041_fixtures as F
+    tag = secrets.token_hex(3)
+    am2, pm2, n = "aud.manager2@test.example", "TEST AUDIT BR5 M", 8
+    PW[am2] = PW[AM1]
+    ensure_user(am2, CASHIER_ROLES + [APPROVER_ROLE], PW[am2])
+    ensure_profile(pm2, W2, [am2], am2)
+    if not get_list("POS Opening Entry", ["name"], {"user": am2, "status": "Open", "docstatus": 1}):
+        open_shift(pm2, login(am2, PW[am2]), am2)
+    branches = ((PM, W, AM1), (pm2, W2, am2))
+
+    def skus(whs):
+        bins = [b for b in get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(whs), "actual_qty": [">=", 4]}) if b["item_code"] in PRICE]
+        return [b["item_code"] for b in sorted(bins, key=lambda b: (-b["actual_qty"], b["item_code"]))][:n]
+    items = {w: skus(w) for _, w, _ in branches}
+
+    def phase(label):
+        jobs = [(prof, whs, mail, sku) for prof, whs, mail in branches for sku in items[whs]]
+        sess = [login(mail, PW[mail]) for _, _, mail, _ in jobs]
+        gate, out = threading.Barrier(len(jobs)), [None] * len(jobs)
+
+        def go(k):
+            prof, whs, mail, sku = jobs[k]
+            gate.wait()
+            t0 = time.monotonic()
+            try:
+                inv, err = online_sale(sess=sess[k], profile=prof, warehouse=whs, disc=20, sku=sku,
+                                       reason=f"TEST AU15 {label} {tag} regular customer sale number {k} with a small stain on the sleeve")
+            except Exception as e:  # noqa: BLE001
+                inv, err = None, f"error {e}"
+            out[k] = (round(time.monotonic() - t0, 2), inv, err, mail)
+        threads = [threading.Thread(target=go, args=(k,)) for k in range(len(jobs))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return out
+
+    seq0 = (F.sql("select max(seq) as s from `tabPARIS Audit Seal`") or [{}])[0].get("s")
+    base = phase("baseline")
+    proc = F.hold_chain_lock(45)
+    for _ in range(30):
+        if F.chain_lock_held():
+            break
+        time.sleep(1)
+    held = F.chain_lock_held()
+    busy = F.bench_json("paris_erp.audit_chain.seal_pending").get("status")
+    loaded = phase("loaded")
+    still_held = F.chain_lock_held()
+    proc.wait(timeout=120)
+    sealed = F.bench_json("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    mean = lambda xs: sum(x[0] for x in xs) / len(xs)  # noqa: E731
+    mb, ml = mean(base), mean(loaded)
+    info(f"AU15 baseline mean {mb:.2f}s max {max(x[0] for x in base):.2f}s; loaded mean {ml:.2f}s max {max(x[0] for x in loaded):.2f}s (ratio {ml / mb:.2f}); lock held at start {held}, still held after the sales {still_held}; seal during the hold: {busy}; after: {sealed}")
+    invs = [x[1] for x in loaded if x[1]]
+    rows = get_list("PARIS Audit Log", ["name", "actor", "route"], {"event": "exceptional_discount", "reference_name": ["in", invs or ["-"]]})
+    seals = F.sql("select seq, `rows` from `tabPARIS Audit Seal` where seq > %s", [seq0 if seq0 is not None else -1])
+    count = {r["name"]: 0 for r in rows}
+    for sl in seals:
+        for entry in json.loads(sl["rows"] or "[]"):
+            if entry[1] in count:
+                count[entry[1]] += 1
+    v = F.bench_json("paris_erp.audit_chain.verify_day", args=[F.bench("frappe.utils.today")])
+    t = {"baseline sales created": sum(1 for x in base if x[1]), "loaded sales created": sum(1 for x in loaded if x[1]), "the lock was held during the loaded sales": held and still_held,
+         "the sealer reports busy and does not wait": busy, "no sale waited for the lock (max < 10 s)": max(x[0] for x in loaded) < 10,
+         "mean latency within +10% (+0.25 s)": ml <= mb * 1.10 + 0.25, "audit rows of the loaded sales": len(rows),
+         "each row is in exactly one seal": sorted(set(count.values())), "rows name the manager and the request": all(r.get("actor") in (AM1, am2) and str(r.get("route") or "").startswith("POST /api/method/") for r in rows),
+         "chain verifies": v.get("ok")}
+    R.check("AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes", t, {
+        "baseline sales created": 2 * n, "loaded sales created": 2 * n, "the lock was held during the loaded sales": True, "the sealer reports busy and does not wait": "busy",
+        "no sale waited for the lock (max < 10 s)": True, "mean latency within +10% (+0.25 s)": True, "audit rows of the loaded sales": 2 * n,
+        "each row is in exactly one seal": [1], "rows name the manager and the request": True, "chain verifies": True})
+
+
+@test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
     install's rule (owner not designated: only Administrator is the owner)."""

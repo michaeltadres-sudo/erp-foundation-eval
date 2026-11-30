@@ -56,6 +56,19 @@ def compose(*args):
     return p.returncode, (p.stdout + p.stderr)
 
 
+def hold_chain_lock(seconds):
+    """A separate database connection takes the sealer's named lock and keeps it for `seconds` (a stand-in for a slow sealer); returns the process."""
+    cmd = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split() + [
+        "exec", "-T", "backend", "bench", "--site", SITE, "execute", "frappe.db.sql", "--args",
+        json.dumps(["select get_lock(%s, 0), sleep(%s)", [f"paris_audit_chain:{SITE}", seconds]])]
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def chain_lock_held():
+    rows = sql("select is_used_lock(%s) as holder", [f"paris_audit_chain:{SITE}"])
+    return bool(rows and rows[0].get("holder"))
+
+
 def bench(method, args=None, kwargs=None):
     a = ["exec", "-T", "backend", "bench", "--site", SITE, "execute", method]
     if args is not None:
@@ -73,6 +86,12 @@ def bench_json(method, args=None, kwargs=None):
         return json.loads(out)
     except ValueError:
         return {"unparsed": out[:300]}
+
+
+def sql(query, values=None):
+    """A SELECT (as dicts) or a write through bench; [] when nothing comes back (bench prints nothing for an empty result)."""
+    out = bench_json("frappe.db.sql", args=[query, values or []], kwargs={"as_dict": 1})
+    return out if isinstance(out, list) else []
 
 
 def audit_rows(**filters):
@@ -117,6 +136,8 @@ def fixture_write(doctype, name, values, session=None, url="http://localhost:808
 def selftest():
     from common import Report
 
+    from erp_api import S as S_, URL as URL_
+
     R = Report("paris_d041")
     # RFC 6238 appendix B, SHA-1, secret "12345678901234567890", T = 59 s: 94287082 (8 digits) -> the 6-digit code is 287082
     rfc = base64.b32encode(b"12345678901234567890").decode()
@@ -129,8 +150,11 @@ def selftest():
     rows = audit_rows(event="control_change_refused")
     R.check("H05_audit_rows_read_through_bench", isinstance(rows, list) and all(isinstance(r, dict) for r in rows), True)
     own = designated_owner()
-    R.check("H06_designated_owner_is_none_or_an_account", own is None or "@" in own, True)
-    from erp_api import S, URL
+    raw = bench("frappe.db.get_single_value", args=[SETTINGS, "owner_account"])
+    via_rest = (S_.get(f"{URL_}/api/resource/PARIS Settings/PARIS Settings", timeout=60).json().get("data") or {}).get("owner_account")
+    print(f"INFO paris_d041 designation probe: bench raw {raw!r}, helper {own!r}, REST read as Administrator {via_rest!r}", flush=True)
+    R.check("H06_designated_owner_helper_agrees_with_the_REST_read", own, via_rest or None)
+    S, URL = S_, URL_
 
     tag = uuid.uuid4().hex[:8]
     td = S.post(f"{URL}/api/resource/ToDo", json={"description": f"d041 harness {tag}"}, timeout=60).json()["data"]["name"]
