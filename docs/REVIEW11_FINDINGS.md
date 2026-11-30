@@ -63,3 +63,63 @@ answered "Invalid client_id" (sm2's token path not obtained; not needed: sm2 can
 L03 Role Profile (first run where the owner really carried two profiles, role_profile_name = RP1): sm2 editing RP1 refused [OWNER_ACCOUNT]; sm2
 editing RP2 accepted (200); owner's roles unchanged at once; after the owner's next own save (language) his roles are
 ['Accounts Manager', 'System Manager', 'Website Manager'] (Accounts Manager added by sm2). To be confirmed by the final run.
+
+### FINAL run 46339115120 (app df51ce18b6311853b2b64bac399c98e9a179c856, regression=yes, tests @ 245bc36)
+erpnext 13/0; paris_audit 145/0/9; review2 16/0; review3 11/0; review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0;
+review9 15/0/1; review10 13/1 (D01 = R10-4 only, out of scope); RESULT paris_review11 pass=4 fail=6 not_tested=0 blocked=0.
+Static job 141586304443 (concluded success): CHECK paris_review11 TI1_static_fail_fails_the_step=FAIL (FAIL lines 1, step exit code 0).
+Every FAIL below is reproduced in at least two runs (L01/M01/T01/T02: 46332651985, 46334372077, 46339115120; L02: 46334372077, 46337370972,
+46339115120; L03 role-profile part: 46337370972, 46339115120).
+
+## CC6a_failure_next_to_success (paris-erp run 46328264236): test defect, not a concurrency defect
+In the failing run both requests ended with their business outcome: the bad closing was refused with the validation message ("expected amount 820.0
+does not match the server's 720.0"), the good closing was submitted with exactly 1 JE, all_je_delta 1 - a deadlock would have made one of them fail with
+MariaDB 1213 instead. No "Deadlock" / 1213 / 1205 text appears anywhere else in the job log (server-errors step included). has_deadlock() looks for
+the substrings "1213" and "1205" in str(out), and out holds the WHOLE good closing document (timestamps with microseconds, amounts) and 500 characters
+of the bad request's traceback: any of those digits can contain 1213 / 1205. Fix: match the error type (frappe.QueryDeadlockError / "Deadlock found"),
+not bare numbers, and only in the failed request's error text.
+
+## Findings (ranked)
+1. CRITICAL (R10-1/R10-3) L01 email login link: a non-owner System Manager signs in AS the owner. sm2 POST /api/resource/Email Account (outgoing,
+   no_smtp_authentication, unreachable server: saved without a connection test), PUT System Settings login_with_email_link=1 (accepted, no PARIS row);
+   guest POST frappe.www.login.send_login_link {email: owner}; sm2 GET /api/resource/Email Queue (message like %login_via_key%) -> key; guest GET
+   /api/method/frappe.www.login.login_via_key?key=K -> 302, session user = the owner (not an impersonation); POST PARIS Figures Grant accepted, the grant
+   row names the owner. No User document is saved, so owner_guard never runs.
+   Same family: guest reset_password(owner) -> sm2 reads /update-password?key=K in Email Queue -> guest update_password(key) answers 403 [OWNER_ACCOUNT]
+   yet the new password IS committed (frappe.utils.password.update_password -> clear_sessions -> delete_session commits before reset_user_data saves the
+   User), sign-in with the new password works. The refusal is logged but ineffective.
+2. CRITICAL (R10-3) L02 merge-rename into the owner: owner_guard.before_rename checks only the OLD name. Administrator inserts an OAuth Bearer Token for
+   a throw-away user mx (allowed), POST frappe.client.rename_doc {doctype: User, old_name: mx, new_name: <owner>, merge: 1} -> 200; Frappe rewrites every
+   Link to mx by SQL, so the token now belongs to the owner: Authorization: Bearer acts as the owner, figures grant accepted. sm2 can merge any user into
+   the owner too (200 x2), carrying over that user's User Permissions (a Company restriction now on the owner) and tokens/codes.
+3. HIGH (R10-2) M01 the same whitelisted function under another module name: every name-keyed rule (before_request) and every
+   override_whitelisted_methods wrapper is skipped. 12 aliases in frappe 16.60.2 / erpnext 16.60.0 (AST scan). Measured, canonical refused in the same
+   run: Administrator -> Sales Invoice count (frappe.core.doctype.data_import.data_import.get_count), Version count, full Sales Register
+   (frappe.utils.print_format.run), Company open counts (frappe.tests.test_dashboard_connections.get_open_count), monthly sales graph
+   (frappe.tests.test_goal...); sm2 and Administrator -> Company print with transactions_annual_history (frappe.tests.test_printview.get_html_and_style);
+   blind cashier with an open shift -> CSV export of his invoices with paid amounts and the totals row (frappe.tests.test_reportview.export_query).
+4. HIGH (R10-5 / D-036) T01 Jinja frappe.db.sql: sm2 (System Manager only) and Administrator create an Email Template / Print Format / Letter Head whose
+   text is {{ frappe.db.sql("select count(*), sum(paid_amount) from `tabSales Invoice` where docstatus = 1") }} and get the company count and paid
+   total rendered back: get_email_template, /printview of a ToDo with that format, render_letterhead_for_print -> ((134, 30499.0),) = the books.
+5. MEDIUM (R10-1) L03 Role Profile cascade with two profiles: validate_role_profile compares only role_profile_name (= the FIRST profile). The owner
+   carries RP1 + RP2; sm2 editing RP1 is refused, editing RP2 (add Accounts Manager) is accepted; the owner's roles change at his next own save
+   (['Accounts Manager', 'System Manager', 'Website Manager']). The background cascade itself is refused (no row written in a job).
+6. MEDIUM (R10-5 / R10-8) T02 Stock reports: Administrator runs Stock Ledger (1781 rows, every sale's movement company-wide) through query_report.run
+   and through a REST Prepared Report + download_attachment, while counts over Stock Ledger Entry are refused to him. _report_blocked covers only
+   Accounts / Selling modules and MONEY_DOCTYPES, not VOLUME_DOCTYPES.
+7. TEST INTEGRITY TI-1 (not fixed): audit_static.py ends with sys.exit(0) and the step ends with `grep ... || true`; a static CHECK FAIL never fails
+   the job (proved in CI, see the final run). Other suites exit 1 on a FAIL (common.Report.finish, aggregate_scan_check.py, workflow CHECK lines).
+8. TEST (low) the R10_02 print assertion removed in e243346 is not covered by R10_05 (different route); it is covered by review 10 X01 (passing).
+9. TEST (low) CC6a: false deadlock detection (above).
+
+Recorded, not asserted: sm2 changes the global sign-in settings that govern the owner's login (bypass_2fa_for_retricted_ip_users, enable_password_policy,
+login_with_email_link, allow_login_using_mobile_number): accepted, no PARIS row. Administrator SUM(actual_qty) of Bin answered.
+Passed: M02 (upload_file method= dispatch fails with TypeError), M03 (JSON / query / duplicated / spaced / list / multipart cmd), V01 (one sale grows only
+doctypes already in VOLUME_DOCTYPES), G01 (branch manager: other branch's customer billing / overview / with_childnames), L03 child rows (Has Role,
+User Social Login, User Email, User Role Profile), delete of the owner, OAuth Authorization Code for the owner: refused. Regression review2..10 green
+except review10 D01 (R10-4, out of scope).
+Not tested: LDAP / Social Login Key mapping onto the owner (external provider needed; first social login saves the owner's User -> refused by code
+reading, unless the owner already has a row for that provider); OAuth Client redirect change for a client the owner uses (needs the owner to
+authorise); sm2's own authorization-code token (authorize answered Invalid client_id; Administrator path proved the merge); weasyprint.download_pdf
+(Chromium does not start in CI); System Console / Server Script (sm2 has no Server Script permission: 403); socket.io routes.
+Verdict for this round's scope (excluding R10-4): NOT READY.
