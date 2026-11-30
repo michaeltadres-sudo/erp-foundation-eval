@@ -86,14 +86,15 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R9-5 | before_request skipped on the legacy cmd route | 7b80ee6 (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-2 |
 | R9-6 | download_template exports invoice rows to a blind cashier | 2cce97e (tests ffd4034) | same | Review 10 (run 46322418929) | REOPENED by R10-7 |
 
-| R10-1 | Owner account takeover via reset_password_key written by non-owner System Manager/Administrator | — | — | Review 11 | OPEN |
-| R10-2 | cmd= on an /api/ path skips before_request rules | — | — | Review 11 | OPEN |
-| R10-3 | Administrator inserts an OAuth Bearer Token for the owner | — | — | Review 11 | OPEN |
+| R10-1 | Owner account takeover via reset_password_key written by non-owner System Manager/Administrator | 051a67a (allow-list on the owner record; also covers R10-3) (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
+| R10-2 | cmd= on an /api/ path skips before_request rules | e243346 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
+| R10-3 | Administrator inserts an OAuth Bearer Token for the owner | 051a67a (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords, then reads figures (design) | — | — | — | OWNER DECISION |
-| R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | — | — | Review 11 | OPEN |
-| R10-6 | linked_with leaks other-branch counts and names | — | — | Review 11 | OPEN |
-| R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | — | — | Review 11 | OPEN |
-| R10-8 | Gift card total and Version counts to non-owner System Manager | — | — | Review 11 | OPEN |
+| R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | e0d525c (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
+| R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
+| R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
+| TI-1 | Static security check FAIL lines did not fail the CI job (no_sql_built_from_variable_text FAILed at shift_guard.py:83 in accepted run 46311895928 unnoticed by the developer and the lead) | 6e4feb7 fixes the code; job enforcement pending | — | Review 11 | DEV |
+| R10-8 | Gift card total and Version counts to non-owner System Manager | c6f30f1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 
 ### D. Owner decisions implemented in code
 
@@ -141,5 +142,6 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-039: ARCH-1..ARCH-9 recorded (approved / deferred) |
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
+| 30 Nov 2026 | R10-1..3, 5..8 IMPL at df51ce1 (red 46325046555, green 46328261418/46329329075/46328266513/46328268867; only review10 D01 = R10-4 red); TI-1 recorded; review 11 started |
 | 30 Nov 2026 | Review 10 NOT READY (run 46322418929); R9-1, R9-3, ARCH-1, ARCH-6 VERIFIED; R9-2/4/5/6 and D36 REOPENED; R10-1..R10-8 added |
 | 30 Nov 2026 | Round delivered at paris-audit c3da39c (R9-1..6, D-036, ARCH-1, ARCH-6 → IMPL); runs 46311895928/46311902884/46311909250/46311916714 verified by the lead; review 10 started |
