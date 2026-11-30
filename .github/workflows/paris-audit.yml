@@ -157,6 +157,14 @@ jobs:
         run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: Allow the many TEST users the suites create (Frappe throttles user creation at 60 an hour by default)
         run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
+      - name: "D-041 WP0: site config admin_login_ips = the Docker gateway (CI only; production keeps it empty, OD-10). Nothing reads it before WP3"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          echo "INFO paris_d041 docker network $net gateway $gw"
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.get_site_config | tr -d '\r' | tail -1 | grep -o "admin_login_ips[^,}]*" | sed 's/^/INFO paris_d041 site config: /'
       - name: Load dataset through the API and verify
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
@@ -219,6 +227,19 @@ jobs:
         env:
           R13_ONLY: ${{ inputs.only }}
         run: python3 tests/paris/review13_attacks.py
+      - name: "D-041 WP0: harness self-check (tests/paris/d041_fixtures.py)"
+        if: always()
+        run: python3 tests/paris/d041_fixtures.py
+      - name: "D-041 / D-042 suites (tests/paris/d041_suite_*.py; none exist in WP0, each later work package adds its own)"
+        if: always()
+        run: |
+          n=0
+          for f in tests/paris/d041_suite_*.py; do
+            [ -e "$f" ] || continue
+            n=$((n+1)); echo "INFO paris_d041 running $f"; python3 "$f" || rc=1
+          done
+          echo "INFO paris_d041 suites found: $n"
+          [ -z "${rc:-}" ]
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |
