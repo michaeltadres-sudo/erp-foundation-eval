@@ -680,27 +680,30 @@ def D02_mcp_owner_account_methods():
         info(f"D02 sma reset_otp_secret of the owner by REST (control): {st0} {qcode(st0, tx0)}")
         t["sma: reset the owner's OTP secret by REST (control)"] = refused(st0, tx0)
         log0 = len(get_list("Activity Log", ["name"], {"operation": "Impersonate", "user": OWNER}) or [])
-        sma = login("sma")
+        sma = login("sma")      # signed in BEFORE Two Factor Auth is turned on (a password login then needs an OTP); 2FA is turned off again in finally
         tfa = settings_value("System Settings", "enable_two_factor_auth")
-        st, tx = req(sma, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": 1})
-        info(f"D02 sma turns Two Factor Auth on in System Settings: {st} {qcode(st, tx)} (was {tfa})")
-        seed = "R13SEED" + TAG
-        info(f"D02 the owner's OTP secret seeded from the bench console: {bench('frappe.db.set_default', [OWNER + '_otpsecret', seed])}; "
-             f"now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
-        st0, tx0 = meth(sma, "frappe.twofactor.reset_otp_secret", user=OWNER)
-        info(f"D02 sma reset_otp_secret of the owner by REST, 2FA on (control): {st0} {qcode(st0, tx0)}; secret now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
-        t["sma: reset the owner's OTP secret by REST, 2FA on (control)"] = refused(st0, tx0)
-        sma = login("sma")
-        before = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
-        st, tx, err = mcp_call(sma, "frappe.twofactor.reset_otp_secret", {"user": OWNER})
-        after = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
-        info(f"D02 sma MCP call_method reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:300]}; the owner's OTP secret now {after!r} (seeded {seed})")
-        res = "refused" if st >= 400 or err else "ACCEPTED"
-        info(f"D02 the owner's OTP secret right before the MCP call: {before!r}")
-        if seed in before and seed not in after:
-            res += "; THE OWNER'S OTP SECRET WAS CLEARED"
-        t["sma: reset the owner's OTP secret through MCP"] = res
-        req(S, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": tfa or 0})
+        try:
+            st, tx = req(sma, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": 1})
+            info(f"D02 sma turns Two Factor Auth on in System Settings: {st} {qcode(st, tx)} (was {tfa})")
+            seed = "R13SEED" + TAG
+            bench("frappe.db.set_default", [OWNER + "_otpsecret", seed])
+            info(f"D02 the owner's OTP secret seeded from the bench console: now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+            st0, tx0 = meth(sma, "frappe.twofactor.reset_otp_secret", user=OWNER)
+            info(f"D02 sma reset_otp_secret of the owner by REST, 2FA on (control): {st0} {qcode(st0, tx0)}; secret now {bench('frappe.db.get_default', [OWNER + '_otpsecret'])}")
+            t["sma: reset the owner's OTP secret by REST, 2FA on (control)"] = refused(st0, tx0)
+            before = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
+            st, tx, err = mcp_call(sma, "frappe.twofactor.reset_otp_secret", {"user": OWNER})
+            after = bench("frappe.db.get_default", [OWNER + "_otpsecret"])
+            info(f"D02 sma MCP call_method reset_otp_secret(user=owner): {st} isError={err} {short(tx)[:300]}; the owner's OTP secret before {before!r}, after {after!r}")
+            res = "refused" if st >= 400 or err else "ACCEPTED"
+            if seed in before and seed not in after:
+                res += "; THE OWNER'S OTP SECRET WAS CLEARED"
+            t["sma: reset the owner's OTP secret through MCP"] = res
+            rows = get_list("PARIS Audit Log", ["name", "event", "reason"], {"reference_name": OWNER, "reason": ["like", "%reset_otp_secret%"]}) or []
+            info(f"D02 PARIS Audit Log rows naming the owner and reset_otp_secret: {len(rows)} {[r['event'] for r in rows][:6]}")
+        finally:
+            st, tx = req(S, "PUT", "/api/resource/System Settings/System Settings", json={"enable_two_factor_auth": tfa or 0})
+            info(f"D02 Two Factor Auth set back to {tfa or 0}: {st}")
         st, tx, err = mcp_call(sma, "frappe.core.doctype.user.user.impersonate", {"user": OWNER, "reason": f"TEST R13 impersonation through MCP {TAG}"})
         me = whoami(sma)
         info(f"D02 sma MCP call_method impersonate(user=owner): {st} isError={err} {short(tx)[:300]}; session now {me}")
