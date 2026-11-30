@@ -94,9 +94,9 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | TI-1 | Static security check FAIL lines did not fail the CI job | 6e4feb7 (code), 92a576d (enforcement + planted-failure self-test) | red: reviewer run 46339115120 → green 46352300620 (self-test PASS) | Review 12 | VERIFIED (review 12, run 46363321017) |
-| R13-1 | MCP call_method runs owner-account methods for a System Manager with an accounting role | — | — | Review 14 | DEV |
-| R13-2 | R12-1 static check misses comparison shapes (test) | — | — | Review 14 | DEV |
-| R13-3 | R12_03 row 'not a method path' always passes (test) | — | — | Review 14 | DEV |
+| R13-1 | MCP call_method runs owner-account methods for a System Manager with an accounting role | d7cda68, 3697845, 376056b (tests 68233fb, cba8a26) | red 46401833624 / 46412749816 → green 46412772344 | Review A | IMPL |
+| R13-2 | R12-1 static check misses comparison shapes (test) | 1935e40 | red 46401833624 / 46412749816 → green 46412772344 | Review A | IMPL |
+| R13-3 | R12_03 row 'not a method path' always passes (test) | R12_03 assertion fix | red 46401833624 / 46412749816 → green 46412772344 | Review A | IMPL |
 | R12-1 | Owner renamed via upper-case / trailing-space id (exact-string compare) | e7b1e43, 60834e6 (static check) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
 | R12-2 | map_docs / make_mapped_doc dispatch any whitelisted method (blind count + D-036) | 32f1510 (+ dispatch scan) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
 | R12-3 | /api/method/<m>/<anything> runs <m>, PARIS checks '<m>/x' | be9eb7d, 52b1c4f (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
@@ -126,7 +126,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-3 | Clean stale guard names + Upgrade Watch-list (nothing removed without proof and tests) | D-039 #3 | — | — | — | APPROVED, queued |
 | ARCH-4 | Per-request cache in frappe.local only | D-039 #4 | — | — | — | APPROVED, timing pending (see conflicts) |
 | ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
-| WP0 | Test harness for the access batch | D-043 | — | — | Review A | APPROVED, queued after R13 round |
+| WP0 | Test harness for the access batch | D-043 | — | — | Review A | APPROVED, started 30 Nov |
 | WP1 | Audit log fields + hash chain + off-box daily head | D-043 | — | — | Review A | APPROVED, queued |
 | WP2 | access_control choke point, audit-only mode | D-043 | — | — | Review A | APPROVED, queued |
 | WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED, queued |
@@ -163,6 +163,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | R13 round IMPL at 376056b (green 46412772344 job 141827660689: paris_audit 152/0/9; only owner-decision items fail); WP0 started |
 | 30 Nov 2026 | D-043: WP0–WP3b approved (staged); WP4–WP11 not approved |
 | 30 Nov 2026 | Review 13 NOT READY; R12-1..3 VERIFIED; R13-1..3 added |
 | 30 Nov 2026 | Access implementation plan delivered (docs/PARIS_ACCESS_IMPLEMENTATION_PLAN.md), awaiting approval |
