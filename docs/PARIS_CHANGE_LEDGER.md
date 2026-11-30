@@ -126,8 +126,8 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | ARCH-3 | Clean stale guard names + Upgrade Watch-list (nothing removed without proof and tests) | D-039 #3 | — | — | — | APPROVED, queued |
 | ARCH-4 | Per-request cache in frappe.local only | D-039 #4 | — | — | — | APPROVED, timing pending (see conflicts) |
 | ARCH-5 | Cashier bootstrap: stop full-company customer-balance scan; keep accuracy, sync, offline | D-039 #5 | — | — | — | APPROVED, timing pending (see conflicts) |
-| WP0 | Test harness for the access batch | D-043 | — | — | Review A | APPROVED, started 30 Nov |
-| WP1 | Audit log fields + hash chain + off-box daily head | D-043 | — | — | Review A | APPROVED, queued |
+| WP0 | Test harness for the access batch (tests/paris/d041_fixtures.py, 3 workflow steps) | D-043 | 8e53f42 | no red by design; green 46417685967 (job 141844458860: paris_audit 152/0/9, paris_d041 7/0/1 — H08 owner 2FA session NOT TESTED until WP3b) | Review A | IMPL |
+| WP1 | Audit log fields + hash chain + off-box daily head | D-043 | — | — | Review A | APPROVED, started 30 Nov |
 | WP2 | access_control choke point, audit-only mode | D-043 | — | — | Review A | APPROVED, queued |
 | WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED, queued |
 | WP3b | Fresh 2FA for owner security changes (OD-7) | D-043 | — | — | Review A | APPROVED, queued |
@@ -163,6 +163,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | WP0 IMPL at 8e53f42; WP1 started |
 | 30 Nov 2026 | R13 round IMPL at 376056b (green 46412772344 job 141827660689: paris_audit 152/0/9; only owner-decision items fail); WP0 started |
 | 30 Nov 2026 | D-043: WP0–WP3b approved (staged); WP4–WP11 not approved |
 | 30 Nov 2026 | Review 13 NOT READY; R12-1..3 VERIFIED; R13-1..3 added |
