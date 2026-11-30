@@ -268,7 +268,59 @@ RESOURCE_PREFIXES = ("/api/resource/", "/api/v1/resource/", "/api/v2/document/",
 METHOD_PREFIXES = ("/api/method/", "/api/v1/method/", "/api/v2/method/")
 
 
+_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+$")
+_CANONICAL = {}
+
+
+def is_test_module(cmd):
+    """Review 11 R11-3: a method of a test module (frappe.tests.*, erpnext.tests.*, anything.test_*) is not a route for anybody: those modules ship in the
+    image and import (so alias) whitelisted functions of the real modules."""
+    parts = (cmd or "").split(".")[:-1]
+    return any(p in ("tests", "test") or p.startswith("test_") for p in parts)
+
+
+def guarded_names():
+    """Every method name any PARIS rule is keyed on (before_request rules and override_whitelisted_methods wrappers)."""
+    from paris_erp import overrides
+
+    names = set(BLOCKED_METHODS) | set(SERVER_AGGREGATE_METHODS) | set(REPORT_METHODS) | set(PRINT_LAYER_METHODS) | set(OWNER_ONLY_METHODS) | set(COMPANY_BALANCE_METHODS)
+    names |= set(DOCTYPE_AGG_METHODS) | set(DATA_EXPORT_METHODS) | set(REPORT_ATTACHMENT_METHODS) | set(CLOSING_HELPERS) | set(G.BRANCH_REFUSED_METHODS)
+    names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
+    return names
+
+
+def canonical_method(name):
+    """Review 11 R11-3: the guarded method Frappe will really run for `name`. frappe.get_attr('<module>.<name>') returns the SAME function object for a
+    whitelisted function imported into another module (data_import.get_count is reportview.get_count, print_format.run is query_report.run, ...), so
+    the rules follow the function object: the name of the guarded method that is that function, else `name` unchanged."""
+    if not name or not _NAME.match(name):
+        return name
+    if name in _CANONICAL:
+        return _CANONICAL[name]
+    result = name
+    try:
+        if name.split(".")[0] in frappe.get_installed_apps() and not is_test_module(name):
+            if "functions" not in _CANONICAL:
+                table = {}
+                for n in sorted(guarded_names()):
+                    try:
+                        table.setdefault(frappe.get_attr(n), n)
+                    except Exception:  # noqa: BLE001  (a name this version of the apps does not have)
+                        continue
+                _CANONICAL["functions"] = table
+            result = _CANONICAL["functions"].get(frappe.get_attr(name), name)
+    except Exception:  # noqa: BLE001  (not a function of an installed app: Frappe refuses the call itself)
+        result = name
+    _CANONICAL[name] = result
+    return result
+
+
 def method_of(path, fd):
+    """The guarded method a request runs: the method named by the request (raw_method_of), resolved to the function Frappe will call."""
+    return canonical_method(raw_method_of(path, fd))
+
+
+def raw_method_of(path, fd):
     """The whitelisted method a request runs, for every API version (review 3 F1): /api/method/<m>, /api/v1/method/<m>,
     /api/v2/method/<m> and /api/v2/method/<doctype>/<m> (the doctype controller's module); else form_dict.cmd.
     Review 10 R10-2: frappe/app.py runs form_dict.cmd BEFORE it routes an /api/ path, so a request that carries cmd runs THAT method whatever its
@@ -532,6 +584,9 @@ def before_request():
     except AttributeError:
         return
     fd = frappe.local.form_dict or {}
+    if request is not None and (path.startswith("/api/") or fd.get("cmd")) and is_test_module(raw_method_of(path, fd)):
+        frappe.local.message_log = []
+        frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
     rpath = "" if by_cmd(fd) else path      # R10-2: with cmd= the path names nothing the request runs (doctype / document-method / count routes)
     if user and user != "Guest" and request is not None:
         owner_guard.route(method_of(path, fd) if (path.startswith("/api/") or fd.get("cmd")) else "", fd)   # review 9 R9-2: every user, Administrator included

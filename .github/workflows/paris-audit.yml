@@ -176,6 +176,14 @@ jobs:
       - name: Independent review 11 attacks (R11-2 merge into the owner, R11-3 aliases, R11-5 role profiles; tests/paris/review11_attacks.py, copied unchanged from paris-review11)
         if: always()
         run: python3 tests/paris/review11_attacks.py
+      - name: "Alias scan (review 11 R11-3, every alias of a guarded whitelisted function is guarded)"
+        if: always()
+        run: |
+          out=$($COMPOSE exec -T backend bench --site frontend execute paris_erp.alias_scan.report 2>&1 | tr -d '\r' | grep -E '^(NONE|UNGUARDED)' | tail -1)
+          echo "INFO paris_audit alias scan: $out"
+          ok=$FW; echo "$out" | grep -q '^NONE' && ok=PASS
+          echo "CHECK paris_audit alias_scan_every_alias_of_a_guarded_function_is_guarded=$ok expected=NONE actual=$out"
+          [ "$ok" = PASS ]
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |
