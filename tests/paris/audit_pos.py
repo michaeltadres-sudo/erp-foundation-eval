@@ -4901,15 +4901,15 @@ def R12_01_the_owner_is_the_same_account_however_his_id_is_typed():
         for nm in renamed:
             info(f"R12_01 the owner was renamed to {nm}: renamed back from the bench console: {bench('frappe.rename_doc', 'User', nm, AOWN)}")
     t["the owner's record still has his id"] = bool(get_list("User", ["name"], {"name": AOWN})) and not renamed
-    for label, fn, arg, expect in (("protected(upper case id)", "paris_erp.owner_guard.protected", AOWN.upper(), "True"),
-                                   ("protected(id with a trailing space)", "paris_erp.owner_guard.protected", AOWN + " ", "True"),
-                                   ("protected(the exact id)", "paris_erp.owner_guard.protected", AOWN, "True"),
-                                   ("protected(another user)", "paris_erp.owner_guard.protected", R8["sm2_user"], "False"),
-                                   ("is_owner(upper case id)", "paris_erp.owner.is_owner", AOWN.upper(), "True"),
-                                   ("is_owner(another user)", "paris_erp.owner.is_owner", R8["sm2_user"], "False")):
-        rc, o = bench(fn, arg)
+    for label, fn, arg, expect in (("protected(upper case id)", "paris_erp.owner_guard.protected", AOWN.upper(), True),
+                                   ("protected(id with a trailing space)", "paris_erp.owner_guard.protected", AOWN + " ", True),
+                                   ("protected(the exact id)", "paris_erp.owner_guard.protected", AOWN, True),
+                                   ("protected(another user)", "paris_erp.owner_guard.protected", R8["sm2_user"], False),
+                                   ("is_owner(upper case id)", "paris_erp.owner.is_owner", AOWN.upper(), True),
+                                   ("is_owner(another user)", "paris_erp.owner.is_owner", R8["sm2_user"], False)):
+        rc, o = bench(fn, arg)      # bench execute prints a true value as JSON and nothing for a false one
         lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
-        t[f"identity: {label}"] = (rc == 0 and bool(lines) and lines[-1] == expect)
+        t[f"identity: {label}"] = rc == 0 and ((bool(lines) and lines[-1] == "true") if expect else "true" not in lines)
     own = login(AOWN, PW[AOWN])
     t["the owner signs in with his id afterwards"] = own is not None
     want = {k: "OWNER_ACCOUNT" for k in t}
@@ -4986,9 +4986,19 @@ def R12_03_the_method_is_resolved_as_the_router_resolves_it():
                                         ("sm2", sm2, DI, {"doctype": "Version"}, "Version count via the data_import alias"),
                                         ("cashier", cs, QR, dict(rep, report_name="POS Register"), "POS Register")):
             t[f"{who}: {label} via {form_label}"] = route(s_, "POST", build(m), form)
+    for label, path, fd_, expect in (("v1 /api/method/<m>/<anything>", "/api/method/frappe.client.get_count/x", {}, GC),
+                                     ("v1 /api/v1/method/<m>/a/b", "/api/v1/method/frappe.client.get_count/a/b", {}, GC),
+                                     ("v1 trailing slash", "/api/method/frappe.client.get_count/", {}, GC),
+                                     ("v2 /api/v2/method/<m>", "/api/v2/method/frappe.client.get_count", {}, GC),
+                                     ("v2 three segments name no method", "/api/v2/method/a/b/c", {}, "a/b/c"),
+                                     ("cmd wins over the path", "/api/method/frappe.client.get_list/x", {"cmd": GC}, GC),
+                                     ("not a method path", "/api/resource/Item", {}, "")):
+        rc, o = bench("paris_erp.blind.raw_method_of", path, fd_)
+        lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
+        t[f"parse: {label}"] = rc == 0 and bool(lines) and lines[-1] == json.dumps(expect) if expect else rc == 0 and "\"\"" not in lines and "true" not in lines
     t["Administrator: impersonate the owner via /api/method/<m>/x"] = route(adm, "POST", "/api/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     t["Administrator: impersonate the owner via /api/v1/method/<m>/x"] = route(adm, "POST", "/api/v1/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
-    want = {k: ("BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
+    want = {k: (True if k.startswith("parse:") else "BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
     R.check("R12_03_the_method_is_resolved_as_the_router_resolves_it", t, want)
 
 
