@@ -89,7 +89,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R10-1 | Owner account takeover via reset_password_key written by non-owner System Manager/Administrator | 051a67a (allow-list on the owner record; also covers R10-3) (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-2 | cmd= on an /api/ path skips before_request rules | e243346 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-3 | Administrator inserts an OAuth Bearer Token for the owner | 051a67a (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
-| R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords, then reads figures | D-041 design (PARIS IT role, owner-held admin, audit log, emergency recovery) | — | — | DESIGN (study only, implementation not approved) |
+| R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords, then reads figures | D-041 design (PARIS IT role, owner-held admin, audit log, emergency recovery) | — | — | DESIGN delivered (docs/PARIS_IT_ROLE_DESIGN.md); 16 owner decisions OD-1..OD-16 pending; implementation not approved |
 | R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | e0d525c (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
@@ -143,6 +143,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 30 Nov 2026 | D-041 design delivered (docs/PARIS_IT_ROLE_DESIGN.md), awaiting OD-1..OD-16 |
 | 30 Nov 2026 | R10-1..3, 5..8 IMPL at df51ce1 (red 46325046555, green 46328261418/46329329075/46328266513/46328268867; only review10 D01 = R10-4 red); TI-1 recorded; review 11 started |
 | 30 Nov 2026 | Review 10 NOT READY (run 46322418929); R9-1, R9-3, ARCH-1, ARCH-6 VERIFIED; R9-2/4/5/6 and D36 REOPENED; R10-1..R10-8 added |
 | 30 Nov 2026 | Round delivered at paris-audit c3da39c (R9-1..6, D-036, ARCH-1, ARCH-6 → IMPL); runs 46311895928/46311902884/46311909250/46311916714 verified by the lead; review 10 started |
