@@ -50,3 +50,30 @@ R12-4 (review12 P01).
 
 ## Runs
 (see below)
+
+### Run 46385026058 (app dde49d9, regression=no, tests @ 00573e3) — static job 141733097528, integration job 141733097084
+erpnext 13/0; paris_audit 151/0/9; review9 15/0/1; review10 13/1 (D01 = R10-4, out of scope); review11 7/3 (L01, T01, T02 = R11-1, R11-4, R11-6, out of
+scope); review12 8/1/1 (P01 = R12-4 out of scope; S01 PASS with this branch's copy-detector fix; C01 deadlock not provoked, as in review 12).
+RESULT paris_review13 pass=5 fail=2 not_tested=0 blocked=0. Static: CHECK paris_review13 U05_static_check_detects_exact_comparisons_with_the_owner=FAIL.
+- U01 PASS. tabUser.name collation utf8mb4_unicode_ci. 22 variants of the owner id r13.own.kiss.<tag>@test.example: every variant the database resolves to
+  the owner (upper / title case, trailing space, no-break space, zero-width space, precomposed and combining accent, full-width r and @, sharp s, long s,
+  Kelvin sign, dotted capital I, ligature st, upper-case combining form) is protected=True and is_owner=True; leading space / tab / newline (database
+  finds nothing, Python strip resolves him: protected, harmless over-protection); soft hyphen, dotless i, %40, the username: no match anywhere. sm2
+  rename_doc for each: 403 OWNER_ACCOUNT or 404 (Frappe finds no record); owner record intact after every attempt. Administrator impersonate for each:
+  403 OWNER_ACCOUNT or 417 LinkValidationError.
+- U02 PASS. sm2 creates look-alike accounts: long s and Kelvin sign -> 409 DuplicateEntryError (the collation equates them with the owner); sharp s,
+  ligature, accents, full-width, dotted I -> 417 InvalidEmailAddressError; dotless i -> created as its own record (r13.own.kıss...): same_user False,
+  protected False, is_owner False; signed in: grant OWNER_ONLY, company count 403 COMPANY_FIGURES. No Python-casefold / collation disagreement found.
+- U03 PASS. sm2 Contact / User Permission for the owner typed upper case, accented, long s, zero-width space, no-break space: 403 OWNER_ACCOUNT each.
+- D01 PASS. pc / Administrator / sm2: map_docs -> make_mapped_doc -> get_count, get_all_nodes -> map_docs -> get_list SUM, the data_import alias inside
+  map_docs, /x, v2, JSON-body cmd: 403 BLIND_COUNT / COMPANY_FIGURES (a few pc rows end in a 500 TypeError in Frappe / the PARIS override wrapper,
+  which takes keyword arguments only: no figure, not a security issue).
+- D02 PASS but NOT conclusive: sma (System Manager + Accounts Manager) reaches MCP (tools/list 200, 13 tools); MCP call_method impersonate(owner) ->
+  isError "PermissionError" from Frappe itself (has_permission(User, impersonate): only Administrator may impersonate); reset_otp_secret(owner) ->
+  isError "You have to enable Two Factor Auth" (2FA off). Redone in run 2 with 2FA on and a seeded secret.
+- R01 FAIL = TEST DEFECT: every cashier row that "answered" is frappe.client.get_count, which is open to the cashier by design (canonical route
+  answers the same 109). Administrator rows: all refused (403 COMPANY_FIGURES, 404, 417, or the nginx 301 of a trailing slash). Redone in run 2 with a
+  method refused to the cashier on its canonical route (reportview.get_group_by_count) and canonical controls.
+- X01 (status, out-of-scope class): Administrator saves a Query Report (module Desk, ref_doctype ToDo, SQL count + sum over Sales Invoice) and runs it:
+  {"count(*)":114,"sum(paid_amount)":24713.0} = the company's invoice count and paid total (bench: [[114, 24713.0]]). Notification rows: test defect
+  (the document carried a name: 404), redone.
