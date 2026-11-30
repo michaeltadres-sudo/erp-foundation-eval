@@ -745,8 +745,9 @@ def caller_named_rule(user, cmd, path, fd, http):
         from paris_erp import audit_log
 
         try:
-            audit_log.log("caller_named_call", "(MCP / Flow)", (inner or what)[:140], reason=what,
-                          details={"control": "caller-named methods (MCP / Flow)", "via": what, "method": inner, "arguments": sorted((args or {}).keys())})
+            audit_log.log("caller_named_call", "(MCP / Flow)", (inner or what)[:140], reason=what, branch="(owner account)",
+                          details={"control": "caller-named methods (MCP / Flow)", "via": what, "method": inner, "arguments": sorted((args or {}).keys()),
+                                   "before": {"open_to": "owner account only"}, "after": {"called": inner or what}})
             frappe.db.commit()  # nosemgrep: the record of a sensitive call is written before it runs
         except Exception:  # noqa: BLE001
             frappe.db.rollback()
