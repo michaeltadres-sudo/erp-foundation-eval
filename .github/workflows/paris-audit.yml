@@ -173,7 +173,8 @@ jobs:
         if: always()
         run: python3 tests/paris/d041_wp3_step0.py
       - name: "D-046 WP3: enforcement ON for every suite that follows (bench, logged with the OS user; the d041 suites below set their own mode)"
-        run: $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3: enforcement on for the suites'}" | tail -1
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3 enforcement on for the suites'}" | tail -1
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
         run: python3 tests/paris/audit_pos.py
