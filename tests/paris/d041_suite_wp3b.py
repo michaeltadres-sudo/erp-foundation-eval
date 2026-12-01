@@ -133,7 +133,8 @@ def clear_effects():
     """Put the victims back (bench): roles, shares, the role profiles, the keys."""
     bench("frappe.db.set_value", args=["User", VICTIM, "enabled", 1])
     sql("delete from `tabHas Role` where parent=%s and parenttype='User' and role='Accounts Manager'", [VICTIM])
-    sql("delete from tabDocShare where user=%s", [VICTIM])
+    sql("delete from tabDocShare where user=%s and share_doctype='Role'", [VICTIM])          # not Frappe's own self-share of the new user
+    bench("frappe.clear_cache", kwargs={"user": VICTIM})                  # the roles of a user are cached: the SQL above does not clear them
     sql("delete from `tabRole Profile` where name like %s", [f"WP3b RP %{TAG}%"])
     bench("frappe.db.set_value", args=["User", VICTIM2, "api_key", None])
     sql("delete from __Auth where doctype='User' and name=%s and fieldname='api_secret'", [VICTIM2])
@@ -191,6 +192,7 @@ def run():
             {"copy is the owner's session": True, "asked": sorted(th), "wrong code accepted": False, "state unchanged": True})
 
     # ---- OWN-SU-02: with a code the same actions work, in this session
+    since_v = now_stamp()
     c_used = code(secret)
     v = verify(own, c_used)
     R.check("SU02_a_valid_code_is_accepted_for_ten_minutes", {"status": v.status_code, "valid_seconds": (v.json().get("message") or {}).get("valid_seconds") if v.status_code == 200 else v.text[:200]},
@@ -205,7 +207,7 @@ def run():
             {"failed": [], "roles changed": True, "profile made": True, "share made": True, "key made": True})
     allowed = [x for x in rows_since(since, outcome="allowed") if x.get("user") == OWNER and (x.get("rule") or "").startswith("AC-")]
     R.check("SU02_the_changes_are_logged_as_allowed", bool(allowed), True)
-    sv = [x for x in rows_since(since, event="stepup_verified")]
+    sv = [x for x in rows_since(since_v, event="stepup_verified")]
     R.check("SU02_the_code_is_logged_and_never_the_code_itself", {"row": len(sv) >= 1, "code or secret in the row": any(c_used in json.dumps(x) or secret in json.dumps(x) for x in sv)}, {"row": True, "code or secret in the row": False})
     clear_effects()
 
@@ -335,7 +337,7 @@ def run():
                 if k == "client.bulk_update" and body_ok:
                     body_ok = not (r_.json().get("message") or {}).get("failed_docs")
                 if k == "reportview.delete_items" and body_ok:
-                    body_ok = False if "AUDIT_LOG_READ_ONLY" in r_.text or "failed" in r_.text.lower() else True
+                    body_ok = not sql("select name from `tabPARIS Audit Log` where name=%s", [name])          # it answers 200 and skips what it may not delete: the row is the answer
                 if body_ok:
                     ok.append(k)
             attempts[who] = ok
