@@ -768,11 +768,31 @@ def B09_a_client_script_of_a_non_owner_does_not_act_as_the_owner():
             {"sm2 saves a Client Script": "ACCESS_OWNER_ONLY", "victim enabled after the owner opened a ToDo form": 1})
 
 
+def make_pos_profile():
+    """A minimal branch POS Profile made by Administrator (the earlier suites make them; a regression=no run has none)."""
+    from erp_api import COMPANY
+    from erp_setup import ensure_pos_masters
+    try:
+        ensure_pos_masters("RA Walk-in")
+    except Exception as e:  # noqa: BLE001
+        info(f"B10 ensure_pos_masters: {e}")
+    comp = (S.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=60).json().get("data") or {})
+    wh = (sql("select name from tabWarehouse where is_group=0 and company=%s order by creation limit 1", [COMPANY]) or [{}])[0].get("name")
+    name = f"RA BR {TAG}"
+    r = S.post(f"{URL}/api/resource/POS Profile", json={"doctype": "POS Profile", "__newname": name, "company": COMPANY, "warehouse": wh, "currency": "EGP",
+                                                       "write_off_account": comp.get("write_off_account"), "write_off_cost_center": comp.get("cost_center"), "cost_center": comp.get("cost_center"),
+                                                       "payments": [{"mode_of_payment": "Cash", "default": 1}], "applicable_for_users": []}, timeout=120)
+    info(f"B10 Administrator makes POS Profile {name}: {short(r, 200)}")
+    return r.json()["data"]["name"] if r.status_code < 400 else None
+
+
 @test
 def B10_a_non_owner_cannot_create_user_permissions_through_the_branch_sync():
     """User Permission is enforced (AC-USER-PERMISSION). branch.sync_user_permissions runs as the registered derived flow branch_sync, which the guard allows
     without a decision, when a POS Profile's user list changes; that list (AC-POS-PROFILE-ACCESS) is audit-only. sm2 lists a cashier on a branch profile."""
     prof = (sql("select name from `tabPOS Profile` where disabled=0 order by creation limit 1") or [{}])[0].get("name")
+    if not prof:
+        prof = make_pos_profile()
     if not prof:
         R.not_tested("B10_a_non_owner_cannot_create_user_permissions_through_the_branch_sync", "no POS Profile")
         return
