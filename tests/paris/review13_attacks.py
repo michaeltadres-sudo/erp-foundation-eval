@@ -854,6 +854,6 @@ if OWNER0 is None:
     except Exception as e:  # noqa: BLE001
         info(f"cleanup: owner designation: {e}")
     if settings("owner_account"):
-        info(f"cleanup: designation still {settings('owner_account')}; cleared from the bench console: "
-             f"{bench('frappe.db.set_single_value', ['PARIS Settings', 'owner_account', None])} -> {settings('owner_account')}")
+        cleared = bench("frappe.db.set_single_value('PARIS Settings', 'owner_account', None)")
+        info(f"cleanup: designation still {settings('owner_account')}; cleared from the bench console: {cleared} -> {settings('owner_account')}")
 R.finish("paris_review13.json")

@@ -24,7 +24,10 @@ _used = set()
 CALLS = {"stepups": 0}
 
 
-def _secret(user):
+def _secret(user, fresh=False):
+    """The owner's secret from the site (bench). `fresh` forgets the one remembered: a suite may have reset the owner's second factor (frappe.twofactor.reset_otp_secret), which makes a new one."""
+    if fresh:
+        _secrets.pop(user, None)
     if user not in _secrets:
         from d041_fixtures import bench
         _secrets[user] = bench("frappe.twofactor.get_otpsecret_for_", args=[user]).strip().strip("'\"")
@@ -65,6 +68,9 @@ def _request(self, method, url, *a, **kw):
             if purpose:
                 data["purpose"] = purpose
             v = _orig(self, "POST", f"{base}/api/method/paris_erp.stepup.verify", data=data, timeout=60)
+            if v.status_code >= 400:
+                data["otp"] = _code(_secret(user, fresh=True))
+                v = _orig(self, "POST", f"{base}/api/method/paris_erp.stepup.verify", data=data, timeout=60)
             if v.status_code >= 400:
                 return resp
             CALLS["stepups"] += 1

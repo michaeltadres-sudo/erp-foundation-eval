@@ -529,6 +529,8 @@ def _method_rule(method, fd):
         target = (fd or {}).get("user")
         if isinstance(target, str) and target.strip() and not same_user(target, frappe.session.user):
             require_owner(method, target, "AC-2FA-RESET")
+        elif isinstance(target, str) and target.strip() and _owner_himself() and mode() == "enforce" and _stepup_needed():
+            _refuse_direct("AC-2FA-RESET", method, target, why="step-up required")       # D-047: the owner's own second factor is a security setting too (a stolen session must not reset it)
 
 
 def _guest_or_other_password_route(method, fd):

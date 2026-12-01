@@ -144,7 +144,9 @@ def _fails(user):
 
 def _row(event, outcome, reason, details=None, deferred=False):
     fn = audit_log.defer if deferred else audit_log.log
-    kw = dict(reason=reason, branch="(access control)", details=dict({"control": "step-up", "request": audit_log.route()}, **(details or {})))
+    shown = dict(details or {})
+    kw = dict(reason=reason, branch="(access control)", details=dict({"control": "step-up", "request": audit_log.route(), "before": {"step_up": "not verified in this session"},
+                                                                   "after": {"step_up": "verified" if outcome == "allowed" else "refused"}}, **shown))
     if deferred:
         fn(event, "User", frappe.session.user, extra=dict(sensitivity="owner", rule="AC-STEPUP", route=audit_log.route(), outcome=outcome, target_doctype="User",
                                                           target_name=frappe.session.user, target_user=frappe.session.user), **kw)

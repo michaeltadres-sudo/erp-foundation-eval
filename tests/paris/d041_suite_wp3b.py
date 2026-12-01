@@ -176,6 +176,10 @@ def run():
     reading = own.get(f"{URL}/api/resource/User?limit_page_length=3", timeout=60)
     R.check("SU01_reading_and_ordinary_writes_need_no_code", {"write": ordinary.status_code, "read": reading.status_code}, {"write": 200, "read": 200})
 
+    own_reset = own.post(f"{URL}{M}frappe.twofactor.reset_otp_secret", data={"user": OWNER}, timeout=60)
+    R.check("SU07_without_a_code_even_the_owner_s_own_second_factor_cannot_be_reset", {"asked": asks_step_up(own_reset), "secret kept": bench("frappe.twofactor.get_default", args=[OWNER + "_otpsecret"]) not in ("None", "rc=0")},
+            {"asked": True, "secret kept": True})
+
     # ---- OWN-SU-04a: a copy of the cookie (another client) that never entered a code
     thief = copy_of(own)
     me = thief.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60).json().get("message")
