@@ -181,6 +181,8 @@ from paris_erp import guarded_methods as _G  # noqa: E402
 
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.DISPATCHER_METHODS})     # review 12 R12-2
+override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.ACCESS_WRAPPED})         # D-046 WP3: identity methods are the owner's
+on_login = ["paris_erp.access_control.on_login"]
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
 # Review 10 R10-3: documents that authenticate or act as an account (OAuth tokens, User Permission, Contact linked to a login) for the owner account

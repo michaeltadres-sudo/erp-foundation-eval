@@ -289,6 +289,7 @@ def guarded_names():
     names |= set(DOCTYPE_AGG_METHODS) | set(DATA_EXPORT_METHODS) | set(REPORT_ATTACHMENT_METHODS) | set(CLOSING_HELPERS) | set(G.BRANCH_REFUSED_METHODS)
     names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
     names |= set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS)       # review 12 R12-2
+    names |= set(G.ACCESS_WRAPPED) | {"frappe.core.doctype.user.user.update_password", "frappe.www.login.send_login_link", "frappe.www.login.login_via_key"}     # D-046 WP3
     return names
 
 
@@ -816,6 +817,11 @@ def before_request():
     if request is not None and (path.startswith("/api/") or fd.get("cmd")) and is_test_module(raw_method_of(path, fd)):
         frappe.local.message_log = []
         frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
+    routed = path.startswith("/api/") or bool(fd.get("cmd"))
+    if request is not None:
+        from paris_erp import access_control
+
+        access_control.request_rules(user, path, fd, method_of(path, fd) if routed else "", request.method)       # D-046 WP3: for every user, Guest and Administrator included
     if not user or user == "Guest" or request is None:
         return
     routed = path.startswith("/api/") or bool(fd.get("cmd"))

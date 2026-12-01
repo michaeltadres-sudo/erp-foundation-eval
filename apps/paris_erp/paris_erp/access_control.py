@@ -21,16 +21,17 @@ from frappe.utils import cstr
 
 from paris_erp import access_registry as REG
 from paris_erp import audit_log, owner_guard
+from paris_erp import guarded_methods as G
 from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 
 # D-046 WP3: the rules that REFUSE when PARIS Settings.access_guard_mode = enforce (the owner's list: users, roles, Role / Module Profiles, User Permissions, Custom DocPerms,
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
-ENFORCED = frozenset()      # STEP 0 (rollback paths first): the flag exists and can be switched, nothing is enforced yet; the list is filled in the next commit
+ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE"})
 MODES = ("audit", "enforce")
 MODE_FIELD = "access_guard_mode"
 # Whitelisted methods only the owner may call (design C.2 "Method layer", identity part): the names live in guarded_methods (pure data, read by hooks.py)
-OWNER_ONLY_METHODS = ()
-RESET_OTP = "frappe.twofactor.reset_otp_secret"
+OWNER_ONLY_METHODS = G.ACCESS_OWNER_ONLY_METHODS
+RESET_OTP = G.ACCESS_RESET_OTP
 UPDATE_PASSWORD = "frappe.core.doctype.user.user.update_password"
 SEND_LOGIN_LINK = "frappe.www.login.send_login_link"
 LOGIN_VIA_KEY = "frappe.www.login.login_via_key"
@@ -211,6 +212,9 @@ def _changed(doc, harmless=(), fields=None):
     return [f for f in owner_guard.changed_parts(doc) if f not in META_ONLY and f not in harmless]
 
 
+KEY_CLEARING_FIELDS = frozenset({"reset_password_key", "redirect_url"})
+
+
 def delta(doc, event, rule):
     """(op, changed fields) of the security change this event carries, or None when it carries none."""
     new = doc.is_new()
@@ -227,6 +231,7 @@ def delta(doc, event, rule):
                 return None                     # sign_up: a Website User with no desk role (WP3 checks the roles)
             return "insert", []
         ch = _changed(doc, owner_guard.HARMLESS_USER_FIELDS)
+        ch = [f for f in ch if not (f in KEY_CLEARING_FIELDS and not doc.get(f))]    # Frappe's reset_user_data only CLEARS the key after a reset: not a change of access
         return ("update", ch) if ch else None
     if new:
         if rule.doctype == "Deleted Document":
