@@ -169,6 +169,9 @@ jobs:
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
+      - name: "D-046 WP3 step 0: the rollback and recovery paths of docs/PARIS_WP3_ROLLBACK.md, proved before enforcement is on"
+        if: always()
+        run: python3 tests/paris/d041_wp3_step0.py
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
         run: python3 tests/paris/audit_pos.py
