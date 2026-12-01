@@ -7,7 +7,10 @@ import requests
 URL, ABBR, COMPANY = "http://localhost:8080", "TPG", "TEST PARIS GROUP"
 S = requests.Session()
 ADMIN_PW = os.environ.get("ERP_ADMIN_PW", "admin")   # "admin" on the CI-only instance; the trial passes its own
-S.post(URL + "/api/method/login", data={"usr": "Administrator", "pwd": ADMIN_PW}, timeout=60).raise_for_status()
+_login = S.post(URL + "/api/method/login", data={"usr": "Administrator", "pwd": ADMIN_PW}, timeout=60)
+if _login.status_code >= 400:
+    print(f"INFO erp_api Administrator login refused: HTTP {_login.status_code} {' '.join(_login.text.split())[:400]}", flush=True)
+_login.raise_for_status()
 
 
 def _err(what, r):
