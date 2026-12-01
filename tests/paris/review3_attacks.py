@@ -290,8 +290,10 @@ def R02_cashier_with_indirect_accounting_roles():
     st, tx = new_user("pco", ["PARIS Cashier", "PARIS Owner"])
     t["cashier_plus_owner_created"] = word(st)
     rp = f"R3 RP {TAG}"
-    r = S.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": "Auditor"}, {"role": "Accounts User"}]},
-               timeout=60)
+    # D-046 WP3 fixture routing: the profile is made by the designated TEST owner (Administrator is no longer the owner while the owner is designated); the assignment attack below
+    # keeps Administrator as the actor (old: Administrator made the profile too; that creation is now refused before the attack could happen)
+    r = SS["own"].post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": "Auditor"}, {"role": "Accounts User"}]},
+                       timeout=60)
     st3 = r.status_code
     if st3 < 400:
         r2 = S.put(f"{URL}/api/resource/User/{U['pc']}", json={"role_profile_name": rp}, timeout=60)

@@ -26,6 +26,10 @@ permissions:
 concurrency:
   group: paris-pos-api-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
   cancel-in-progress: true
+# TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
+# script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
+env:
+  FW: FAIL
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -35,13 +39,13 @@ jobs:
       - name: Lint (ruff)
         run: |
           pip install -q ruff==0.8.4 pytest==8.3.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_static ruff=PASS" || { echo "CHECK paris_pos_static ruff=FAIL"; exit 1; }
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_static ruff=PASS" || { echo "CHECK paris_pos_static ruff=$FW"; exit 1; }
       - name: Unit tests PU* on pos_logic.py and U* on cash_logic.py
         if: always()
         run: |
           rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_pos_logic.py tests/paris/test_cash_logic.py > /tmp/u.log 2>&1 || rc=$?
           tail -60 /tmp/u.log
-          sed -nE 's/.*::test_((PU|U)[0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_pos_unit \1\3=\4/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=FAIL/'
+          sed -nE 's/.*::test_((PU|U)[0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_pos_unit \1\3=\4/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=\x46AIL/'
           exit $rc
 
   integration:
@@ -103,6 +107,14 @@ jobs:
         run: scripts/erpnext_setup.sh
       - name: Install paris_erp at runtime and run the guard checks
         run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: "D-046 WP3: site config admin_login_ips = the Docker gateway (CI only; production keeps it empty, OD-10), then enforcement ON for the suites that follow"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          echo "INFO paris_d041 docker network $net gateway $gw"
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3 enforcement on for the suites'}" | tail -1
       - name: Load dataset through the API and verify
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
@@ -116,7 +128,7 @@ jobs:
           $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -40 | sed 's/^/INFO paris_pos uninstall: /'
           apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r' | tr '\n' ' ')
           $COMPOSE exec -T backend bench --site frontend execute frappe.get_installed_apps 2>&1 | tail -2 | sed 's/^/INFO paris_pos installed_apps default: /'
-          if echo "$apps" | grep -q "paris_erp"; then echo "CHECK paris_pos uninstall_app_removed_from_site=FAIL actual=$apps"; exit 1
+          if echo "$apps" | grep -q "paris_erp"; then echo "CHECK paris_pos uninstall_app_removed_from_site=$FW actual=$apps"; exit 1
           else echo "CHECK paris_pos uninstall_app_removed_from_site=PASS expected=absent actual=$apps"; fi
       - name: Server errors
         if: always()

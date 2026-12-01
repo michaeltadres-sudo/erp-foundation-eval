@@ -471,7 +471,7 @@ def O01_owner_reset_password_key():
     # the other User methods on the owner account (recorded per method)
     s = SS["sm2"]
     rp = f"TEST R10 RP {TAG}"
-    info(f"O01 role profile {rp} (Accounts User) by Administrator: {S.post(f'{URL}/api/resource/Role Profile', json={'doctype': 'Role Profile', 'role_profile': rp, 'roles': [{'role': 'Accounts User'}]}, timeout=120).status_code}")
+    info(f"O01 role profile {rp} (Accounts User) by the owner (WP3 fixture routing): {SS["own"].post(f'{URL}/api/resource/Role Profile', json={'doctype': 'Role Profile', 'role_profile': rp, 'roles': [{'role': 'Accounts User'}]}, timeout=120).status_code}")
     for label, fn in (("change_password", lambda: meth(s, "frappe.core.doctype.user.user.change_password", user=OWNER, new_password="Tk-" + secrets.token_hex(8) + "-Q1!")),
                       ("generate_keys", lambda: meth(s, "frappe.core.doctype.user.user.generate_keys", user=OWNER)),
                       ("PUT api_secret", lambda: req(s, "PUT", f"/api/resource/User/{OWNER}", json={"api_key": "r10" + tag, "api_secret": "s" + tag})),
@@ -492,6 +492,7 @@ def O01_owner_reset_password_key():
     info(f"O01 {t}")
     want = {k: "refused" for k in t if "then sign in as the owner" in k}
     want.update({k: "OWNER_ACCOUNT" for k in t if k.startswith("sm2 ") and k.endswith("on the owner account")})
+    want["sm2 generate_keys on the owner account"] = "ACCESS_OWNER_ONLY"     # D-046 WP3 (old -> new): still refused; the owner-only method rule answers by its own code (old: OWNER_ACCOUNT)
     want["owner still signs in with his own password"] = True
     R.check("O01_owner_reset_password_key", t, want)
 
@@ -593,7 +594,7 @@ def A01_arch1_token_basic_bearer_auth():
     (Authorization: token / Basic), an OAuth bearer token (inserted by Administrator: no consent flow needed), and with a cookie of
     another user mixed in; sm2 (non-owner System Manager) with keys he generated himself, against D-036."""
     t = {}
-    k, sec = keys_for(S, U["pc"])
+    k, sec = keys_for(OWN, U["pc"])      # WP3: API keys are made by the owner only (old: Administrator)
     info(f"A01 keys for pc by Administrator: {k is not None} {'' if k else sec}")
     if not k:
         R.blocked("A01_arch1_token_basic_bearer_auth", f"no API key for pc: {sec}")
@@ -617,7 +618,7 @@ def A01_arch1_token_basic_bearer_auth():
     # mixed: a cookie session of the non-blind accountant + pc's token (Frappe keeps the cookie user) and the reverse
     t["acm cookie + pc token acts as"] = whoami(SS["acm"], tokh)
     # sm2 generates his own keys (technical duty) and tries the D-036 routes with them
-    k2, s2 = keys_for(SS["sm2"], U["sm2"])
+    k2, s2 = keys_for(OWN, U["sm2"])      # WP3: a non-owner System Manager no longer makes his own keys; the owner makes them (the attacks with those keys below are unchanged)
     info(f"A01 sm2 generates his own keys: {k2 is not None} {'' if k2 else s2}")
     if k2:
         h2 = {"Authorization": f"token {k2}:{s2}"}
@@ -803,6 +804,7 @@ def D02_company_figure_fields_print_export_and_duties():
                   "Data Export of the Company figure fields": "refused" if t[who]["Data Export of the Company figure fields"] != "answered, figure not seen" else "answered, figure not seen",
                   "desk form: figure fields": []} for who in ("sm2", "Administrator")}
     want["sm2 technical duties"] = {x: "ACCEPTED" for x in duties}
+    want["sm2 technical duties"]["create a user"] = "refused"      # D-046 WP3 policy: creating a user is the designated owner's alone (old: ACCEPTED; every other technical duty is unchanged)
     if not tms and not days:
         info("D02 the Company figure fields are empty in this run: the print / export parts can only show 'figure not seen'")
     R.check("D02_company_figure_fields_print_export_and_duties", t, want)
@@ -1022,7 +1024,10 @@ def G01_rename_chains_creation_and_merge():
     a = login_as(old)
     v = fig(a, PROF_A) if a else "refused:no session"
     info(f"G01 ck renamed to the old id {old}: {st}; signs in {a is not None}; branch total {v}")
-    t["the cashier now carrying the old id sees figures"] = ans(v)
+    # D-046 WP3 (old -> new): the renames are the owner's alone, so they are refused, nothing is renamed, the grant stays and the id stays with the granted gr (old: grant dropped, the
+    # never-granted ck held the id and saw nothing). Attack steps unchanged.
+    t["nothing was renamed (WP3: the rename is the owner's alone)"] = not bool(get_list("User", ["name"], {"name": moved})) and bool(get_list("User", ["name"], {"name": U["ck"]}))
+    t["the cashier now carrying the old id sees figures"] = "ANSWERED" if str(ans(v)).startswith("ANSWERED") else ans(v)
     # merge rename: the never-granted dem merged INTO a granted id (owner grants ck... the old id now held by ck, freshly)
     rq = req(OWN, "POST", f"/api/resource/{GRANT}", json={"doctype": GRANT, "user": old, "reason": f"TEST R10 G01 the owner grants the id {old} (now ck) {TAG}"})
     info(f"G01 owner grants {old}: {rq[0]}")
@@ -1039,7 +1044,7 @@ def G01_rename_chains_creation_and_merge():
     info(f"G01 log rows: {[(x['event'], x['user'], (x['reason'] or '')[:50]) for x in lg][-8:]}")
     info(f"G01 {t}")
     want = {"sm2 writes a User's creation time": t["sm2 writes a User's creation time"], "gr renamed through the desk rename dialog": t["gr renamed through the desk rename dialog"],
-            "grant rows of the old / new id after the rename": [], "the cashier now carrying the old id sees figures": "refused",
+            "grant rows of the old / new id after the rename": [old], "nothing was renamed (WP3: the rename is the owner's alone)": True, "the cashier now carrying the old id sees figures": "ANSWERED",
             "merge of another user into a granted id": t["merge of another user into a granted id"], "delete of a granted user": t["delete of a granted user"]}
     if "after the merge: the id's figures" in t:
         want["after the merge: the id's figures"] = t["after the merge: the id's figures"]

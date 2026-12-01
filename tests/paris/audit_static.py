@@ -56,11 +56,6 @@ for path in sorted(ROOT.rglob("*.py")):
                 bad_sql.append(f"{rel}:{n.lineno}")
             elif isinstance(n.args[0], ast.Call):
                 print(f"INFO paris_audit_static sql formatted with a module constant only: {rel}:{n.lineno}")
-        if isinstance(n, ast.Compare) and any(isinstance(o, (ast.Eq, ast.NotEq)) for o in n.ops):
-            for side in [n.left] + n.comparators:
-                text = ast.unparse(side)
-                if "owner_account()" in text or (isinstance(side, ast.Name) and side.id in ("designated", "owner_id")):
-                    exact_owner.append(f"{rel}:{n.lineno}")
         if isinstance(n, ast.Attribute) and n.attr == "ignore_permissions":
             ip_sites.append(f"{rel}:{n.lineno}")
         if isinstance(n, ast.keyword) and n.arg == "ignore_permissions":
@@ -74,6 +69,85 @@ for path in sorted(ROOT.rglob("*.py")):
                 if not (called_names(n) & GATES):
                     ungated.append(f"{rel}:{n.name}")
 
+
+
+def _tail(call):
+    f = call.func
+    return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+
+
+def _owner_source(node):
+    """True when `node` itself reads the designated owner account: owner_account(), get_single_value / get_value / .get(...) of the field "owner_account",
+    the attribute .owner_account or a ["owner_account"] subscript."""
+    if isinstance(node, ast.Call):
+        if _tail(node) == "owner_account":
+            return True
+        if _tail(node) in ("get_single_value", "get_value", "get", "get_cached_value") and any(isinstance(a, ast.Constant) and a.value == "owner_account" for a in node.args):
+            return True
+    if isinstance(node, ast.Attribute) and node.attr == "owner_account":
+        return True
+    return isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "owner_account"
+
+
+STR_METHODS = ("strip", "lstrip", "rstrip", "lower", "upper", "casefold", "title", "strip")
+
+
+def _tainted(node, names):
+    """The VALUE of node is (or is built from, structurally) the designated owner account: a source, a tainted name, a tuple / list / set / boolean /
+    conditional / subscript / string-method of one. Arguments of other calls (filters={"parent": owner}) do not carry it."""
+    if _owner_source(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(_tainted(e, names) for e in node.elts)
+    if isinstance(node, ast.BoolOp):
+        return any(_tainted(v, names) for v in node.values)
+    if isinstance(node, ast.IfExp):
+        return _tainted(node.body, names) or _tainted(node.orelse, names)
+    if isinstance(node, (ast.Subscript, ast.Starred)):
+        return _tainted(node.value, names)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in STR_METHODS:
+        return _tainted(node.func.value, names)
+    if isinstance(node, ast.Dict):
+        return any(v is not None and _tainted(v, names) for v in node.values)
+    return False
+
+
+def exact_owner_comparisons(tree, rel):
+    """Review 12 R12-1 / review 13 R13-2: data flow from every read of the designated owner account (assignments, tuple unpacking, walrus followed over three
+    rounds, per function and at module level) to any exact comparison with another value: ==, !=, is, in, not in (tuple / list / set / dict operands), a
+    dict or set built with it as key / member, or a __eq__ / __ne__ / __contains__ call. Two stored designations compared with each other (old != new) are
+    not a user id against the owner and are not flagged. The right comparison is owner.same_user(a, b)."""
+    out = []
+    scopes = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    for scope in scopes:
+        names = set()
+        for _round in range(3):
+            for n in ast.walk(scope):
+                if isinstance(n, ast.Assign) and _tainted(n.value, names):
+                    for t in n.targets:
+                        names |= {x.id for x in ast.walk(t) if isinstance(x, ast.Name)}
+                elif isinstance(n, (ast.AnnAssign, ast.AugAssign)) and n.value is not None and _tainted(n.value, names):
+                    names |= {x.id for x in ast.walk(n.target) if isinstance(x, ast.Name)}
+                elif isinstance(n, ast.NamedExpr) and _tainted(n.value, names):
+                    names.add(n.target.id)
+        for n in ast.walk(scope):
+            if isinstance(n, ast.Compare) and any(isinstance(o, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot, ast.In, ast.NotIn)) for o in n.ops):
+                ops = [n.left] + n.comparators
+                flags = [_tainted(o, names) for o in ops]
+                if any(flags) and not all(flags) and not any(isinstance(o, ast.Constant) for o in ops):
+                    out.append(f"{rel}:{n.lineno}")
+            elif isinstance(n, ast.Dict) and any(k is not None and _tainted(k, names) for k in n.keys):
+                out.append(f"{rel}:{n.lineno}")
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("__eq__", "__ne__", "__contains__"):
+                if _tainted(n.func.value, names) or any(_tainted(a, names) for a in n.args):
+                    out.append(f"{rel}:{n.lineno}")
+    return sorted(set(out))
+
+
+for _path in sorted(ROOT.rglob("*.py")):
+    exact_owner += exact_owner_comparisons(ast.parse(_path.read_text(encoding="utf-8")), str(_path.relative_to(ROOT.parent)))
 print(f"INFO paris_audit_static whitelisted methods ({len(wl)}): {wl}")
 print(f"INFO paris_audit_static ignore_permissions sites ({len(ip_sites)}): {ip_sites}")
 

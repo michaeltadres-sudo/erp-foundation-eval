@@ -174,14 +174,36 @@ def _refuse_owner(what):
 
 def _owner_changes(doc, before):
     """D-033 (R8-9): who may do what to the owner designation and to the setup load mode's life. Returns the changes to
-    log (the designation), after refusing the ones this user may not make."""
+    log (the designation), after refusing the ones this user may not make.
+    D-047 WP3b: with enforcement on, the designation needs a second-factor code in this session (stepup), lowering the access guard mode needs the single-use code of its own
+    (checked in validate_settings, after the reason), raising it needs neither, and the step-up setting itself is the bench's alone."""
+    from paris_erp import access_control as AC
+
     out = {}
+    enforcing = AC.mode() == "enforce" and not _skip()
     old, new = before.get("owner_account") or None, doc.get("owner_account") or None
     if old != new:
         user = frappe.session.user
         if (not same_user(user, old)) if old else (not same_user(user, "Administrator")):
             _refuse_owner(_("Changing the owner account"))
+        if old and enforcing:
+            if not AC._owner_himself():
+                _refuse_owner(_("Changing the owner account with an API key or another kind of session"))
+            if AC._stepup_needed():
+                AC._refuse_direct("AC-STEPUP", "change of PARIS Settings: owner_account", why="step-up required")
         out["owner_account"] = [old, new]
+    old_s = 1 if before.get("stepup_required") in (None, "") else cint(before.get("stepup_required"))
+    new_s = 1 if doc.get("stepup_required") in (None, "") else cint(doc.get("stepup_required"))
+    if old_s != new_s:
+        _refuse_owner(_("Changing the step-up setting (the bench does that: docs/PARIS_WP3_ROLLBACK.md)"))
+    old_m, new_m = before.get("access_guard_mode") or "audit", doc.get("access_guard_mode") or "audit"
+    if old_m != new_m:
+        # D-046 WP3: switching the access guard on, and back to audit (the rollback), is the owner's decision, with a reason like any PARIS limit
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the access guard mode"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the access guard mode with an API key or another kind of session"))
+        out["access_guard_mode"] = [old_m, new_m]
     was_on, now_on = cint(before.get("setup_load_mode")), cint(doc.get("setup_load_mode"))
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
@@ -194,7 +216,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
@@ -210,7 +232,29 @@ def validate_settings(doc, method=None):
     changes.update(changes_extra)
     if changes:
         _require(doc, SETTINGS_REASON, changes, before, False, SETTINGS)
+    mode_change = changes_extra.get("access_guard_mode")
+    if mode_change:
+        from paris_erp import access_control as AC
+        from paris_erp import stepup
+
+        lowering = mode_change[0] == "enforce" and mode_change[1] != "enforce"
+        used_ticket = False
+        if lowering and AC.mode() == "enforce" and not _skip():
+            # D-047 WP3b: a written reason (checked above) AND a code entered for this action alone, single use, whatever the ten minutes say
+            if not stepup.consume_ticket("lower_mode"):
+                AC._refuse_direct("AC-STEPUP", "lowering the access guard mode", why="step-up required (lower_mode)")
+            used_ticket = True
+        doc.flags.paris_mode_change = {"before": mode_change[0], "after": mode_change[1], "lowered": lowering, "stepup": "lower_mode ticket" if used_ticket else None,
+                                       "reason": doc.get(SETTINGS_REASON)}
 
 
 def on_update_settings(doc, method=None):
+    info = doc.flags.get("paris_mode_change")
+    doc.flags.paris_mode_change = None
     _log(doc)
+    if info:
+        from paris_erp import audit_log
+
+        audit_log.log("access_mode_change", SETTINGS, SETTINGS, reason=info["reason"], branch="(access control)",
+                      details={"control": "access mode", "lowered": info["lowered"], "stepup": info["stepup"], "before": {"access_guard_mode": info["before"]}, "after": {"access_guard_mode": info["after"]}},
+                      sensitivity="owner", outcome="allowed", rule="AC-MODE", route=audit_log.route())

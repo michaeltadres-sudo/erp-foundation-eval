@@ -100,7 +100,11 @@ before_request = ["paris_erp.blind.before_request"]
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
 # D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
-scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"]}}
+# D-041 WP1: the audit seals every five minutes (rows a request did not seal), and at 00:10 the full sweep, the chain check of the day that
+# ended and its head for off-box storage, before the 00:15 digest.
+scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
+                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending"],
+                             "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"]}}
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -140,7 +144,7 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
-after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred"]
+after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
 override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036
@@ -177,6 +181,9 @@ from paris_erp import guarded_methods as _G  # noqa: E402
 
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.DISPATCHER_METHODS})     # review 12 R12-2
+override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.ACCESS_WRAPPED})         # D-046 WP3: identity methods are the owner's
+on_login = ["paris_erp.access_control.on_login"]
+app_include_js = ["/assets/paris_erp/js/paris_stepup.js"]        # D-047 WP3b: the dialog that answers [STEP_UP_REQUIRED] (the control is the server check)
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
 # Review 10 R10-3: documents that authenticate or act as an account (OAuth tokens, User Permission, Contact linked to a login) for the owner account
@@ -191,5 +198,12 @@ for _dt in ("Prepared Report", "Auto Email Report"):
 # Review 8 R8-1: a child row saved or deleted on its own (not by its parent's save) is refused, for every doctype
 # (paris_erp.child_guard: the REST routes are refused at before_request, this covers every other route to a child's own save)
 doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("before_insert", "validate", "before_update_after_submit", "on_trash")})
+# D-041 WP2: the access_control choke point (audit-only: nothing is refused by it). It is APPENDED to what the line above set for "*", for every document event
+# the registry uses; the doctype is looked up in paris_erp.access_registry inside the guard (one dict lookup for a doctype outside it).
+for _ev in ("before_insert", "before_validate", "validate", "on_trash", "before_rename"):
+    _cur = doc_events["*"].get(_ev)
+    doc_events["*"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.guard"]
+_cur = doc_events.setdefault("User", {}).get("validate_reset_password")
+doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}

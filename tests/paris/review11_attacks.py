@@ -612,7 +612,7 @@ def L03_account_children_settings_and_role_profiles():
     # Role Profiles: the owner (himself) carries RP1 (System Manager) and RP2 (Blogger)
     rp1, rp2 = f"TEST R11 RP1 {TAG}", f"TEST R11 RP2 {TAG}"
     for rp, roles in ((rp1, ["System Manager"]), (rp2, ["Website Manager"])):
-        r = S.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
+        r = OWN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)    # WP3 fixture routing: the owner
         info(f"L03 Role Profile {rp}: {r.status_code} {short(r.text)[:100]}")
     OWN = login_as(OWNER) or OWN
     st, tx = req(OWN, "PUT", f"/api/resource/User/{OWNER}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]})

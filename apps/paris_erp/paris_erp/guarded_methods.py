@@ -72,3 +72,18 @@ DISPATCHER_METHODS = (
 # caller's arguments: closed to every user the blind count or the company-figure rule applies to.
 BEFORE_REQUEST_DISPATCHERS = ("frappe.handler.upload_file",)
 CALLER_NAMED_PREFIXES = ("frappe.flow.", "frappe.mcp.")
+
+
+# D-046 WP3: whitelisted methods only the designated owner may call (paris_erp.access_control.method_rule / require_owner), one wrapper each in paris_erp.overrides.
+ACCESS_OWNER_ONLY_METHODS = (
+    "frappe.core.doctype.user.user.generate_keys",
+    "frappe.core.doctype.user.user.impersonate",
+    "frappe.client.get_password",
+    "frappe.utils.backups.get_backup_encryption_key",
+    "frappe.desk.page.backups.backups.schedule_files_backup",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+    "frappe.desk.doctype.system_console.system_console.execute_code",
+    "frappe.sessions.clear_all_sessions",
+)
+ACCESS_RESET_OTP = "frappe.twofactor.reset_otp_secret"      # own 2FA allowed; another account's: owner only
+ACCESS_WRAPPED = ACCESS_OWNER_ONLY_METHODS + (ACCESS_RESET_OTP,)

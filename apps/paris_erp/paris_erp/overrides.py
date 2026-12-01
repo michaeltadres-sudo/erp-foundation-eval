@@ -40,6 +40,9 @@ def _guarded_original(original, kwargs):
     kwargs = {k: v for k, v in (kwargs or {}).items() if k != "cmd"}
     fd = dict(frappe.local.form_dict or {}, **kwargs)
     blind.check_method(original, fd)
+    from paris_erp import access_control
+
+    access_control.method_rule(original, fd)      # D-046 WP3: the identity methods are the owner's, at the method, whatever route reached it
     blind.guard_dispatch(original, fd)      # review 12 R12-2: a dispatcher runs the method it is told to under that method's rules
     fn = frappe.get_attr(original)
     frappe.is_whitelisted(fn)
@@ -236,7 +239,7 @@ def _make_wrapper(original):
 
 
 # Review 7: the balance methods and the chart / card creators, one wrapper each (names from guarded_methods.wrapper_name)
-for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS + G.DISPATCHER_METHODS:
+for _m in G.BALANCE_METHODS + G.BRANCH_REFUSED_METHODS + G.DISPATCHER_METHODS + G.ACCESS_WRAPPED:
     globals()[G.wrapper_name(_m)] = _make_wrapper(_m)
 
 

@@ -1,9 +1,8 @@
 name: paris-audit
-# REVIEW 13 (paris-review13, from paris-review12): the developer's workflow of paris-audit @ dde49d9 (its review 12 step is the step below), plus the
-# independent review 13 step and two static proof steps. With app_commit, the app AND tests/paris/* (all suites incl. review2..11, audit_pos,
-# audit_static) come from that commit; only tests/paris/review13_attacks.py, tests/paris/review12_attacks.py (byte-identical at dde49d9) and
-# tests/paris/review12_alias_scan.py (S01 copy-detector fix, docs/REVIEW13_FINDINGS.md) come from this branch. Input regression=no skips review2..8
-# and the review 3 runtime (fast iteration); only=<check id prefixes> limits review 13 (review 12 always runs whole).
+# REVIEW A (paris-reviewA, from paris-review13): the developer's workflow of paris-audit @ 02df311 (WP0..WP3b) plus the independent review A step
+# (tests/paris/reviewA_attacks.py). apps/, tests/, scripts/, data/ of this branch are byte-identical to 02df311 except tests/paris/reviewA_attacks.py.
+# With app_commit, apps/paris_erp AND tests/ come from that commit; only tests/paris/reviewA_attacks.py comes from this branch.
+# regression=no skips the earlier suites (step 0, audit_pos, review2..13, alias scan, d041 suites) and runs review A alone; only=<ids> narrows review A.
 # INDEPENDENT ADVERSARIAL AUDIT of the PARIS cashier system on the integrated branch paris-audit
 # (paris-erp-app + paris-pos-api + paris-pos-ui). Same pins as paris-pos-api.yml (frappe_docker commit from
 # scripts/demo_up.sh, ERPNext 16.60.0, MariaDB). Manual dispatch only.
@@ -18,20 +17,20 @@ on:
         description: "Install apps/paris_erp from this full commit id instead of the branch head (red evidence). Tests always come from the branch head."
         required: false
         default: ""
-      regression:
-        description: "yes = run every earlier suite (review2..8, review3 runtime); no = audit_pos + review9..review13 only"
-        required: false
-        default: "yes"
-      only:
-        description: "review 13 checks to run (comma list of id prefixes, e.g. U01,D02); empty = all"
-        required: false
-        default: ""
       mutation:
         description: "Mutation test, comma list: no_profile_check, no_return_qty, no_discount_cap, no_uuid_dedupe, no_stock_check"
         required: false
         default: ""
+      regression:
+        description: "yes = every earlier suite then review A; no = review A only"
+        required: false
+        default: "yes"
+      only:
+        description: "review A: comma list of attack ids to run (empty = all)"
+        required: false
+        default: ""
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
-    branches: [paris-review13-never]
+    branches: [paris-reviewA-never]
     paths:
       - apps/paris_erp/**
       - tests/paris/**
@@ -79,28 +78,11 @@ jobs:
           ok=$FW; [ "$n" -gt 0 ] && [ "$rc" != 0 ] && ok=PASS
           echo "CHECK paris_audit_static ti1_selftest_planted_failure_fails_the_step=$ok expected=planted check fails and exit code non-zero actual=failing checks $n, exit code $rc"
           [ "$ok" = PASS ]
-      - name: "Review 12 TI-1 proof: the developer's static step of 6747976, run unchanged on a copy of the app with one planted SQL-from-variable-text line"
-        if: always()
-        run: |
-          git fetch -q --depth 1 origin 67479761ba013a03274163958f3178bfc1cef944
-          git show FETCH_HEAD:.github/workflows/paris-audit.yml > /tmp/dev.yml
-          python3 -c "import yaml; s=[x for x in yaml.safe_load(open('/tmp/dev.yml'))['jobs']['static']['steps'] if x.get('name')=='Static security checks'][0]['run']; open('/tmp/dev_step.sh','w').write(s)"
-          echo "INFO review12 TI-1 developer step body:"; sed 's/^/INFO review12 TI-1 | /' /tmp/dev_step.sh
-          rm -rf /tmp/ti1r && mkdir -p /tmp/ti1r && git archive FETCH_HEAD apps/paris_erp tests/paris/audit_static.py | tar -x -C /tmp/ti1r
-          rc0=0; (cd /tmp/ti1r && bash -e /tmp/dev_step.sh) > /tmp/ti1r_clean.log 2>&1 || rc0=$?
-          echo "INFO review12 TI-1 unplanted 6747976 app: step exit $rc0; $(grep -c "=$FW" /tmp/ti1r_clean.log || true) failing check line(s)"
-          printf '\n\ndef _ti1_probe(x):\n    import frappe\n    return frappe.db.sql(f"select name from tabUser where name = {x}")\n' >> /tmp/ti1r/apps/paris_erp/paris_erp/sw.py
-          rc=0; (cd /tmp/ti1r && bash -e /tmp/dev_step.sh) > /tmp/ti1r.log 2>&1 || rc=$?
-          grep -E "^CHECK" /tmp/ti1r.log | sed 's/^/INFO review12 TI-1 planted: /'
-          fails=$(grep -c "^CHECK paris_audit_static .*=$FW" /tmp/ti1r.log || true)
-          ok=$FW; [ "$fails" -gt 0 ] && [ "$rc" != 0 ] && [ "$rc0" = 0 ] && ok=PASS
-          echo "CHECK paris_review12 TI1_static_fail_fails_the_step=$ok expected=unplanted step exit 0; a planted failing check makes the developer's step exit non-zero actual=unplanted exit $rc0; planted: failing lines $fails, step exit $rc"
-          [ "$ok" = PASS ]
+
       - name: "Review 13 U05: the R12-1 static check (no_exact_comparison_with_the_owner_account) on planted exact comparisons of a user id with the owner"
         if: always()
         run: |
-          git fetch -q --depth 1 origin dde49d9884895478846e432b5b1a2bb6a3e7fcc4
-          rm -rf /tmp/u05 && mkdir -p /tmp/u05 && git archive FETCH_HEAD apps/paris_erp tests/paris/audit_static.py | tar -x -C /tmp/u05
+          rm -rf /tmp/u05 && mkdir -p /tmp/u05 && git archive HEAD apps/paris_erp tests/paris/audit_static.py | tar -x -C /tmp/u05
           probe() {  # label, function body (one line, 4-space indent), appended to a fresh copy of owner_guard.py
             rm -rf /tmp/u05/p && cp -r /tmp/u05/apps/paris_erp /tmp/u05/p
             printf '\n\ndef _r13_probe(user):\n%s\n' "$2" >> /tmp/u05/p/paris_erp/owner_guard.py
@@ -111,7 +93,7 @@ jobs:
           }
           rm -f /tmp/u05/hits /tmp/u05/missed; touch /tmp/u05/missed /tmp/u05/hits
           base=$(python3 /tmp/u05/tests/paris/audit_static.py /tmp/u05/apps/paris_erp 2>&1 | grep "no_exact_comparison_with_the_owner_account" | tr -d '\r')
-          echo "INFO review13 U05 unplanted dde49d9: $base"
+          echo "INFO review13 U05 unplanted head: $base"
           probe "owner_account() == user (control)" "    return owner_account() == user"
           probe "owner = owner_account(); user == owner" "    owner = owner_account(); return user == owner"
           probe "user in (owner_account(), ...)" "    return user in (owner_account(), 'Administrator')"
@@ -140,14 +122,11 @@ jobs:
         run: |
           if [ -n "$APP_COMMIT" ]; then
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
-            rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
-            cp tests/paris/review13_attacks.py tests/paris/review12_attacks.py tests/paris/review12_alias_scan.py /tmp/
-            git checkout -q FETCH_HEAD -- tests/paris tests/common.py tests/erp_api.py tests/erpnext_load.py data scripts || exit 1
-            cp /tmp/review13_attacks.py /tmp/review12_attacks.py /tmp/review12_alias_scan.py tests/paris/
-            echo "INFO review13 tests/paris (except review13_attacks.py, review12_*.py), tests/common.py, tests/erp_api.py, data, scripts from $APP_COMMIT"
-            git diff --stat FETCH_HEAD -- tests apps | sed 's/^/INFO review13 diff vs app commit: /'
-            for f in tests/paris/review*_attacks.py tests/paris/review12_alias_scan.py tests/paris/review3_runtime.py tests/paris/audit_pos.py; do echo "INFO review13 blob $f $(git hash-object $f)"; done
-            echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
+            cp tests/paris/reviewA_attacks.py /tmp/
+            rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp tests || exit 1
+            cp /tmp/reviewA_attacks.py tests/paris/
+            echo "INFO reviewA app code and tests/ from commit $APP_COMMIT; tests/paris/reviewA_attacks.py from $(git rev-parse --short HEAD)"
+            git diff --stat FETCH_HEAD -- tests apps | sed 's/^/INFO reviewA diff vs app commit: /'
           else
             echo "INFO paris_audit app code and tests from $(git rev-parse --short HEAD)"
           fi
@@ -162,6 +141,7 @@ jobs:
           case ",$MUTATION," in *,no_uuid_dedupe,*) mutate no_uuid_dedupe 's/^(    |        )found = _existing\((.*)\)$/\1found = None/' 'found = _existing(';; esac
           case ",$MUTATION," in *,no_stock_check,*) mutate no_stock_check 's/^    if short:$/    if False:/' '^    if short:$';; esac
           git diff --stat -- apps/paris_erp | sed 's/^/INFO paris_audit app diff vs branch: /'
+          for f in tests/paris/*.py tests/common.py tests/erp_api.py; do echo "INFO reviewA blob $f $(git hash-object $f)"; done
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
@@ -193,12 +173,26 @@ jobs:
         run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: Allow the many TEST users the suites create (Frappe throttles user creation at 60 an hour by default)
         run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
+      - name: "D-041 WP0: site config admin_login_ips = the Docker gateway (CI only; production keeps it empty, OD-10). Nothing reads it before WP3"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          echo "INFO paris_d041 docker network $net gateway $gw"
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.get_site_config | tr -d '\r' | tail -1 | grep -o "admin_login_ips[^,}]*" | sed 's/^/INFO paris_d041 site config: /'
       - name: Load dataset through the API and verify
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
+      - name: "D-046 WP3 step 0: the rollback and recovery paths of docs/PARIS_WP3_ROLLBACK.md, proved before enforcement is on"
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/d041_wp3_step0.py
+      - name: "D-046 WP3: enforcement ON for every suite that follows (bench, logged with the OS user; the d041 suites below set their own mode)"
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3 enforcement on for the suites'}" | tail -1
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/audit_pos.py
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always() && inputs.regression != 'no'
@@ -231,30 +225,64 @@ jobs:
         if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review8_attacks.py
       - name: Independent review 9 attacks (R9-1 shift state, R9-2 owner account, R9-3 rename, R9-4 counts, R9-5 cmd route, R9-6 export; tests/paris/review9_attacks.py, copied unchanged from paris-review9)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review9_attacks.py
       - name: Independent review 10 attacks (R10-1..R10-8; tests/paris/review10_attacks.py, copied unchanged from paris-review10)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review10_attacks.py
       - name: Independent review 11 attacks (R11-2 merge into the owner, R11-3 aliases, R11-5 role profiles; tests/paris/review11_attacks.py, copied unchanged from paris-review11)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review11_attacks.py
       - name: "Alias scan (review 11 R11-3, every alias of a guarded whitelisted function is guarded)"
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: |
           out=$($COMPOSE exec -T backend bench --site frontend execute paris_erp.alias_scan.report 2>&1 | tr -d '\r' | grep -E '^(NONE|UNGUARDED)' | tail -1)
           echo "INFO paris_audit alias scan: $out"
           ok=$FW; echo "$out" | grep -q '^NONE' && ok=PASS
           echo "CHECK paris_audit alias_scan_every_alias_of_a_guarded_function_is_guarded=$ok expected=NONE actual=$out"
           [ "$ok" = PASS ]
-      - name: Independent review 12 attacks (tests/paris/review12_attacks.py, byte-identical to paris-review12 and dde49d9; its alias scan with the review 13 S01 fix)
-        if: always()
+      - name: Independent review 12 attacks (R12-1 case variants of the owner id, R12-2 methods named in an argument, R12-3 router forms; tests/paris/review12_attacks.py, copied unchanged from paris-review12)
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review12_attacks.py
       - name: Independent review 13 attacks (tests/paris/review13_attacks.py, paris-review13 only)
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/review13_attacks.py
+      - name: "D-041 WP0: harness self-check (tests/paris/d041_fixtures.py)"
+        if: always() && inputs.regression != 'no'
+        run: python3 tests/paris/d041_fixtures.py
+      - name: "D-041 / D-042 suites (tests/paris/d041_suite_*.py; none exist in WP0, each later work package adds its own)"
+        if: always() && inputs.regression != 'no'
+        run: |
+          n=0
+          for f in tests/paris/d041_suite_*.py; do
+            [ -e "$f" ] || continue
+            case "$f" in *wp3*) m=enforce;; *) m=audit;; esac   # WP1 / WP2 / WP2b document audit-only behaviour (would_refuse rows); WP3 is the enforcement suite
+            $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': '$m', 'reason': 'CI mode for $f'}" | tail -1
+            n=$((n+1)); echo "INFO paris_d041 running $f in mode $m"; python3 "$f" || rc=1
+          done
+          echo "INFO paris_d041 suites found: $n"
+          [ -z "${rc:-}" ]
+      - name: Independent review A attacks (tests/paris/reviewA_attacks.py, paris-reviewA only)
         if: always()
         env:
-          R13_ONLY: ${{ inputs.only }}
-        run: python3 tests/paris/review13_attacks.py
+          RA_ONLY: ${{ inputs.only }}
+        run: |
+          python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true
+          python3 -m playwright install --with-deps chromium > /tmp/pwA.log 2>&1 || tail -5 /tmp/pwA.log
+          python3 tests/paris/reviewA_attacks.py
+      - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
+        if: always()
+        run: |
+          mkdir -p /tmp/heads
+          $COMPOSE exec -T backend bash -c 'cat sites/frontend/private/paris-audit-heads.jsonl 2>/dev/null || true' > /tmp/heads/paris-audit-heads.jsonl
+          echo "INFO paris_d041 heads published: $(wc -l < /tmp/heads/paris-audit-heads.jsonl) line(s); last: $(tail -1 /tmp/heads/paris-audit-heads.jsonl | cut -c1-300)"
+      - name: Upload paris-audit-heads
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paris-audit-heads
+          path: /tmp/heads/paris-audit-heads.jsonl
+          if-no-files-found: warn
       - name: Aggregate / onload scan of the installed Frappe and ERPNext (D-032 (1), after every update)
         if: always()
         run: |

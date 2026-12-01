@@ -33,7 +33,9 @@ import requests
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
-from erp_api import ABBR, COMPANY, URL, call, get_doc, get_list, insert, onhand, wh  # noqa: E402
+from erp_api import ABBR, COMPANY, URL, get_doc, get_list, onhand, wh  # noqa: E402
+from erp_api import call as _erp_call  # noqa: E402
+from erp_api import insert as _erp_insert  # noqa: E402
 from erp_setup import ensure_pos_masters  # noqa: E402
 
 R = Report("paris_audit")
@@ -129,8 +131,39 @@ def denied(status):
     return "denied" if status in (401, 403, 417) or 400 <= status < 500 else ("ALLOWED" if status < 400 else f"http{status}")
 
 
+# D-046 WP3: with the mode on `enforce` and an owner designated (R8_00 .. R8_99), the fixture writes that the SETUP of these tests makes to users, roles, profiles, permissions and shares
+# are the owner's to make: they go through the TEST owner's own session. Only fixtures are routed (ensure_user, ensure_cashier_role, insert, put, call of the permission manager);
+# every attack step still uses the session it always used, and no expected outcome changes because of this routing.
+OWNER_ROUTE = {"on": False}
+ENFORCED_DOCTYPES = {"User", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare"}
+PMGR_PREFIX = "frappe.core.page.permission_manager.permission_manager."
+
+
+def insert(doc):
+    if OWNER_ROUTE["on"] and doc.get("doctype") in ENFORCED_DOCTYPES:
+        return insert_as(OWN, doc)
+    return _erp_insert(doc)
+
+
+def call(method, **data):
+    if OWNER_ROUTE["on"] and method.startswith(PMGR_PREFIX):
+        r = OWN.post(f"{URL}/api/method/{method}", data=data, timeout=900)
+        if r.status_code >= 400:
+            raise RuntimeError(f"{method} -> {r.status_code}: {r.text[:300]}")
+        return r.json().get("message")
+    return _erp_call(method, **data)
+
+
+def owner_now():
+    """The owner of the moment: the designated TEST owner's session once R8_00 has designated him, Administrator (the owner of a fresh install) before that."""
+    from erp_api import S as ADMIN
+    return OWN if OWNER_ROUTE["on"] else ADMIN
+
+
 def put(path, data):
     from erp_api import S
+    if OWNER_ROUTE["on"] and path.split("/")[0] in ENFORCED_DOCTYPES:
+        S = OWN
     r = S.put(f"{URL}/api/resource/{path}", json=data, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"update {path} -> {r.status_code}: {r.text[:300]}")
@@ -1995,35 +2028,35 @@ def G12_cashier_never_holds_an_accountant_role():
     t = {}
     r0, a0 = roles(AC1), roles(AACC)
     plus = [{"role": r} for r in r0 + ["Accounts User"]]
-    t["owner_user_roles"] = denied(put_as(OWN, f"User/{AC1}", {"roles": plus}))
+    t["owner_user_roles"] = denied(put_as(owner_now(), f"User/{AC1}", {"roles": plus}))
     t["manager_user_roles"] = denied(put_as(M1, f"User/{AC1}", {"roles": plus}))
     hr = {"doctype": "Has Role", "parent": AC1, "parenttype": "User", "parentfield": "roles", "role": "Accounts Manager"}
-    t["owner_insert_has_role"] = denied(rest(OWN, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
+    t["owner_insert_has_role"] = denied(rest(owner_now(), "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
     t["manager_insert_has_role"] = denied(rest(M1, "method", "frappe.client.insert", form={"doc": json.dumps(hr)})[0])
     row = get_list("Has Role", ["name"], {"parent": AC1, "parenttype": "User", "role": "PARIS Cashier"}, parent="User")
     rn = row[0]["name"] if row else "-"
-    t["owner_set_value_has_role"] = denied(rest(OWN, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
+    t["owner_set_value_has_role"] = denied(rest(owner_now(), "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
                                                                                               "value": "Accounts User"})[0])
     t["manager_set_value_has_role"] = denied(rest(M1, "method", "frappe.client.set_value", form={"doctype": "Has Role", "name": rn, "fieldname": "role",
                                                                                                "value": "Accounts User"})[0])
-    t["owner_role_profile_with_both"] = denied(rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Accountant",
+    t["owner_role_profile_with_both"] = denied(rest(owner_now(), "POST", "Role Profile", {"role_profile": "TEST Cashier Accountant",
                                                                                    "roles": [{"role": "PARIS Cashier"}, {"role": "Accounts User"}]})[0])
-    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Accountant Profile", "roles": [{"role": "Accounts User"}]})
-    t["owner_assigns_accountant_profile"] = denied(put_as(OWN, f"User/{AC1}", {"role_profiles": [{"role_profile": "TEST Accountant Profile"}]}))
+    rest(owner_now(), "POST", "Role Profile", {"role_profile": "TEST Accountant Profile", "roles": [{"role": "Accounts User"}]})
+    t["owner_assigns_accountant_profile"] = denied(put_as(owner_now(), f"User/{AC1}", {"role_profiles": [{"role_profile": "TEST Accountant Profile"}]}))
     ac8 = "aud.cashier8@test.example"
     try_setup("AC8", lambda: ensure_user(ac8, CASHIER_ROLES, PW[AC7]))
-    rest(OWN, "POST", "Role Profile", {"role_profile": "TEST Cashier Basic", "roles": [{"role": r} for r in CASHIER_ROLES]})
+    rest(owner_now(), "POST", "Role Profile", {"role_profile": "TEST Cashier Basic", "roles": [{"role": r} for r in CASHIER_ROLES]})
     try_setup("AC8 role profile", lambda: put(f"User/{ac8}", {"role_profiles": [{"role_profile": "TEST Cashier Basic"}]}))
     try_setup("AC8 on PL3", lambda: put(f"POS Profile/{PL3}", {"applicable_for_users": [{"user": AC7, "default": 1}, {"user": ac8, "default": 0}]}))
-    t["owner_edits_cashier_profile"] = denied(put_as(OWN, "Role Profile/TEST Cashier Basic", {"roles": [{"role": r} for r in CASHIER_ROLES + ["Accounts User"]]}))
+    t["owner_edits_cashier_profile"] = denied(put_as(owner_now(), "Role Profile/TEST Cashier Basic", {"roles": [{"role": r} for r in CASHIER_ROLES + ["Accounts User"]]}))
     users = [{"user": u["user"], "default": u.get("default", 0)} for u in get_doc("POS Profile", PL3)["applicable_for_users"]]
-    t["owner_lists_accountant_as_cashier"] = denied(put_as(OWN, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
+    t["owner_lists_accountant_as_cashier"] = denied(put_as(owner_now(), f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
     t["manager_lists_accountant_as_cashier"] = denied(put_as(M1, f"POS Profile/{PL3}", {"applicable_for_users": users + [{"user": AACC, "default": 0}]}))
-    t["owner_gives_accountant_cashier_role"] = denied(put_as(OWN, f"User/{AACC}", {"roles": [{"role": r} for r in a0 + ["PARIS Cashier"]]}))
-    up = OWN.post(f"{URL}/api/resource/User Permission", json={"user": AC1, "allow": "Company", "for_value": COMPANY}, timeout=120)
+    t["owner_gives_accountant_cashier_role"] = denied(put_as(owner_now(), f"User/{AACC}", {"roles": [{"role": r} for r in a0 + ["PARIS Cashier"]]}))
+    up = owner_now().post(f"{URL}/api/resource/User Permission", json={"user": AC1, "allow": "Company", "for_value": COMPANY}, timeout=120)
     t["user_permission_trick"] = (up.status_code < 400, denied(rest(C1, "GET", "GL Entry")[0]), denied(rest(C1, "GET", "Journal Entry")[0]))
     if up.status_code < 400:
-        rest(OWN, "method", "frappe.client.delete", form={"doctype": "User Permission", "name": up.json()["data"]["name"]})
+        rest(owner_now(), "method", "frappe.client.delete", form={"doctype": "User Permission", "name": up.json()["data"]["name"]})
     t["roles_unchanged"] = (roles(AC1) == r0, roles(AACC) == a0, "Accounts User" not in roles(ac8))
     info(f"G12 {t}")
     R.check("G12_cashier_never_holds_an_accountant_role", t, dict({k: "denied" for k in t if k not in ("user_permission_trick", "roles_unchanged")},
@@ -2464,31 +2497,31 @@ def I02_cashier_role_combines_only_with_the_allow_list():
 
     def new_user(roles):
         u = f"aud.combo.{tag}.{secrets.token_hex(2)}@test.example"
-        return u, code_r(OWN.post(f"{URL}/api/resource/User", json={"doctype": "User", "email": u, "first_name": "TEST", "send_welcome_email": 0,
+        return u, code_r(owner_now().post(f"{URL}/api/resource/User", json={"doctype": "User", "email": u, "first_name": "TEST", "send_welcome_email": 0,
                                                                     "roles": [{"role": r} for r in roles]}, timeout=120))
     for extra in ("Auditor", "PARIS Owner", "Stock Manager", "Sales Manager", "Accounts User", "System Manager", "Sales User"):
         t[f"new cashier + {extra}"] = new_user(["PARIS Cashier", extra])[1]
     _, t["new cashier + PARIS Branch Manager"] = new_user(["PARIS Cashier", "PARIS Branch Manager"])
     _, t["new cashier alone"] = new_user(["PARIS Cashier"])
     u, st = new_user(["PARIS Cashier", "PARIS Branch Manager"])     # the attempts below change its second row
-    t["PUT User adds Auditor"] = code_r(OWN.put(f"{URL}/api/resource/User/{u}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]},
+    t["PUT User adds Auditor"] = code_r(owner_now().put(f"{URL}/api/resource/User/{u}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]},
                                                 timeout=120))
-    OWN.patch(f"{URL}/api/v2/document/User/{u}/", timeout=120, json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Owner"}]})
+    owner_now().patch(f"{URL}/api/v2/document/User/{u}/", timeout=120, json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Owner"}]})
     roles_now = {x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User")}
     t["v2 PATCH User never combines PARIS Owner"] = not {"PARIS Cashier", "PARIS Owner"} <= roles_now
-    t["Has Role insert"] = route(OWN, "POST", "/api/method/frappe.client.insert", {"doc": json.dumps(
+    t["Has Role insert"] = route(owner_now(), "POST", "/api/method/frappe.client.insert", {"doc": json.dumps(
         {"doctype": "Has Role", "parent": u, "parenttype": "User", "parentfield": "roles", "role": "Auditor"})})
     row = (get_list("Has Role", ["name"], {"parent": u, "parenttype": "User", "role": "PARIS Branch Manager"}, parent="User") or [{}])[0].get("name")
-    t["Has Role set_value"] = route(OWN, "POST", "/api/method/frappe.client.set_value",
+    t["Has Role set_value"] = route(owner_now(), "POST", "/api/method/frappe.client.set_value",
                                     {"doctype": "Has Role", "name": row or "-", "fieldname": "role", "value": "PARIS Owner"})
-    t["Has Role PUT"] = (lambda r: "ok" if r.status_code < 400 else "refused")(OWN.put(f"{URL}/api/resource/Has Role/{row}", json={"role": "Auditor"}, timeout=120))
+    t["Has Role PUT"] = (lambda r: "ok" if r.status_code < 400 else "refused")(owner_now().put(f"{URL}/api/resource/Has Role/{row}", json={"role": "Auditor"}, timeout=120))
     rp = f"TEST Combo {tag}"
-    t["Role Profile cashier + Auditor"] = code_r(OWN.post(f"{URL}/api/resource/Role Profile", timeout=120,
+    t["Role Profile cashier + Auditor"] = code_r(owner_now().post(f"{URL}/api/resource/Role Profile", timeout=120,
                                                           json={"role_profile": rp, "roles": [{"role": "PARIS Cashier"}, {"role": "Auditor"}]}))
     t["cashier roles after the attempts"] = sorted(x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User"))
     rp2 = f"TEST Auditor {tag}"
-    OWN.post(f"{URL}/api/resource/Role Profile", json={"role_profile": rp2, "roles": [{"role": "Auditor"}]}, timeout=120)
-    OWN.put(f"{URL}/api/resource/User/{u}", json={"role_profile_name": rp2}, timeout=120)
+    owner_now().post(f"{URL}/api/resource/Role Profile", json={"role_profile": rp2, "roles": [{"role": "Auditor"}]}, timeout=120)
+    owner_now().put(f"{URL}/api/resource/User/{u}", json={"role_profile_name": rp2}, timeout=120)
     roles = {x["role"] for x in get_list("Has Role", ["role"], {"parent": u, "parenttype": "User"}, parent="User")}
     t["Role Profile Auditor on the cashier never combines"] = not {"PARIS Cashier", "Auditor"} <= roles
     info(f"I02 {t}")
@@ -2741,7 +2774,7 @@ def I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles():
         except RuntimeError as e:
             m = re.search(r"\[([A-Z_]{3,})\]", str(e))
             t[f"list {k}"] = m.group(1) if m else "refused"
-    t["listed PARIS manager gets HR Manager"] = code_r(OWN.put(f"{URL}/api/resource/User/{users['paris']}", timeout=120, json={
+    t["listed PARIS manager gets HR Manager"] = code_r(owner_now().put(f"{URL}/api/resource/User/{users['paris']}", timeout=120, json={
         "roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Branch Manager"}, {"role": "HR Manager"}]}))
     info(f"I09 {t}")
     R.check("I09_everyone_listed_on_a_pos_profile_holds_only_allowed_roles", t, {
@@ -3054,6 +3087,7 @@ def R8_00_designate_the_test_owner():
     t["Administrator designates the TEST owner without a reason"] = code_r(ADMIN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": AOWN}, timeout=120))
     t["Administrator designates the TEST owner"] = settings_set(ADMIN, {"owner_account": AOWN}, f"TEST R8 fixture: the TEST owner is the designated owner account {tag}")
     t["owner account now"] = settings().get("owner_account")
+    OWNER_ROUTE["on"] = True
     lg = (audit_logs(reference_name="PARIS Settings", event="limit_change", user="Administrator", reason=["like", "%designated owner account%"]) or [{}])[0]
     t["designation logged with the reason"] = "owner_account" in (lg.get("details") or "")
     info(f"R8_00 {t}")
@@ -3436,6 +3470,7 @@ def R8_10_mutual_approvals_count_approvals_in_a_rolling_window():
     t["a REJECTS b"] = out(api("approve_cash_move", sess=sa, cash_move=m2["cash_move"], approve=0))
     t["approve + reject is not a mutual approval"] = pair() is None
     lg = audit_logs(reference_name=m1["cash_move"], event="cash_limit_approval")
+    orig_logged_at = (get_list("PARIS Audit Log", ["logged_at"], {"name": lg[0]["name"]}) or [{}])[0].get("logged_at") if lg else None
     rc = db_sql("update `tabPARIS Audit Log` set logged_at=%s where name=%s", [f"{mdy(-3)} 10:00:00", lg[0]["name"]]) if lg else "no log"
     t["first approval moved back 3 days"] = rc
     ok3, m3 = api("cash_move", sess=sb, pos_profile=pb, direction="out", amount=CAP + 13, reason=REASON_OUT)
@@ -3450,6 +3485,8 @@ def R8_10_mutual_approvals_count_approvals_in_a_rolling_window():
     d = OWN.post(f"{URL}/api/method/{EXC}run_daily_digest", data={"day": today}, timeout=300)
     dg = get_doc("PARIS Exceptions Digest", f"EXC-{today}") if d.status_code < 400 else {}
     t["digest keeps the pair and its window"] = (any(x.get("parties") == sorted([ua, ub]) for x in json.loads(dg.get("mutual_approvals") or "[]")), dg.get("mutual_window_days"))
+    if lg and orig_logged_at:           # D-041 WP1: the fixture moved a log row back by SQL (a tamper the audit chain detects); put it back exactly
+        db_sql("update `tabPARIS Audit Log` set logged_at=%s where name=%s", [orig_logged_at, lg[0]["name"]])
     info(f"R8_10 {t}")
     R.check("R8_10_mutual_approvals_count_approvals_in_a_rolling_window", t, {
         "requests wait": ("pending_approval", "pending_approval"), "b approves a": "approved", "a REJECTS b": "rejected",
@@ -3470,9 +3507,10 @@ def R8_11_role_profile_edit_fails_loudly_and_is_logged():
     PW[lz] = PW[AC1]
     ensure_user(lz, [], PW[lz])
     t = {}
-    r = ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": APPROVER_ROLE}]}, timeout=120)
+    FIX = OWN if OWNER_ROUTE["on"] else ADMIN         # D-046 WP3 fixture routing: the profile and its assignment are the owner's to make; the edit below stays Administrator's attack
+    r = FIX.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": APPROVER_ROLE}]}, timeout=120)
     t["role profile made"] = code_r(r)
-    r = ADMIN.put(f"{URL}/api/resource/User/{lz}", json={"role_profiles": [{"role_profile": rp}]}, timeout=120)
+    r = FIX.put(f"{URL}/api/resource/User/{lz}", json={"role_profiles": [{"role_profile": rp}]}, timeout=120)
     t["user gets the profile"] = (code_r(r), APPROVER_ROLE in [x["role"] for x in get_list("Has Role", ["role"], {"parent": lz}, parent="User")])
     prof = f"TEST AUDIT R8 RPL {tag}"
     ensure_profile(prof, W, [lz], lz)
@@ -4134,11 +4172,13 @@ def D35_06_only_the_designated_owner_on_every_route():
     t["owner removes"] = code_r(OWN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
     # fresh-install rule: no owner designated -> only Administrator
     t["owner clears the designation"] = settings_set(OWN, {"owner_account": None}, f"TEST D-035 the fresh-install rule is checked {tag}")
+    OWNER_ROUTE["on"] = False        # no owner designated: the fixtures are Administrator's again until the designation below
     t["undesignated: another System Manager POST"] = R8["sm2"].post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120).status_code < 400
     t["undesignated: chief accountant POST"] = ACCM.post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120).status_code < 400
     t["undesignated: Administrator POST"] = code_r(ADMIN.post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120))
     t["undesignated: Administrator removes"] = code_r(ADMIN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
     t["Administrator designates the TEST owner again"] = settings_set(ADMIN, {"owner_account": AOWN}, f"TEST D-035 the TEST owner is designated again {tag}")
+    OWNER_ROUTE["on"] = True
     want = {k: False for k in t if k.startswith("designated:") and not k.endswith("nothing exists") and not k.endswith("untouched")}
     want.update({"designated: nothing exists": True, "designated: the row is untouched": True, "owner grants": "ok", "owner removes": "ok",
                  "owner clears the designation": "ok", "undesignated: another System Manager POST": False, "undesignated: chief accountant POST": False,
@@ -4312,6 +4352,15 @@ def D36_03_the_owner_account_is_protected():
     OWN.cookies = login(AOWN, PW[AOWN]).cookies
     t["bench console change is logged (owner_account_change)"] = len(audit_logs(event="owner_account_change", reference_name=AOWN)) >= 1
     # impersonation of an ordinary user: the log row names the real person
+    # D-046 WP3: impersonation is the owner's alone (and Frappe lets only Administrator impersonate): with an owner designated nobody can. Administrator's attempt is an attack that is
+    # refused (old: ok). The case itself (the log row names the real person) is then run under the fresh-install rule, as D35_06 does: the owner clears the designation, Administrator is the
+    # owner again and impersonates as before, the TEST owner is designated again at the end.
+    from erp_api import S as ADMIN_S
+    adm0 = login("Administrator", ADMIN_PW)
+    t["designated: Administrator impersonates an ordinary System Manager"] = code_r(adm0.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-046 Administrator tries to impersonate"}, timeout=120))
+    t["designated: the owner impersonates an ordinary System Manager"] = code_r(OWN.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-046 the owner tries to impersonate"}, timeout=120)) != "ok"
+    t["owner clears the designation for the impersonation case"] = settings_set(OWN, {"owner_account": None}, f"TEST D-046 the fresh-install rule for the impersonation case {tag}")
+    OWNER_ROUTE["on"] = False
     admin2 = login("Administrator", ADMIN_PW)
     im = admin2.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-036 impersonation logs the real actor"}, timeout=120)
     t["Administrator impersonates an ordinary System Manager"] = code_r(im)
@@ -4324,12 +4373,15 @@ def D36_03_the_owner_account_is_protected():
     time.sleep(3)
     imp_rows = [x for x in audit_logs(event="control_change_refused", reference_doctype=GRANT_DT, reference_name=g)]
     t["its log row names Administrator and the account he acted as"] = bool(imp_rows) and imp_rows[0]["user"] == "Administrator" and "acting_as" in (imp_rows[0].get("details") or "")
+    t["Administrator designates the TEST owner again after the impersonation case"] = settings_set(ADMIN_S, {"owner_account": AOWN}, f"TEST D-046 the TEST owner is designated again {tag}")
+    OWNER_ROUTE["on"] = True
     R.check("D36_03_the_owner_account_is_protected", t, {
         "Administrator: routes accepted": [], "another System Manager: routes accepted": [], "the owner still signs in with his old password": AOWN,
         "owner account unchanged (enabled, email)": (1, AOWN), "refusals logged with the real actors": (True, True, True),
         "the owner changes his own password (same value)": "ok", "bench console change is logged (owner_account_change)": True,
-        "Administrator impersonates an ordinary System Manager": "ok", "a grant attempt while impersonating is refused": True,
-        "its log row names Administrator and the account he acted as": True})
+        "designated: Administrator impersonates an ordinary System Manager": "ACCESS_OWNER_ONLY", "designated: the owner impersonates an ordinary System Manager": True,
+        "owner clears the designation for the impersonation case": "ok", "Administrator impersonates an ordinary System Manager": "ok", "a grant attempt while impersonating is refused": True,
+        "its log row names Administrator and the account he acted as": True, "Administrator designates the TEST owner again after the impersonation case": "ok"})
 
 
 @test
@@ -4346,16 +4398,19 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     # a non-owner renames the granted user, then renames the never-granted user to the old id (the review 9 G04 attack): the grant is dropped
     # with the rename (logged), so neither the renamed person nor the holder of the old id has figures; the owner can grant again
     moved = f"aud.d36.moved.{tag}@test.example"
-    t["sm2 renames the granted user"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["sm2 renames the granted user (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["sm2 renamed nothing"] = bool(get_list("User", ["name"], {"name": u})) and not get_list("User", ["name"], {"name": moved})
+    t["sm2 renames the granted user"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))   # WP3: the owner does what sm2 did before
     t["the grant row is gone after the rename"] = get_list(GRANT_DT, ["name"], {"user": ["in", [u, moved]]}) == []
     t["the grant removal by rename is logged"] = any("user rename" in (x.get("details") or "") for x in audit_logs(event="figures_grant", reference_name=u))
-    t["sm2 renames the other user to the old id"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
+    t["sm2 renames the other user to the old id (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
+    t["sm2 renames the other user to the old id"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))   # WP3: the owner does what sm2 did before
     t["the new holder of the old id has no figures"] = _state(login(u, PW[AC1]))
     t["the renamed person has no figures"] = _state(login(moved, PW[AC1]))
     # put the names back for the next steps (Administrator renames: no grant exists any more)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
     sess, osess = login(u, PW[AC1]), login(other, PW[AC1])
     t["the owner grants again to the (restored) id"] = code_r(OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(u, f"TEST D-036 granted again after the rename {tag}"), timeout=120))
     t["granted again: figures"] = _state(sess)
@@ -4377,8 +4432,9 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     t["a non-owner cannot change the creation time of a user record"] = str(get_doc("User", other).get("creation")) == before_c
     t["owner account cannot be renamed by Administrator / another System Manager"] = [code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"o.{tag}@test.example"}, timeout=120)) != "ok" for s_ in (ADMIN, R8["sm2"])]
     R.check("D36_04_a_grant_follows_the_person_not_the_user_id", t, {
-        "granted: figures": "figures", "sm2 renames the granted user": "ok", "the grant row is gone after the rename": True, "the grant removal by rename is logged": True,
-        "sm2 renames the other user to the old id": "ok", "the new holder of the old id has no figures": "BLIND_COUNT", "the renamed person has no figures": "BLIND_COUNT",
+        "granted: figures": "figures", "sm2 renames the granted user (WP3: refused, the owner renames)": "ACCESS_OWNER_ONLY", "sm2 renamed nothing": True,
+        "sm2 renames the granted user": "ok", "the grant row is gone after the rename": True, "the grant removal by rename is logged": True,
+        "sm2 renames the other user to the old id (WP3: refused, the owner renames)": "ACCESS_OWNER_ONLY", "sm2 renames the other user to the old id": "ok", "the new holder of the old id has no figures": "BLIND_COUNT", "the renamed person has no figures": "BLIND_COUNT",
         "the owner grants again to the (restored) id": "ok", "granted again: figures": "figures",
         "the grant records the creation time of the user record": True, "stale row: the renamed-away id is not granted": "BLIND_COUNT",
         "stale row: the renamed-into id is not granted": "BLIND_COUNT", "restored row: figures again": "figures",
@@ -4501,7 +4557,7 @@ def D36_06_company_wide_figures_are_for_the_designated_owner_only():
 def _token_session(admin_sess, user, own_sess=None):
     """A session that authenticates only with Authorization: token <api_key>:<api_secret> (no cookie). Keys are generated by `own_sess` for
     himself (a non-owner System Manager generates his own), else by Administrator."""
-    gen = (own_sess or admin_sess).post(f"{URL}/api/method/frappe.core.doctype.user.user.generate_keys", data={"user": user}, timeout=120)
+    gen = (OWN if OWNER_ROUTE["on"] else (own_sess or admin_sess)).post(f"{URL}/api/method/frappe.core.doctype.user.user.generate_keys", data={"user": user}, timeout=120)
     secret = ((gen.json().get("message") or {}).get("api_secret")) if gen.status_code < 400 else None
     key = get_doc("User", user).get("api_key")
     s = requests.Session()
@@ -4802,7 +4858,7 @@ def R11_01_nobody_but_the_owner_renames_or_merges_into_the_owner():
     tok = secrets.token_hex(15)
     tk = adm.post(f"{URL}/api/resource/OAuth Bearer Token", json={"doctype": "OAuth Bearer Token", "client": client, "user": mx, "scopes": "all", "access_token": tok,
                                                                   "refresh_token": secrets.token_hex(15), "expires_in": 3600, "expiration_time": now(3600), "status": "Active"}, timeout=120)
-    up = adm.post(f"{URL}/api/resource/User Permission", json={"doctype": "User Permission", "user": mx, "allow": "Company", "for_value": COMPANY}, timeout=120)
+    up = (OWN if OWNER_ROUTE["on"] else adm).post(f"{URL}/api/resource/User Permission", json={"doctype": "User Permission", "user": mx, "allow": "Company", "for_value": COMPANY}, timeout=120)   # WP3 fixture routing
     t = {"setup: a token and a User Permission for the throw-away user": (tk.status_code < 400, up.status_code < 400)}
     for who, s_ in (("Administrator", adm), ("sm2", R8["sm2"])):
         t[f"{who}: rename_doc merge=1 into the owner"] = route(s_, "POST", "/api/method/frappe.client.rename_doc", {"doctype": "User", "old_name": mx, "new_name": AOWN, "merge": 1})
@@ -4859,7 +4915,7 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
     rp1, rp2 = f"TEST R11 RP1 {tag}", f"TEST R11 RP2 {tag}"
     from erp_api import S as ADMIN
     for rp, roles in ((rp1, ["System Manager"]), (rp2, ["Website Manager"])):
-        ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
+        (OWN if OWNER_ROUTE["on"] else ADMIN).post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)   # fixture: the owner's to make (WP3)
     own = login(AOWN, PW[AOWN])
     st = own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]}, timeout=120).status_code
     t = {"the owner himself takes both profiles": st < 400}
@@ -5003,10 +5059,13 @@ def R12_03_the_method_is_resolved_as_the_router_resolves_it():
                                      ("v2 /api/v2/method/<m>", "/api/v2/method/frappe.client.get_count", {}, GC),
                                      ("v2 three segments name no method", "/api/v2/method/a/b/c", {}, "a/b/c"),
                                      ("cmd wins over the path", "/api/method/frappe.client.get_list/x", {"cmd": GC}, GC),
-                                     ("not a method path", "/api/resource/Item", {}, "")):
+                                     ):
         rc, o = bench("paris_erp.blind.raw_method_of", path, fd_)
         lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
         t[f"parse: {label}"] = (rc == 0 and bool(lines) and lines[-1] == expect) if expect else (rc == 0 and not any(x in ("", "\"\"") for x in lines) and "true" not in lines)
+    rc, o = bench("repr(__import__('paris_erp.blind', fromlist=['x']).raw_method_of('/api/resource/Item', {}))")      # R13-3: bench prints a falsy result as nothing, so the empty string is shown by repr
+    lines = [x.strip() for x in o.strip().splitlines() if x.strip()]
+    t["parse: not a method path is the empty method"] = rc == 0 and bool(lines) and lines[-1] == "''"
     t["Administrator: impersonate the owner via /api/method/<m>/x"] = route(adm, "POST", "/api/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     t["Administrator: impersonate the owner via /api/v1/method/<m>/x"] = route(adm, "POST", "/api/v1/method/frappe.core.doctype.user.user.impersonate/x", {"user": AOWN, "reason": f"TEST R12 {R8['tag']}"})
     want = {k: (True if k.startswith("parse:") else "not answered" if "trailing slash" in k and not k.startswith("cashier") else "BLIND_COUNT" if k.startswith("cashier") else ("OWNER_ACCOUNT" if "impersonate" in k else "COMPANY_FIGURES")) for k in t}
@@ -5014,9 +5073,140 @@ def R12_03_the_method_is_resolved_as_the_router_resolves_it():
 
 
 @test
+def R13_01_mcp_and_flow_are_open_to_the_designated_owner_only():
+    """R13-1 (D-041 direction): MCP (/api/v2/mcp, tools/call call_method) and Flow (frappe.flow.*) run ANY whitelisted method named by the caller inside a request
+    whose path is not that method, so the per-method rules never saw it: a System Manager who also holds an accounting role (neither restricted nor
+    owner_only_figures) cleared the owner's OTP secret that way. They are open to the designated owner only; every other user is refused (OWNER_ACCOUNT) and the
+    attempt is a PARIS Audit Log row. [REST]"""
+    tag = R8["tag"]
+    sma = f"aud.r13.sma.{tag}@test.example"
+    PW[sma] = PW[AC1]
+    ensure_user(sma, ["System Manager", "Accounts Manager"], PW[sma])
+    s_ = login(sma, PW[sma])
+    before = len(get_list("PARIS Audit Log", ["name"], {"event": "control_change_refused", "reference_doctype": "(MCP / Flow)"}) or [])
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "call_method", "arguments": {"method": "frappe.twofactor.reset_otp_secret", "args": {"user": AOWN}}}})
+    hdr = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    t = {}
+    r = s_.post(f"{URL}/api/v2/mcp", data=body, headers=hdr, timeout=120)
+    t["System Manager + Accounts Manager: MCP call_method reset_otp_secret(owner)"] = code_r(r)
+    t["System Manager + Accounts Manager: MCP tools/list"] = code_r(s_.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}), headers=hdr, timeout=120))
+    t["System Manager + Accounts Manager: Flow API"] = route(s_, "POST", "/api/method/frappe.flow.api.chat", {"x": "1"})
+    own = login(AOWN, PW[AOWN])
+    ro = own.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}), headers=hdr, timeout=120)
+    t["control: the owner is not refused by PARIS on MCP"] = code_r(ro) != "OWNER_ACCOUNT"
+    calls0 = len(get_list("PARIS Audit Log", ["name"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or [])
+    own.post(f"{URL}/api/v2/mcp", data=json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "call_method", "arguments": {"method": "frappe.ping", "args": {}}}}), headers=hdr, timeout=120)
+    t["the owner's own MCP call is logged too (1 row)"] = len(get_list("PARIS Audit Log", ["name"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or []) - calls0
+    lr = max(get_list("PARIS Audit Log", ["branch", "details", "creation"], {"event": "caller_named_call", "reference_doctype": "(MCP / Flow)"}) or [{"creation": ""}], key=lambda x: str(x.get("creation")))
+    ld = json.loads(lr.get("details") or "{}")
+    t["the owner's call row is complete (branch, before, after: the report's N03 rule)"] = bool(lr.get("branch")) and bool(ld.get("before")) and bool(ld.get("after"))
+    after = len(get_list("PARIS Audit Log", ["name"], {"event": "control_change_refused", "reference_doctype": "(MCP / Flow)"}) or [])
+    t["the refused attempts are logged (3 rows)"] = after - before
+    want = {k: "OWNER_ACCOUNT" for k in t}
+    want["control: the owner is not refused by PARIS on MCP"] = True
+    want["the refused attempts are logged (3 rows)"] = 3
+    want["the owner's own MCP call is logged too (1 row)"] = 1
+    want["the owner's call row is complete (branch, before, after: the report's N03 rule)"] = True
+    R.check("R13_01_mcp_and_flow_are_open_to_the_designated_owner_only", t, want)
+
+
+@test
+def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
+    """D-041 WP1 (plan AU-15): 16 sales at once in two branches, each writing its own exceptional_discount audit row inside the sale's
+    transaction, run (a) with nothing else going on and (b) while a separate connection holds the audit sealer's lock and the sealer is
+    asked to run. No sale fails, none waits for the lock (the sealer is outside the sale transaction and never waits), the mean latency
+    stays within +10% of (a) plus 0.25 s of noise, and afterwards every row is in exactly one seal and the chain verifies."""
+    import d041_fixtures as F
+    tag = secrets.token_hex(3)
+    am2, pm2, n = "aud.manager2@test.example", "TEST AUDIT BR5 M", 8
+    PW[am2] = PW[AM1]
+    ensure_user(am2, CASHIER_ROLES + [APPROVER_ROLE], PW[am2])
+    ensure_profile(pm2, W2, [am2], am2)
+    # the owner is designated at this point of the run, so the profile's limits are set by the owner, with a reason (the module-level helper cannot)
+    caps = OWN.put(f"{URL}/api/resource/POS Profile/{pm2}", json={"paris_max_discount_percent": MAX_DISC, "paris_max_discount_percent_manager": MAX_DISC_MANAGER,
+                                                                    "paris_cash_move_cap": CAP, "paris_limit_change_reason": f"TEST AU15 limits of the second manager profile {tag}"}, timeout=120)
+    info(f"AU15 limits of {pm2}: {code_r(caps)}")
+    if not get_list("POS Opening Entry", ["name"], {"user": am2, "status": "Open", "docstatus": 1}):
+        open_shift(pm2, login(am2, PW[am2]), am2)
+    branches = ((PM, W, AM1), (pm2, W2, am2))
+
+    def skus(whs):
+        bins = [b for b in get_list("Bin", ["item_code", "actual_qty"], {"warehouse": wh(whs), "actual_qty": [">=", 2]}) if b["item_code"] in PRICE]
+        return [b["item_code"] for b in sorted(bins, key=lambda b: (-b["actual_qty"], b["item_code"]))][:n]
+    items = {w: skus(w) for _, w, _ in branches}
+    info(f"AU15 items per branch {[(w, len(v)) for w, v in items.items()]}")
+
+    jobs_of_phase = []
+
+    def phase(label):
+        jobs = [(prof, whs, mail, sku) for prof, whs, mail in branches for sku in items[whs]]
+        jobs_of_phase[:] = jobs
+        sess = [login(mail, PW[mail]) for _, _, mail, _ in jobs]
+        gate, out = threading.Barrier(len(jobs)), [None] * len(jobs)
+
+        def go(k):
+            prof, whs, mail, sku = jobs[k]
+            gate.wait()
+            t0 = time.monotonic()
+            try:
+                inv, err = online_sale(sess=sess[k], profile=prof, warehouse=whs, disc=20, sku=sku,
+                                       reason=f"TEST AU15 {label} {tag} regular customer sale number {k} with a small stain on the sleeve")
+            except Exception as e:  # noqa: BLE001
+                inv, err = None, f"error {e}"
+            out[k] = (round(time.monotonic() - t0, 2), inv, err, mail)
+        threads = [threading.Thread(target=go, args=(k,)) for k in range(len(jobs))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return out
+
+    def failures(res, label):
+        bad = [(jobs_of_phase[k][0], x[2]) for k, x in enumerate(res) if not x[1]]
+        info(f"AU15 {label}: {len(bad)} sale(s) not created: {sorted(set((p, str(e)[:160]) for p, e in bad))}")
+    seq0 = (F.sql("select max(seq) as s from `tabPARIS Audit Seal`") or [{}])[0].get("s")
+    base = phase("baseline")
+    failures(base, "baseline")
+    proc = F.hold_chain_lock(45)
+    for _ in range(30):
+        if F.chain_lock_held():
+            break
+        time.sleep(1)
+    held = F.chain_lock_held()
+    busy = F.bench_json("paris_erp.audit_chain.seal_pending").get("status")
+    loaded = phase("loaded")
+    failures(loaded, "loaded")
+    still_held = F.chain_lock_held()
+    proc.wait(timeout=120)
+    sealed = F.bench_json("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    mean = lambda xs: sum(x[0] for x in xs) / len(xs)  # noqa: E731
+    mb, ml = mean(base), mean(loaded)
+    info(f"AU15 baseline mean {mb:.2f}s max {max(x[0] for x in base):.2f}s; loaded mean {ml:.2f}s max {max(x[0] for x in loaded):.2f}s (ratio {ml / mb:.2f}); lock held at start {held}, still held after the sales {still_held}; seal during the hold: {busy}; after: {sealed}")
+    invs = [x[1] for x in loaded if x[1]]
+    rows = get_list("PARIS Audit Log", ["name", "actor", "route"], {"event": "exceptional_discount", "reference_name": ["in", invs or ["-"]]})
+    seals = F.sql("select seq, `rows` from `tabPARIS Audit Seal` where seq > %s", [seq0 if seq0 is not None else -1])
+    count = {r["name"]: 0 for r in rows}
+    for sl in seals:
+        for entry in json.loads(sl["rows"] or "[]"):
+            if entry[1] in count:
+                count[entry[1]] += 1
+    v = F.bench_json("paris_erp.audit_chain.verify_day", args=[F.bench("frappe.utils.today")])
+    t = {"baseline sales created": sum(1 for x in base if x[1]), "loaded sales created": sum(1 for x in loaded if x[1]), "the lock was held during the loaded sales": held and still_held,
+         "the sealer reports busy and does not wait": busy, "no sale waited for the lock (max < 10 s)": max(x[0] for x in loaded) < 10,
+         "mean latency within +10% (+0.25 s)": ml <= mb * 1.10 + 0.25, "audit rows of the loaded sales": len(rows),
+         "each row is in exactly one seal": sorted(set(count.values())), "rows name the manager and the request": all(r.get("actor") in (AM1, am2) and str(r.get("route") or "").startswith("POST /api/method/") for r in rows),
+         "chain verifies": v.get("ok")}
+    R.check("AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes", t, {
+        "baseline sales created": 2 * n, "loaded sales created": 2 * n, "the lock was held during the loaded sales": True, "the sealer reports busy and does not wait": "busy",
+        "no sale waited for the lock (max < 10 s)": True, "mean latency within +10% (+0.25 s)": True, "audit rows of the loaded sales": 2 * n,
+        "each row is in exactly one seal": [1], "rows name the manager and the request": True, "chain verifies": True})
+
+
+@test
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
     install's rule (owner not designated: only Administrator is the owner)."""
+    OWNER_ROUTE["on"] = False
     t = {"owner clears the designation": settings_set(OWN, {"owner_account": None}, f"TEST R8-9 fixture: the owner clears the designation at the end of the owner tests {R8['tag']}")}
     t["owner account empty"] = settings().get("owner_account") in (None, "")
     t["setup load mode left on, with an end date"] = (int(settings().get("setup_load_mode") or 0), bool(settings().get("setup_load_mode_expires")))
