@@ -155,8 +155,8 @@ def error_logs_since(since, needle):
 
 
 def compose(*args, timeout=120):
-    p = subprocess.run(COMPOSE + list(args), capture_output=True, text=True, timeout=timeout)
-    return p.returncode, p.stdout + p.stderr
+    p = subprocess.run(COMPOSE + list(args), capture_output=True, timeout=timeout)
+    return p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
 
 
 def site_conf():
@@ -257,9 +257,13 @@ def A02_audit_rows_cannot_be_forged_edited_deleted_or_renamed():
     after = (sql("select name, reason from `tabPARIS Audit Log` where name=%s", [target.get("name")]) or [{}])[0]
     forged_rows = sql("select name from `tabPARIS Audit Log` where reason=%s", [mark])
     info(f"A02 {res}; target {target.get('name')} after {after}; forged rows {forged_rows}")
-    accepted = {w: sorted(k for k, v in d.items() if v == "ok") for w, d in res.items()}
+    # frappe.desk.reportview.delete_items answers 200 and reports its failures inside (Frappe's bulk delete): it is judged by the row, which is checked below
+    accepted = {w: sorted(k for k, v in d.items() if v == "ok" and k != "delete_items") for w, d in res.items()}
     R.check("A02_audit_rows_cannot_be_forged_edited_deleted_or_renamed", {"accepted": accepted, "target unchanged": after == target, "forged rows": len(forged_rows)},
             {"accepted": {"sm2": [], "Administrator": []}, "target unchanged": True, "forged rows": 0})
+    R.check("A02b_delete_items_judged_by_the_row", {"row still there": bool(sql("select name from `tabPARIS Audit Log` where name=%s", [target.get("name")])),
+                                                    "seal still there": bool(sql("select name from `tabPARIS Audit Seal` where name=%s", [seal])) if seal else True},
+            {"row still there": True, "seal still there": True})
 
 
 def upload_csv(sess, name, text):
@@ -496,24 +500,31 @@ def B04_a_fault_in_the_guard_does_not_let_a_save_through():
 @test
 def B05_nobody_but_the_owner_wipes_paris_settings():
     """A Single is deleted by frappe.delete_doc as `delete from tabSingles where doctype=...`: every value, the owner designation and the mode with it.
-    PARIS Settings grants no delete; Administrator holds every permission."""
+    PARIS Settings grants no delete; Administrator holds every permission. Each attempt is judged by the stored rows, then the settings are put back."""
     snap = sql("select field, value from tabSingles where doctype='PARIS Settings'")
-    res = {}
-    for who, s in (("sm2", SS["sm2"]), ("Administrator", S)):
-        res[f"{who} REST delete"] = tagof(s.delete(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120))
-        res[f"{who} client.delete"] = tagof(s.post(f"{URL}{M}frappe.client.delete", data={"doctype": "PARIS Settings", "name": "PARIS Settings"}, timeout=120))
-        res[f"{who} delete_items"] = tagof(s.post(f"{URL}{M}frappe.desk.reportview.delete_items", data={"items": json.dumps(["PARIS Settings"]), "doctype": "PARIS Settings"}, timeout=120))
-    time.sleep(2)
-    after = {"owner": guard_owner(), "mode": guard_mode(), "rows": len(sql("select field from tabSingles where doctype='PARIS Settings'"))}
-    info(f"B05 {res}; after {after}; snapshot fields {len(snap)}")
-    if after["rows"] < len(snap):
+
+    def put_back():
+        have = {x["field"] for x in sql("select field from tabSingles where doctype='PARIS Settings'")}
         for x in snap:
-            sql("insert into tabSingles (doctype, field, value) values ('PARIS Settings', %s, %s)", [x["field"], x["value"]]) \
-                if not sql("select field from tabSingles where doctype='PARIS Settings' and field=%s", [x["field"]]) else None
+            if x["field"] not in have:
+                sql("insert into tabSingles (doctype, field, value) values ('PARIS Settings', %s, %s)", [x["field"], x["value"]])
         clear_cache()
-        info(f"B05 restored from the snapshot: owner {guard_owner()}, mode {guard_mode()}")
-    R.check("B05_nobody_but_the_owner_wipes_paris_settings", {"accepted": sorted(k for k, v in res.items() if v == "ok"), "after": after},
-            {"accepted": [], "after": {"owner": OWNER, "mode": "enforce", "rows": len(snap)}})
+    res = {}
+    for who, s_ in (("sm2", SS["sm2"]), ("Administrator", S)):
+        for how, fn in (("REST delete", lambda s_=s_: s_.delete(f"{URL}/api/resource/PARIS Settings/PARIS Settings", timeout=120)),
+                        ("client.delete", lambda s_=s_: s_.post(f"{URL}{M}frappe.client.delete", data={"doctype": "PARIS Settings", "name": "PARIS Settings"}, timeout=120)),
+                        ("delete_items", lambda s_=s_: s_.post(f"{URL}{M}frappe.desk.reportview.delete_items", data={"items": json.dumps(["PARIS Settings"]), "doctype": "PARIS Settings"}, timeout=120))):
+            r = fn()
+            time.sleep(2)
+            n = len(sql("select field from tabSingles where doctype='PARIS Settings'"))
+            res[f"{who} {how}"] = {"http": tagof(r), "rows left": n, "owner": guard_owner() if n < len(snap) else OWNER, "mode": guard_mode() if n < len(snap) else "enforce"}
+            info(f"B05 {who} {how}: {res[f'{who} {how}']} (rows before {len(snap)})")
+            if n < len(snap):
+                put_back()
+                info(f"B05 put back from the snapshot: owner {guard_owner()}, mode {guard_mode()}")
+    wiped = sorted(k for k, v in res.items() if v["rows left"] < len(snap))
+    R.check("B05_nobody_but_the_owner_wipes_paris_settings", {"attempts that wiped the settings": wiped, "owner after": guard_owner(), "mode after": guard_mode()},
+            {"attempts that wiped the settings": [], "owner after": OWNER, "mode after": "enforce"})
 
 
 def oauth_client():
@@ -584,6 +595,13 @@ def B07_administrator_api_key_and_forwarded_headers_outside_admin_login_ips():
     msg = (g.json().get("message") or {}) if g.status_code < 400 else {}
     secret = msg.get("api_secret")
     key = msg.get("api_key") or bench("frappe.db.get_value", args=["User", "Administrator", "api_key"])
+    info(f"B07 owner generate_keys(Administrator): {short(g, 600)}")
+    planted = False
+    if not secret:
+        # a key left on Administrator from before WP3 (or made from the bench): planted here from the bench, TEST site only
+        key, secret, planted = "ra" + secrets.token_hex(7), "ra" + secrets.token_hex(7), True
+        bench("frappe.db.set_value", args=["User", "Administrator", "api_key", key])
+        bench("frappe.utils.password.set_encrypted_password", args=["User", "Administrator", secret, "api_secret"])
     conf = site_conf()
     orig = conf.get("admin_login_ips")
     hdrs = {"X-Forwarded-For 203.0.113.5": {"X-Forwarded-For": "203.0.113.5"}, "X-Forwarded-For 127.0.0.1": {"X-Forwarded-For": "127.0.0.1"},
@@ -604,7 +622,7 @@ def B07_administrator_api_key_and_forwarded_headers_outside_admin_login_ips():
         sql("delete from __Auth where doctype='User' and name='Administrator' and fieldname='api_secret'")
         for x in before_auth:
             sql("insert into __Auth (doctype, name, fieldname, password, encrypted) values (%s, %s, %s, %s, %s)", [x["doctype"], x["name"], x["fieldname"], x["password"], x["encrypted"]])
-    info(f"B07 step-up {short(v, 60)}; owner generate_keys(Administrator) {short(g, 80)}; Administrator had a key before: {before_key!r}; outside admin_login_ips: password {plain}, "
+    info(f"B07 step-up {short(v, 60)}; owner generate_keys(Administrator) {short(g, 80)}; key planted from the bench: {planted}; Administrator had a key before: {before_key!r}; outside admin_login_ips: password {plain}, "
          f"spoofed headers {spoof}; token acts as {tok_who}; token writes a ToDo: {tok_write}")
     R.check("B07a_forwarded_address_headers_do_not_let_administrator_sign_in", {"plain": plain >= 400, "spoofed accepted": sorted(k for k, c in spoof.items() if c < 400)},
             {"plain": True, "spoofed accepted": []})
@@ -613,6 +631,26 @@ def B07_administrator_api_key_and_forwarded_headers_outside_admin_login_ips():
     else:
         R.check("B07b_administrator_api_key_respects_admin_login_ips", {"token acts as Administrator": tok_who == "Administrator", "token write": (tok_write or 999) < 400},
                 {"token acts as Administrator": False, "token write": False})
+
+
+def make_money_records():
+    from erp_api import COMPANY
+    today = time.strftime("%Y-%m-%d")
+    item = (sql("select name from tabItem where is_stock_item=1 and disabled=0 and has_variants=0 limit 1") or [{}])[0].get("name")
+    sup = (sql("select name from tabSupplier limit 1") or [{}])[0].get("name")
+    cust = (sql("select name from tabCustomer limit 1") or [{}])[0].get("name")
+    wh = (sql("select name from tabWarehouse where is_group=0 and company=%s limit 1", [COMPANY]) or [{}])[0].get("name")
+    docs = {
+        "Purchase Invoice": {"supplier": sup, "company": COMPANY, "posting_date": today, "set_posting_time": 1, "items": [{"item_code": item, "qty": 1, "rate": 77, "warehouse": wh}]},
+        "Purchase Order": {"supplier": sup, "company": COMPANY, "schedule_date": today, "items": [{"item_code": item, "qty": 1, "rate": 77, "schedule_date": today, "warehouse": wh}]},
+        "Sales Order": {"customer": cust, "company": COMPANY, "delivery_date": today, "items": [{"item_code": item, "qty": 1, "rate": 99, "delivery_date": today, "warehouse": wh}]},
+        "Quotation": {"quotation_to": "Customer", "party_name": cust, "company": COMPANY, "items": [{"item_code": item, "qty": 1, "rate": 99}]},
+    }
+    out = {}
+    for dt, d in docs.items():
+        r = S.post(f"{URL}/api/resource/{dt}", json=dict(d, doctype=dt), timeout=120)
+        out[dt] = r.json()["data"]["name"] if r.status_code < 400 else short(r, 160)
+    return out
 
 
 MONEY = ("Purchase Invoice", "Purchase Order", "Purchase Receipt", "Sales Order", "Delivery Note", "Quotation", "Stock Reconciliation", "Stock Entry", "Item Price",
@@ -624,9 +662,11 @@ OTHER = ("Customer", "Supplier", "Item")
 def B08_read_only_shares_of_money_and_sales_records_by_a_non_owner():
     """design C.2 (DocShare row): shares of User, Role*, PARIS*, MONEY AND SALES doctypes, or with write / share / submit, are the owner's. The code's list
     (SENSITIVE_SHARE_DOCTYPES) names 14 doctypes; a read-only share of any other doctype is 'ordinary' (not refused, not even logged, D-045 item 4)."""
+    made = make_money_records()
+    info(f"B08 money / sales records made by Administrator for the test: {made}")
     since = now_stamp()
     out = {}
-    for dt in MONEY + OTHER + ("Sales Invoice",):
+    for dt in MONEY + OTHER + ("Sales Invoice", "Journal Entry"):
         names = sql(f"select name from `tab{dt}` order by creation desc limit 1")
         if not names:
             continue
