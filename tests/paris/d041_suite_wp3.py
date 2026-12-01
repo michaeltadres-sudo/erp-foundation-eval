@@ -286,7 +286,9 @@ def run():
                                          "custom docperms": after["custom docperms for the fixture role"] - base["custom docperms for the fixture role"],
                                          "shares": after["write shares to the victim"] - base["write shares to the victim"], "victim disabled": after["victim enabled"]},
             {"roles changed": True, "new users": 1, "new roles": 1, "new role profiles": 1, "new module profiles": 1, "user permissions": 1, "custom docperms": 1, "shares": 1, "victim disabled": 0})
-    refused_for_owner = [x for x in audit_rows(event="access_refused") if (x.get("creation") or "") >= since and x.get("user") == OWNER]
+    # D-047 WP3b (listed change, old -> new): the owner's first security change in a session is now answered with [STEP_UP_REQUIRED] (a refusal row that says "step-up required"), and the
+    # fixture helper stepup_auto sends the code and repeats the request. Old: no refusal row at all for the owner. New: no refusal row for the owner other than a step-up request.
+    refused_for_owner = [x for x in audit_rows(event="access_refused") if (x.get("creation") or "") >= since and x.get("user") == OWNER and "step-up required" not in (x.get("details") or "")]
     R.check("O03_no_refusal_row_for_the_owner", len(refused_for_owner), 0)
     allowed_rows = [x for x in audit_rows(outcome="allowed") if (x.get("creation") or "") >= since and x.get("user") == OWNER and (x.get("rule") or "").startswith("AC-")]
     R.check("O04_the_owner_s_changes_are_logged_as_allowed", bool(allowed_rows), True)
@@ -305,7 +307,7 @@ def run():
     own.put(f"{URL}/api/resource/Role Profile/{rp}", json={"roles": [{"role": "Sales User"}, {"role": "Stock User"}]}, timeout=120)
     time.sleep(40)
     roles_v2 = sorted(x["role"] for x in sql("select role from `tabHas Role` where parent=%s and parenttype='User'", [VICTIM2]))
-    ref = [x for x in audit_rows(event="access_refused") if (x.get("creation") or "") >= since]
+    ref = [x for x in audit_rows(event="access_refused") if (x.get("creation") or "") >= since and "step-up required" not in (x.get("details") or "")]      # D-047 WP3b: a step-up request is not an owner-only refusal
     R.check("O08_the_role_profile_cascade_of_the_owner_reaches_the_users_without_a_refusal", {"stock user reached the victim": "Stock User" in roles_v2, "refusals": len(ref)},
             {"stock user reached the victim": True, "refusals": 0})
 

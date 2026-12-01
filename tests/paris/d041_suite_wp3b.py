@@ -437,7 +437,7 @@ def run():
                                                                          "bench lowered": isinstance(ben, dict) and ben.get("mode") == "audit", "a change went through in audit mode": unlocked, "after a new secret the owner steps up": back.status_code},
             {"owner still reads": 200, "bench set_mode logged with the OS user": True, "bench lowered": True, "a change went through in audit mode": True, "after a new secret the owner steps up": 200})
     R.check("D03_stepup_required_cannot_be_switched_off_from_the_desk", {"owner": nd2.put(SETTINGS, json={"stepup_required": 0, "limit_change_reason": uniq("switch off the second factor")}, timeout=60).status_code >= 400,
-                                                                      "value": bench("frappe.db.get_single_value", args=["PARIS Settings", "stepup_required"])}, {"owner": True, "value": "1"})
+                                                                      "still required": bench("paris_erp.stepup.required")}, {"owner": True, "still required": "True"})
     R.not_tested("N01_the_desk_dialog", "public/js/paris_stepup.js runs in a browser; CI has no desk session test for it. The control is the server check, which every case above exercises")
 
     # ---- clean up and leave the site as found

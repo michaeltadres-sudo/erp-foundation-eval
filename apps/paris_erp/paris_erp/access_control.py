@@ -33,6 +33,7 @@ MODE_FIELD = "access_guard_mode"
 # Whitelisted methods only the owner may call (design C.2 "Method layer", identity part): the names live in guarded_methods (pure data, read by hooks.py)
 OWNER_ONLY_METHODS = G.ACCESS_OWNER_ONLY_METHODS
 RESET_OTP = G.ACCESS_RESET_OTP
+GENERATE_KEYS = "frappe.core.doctype.user.user.generate_keys"
 UPDATE_PASSWORD = "frappe.core.doctype.user.user.update_password"
 SEND_LOGIN_LINK = "frappe.www.login.send_login_link"
 LOGIN_VIA_KEY = "frappe.www.login.login_via_key"
@@ -131,6 +132,14 @@ def _owner_himself():
 def _owner_job():
     """A background job the owner started himself (the Role Profile cascade runs as the user who saved the Role Profile)."""
     return _auth_method() == "job" and bool(is_owner()) and not audit_log.impersonator()
+
+
+def _stepup_needed():
+    """D-047 WP3b: enforce mode, the owner signed in as himself through a cookie session, and no fresh second-factor code in this session (stepup.needed). The bench console, a job the
+    owner started and install / migrate never get here."""
+    from paris_erp import stepup
+
+    return stepup.needed()
 
 
 def flow():
@@ -308,6 +317,8 @@ def decide(doc, rule, op, fields):
     if rule.kind == "user" and op == "update" and same_user(doc.name, frappe.session.user) and set(fields) <= {"new_password"} and not sensitive(doc.name):
         return True, "self-service"      # a sensitive account changes his own password through update_password with the old password, never through a document save
     if _owner_himself():
+        if rule.rule_id in ENFORCED and _stepup_needed():
+            return False, "step-up required"          # D-047 WP3b: the owner's security change needs a code entered in this session in the last ten minutes
         return True, "owner"
     if _owner_job():
         return True, "owner-job"
@@ -379,6 +390,9 @@ def _guard(doc, method, rule):
     doc.flags[flag] = True
     op, fields = d
     allowed, why = decide(doc, rule, op, fields)
+    if (allowed and rule.kind == "user" and op == "update" and {"api_key", "api_secret"} & set(fields) and mode() == "enforce" and owner_guard.protected(doc.name)
+            and not owner_guard._console() and not why.startswith("flow:")):
+        allowed, why = False, "owner keys"             # D-047 OD-8: the owner holds no API key; not even he can put one on his own account
     target_user = _target_user(doc)
     details = _details(doc, rule, op, fields, method)
     cur = flow()
@@ -400,14 +414,28 @@ def _guard(doc, method, rule):
                         extra=dict(common, outcome="would_refuse"))
         return
     if method in REG.SAVE and method != "validate" and "validate" in rule.events and not doc.flags.get("ignore_validate"):
-        doc.flags["paris_ac_pending"] = (rule, op, fields, details, common, ref)     # refuse at validate, after the doctype's own (more specific) checks
+        doc.flags["paris_ac_pending"] = (rule, op, fields, details, common, ref, why)     # refuse at validate, after the doctype's own (more specific) checks
         return
-    _raise_pending(doc, (rule, op, fields, details, common, ref))
+    _raise_pending(doc, (rule, op, fields, details, common, ref, why))
 
 
 def _raise_pending(doc, pending):
-    rule, op, fields, details, common, ref = pending
+    rule, op, fields, details, common, ref, why = pending
     doc.flags["paris_ac_pending"] = None
+    if why == "step-up required":
+        details = dict(details, refused="step-up required", mode="enforce", context=_context())
+        audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (step-up required: no second-factor code in this session in the last ten minutes)", branch="(access control)",
+                        details=details, extra=dict(common, outcome="refused"))
+        frappe.local.message_log = []
+        from paris_erp import stepup
+
+        frappe.throw(stepup.message(), AccessRefused)
+    if why == "owner keys":
+        details = dict(details, refused="the owner holds no API key (OD-8)", mode="enforce", context=_context())
+        audit_log.defer("access_refused", *ref, reason=f"AC-OWNER-KEYS: {op} refused (the owner holds no API key)", branch="(access control)", details=details,
+                        extra=dict(common, outcome="refused", rule="AC-OWNER-KEYS"))
+        frappe.local.message_log = []
+        frappe.throw(_("[ACCESS_OWNER_ONLY] AC-OWNER-KEYS: the owner account holds no API key or secret (OD-8)."), AccessRefused)
     details = dict(details, refused="the owner only", mode="enforce", context=_context())
     audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only)", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
     frappe.local.message_log = []
@@ -450,6 +478,10 @@ def _refuse_direct(rule_id, action, target=None, why="the owner only"):
     except Exception:  # noqa: BLE001
         frappe.db.rollback()
     frappe.local.message_log = []
+    if why.startswith("step-up required"):
+        from paris_erp import stepup
+
+        frappe.throw(stepup.message("lower_mode" if "(lower_mode)" in why else None), AccessRefused)
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action), AccessRefused)
 
 
@@ -464,7 +496,11 @@ def _would_refuse_direct(rule_id, action, target=None):
 def require_owner(action, target=None, rule_id="AC-METHOD"):
     """Method / request layer: the owner signed in as himself (or the bench console, install, a job the owner started) may; everybody else is refused in enforce mode and
     logged as would_refuse in audit mode (the call then goes on)."""
-    if owner_guard._skip() or owner_guard._console() or _owner_himself() or _owner_job():
+    if owner_guard._skip() or owner_guard._console() or _owner_job():
+        return True
+    if _owner_himself():
+        if mode() == "enforce" and _stepup_needed():
+            _refuse_direct(rule_id, action, target, why="step-up required")      # D-047 WP3b: a security action of the owner needs a code entered in this session
         return True
     if mode() == "enforce":
         _refuse_direct(rule_id, action, target)
@@ -483,6 +519,10 @@ def method_rule(method, fd):
 
 
 def _method_rule(method, fd):
+    if method == GENERATE_KEYS and mode() == "enforce" and not owner_guard._skip() and not owner_guard._console():
+        target = (fd or {}).get("user")
+        if isinstance(target, str) and target.strip() and owner_account() and same_user(target, owner_account()):
+            _refuse_direct("AC-OWNER-KEYS", method, target, why="the owner account holds no API key (OD-8)")      # not even the owner himself, not with a code
     if method in OWNER_ONLY_METHODS:
         require_owner(method, None, "AC-METHOD")
     elif method == RESET_OTP:

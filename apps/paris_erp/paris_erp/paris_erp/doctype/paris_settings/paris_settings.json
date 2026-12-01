@@ -15,7 +15,8 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
-  "limit_change_reason"
+  "limit_change_reason",
+  "stepup_required"
  ],
  "fields": [
   {
@@ -103,6 +104,15 @@
    "label": "Reason for the limit change",
    "permlevel": 1,
    "description": "Required (a new one each time) to change a limit above; logged with the values before and after for the owner's daily exceptions report."
+  },
+  {
+   "fieldname": "stepup_required",
+   "fieldtype": "Check",
+   "label": "Second factor for the owner's security actions",
+   "default": "1",
+   "permlevel": 1,
+   "read_only": 1,
+   "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
   }
  ],
  "hide_toolbar": 0,

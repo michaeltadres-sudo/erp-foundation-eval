@@ -53,6 +53,8 @@ LABELS = {
     "reset_requested": "Password reset requested",
     "access_refused": "Access change refused (owner only)",
     "access_mode_change": "Access guard mode changed",
+    "stepup_verified": "Owner entered a second-factor code (step-up)",
+    "stepup_refused": "Owner step-up code refused",
     "privileged_login": "Privileged sign-in",
 }
 

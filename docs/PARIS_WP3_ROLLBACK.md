@@ -20,9 +20,10 @@ Owner decision D-046. Written and proven in CI BEFORE any enforcement code was a
 1. Sign in as the **designated owner account** (PARIS Settings > Owner account).
 2. Open `PARIS Settings`. Set `Access guard mode` to `audit`.
 3. Write a reason (at least 10 characters, a new one) in `Reason for limit change`. Save.
+3a. **D-047 WP3b: lowering the mode from `enforce` to `audit` also needs a code of your authenticator app entered for this action alone**, even when you entered one a minute ago. The save is refused with `[STEP_UP_REQUIRED:lower_mode]`; the desk dialog asks for the code and repeats the save (without the dialog: call `paris_erp.stepup.verify` with `otp` and `purpose=lower_mode`, then save within 2 minutes). The code is single use and belongs to the session that entered it. A save without a reason does not use it up.
 4. The save is written to the PARIS Audit Log as `limit_change` (fields, before and after, the reason). Nobody else can do this: a System Manager who is not the owner, and Administrator while an owner is designated, are refused (`[OWNER_ONLY]`).
 
-Switching to `enforce` is the same screen with the value `enforce`.
+Switching to `enforce` is the same screen with the value `enforce`; it needs the reason and the owner's own session, but no code. Both ways write an `access_mode_change` row (who, the reason, before and after, whether a code was used) next to the `limit_change` row; no role can edit or delete it, and a change made behind the application's back (SQL) is found by the audit chain check.
 
 ### 2.2 Back to audit-only from the bench (last resort, server access)
 
@@ -41,6 +42,17 @@ All paths need a shell on the server (the bench). None is available from the web
 3. **The designation is wrong** (typo, account deleted): clear it, then Administrator is the owner again (D-033): `bench --site <site> execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]"`. Sign in as Administrator (section 4) and designate the right account with a reason.
 4. **Administrator cannot sign in** (address not allowed): section 4.
 5. After the repair, switch `enforce` on again (section 2.1 as the owner, or 2.2).
+
+### 3.1 The second-factor device is lost, or the step-up is locked (D-047 WP3b)
+
+With enforcement on, the owner's security actions need a code (section 2.1, 3a). If his authenticator app is lost or broken he is refused those actions (`[STEP_UP_NO_DEVICE]` / `[STEP_UP_BAD_CODE]`), but he is never locked out of the system: reading and ordinary work are not affected, and the server path below always works (logged, with the operating-system user).
+
+- **Five wrong codes in ten minutes lock the step-up** (an attacker with a stolen session can do this: it denies him nothing, but it stops the owner's step-up for ten minutes). Clear it: `bench --site <site> execute paris_erp.stepup.reset_attempts --args "['<owner-user-id>']"`.
+- **A new device**: `bench --site <site> execute frappe.twofactor.reset_otp_secret --args "['<owner-user-id>']"` (or delete his `<user>_otpsecret` default) and let him set up the authenticator app again at his next sign-in; he then steps up with the new code. Until then use the next two lines.
+- **Do the urgent change from the bench** (the bench is exempt, and logged): section 2.2 lowers the mode so that a System Manager can repair accounts; `bench --site <site> execute paris_erp.stepup.set_stepup_required --kwargs "{'value': 0, 'reason': '...'}"` switches the step-up off alone (the desk cannot: `stepup_required` is changed only here; a `access_mode_change` row names the operating-system user). Switch it on again with `'value': 1`.
+- The step-up time can be made SHORTER from the site config (`paris_stepup_window`, seconds; `paris_stepup_ticket`, seconds); a value above 600 / 120 is cut to 600 / 120.
+- Known limit: a copy of the owner's session cookie used from the SAME address with the SAME client string, within the ten minutes after he entered a code, inherits the code. The code is bound to the session, the address and the client string, not to a device key.
+- Until an owner is designated, Administrator is the owner (D-033, bootstrap) and no code is asked: designate the owner first.
 
 Not available in this work package (planned later): the PARIS owner recovery mechanism with a delay and a second person (D-043: OD-16 is deferred). Until it exists the bench is the only recovery.
 
