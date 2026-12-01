@@ -418,11 +418,11 @@ def run():
 
     # ---- the bench is the last resort when the second-factor device is lost (docs/PARIS_WP3_ROLLBACK.md section 3)
     bench("paris_erp.stepup.reset_attempts", args=[OWNER])          # the five wrong codes of SU05 locked the step-up: the bench clears the lock (documented)
-    bench("frappe.defaults.clear_default", kwargs={"key": OWNER + "_otpsecret"})
+    bench("frappe.defaults.clear_default", kwargs={"key": OWNER + "_otpsecret", "parent": "__2fa"})
     nodev = login(OWNER)
     nd = verify(nodev, "123456")
     nd_change = nodev.put(f"{URL}/api/resource/User/{VICTIM}", json={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]}, timeout=60)
-    R.check("D01_an_owner_without_a_second_factor_device_cannot_do_security_actions", {"verify": nd.status_code >= 400, "no secret made by the attempt": bench("frappe.db.get_default", args=[OWNER + "_otpsecret"]).strip("'\"") in ("None", "", "rc=0"),
+    R.check("D01_an_owner_without_a_second_factor_device_cannot_do_security_actions", {"verify": nd.status_code >= 400, "no secret made by the attempt": bench("frappe.twofactor.get_default", args=[OWNER + "_otpsecret"]).strip("'\"") in ("None", "", "rc=0"),
                                                                                      "change asks for the code": asks_step_up(nd_change), "roles unchanged": roles_of(VICTIM) == base["victim roles"]},
             {"verify": True, "no secret made by the attempt": True, "change asks for the code": True, "roles unchanged": True})
     still_in = nodev.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60).status_code
@@ -437,7 +437,7 @@ def run():
                                                                          "bench lowered": isinstance(ben, dict) and ben.get("mode") == "audit", "a change went through in audit mode": unlocked, "after a new secret the owner steps up": back.status_code},
             {"owner still reads": 200, "bench set_mode logged with the OS user": True, "bench lowered": True, "a change went through in audit mode": True, "after a new secret the owner steps up": 200})
     R.check("D03_stepup_required_cannot_be_switched_off_from_the_desk", {"owner": nd2.put(SETTINGS, json={"stepup_required": 0, "limit_change_reason": uniq("switch off the second factor")}, timeout=60).status_code >= 400,
-                                                                      "still required": bench("paris_erp.stepup.required")}, {"owner": True, "still required": "True"})
+                                                                      "still required": bench("paris_erp.stepup.required")}, {"owner": True, "still required": "true"})
     R.not_tested("N01_the_desk_dialog", "public/js/paris_stepup.js runs in a browser; CI has no desk session test for it. The control is the server check, which every case above exercises")
 
     # ---- clean up and leave the site as found

@@ -113,7 +113,7 @@ def message(purpose=None):
 
 def _secret(user):
     """The owner's TOTP secret as Frappe stores it; None when he has none. Never created here (frappe.twofactor.get_otpsecret_for_ would create one)."""
-    from frappe.defaults import get_default
+    from frappe.twofactor import get_default          # Frappe keeps the secrets under the defaults parent __2fa; this reads, it never creates
     from frappe.utils.password import decrypt
 
     raw = get_default(user + "_otpsecret")
