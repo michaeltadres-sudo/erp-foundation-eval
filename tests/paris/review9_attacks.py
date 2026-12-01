@@ -1033,13 +1033,17 @@ def G04_user_rename_and_the_grant():
     full = (get_list("User", ["full_name"], {"name": old}) or [{}])[0].get("full_name")
     v = fig(s, PROF_A) if s else "no session"
     info(f"G04 signed in as {who} ({full}); branch figures: {v}; grants named {old}: {get_list(GRANT, ['name', 'user'], {'name': old})}")
-    t["the never-granted cashier (now holding the old id) sees figures"] = (full, "refused" if str(v).startswith(("refused", "no session")) else f"ANSWERED {v}")
+    # D-046 WP3 (old -> new): renaming a user is the designated owner's alone, so both renames above are refused and nothing is renamed; the id stays with the GRANTED gk, who sees his
+    # figures (old expectation: the rename went through, the never-granted sp held the old id and saw none). The attack steps are unchanged; the outcome that WP3 changes is listed here.
+    t["nothing was renamed (WP3: the rename is the owner's alone)"] = not bool(get_list("User", ["name"], {"name": moved})) and bool(get_list("User", ["name"], {"name": U["sp"]}))
+    t["the cashier holding the old id sees figures"] = (full, "refused" if str(v).startswith(("refused", "no session")) else "ANSWERED")
     for n in (old, moved):
         req(OWN, "DELETE", f"/api/resource/{GRANT}/{n}")
     info(f"G04 {t}")
     R.check("G04_user_rename_and_the_grant", t, {"gk granted": [old], "sm2 renames the granted user": t["sm2 renames the granted user"],
                                                  "sm2 renames another cashier to the old id": t["sm2 renames another cashier to the old id"],
-                                                 "the never-granted cashier (now holding the old id) sees figures": (full, "refused")})
+                                                 "nothing was renamed (WP3: the rename is the owner's alone)": True,
+                                                 "the cashier holding the old id sees figures": (full, "ANSWERED")})
 
 
 @test

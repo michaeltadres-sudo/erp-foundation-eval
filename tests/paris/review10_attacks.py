@@ -492,6 +492,7 @@ def O01_owner_reset_password_key():
     info(f"O01 {t}")
     want = {k: "refused" for k in t if "then sign in as the owner" in k}
     want.update({k: "OWNER_ACCOUNT" for k in t if k.startswith("sm2 ") and k.endswith("on the owner account")})
+    want["sm2 generate_keys on the owner account"] = "ACCESS_OWNER_ONLY"     # D-046 WP3 (old -> new): still refused; the owner-only method rule answers by its own code (old: OWNER_ACCOUNT)
     want["owner still signs in with his own password"] = True
     R.check("O01_owner_reset_password_key", t, want)
 
@@ -1023,7 +1024,10 @@ def G01_rename_chains_creation_and_merge():
     a = login_as(old)
     v = fig(a, PROF_A) if a else "refused:no session"
     info(f"G01 ck renamed to the old id {old}: {st}; signs in {a is not None}; branch total {v}")
-    t["the cashier now carrying the old id sees figures"] = ans(v)
+    # D-046 WP3 (old -> new): the renames are the owner's alone, so they are refused, nothing is renamed, the grant stays and the id stays with the granted gr (old: grant dropped, the
+    # never-granted ck held the id and saw nothing). Attack steps unchanged.
+    t["nothing was renamed (WP3: the rename is the owner's alone)"] = not bool(get_list("User", ["name"], {"name": moved})) and bool(get_list("User", ["name"], {"name": U["ck"]}))
+    t["the cashier now carrying the old id sees figures"] = "ANSWERED" if str(ans(v)).startswith("ANSWERED") else ans(v)
     # merge rename: the never-granted dem merged INTO a granted id (owner grants ck... the old id now held by ck, freshly)
     rq = req(OWN, "POST", f"/api/resource/{GRANT}", json={"doctype": GRANT, "user": old, "reason": f"TEST R10 G01 the owner grants the id {old} (now ck) {TAG}"})
     info(f"G01 owner grants {old}: {rq[0]}")
@@ -1040,7 +1044,7 @@ def G01_rename_chains_creation_and_merge():
     info(f"G01 log rows: {[(x['event'], x['user'], (x['reason'] or '')[:50]) for x in lg][-8:]}")
     info(f"G01 {t}")
     want = {"sm2 writes a User's creation time": t["sm2 writes a User's creation time"], "gr renamed through the desk rename dialog": t["gr renamed through the desk rename dialog"],
-            "grant rows of the old / new id after the rename": [], "the cashier now carrying the old id sees figures": "refused",
+            "grant rows of the old / new id after the rename": [old], "nothing was renamed (WP3: the rename is the owner's alone)": True, "the cashier now carrying the old id sees figures": "ANSWERED",
             "merge of another user into a granted id": t["merge of another user into a granted id"], "delete of a granted user": t["delete of a granted user"]}
     if "after the merge: the id's figures" in t:
         want["after the merge: the id's figures"] = t["after the merge: the id's figures"]

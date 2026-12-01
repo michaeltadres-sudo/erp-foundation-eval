@@ -240,6 +240,7 @@ def run():
             {"status": g2.status_code, "new password works": bool(login(VICTIM3, NEWPW)),
              "key cleared": empty(bench("frappe.db.get_value", args=["User", VICTIM3, "reset_password_key"]))},
             {"status": 200, "new password works": True, "key cleared": True})
+    bench("frappe.db.set_value", args=["User", ACC, "reset_password_key", ""])          # the key that G01 planted is not the question of G03
     g3 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.reset_password", data={"user": ACC}, timeout=120)
     key_acc = bench("frappe.db.get_value", args=["User", ACC, "reset_password_key"])
     R.check("G03_the_forgot_password_form_does_not_start_a_reset_of_a_sensitive_account", {"generic answer": g3.status_code == 200, "no key made": empty(key_acc)},

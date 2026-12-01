@@ -4352,12 +4352,18 @@ def D36_03_the_owner_account_is_protected():
     OWN.cookies = login(AOWN, PW[AOWN]).cookies
     t["bench console change is logged (owner_account_change)"] = len(audit_logs(event="owner_account_change", reference_name=AOWN)) >= 1
     # impersonation of an ordinary user: the log row names the real person
-    # D-046 WP3: impersonation is the owner's alone. Administrator's attempt is an attack that is refused (old: it worked, ok); the owner does what Administrator did before and the row names HIM
+    # D-046 WP3: impersonation is the owner's alone (and Frappe lets only Administrator impersonate): with an owner designated nobody can. Administrator's attempt is an attack that is
+    # refused (old: ok). The case itself (the log row names the real person) is then run under the fresh-install rule, as D35_06 does: the owner clears the designation, Administrator is the
+    # owner again and impersonates as before, the TEST owner is designated again at the end.
+    from erp_api import S as ADMIN_S
     adm0 = login("Administrator", ADMIN_PW)
-    t["Administrator impersonates an ordinary System Manager"] = code_r(adm0.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-046 Administrator tries to impersonate"}, timeout=120))
-    admin2 = login(AOWN, PW[AOWN])
+    t["designated: Administrator impersonates an ordinary System Manager"] = code_r(adm0.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-046 Administrator tries to impersonate"}, timeout=120))
+    t["designated: the owner impersonates an ordinary System Manager"] = code_r(OWN.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-046 the owner tries to impersonate"}, timeout=120)) != "ok"
+    t["owner clears the designation for the impersonation case"] = settings_set(OWN, {"owner_account": None}, f"TEST D-046 the fresh-install rule for the impersonation case {tag}")
+    OWNER_ROUTE["on"] = False
+    admin2 = login("Administrator", ADMIN_PW)
     im = admin2.post(f"{URL}/api/method/frappe.core.doctype.user.user.impersonate", data={"user": sm3, "reason": "TEST D-036 impersonation logs the real actor"}, timeout=120)
-    t["the owner impersonates an ordinary System Manager"] = code_r(im)
+    t["Administrator impersonates an ordinary System Manager"] = code_r(im)
     g = f"aud.d36.imp.{tag}@test.example"
     PW[g] = PW[AC1]
     ensure_user(g, CASHIER_ROLES, PW[g])
@@ -4366,13 +4372,16 @@ def D36_03_the_owner_account_is_protected():
     t["a grant attempt while impersonating is refused"] = st >= 400
     time.sleep(3)
     imp_rows = [x for x in audit_logs(event="control_change_refused", reference_doctype=GRANT_DT, reference_name=g)]
-    t["its log row names the real person (the owner) and the account he acted as"] = bool(imp_rows) and imp_rows[0]["user"] == AOWN and "acting_as" in (imp_rows[0].get("details") or "")
+    t["its log row names Administrator and the account he acted as"] = bool(imp_rows) and imp_rows[0]["user"] == "Administrator" and "acting_as" in (imp_rows[0].get("details") or "")
+    t["Administrator designates the TEST owner again after the impersonation case"] = settings_set(ADMIN_S, {"owner_account": AOWN}, f"TEST D-046 the TEST owner is designated again {tag}")
+    OWNER_ROUTE["on"] = True
     R.check("D36_03_the_owner_account_is_protected", t, {
         "Administrator: routes accepted": [], "another System Manager: routes accepted": [], "the owner still signs in with his old password": AOWN,
         "owner account unchanged (enabled, email)": (1, AOWN), "refusals logged with the real actors": (True, True, True),
         "the owner changes his own password (same value)": "ok", "bench console change is logged (owner_account_change)": True,
-        "Administrator impersonates an ordinary System Manager": "ACCESS_OWNER_ONLY", "the owner impersonates an ordinary System Manager": "ok", "a grant attempt while impersonating is refused": True,
-        "its log row names the real person (the owner) and the account he acted as": True})
+        "designated: Administrator impersonates an ordinary System Manager": "ACCESS_OWNER_ONLY", "designated: the owner impersonates an ordinary System Manager": True,
+        "owner clears the designation for the impersonation case": "ok", "Administrator impersonates an ordinary System Manager": "ok", "a grant attempt while impersonating is refused": True,
+        "its log row names Administrator and the account he acted as": True, "Administrator designates the TEST owner again after the impersonation case": "ok"})
 
 
 @test
