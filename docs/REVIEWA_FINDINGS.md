@@ -53,6 +53,10 @@ Same results as the developer's run 46645903256 for every developer / earlier-re
 paris-erp 46669467297 (erpnext 13/0, 31/0/3, paris 22/0/1, paris_cc 9/0, 2/0, 3/0), paris-pos-api 46669473055 job 142720427684 (paris_pos 55/0),
 paris-pos-ui 46669478325 job 142720448230 (paris_pos_ui 26/0).
 
+### Run 46686540320 (only=B10,B08, regression=no, tests @ 8730ebe) — integration job 142781963865 (rerun of B10)
+RESULT paris_reviewA pass=1 fail=2. B10 reproduced on a POS Profile Administrator made ("RA BR 181109"): sm2's direct User Permission 403 ACCESS_OWNER_ONLY;
+sm2 lists the cashier on the profile (200) and the branch sync makes 4 User Permission rows for him. B08 reproduced (third time).
+
 ## Findings (ranked; app defects unless marked)
 1. CRITICAL B02 — a Property Setter switches the whole guard off. sm2 (non-owner System Manager) POSTs one Property Setter on PARIS Settings.access_guard_mode
    (fieldtype Int / Check / Float, or fieldname): access_control.mode() (access_control.py:76-81) compares frappe.db.get_single_value(...) == "enforce";
@@ -94,10 +98,10 @@ paris-pos-ui 46669478325 job 142720448230 (paris_pos_ui 26/0).
    (audit_log.py:170-171): no row; one Error Log "deferred row not recorded". Control with a short name: row present. Three runs.
 10. MEDIUM B08 — read-only shares of money records by a non-owner. The non-owner accountant shares a Purchase Invoice read-only with a Sales User: 200, not logged
    (D-045 item 4 narrowing), the user then reads it (200). Design C.2 lists "money and sales doctypes"; SENSITIVE_SHARE_DOCTYPES has 14 (Sales Invoice and
-   Journal Entry are refused: control). Runs 46666293177, 46669461551.
+   Journal Entry are refused: control). Runs 46666293177, 46669461551, 46686540320.
 11. MEDIUM B10 — User Permissions are made for a non-owner through the derived flow branch_sync. sm2's direct User Permission is refused (ACCESS_OWNER_ONLY), but sm2
    lists a cashier on a branch POS Profile (200; AC-POS-PROFILE-ACCESS is audit-only) and branch.sync_user_permissions (system_flow "branch_sync", allowed without
-   a decision) makes 320 User Permission rows for him. The derived flow does not check that its cause was the owner's. Run 46669461551 (rerun pending).
+   a decision) makes 320 User Permission rows for him (4 on a fresh one-profile branch). The derived flow does not check that its cause was the owner's. Runs 46669461551, 46686540320.
 12. LOW E01 — the wrong-code lock is not atomic: 24 parallel wrong codes from a stolen cookie, 7 / 8 / 8 judged (STEP_UP_BAD_CODE) before STEP_UP_LOCKED (lock is 5).
    Three runs.
 13. INFO E02b — the documented limit WP3b-L1 confirmed: a copy of the stepped-up cookie with the same client string, from the same address, acts (200); another client
