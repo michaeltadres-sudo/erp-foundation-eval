@@ -135,6 +135,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | WP2-F1 | Renaming a user rewrites Link fields of PARIS Audit Log rows (Frappe rename updates every Link column): audit content silently changes and the chain raises false tamper alarms (8 bad_hash rows) | — | — | — | IMPL (861ed4a; RENAME01–03 PASS) |
 | VER-L01 | review11 L01 (email-link login as owner) became NOT TESTED after WP3: the refusal of the link itself must be verified directly | D-047 (3) | — | — | Review A | OPEN |
 | PROD-XFF | Administrator address-spoofing (X-Forwarded-For) test on the real server's nginx before production | D-047 (4) | — | — | — | OPEN (pre-production condition) |
+| UI-1 | Mobile follow-up version for owner, partners and branch responsibles (cashier screen stays desktop) | D-048 | — | — | — | REQUIREMENT, design pending |
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
