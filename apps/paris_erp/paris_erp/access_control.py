@@ -408,7 +408,7 @@ def validate_reset_password(doc, method=None, *args, **kwargs):
         who = frappe.session.user
         details = {"control": "access", "rule": "AC-RESET-PASSWORD", "op": "reset", "request": audit_log.route(), "before": {"sensitive": sens}, "after": {"reset_requested_by": who}}
         common = dict(target_doctype="User", target_name=doc.name, target_user=doc.name, sensitivity="sensitive" if sens else "normal", rule="AC-RESET-PASSWORD", route="doc_event:validate_reset_password")
-        if sens and not _owner_himself():
+        if sens and not _owner_himself() and not same_user(doc.name, who):      # the account itself, signed in, changing its password with the old one (update_password) is no reset by a third party
             if mode() == "enforce":
                 audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset of a sensitive account refused (recovery goes through the owner)",
                                 branch="(access control)", details=dict(details, refused="sensitive account", mode="enforce"), extra=dict(common, outcome="refused"))

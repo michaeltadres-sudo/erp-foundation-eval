@@ -48,8 +48,20 @@ def refused_text(r):
     return "ACCESS_OWNER_ONLY" in (r.text or "")
 
 
-def brief(r):
-    return r.status_code
+def empty(v):
+    return v in (None, "", "None", "null", "[]", "{}")
+
+
+def accepted(name, r):
+    """HTTP success is not acceptance for frappe.client.bulk_update: it answers 200 and lists the documents it could not save under failed_docs."""
+    if r.status_code >= 400:
+        return False
+    if "bulk_update" in name:
+        try:
+            return not (r.json().get("message") or {}).get("failed_docs")
+        except ValueError:
+            return True
+    return True
 
 
 def mode_now():
@@ -129,11 +141,12 @@ def actor_attack(label, sess, tag, expect_rows=False):
     """Every operation of ops() by one actor: all must be refused (HTTP 4xx) and nothing must change."""
     base = state()
     since = now_stamp()
-    res = {name: fn(sess).status_code for name, fn in ops(tag).items()}
+    resp = {name: fn(sess) for name, fn in ops(tag).items()}
+    res = {k: v.status_code for k, v in resp.items()}
     time.sleep(3)
     after = state()
-    accepted = sorted(k for k, v in res.items() if v < 400)
-    R.check(f"A_{label}_every_operation_is_refused_and_nothing_changes", {"accepted": accepted, "state unchanged": after == base}, {"accepted": [], "state unchanged": True})
+    acc_ = sorted(k for k, v in resp.items() if accepted(k, v))
+    R.check(f"A_{label}_every_operation_is_refused_and_nothing_changes", {"accepted": acc_, "state unchanged": after == base}, {"accepted": [], "state unchanged": True})
     if after != base:
         info(f"A_{label} state before {base} after {after}")
     info(f"A_{label} statuses {res}")
@@ -206,7 +219,7 @@ def run():
         R.check(f"M_{who.replace(' ', '_')}_the_identity_methods_and_backups_are_refused_by_the_access_rule",
                 {k: (v.status_code >= 400 and refused_text(v)) for k, v in m.items()}, {k: True for k in m})
     k_victim = bench("frappe.db.get_value", args=["User", VICTIM, "api_key"])
-    R.check("M_no_api_key_was_made_for_the_victim", k_victim in ("None", "", None), True)
+    R.check("M_no_api_key_was_made_for_the_victim", empty(k_victim), True)
     imp = S.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60).json().get("message")
     R.check("M_administrator_is_still_administrator_after_the_impersonation_attempt", imp, "Administrator")
 
@@ -225,15 +238,15 @@ def run():
     g2 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.update_password", data={"key": key2, "new_password": NEWPW}, timeout=120)
     R.check("G02_a_reset_key_of_an_ordinary_account_still_works_and_the_key_is_cleared",
             {"status": g2.status_code, "new password works": bool(login(VICTIM3, NEWPW)),
-             "key cleared": (bench("frappe.db.get_value", args=["User", VICTIM3, "reset_password_key"]) in ("None", "", None))},
+             "key cleared": empty(bench("frappe.db.get_value", args=["User", VICTIM3, "reset_password_key"]))},
             {"status": 200, "new password works": True, "key cleared": True})
     g3 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.reset_password", data={"user": ACC}, timeout=120)
     key_acc = bench("frappe.db.get_value", args=["User", ACC, "reset_password_key"])
-    R.check("G03_the_forgot_password_form_does_not_start_a_reset_of_a_sensitive_account", {"generic answer": g3.status_code == 200, "no key made": key_acc in ("None", "", None)},
+    R.check("G03_the_forgot_password_form_does_not_start_a_reset_of_a_sensitive_account", {"generic answer": g3.status_code == 200, "no key made": empty(key_acc)},
             {"generic answer": True, "no key made": True})
     g4 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.reset_password", data={"user": VICTIM3}, timeout=120)
     key_v3 = bench("frappe.db.get_value", args=["User", VICTIM3, "reset_password_key"])
-    R.check("G04_the_forgot_password_form_still_works_for_an_ordinary_account", {"status": g4.status_code, "key made": key_v3 not in ("None", "", None)}, {"status": 200, "key made": True})
+    R.check("G04_the_forgot_password_form_still_works_for_an_ordinary_account", {"status": g4.status_code, "key made": not empty(key_v3)}, {"status": 200, "key made": True})
     g5 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.send_login_link", data={"email": ACC}, timeout=120)
     g6 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.send_login_link", data={"email": VICTIM}, timeout=120)
     R.check("G05_a_login_link_is_refused_for_a_sensitive_account_and_not_for_an_ordinary_one", {"sensitive refused": g5.status_code >= 400 and refused_text(g5), "ordinary refused": refused_text(g6)},
