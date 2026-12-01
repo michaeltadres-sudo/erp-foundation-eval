@@ -12,6 +12,7 @@ for it (test AU-07). The owner's own allowed change to his own record is logged 
 
 Every comparison of ids goes through owner.same_user (R12-1); every doctype name through key() (R12-1 for names)."""
 import ipaddress
+import json
 import re
 import unicodedata
 
@@ -526,11 +527,24 @@ def _request_rules(user, path, fd, method):
 
 
 # ---------------------------------------------------------------------------------------------------------------- the session layer
+def _configured_ips():
+    """site_config.json is read from the file on every sign-in of Administrator: Frappe keeps `frappe.conf` per worker process (cached for requests), so a change made with
+    `bench set-config` would otherwise reach a running site only after a restart. A sign-in of Administrator is rare; the read is cheap."""
+    try:
+        with open(frappe.get_site_path("site_config.json")) as fh:
+            value = json.load(fh).get("admin_login_ips")
+        if value is not None:
+            return value
+    except Exception:  # noqa: BLE001
+        pass
+    return frappe.conf.get("admin_login_ips")
+
+
 def admin_ip_allowed(ip):
     """OD-10: Administrator signs in from the server itself or from an address listed in site_config `admin_login_ips` (one address or network per entry, comma / space / line separated)."""
     if not ip:
         return False
-    conf = frappe.conf.get("admin_login_ips") or ""
+    conf = _configured_ips() or ""
     entries = conf if isinstance(conf, (list, tuple)) else re.split(r"[,\s]+", cstr(conf))
     try:
         addr = ipaddress.ip_address(cstr(ip).strip())
