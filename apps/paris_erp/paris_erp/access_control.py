@@ -597,7 +597,7 @@ def on_login(login_manager=None):
 
             fd = frappe.local.form_dict or {}
             route = blind.canonical_method(blind.method_of(frappe.local.request.path, fd)) if frappe.local.request.path.startswith("/api/") or fd.get("cmd") else frappe.local.request.path.strip("/")
-            if route not in PASSWORD_LOGIN_ROUTES and route != "login" and not same_user(frappe.session.user, user):
+            if route not in PASSWORD_LOGIN_ROUTES and route not in OWNER_ONLY_METHODS and route != "login" and not same_user(frappe.session.user, user):    # impersonate: the owner-only method rule has already answered
                 problem = ("AC-LOGIN-ROUTE", f"sign-in as a sensitive account by {route or 'an unknown route'}")
         if not problem:
             return
