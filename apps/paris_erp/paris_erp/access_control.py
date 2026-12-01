@@ -395,7 +395,7 @@ def _guard(doc, method, rule):
     details = dict(details, refused="the owner only", mode="enforce", context=_context())
     audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only)", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
     frappe.local.message_log = []
-    raise AccessRefused(_("[ACCESS_OWNER_ONLY] {0}: {1} of {2} {3} is for the designated owner account only.").format(rule.rule_id, op, rule.doctype, doc.name or ""))
+    frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} of {2} {3} is for the designated owner account only.").format(rule.rule_id, op, rule.doctype, doc.name or ""), AccessRefused)
 
 
 def validate_reset_password(doc, method=None, *args, **kwargs):
@@ -411,7 +411,7 @@ def validate_reset_password(doc, method=None, *args, **kwargs):
             if mode() == "enforce":
                 audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset of a sensitive account refused (recovery goes through the owner)",
                                 branch="(access control)", details=dict(details, refused="sensitive account", mode="enforce"), extra=dict(common, outcome="refused"))
-                raise AccessRefused(_("[ACCESS_OWNER_ONLY] AC-RESET-PASSWORD: the password of this account is changed by the owner only."))
+                frappe.throw(_("[ACCESS_OWNER_ONLY] AC-RESET-PASSWORD: the password of this account is changed by the owner only."), AccessRefused)
             audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset of a sensitive account would be refused (recovery goes through the owner)",
                             branch="(access control)", details=dict(details, would_refuse="sensitive account", mode="audit"), extra=dict(common, outcome="would_refuse"))
         else:
@@ -434,7 +434,7 @@ def _refuse_direct(rule_id, action, target=None, why="the owner only"):
     except Exception:  # noqa: BLE001
         frappe.db.rollback()
     frappe.local.message_log = []
-    raise AccessRefused(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action))
+    frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action), AccessRefused)
 
 
 def _would_refuse_direct(rule_id, action, target=None):
