@@ -44,5 +44,76 @@ new: B07b FAIL (planted key on Administrator works from outside admin_login_ips,
 reads it, no AC-DOCSHARE row). PASS: A02, A02b, A03 (wp3b I03 verified), A04 (wp3 N01 + data layer alone verified), B01b, B07a, B11, E02a/b/c, L01
 (review11 L01 verified end to end with a positive control), F01, Z01. B10 NOT TESTED (no POS Profile without the earlier suites).
 
-## Findings
-(filled in as findings are confirmed)
+### FINAL run 46669461551 (app 02df311 = branch content, regression=yes, tests @ 6628aa6) — static job 142720383802, integration job 142720384136
+Every earlier suite as the developer ran them, then review A. RESULT lines: erpnext 13/0; step0 11/0; paris_audit 153/0/9; review2 16/0; review3 11/0;
+review3rt 4/0; review4 3/0; review5 10/0; review6 3/0; review7 5/0; review8 15/0; review9 15/0/1; review10 14/0; review11 7/2/1 (T01, T02: known open);
+review12 9/0/1; review13 6/1 (X01: known open); alias scan NONE; d041 7/0/1; wp1 14/0/1; wp2 13/0/1; wp2b 9/0; wp3 39/0/2; wp3b 47/0/2;
+RESULT paris_reviewA pass=14 fail=13 not_tested=0 blocked=0; scheduled digest PASS; uninstall PASS. Static: ruff, unit, static checks, TI-1, U05 PASS.
+Same results as the developer's run 46645903256 for every developer / earlier-reviewer suite. Cashier / sale / screen workflows on this branch (= 02df311):
+paris-erp 46669467297 (erpnext 13/0, 31/0/3, paris 22/0/1, paris_cc 9/0, 2/0, 3/0), paris-pos-api 46669473055 job 142720427684 (paris_pos 55/0),
+paris-pos-ui 46669478325 job 142720448230 (paris_pos_ui 26/0).
+
+## Findings (ranked; app defects unless marked)
+1. CRITICAL B02 — a Property Setter switches the whole guard off. sm2 (non-owner System Manager) POSTs one Property Setter on PARIS Settings.access_guard_mode
+   (fieldtype Int / Check / Float, or fieldname): access_control.mode() (access_control.py:76-81) compares frappe.db.get_single_value(...) == "enforce";
+   get_single_value casts the stored text by the field's customisable fieldtype (0) or throws when the field is gone, and mode() answers "audit" for anything
+   else. Measured: mode() -> audit, sm2 then gives the victim Accounts Manager (200, roles changed). No access_mode_change row, no reason, no step-up: the
+   D-047 (6) conditions for lowering are skipped. Property Setter is audit-only (registry _CUSTOMISATION, not in ENFORCED). Runs 46662473943, 46666293177,
+   46669461551 (all four variants each time).
+2. CRITICAL B04 — the guard fails open on its own exception. guard() (access_control.py:359-369) logs any exception and lets the save go on. sm2 adds a virtual
+   Custom Field (is_virtual=1) to Has Role; owner_guard.changed_parts then selects that column (no such column) for every User delta, the guard raises,
+   and every enforced User change by sm2 goes through: roles + Accounts Manager (200), enabled=0 (200). No PARIS row at all, only two Error Log rows
+   ("PARIS access guard failed"), which a System Manager may delete. Same three runs.
+3. CRITICAL B03 — a Property Setter removes the owner designation. owner.owner_account() (owner.py:21-25) returns None when meta has no owner_account
+   field or when get_single_value casts it to 0; D-033 then makes Administrator the owner, and stepup.needed() asks no code while no owner is designated.
+   Planted by sm2 or by Administrator (fieldtype Int, fieldname): owner_account() -> None, is_owner(Administrator) -> true, Administrator gives the victim
+   Accounts Manager (200). Same three runs.
+4. CRITICAL B05 — Administrator wipes PARIS Settings. DELETE /api/resource/PARIS Settings/PARIS Settings, frappe.client.delete and delete_items as Administrator:
+   200 and `tabSingles` rows for PARIS Settings 18 -> 0 (frappe.delete_doc on a Single deletes every value): owner -> none (Administrator is the owner), mode ->
+   audit, every limit and setup flag gone; no PARIS row. sm2: 403 (no delete permission). Runs 46666293177, 46669461551 (first run: same, judged together).
+5. HIGH B01 — the step-up is bypassed by any background job of an owner session. decide() / require_owner() allow `_owner_job()` (access_control.py:132-134,
+   323, 499): auth_method "job" and session user = owner, with no step-up. A copy of the owner's cookie that never entered a code (another client, the OWN-SU-04
+   thief) calls frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs with 20 copies of the victim's name: Frappe enqueues it as the session
+   user; the job disables the victim and adds Accounts Manager; row: access_change by the owner, auth_method job, "AC-USER: update by owner-job". The same call
+   with 2 names (no job) is answered [STEP_UP_REQUIRED] and changes nothing. Any whitelisted method that enqueues as the session user is the same route
+   (delete_items > 10 items, Role / Module Profile cascades, ...). Not affected: lowering the mode and moving the designation (limits require _owner_himself:
+   B11 PASS). Three runs.
+6. HIGH B09 — a non-owner's Client Script acts as the owner. sm2 saves a Client Script on the ToDo form (200, audit-only until WP6). The owner signs in in a real
+   browser (Chromium, CI), enters his code for his own work, opens a new ToDo: the script calls frappe.client.set_value(User, victim, enabled, 0) with his cookie,
+   address and client string; the victim is disabled; the row names the OWNER (access_change, cookie). Combined with finding 5 the script needs no code at all.
+   Three runs. (Class deferred to WP6 by the plan; it defeats WP3 / WP3b today.)
+7. HIGH B06a — Administrator mints an OAuth Bearer Token for a sensitive non-owner account (an accountant) by REST insert (200; only an access_would_refuse row,
+   AC-OAUTH-TOKEN is audit-only) and the token acts as that account (get_logged_user = the accountant). Equivalent to impersonate, which is owner-only. sm2
+   cannot (no create permission). Three runs.
+8. MEDIUM-HIGH B06b / B07b — OD-10 holds at sign-in only. With admin_login_ips set to an address range that excludes the runner, Administrator's password sign-in
+   is refused (403), but his own bearer token (B06b) and an API key on Administrator (B07b, planted from the bench: a key from before WP3) act as Administrator
+   from that address and write (POST ToDo 200). B06b three runs; B07b two runs (first run: the owner's generate_keys for Administrator is refused by Frappe/PARIS
+   (403), so no key could be made by the web).
+9. MEDIUM A01 — a non-owner erases the record of his own refused attempt. sm2 POST Role with a 191-character name: refused (403 ACCESS_OWNER_ONLY) but the deferred
+   access_refused row cannot be inserted (reference_name is Data(140) and is not truncated in audit_log.log), flush_deferred rolls the whole batch back
+   (audit_log.py:170-171): no row; one Error Log "deferred row not recorded". Control with a short name: row present. Three runs.
+10. MEDIUM B08 — read-only shares of money records by a non-owner. The non-owner accountant shares a Purchase Invoice read-only with a Sales User: 200, not logged
+   (D-045 item 4 narrowing), the user then reads it (200). Design C.2 lists "money and sales doctypes"; SENSITIVE_SHARE_DOCTYPES has 14 (Sales Invoice and
+   Journal Entry are refused: control). Runs 46666293177, 46669461551.
+11. MEDIUM B10 — User Permissions are made for a non-owner through the derived flow branch_sync. sm2's direct User Permission is refused (ACCESS_OWNER_ONLY), but sm2
+   lists a cashier on a branch POS Profile (200; AC-POS-PROFILE-ACCESS is audit-only) and branch.sync_user_permissions (system_flow "branch_sync", allowed without
+   a decision) makes 320 User Permission rows for him. The derived flow does not check that its cause was the owner's. Run 46669461551 (rerun pending).
+12. LOW E01 — the wrong-code lock is not atomic: 24 parallel wrong codes from a stolen cookie, 7 / 8 / 8 judged (STEP_UP_BAD_CODE) before STEP_UP_LOCKED (lock is 5).
+   Three runs.
+13. INFO E02b — the documented limit WP3b-L1 confirmed: a copy of the stepped-up cookie with the same client string, from the same address, acts (200); another client
+   string is asked for the code. The client string is attacker-chosen, so the binding is the address alone.
+
+## NOT TESTED items
+Verified now: review11 L01 / wp3b V01-V02 (review A L01: owner and accountant refused at send_login_link, no key in the cache, no link in the Email Queue;
+ordinary user: key made, link queued, the link signs him in; planted owner key refused); wp3 N01 (review A A04: sm2's Data Import of a System Manager and of
+"enabled=0" fails per row, rows written by the worker); wp3 N02 (data layer alone: A04 runs in a job, with no request, method or session layer, and refuses;
+but finding 2 shows the data layer itself fails open); wp3b I03 (review A A03: Administrator makes PARIS Audit Log importable and imports a forged row and an
+update: both refused by the controller, nothing changed); paris_audit D36_07c (a bearer token needs no consent flow: Administrator inserts one, B06).
+Not verified: wp3b N01 (the desk dialog; B09 drove the desk but not the dialog); paris_audit C11b, D04, E07b, F05 x2, G11c, R8_01 x2 (cashier scope, outside
+WP0-WP3b; reasons unchanged since earlier reviews); review9 F01, review12 C01 (unchanged); wp1 AU04.. (WP9); wp2 MIG02 (covered by wp3).
+
+## Known open items (status only)
+review11 T01 FAIL, T02 FAIL; review13 X01 FAIL (unchanged, WP6).
+
+## Verdict
+NOT READY for WP0-WP3b: findings 1-5 each defeat the enforcement or the step-up for a non-owner System Manager, Administrator or a cookie thief.
