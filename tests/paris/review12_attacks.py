@@ -594,14 +594,14 @@ def P01_profiles_and_roles_of_the_owner():
     sm2 = SS["sm2"]
     ta, tb = f"TEST R12 Role A {TAG}", f"TEST R12 Role B {TAG}"
     for r_ in (ta, tb):
-        r = S.post(f"{URL}/api/resource/Role", json={"doctype": "Role", "role_name": r_, "desk_access": 1}, timeout=120)
+        r = OWN.post(f"{URL}/api/resource/Role", json={"doctype": "Role", "role_name": r_, "desk_access": 1}, timeout=120)
         info(f"P01 role {r_}: {r.status_code}")
     rp1, rp2, rpx = f"TEST R12 RP1 {TAG}", f"TEST R12 RP2 {TAG}", f"TEST R12 RPX {TAG}"
     for rp, roles in ((rp1, ["System Manager"]), (rp2, [ta, tb])):
-        r = S.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
+        r = OWN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
         info(f"P01 Role Profile {rp}: {r.status_code} {short(r.text)[:100]}")
     mp = f"TEST R12 MP {TAG}"
-    r = S.post(f"{URL}/api/resource/Module Profile", json={"doctype": "Module Profile", "module_profile_name": mp, "block_modules": [{"module": "Website"}]}, timeout=120)
+    r = OWN.post(f"{URL}/api/resource/Module Profile", json={"doctype": "Module Profile", "module_profile_name": mp, "block_modules": [{"module": "Website"}]}, timeout=120)
     info(f"P01 Module Profile {mp}: {r.status_code} {short(r.text)[:100]}")
     time.sleep(25)      # Frappe's queued update_all_users job of a new profile locks it meanwhile (DocumentLockedError 417)
     OWN = login_as(OWNER) or OWN
@@ -821,7 +821,7 @@ def M04_identity_table_on_every_request_path():
     """canonical_method builds its function table lazily, per worker process, on the first request that needs it. Aliases are sent right after a
     restart of the backend container (every worker cold), with API-key token auth (rules re-run in after_auth), and as cmd on /."""
     t = {}
-    st, tx = meth(S, "frappe.core.doctype.user.user.generate_keys", user=U["sm2"])
+    st, tx = meth(OWN, "frappe.core.doctype.user.user.generate_keys", user=U["sm2"])      # WP3: the owner makes the keys
     secret = (msg(tx) or {}).get("api_secret") if st < 400 else None
     key = (get_doc("User", U["sm2"]) or {}).get("api_key")
     info(f"M04 Administrator generates sm2's API keys: {st} key {'yes' if key else 'no'}")

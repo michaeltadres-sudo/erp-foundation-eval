@@ -361,12 +361,18 @@ def guard(doc, method=None, *args, **kwargs):
 def _guard(doc, method, rule):
     save = method in REG.SAVE
     flag = "paris_ac_save" if save else "paris_ac_" + method
+    pending = doc.flags.get("paris_ac_pending")
+    if pending and method == "validate":
+        return _raise_pending(doc, pending)               # the doctype's own validation (more specific) has spoken first; now the owner-only rule answers
     if doc.flags.get(flag):
         return                                            # before_validate and validate of one save are one decision
     if owner_guard._skip():
         return
     if key(doc.doctype) == "user" and not doc.is_new() and owner_guard.protected(doc.name) and not _owner_himself():
         return                                            # the owner's record, attempted by somebody else: owner_guard decides and logs (one row, AU-07)
+    tu = _target_user(doc)
+    if key(doc.doctype) == "user permission" and tu and owner_guard.protected(tu) and not _owner_himself() and not owner_guard._console() and mode() == "enforce":
+        return                                            # a User Permission naming the owner: owner_guard refuses it first (OWNER_ACCOUNT); one refusal, one row
     d = delta(doc, method, rule)
     if not d:
         return
@@ -393,6 +399,15 @@ def _guard(doc, method, rule):
         audit_log.defer("access_would_refuse", *ref, reason=f"{rule.rule_id}: {op} would be refused (owner only)", branch="(access control)", details=details,
                         extra=dict(common, outcome="would_refuse"))
         return
+    if method in REG.SAVE and method != "validate" and "validate" in rule.events and not doc.flags.get("ignore_validate"):
+        doc.flags["paris_ac_pending"] = (rule, op, fields, details, common, ref)     # refuse at validate, after the doctype's own (more specific) checks
+        return
+    _raise_pending(doc, (rule, op, fields, details, common, ref))
+
+
+def _raise_pending(doc, pending):
+    rule, op, fields, details, common, ref = pending
+    doc.flags["paris_ac_pending"] = None
     details = dict(details, refused="the owner only", mode="enforce", context=_context())
     audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only)", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
     frappe.local.message_log = []

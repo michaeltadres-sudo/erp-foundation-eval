@@ -121,7 +121,7 @@ def new_user(k, roles):
     email = f"r9.{k}.{tag}@test.example"
     last = None
     for attempt in range(3):
-        r = S.post(f"{URL}/api/resource/User", json={"doctype": "User", "email": email, "first_name": "TEST", "last_name": f"R9 {k}",
+        r = (OWN if globals().get("OWNER") == U.get("own") and "OWN" in globals() else S).post(f"{URL}/api/resource/User", json={"doctype": "User", "email": email, "first_name": "TEST", "last_name": f"R9 {k}",
                                                       "send_welcome_email": 0, "new_password": PWD, "roles": [{"role": x} for x in roles]}, timeout=120)
         if r.status_code < 400:
             U[k] = email
@@ -536,7 +536,7 @@ def B01_allow_list_routes_and_non_owner_system_manager():
     base = [{"role": r} for r in roles_of(U["ly"]) if r not in ("All", "Guest")]
     hr = {"doctype": "Has Role", "parent": U["ly"], "parenttype": "User", "parentfield": "roles", "role": "Stock Manager"}
     rp = f"TEST R9 RP {TAG}"
-    st, tx = req(S, "POST", "/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": "Stock Manager"}]})
+    st, tx = req(OWN, "POST", "/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": "Stock Manager"}]})     # WP3 fixture routing: the owner makes the profile
     info(f"B01 role profile {rp}: {st} {short(tx)[:120]}")
     for who, s in (("sm2", SS["sm2"]), ("Administrator", S)):
         for label, fn in (("User PUT roles", lambda: req(s, "PUT", f"/api/resource/User/{U['ly']}", json={"roles": base + [{"role": "Stock Manager"}]})),
@@ -553,8 +553,8 @@ def B01_allow_list_routes_and_non_owner_system_manager():
     t["ly roles at the end"] = [r for r in roles_of(U["ly"]) if r not in ("All", "Guest", "Desk User")]
     # R8-7: ly uses a harmless role profile; an edit that would give its users a forbidden role fails visibly and is reported
     rp2 = f"TEST R9 RP2 {TAG}"
-    req(S, "POST", "/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp2, "roles": [{"role": "PARIS Cashier"}]})
-    st, tx = req(S, "PUT", f"/api/resource/User/{U['ly']}", json={"role_profiles": [{"role_profile": rp2}]})
+    req(OWN, "POST", "/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp2, "roles": [{"role": "PARIS Cashier"}]})     # WP3 fixture routing: the owner
+    st, tx = req(OWN, "PUT", f"/api/resource/User/{U['ly']}", json={"role_profiles": [{"role_profile": rp2}]})
     info(f"B01 ly uses {rp2}: {st} {short(tx)[:120]}")
     for _try in range(6):       # Frappe locks a Role Profile while its queued job re-saves the users (417 DocumentLockedError): wait for it
         time.sleep(15)

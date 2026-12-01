@@ -818,13 +818,18 @@ def before_request():
         frappe.local.message_log = []
         frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
     routed = path.startswith("/api/") or bool(fd.get("cmd"))
-    if request is not None:
-        from paris_erp import access_control
 
-        access_control.request_rules(user, path, fd, method_of(path, fd) if routed else "", request.method)       # D-046 WP3: for every user, Guest and Administrator included
+    def access():
+        # D-046 WP3: for every user, Guest and Administrator included. It runs AFTER the PARIS rules above so that the more specific refusal (OWNER_ACCOUNT, COMPANY_FIGURES, ...) is the one that answers
+        if request is not None:
+            from paris_erp import access_control
+
+            access_control.request_rules(user, path, fd, method_of(path, fd) if routed else "", request.method)
     if not user or user == "Guest" or request is None:
+        access()
         return
-    routed = path.startswith("/api/") or bool(fd.get("cmd"))
     if not (routed or path.startswith(("/printview", "/private/files/"))):
+        access()
         return
     apply_rules(user, path, fd, method_of(path, fd) if routed else "", request.method)
+    access()

@@ -49,7 +49,7 @@ def refused_text(r):
 
 
 def empty(v):
-    return v in (None, "", "None", "null", "[]", "{}")
+    return v in (None, "", "None", "null", "[]", "{}") or str(v).startswith("rc=")      # bench prints nothing for None: bench() answers "rc=0"
 
 
 def accepted(name, r):
@@ -247,8 +247,8 @@ def run():
     g4 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.reset_password", data={"user": VICTIM3}, timeout=120)
     key_v3 = bench("frappe.db.get_value", args=["User", VICTIM3, "reset_password_key"])
     R.check("G04_the_forgot_password_form_still_works_for_an_ordinary_account", {"status": g4.status_code, "key made": not empty(key_v3)}, {"status": 200, "key made": True})
-    g5 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.send_login_link", data={"email": ACC}, timeout=120)
-    g6 = requests.post(f"{URL}{M}frappe.core.doctype.user.user.send_login_link", data={"email": VICTIM}, timeout=120)
+    g5 = requests.post(f"{URL}{M}frappe.www.login.send_login_link", data={"email": ACC}, timeout=120)
+    g6 = requests.post(f"{URL}{M}frappe.www.login.send_login_link", data={"email": VICTIM}, timeout=120)
     R.check("G05_a_login_link_is_refused_for_a_sensitive_account_and_not_for_an_ordinary_one", {"sensitive refused": g5.status_code >= 400 and refused_text(g5), "ordinary refused": refused_text(g6)},
             {"sensitive refused": True, "ordinary refused": False})
 
@@ -350,8 +350,8 @@ def run():
 
     # ---- lock-out (LOCK-01): a typo in the owner id locks everybody out of the enforced changes; the bench lowers the mode and repairs it
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", "nobody.typo@test.paris"])
-    lock = {"owner": own.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 0}, timeout=120).status_code >= 400,
-            "Administrator": S.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 0}, timeout=120).status_code >= 400}
+    lock = {"owner": own.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code >= 400,
+            "Administrator": S.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code >= 400}
     set_mode("audit", "lock-out repair, mode down")
     unlocked = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code < 400
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
