@@ -33,7 +33,9 @@ import requests
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
-from erp_api import ABBR, COMPANY, URL, call, get_doc, get_list, insert, onhand, wh  # noqa: E402
+from erp_api import ABBR, COMPANY, URL, get_doc, get_list, onhand, wh  # noqa: E402
+from erp_api import call as _erp_call  # noqa: E402
+from erp_api import insert as _erp_insert  # noqa: E402
 from erp_setup import ensure_pos_masters  # noqa: E402
 
 R = Report("paris_audit")
@@ -129,8 +131,33 @@ def denied(status):
     return "denied" if status in (401, 403, 417) or 400 <= status < 500 else ("ALLOWED" if status < 400 else f"http{status}")
 
 
+# D-046 WP3: with the mode on `enforce` and an owner designated (R8_00 .. R8_99), the fixture writes that the SETUP of these tests makes to users, roles, profiles, permissions and shares
+# are the owner's to make: they go through the TEST owner's own session. Only fixtures are routed (ensure_user, ensure_cashier_role, insert, put, call of the permission manager);
+# every attack step still uses the session it always used, and no expected outcome changes because of this routing.
+OWNER_ROUTE = {"on": False}
+ENFORCED_DOCTYPES = {"User", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare"}
+PMGR_PREFIX = "frappe.core.page.permission_manager.permission_manager."
+
+
+def insert(doc):
+    if OWNER_ROUTE["on"] and doc.get("doctype") in ENFORCED_DOCTYPES:
+        return insert_as(OWN, doc)
+    return _erp_insert(doc)
+
+
+def call(method, **data):
+    if OWNER_ROUTE["on"] and method.startswith(PMGR_PREFIX):
+        r = OWN.post(f"{URL}/api/method/{method}", data=data, timeout=900)
+        if r.status_code >= 400:
+            raise RuntimeError(f"{method} -> {r.status_code}: {r.text[:300]}")
+        return r.json().get("message")
+    return _erp_call(method, **data)
+
+
 def put(path, data):
     from erp_api import S
+    if OWNER_ROUTE["on"] and path.split("/")[0] in ENFORCED_DOCTYPES:
+        S = OWN
     r = S.put(f"{URL}/api/resource/{path}", json=data, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"update {path} -> {r.status_code}: {r.text[:300]}")
@@ -3054,6 +3081,7 @@ def R8_00_designate_the_test_owner():
     t["Administrator designates the TEST owner without a reason"] = code_r(ADMIN.put(f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": AOWN}, timeout=120))
     t["Administrator designates the TEST owner"] = settings_set(ADMIN, {"owner_account": AOWN}, f"TEST R8 fixture: the TEST owner is the designated owner account {tag}")
     t["owner account now"] = settings().get("owner_account")
+    OWNER_ROUTE["on"] = True
     lg = (audit_logs(reference_name="PARIS Settings", event="limit_change", user="Administrator", reason=["like", "%designated owner account%"]) or [{}])[0]
     t["designation logged with the reason"] = "owner_account" in (lg.get("details") or "")
     info(f"R8_00 {t}")
@@ -3473,9 +3501,10 @@ def R8_11_role_profile_edit_fails_loudly_and_is_logged():
     PW[lz] = PW[AC1]
     ensure_user(lz, [], PW[lz])
     t = {}
-    r = ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": APPROVER_ROLE}]}, timeout=120)
+    FIX = OWN if OWNER_ROUTE["on"] else ADMIN         # D-046 WP3 fixture routing: the profile and its assignment are the owner's to make; the edit below stays Administrator's attack
+    r = FIX.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": APPROVER_ROLE}]}, timeout=120)
     t["role profile made"] = code_r(r)
-    r = ADMIN.put(f"{URL}/api/resource/User/{lz}", json={"role_profiles": [{"role_profile": rp}]}, timeout=120)
+    r = FIX.put(f"{URL}/api/resource/User/{lz}", json={"role_profiles": [{"role_profile": rp}]}, timeout=120)
     t["user gets the profile"] = (code_r(r), APPROVER_ROLE in [x["role"] for x in get_list("Has Role", ["role"], {"parent": lz}, parent="User")])
     prof = f"TEST AUDIT R8 RPL {tag}"
     ensure_profile(prof, W, [lz], lz)
@@ -4137,11 +4166,13 @@ def D35_06_only_the_designated_owner_on_every_route():
     t["owner removes"] = code_r(OWN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
     # fresh-install rule: no owner designated -> only Administrator
     t["owner clears the designation"] = settings_set(OWN, {"owner_account": None}, f"TEST D-035 the fresh-install rule is checked {tag}")
+    OWNER_ROUTE["on"] = False        # no owner designated: the fixtures are Administrator's again until the designation below
     t["undesignated: another System Manager POST"] = R8["sm2"].post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120).status_code < 400
     t["undesignated: chief accountant POST"] = ACCM.post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120).status_code < 400
     t["undesignated: Administrator POST"] = code_r(ADMIN.post(f"{URL}/api/resource/{GRANT_DT}", json=body, timeout=120))
     t["undesignated: Administrator removes"] = code_r(ADMIN.delete(f"{URL}/api/resource/{GRANT_DT}/{g}", timeout=120))
     t["Administrator designates the TEST owner again"] = settings_set(ADMIN, {"owner_account": AOWN}, f"TEST D-035 the TEST owner is designated again {tag}")
+    OWNER_ROUTE["on"] = True
     want = {k: False for k in t if k.startswith("designated:") and not k.endswith("nothing exists") and not k.endswith("untouched")}
     want.update({"designated: nothing exists": True, "designated: the row is untouched": True, "owner grants": "ok", "owner removes": "ok",
                  "owner clears the designation": "ok", "undesignated: another System Manager POST": False, "undesignated: chief accountant POST": False,
@@ -4349,16 +4380,19 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     # a non-owner renames the granted user, then renames the never-granted user to the old id (the review 9 G04 attack): the grant is dropped
     # with the rename (logged), so neither the renamed person nor the holder of the old id has figures; the owner can grant again
     moved = f"aud.d36.moved.{tag}@test.example"
-    t["sm2 renames the granted user"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["sm2 renames the granted user (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["sm2 renamed nothing"] = bool(get_list("User", ["name"], {"name": u})) and not get_list("User", ["name"], {"name": moved})
+    t["sm2 renames the granted user"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))   # WP3: the owner does what sm2 did before
     t["the grant row is gone after the rename"] = get_list(GRANT_DT, ["name"], {"user": ["in", [u, moved]]}) == []
     t["the grant removal by rename is logged"] = any("user rename" in (x.get("details") or "") for x in audit_logs(event="figures_grant", reference_name=u))
-    t["sm2 renames the other user to the old id"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
+    t["sm2 renames the other user to the old id (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
+    t["sm2 renames the other user to the old id"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))   # WP3: the owner does what sm2 did before
     t["the new holder of the old id has no figures"] = _state(login(u, PW[AC1]))
     t["the renamed person has no figures"] = _state(login(moved, PW[AC1]))
     # put the names back for the next steps (Administrator renames: no grant exists any more)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
-    ADMIN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
+    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
     sess, osess = login(u, PW[AC1]), login(other, PW[AC1])
     t["the owner grants again to the (restored) id"] = code_r(OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(u, f"TEST D-036 granted again after the rename {tag}"), timeout=120))
     t["granted again: figures"] = _state(sess)
@@ -4380,8 +4414,9 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     t["a non-owner cannot change the creation time of a user record"] = str(get_doc("User", other).get("creation")) == before_c
     t["owner account cannot be renamed by Administrator / another System Manager"] = [code_r(s_.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": AOWN, "new_name": f"o.{tag}@test.example"}, timeout=120)) != "ok" for s_ in (ADMIN, R8["sm2"])]
     R.check("D36_04_a_grant_follows_the_person_not_the_user_id", t, {
-        "granted: figures": "figures", "sm2 renames the granted user": "ok", "the grant row is gone after the rename": True, "the grant removal by rename is logged": True,
-        "sm2 renames the other user to the old id": "ok", "the new holder of the old id has no figures": "BLIND_COUNT", "the renamed person has no figures": "BLIND_COUNT",
+        "granted: figures": "figures", "sm2 renames the granted user (WP3: refused, the owner renames)": "ACCESS_OWNER_ONLY", "sm2 renamed nothing": True,
+        "sm2 renames the granted user": "ok", "the grant row is gone after the rename": True, "the grant removal by rename is logged": True,
+        "sm2 renames the other user to the old id (WP3: refused, the owner renames)": "ACCESS_OWNER_ONLY", "sm2 renames the other user to the old id": "ok", "the new holder of the old id has no figures": "BLIND_COUNT", "the renamed person has no figures": "BLIND_COUNT",
         "the owner grants again to the (restored) id": "ok", "granted again: figures": "figures",
         "the grant records the creation time of the user record": True, "stale row: the renamed-away id is not granted": "BLIND_COUNT",
         "stale row: the renamed-into id is not granted": "BLIND_COUNT", "restored row: figures again": "figures",
@@ -4862,7 +4897,7 @@ def R11_03_every_role_profile_of_the_owner_is_his_alone():
     rp1, rp2 = f"TEST R11 RP1 {tag}", f"TEST R11 RP2 {tag}"
     from erp_api import S as ADMIN
     for rp, roles in ((rp1, ["System Manager"]), (rp2, ["Website Manager"])):
-        ADMIN.post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)
+        (OWN if OWNER_ROUTE["on"] else ADMIN).post(f"{URL}/api/resource/Role Profile", json={"doctype": "Role Profile", "role_profile": rp, "roles": [{"role": x} for x in roles]}, timeout=120)   # fixture: the owner's to make (WP3)
     own = login(AOWN, PW[AOWN])
     st = own.put(f"{URL}/api/resource/User/{AOWN}", json={"role_profiles": [{"role_profile": rp1}, {"role_profile": rp2}]}, timeout=120).status_code
     t = {"the owner himself takes both profiles": st < 400}
@@ -5153,6 +5188,7 @@ def AU15_sales_in_two_branches_are_not_slowed_or_blocked_by_audit_writes():
 def R8_99_owner_designation_is_cleared_at_the_end():
     """The fixture of R8_00 is undone by the owner himself (with a reason, logged), so that the reviewer's later files see a fresh
     install's rule (owner not designated: only Administrator is the owner)."""
+    OWNER_ROUTE["on"] = False
     t = {"owner clears the designation": settings_set(OWN, {"owner_account": None}, f"TEST R8-9 fixture: the owner clears the designation at the end of the owner tests {R8['tag']}")}
     t["owner account empty"] = settings().get("owner_account") in (None, "")
     t["setup load mode left on, with an end date"] = (int(settings().get("setup_load_mode") or 0), bool(settings().get("setup_load_mode_expires")))
