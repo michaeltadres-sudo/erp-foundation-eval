@@ -89,7 +89,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R10-1 | Owner account takeover via reset_password_key written by non-owner System Manager/Administrator | 051a67a (allow-list on the owner record; also covers R10-3) (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-2 | cmd= on an /api/ path skips before_request rules | e243346 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-3 | Administrator inserts an OAuth Bearer Token for the owner | 051a67a (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
-| R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords, then reads figures | D-041 design (PARIS IT role, owner-held admin, audit log, emergency recovery) | — | — | DESIGN delivered (docs/PARIS_IT_ROLE_DESIGN.md); 16 owner decisions OD-1..OD-16 pending; implementation not approved |
+| R10-4 | System Manager gives himself accounting roles / creates accountant / sets passwords (review10 D01) | D-041 design; WP3 enforcement | 4388220.. | review10 D01 PASS in 46571667378 | Review A | IMPL |
 | R10-5 | Company history via printview/print HTML/template; Sales Register via Prepared Report / Auto Email Report | e0d525c (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-6 | linked_with leaks other-branch counts and names | 5cd3a11 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
 | R10-7 | Export/print variants for blind cashier (export_records empty, get_html_and_style doc=, multi-PDF) | 3e1f1c1 (tests 811f916, e530f1b) | red 46325046555 → green 46328261418 | Review 11 | IMPL |
@@ -100,7 +100,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | R12-1 | Owner renamed via upper-case / trailing-space id (exact-string compare) | e7b1e43, 60834e6 (static check) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
 | R12-2 | map_docs / make_mapped_doc dispatch any whitelisted method (blind count + D-036) | 32f1510 (+ dispatch scan) (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
 | R12-3 | /api/method/<m>/<anything> runs <m>, PARIS checks '<m>/x' | be9eb7d, 52b1c4f (tests 25658df, d8aef30) | red 46367619111 → green 46377201762 | Review 13 | VERIFIED (review 13, run 46396946756) |
-| R12-4 | Owner's roles changed without editing his profile (role disable/merge, Module Profile, Property Setter) | — | — | — | OPEN (D-041 choke point) |
+| R12-4 | Owner's roles changed without editing his profile (role disable/merge, Module Profile, Property Setter) | — | — | — | IMPL by WP3 (review12 P01 PASS in 46571667378); Review A |
 | R11-1 | sm2 enables email-link login + own Email Account, reads owner's key from Email Queue; reset-password commits before refusal | — | — | — | OPEN (root fix via D-041; interim fix below) |
 | R11-2 | Merge-rename another user into the owner moves tokens/permissions | 863e574 (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED for merge/rename into owner; REOPENED by R12-1 (rename OF owner by case variant) |
 | R11-3 | Guarded functions reachable under alias module names (frappe.tests.* etc.) | 72124b5 (+ alias scan CI) (tests 70b1a76) | red 46352318761 → green 46352300620 | Review 12 | VERIFIED (review 12, run 46363321017) |
@@ -129,7 +129,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | WP0 | Test harness for the access batch (tests/paris/d041_fixtures.py, 3 workflow steps) | D-043 | 8e53f42 | no red by design; green 46417685967 (job 141844458860: paris_audit 152/0/9, paris_d041 7/0/1 — H08 owner 2FA session NOT TESTED until WP3b) | Review A | IMPL |
 | WP1 | Audit log fields + per-row hash + PARIS Audit Seal chain (sealer outside the sale, never waits) + verify_day + daily head file (CI artifact) + secret mask | D-043 | 6ffcd59 (+ 6e9575f, 989ca40, ee4659a, 2aa76b7; tests bc58e06) | red 46423581132 → green 46448500683 (job 141952266706: paris_audit 153/0/9, wp1 14/0/1) | Review A (check R8_10 fixture restore in 989ca40) | IMPL |
 | WP2 | access_control choke point, audit-only mode; audit fields as Data snapshots; narrowed DocShare rule | D-043, D-045 | 176cb8d, 03dd8df, e08f52f, 861ed4a, 68b235e, 46f7f51, d0c1afe, 55723a3, 0f59e06 (tests 20fdb33, e047ee1) | red 46455733828, 46520759430 → green 46534191615 (job 142255681614: paris_audit 153/0/9, wp1 14/0/1, wp2 13/0/1, wp2b 9/0) | Review A | IMPL; stopped, awaiting Michael before WP3 |
-| WP3 | access_control enforcement | D-043 | — | — | Review A | APPROVED (D-046), started 1 Dec |
+| WP3 | Enforcement (server side): users, roles, Role/Module Profile, User Permission, Custom DocPerm, sensitive DocShare, passwords/keys/2FA/impersonate owner-only; Administrator login only from admin_login_ips; mode flag + rollback doc (docs/PARIS_WP3_ROLLBACK.md) proven before enforcement | D-046 | 4388220 + fixes up to 9de276d (tests 9bb2403, 8b887e0; step0 e952597) | step0 46544636466 (11/0); red 46549287839 (wp3 6/17) → green 46571667378 (job 142384060942: paris_audit 153/0/9, wp3 39/0/2, review10 14/0, review12 9/0/1) | Review A | IMPL; stopped, awaiting Michael |
 | WP3b | Fresh 2FA for owner security changes (OD-7) | D-043 | — | — | Review A | NOT STARTED: needs a new approval (D-046) |
 | WP4..WP11 | Remaining access work packages | D-042 plan | — | — | — | NOT APPROVED |
 | WP2-F1 | Renaming a user rewrites Link fields of PARIS Audit Log rows (Frappe rename updates every Link column): audit content silently changes and the chain raises false tamper alarms (8 bad_hash rows) | — | — | — | IMPL (861ed4a; RENAME01–03 PASS) |
@@ -165,6 +165,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 1 Dec 2026 | WP3 final at 9de276d; R10-4 and R12-4 closed by enforcement (to be verified in review A); review11 L01 now NOT TESTED; T01/T02/X01 still open (WP6) |
 | 1 Dec 2026 | D-046: WP3 started; WP3b needs a new approval |
 | 1 Dec 2026 | WP2 final at 0f59e06 (green 46534191615); stopped, WP3 awaits Michael |
 | 30 Nov 2026 | D-045: WP2 completion approved (scope only); stop after WP2 |
