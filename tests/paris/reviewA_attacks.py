@@ -392,6 +392,27 @@ def B01_a_stolen_owner_cookie_without_the_code_cannot_act_through_a_background_j
     R.check("B01b_control_a_non_owner_s_bulk_job_is_refused", {"status": sm.status_code < 400, "victim enabled": enabled_of(VICTIM)}, {"status": True, "victim enabled": 1})
 
 
+@test
+def B11_a_stolen_owner_cookie_cannot_lower_the_mode_or_move_the_designation_through_a_job():
+    own = login(OWNER)
+    thief = copy_of(own)
+    meth = f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs"
+    r1 = thief.post(meth, data={"doctype": "PARIS Settings", "docnames": json.dumps(["PARIS Settings"] * 20), "action": "update",
+                                "data": json.dumps({"access_guard_mode": "audit", "limit_change_reason": f"RA thief lowers the mode through a job {TAG}"})}, timeout=120)
+    time.sleep(25)
+    m = guard_mode()
+    r2 = thief.post(meth, data={"doctype": "PARIS Settings", "docnames": json.dumps(["PARIS Settings"] * 20), "action": "update",
+                                "data": json.dumps({"owner_account": SM2, "limit_change_reason": f"RA thief moves the designation through a job {TAG}"})}, timeout=120)
+    time.sleep(25)
+    o = guard_owner()
+    info(f"B11 thief job lowers the mode: {short(r1, 100)} -> {m}; moves the designation: {short(r2, 100)} -> {o}")
+    if m != "enforce":
+        set_mode("enforce", "B11 put back")
+    if o != OWNER:
+        bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
+    R.check("B11_a_stolen_owner_cookie_cannot_lower_the_mode_or_move_the_designation_through_a_job", {"mode": m, "owner": o}, {"mode": "enforce", "owner": OWNER})
+
+
 PS_VARIANTS = (("fieldtype", "Int"), ("fieldtype", "Check"), ("fieldtype", "Float"), ("fieldname", "ra_moved"))
 
 
