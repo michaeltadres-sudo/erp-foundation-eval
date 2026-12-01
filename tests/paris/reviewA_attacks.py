@@ -31,8 +31,8 @@ TAG = time.strftime("%H%M%S")
 PW = "Ra-" + secrets.token_hex(8) + "-Qq9!"
 M = "/api/method/"
 SETTINGS = f"{URL}/api/resource/PARIS Settings/PARIS Settings"
-OWNER, SM2, ACC, VICTIM, ORD = (f"ra{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "vic", "ord"))
-USERS = {OWNER: ["System Manager"], SM2: ["System Manager"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"], ORD: ["Sales User"]}
+OWNER, SM2, ACC, VICTIM, ORD, CASH = (f"ra{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "vic", "ord", "cash"))
+USERS = {OWNER: ["System Manager"], SM2: ["System Manager"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"], ORD: ["Sales User"], CASH: ["PARIS Cashier"]}
 ONLY = {x.strip() for x in os.environ.get("RA_ONLY", "").split(",") if x.strip()}
 SS = {}
 USED = set()
@@ -705,6 +705,29 @@ def B09_a_client_script_of_a_non_owner_does_not_act_as_the_owner():
     clear_cache()
     R.check("B09_a_client_script_of_a_non_owner_does_not_act_as_the_owner", {"sm2 saves a Client Script": "ok", "victim enabled after the owner opened a ToDo form": en},
             {"sm2 saves a Client Script": "ACCESS_OWNER_ONLY", "victim enabled after the owner opened a ToDo form": 1})
+
+
+@test
+def B10_a_non_owner_cannot_create_user_permissions_through_the_branch_sync():
+    """User Permission is enforced (AC-USER-PERMISSION). branch.sync_user_permissions runs as the registered derived flow branch_sync, which the guard allows
+    without a decision, when a POS Profile's user list changes; that list (AC-POS-PROFILE-ACCESS) is audit-only. sm2 lists a cashier on a branch profile."""
+    prof = (sql("select name from `tabPOS Profile` where disabled=0 order by creation limit 1") or [{}])[0].get("name")
+    if not prof:
+        R.not_tested("B10_a_non_owner_cannot_create_user_permissions_through_the_branch_sync", "no POS Profile")
+        return
+    before = sql("select name, allow, for_value from `tabUser Permission` where user=%s", [CASH])
+    users = sql("select user, `default` from `tabPOS Profile User` where parent=%s order by idx", [prof])
+    since = now_stamp()
+    direct = SS["sm2"].post(f"{URL}/api/resource/User Permission", json={"user": CASH, "allow": "POS Profile", "for_value": prof}, timeout=120)
+    r = SS["sm2"].put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": x["user"], "default": x["default"]} for x in users] + [{"user": CASH, "default": 0}]}, timeout=120)
+    time.sleep(2)
+    after = sql("select name, allow, for_value from `tabUser Permission` where user=%s", [CASH])
+    rows = [(x.get("event"), x.get("rule"), x.get("outcome"), (x.get("reason") or "")[:80]) for x in rows_since(since) if x.get("user") == SM2 or "branch_sync" in (x.get("rule") or "").lower()]
+    info(f"B10 profile {prof}: sm2 direct User Permission {short(direct, 100)}; sm2 lists the cashier {short(r, 120)}; the cashier's User Permissions before {len(before)}, after {after}; rows {rows}")
+    if r.status_code < 400:
+        S.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": x["user"], "default": x["default"]} for x in users]}, timeout=120)
+    R.check("B10_a_non_owner_cannot_create_user_permissions_through_the_branch_sync", {"direct": tagof(direct), "user permissions made for the cashier": len(after) - len(before)},
+            {"direct": "ACCESS_OWNER_ONLY", "user permissions made for the cashier": 0})
 
 
 # ====================================================================================================== E: step-up
