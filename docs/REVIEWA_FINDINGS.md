@@ -33,6 +33,16 @@ tests/paris/reviewA_attacks.py and a review A step in .github/workflows/paris-au
 | paris-erp / pos-api / pos-ui workflows: admin_login_ips + enforce | PASS | stricter |
 
 ## Runs
+### Run 46662473943 (app 02df311, regression=no, tests @ 2f28372) — integration job 142695474217
+RESULT paris_reviewA pass=11 fail=11 not_tested=1 blocked=1. Test defects found and fixed in f0b6003: A02 delete_items answers 200 with its failures inside
+(judged by the row: row and seal intact); B05 judged all attempts together (now per attempt, settings put back after each); B07b no key (owner's generate_keys
+for Administrator is refused: planted from the bench instead, the pre-WP3 key case); L01 redis GET output is binary (UnicodeDecodeError).
+
+### Run 46666293177 (app 02df311, regression=no, tests @ 4d8afde) — integration job 142709027879 (the rerun of every FAIL)
+RESULT paris_reviewA pass=14 fail=12 not_tested=1 blocked=0. Every FAIL of the first run reproduced (A01, B01, B02, B03, B04, B05, B06a, B06b, B09, E01);
+new: B07b FAIL (planted key on Administrator works from outside admin_login_ips, also writes), B08 FAIL (acc shares a Purchase Invoice read-only, victim
+reads it, no AC-DOCSHARE row). PASS: A02, A02b, A03 (wp3b I03 verified), A04 (wp3 N01 + data layer alone verified), B01b, B07a, B11, E02a/b/c, L01
+(review11 L01 verified end to end with a positive control), F01, Z01. B10 NOT TESTED (no POS Profile without the earlier suites).
 
 ## Findings
 (filled in as findings are confirmed)
