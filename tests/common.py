@@ -61,3 +61,12 @@ class Report:
         if failed:
             print("FAILED: " + ", ".join(failed), flush=True)
             sys.exit(1)
+
+
+# D-047 WP3b: the TEST owner's second factor for the fixtures of the older paris suites (tests/paris/stepup_auto.py). Passive: it acts only on a 403 that carries [STEP_UP_REQUIRED].
+try:
+    sys.path.append(str(pathlib.Path(__file__).resolve().parent / "paris"))
+    import stepup_auto
+    stepup_auto.install()
+except Exception:  # noqa: BLE001
+    pass

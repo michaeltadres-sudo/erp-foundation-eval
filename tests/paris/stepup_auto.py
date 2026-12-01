@@ -1,0 +1,80 @@
+"""D-047 WP3b test helper: the designated TEST owner's second factor for the FIXTURES of the older suites.
+
+Once `access_guard_mode = enforce` and an owner is designated, every security change of the owner needs a code entered in the last ten minutes in his session
+(paris_erp.stepup.verify). The older suites (audit_pos, review 3 / 8 .. 13, the wp3 suite) sign the TEST owner in with a password and let him write fixtures. This module
+does for them what the desk dialog (public/js/paris_stepup.js) does for a person: when the server answers 403 with `[STEP_UP_REQUIRED]`, it sends the TOTP code of the
+signed-in account and repeats the request ONCE. The request that was refused had written nothing (the refusal comes before any write), so repeating it is safe.
+
+It changes no expectation: an actor that is not the owner never gets here (his refusal is [ACCESS_OWNER_ONLY], not [STEP_UP_REQUIRED]). The secret of the TEST owner is read from the
+site by bench (the TEST site only; production keeps the real secret in the owner's authenticator app). The wp3b suite switches this helper OFF: it drives the step-up by hand.
+
+Installed by tests/common.py (every suite imports it); it patches requests.Session.request and does nothing else."""
+import os
+import sys
+import time
+from urllib.parse import urlsplit
+
+import requests
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+OFF = False
+_orig = requests.Session.request
+_secrets = {}
+_used = set()
+CALLS = {"stepups": 0}
+
+
+def _secret(user):
+    if user not in _secrets:
+        from d041_fixtures import bench
+        _secrets[user] = bench("frappe.twofactor.get_otpsecret_for_", args=[user]).strip().strip("'\"")
+    return _secrets[user]
+
+
+def _code(secret):
+    """A code of a 30-second step this process has not sent before (the server refuses a replayed code)."""
+    from d041_fixtures import totp
+    while True:
+        now = time.time()
+        c = int(now // 30)
+        for off in (0, 1, -1):
+            if (secret, c + off) not in _used:
+                _used.add((secret, c + off))
+                return totp(secret, at=(c + off) * 30)
+        time.sleep(31 - now % 30)
+
+
+def _request(self, method, url, *a, **kw):
+    resp = _orig(self, method, url, *a, **kw)
+    try:
+        if str(url).endswith("/api/method/login") and resp.status_code == 200:
+            body = kw.get("data") if isinstance(kw.get("data"), dict) else (kw.get("json") if isinstance(kw.get("json"), dict) else {})
+            if body.get("usr"):
+                self._paris_user = body["usr"]
+        if OFF or resp.status_code != 403 or "[STEP_UP_REQUIRED" not in resp.text or getattr(self, "_paris_busy", False):
+            return resp
+        user = getattr(self, "_paris_user", None)
+        if not user:
+            return resp
+        parts = urlsplit(str(url))
+        base = f"{parts.scheme}://{parts.netloc}"
+        purpose = "lower_mode" if "[STEP_UP_REQUIRED:lower_mode]" in resp.text else None
+        self._paris_busy = True
+        try:
+            data = {"otp": _code(_secret(user))}
+            if purpose:
+                data["purpose"] = purpose
+            v = _orig(self, "POST", f"{base}/api/method/paris_erp.stepup.verify", data=data, timeout=60)
+            if v.status_code >= 400:
+                return resp
+            CALLS["stepups"] += 1
+            return _orig(self, method, url, *a, **kw)
+        finally:
+            self._paris_busy = False
+    except Exception:  # noqa: BLE001
+        return resp
+
+
+def install():
+    if requests.Session.request is not _request:
+        requests.Session.request = _request
