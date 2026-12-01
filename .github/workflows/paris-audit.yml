@@ -172,6 +172,8 @@ jobs:
       - name: "D-046 WP3 step 0: the rollback and recovery paths of docs/PARIS_WP3_ROLLBACK.md, proved before enforcement is on"
         if: always()
         run: python3 tests/paris/d041_wp3_step0.py
+      - name: "D-046 WP3: enforcement ON for every suite that follows (bench, logged with the OS user; the d041 suites below set their own mode)"
+        run: $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3: enforcement on for the suites'}" | tail -1
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always()
         run: python3 tests/paris/audit_pos.py
@@ -239,7 +241,9 @@ jobs:
           n=0
           for f in tests/paris/d041_suite_*.py; do
             [ -e "$f" ] || continue
-            n=$((n+1)); echo "INFO paris_d041 running $f"; python3 "$f" || rc=1
+            case "$f" in *wp3*) m=enforce;; *) m=audit;; esac   # WP1 / WP2 / WP2b document audit-only behaviour (would_refuse rows); WP3 is the enforcement suite
+            $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': '$m', 'reason': 'CI mode for $f'}" | tail -1
+            n=$((n+1)); echo "INFO paris_d041 running $f in mode $m"; python3 "$f" || rc=1
           done
           echo "INFO paris_d041 suites found: $n"
           [ -z "${rc:-}" ]
