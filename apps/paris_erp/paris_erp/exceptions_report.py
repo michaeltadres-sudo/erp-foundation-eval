@@ -51,6 +51,9 @@ LABELS = {
     "security_setting_change": "Security setting changed",
     "customisation_change": "Script, template or customisation changed",
     "reset_requested": "Password reset requested",
+    "access_refused": "Access change refused (owner only)",
+    "access_mode_change": "Access guard mode changed",
+    "privileged_login": "Privileged sign-in",
 }
 
 

@@ -11,6 +11,8 @@ The owner's own account is decided by owner_guard (the strictest layer, unchange
 for it (test AU-07). The owner's own allowed change to his own record is logged here.
 
 Every comparison of ids goes through owner.same_user (R12-1); every doctype name through key() (R12-1 for names)."""
+import ipaddress
+import re
 import unicodedata
 
 import frappe
@@ -21,7 +23,19 @@ from paris_erp import access_registry as REG
 from paris_erp import audit_log, owner_guard
 from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 
-MODE = "audit"           # WP3 makes this a PARIS Settings field and adds "enforce"
+# D-046 WP3: the rules that REFUSE when PARIS Settings.access_guard_mode = enforce (the owner's list: users, roles, Role / Module Profiles, User Permissions, Custom DocPerms,
+# sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
+ENFORCED = frozenset()      # STEP 0 (rollback paths first): the flag exists and can be switched, nothing is enforced yet; the list is filled in the next commit
+MODES = ("audit", "enforce")
+MODE_FIELD = "access_guard_mode"
+# Whitelisted methods only the owner may call (design C.2 "Method layer", identity part): the names live in guarded_methods (pure data, read by hooks.py)
+OWNER_ONLY_METHODS = ()
+RESET_OTP = "frappe.twofactor.reset_otp_secret"
+UPDATE_PASSWORD = "frappe.core.doctype.user.user.update_password"
+SEND_LOGIN_LINK = "frappe.www.login.send_login_link"
+LOGIN_VIA_KEY = "frappe.www.login.login_via_key"
+PASSWORD_LOGIN_ROUTES = ("login", "frappe.handler.login", "frappe.auth.login", "frappe.api.v2.login")
+ACCESS_METHODS = OWNER_ONLY_METHODS + (RESET_OTP, UPDATE_PASSWORD, SEND_LOGIN_LINK, LOGIN_VIA_KEY)
 META_ONLY = frozenset({"modified", "modified_by", "creation", "owner", "docstatus", "idx"})
 _KEYS = {}
 
@@ -52,8 +66,39 @@ def canonical_doctype(name):
     return r.doctype if r else None
 
 
+class AccessRefused(frappe.PermissionError):
+    """Raised by the guard in enforce mode (a PermissionError, so Frappe answers 403)."""
+
+
 def mode():
-    return MODE
+    """"enforce" only when PARIS Settings.access_guard_mode says so; anything else (unset, unknown, unreadable) is the audit-only behaviour of WP2."""
+    try:
+        return "enforce" if frappe.db.get_single_value("PARIS Settings", MODE_FIELD) == "enforce" else "audit"
+    except Exception:  # noqa: BLE001
+        return "audit"
+
+
+def set_mode(mode, reason=None):
+    """The rollback and the last resort (docs/PARIS_WP3_ROLLBACK.md): `bench --site <site> execute paris_erp.access_control.set_mode --kwargs "{'mode': 'audit', 'reason': '...'}"`.
+    Callable from the bench console only (it is not whitelisted); written as an access_mode_change row that names the OS user."""
+    import getpass
+    import os
+
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {MODES}")
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("set_mode is for the bench console only")
+    old = frappe.db.get_single_value("PARIS Settings", MODE_FIELD) or "audit"
+    frappe.db.set_single_value("PARIS Settings", MODE_FIELD, mode)
+    try:
+        os_user = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        os_user = os.environ.get("USER") or "unknown"
+    audit_log.log("access_mode_change", "PARIS Settings", "PARIS Settings", reason=reason or f"access_guard_mode set to {mode} from the bench console", branch="(access control)",
+                  details={"control": "access mode", "os_user": os_user, "lowered": (mode == "audit" and old == "enforce"), "before": {MODE_FIELD: old}, "after": {MODE_FIELD: mode}},
+                  sensitivity="owner", outcome="allowed", rule="AC-MODE", route="bench")
+    frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return {"mode": mode, "was": old, "os_user": os_user}
 
 
 # ---------------------------------------------------------------------------------------------------------------- who is who
@@ -79,6 +124,11 @@ def _auth_method():
 def _owner_himself():
     """The owner signed in as himself through an interactive session: not impersonated, no Authorization header (token, Basic, OAuth)."""
     return bool(is_owner()) and _auth_method() in ("cookie", "bench") and not audit_log.impersonator()
+
+
+def _owner_job():
+    """A background job the owner started himself (the Role Profile cascade runs as the user who saved the Role Profile)."""
+    return _auth_method() == "job" and bool(is_owner()) and not audit_log.impersonator()
 
 
 def flow():
@@ -249,10 +299,12 @@ def decide(doc, rule, op, fields):
         return True, "flow:" + current["name"]
     if owner_guard._console():
         return True, "bench"
-    if rule.kind == "user" and op == "update" and same_user(doc.name, frappe.session.user) and set(fields) <= {"new_password"}:
-        return True, "self-service"
+    if rule.kind == "user" and op == "update" and same_user(doc.name, frappe.session.user) and set(fields) <= {"new_password"} and not sensitive(doc.name):
+        return True, "self-service"      # a sensitive account changes his own password through update_password with the old password, never through a document save
     if _owner_himself():
         return True, "owner"
+    if _owner_job():
+        return True, "owner-job"
     return False, "not the owner"
 
 
@@ -288,14 +340,16 @@ def _event_for(rule, op, fields, who):
 
 
 def guard(doc, method=None, *args, **kwargs):
-    """The doc_events["*"] entry point. Never raises in audit mode."""
+    """The doc_events["*"] entry point. Raises AccessRefused only in enforce mode for an enforced rule; a fault of its own never stops a save."""
     rule = RULES.get(key(getattr(doc, "doctype", None)))
     if rule is None or method not in rule.events or method == "after_rename":
         return
     try:
         _guard(doc, method, rule)
+    except AccessRefused:
+        raise
     except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access guard (audit mode) failed")
+        frappe.log_error(title="PARIS access guard failed")
 
 
 def _guard(doc, method, rule):
@@ -328,12 +382,15 @@ def _guard(doc, method, rule):
         event = _event_for(rule, op, fields, why)
         audit_log.log(event, *ref, reason=f"{rule.rule_id}: {op} by {why}", branch="(access control)", details=dict(details, via=why), outcome="allowed", **common)
         return
-    if mode() == "audit":
-        details = dict(details, would_refuse="the owner only (enforcement not active)", mode="audit", context=_context())
+    if not (mode() == "enforce" and rule.rule_id in ENFORCED):
+        details = dict(details, would_refuse="the owner only (enforcement not active for this rule)", mode=mode(), context=_context())
         audit_log.defer("access_would_refuse", *ref, reason=f"{rule.rule_id}: {op} would be refused (owner only)", branch="(access control)", details=details,
                         extra=dict(common, outcome="would_refuse"))
         return
-    frappe.throw(_("[ACCESS_OWNER_ONLY] {0} is for the owner account only.").format(rule.rule_id), frappe.PermissionError)  # WP3
+    details = dict(details, refused="the owner only", mode="enforce", context=_context())
+    audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only)", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
+    frappe.local.message_log = []
+    raise AccessRefused(_("[ACCESS_OWNER_ONLY] {0}: {1} of {2} {3} is for the designated owner account only.").format(rule.rule_id, op, rule.doctype, doc.name or ""))
 
 
 def validate_reset_password(doc, method=None, *args, **kwargs):
@@ -345,22 +402,175 @@ def validate_reset_password(doc, method=None, *args, **kwargs):
         who = frappe.session.user
         details = {"control": "access", "rule": "AC-RESET-PASSWORD", "op": "reset", "request": audit_log.route(), "before": {"sensitive": sens}, "after": {"reset_requested_by": who}}
         common = dict(target_doctype="User", target_name=doc.name, target_user=doc.name, sensitivity="sensitive" if sens else "normal", rule="AC-RESET-PASSWORD", route="doc_event:validate_reset_password")
-        if sens and who in ("Guest", doc.name) or (sens and not _owner_himself()):
+        if sens and not _owner_himself():
+            if mode() == "enforce":
+                audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset of a sensitive account refused (recovery goes through the owner)",
+                                branch="(access control)", details=dict(details, refused="sensitive account", mode="enforce"), extra=dict(common, outcome="refused"))
+                raise AccessRefused(_("[ACCESS_OWNER_ONLY] AC-RESET-PASSWORD: the password of this account is changed by the owner only."))
             audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset of a sensitive account would be refused (recovery goes through the owner)",
                             branch="(access control)", details=dict(details, would_refuse="sensitive account", mode="audit"), extra=dict(common, outcome="would_refuse"))
         else:
             audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset requested", branch="(access control)", details=details, extra=dict(common, outcome="allowed"))
+    except AccessRefused:
+        raise
     except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access reset check (audit mode) failed")
+        frappe.log_error(title="PARIS access reset check failed")
 
 
-def require_owner(action, target=None):
-    """Method layer (WP3 wires it into the whitelisted-method wrappers). Audit mode: a non-owner is logged as would_refuse and the call goes on."""
-    if owner_guard._skip() or owner_guard._console() or _owner_himself():
-        return True
-    audit_log.defer("access_would_refuse", "(method)", cstr(action)[:140], reason=f"AC-METHOD: {action} would be refused (owner only)", branch="(access control)",
-                    details={"control": "access", "rule": "AC-METHOD", "action": action, "target": target, "request": audit_log.route(), "before": {"owner_only": True},
-                             "after": {"attempted": action}, "mode": "audit"},
+def _refuse_direct(rule_id, action, target=None, why="the owner only"):
+    """A refusal before anything is written (request, method and session layers): the row is committed here (the pattern of owner_guard.refuse), then the 403."""
+    try:
+        audit_log.log("access_refused", "(method)", cstr(action)[:140], reason=f"{rule_id}: {action} refused ({why})", branch="(access control)",
+                      details={"control": "access", "rule": rule_id, "action": action, "target": target, "request": audit_log.route(), "refused": why, "mode": "enforce",
+                               "context": _context(), "before": {"owner_only": True}, "after": {"attempted": action}},
+                      target_doctype="(method)", target_name=cstr(action)[:140], target_user=target if isinstance(target, str) and "@" in target else None,
+                      sensitivity="sensitive", rule=rule_id, route=audit_log.route(), outcome="refused")
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    frappe.local.message_log = []
+    raise AccessRefused(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action))
+
+
+def _would_refuse_direct(rule_id, action, target=None):
+    audit_log.defer("access_would_refuse", "(method)", cstr(action)[:140], reason=f"{rule_id}: {action} would be refused (owner only)", branch="(access control)",
+                    details={"control": "access", "rule": rule_id, "action": action, "target": target, "request": audit_log.route(), "before": {"owner_only": True},
+                             "after": {"attempted": action}, "mode": "audit", "context": _context()},
                     extra=dict(target_doctype="(method)", target_name=cstr(action)[:140], target_user=target if isinstance(target, str) and "@" in target else None,
-                               sensitivity="sensitive", rule="AC-METHOD", route="method:" + cstr(action)[:200], outcome="would_refuse"))
+                               sensitivity="sensitive", rule=rule_id, route="method:" + cstr(action)[:200], outcome="would_refuse"))
+
+
+def require_owner(action, target=None, rule_id="AC-METHOD"):
+    """Method / request layer: the owner signed in as himself (or the bench console, install, a job the owner started) may; everybody else is refused in enforce mode and
+    logged as would_refuse in audit mode (the call then goes on)."""
+    if owner_guard._skip() or owner_guard._console() or _owner_himself() or _owner_job():
+        return True
+    if mode() == "enforce":
+        _refuse_direct(rule_id, action, target)
+    _would_refuse_direct(rule_id, action, target)
     return False
+
+
+def method_rule(method, fd):
+    """The method layer, by function identity (`method` is the canonical name): owner-only whitelisted methods, and other people's 2FA."""
+    try:
+        _method_rule(method, fd)
+    except AccessRefused:
+        raise
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title="PARIS access method rule failed")
+
+
+def _method_rule(method, fd):
+    if method in OWNER_ONLY_METHODS:
+        require_owner(method, None, "AC-METHOD")
+    elif method == RESET_OTP:
+        target = (fd or {}).get("user")
+        if isinstance(target, str) and target.strip() and not same_user(target, frappe.session.user):
+            require_owner(method, target, "AC-2FA-RESET")
+
+
+def _guest_or_other_password_route(method, fd):
+    """The routes that change or open an account WITHOUT its password, before Frappe writes anything (R11-1): update_password with a reset key, send_login_link, login_via_key."""
+    from frappe.utils import sha256_hash
+
+    fd = fd or {}
+    if method == UPDATE_PASSWORD and fd.get("key"):
+        user = frappe.db.get_value("User", {"reset_password_key": sha256_hash(cstr(fd.get("key")))}, "name")
+        if user and sensitive(user):
+            require_owner("update_password by reset key", user, "AC-RESET-KEY")
+    elif method == SEND_LOGIN_LINK:
+        email = fd.get("email")
+        user = stored_name(email) if isinstance(email, str) else None
+        if user and frappe.db.exists("User", user) and sensitive(user):
+            require_owner("send_login_link", user, "AC-LOGIN-LINK")
+    elif method == LOGIN_VIA_KEY:
+        key_ = fd.get("key")
+        user = frappe.cache.get_value(f"one_time_login_key:{key_}") if isinstance(key_, str) and key_ else None
+        if user and sensitive(user):
+            require_owner("login_via_key", user, "AC-LOGIN-LINK")
+
+
+def request_rules(user, path, fd, method, http):
+    """before_request, for every user, Guest and Administrator included: /backups (not a method), the identity methods by function identity, the password routes that
+    do not need the old password. `method` is blind.method_of(path, fd): the name the router resolves, canonicalised by blind.canonical_method."""
+    try:
+        _request_rules(user, path, fd, method)
+    except AccessRefused:
+        raise
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title="PARIS access request rules failed")
+
+
+def _request_rules(user, path, fd, method):
+    if owner_guard._skip():
+        return
+    if path.startswith("/backups"):
+        require_owner("download of /backups", None, "AC-BACKUPS")
+        return
+    if not method:
+        return
+    from paris_erp import blind
+
+    canon = blind.canonical_method(method)
+    if canon in OWNER_ONLY_METHODS or canon == RESET_OTP:
+        if user and user != "Guest":
+            method_rule(canon, fd)
+    elif canon in (UPDATE_PASSWORD, SEND_LOGIN_LINK, LOGIN_VIA_KEY):
+        _guest_or_other_password_route(canon, fd)
+
+
+# ---------------------------------------------------------------------------------------------------------------- the session layer
+def admin_ip_allowed(ip):
+    """OD-10: Administrator signs in from the server itself or from an address listed in site_config `admin_login_ips` (one address or network per entry, comma / space / line separated)."""
+    if not ip:
+        return False
+    conf = frappe.conf.get("admin_login_ips") or ""
+    entries = conf if isinstance(conf, (list, tuple)) else re.split(r"[,\s]+", cstr(conf))
+    try:
+        addr = ipaddress.ip_address(cstr(ip).strip())
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    for e in entries:
+        e = cstr(e).strip()
+        if not e:
+            continue
+        try:
+            if addr in ipaddress.ip_network(e, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def on_login(login_manager=None):
+    """hooks.on_login, run by LoginManager.post_login for EVERY login_as (password, 2FA, key, e-mail link, impersonation, update_password). Before the session exists.
+    - Administrator: only from the server or admin_login_ips (OD-10).
+    - A sensitive account: only by its password (the login route, after 2FA), or when the session already is that account (update_password with the old password)."""
+    try:
+        if owner_guard._skip() or getattr(frappe.local, "job", None) or not getattr(frappe.local, "request", None):
+            return
+        user = getattr(login_manager, "user", None) or frappe.session.user
+        if not user or user == "Guest":
+            return
+        problem = None
+        if user == "Administrator" and not admin_ip_allowed(getattr(frappe.local, "request_ip", None)):
+            problem = ("AC-ADMIN-IP", f"Administrator sign-in from {getattr(frappe.local, 'request_ip', None)}")
+        elif sensitive(user):
+            from paris_erp import blind
+
+            fd = frappe.local.form_dict or {}
+            route = blind.canonical_method(blind.method_of(frappe.local.request.path, fd)) if frappe.local.request.path.startswith("/api/") or fd.get("cmd") else frappe.local.request.path.strip("/")
+            if route not in PASSWORD_LOGIN_ROUTES and route != "login" and not same_user(frappe.session.user, user):
+                problem = ("AC-LOGIN-ROUTE", f"sign-in as a sensitive account by {route or 'an unknown route'}")
+        if not problem:
+            return
+        if mode() == "enforce":
+            _refuse_direct(problem[0], problem[1], user, why="sign-in route or address not allowed")
+        _would_refuse_direct(problem[0], problem[1], user)
+    except AccessRefused:
+        raise
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title="PARIS access on_login check failed")

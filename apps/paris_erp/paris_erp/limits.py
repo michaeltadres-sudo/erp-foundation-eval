@@ -182,6 +182,12 @@ def _owner_changes(doc, before):
         if (not same_user(user, old)) if old else (not same_user(user, "Administrator")):
             _refuse_owner(_("Changing the owner account"))
         out["owner_account"] = [old, new]
+    old_m, new_m = before.get("access_guard_mode") or "audit", doc.get("access_guard_mode") or "audit"
+    if old_m != new_m:
+        # D-046 WP3: switching the access guard on, and back to audit (the rollback), is the owner's decision, with a reason like any PARIS limit
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the access guard mode"))
+        out["access_guard_mode"] = [old_m, new_m]
     was_on, now_on = cint(before.get("setup_load_mode")), cint(doc.get("setup_load_mode"))
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
@@ -194,7 +200,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
