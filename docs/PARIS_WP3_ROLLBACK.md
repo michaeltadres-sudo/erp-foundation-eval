@@ -50,6 +50,9 @@ Not available in this work package (planned later): the PARIS owner recovery mec
 - Read: `bench --site <site> execute frappe.get_site_config` . Set: `bench --site <site> set-config admin_login_ips "203.0.113.7, 198.51.100.0/24"` . Clear: `bench --site <site> set-config admin_login_ips ""` .
 - The address the backend sees is `frappe.local.request_ip` (the `ip` column of every PARIS Audit Log row). Behind nginx this is the address nginx puts in `X-Forwarded-For`. CI value: the Docker network gateway (printed by the step "D-041 WP0 ... admin_login_ips").
 - The bench itself (console, `bench execute`) is not a web sign-in: it is not affected by `admin_login_ips`.
+- The key is read from `site_config.json` at every sign-in of Administrator (Frappe keeps `frappe.conf` per worker process, so without this a change would reach a running site only after a restart). No restart is needed.
+- In CI the backend sees the same address (the Docker gateway) for a normal request and for a request that carries a forged `X-Forwarded-For`: the forged header is not believed (measured, step 0 line `ADDRESS`).
+- Impersonation (`impersonate`) is the designated owner's alone, and Frappe itself lets only Administrator impersonate: while an owner is designated nobody can impersonate; clear the designation (section 3, step 3) if it is ever needed.
 
 ## 5. What was proved in CI before enforcement was on (suite `tests/paris/d041_wp3_step0.py`, workflow step "D-041 WP3 step 0")
 
@@ -62,4 +65,4 @@ Not available in this work package (planned later): the PARIS owner recovery mec
 | Administrator signs in from the allowed address | login answers 200; the `ip` the backend recorded equals the configured `admin_login_ips` entry |
 | Recovery from the bench | designation cleared by bench, Administrator is the owner again, a new designation is accepted |
 
-The same paths are exercised again, with enforcement ON, in `tests/paris/d041_suite_wp3.py` (lock-out cases LOCK-01, MIG-03, MIG-04).
+The same paths are exercised again, with enforcement ON, in `tests/paris/d041_suite_wp3.py` (L01: a typo in the owner id locks every enforced change, the bench lowers the mode and repairs the designation; I01 / I02: Administrator from another address is refused, the owner and other users are not affected).
