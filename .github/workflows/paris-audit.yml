@@ -338,10 +338,12 @@ jobs:
           sleep 5     # the rows of this switch are older than the start of step 0 (it counts the rows made since it began)
           rc=0
           # the old suites run on the SAME site as the repaired suites just before: (1) the step-up window left at 300 by the repair suite is put back to the 600 the old code has (SU02);
-          # (2) Frappe's own reset-password rate limit (per address, per hour) was used up by the first run of G03 / G04: it is raised for this phase only;
+          # (2) Frappe's own reset-password rate limit (System Settings > password_reset_limit, per user per day) was used up by the first run of G03 / G04: it is raised for this phase only;
           # (3) step 0 counts the mode-change rows that carry its reason: the first run of step 0 (same reason prefix) is still in the table, so this copy counts only the rows of THIS run (the run's own TAG is in each reason).
           $COMPOSE exec -T backend bench --site frontend execute frappe.installer.update_site_config --args "['paris_stepup_window', 600]" | tail -1
-          $COMPOSE exec -T backend bench --site frontend execute frappe.installer.update_site_config --args "['password_reset_limit', 200]" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['System Settings', 'password_reset_limit', 200]" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.commit | tail -1
+          $COMPOSE exec -T backend bench --site frontend clear-cache | tail -1
           sed -i 's/if "TEST WP3 step 0 bench" in (x.get("reason") or "")\]/if "TEST WP3 step 0 bench" in (x.get("reason") or "") and TAG in (x.get("reason") or "")]/' /tmp/rb/tests/paris/d041_wp3_step0.py
           grep -c 'and TAG in (x.get("reason")' /tmp/rb/tests/paris/d041_wp3_step0.py
           python3 /tmp/rb/tests/paris/d041_wp3_step0.py || rc=1
