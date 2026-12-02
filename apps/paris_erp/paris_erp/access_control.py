@@ -642,7 +642,7 @@ def _raise_pending(doc, pending):
     doc.flags["paris_ac_pending"] = None
     if why == "step-up required":
         details = dict(details, refused="step-up required", mode="enforce", context=_context())
-        audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (step-up required: no second-factor code in this session in the last ten minutes)", branch="(access control)",
+        audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (step-up required: no second-factor code in this session in the last five minutes)", branch="(access control)",
                         details=details, extra=dict(common, outcome="refused"))
         frappe.local.message_log = []
         from paris_erp import stepup
@@ -654,8 +654,8 @@ def _raise_pending(doc, pending):
                         extra=dict(common, outcome="refused", rule="AC-OWNER-KEYS"))
         frappe.local.message_log = []
         frappe.throw(_("[ACCESS_OWNER_ONLY] AC-OWNER-KEYS: the owner account holds no API key or secret (OD-8)."), AccessRefused)
-    details = dict(details, refused="the owner only", mode="enforce", context=_context())
-    audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only)", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
+    details = dict(details, refused=("the owner only" if why == "not the owner" else why), mode="enforce", context=_context())
+    audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (owner only{'' if why == 'not the owner' else ': ' + why})", branch="(access control)", details=details, extra=dict(common, outcome="refused"))
     frappe.local.message_log = []
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} of {2} {3} is for the designated owner account only.").format(rule.rule_id, op, rule.doctype, doc.name or ""), AccessRefused)
 

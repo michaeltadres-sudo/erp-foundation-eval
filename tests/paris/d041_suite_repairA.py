@@ -737,6 +737,153 @@ def sec_ra6(secret):
     d2 = own.delete(f"{URL}/api/resource/Client Script/{name}", timeout=60)
     R.check("RA6_the_owner_with_a_code_removes_it", {"status": d2.status_code, "left": len(sql("select name from `tabClient Script` where name=%s", [name]))}, {"status": 202 if d2.status_code == 202 else 200, "left": 0})
 
+# ---------------------------------------------------------------------------------------------------------------- RA-5
+def sec_ra5(secret):
+    chk = bench_json("paris_erp.jobproof.selfcheck")
+    R.check("RA5_canary_the_frappe_pieces_the_job_proof_depends_on_are_where_it_expects_them", chk, {k: True for k in chk} if isinstance(chk, dict) else "dict")
+    own = stepped(secret)
+    sid = own.cookies.get("sid")
+    cases = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid, "user": OWNER})
+    R.check("RA5_the_proof_holds_only_for_the_job_it_was_made_for_once_and_while_everything_it_rests_on_holds", cases,
+            {"valid proof": True, "replay of the same proof": [True, False], "no proof stored": False, "expired": False, "another user": False, "another method": False, "session ended": False,
+             "second factor reset": False, "device revoked": False, "unknown token": False})
+    ended = login(OWNER)
+    verify(ended, code(secret))
+    sid2 = ended.cookies.get("sid")
+    ended.post(f"{URL}/api/method/logout", timeout=60)
+    after = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid2, "user": OWNER})
+    R.check("RA5_logging_out_ends_the_proof", {"valid proof after logout": after.get("valid proof") if isinstance(after, dict) else after}, {"valid proof after logout": False})
+    # end to end: a 20-document bulk update is a background job
+    meth = f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs"
+    data = {"doctype": "User", "docnames": json.dumps([VICTIM] * 20), "action": "update", "data": json.dumps({"enabled": 0})}
+    since = now_stamp()
+    nocode = login(OWNER)
+    r0 = nocode.post(meth, data=data, timeout=120)
+    time.sleep(30)
+    no_code_state = enabled_of(VICTIM)
+    restore_victim()
+    r1 = own.post(meth, data=data, timeout=120)
+    time.sleep(30)
+    with_code_state = enabled_of(VICTIM)
+    restore_victim()
+    rows = rows_since(since)
+    refused = [x for x in rows if "valid step-up proof" in (x.get("details") or "") or "valid step-up proof" in (x.get("reason") or "")]
+    allowed = [x for x in rows if x.get("auth_method") == "job" and x.get("outcome") == "allowed" and (x.get("rule") or "").startswith("AC-USER")]
+    R.check("RA5_end_to_end_a_job_of_the_owner_needs_the_proof",
+            {"enqueued (no code)": r0.status_code, "owner without a code: victim enabled": no_code_state, "refusal row names the missing proof": bool(refused),
+             "enqueued (with code)": r1.status_code, "owner with a code: the job runs, victim disabled": with_code_state, "allowed job rows": bool(allowed)},
+            {"enqueued (no code)": 200, "owner without a code: victim enabled": "1", "refusal row names the missing proof": True, "enqueued (with code)": 200,
+             "owner with a code: the job runs, victim disabled": "0", "allowed job rows": True})
+
+# ---------------------------------------------------------------------------------------------------------------- D-054 capabilities, RA-10, RA-11
+def share_rows(user, dt, name):
+    return len(sql("select name from tabDocShare where user=%s and share_doctype=%s and share_name=%s", [user, dt, name]))
+
+
+def first(table, where=""):
+    rows = sql(f"select name from `tab{table}` {where} order by creation limit 1")
+    return rows[0]["name"] if rows else None
+
+
+def sec_capabilities():
+    caps = ["cashier.add", "cashier.link_pos", "cashier.move_pos", "cashier.enable_disable", "cashier.edit_perms", "purchase.view", "purchase.share_ro", "purchase.export", "stock.view",
+            "stock.share_ro", "stock.export"]
+    got = {c: (bench("paris_erp.capabilities.has_capability", args=[OWNER, c, {"branch": "x"}]).strip('"').lower(), bench("paris_erp.capabilities.has_capability", args=[SM2, c, {}]).strip('"').lower())
+           for c in caps}
+    R.check("CAP1_every_capability_id_passes_for_the_owner_and_for_nobody_else_until_a_grant_store_exists", got, {c: ("true", "false") for c in caps})
+    R.check("CAP1_an_unknown_capability_and_Guest_never_pass", [bench("paris_erp.capabilities.has_capability", args=[OWNER, "nonsense.thing", {}]).strip('"').lower(),
+                                                              bench("paris_erp.capabilities.has_capability", args=["Guest", "stock.view", {}]).strip('"').lower()], ["false", "false"])
+
+
+def sec_ra10(secret):
+    sm2, acc = CTX["sm2"], CTX["acc"]
+    item, cust, wh = first("Item"), first("Customer"), first("Warehouse", "where is_group=0")
+    sup = first("Supplier")
+    targets = [x for x in (("Item", item), ("Customer", cust), ("Warehouse", wh), ("Supplier", sup)) if x[1]]
+    res = {}
+    for who, s_ in (("sm2", sm2), ("acc", acc), ("Administrator", S)):
+        for dt, n in targets:
+            r = s_.post(f"{URL}{M}frappe.share.add", data={"doctype": dt, "name": n, "user": VICTIM, "read": 1}, timeout=120)
+            res[f"{who} {dt}"] = (tagof(r), share_rows(VICTIM, dt, n))
+    R.check("RA10_a_read_only_share_of_a_stock_buying_or_selling_record_is_the_owners_alone", res, {k: ("ACCESS_OWNER_ONLY", 0) for k in res})
+    td = S.post(f"{URL}/api/resource/ToDo", json={"description": f"RA10 control {TAG}"}, timeout=60).json()["data"]["name"]
+    since = now_stamp()
+    r = sm2.post(f"{URL}{M}frappe.share.add", data={"doctype": "ToDo", "name": td, "user": VICTIM, "read": 1}, timeout=60)
+    time.sleep(1)
+    R.check("RA10_control_a_read_only_share_of_an_ordinary_record_stays_free_and_unlogged", {"status": r.status_code, "rows": len([x for x in rows_since(since, rule="AC-DOCSHARE") if td in json.dumps(x)])}, {"status": 200, "rows": 0})
+    sql("delete from tabDocShare where user=%s and share_doctype='ToDo'", [VICTIM])
+    own = stepped(secret)
+    nocode = login(OWNER)
+    r0 = nocode.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
+    since = now_stamp()
+    r1 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
+    r2 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Warehouse", "name": wh, "user": VICTIM, "read": 1}, timeout=60)
+    time.sleep(2)
+    rows = [x for x in rows_since(since, rule="AC-DOCSHARE") if x.get("outcome") == "allowed"]
+    vic = login(VICTIM)
+    edit = vic.put(f"{URL}/api/resource/Warehouse/{wh}", json={"warehouse_name": "RA10 renamed"}, timeout=60) if vic else None
+    delete = vic.delete(f"{URL}/api/resource/Warehouse/{wh}", timeout=60) if vic else None
+    R.check("RA10_the_owner_with_a_code_shares_read_only_every_share_is_a_row_and_a_read_only_share_never_edits_or_deletes",
+            {"no code asks": asks_step_up(r0), "Item": r1.status_code, "Warehouse": r2.status_code, "allowed rows": len(rows) >= 2,
+             "receiver edits": edit.status_code >= 400 if edit is not None else None, "receiver deletes": delete.status_code >= 400 if delete is not None else None},
+            {"no code asks": True, "Item": 200, "Warehouse": 200, "allowed rows": True, "receiver edits": True, "receiver deletes": True})
+    # the revocation hook (D-054): the shares made by a holder of stock.share_ro are voided at once, each removal is a row
+    since = now_stamp()
+    gone = bench_json("paris_erp.capabilities.revoke_shares", kwargs={"by_user": OWNER, "capability": "stock.share_ro"})
+    time.sleep(2)
+    R.check("RA10_revoking_the_share_capability_voids_the_shares_at_once_and_each_removal_is_a_row",
+            {"removed": isinstance(gone, list) and len(gone) >= 2, "left": share_rows(VICTIM, "Item", item) + share_rows(VICTIM, "Warehouse", wh), "rows": len(rows_since(since, rule="AC-DOCSHARE")) >= 2},
+            {"removed": True, "left": 0, "rows": True})
+    sql("delete from tabDocShare where user=%s and share_doctype!='User'", [VICTIM])
+
+
+def sec_ra11(secret):
+    from erp_api import COMPANY
+    sm2 = CTX["sm2"]
+    try:
+        from erp_setup import ensure_pos_masters
+        ensure_pos_masters("RA Walk-in")
+    except Exception as e:  # noqa: BLE001
+        info(f"RA11 ensure_pos_masters: {e}")
+    own = stepped(secret)
+    comp = (S.get(f"{URL}/api/resource/Company/{COMPANY}", timeout=60).json().get("data") or {})
+    wh = (sql("select name from tabWarehouse where is_group=0 and company=%s order by creation limit 1", [COMPANY]) or [{}])[0].get("name")
+    name = f"RA BR {TAG}"
+    body = {"doctype": "POS Profile", "__newname": name, "company": COMPANY, "warehouse": wh, "currency": "EGP", "write_off_account": comp.get("write_off_account"),
+            "write_off_cost_center": comp.get("cost_center"), "cost_center": comp.get("cost_center"), "payments": [{"mode_of_payment": "Cash", "default": 1}], "applicable_for_users": []}
+    made_by_admin = S.post(f"{URL}/api/resource/POS Profile", json=dict(body, __newname=name + " admin"), timeout=120)
+    r = own.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
+    prof = r.json()["data"]["name"] if r.status_code < 400 else None
+    R.check("RA11_a_branch_POS_Profile_is_made_by_the_owner_with_a_code_not_by_Administrator", {"Administrator": tagof(made_by_admin), "owner": r.status_code}, {"Administrator": "ACCESS_OWNER_ONLY", "owner": 200})
+    if not prof:
+        return
+    CTX["pos_profile"] = prof
+    ups = lambda: len(sql("select name from `tabUser Permission` where user=%s and allow='POS Profile'", [VICTIM]))  # noqa: E731
+    users = [{"user": VICTIM, "default": 0}]
+    res = {}
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        r = s_.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
+        res[who] = (tagof(r), len(sql("select name from `tabPOS Profile User` where parent=%s", [prof])), ups())
+    R.check("RA11_a_non_owner_cannot_list_a_cashier_on_a_POS_Profile_and_no_user_permission_follows", res, {k: ("ACCESS_OWNER_ONLY", 0, 0) for k in res})
+    nocode = login(OWNER)
+    r0 = nocode.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
+    since = now_stamp()
+    r1 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
+    time.sleep(2)
+    flow = [x for x in rows_since(since, rule="AC-FLOW-BRANCH_SYNC") if x.get("outcome") == "allowed"]
+    R.check("RA11_the_owner_with_a_code_lists_him_the_derived_flow_runs_and_names_its_cause",
+            {"no code asks": asks_step_up(r0), "owner": r1.status_code, "user permissions made": ups() > 0, "flow row derived from the owner's save": any(prof in (x.get("derived_from") or "") and OWNER in (x.get("derived_from") or "") for x in flow)},
+            {"no code asks": True, "owner": 200, "user permissions made": True, "flow row derived from the owner's save": True})
+    rs = {"sm2": tagof(sm2.post(f"{URL}{M}paris_erp.branch.resync_user_permissions", timeout=120)), "Administrator": tagof(S.post(f"{URL}{M}paris_erp.branch.resync_user_permissions", timeout=120))}
+    R.check("RA11_the_resync_route_is_the_owners_act_too", rs, {"sm2": "ACCESS_OWNER_ONLY", "Administrator": "ACCESS_OWNER_ONLY"})
+    rm = sm2.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": []}, timeout=120)
+    still = ups()
+    own = stepped(secret)
+    r2 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": []}, timeout=120)
+    time.sleep(1)
+    R.check("RA11_removing_a_cashier_is_the_owners_alone_and_his_user_permissions_go_with_him", {"sm2 removes": tagof(rm), "kept while refused": still > 0, "owner removes": r2.status_code, "left": ups()},
+            {"sm2 removes": "ACCESS_OWNER_ONLY", "kept while refused": True, "owner removes": 200, "left": 0})
+
 
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
@@ -753,7 +900,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: sec_ra6(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: sec_ra6(secret)), ("ra5", lambda: sec_ra5(secret)), ("cap", sec_capabilities), ("ra10", lambda: sec_ra10(secret)), ("ra11", lambda: sec_ra11(secret))]
     for name, fn in sections:
         try:
             fn()
