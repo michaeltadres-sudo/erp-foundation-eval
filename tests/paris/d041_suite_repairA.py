@@ -707,6 +707,36 @@ def sec_ra8(secret):
             {"key works from the listed address": "Administrator", "after restore": 200, "key GET": "ADMIN_IP", "key write": "ADMIN_IP", "cookie GET": "ADMIN_IP", "cookie write": "ADMIN_IP",
              "owner (not Administrator) unaffected": 200})
 
+# ---------------------------------------------------------------------------------------------------------------- RA-6
+def sec_ra6(secret):
+    sm2 = CTX["sm2"]
+    cs = lambda n: {"doctype": "Client Script", "name": f"RA client {TAG} {n}", "dt": "ToDo", "view": "Form", "enabled": 0, "script": "// repair A test"}  # noqa: E731
+    ss = {"doctype": "Server Script", "name": f"RA server {TAG}", "script_type": "API", "api_method": f"ra_{TAG}", "enabled": 0, "script": "frappe.response['message'] = 1"}
+    res = {}
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        res[f"{who} Client Script"] = tagof(s_.post(f"{URL}/api/resource/Client Script", json=cs(who), timeout=60))
+        res[f"{who} Server Script"] = tagof(s_.post(f"{URL}/api/resource/Server Script", json=dict(ss, name=ss["name"] + who, api_method=ss["api_method"] + who[:2]), timeout=60))
+    R.check("RA6_nobody_but_the_owner_saves_a_client_or_server_script", res, {k: "ACCESS_OWNER_ONLY" for k in res})
+    R.check("RA6_nothing_was_saved", len(sql("select name from `tabClient Script` where name like %s", [f"RA client {TAG}%"])) + len(sql("select name from `tabServer Script` where name like %s", [f"RA server {TAG}%"])), 0)
+    nocode = login(OWNER)
+    r0 = nocode.post(f"{URL}/api/resource/Client Script", json=cs("nocode"), timeout=60)
+    own = stepped(secret)
+    r1 = own.post(f"{URL}/api/resource/Client Script", json=cs("owner"), timeout=60)
+    name = f"RA client {TAG} owner"
+    # a non-owner cannot change, enable or delete the owner's script either
+    ch = sm2.put(f"{URL}/api/resource/Client Script/{name}", json={"enabled": 1}, timeout=60)
+    dl = S.delete(f"{URL}/api/resource/Client Script/{name}", timeout=60)
+    still = sql("select enabled from `tabClient Script` where name=%s", [name])
+    rn = S.post(f"{URL}{M}frappe.client.rename_doc", data={"doctype": "Client Script", "old_name": name, "new_name": name + " renamed"}, timeout=60)
+    still_named = len(sql("select name from `tabClient Script` where name=%s", [name]))
+    R.check("RA6_the_owner_without_a_code_is_asked_the_owner_with_a_code_saves_others_cannot_change_enable_rename_or_delete",
+            {"no code": asks_step_up(r0), "owner with code": r1.status_code, "sm2 enables": tagof(ch), "Administrator deletes": tagof(dl), "script kept disabled": [x.get("enabled") for x in still],
+             "Administrator renames": tagof(rn), "kept its name": still_named},
+            {"no code": True, "owner with code": 200, "sm2 enables": "ACCESS_OWNER_ONLY", "Administrator deletes": "ACCESS_OWNER_ONLY", "script kept disabled": [0], "Administrator renames": "ACCESS_OWNER_ONLY",
+             "kept its name": 1})
+    d2 = own.delete(f"{URL}/api/resource/Client Script/{name}", timeout=60)
+    R.check("RA6_the_owner_with_a_code_removes_it", {"status": d2.status_code, "left": len(sql("select name from `tabClient Script` where name=%s", [name]))}, {"status": 202 if d2.status_code == 202 else 200, "left": 0})
+
 
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
@@ -723,7 +753,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: sec_ra6(secret))]
     for name, fn in sections:
         try:
             fn()
