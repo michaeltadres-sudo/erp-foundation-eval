@@ -48,7 +48,7 @@ except Exception as e:  # noqa: BLE001
     out["patches"] = f"error: {type(e).__name__}"
 try:
     raw = sql("select field, value from `tabSingles` where doctype='PARIS Settings' order by field")
-    out["settings"] = {"mode": next((v for f, v in raw if f == "mode"), None), "fields": len(raw),
+    out["settings"] = {"mode": next((v for f, v in raw if f in ("access_guard_mode", "mode")), None), "fields": len(raw),
                        "hash": hashlib.sha256(json.dumps([[f, v] for f, v in raw], default=str).encode()).hexdigest()[:16]}
 except Exception as e:  # noqa: BLE001
     out["settings"] = f"error: {type(e).__name__}"

@@ -102,6 +102,7 @@ phase_smoke() {
     rc=0
     python3 $TESTS/$label/tests/paris/$s.py > "$LOGS/smoke_${name}_$s.log" 2>&1 || rc=$?
     grep -E "^(RESULT|FAILED)" "$LOGS/smoke_${name}_$s.log" | cut -c1-400
+    grep -E "^CHECK .*=FAIL" "$LOGS/smoke_${name}_$s.log" | cut -c1-700 | head -40 | sed 's/^/FAILING /'
     check "smoke_${name}_$s" "$(ok_or_fail $rc)" "RESULT with fail=0, exit 0" "exit $rc; $(grep '^RESULT' "$LOGS/smoke_${name}_$s.log" | tail -1)"
   done
 }
