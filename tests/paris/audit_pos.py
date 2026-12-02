@@ -140,7 +140,7 @@ PMGR_PREFIX = "frappe.core.page.permission_manager.permission_manager."
 
 
 def insert(doc):
-    if OWNER_ROUTE["on"] and doc.get("doctype") in ENFORCED_DOCTYPES:
+    if OWNER_ROUTE["on"] and (doc.get("doctype") in ENFORCED_DOCTYPES or doc.get("doctype") == "POS Profile"):   # D-051 RA-11: a new POS Profile lists cashiers: the owner's act
         return insert_as(OWN, doc)
     return _erp_insert(doc)
 
@@ -162,8 +162,8 @@ def owner_now():
 
 def put(path, data):
     from erp_api import S
-    if OWNER_ROUTE["on"] and path.split("/")[0] in ENFORCED_DOCTYPES:
-        S = OWN
+    if OWNER_ROUTE["on"] and (path.split("/")[0] in ENFORCED_DOCTYPES or (path.startswith("POS Profile/") and set(data) & {"applicable_for_users", "warehouse", "company"})):
+        S = OWN                       # D-051 RA-11: the list of cashiers on a POS Profile is the owner's act
     r = S.put(f"{URL}/api/resource/{path}", json=data, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"update {path} -> {r.status_code}: {r.text[:300]}")

@@ -30,8 +30,19 @@ def call(method, **data):
     return r.json().get("message")
 
 
+def _fixture_session(doctype):
+    """D-051 RA-11: a POS Profile fixture (it lists cashiers) is the designated owner's act; every other fixture is Administrator's, as before."""
+    if doctype == "POS Profile":
+        try:
+            from owner_fixture import fixture_session
+            return fixture_session()
+        except ImportError:
+            pass
+    return S
+
+
 def insert(doc):
-    r = S.post(f"{URL}/api/resource/{doc['doctype']}", json=doc, timeout=900)
+    r = _fixture_session(doc["doctype"]).post(f"{URL}/api/resource/{doc['doctype']}", json=doc, timeout=900)
     if r.status_code >= 400:
         raise _err("insert " + doc["doctype"], r)
     return r.json()["data"]

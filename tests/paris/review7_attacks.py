@@ -18,6 +18,7 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import COMPANY, S, URL, call, get_doc, get_list, wh  # noqa: E402
+from owner_fixture import fixture_session as FX  # noqa: E402  (D-051 RA-11: a POS Profile fixture is the designated owner's act)
 
 R = Report("paris_review7")
 API = "paris_erp.api.pos."
@@ -87,7 +88,7 @@ if r.status_code >= 400:
     r = S.put(f"{URL}/api/resource/User/{U['pc']}", json={"new_password": PW["pc"], "enabled": 1}, timeout=120)
     r.raise_for_status()
     info(f"setup: reusing TEST cashier {U['pc']} (PARIS Cashier only, no open shift), new random password")
-r = S.post(f"{URL}/api/resource/POS Profile", json={
+r = FX().post(f"{URL}/api/resource/POS Profile", json={
     "doctype": "POS Profile", "__newname": P7, "company": COMPANY, "customer": CUST7, "warehouse": wh(W), "currency": "EGP",
     "selling_price_list": "TEST RETAIL", "write_off_account": COMP["write_off_account"], "write_off_cost_center": CC, "cost_center": CC,
     "validate_stock_on_save": 1, "allow_rate_change": 0, "allow_discount_change": 1, "allow_partial_payment": 1, "account_for_change_amount": CASH_ACC,

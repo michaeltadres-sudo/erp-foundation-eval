@@ -26,6 +26,7 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import COMPANY, S, URL, call, get_doc, get_list, wh  # noqa: E402
+from owner_fixture import fixture_session as FX  # noqa: E402  (D-051 RA-11: a POS Profile fixture is the designated owner's act)
 
 R = Report("paris_review8")
 API = "paris_erp.api.pos."
@@ -142,7 +143,7 @@ def new_profile(name, users, customer):
             "applicable_for_users": [{"user": U[u], "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
             "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
             "paris_limit_change_reason": f"TEST review8 profile {name} for the reviewer attack run"}
-    r = S.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
+    r = FX().post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"profile {name}: {short(r.text)}")
     return r.json()["data"]["name"]
@@ -569,7 +570,7 @@ def S02_what_the_mode_covers():
     newp = {k: body[k] for k in ("company", "customer", "warehouse", "currency", "selling_price_list", "write_off_account", "write_off_cost_center", "cost_center",
                                  "account_for_change_amount")}
     newp.update({"doctype": "POS Profile", "__newname": pz, "payments": [{"mode_of_payment": "Cash", "default": 1}]})
-    st, tx = req(S, "POST", "/api/resource/POS Profile", json=newp)
+    st, tx = req(FX(), "POST", "/api/resource/POS Profile", json=newp)
     info(f"S02 admin profile without limits {pz}: {st} {short(tx)[:160]}")
     st, tx = req(SS["sm2"], "PUT", f"/api/resource/POS Profile/{pz}", json={"paris_cash_move_cap": 99999, "paris_max_discount_percent": 90})
     t["sm2 first configuration of an existing profile, no reason (by design)"] = code(st, tx)

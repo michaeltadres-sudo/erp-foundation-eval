@@ -24,6 +24,7 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import ADMIN_PW, COMPANY, S, URL, call, get_doc, get_list, wh  # noqa: E402
+from owner_fixture import fixture_session as FX  # noqa: E402  (D-051 RA-11: a POS Profile fixture is the designated owner's act)
 
 R = Report("paris_review12")
 API = "paris_erp.api.pos."
@@ -239,7 +240,7 @@ def new_profile(name, users, customer, whn=W):
             "applicable_for_users": [{"user": U[u], "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
             "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
             "paris_limit_change_reason": f"TEST review12 profile {name} made for the reviewer attack run"}
-    r = S.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
+    r = FX().post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
     if r.status_code >= 400:
         raise RuntimeError(f"profile {name}: {short(r.text)}")
     return r.json()["data"]["name"]
