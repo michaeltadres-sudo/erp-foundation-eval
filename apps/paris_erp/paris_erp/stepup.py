@@ -90,6 +90,8 @@ def needed():
     """The owner's security actions must be refused for want of a code: enforce mode, an owner designated, the setting on, and no fresh code in this session."""
     from paris_erp import access_control as AC
 
+    if not AC.owner_guard._console():
+        AC._inject("stepup")
     return AC.mode() == "enforce" and bool(owner_account()) and required() and not fresh()
 
 

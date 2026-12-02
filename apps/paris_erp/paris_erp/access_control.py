@@ -358,6 +358,8 @@ def decide(doc, rule, op, fields):
     record; the owner signed in as himself. Everything else is what enforcement will refuse."""
     if owner_guard._skip():
         return True, "install"
+    if not owner_guard._console():
+        _inject("decide")
     current = flow()
     if current and doc.doctype in REG.DERIVED_FLOWS.get(current["name"], ()):
         return True, "flow:" + current["name"]
@@ -405,6 +407,81 @@ def _event_for(rule, op, fields, who):
     return rule.event
 
 
+FAULT_RULE = "AC-GUARD-FAULT"
+
+
+def _conf_flag(name):
+    """A site_config.json flag read from the file (Frappe keeps frappe.conf per worker process)."""
+    try:
+        with open(frappe.get_site_path("site_config.json")) as fh:
+            return bool(json.load(fh).get(name))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _inject(where):
+    """RA-2 fault injection for the CI tests: raises inside the named component when the bench set the test fault (set_test_fault) AND the site config carries paris_ci_mode.
+    It can only ever cause a refusal (fail closed) or, in audit mode, a row; it never allows anything. Production has neither the key nor the flag."""
+    try:
+        value = frappe.cache.get_value("paris_ci_fault", use_local_cache=False)
+    except Exception:  # noqa: BLE001  (the probe itself never causes a refusal)
+        return
+    if value and value in (where, "*") and _conf_flag("paris_ci_mode"):
+        raise RuntimeError(f"injected test fault at {where}")
+
+
+def set_test_fault(where=None):
+    """Bench only (CI): `where` = guard | decide | method_rule | request_rules | on_login | stepup | * ; no argument clears it. Expires after ten minutes."""
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("set_test_fault is for the bench console only")
+    if where:
+        frappe.cache.set_value("paris_ci_fault", where, expires_in_sec=600)
+    else:
+        frappe.cache.delete_value("paris_ci_fault")
+    return {"fault": where}
+
+
+def fail_closed(where, exc, doc=None, direct=False, may_refuse=True):
+    """RA-2: the guard's own fault is never "allowed". install / migrate / patch / uninstall and the bench console are exempt (they are checked first and carry on, the fault goes to
+    the Error Log). Otherwise, in enforce mode (and for a rule that is enforced), the request is REFUSED with [ACCESS_GUARD_FAULT]; a row records where it happened (component,
+    exception class, file:line: never a document value). In audit mode the row has outcome `error` and the work goes on. `direct` writes and commits the row at once (request /
+    method / session layers, where nothing has been written yet); the document layer defers it (the request is rolled back, the row is written after)."""
+    import os
+    import traceback
+
+    try:
+        frappe.log_error(title=f"PARIS access {where} failed")
+    except Exception:  # noqa: BLE001
+        pass
+    if owner_guard._skip() or owner_guard._console():
+        return
+    refuse = settings_mode() == "enforce" and may_refuse
+    frames = traceback.extract_tb(getattr(exc, "__traceback__", None))
+    last = frames[-1] if frames else None
+    details = {"control": "access", "rule": FAULT_RULE, "where": where, "exception": type(exc).__name__, "at": f"{os.path.basename(last.filename)}:{last.lineno} {last.name}" if last else None,
+               "request": audit_log.route(), "mode": settings_mode(), "before": {"guard": "unavailable"}, "after": {"attempted": where}}
+    ref = (getattr(doc, "doctype", None) or "(guard)", cstr(getattr(doc, "name", None) or where)[:140])
+    try:
+        if direct:
+            audit_log.log("access_guard_fault", *ref, reason=f"{FAULT_RULE}: the access guard faulted in {where}", branch="(access control)", details=details,
+                          sensitivity="sensitive", rule=FAULT_RULE, route=audit_log.route(), outcome="refused" if refuse else "error")
+            frappe.db.commit()  # nosemgrep: the record of a fault must survive
+        else:
+            audit_log.defer("access_guard_fault", *ref, reason=f"{FAULT_RULE}: the access guard faulted in {where}", branch="(access control)", details=details,
+                            extra=dict(sensitivity="sensitive", rule=FAULT_RULE, route=audit_log.route(), outcome="refused" if refuse else "error"))
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    if refuse:
+        frappe.local.message_log = []
+        frappe.throw(_("[ACCESS_GUARD_FAULT] The access guard could not decide ({0}); nothing was changed. The owner recovers through the server (docs/PARIS_WP3_ROLLBACK.md).").format(where), AccessRefused)
+
+
+def settings_mode():
+    from paris_erp import settings_read
+
+    return settings_read.mode()
+
+
 def _hard_rule(doc, method):
     """RA-4 (AC-SETTINGS-PROTECTED): PARIS Settings holds the mode and the owner designation. Deleting it (frappe.delete_doc on a Single removes every row) or renaming it is
     refused for EVERYBODY on every request and job (owner and Administrator included, whatever the mode); the bench console, install / migrate / uninstall are the only ways."""
@@ -421,11 +498,16 @@ def guard(doc, method=None, *args, **kwargs):
     if rule is None or method not in rule.events or method == "after_rename":
         return
     try:
+        _inject("guard")
         _guard(doc, method, rule)
     except AccessRefused:
         raise
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access guard failed")
+    except Exception as exc:  # noqa: BLE001
+        try:
+            may = enforced(rule, doc)
+        except Exception:  # noqa: BLE001
+            may = rule.rule_id in ENFORCED or rule.rule_id in PROTECTED_CUSTOMISATION
+        fail_closed("guard", exc, doc=doc, may_refuse=may)
 
 
 def _guard(doc, method, rule):
@@ -521,8 +603,8 @@ def validate_reset_password(doc, method=None, *args, **kwargs):
             audit_log.defer("reset_requested", "User", doc.name, reason="AC-RESET-PASSWORD: reset requested", branch="(access control)", details=details, extra=dict(common, outcome="allowed"))
     except AccessRefused:
         raise
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access reset check failed")
+    except Exception as exc:  # noqa: BLE001
+        fail_closed("reset check", exc, doc=doc)
 
 
 def _refuse_direct(rule_id, action, target=None, why="the owner only"):
@@ -572,11 +654,12 @@ def require_owner(action, target=None, rule_id="AC-METHOD"):
 def method_rule(method, fd):
     """The method layer, by function identity (`method` is the canonical name): owner-only whitelisted methods, and other people's 2FA."""
     try:
+        _inject("method_rule")
         _method_rule(method, fd)
     except AccessRefused:
         raise
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access method rule failed")
+    except Exception as exc:  # noqa: BLE001
+        fail_closed("method rule", exc, direct=True)
 
 
 def _method_rule(method, fd):
@@ -619,11 +702,12 @@ def request_rules(user, path, fd, method, http):
     """before_request, for every user, Guest and Administrator included: /backups (not a method), the identity methods by function identity, the password routes that
     do not need the old password. `method` is blind.method_of(path, fd): the name the router resolves, canonicalised by blind.canonical_method."""
     try:
+        _inject("request_rules")
         _request_rules(user, path, fd, method)
     except AccessRefused:
         raise
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access request rules failed")
+    except Exception as exc:  # noqa: BLE001
+        fail_closed("request rules", exc, direct=True)
 
 
 def _request_rules(user, path, fd, method):
@@ -689,6 +773,7 @@ def on_login(login_manager=None):
     try:
         if owner_guard._skip() or getattr(frappe.local, "job", None) or not getattr(frappe.local, "request", None):
             return
+        _inject("on_login")
         user = getattr(login_manager, "user", None) or frappe.session.user
         if not user or user == "Guest":
             return
@@ -709,5 +794,5 @@ def on_login(login_manager=None):
         _would_refuse_direct(problem[0], problem[1], user)
     except AccessRefused:
         raise
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title="PARIS access on_login check failed")
+    except Exception as exc:  # noqa: BLE001
+        fail_closed("sign-in check", exc, direct=True)

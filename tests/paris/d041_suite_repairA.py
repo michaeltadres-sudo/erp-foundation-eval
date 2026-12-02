@@ -265,6 +265,111 @@ def sec_lost_drill():
     R.check("RA4_the_settings_are_put_back", {"owner": designated_owner(), "mode": mode_now()}, {"owner": OWNER, "mode": "enforce"})
 
 
+# ---------------------------------------------------------------------------------------------------------------- RA-2
+def fault(where):
+    return bench_json("paris_erp.access_control.set_test_fault", kwargs={"where": where})
+
+
+def sec_ra2(secret):
+    sm2 = CTX["sm2"]
+    bench("frappe.installer.update_site_config", args=["paris_ci_mode", 1])
+    since = now_stamp()
+    res = {}
+    try:
+        for where in ("guard", "decide", "stepup"):
+            fault(where)
+            own = stepped(secret)                       # the code is verified before the fault is on for the request layer; guard / decide / stepup faults do not touch verify
+            r = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+            ro = own.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120) if own else None
+            time.sleep(1)
+            res[where] = {"sm2": tagof(r), "owner with a code": tagof(ro) if ro is not None else "no session", "roles": roles_of(VICTIM)}
+            fault(None)
+            restore_victim()
+        R.check("RA2_a_fault_in_the_guard_decision_or_step_up_refuses_for_everybody_and_changes_nothing", res,
+                {w: {"sm2": "ACCESS_OWNER_ONLY" if w == "stepup" else "ACCESS_GUARD_FAULT", "owner with a code": "ACCESS_GUARD_FAULT", "roles": ["Sales User"]} for w in ("guard", "decide", "stepup")})
+        fault("method_rule")
+        r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.generate_keys", data={"user": VICTIM}, timeout=120)
+        fault(None)
+        key = bench("frappe.db.get_value", args=["User", VICTIM, "api_key"]).strip('"')
+        R.check("RA2_a_fault_in_the_method_rule_refuses", {"tag": tagof(r), "no key made": key in ("None", "", "null")}, {"tag": "ACCESS_GUARD_FAULT", "no key made": True})
+        fault("request_rules")
+        r = sm2.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60)
+        r_admin = S.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60)
+        bench_ok = bench("frappe.db.count", args=["User"]).isdigit()
+        fault(None)
+        r_after = sm2.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60)
+        R.check("RA2_a_fault_in_the_request_rules_refuses_the_request_and_the_bench_is_not_affected",
+                {"sm2": tagof(r), "Administrator": tagof(r_admin), "bench works": bench_ok, "after the fault is cleared": r_after.status_code},
+                {"sm2": "ACCESS_GUARD_FAULT", "Administrator": "ACCESS_GUARD_FAULT", "bench works": True, "after the fault is cleared": 200})
+        fault("on_login")
+        denied = login(SM2)
+        fault(None)
+        R.check("RA2_a_fault_in_the_sign_in_check_refuses_the_sign_in", {"refused": denied is None, "signs_in_after": bool(login(SM2))}, {"refused": True, "signs_in_after": True})
+        # the bench is exempt: the same fault, a save from the console
+        fault("*")
+        bench("frappe.client.set_value", args=["User", VICTIM, "enabled", 0])
+        fault(None)
+        R.check("RA2_the_bench_console_is_not_refused_by_a_fault", {"victim disabled by the bench": bench("frappe.db.get_value", args=["User", VICTIM, "enabled"]).strip('"') in ("0", "False")}, {"victim disabled by the bench": True})
+        restore_victim()
+        # audit mode: a fault is a row, the work goes on (documented: audit mode refuses nothing)
+        set_mode("audit", "RA-2 audit-mode fault")
+        fault("guard")
+        r = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+        fault(None)
+        set_mode("enforce", "RA-2 back to enforce")
+        R.check("RA2_in_audit_mode_a_fault_does_not_refuse_it_is_a_row", {"sm2 went through": r.status_code < 400, "roles": roles_of(VICTIM)}, {"sm2 went through": True, "roles": ["Accounts Manager", "Sales User"]})
+        restore_victim()
+        time.sleep(2)
+        rows = rows_since(since, event="access_guard_fault")
+        outcomes = sorted({x.get("outcome") for x in rows})
+        det = json.loads(rows[0].get("details") or "{}") if rows else {}
+        R.check("RA2_every_fault_leaves_a_row_with_the_component_and_never_a_document_value",
+                {"rows": len(rows) >= 7, "outcomes": outcomes, "has where and exception": bool(det.get("where") and det.get("exception")), "no password in rows": not any(PW in json.dumps(x) for x in rows)},
+                {"rows": True, "outcomes": ["error", "refused"], "has where and exception": True, "no password in rows": True})
+        # the trigger of review A's B04: a virtual Custom Field on a child table of User no longer raises
+        sql("insert into `tabCustom Field` (name, creation, modified, modified_by, owner, docstatus, idx, dt, fieldname, label, fieldtype, is_virtual) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, 'Has Role', 'ra_virtual', 'RA Virtual', 'Data', 1)", [f"Has Role-ra_virtual-{TAG}"])
+        clear_cache("Has Role")
+        clear_cache("User")
+        errs0 = len(sql("select name from `tabError Log` where method like 'PARIS access guard failed%%' and creation >= %s", [since]))
+        r = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+        errs1 = len(sql("select name from `tabError Log` where method like 'PARIS access guard failed%%' and creation >= %s", [since]))
+        R.check("RA2_a_virtual_custom_field_on_a_child_table_no_longer_makes_the_guard_fault", {"sm2": tagof(r), "new guard errors": errs1 - errs0, "roles": roles_of(VICTIM)},
+                {"sm2": "ACCESS_OWNER_ONLY", "new guard errors": 0, "roles": ["Sales User"]})
+    finally:
+        fault(None)
+        sql("delete from `tabCustom Field` where name like %s", [f"Has Role-ra_virtual-{TAG}"])
+        clear_cache("Has Role")
+        clear_cache("User")
+        restore_victim()
+        if mode_now() != "enforce":
+            set_mode("enforce", "RA-2 finally")
+        bench("frappe.installer.update_site_config", args=["paris_ci_mode", 0])
+    # the lock-out matrix, part 1: a persistent guard fault locks the owner out of security changes; the bench recovers (audit mode for the duration, or the fault removed)
+    bench("frappe.installer.update_site_config", args=["paris_ci_mode", 1])
+    try:
+        fault("guard")
+        own = stepped(secret)
+        stuck = own.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+        set_mode("audit", "lock-out matrix: the bench lowers the mode for the duration of a persistent fault")
+        through = own.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+        set_mode("enforce", "lock-out matrix: the mode is raised again")
+        restore_victim()
+        fault(None)
+        own = stepped(secret)
+        normal = own.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
+        R.check("LOCK1_an_owner_stuck_behind_a_persistent_guard_fault_is_recovered_by_the_bench",
+                {"stuck": tagof(stuck), "bench lowers the mode: owner through": through.status_code < 400, "fault removed: owner works in enforce": normal.status_code < 400},
+                {"stuck": "ACCESS_GUARD_FAULT", "bench lowers the mode: owner through": True, "fault removed: owner works in enforce": True})
+        restore_victim()
+    finally:
+        fault(None)
+        if mode_now() != "enforce":
+            set_mode("enforce", "RA-2 lock-out finally")
+        bench("frappe.installer.update_site_config", args=["paris_ci_mode", 0])
+        restore_victim()
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     if not setup():
@@ -280,7 +385,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret))]
     for name, fn in sections:
         try:
             fn()
