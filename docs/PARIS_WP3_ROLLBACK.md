@@ -51,10 +51,20 @@ With enforcement on, the owner's security actions need a code (section 2.1, 3a).
 - **A new device**: `bench --site <site> execute frappe.twofactor.reset_otp_secret --args "['<owner-user-id>']"` (or delete his `<user>_otpsecret` default) and let him set up the authenticator app again at his next sign-in; he then steps up with the new code. Until then use the next two lines.
 - **Do the urgent change from the bench** (the bench is exempt, and logged): section 2.2 lowers the mode so that a System Manager can repair accounts; `bench --site <site> execute paris_erp.stepup.set_stepup_required --kwargs "{'value': 0, 'reason': '...'}"` switches the step-up off alone (the desk cannot: `stepup_required` is changed only here; a `access_mode_change` row names the operating-system user). Switch it on again with `'value': 1`.
 - The step-up time can be made SHORTER from the site config (`paris_stepup_window`, seconds; `paris_stepup_ticket`, seconds); a value above 600 / 120 is cut to 600 / 120.
-- Known limit: a copy of the owner's session cookie used from the SAME address with the SAME client string, within the ten minutes after he entered a code, inherits the code. The code is bound to the session, the address and the client string, not to a device key.
+- The step-up window is now five minutes (D-052). Once the owner has registered a device (see 3.2) a copied cookie no longer inherits the code: the request must also carry a proof signed by the device key. Until the first device is registered the older limit stands: a copy of the cookie used from the same address with the same client string inherits the code inside the window.
 - Until an owner is designated, Administrator is the owner (D-033, bootstrap) and no code is asked: designate the owner first.
 
 Not available in this work package (planned later): the PARIS owner recovery mechanism with a delay and a second person (D-043: OD-16 is deferred). Until it exists the bench is the only recovery.
+
+### 3.2 The owner device (D-052 RA-13, repair round A)
+
+The owner registers his browser as a device (user menu, "Owner device (PARIS)", with a code). The private key is a non-extractable WebCrypto key kept in that browser; requests and step-up proofs are signed by it and verified by the server. **Go-live checklist: the owner registers a device immediately after enforcement is switched on, and a second device (another browser, approved from the first with a code) as a spare.** Until the first device exists the device binding is not active.
+
+- **The device is lost or the browser data is cleared**: the owner can still sign in and read; his security actions are refused with `[DEVICE_PROOF_REQUIRED]`. Server path: `bench --site <site> execute paris_erp.stepup.revoke_all_devices --kwargs "{'reason': '...'}"` (logged with the operating-system user); the account returns to code-only step-up and he registers a new device at once. If the step-up is also locked: `reset_attempts` (3.1).
+- **A planted or unexpected code/HTML setting** (Property Setter, Custom Field, Server Script and similar) that the owner did not make: remove it from the bench (`frappe.delete_doc(..., ignore_permissions=True)`); this was rehearsed in CI (suite drill DRILL1).
+- **Background jobs** started by the owner carry a one-use proof bound to his step-up; a job queued long after the code (more than the window) is refused and is simply queued again after a new code.
+- **Capability checks** (`paris_erp.capabilities.has_capability`) default to deny: only the owner, with a code, passes until grants exist. Nothing to configure now.
+- **Rollback to the pre-repair code** (commit 02df311): proved in CI (workflow input `rollback=yes`): the repair app is replaced by 02df311 on the same site and the old WP3 suites are run against it. The `PARIS Owner Device` table stays and is harmless.
 
 ## 4. Administrator sign-in (OD-10)
 
