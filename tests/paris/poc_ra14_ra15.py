@@ -486,6 +486,16 @@ def ra15(mode):
         leak_check(f"{pre}_2a_item_price_rest_list", user, f"GET /api/resource/Item Price (price_list=Standard Buying) [{roles}]",
                    g(f"{URL}/api/resource/Item Price", params={"filters": json.dumps([["item_code", "=", code], ["price_list", "=", "Standard Buying"]]),
                                                                "fields": json.dumps(["name", "price_list", "price_list_rate", "supplier"])}))
+        # the whole buying price list in one request (the dataset loads 600 supplier prices into Standard Buying)
+        try:
+            r = s.get(f"{URL}/api/resource/Item Price", params={"filters": json.dumps([["price_list", "=", "Standard Buying"]]),
+                                                               "fields": json.dumps(["item_code", "price_list_rate", "supplier"]), "limit_page_length": 0}, timeout=120)
+            rows = r.json().get("data") or [] if r.status_code < 400 else []
+            check(f"{pre}_2f_whole_buying_price_list_in_one_request", "PROVEN" if rows else "NOT-PROVEN", user,
+                  f"GET /api/resource/Item Price?filters=price_list=Standard Buying&limit_page_length=0 [{roles}]",
+                  f"{tagof(r)}; {len(rows)} buying price rows, {len({x.get('supplier') for x in rows if x.get('supplier')})} suppliers named; first {rows[:3]}")
+        except Exception as e:  # noqa: BLE001
+            check(f"{pre}_2f_whole_buying_price_list_in_one_request", "INCONCLUSIVE", user, "GET /api/resource/Item Price", clean(e, 300))
         leak_check(f"{pre}_2b_get_item_details_buying_list_on_a_sales_doc", user,
                    f"erpnext.stock.get_item_details.get_item_details ctx(doctype=Sales Invoice, price_list=Standard Buying) [{roles}]",
                    p(f"{URL}{M}erpnext.stock.get_item_details.get_item_details", {"ctx": json.dumps({
