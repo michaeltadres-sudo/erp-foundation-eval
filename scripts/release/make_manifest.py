@@ -108,7 +108,7 @@ m["rc_image"]["checks"] = checks("rc-image")
 
 # jobs of this run
 jobs = run("gh", "api", f"repos/{REPO}/actions/runs/{RUN_ID}/jobs?per_page=100")
-m["integration_ci"] = {"jobs": [{"job_id": j["id"], "name": j["name"], "conclusion": j["conclusion"] or j["status"], "url": j["html_url"]} for j in json.loads(jobs)["jobs"]]} if jobs else None
+m["integration_ci"] = {"jobs": [{"job_id": j["id"], "name": j["name"], "conclusion": j["conclusion"] or j["status"], "url": j["html_url"]} for j in (json.loads(jobs).get("jobs") or [])]} if jobs else None
 
 # verdict
 blocking = []

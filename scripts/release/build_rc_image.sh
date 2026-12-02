@@ -109,19 +109,24 @@ if docker tag "$LOCAL" localhost:5000/paris-erp:rc && docker push -q localhost:5
 else info "local registry push failed: $(tail -2 $REL/logs/rc_local_push.log | tr '\n' ' ')"; fi
 docker rm -f rcreg > /dev/null 2>&1 || true
 
-# GHCR
+# GHCR: the requested name first, then repository-scoped names (a package named like the repository is the one GITHUB_TOKEN may create and link)
 if [ "$PUSH" = yes ] && [ -n "${GITHUB_TOKEN:-}" ]; then
   upd ghcr.attempted=true "ghcr.reference=\"$GHCR\""
   if echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-ci}" --password-stdin > $REL/logs/ghcr_login.log 2>&1; then
-    docker tag "$LOCAL" "$GHCR"
-    if docker push "$GHCR" > $REL/logs/ghcr_push.log 2>&1; then
-      gd=$(docker image inspect "$GHCR" --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//'); [ -n "$gd" ] || gd=$(grep -oE 'digest: sha256:[0-9a-f]{64}' $REL/logs/ghcr_push.log | tail -1 | cut -d' ' -f2)
-      upd pushed_ghcr=true "ghcr.digest=\"$gd\"" "ghcr.pull_by_digest=\"ghcr.io/$OWNER/paris-erp@$gd\""
-      check rc_image_pushed_to_ghcr PASS "push of $GHCR is accepted" "digest $gd"
-    else
-      err=$(tail -3 $REL/logs/ghcr_push.log | tr '\n' ' ' | cut -c1-300)
-      upd "ghcr.error=\"$err\""; check rc_image_pushed_to_ghcr "$FW" "push of $GHCR is accepted" "refused: $err"
-    fi
+    n=0; pushed=no; attempts=""
+    for name in "ghcr.io/$OWNER/paris-erp:$TARGET" "ghcr.io/$OWNER/${REPO_URL##*/}/paris-erp:$TARGET" "ghcr.io/$OWNER/${REPO_URL##*/}:paris-erp-$TARGET"; do
+      n=$((n+1)); docker tag "$LOCAL" "$name"
+      if docker push "$name" > $REL/logs/ghcr_push_$n.log 2>&1; then
+        gd=$(docker image inspect "$name" --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//'); [ -n "$gd" ] || gd=$(grep -oE 'digest: sha256:[0-9a-f]{64}' $REL/logs/ghcr_push_$n.log | tail -1 | cut -d' ' -f2)
+        base=${name%%:*}
+        upd pushed_ghcr=true "ghcr.reference=\"$name\"" "ghcr.digest=\"$gd\"" "ghcr.pull_by_digest=\"$base@$gd\""
+        check rc_image_pushed_to_ghcr PASS "push of $name is accepted" "digest $gd"; pushed=yes; break
+      else
+        err=$(tail -3 $REL/logs/ghcr_push_$n.log | tr '\n' ' ' | cut -c1-300); attempts="$attempts [$name: $err]"
+        info "GHCR push $n refused for $name: $err"; tail -12 $REL/logs/ghcr_push_$n.log | cut -c1-200 | sed 's/^/    /'
+      fi
+    done
+    if [ "$pushed" != yes ]; then upd "ghcr.error=\"$attempts\""; check rc_image_pushed_to_ghcr "$FW" "a push to ghcr.io/$OWNER is accepted" "refused:$attempts"; fi
   else
     err=$(tail -2 $REL/logs/ghcr_login.log | tr '\n' ' ' | cut -c1-300); upd "ghcr.error=\"login: $err\""; check rc_image_pushed_to_ghcr "$FW" "login to ghcr.io" "$err"
   fi

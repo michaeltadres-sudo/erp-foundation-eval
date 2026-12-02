@@ -209,7 +209,7 @@ jobs:
             /tmp/release/rc_image.json
             /tmp/release/checks.tsv
             /tmp/release/logs/rc_image_inspect.log
-            /tmp/release/logs/ghcr_push.log
+            /tmp/release/logs/ghcr_push_*.log
             /tmp/release/logs/rc_local_push.log
           if-no-files-found: warn
 
@@ -244,7 +244,10 @@ jobs:
         run: |
           mkdir -p /tmp/rc-manifest && ls -R /tmp/art | head -40
           python3 scripts/release/make_manifest.py
-          python3 -c "import json; m=json.load(open('/tmp/rc-manifest/RC-manifest.json')); print(json.dumps({k: m[k] for k in ('rc_label','source','upstream_pins','verdict')}, indent=1)[:6000])"
+          echo "::group::RC manifest (full JSON; artifact downloads are not always reachable, so it is also printed here)"
+          cat /tmp/rc-manifest/RC-manifest.json
+          echo "::endgroup::"
+          python3 -c "import json; m=json.load(open('/tmp/rc-manifest/RC-manifest.json')); print(json.dumps({k: m[k] for k in ('rc_label','source','verdict')}, indent=1))"
       - name: Upload the manifest
         uses: actions/upload-artifact@v4
         with:
