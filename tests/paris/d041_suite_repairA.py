@@ -95,9 +95,9 @@ def tagof(r):
     return "ok" if r.status_code < 400 else f"HTTP {r.status_code}"
 
 
-def why(label, r):
+def why(label, r, force=False):
     """Diagnostic line for a response that carries none of our tags (who refused it?)."""
-    if r is not None and r.status_code >= 400 and tagof(r).startswith("HTTP"):
+    if r is not None and r.status_code >= 400 and (force or tagof(r).startswith("HTTP")):
         info(f"{label}: HTTP {r.status_code} {(r.text or '')[:260]!r}")
 
 
@@ -166,8 +166,8 @@ def grant(doctype, roles=("System Manager", "Accounts Manager")):
     (Custom DocPerm rows written by SQL from the test, removed in ungrant_all); then only the owner-only rule stands between them and the action."""
     for role in roles:
         name = f"ra-{TAG}-{doctype}-{role}".replace(" ", "-")
-        out_ = bench("frappe.db.sql", args=["insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
-            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'permissions', 'DocType', %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role]])
+        out_ = bench("frappe.db.sql", args=["insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role]])
         info(f"grant {doctype} to {role}: bench says {out_[:120]!r}; rows now {len(sql('select name from `tabCustom DocPerm` where name=%s', [name]))}")
         GRANTED.append((name, doctype))
     clear_cache(doctype)
@@ -459,7 +459,7 @@ def sec_ra9():
 
 # ---------------------------------------------------------------------------------------------------------------- RA-12 / RA-13
 def enabled_of(user):
-    return bench("frappe.db.get_value", args=["User", user, "enabled"]).strip('"')
+    return str((sql("select enabled from tabUser where name=%s", [user]) or [{}])[0].get("enabled"))
 
 
 def n_devices():
@@ -646,10 +646,12 @@ def sec_browser(secret):
             t.cookies.set("sid", sid)
             t.headers["User-Agent"] = ua
             tr = t.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 0}, timeout=60)
+            info(f"RA13 copy of the cookie: HTTP {tr.status_code} {tr.text[:240]!r}")
             res["a copy of the cookie (same client string)"] = (asks_step_up(tr), enabled_of(VICTIM))
             # the dialog: the code is old (window shortened), the action asks, the owner types a code, the request is repeated signed
             bench("frappe.installer.update_site_config", args=["paris_stepup_window", 15])
             time.sleep(18)
+            page.on("response", lambda r_: info(f"RA13 page response {r_.status} {r_.request.method} {r_.url[-70:]} {(r_.text() if ('stepup' in r_.url or 'set_value' in r_.url) else '')[:200]!r}") if ("stepup" in r_.url or "set_value" in r_.url) else None)
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
@@ -811,6 +813,8 @@ def sec_ra5(secret):
     own = stepped(secret)
     sid = own.cookies.get("sid")
     cases = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid, "user": OWNER})
+    if isinstance(cases, dict) and "_why" in cases:
+        info("RA5 reasons: " + json.dumps(cases.pop("_why")))
     if isinstance(cases, dict) and "error" in cases:
         info("RA5 selftest error: " + str(cases["error"]).replace("\n", " | ")[:900])
     if isinstance(cases, dict) and "unparsed" in cases:
@@ -824,6 +828,8 @@ def sec_ra5(secret):
     sid2 = ended.cookies.get("sid")
     ended.post(f"{URL}/api/method/logout", timeout=60)
     after = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid2, "user": OWNER})
+    if isinstance(after, dict) and "_why" in after:
+        after.pop("_why")
     R.check("RA5_logging_out_ends_the_proof", {"valid proof after logout": after.get("valid proof") if isinstance(after, dict) else after}, {"valid proof after logout": False})
     # end to end: a 20-document bulk update is a background job
     meth = f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs"
@@ -891,7 +897,7 @@ def sec_ra10(secret):
     r0 = nocode.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
     since = now_stamp()
     r1 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
-    why("RA10 owner with a code shares Item", r1)
+    why("RA10 owner with a code shares Item", r1, True)
     r2 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Warehouse", "name": wh, "user": VICTIM, "read": 1}, timeout=60)
     time.sleep(2)
     rows = [x for x in rows_since(since, rule="AC-DOCSHARE") if x.get("outcome") == "allowed"]
@@ -946,7 +952,7 @@ def sec_ra11(secret):
     r0 = nocode.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
     since = now_stamp()
     r1 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
-    why("RA11 owner with a code lists a cashier", r1)
+    why("RA11 owner with a code lists a cashier", r1, True)
     time.sleep(2)
     flow = [x for x in rows_since(since, rule="AC-FLOW-BRANCH_SYNC") if x.get("outcome") == "allowed"]
     R.check("RA11_the_owner_with_a_code_lists_him_the_derived_flow_runs_and_names_its_cause",

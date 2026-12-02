@@ -148,6 +148,8 @@ def selftest(sid, user, kid=None):
 
     base = {"user": user, "method": "paris.test.job", "sid": sid, "kid": kid, "secret_fp": _secret_fp(user), "until": time.time() + 100}
     out = {}
+    whys = {}
+    out["_why"] = whys
     session_user = frappe.session.user
     try:
         def run(case, rec, as_user=None, method="paris.test.job", twice=False):
@@ -161,6 +163,7 @@ def selftest(sid, user, kid=None):
                 frappe.local.job = frappe._dict(job_name=f"x {{paris-proof:{token}}}", method=method)
                 results.append(valid())
             out[case] = results[-1] if not twice else results
+            whys[case] = why()
         run("valid proof", dict(base))
         run("replay of the same proof", dict(base), twice=True)
         run("no proof stored", None)

@@ -441,7 +441,9 @@ def decide(doc, rule, op, fields):
     if _owner_job():
         return True, "owner-job"
     if _job_by_owner_name():
-        return False, "owner job without a valid step-up proof"
+        from paris_erp import jobproof
+
+        return False, "owner job without a valid step-up proof (" + jobproof.why() + ")"
     cap = _capability_for(rule, doc)
     if cap:
         from paris_erp import capabilities
