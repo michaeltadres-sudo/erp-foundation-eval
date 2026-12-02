@@ -156,7 +156,9 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
 | CI-1 | Integration CI: full regression on paris-integration, upgrade-from-previous-build test, rollback test, RC manifest, pinned RC image build (D-053) | D-053 | — | — | — | IN PROGRESS (side branch paris-ci) |
 | CI-2 | Production transfer runbook + staging rehearsal incl. backup/restore (D-053 §7) | D-053 | — | — | — | DESIGNED, not started |
-| PERM-1 | Capability matrix for POS cashier management and purchase/stock view/share/export, owner-granted per user/role, scoped by activity/branch/doctype, default deny, immediate revocation, full audit (D-054) | D-054 | — | — | — | DESIGN in progress |
+| RA-14 | NEW (found by PERM-1 designer, not yet confirmed by a test): PARIS Branch Authority can be created by a non-owner System Manager and is not in the access registry, so it can widen a manager's branch scope | — | — | — | — | OPEN (documented; to confirm by test; scope decision for Michael) |
+| RA-15 | NEW side channels of purchase prices (Item last purchase rate, buying Item Price, Supplier dashboard totals, Bin valuation) | — | — | — | — | OPEN (documented; decision for Michael) |
+| PERM-1 | Capability matrix for POS cashier management and purchase/stock view/share/export, owner-granted per user/role, scoped by activity/branch/doctype, default deny, immediate revocation, full audit (D-054) | D-054 | — | — | — | DESIGN delivered (docs/PARIS_PERMISSION_MATRIX.md); 22 owner questions (OQ-1..6 and 16 before implementation) |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
 | ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
@@ -188,6 +190,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 2 Dec 2026 | PERM-1 matrix delivered; RA-14 and RA-15 recorded as new (not in Repair Round A scope until Michael decides) |
 | 2 Dec 2026 | D-054: RA-10/RA-11 amended; PERM-1 design started |
 | 2 Dec 2026 | D-053 CI/RC design; CI-1 started, CI-2 designed |
 | 2 Dec 2026 | D-052 decisions recorded; Repair Round A implementation started |
