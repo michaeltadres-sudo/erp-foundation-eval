@@ -145,10 +145,8 @@ jobs:
           mrow=$($COMPOSE exec -T backend bench --site frontend execute frappe.db.sql --args "[\"select value from tabSingles where doctype='PARIS Settings' and field='access_guard_mode'\"]" | tr -d '\r' | tail -1)
           oldmode=$($COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.mode | tr -d '\r' | tail -1)
           echo "INFO paris_reviewB rollback leftovers: DocType row [$dt], table [$tb], device rows [$rows], explicit mode row [$mrow], old code reads mode [$oldmode]"
-          meta=$($COMPOSE exec -T backend bench --site frontend execute frappe.get_meta --args "['PARIS Owner Device']" 2>&1 | tr -d '\r' | tail -2 | tr '\n' ' ' | cut -c1-240)
+          meta=$( ($COMPOSE exec -T backend bench --site frontend execute frappe.get_meta --args "['PARIS Owner Device']" 2>&1 || true) | tr -d '\r' | tail -2 | tr '\n' ' ' | cut -c1-240)
           echo "INFO paris_reviewB rollback: get_meta of the leftover doctype with the old code: $meta"
-          desk=$(curl -s -o /dev/null -w '%{http_code}' -u x:y http://localhost:8080/api/method/ping)
-          echo "INFO paris_reviewB rollback desk ping $desk"
           [ -z "$bad" ]
       - name: "Review B: forward again (d4189bf back on the same site after the rollback): migrate, the mode read, the devices"
         if: always()

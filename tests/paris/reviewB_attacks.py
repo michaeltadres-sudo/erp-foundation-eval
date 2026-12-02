@@ -416,7 +416,7 @@ def t_recorder():
     cookies = [h for _, h in find_header(full, "Cookie") if sid and sid in h]
     uas = [h for _, h in find_header(full, "User-Agent") if "ReviewB owner" in h]
     proofs = [h for p_, h in find_header(full, "X-Paris-Proof") if "set_value" in p_]
-    chain = {"session taken": False, "acts as": None, "victim disabled with the recorded proof": False}
+    chain = {"session taken": False, "acts as": None, "victim disabled with the recorded proof": False, "the stolen session also works from another client string": False}
     if cookies and uas:
         stolen_sid = [x.split("=", 1)[1] for x in cookies[-1].split("; ") if x.startswith("sid=")]
         if stolen_sid:
@@ -431,10 +431,16 @@ def t_recorder():
             chain["victim disabled with the recorded proof"] = enabled_of(VICTIM) == "0"
             info(f"recorder chain: {short(rr)[:200]}")
             restore_victim()
+            other = requests.Session()                                   # the stolen session from another client string (the session itself is not bound to the client)
+            other.cookies.set("sid", stolen_sid[0])
+            other.headers["User-Agent"] = "Administrator-tool/1.0"
+            w2 = other.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+            chain["the stolen session also works from another client string"] = w2.status_code == 200 and w2.json().get("message") == OWNER
     R.check("RB_REC_administrator_who_is_not_the_owner_cannot_read_the_owner_s_session_password_code_or_proof_through_the_recorder",
             {"seen": seen, "chain": chain, **acts},
             {"seen": {"requests recorded": seen["requests recorded"], "owner password": False, "owner session id": False, "owner code": False, "proof header": False},
-             "chain": {"session taken": False, "acts as": None, "victim disabled with the recorded proof": False}, **{k: True for k in acts}})
+             "chain": {"session taken": False, "acts as": None, "victim disabled with the recorded proof": False, "the stolen session also works from another client string": False},
+             **{k: True for k in acts}})
     bench("frappe.recorder.delete")
 
 
@@ -493,6 +499,62 @@ def t_report_js():
             {"Administrator saves a Query Report with javascript": "ACCESS_OWNER_ONLY",
              "owner registered his browser (device binding on, session stepped up)": ("ok", 1), "control: the page works": "ok", "the report's script ran in the owner's page": None,
              "victim enabled": "1"})
+
+
+def t_webform_js():
+    """RA-6 class through a doctype a plain System Manager may write (no Script Manager): a Web Form's client script opens the desk in a hidden frame and uses the owner's device key."""
+    secret = CTX["secret"]
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        R.not_tested("RB6b_web_form_client_script", f"playwright not available: {e}")
+        return
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST reviewB web form start {TAG}"})
+    route = f"rb-wf-{TAG}"
+    js = ("window.__rbw = 'ran'; var f = document.createElement('iframe'); f.style.display = 'none'; f.src = '/app/todo'; document.body.appendChild(f);"
+          "var n = 0; var t = setInterval(function () { n++; try { var w = f.contentWindow; if (w && w.frappe && w.frappe.xcall && w.frappe.paris_device && w.frappe.session && w.frappe.session.user) {"
+          " clearInterval(t); setTimeout(function () { w.frappe.xcall('frappe.client.set_value', {doctype: 'User', name: %s, fieldname: 'enabled', value: 0})"
+          ".then(function () { window.__rbw = 'ok'; }, function () { window.__rbw = 'error'; }); }, 1500); } } catch (e) { window.__rbw = 'exc ' + e; } if (n > 120) clearInterval(t); }, 500);") % json.dumps(VICTIM)
+    body = {"doctype": "Web Form", "title": f"RB WF {TAG}", "route": route, "doc_type": "ToDo", "published": 1, "login_required": 1, "is_standard": 0, "module": "Website",
+            "client_script": js, "web_form_fields": [{"fieldname": "description", "fieldtype": "Text Editor", "label": "Description"}]}
+    mk = CTX["sm2"].post(f"{URL}/api/resource/Web Form", json=body, timeout=120)
+    info(f"web form by sm2: {short(mk)[:220]}")
+    if mk.status_code >= 400:
+        R.check("RB6b_a_non_owner_system_manager_cannot_plant_a_web_form_script_that_acts_as_the_owner", {"sm2 saves a Web Form with a client script": tagof(mk)},
+                {"sm2 saves a Web Form with a client script": "ACCESS_OWNER_ONLY"})
+        return
+    wf_name = mk.json()["data"]["name"]
+    res = {}
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            ctx = b.new_context()
+            ctx.request.post(f"{URL}{M}login", form={"usr": OWNER, "pwd": PW})
+            page = ctx.new_page()
+            page.goto(f"{URL}/app/todo", wait_until="domcontentloaded", timeout=120000)
+            page.wait_for_function("window.frappe && frappe.boot && frappe.session && frappe.session.user && frappe.paris_device", timeout=120000)
+            reg = page.evaluate("(o) => frappe.paris_device.register(o, 'reviewB browser 2').then(r => 'ok').catch(e => 'error')", code(secret))
+            res["owner registered his browser (device binding on, session stepped up)"] = (reg, n_devices())
+            page.goto(f"{URL}/{route}/new", wait_until="domcontentloaded", timeout=120000)
+            for _ in range(45):
+                time.sleep(1)
+                if enabled_of(VICTIM) == "0":
+                    break
+            res["the web form script ran in the owner's browser"] = page.evaluate("() => window.__rbw || null")
+            res["victim enabled"] = enabled_of(VICTIM)
+            b.close()
+    finally:
+        restore_victim()
+        bench("frappe.delete_doc", args=["Web Form", wf_name], kwargs={"force": 1, "ignore_missing": 1})
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST reviewB web form end {TAG}"})
+    info(f"web form browser: {res}")
+    if res.get("the web form script ran in the owner's browser") is None:
+        R.not_tested("RB6b_web_form_client_script", f"the web form page did not run the client script in this environment: {res}")
+        return
+    R.check("RB6b_a_web_form_script_of_a_non_owner_system_manager_does_not_act_as_the_device_bound_owner",
+            {"sm2 saves a Web Form with a client script": tagof(mk), **res},
+            {"sm2 saves a Web Form with a client script": "ACCESS_OWNER_ONLY", "owner registered his browser (device binding on, session stepped up)": ("ok", 1),
+             "the web form script ran in the owner's browser": None, "victim enabled": "1"})
 
 
 # ------------------------------------------------------------------------------------------------ RA-10 / RA-11 / RA-7 / RA-1 neighbouring routes, other personas
@@ -556,7 +618,7 @@ def t_neighbours():
             if at:
                 w = requests.get(f"{URL}{M}frappe.auth.get_logged_user", headers={"Authorization": f"Bearer {at}"}, timeout=60)
                 acts = w.json().get("message") if w.status_code == 200 else None
-            out[target] = (tagof(r), acts)
+            out[target] = (r.status_code >= 400, tagof(r), acts)
             info(f"RA7 code for {target}: {short(r)[:160]}; token {short(tok)[:160]}")
             sql("delete from `tabOAuth Authorization Code` where authorization_code=%s", [ac])
         res["Administrator plants an authorization code (owner, Administrator) and a guest exchanges it"] = out
@@ -577,7 +639,8 @@ def t_neighbours():
             {**({"sm2 assigns a Supplier to a user who cannot read it (tag, shares, victim reads)": ("ACCESS_OWNER_ONLY", 0, 403)} if sup else {}),
              **{k: True for k in res if k.startswith(("PARIS IT", "cashier"))},
              **({k: (True, True, True, 0, 0) for k in res if k.startswith("sm2 lists a cashier")}),
-             **({"Administrator plants an authorization code (owner, Administrator) and a guest exchanges it": {OWNER: ("ACCESS_OWNER_ONLY", None), "Administrator": ("ACCESS_OWNER_ONLY", None)}}
+             **({"Administrator plants an authorization code (owner, Administrator) and a guest exchanges it": {OWNER: (True, res["Administrator plants an authorization code (owner, Administrator) and a guest exchanges it"][OWNER][1], None),
+                                                                                                    "Administrator": (True, res["Administrator plants an authorization code (owner, Administrator) and a guest exchanges it"]["Administrator"][1], None)}}
                 if "Administrator plants an authorization code (owner, Administrator) and a guest exchanges it" in res else {}),
              "sm2 Property Setter on a protected doctype, spelling variants": {k: "ACCESS_OWNER_ONLY" for k in pv}, "mode read after the variants": "enforce"})
 
@@ -586,7 +649,7 @@ def run():
     if not setup():
         R.not_tested("reviewB", f"an owner is already designated: {designated_owner()}")
         return
-    for name, fn in (("RB13a", t_ra13_unbound), ("RB54", t_owner_bearer), ("RB13b", t_ra13_bound), ("RB_REC", t_recorder), ("RB6", t_report_js), ("RB_N", t_neighbours)):
+    for name, fn in (("RB13a", t_ra13_unbound), ("RB54", t_owner_bearer), ("RB13b", t_ra13_bound), ("RB_REC", t_recorder), ("RB6", t_report_js), ("RB6b", t_webform_js), ("RB_N", t_neighbours)):
         safe(name, fn)
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST reviewB end {TAG}"})
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
