@@ -361,11 +361,17 @@ def _current(user):
         fields=["name", "for_value", "applicable_for"])}
 
 
-def sync_user_permissions(users, cause=None):
+def sync_user_permissions(users, cause=None, allowed=None):
     """Make each user's User Permission rows (allow POS Profile, applicable for UP_DOCTYPES) equal to their branches.
-    D-041 WP2: a registered derived flow (access_control.system_flow "branch_sync"): its writes are one summary row, derived_from the cause."""
-    from paris_erp import access_control
+    D-041 WP2: a registered derived flow (access_control.system_flow "branch_sync"): its writes are one summary row, derived_from the cause.
+    D-051 RA-11: the flow inherits only an ALLOWED cause (`allowed`: the decision of the act that started it; None = judged here). Without one it writes nothing and leaves a refusal row."""
+    from paris_erp import access_control, audit_log
 
+    if not access_control.flow_cause_allowed(allowed):
+        audit_log.defer("access_refused", "(derived flow)", "branch_sync", reason=f"AC-FLOW-BRANCH_SYNC: the derived flow has no allowed cause ({cause or 'none'})", branch="(access control)",
+                        details={"control": "access", "rule": "AC-FLOW-BRANCH_SYNC", "cause": cause, "users": sorted(set(u for u in users if u))[:50], "before": {"cause_allowed": False},
+                                 "after": {"writes": 0}}, extra=dict(sensitivity="sensitive", rule="AC-FLOW-BRANCH_SYNC", outcome="refused", route=audit_log.route()))
+        return
     with access_control.system_flow("branch_sync", cause=cause or "sync_user_permissions"):
         _sync_user_permissions(users)
 
@@ -401,13 +407,18 @@ def on_pos_profile_change(doc, method=None):
     branches = {doc.get("warehouse")} | ({before.get("warehouse")} if before else set())
     for p in profiles_of_branches([b for b in branches if b]):
         users.update(frappe.get_all("POS Profile User", filters={"parent": p, "parenttype": "POS Profile"}, pluck="user"))
-    sync_user_permissions(users, cause=f"POS Profile {doc.name} saved by {frappe.session.user}")
+    from paris_erp import access_control
+
+    sync_user_permissions(users, cause=f"POS Profile {doc.name} saved by {frappe.session.user}", allowed=access_control.cause_allowed(doc))
 
 
 @frappe.whitelist(methods=["POST"])
 def resync_user_permissions():
     """System Manager: recompute the PARIS User Permissions of every user listed on a POS Profile."""
     frappe.only_for("System Manager")
+    from paris_erp import access_control
+
+    access_control.require_owner("resync_user_permissions", None, "AC-BRANCH-SYNC")          # RA-11: a derived flow is the owner's act (with his code); the bench is exempt
     users = set(frappe.get_all("POS Profile User", filters={"parenttype": "POS Profile"}, pluck="user"))
     users.update(frappe.get_all("User Permission", filters={"allow": "POS Profile", "applicable_for": ["in", list(UP_DOCTYPES)]}, pluck="user"))
     sync_user_permissions(users, cause=f"resync_user_permissions by {frappe.session.user}")

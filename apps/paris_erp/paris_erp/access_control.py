@@ -28,7 +28,7 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 # D-046 WP3: the rules that REFUSE when PARIS Settings.access_guard_mode = enforce (the owner's list: users, roles, Role / Module Profiles, User Permissions, Custom DocPerms,
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
 ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
-                      "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT"})       # D-051 RA-6: the two doctypes whose purpose is to run code in a signed-in user's session
+                      "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS"})       # D-051 RA-6: the two doctypes whose purpose is to run code in a signed-in user's session
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
@@ -186,9 +186,19 @@ def _owner_himself():
     return bool(is_owner()) and _auth_method() in ("cookie", "bench") and not audit_log.impersonator()
 
 
-def _owner_job():
-    """A background job the owner started himself (the Role Profile cascade runs as the user who saved the Role Profile)."""
+def _job_by_owner_name():
     return _auth_method() == "job" and bool(is_owner()) and not audit_log.impersonator()
+
+
+def _owner_job():
+    """D-051 RA-5: a background job that carries the proof the owner's own request left at enqueue time (jobproof): enqueued by the owner himself in a cookie session with no code
+    missing, not expired, not replayed, his session / device / second factor unchanged. The NAME of the user the job runs as is no longer enough (the Role Profile cascade keeps
+    working: the Role Profile save that starts it is itself step-up gated, so its enqueue carries a proof)."""
+    if not _job_by_owner_name():
+        return False
+    from paris_erp import jobproof
+
+    return jobproof.valid()
 
 
 def _stepup_needed():
@@ -201,6 +211,25 @@ def _stepup_needed():
 
 def flow():
     return getattr(frappe.local, "paris_system_flow", None)
+
+
+def cause_allowed(doc=None):
+    """RA-11: whether the act that started a derived flow was allowed: this document's own access decision (set by the guard), or an exempt context (install, migrate, the bench console),
+    or audit mode (which refuses nothing)."""
+    if owner_guard._skip() or owner_guard._console() or mode() != "enforce":
+        return True
+    return bool(doc is not None and doc.flags.get("paris_access_allowed"))
+
+
+def flow_cause_allowed(explicit=None):
+    """The cause of a derived flow without a document: the explicit answer of the caller when there is one, else the owner himself with no code missing, or an owner job with a proof."""
+    if owner_guard._skip() or owner_guard._console() or mode() != "enforce":
+        return True
+    if explicit is not None:
+        return bool(explicit)
+    if _owner_himself():
+        return not _stepup_needed()
+    return _owner_job()
 
 
 class system_flow:
@@ -331,9 +360,37 @@ def classify_user_ids(ids):
     return [stored_name(i) for i in ids]
 
 
+SENSITIVE_MODULES = ("Accounts", "Selling", "Buying", "Stock", "Assets", "Payments", "PARIS ERP")      # RA-10: money, stock, buying and selling records, and PARIS's own
+
+
+def _module_of(dt):
+    try:
+        return frappe.db.get_value("DocType", dt, "module")
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _share_is_sensitive(doc):
+    """RA-10: decided by the MODULE of the shared doctype (a new ERPNext doctype in a money / stock / buying / selling module is covered without a list update), the named list is the
+    floor, and any share that gives more than reading is sensitive. An unknown module is sensitive (fail closed)."""
     dt = doc.get("share_doctype") or ""
-    return key(dt) in {key(x) for x in REG.SENSITIVE_SHARE_DOCTYPES} or key(dt).startswith("paris") or any(doc.get(p) for p in ("write", "share", "submit", "everyone"))
+    if key(dt) in {key(x) for x in REG.SENSITIVE_SHARE_DOCTYPES} or key(dt).startswith("paris") or any(doc.get(p) for p in ("write", "share", "submit", "everyone")):
+        return True
+    module = _module_of(dt)
+    return module is None or module in SENSITIVE_MODULES
+
+
+def _capability_for(rule, doc):
+    """D-054: the capability whose grant (later) would let someone other than the owner make this change, or None (owner only)."""
+    from paris_erp import capabilities
+
+    if rule.rule_id == "AC-POS-PROFILE-ACCESS":
+        return "cashier.link_pos", {"pos_profile": doc.name, "branch": doc.get("warehouse"), "company": doc.get("company")}
+    if rule.rule_id == "AC-DOCSHARE":
+        read_only = not any(doc.get(p) for p in ("write", "share", "submit", "everyone"))
+        cap = capabilities.share_capability(_module_of(doc.get("share_doctype") or ""), read_only)
+        return (cap, {"doctype": doc.get("share_doctype")}) if cap else None
+    return None
 
 
 def _share_is_automatic(doc):
@@ -383,6 +440,14 @@ def decide(doc, rule, op, fields):
         return True, "owner"
     if _owner_job():
         return True, "owner-job"
+    if _job_by_owner_name():
+        return False, "owner job without a valid step-up proof"
+    cap = _capability_for(rule, doc)
+    if cap:
+        from paris_erp import capabilities
+
+        if capabilities.has_capability(frappe.session.user, cap[0], cap[1]):
+            return True, "capability:" + cap[0]
     return False, "not the owner"
 
 
@@ -547,6 +612,8 @@ def _guard(doc, method, rule):
     target_user = _target_user(doc)
     details = _details(doc, rule, op, fields, method)
     cur = flow()
+    if allowed:
+        doc.flags.paris_access_allowed = why                # RA-11: a derived flow started by this document inherits THIS decision
     if allowed and why.startswith("flow:"):
         cur["writes"].append({"doctype": doc.doctype, "name": doc.name, "op": op, "user": target_user})
         return
