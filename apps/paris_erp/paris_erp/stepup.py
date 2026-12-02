@@ -143,7 +143,7 @@ def devices(user=None):
     """{kid: public key (base64 SPKI)} of the ACTIVE devices of the owner. Cached for the request."""
     user = user or owner_account()
     cached = getattr(frappe.local, "paris_devices", None)
-    if cached is not None and cached[0] == user:
+    if cached is not None and cached[0] and user and same_user(cached[0], user):
         return cached[1]
     out = {}
     if user:
