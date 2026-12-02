@@ -214,6 +214,8 @@
 		}
 		var purpose = m[1] || null;
 		asking = true;
+		// Frappe shows the refusal text as a message of its own: the code prompt replaces it (otherwise two dialogs sit on top of each other)
+		[0, 300, 800].forEach(function (ms) { setTimeout(function () { try { if (frappe.hide_msgprint) frappe.hide_msgprint(); } catch (e) { /* nothing to hide */ } }, ms); });
 		frappe.prompt(
 			[{ fieldname: "otp", fieldtype: "Data", label: __("Code of your authenticator app"), reqd: 1 }],
 			function (values) {

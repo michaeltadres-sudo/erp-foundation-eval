@@ -665,8 +665,9 @@ def sec_browser(secret):
             # the modal is animated in the headless browser (Playwright never sees it "stable"), so the real dialog object is driven: the code is set in its field, its own primary button is pressed
             page.on("console", lambda m_: info(f"RA13 console {m_.type}: {m_.text[:200]}") if m_.type in ("error", "warning") else None)
             page.on("pageerror", lambda e_: info(f"RA13 pageerror: {str(e_)[:300]}"))
-            drv = page.evaluate("""(c) => { const d = (frappe.ui.open_dialogs || []).slice().reverse().find(x => x.get_field && x.get_field('otp'));
-                if (!d) return 'no dialog'; d.set_value('otp', c); const b = d.get_primary_btn(); const t = b.text(); b.trigger('click'); return 'clicked ' + t + ' title=' + d.title; }""", code(secret))
+            drv = page.evaluate("""(c) => { const m = $('.modal.show').filter(function () { return $(this).find("input[data-fieldname='otp']").length; }).last();
+                if (!m.length) return 'no dialog'; const i = m.find("input[data-fieldname='otp']"); i.val(c).trigger('input').trigger('change').trigger('blur');
+                const b = m.find('.btn-modal-primary:visible'); const t = b.text(); b.trigger('click'); return 'clicked ' + t; }""", code(secret))
             info("RA13 dialog drive: " + str(drv))
             time.sleep(2)
             info("RA13 after submit: " + json.dumps(page.evaluate("() => ({open: (frappe.ui.open_dialogs || []).length, shown: Array.from(document.querySelectorAll('.modal.show')).map(m => (m.innerText || '').slice(0, 160))})")))
