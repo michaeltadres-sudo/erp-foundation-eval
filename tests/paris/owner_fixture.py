@@ -40,6 +40,12 @@ def fixture_session():
     s = _cache.get(owner)
     if s is not None and _alive(s, URL):
         return s
+    # The TEST owners of the older suites carry System Manager only; Frappe's own role permission for POS Profile belongs to Accounts Manager. The owner of the live site has the roles
+    # of a manager; on the TEST site the role is added by SQL (the bench is the exempt path) so that the permission engine does not mask what the suites measure.
+    if not sql("select name from `tabHas Role` where parent=%s and parenttype='User' and role='Accounts Manager'", [owner]):
+        sql("insert into `tabHas Role` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'roles', 'User', 'Accounts Manager')", ["fx" + secrets.token_hex(6), owner])
+        bench("frappe.clear_cache", kwargs={"user": owner})
     import stepup_auto
     from d041_fixtures import totp
     h = (sql("select password from `__Auth` where doctype='User' and name=%s and fieldname='password'", [owner]) or [{}])[0].get("password")
