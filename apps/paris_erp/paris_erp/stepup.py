@@ -27,9 +27,12 @@ from frappe.utils import cint, cstr
 from paris_erp import audit_log
 from paris_erp.owner import is_owner, owner_account, same_user
 
-WINDOW, TICKET = 600, 120
+WINDOW, TICKET = 300, 120      # D-052: five minutes (was ten); the site config may only shorten it
 MAX_FAILS, FAIL_SECONDS, USED_SECONDS = 5, 600, 180
 PURPOSES = ("lower_mode",)
+PROOF_HEADER = "X-Paris-Proof"
+PROOF_SKEW, NONCE_SECONDS, MAX_DEVICES = 120, 600, 5
+DEVICE = "PARIS Owner Device"
 SETTINGS = "PARIS Settings"
 
 
@@ -82,8 +85,15 @@ def _valid(rec, seconds):
 
 
 def fresh():
-    """True when THIS session entered a valid code in the last `window()` seconds (from this client)."""
-    return _valid(_record("at"), window())
+    """True when THIS session entered a valid code in the last `window()` seconds (from this client) and, once the owner has a registered device (D-052 RA-13), this very request
+    is signed by the device key that was used when the code was entered."""
+    rec = _record("at")
+    if not _valid(rec, window()):
+        return False
+    if bound():
+        kid = proof_kid()
+        return bool(kid) and rec.get("kid") == kid
+    return True
 
 
 def needed():
@@ -101,14 +111,113 @@ def consume_ticket(purpose):
     rec = _record("ticket")
     if sid:
         frappe.cache.delete_value(f"paris_stepup_ticket:{sid}")
-    return bool(rec) and rec.get("purpose") == purpose and _valid(rec, ticket_ttl())
+    ok = bool(rec) and rec.get("purpose") == purpose and _valid(rec, ticket_ttl())
+    if ok and bound():
+        kid = proof_kid()
+        ok = bool(kid) and rec.get("kid") == kid
+    return ok
 
 
 def message(purpose=None):
     tag = "[STEP_UP_REQUIRED" + (":" + purpose if purpose else "") + "]"
+    device = " [DEVICE_PROOF_REQUIRED] This account has a registered device: the request must be signed by it (use the desk on that device, or the server path of docs/PARIS_WP3_ROLLBACK.md)." if bound() and not proof_kid() else ""
     if purpose:
-        return _("{0} Lowering the access guard mode needs a code of your authenticator app entered for this action alone, and a written reason.").format(tag)
-    return _("{0} Enter the code of your authenticator app (it stays valid for ten minutes in this session).").format(tag)
+        return _("{0} Lowering the access guard mode needs a code of your authenticator app entered for this action alone, and a written reason.").format(tag) + device
+    return _("{0} Enter the code of your authenticator app (it stays valid for five minutes in this session).").format(tag) + device
+
+
+# ---------------------------------------------------------------------------------------------------------------- D-052 RA-13: the device key
+def _b64u(data):
+    import base64
+
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _b64u_decode(text):
+    import base64
+
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def devices(user=None):
+    """{kid: public key (base64 SPKI)} of the ACTIVE devices of the owner. Cached for the request."""
+    user = user or owner_account()
+    cached = getattr(frappe.local, "paris_devices", None)
+    if cached is not None and cached[0] == user:
+        return cached[1]
+    out = {}
+    if user:
+        for r in frappe.get_all(DEVICE, filters={"user": user, "status": "Active"}, fields=["name", "public_key"], limit_page_length=0, ignore_permissions=True):
+            out[r.name] = r.public_key
+    frappe.local.paris_devices = (user, out)
+    return out
+
+
+def bound():
+    """True once the owner has registered at least one device: from then on his step-up and every security request must be signed by a registered device key."""
+    return bool(owner_account()) and bool(devices())
+
+
+def _spki_kid(public_key_b64):
+    """(kid, public key object) of a base64 SPKI P-256 public key; ValueError for anything else."""
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    try:
+        der = base64.b64decode(public_key_b64, validate=True)
+        pub = serialization.load_der_public_key(der)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("not a public key") from exc
+    if not isinstance(pub, ec.EllipticCurvePublicKey) or not isinstance(pub.curve, ec.SECP256R1):
+        raise ValueError("not a P-256 public key")
+    return hashlib.sha256(der).hexdigest()[:32], pub
+
+
+def _signature_ok(pub, message_bytes, sig):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    if len(sig) != 64:
+        return False
+    try:
+        pub.verify(encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")), message_bytes, ec.ECDSA(hashes.SHA256()))
+        return True
+    except InvalidSignature:
+        return False
+
+
+def proof_message(kid, ts, nonce, method, path):
+    return f"paris-proof-v1|{kid}|{ts}|{nonce}|{method.upper()}|{path}".encode()
+
+
+def proof_kid():
+    """The kid of the registered device that signed THIS request (header X-Paris-Proof = kid.ts.nonce.signature; the signature covers kid, time, a nonce, the HTTP method and the
+    path), or None. Checked once per request: the nonce is single use (SET NX), the time must be within two minutes, the key must be an active device of the owner. A cookie that
+    was copied has no key and therefore no proof."""
+    done = getattr(frappe.local, "paris_proof", None)
+    if done is not None:
+        return done[0]
+    kid = None
+    try:
+        request = getattr(frappe.local, "request", None)
+        header = frappe.get_request_header(PROOF_HEADER) if request else None
+        if header and len(header) < 400:
+            parts = header.split(".")
+            if len(parts) == 4:
+                k, ts, nonce, sig = parts
+                keys = devices()
+                if k in keys and re.fullmatch(r"\d{10}", ts) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", nonce) and abs(time.time() - int(ts)) <= PROOF_SKEW:
+                    _, pub = _spki_kid(keys[k])
+                    if _signature_ok(pub, proof_message(k, ts, nonce, request.method, request.path), _b64u_decode(sig)):
+                        if frappe.cache.set(frappe.cache.make_key(f"paris_proof_nonce:{k}:{nonce}"), 1, nx=True, ex=NONCE_SECONDS):      # single use
+                            kid = k
+    except Exception:  # noqa: BLE001  (a proof that cannot be read is no proof)
+        kid = None
+    frappe.local.paris_proof = (kid,)
+    return kid
 
 
 def _secret(user):
@@ -138,8 +247,24 @@ def _step_of(secret, otp):
     return None
 
 
+COUNT_SCRIPT = """
+local n = redis.call('INCR', KEYS[1])
+if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return n
+"""
+
+
+def _failkey(user):
+    return frappe.cache.make_key(f"paris_stepup_failn:{user}")
+
+
 def _fails(user):
-    return cint(frappe.cache.get_value(f"paris_stepup_fail:{user}", use_local_cache=False))
+    return cint(frappe.cache.get(_failkey(user)))
+
+
+def _attempt(user):
+    """RA-12: ONE atomic Redis script counts the attempt (INCR, the expiry set on the first one): parallel requests cannot all read a value below the limit."""
+    return cint(frappe.cache.eval(COUNT_SCRIPT, 1, _failkey(user), FAIL_SECONDS))
 
 
 def _row(event, outcome, reason, details=None, deferred=False):
@@ -162,41 +287,156 @@ def _refuse(code, text, reason, details=None):
     frappe.throw(text, AccessRefused)
 
 
-@frappe.whitelist(methods=["POST"])
-def verify(otp=None, purpose=None):
-    """The owner's code. `purpose="lower_mode"` makes the single-use ticket that lowering the access guard mode from the desk needs (a code is needed for it even when the ten
-    minutes are still running)."""
-    frappe.has_permission(SETTINGS, "read", throw=True)
+def _owner_session_only():
+    """Only the designated owner, signed in with his own cookie session, may verify, register or revoke."""
     from paris_erp import access_control as AC
 
     user = frappe.session.user
     if not (is_owner(user) and audit_log.auth_method() == "cookie" and not audit_log.impersonator() and owner_account() and same_user(user, owner_account())):
         AC._refuse_direct("AC-STEPUP", "step-up verification", why="only the designated owner, signed in with his own session")
-    if purpose not in (None, "") and purpose not in PURPOSES:
-        frappe.throw(_("[BAD_PAYLOAD] unknown purpose"), frappe.ValidationError)
+    return user
+
+
+def _need_device_proof():
+    """The kid that signed this request when the owner has a registered device; a refusal (a row, [DEVICE_PROOF_REQUIRED]) when he has and the request is not signed. None when unbound."""
+    if not bound():
+        return None
+    kid = proof_kid()
+    if not kid:
+        _refuse("device_proof", _("[STEP_UP_REQUIRED] [DEVICE_PROOF_REQUIRED] This account has a registered device: this request must be signed by it. Use the desk on that device, or the server path "
+                                  "of docs/PARIS_WP3_ROLLBACK.md."), "step-up refused: the request is not signed by a registered device")
+    return kid
+
+
+def _check_code(user, otp):
+    """The owner's code, judged once: no secret, a lock after five attempts (counted FIRST, atomically), a wrong / old code, a replayed code (SET NX). A valid code clears the counter."""
     secret = _secret(user)
     if not secret:
         _refuse("no_device", _("[STEP_UP_NO_DEVICE] No authenticator app is set up for this account. Set one up in your user settings, or use the server (bench) path of docs/PARIS_WP3_ROLLBACK.md."),
                 "step-up refused: the owner has no second-factor secret")
-    if _fails(user) >= MAX_FAILS:
+    n = _attempt(user)
+    if n > MAX_FAILS:
         _refuse("locked", _("[STEP_UP_LOCKED] Too many wrong codes. Try again in ten minutes, or ask for the server (bench) path of docs/PARIS_WP3_ROLLBACK.md."),
-                "step-up refused: five wrong codes in ten minutes")
+                "step-up refused: five wrong codes in ten minutes", {"attempts_in_the_window": n})
     step = _step_of(secret, cstr(otp).strip())
-    used_key = f"paris_stepup_used:{user}:{step}"
-    if step is None or frappe.cache.get_value(used_key, use_local_cache=False):
-        frappe.cache.set_value(f"paris_stepup_fail:{user}", _fails(user) + 1, expires_in_sec=FAIL_SECONDS)
-        _refuse("bad_code", _("[STEP_UP_BAD_CODE] The code is wrong, old or already used."), "step-up refused: wrong, old or replayed code", {"wrong_codes_in_a_row": _fails(user)})
-    frappe.cache.set_value(used_key, 1, expires_in_sec=USED_SECONDS)
-    frappe.cache.delete_value(f"paris_stepup_fail:{user}")
+    if step is None or not frappe.cache.set(frappe.cache.make_key(f"paris_stepup_usedn:{user}:{step}"), 1, nx=True, ex=USED_SECONDS):
+        _refuse("bad_code", _("[STEP_UP_BAD_CODE] The code is wrong, old or already used."), "step-up refused: wrong, old or replayed code", {"wrong_codes_in_a_row": n})
+    frappe.cache.delete(_failkey(user))
+    return step
+
+
+@frappe.whitelist(methods=["POST"])
+def verify(otp=None, purpose=None):
+    """The owner's code. `purpose="lower_mode"` makes the single-use ticket that lowering the access guard mode from the desk needs (a code is needed for it even when the five
+    minutes are still running). Once the owner has a registered device the request must be signed by it, and the step-up is bound to that key."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    user = _owner_session_only()
+    if purpose not in (None, "") and purpose not in PURPOSES:
+        frappe.throw(_("[BAD_PAYLOAD] unknown purpose"), frappe.ValidationError)
+    kid = _need_device_proof()                    # before the code is judged: a copied cookie cannot even burn the owner's attempts
+    _check_code(user, otp)
     sid = _sid()
-    rec = {"user": user, "at": time.time(), "fp": fingerprint()}
+    rec = {"user": user, "at": time.time(), "fp": fingerprint(), "kid": kid}
     frappe.cache.set_value(f"paris_stepup_at:{sid}", rec, expires_in_sec=window() + 5)
     if purpose:
         frappe.cache.set_value(f"paris_stepup_ticket:{sid}", dict(rec, purpose=purpose), expires_in_sec=ticket_ttl() + 5)
     _row("stepup_verified", "allowed", "step-up: a valid code was entered" + (f" for {purpose}" if purpose else ""),
-         {"purpose": purpose or "security actions", "valid_seconds": window(), "ticket_seconds": ticket_ttl() if purpose else None})
+         {"purpose": purpose or "security actions", "valid_seconds": window(), "ticket_seconds": ticket_ttl() if purpose else None, "device": kid})
     frappe.db.commit()  # nosemgrep: the record of a verified step-up is kept with the request
-    return {"ok": True, "valid_seconds": window(), "purpose": purpose or None}
+    return {"ok": True, "valid_seconds": window(), "purpose": purpose or None, "device_bound": bool(kid)}
+
+
+@frappe.whitelist(methods=["POST"])
+def register_device(otp=None, public_key=None, label=None):
+    """Registers a device key (a WebCrypto ECDSA P-256 public key, base64 SPKI) for the owner. Needs the owner's own cookie session, a valid code of his authenticator app for this
+    action, and, once he has a device, a request signed by a device he already has (a new browser is approved from an enrolled one). Logged. The first registration also steps the
+    session up (the code just entered)."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    user = _owner_session_only()
+    was_bound = bound()
+    signer = _need_device_proof()
+    try:
+        kid, _pub = _spki_kid(cstr(public_key).strip())
+    except ValueError:
+        frappe.throw(_("[BAD_PAYLOAD] The public key is not a P-256 key."), frappe.ValidationError)
+    _check_code(user, otp)
+    if frappe.db.exists(DEVICE, kid):
+        frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
+    if len(devices(user)) >= MAX_DEVICES:
+        frappe.throw(_("[BAD_PAYLOAD] At most {0} devices; revoke one first.").format(MAX_DEVICES), frappe.ValidationError)
+    doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
+                          "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer})
+    doc.flags.paris_stepup_write = True
+    doc.flags.ignore_permissions = True
+    doc.insert()
+    frappe.local.paris_devices = None
+    audit_log.log("device_registered", DEVICE, kid, reason=f"owner device registered: {cstr(label).strip()[:80] or kid}", branch="(access control)",
+                  details={"control": "device binding", "kid": kid, "label": cstr(label).strip()[:80], "approved_by_kid": signer, "first_device": not was_bound, "request": audit_log.route(),
+                           "before": {"devices": len(devices(user)) - 1}, "after": {"devices": len(devices(user))}}, sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
+    if not was_bound:
+        rec = {"user": user, "at": time.time(), "fp": fingerprint(), "kid": kid}
+        frappe.cache.set_value(f"paris_stepup_at:{_sid()}", rec, expires_in_sec=window() + 5)
+    frappe.db.commit()  # nosemgrep: the registration and its row are kept together
+    return {"ok": True, "kid": kid, "devices": len(devices(user))}
+
+
+@frappe.whitelist(methods=["POST"])
+def revoke_device(kid=None, otp=None):
+    """Revokes one device of the owner (owner's cookie, a code for this action, and a request signed by a registered device). Logged. Revoking the last one returns the account to
+    code-only step-up; the row says so."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    user = _owner_session_only()
+    signer = _need_device_proof()
+    _check_code(user, otp)
+    kid = cstr(kid).strip()
+    if kid not in devices(user):
+        frappe.throw(_("[BAD_PAYLOAD] No such active device."), frappe.ValidationError)
+    remaining = len(devices(user)) - 1
+    doc = frappe.get_doc(DEVICE, kid)
+    doc.status, doc.revoked_at = "Revoked", frappe.utils.now_datetime()
+    doc.flags.paris_stepup_write = True
+    doc.flags.ignore_permissions = True
+    doc.save()
+    frappe.local.paris_devices = None
+    audit_log.log("device_revoked", DEVICE, kid, reason=f"owner device revoked: {doc.label or kid}", branch="(access control)",
+                  details={"control": "device binding", "kid": kid, "revoked_by_kid": signer, "last_device": remaining == 0, "request": audit_log.route(),
+                           "before": {"devices": remaining + 1}, "after": {"devices": remaining}}, sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
+    frappe.db.commit()  # nosemgrep: the revocation and its row are kept together
+    return {"ok": True, "devices": remaining}
+
+
+@frappe.whitelist()
+def list_devices():
+    """The owner's devices (kid, label, status, dates): the owner only."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    user = _owner_session_only()
+    return frappe.get_all(DEVICE, filters={"user": user}, fields=["name as kid", "label", "status", "registered_at", "revoked_at"], order_by="registered_at asc", ignore_permissions=True)
+
+
+def revoke_all_devices(reason=None):
+    """Bench only (the owner lost his device: docs/PARIS_WP3_ROLLBACK.md): revokes every active device of the owner, clears the wrong-code lock; logged with the OS user. The owner
+    registers a new device afterwards (code-only step-up is back in the meantime)."""
+    import getpass
+    import os
+
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("revoke_all_devices is for the bench console only")
+    user = owner_account()
+    kids = list(devices(user)) if user else []
+    for kid in kids:
+        frappe.db.set_value(DEVICE, kid, {"status": "Revoked", "revoked_at": frappe.utils.now_datetime()})
+    frappe.local.paris_devices = None
+    if user:
+        frappe.cache.delete(_failkey(user))
+    try:
+        os_user = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        os_user = os.environ.get("USER") or "unknown"
+    audit_log.log("device_revoked", DEVICE, user or "(none)", reason=reason or "all owner devices revoked from the bench console", branch="(access control)",
+                  details={"control": "device binding", "os_user": os_user, "kids": kids, "before": {"devices": len(kids)}, "after": {"devices": 0}}, sensitivity="owner", outcome="allowed",
+                  rule="AC-OWNER-DEVICE", route="bench")
+    frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return {"revoked": kids, "os_user": os_user}
 
 
 def reset_attempts(user):
@@ -204,6 +444,7 @@ def reset_attempts(user):
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("reset_attempts is for the bench console only")
     frappe.cache.delete_value(f"paris_stepup_fail:{user}")
+    frappe.cache.delete(_failkey(user))
     return {"user": user, "cleared": True}
 
 

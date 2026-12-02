@@ -196,7 +196,7 @@ def run():
     c_used = code(secret)
     v = verify(own, c_used)
     R.check("SU02_a_valid_code_is_accepted_for_ten_minutes", {"status": v.status_code, "valid_seconds": (v.json().get("message") or {}).get("valid_seconds") if v.status_code == 200 else v.text[:200]},
-            {"status": 200, "valid_seconds": 600})
+            {"status": 200, "valid_seconds": 300})   # D-052: the window is five minutes (was 600)
     since = now_stamp()
     res = {k: fn(own) for k, fn in ops().items() if k != "PUT owner designation"}
     time.sleep(3)
@@ -235,7 +235,7 @@ def run():
     bench("frappe.installer.update_site_config", args=["paris_stepup_window", 86400])
     cap = login(OWNER)
     capv = verify(cap, code(secret))
-    R.check("SU03_a_window_set_longer_than_ten_minutes_in_the_site_config_is_cut_to_ten_minutes", (capv.json().get("message") or {}).get("valid_seconds") if capv.status_code == 200 else capv.text[:200], 600)
+    R.check("SU03_a_window_set_longer_than_ten_minutes_in_the_site_config_is_cut_to_ten_minutes", (capv.json().get("message") or {}).get("valid_seconds") if capv.status_code == 200 else capv.text[:200], 300)   # D-052: cut to five minutes (was 600)
     bench("frappe.installer.update_site_config", args=["paris_stepup_window", 600])
 
     # ---- OWN-SU-05 (part 1): replay, an old code, the step is per session

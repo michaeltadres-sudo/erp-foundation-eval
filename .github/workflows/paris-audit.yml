@@ -261,6 +261,12 @@ jobs:
         if: always()
         run: |
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI mode for the repair round A suite'}" | tail -1
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || python3 -m pip install -q --user --break-system-packages cryptography || true
+          python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true
+          python3 -m playwright install --with-deps chromium > /tmp/pwR.log 2>&1 || tail -5 /tmp/pwR.log
+          # the desk asset of the app (no bench build in this CI): link public/ into sites/assets so that /assets/paris_erp/js/paris_stepup.js is served
+          $COMPOSE exec -T backend bash -c "ln -sfn /home/frappe/frappe-bench/apps/paris_erp/paris_erp/public /home/frappe/frappe-bench/sites/assets/paris_erp"
+          echo "INFO paris_d041 desk asset: $(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/assets/paris_erp/js/paris_stepup.js)"
           python3 tests/paris/d041_suite_repairA.py
       - name: Independent review A attacks (tests/paris/reviewA_attacks.py, paris-reviewA only)
         if: always()

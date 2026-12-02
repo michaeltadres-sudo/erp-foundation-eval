@@ -395,6 +395,233 @@ def sec_ra9():
     info(f"RA9 long method name: HTTP {r.status_code}")
     R.check("RA9_the_site_still_answers_after_a_refusal_with_a_long_name", CTX["sm2"].get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60).status_code, 200)
 
+# ---------------------------------------------------------------------------------------------------------------- RA-12 / RA-13
+def enabled_of(user):
+    return bench("frappe.db.get_value", args=["User", user, "enabled"]).strip('"')
+
+
+def n_devices():
+    return len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [OWNER]))
+
+
+class Device:
+    """A device simulated in Python: a P-256 key pair as WebCrypto makes it (SPKI public key, signatures in IEEE P1363 form r||s)."""
+
+    def __init__(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        import base64
+        import hashlib
+        self.priv = ec.generate_private_key(ec.SECP256R1())
+        der = self.priv.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.pub = base64.b64encode(der).decode()
+        self.kid = hashlib.sha256(der).hexdigest()[:32]
+
+    def proof(self, method, url, ts=None, nonce=None, kid=None):
+        import base64
+        from urllib.parse import unquote, urlsplit
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+        ts = str(int(time.time()) if ts is None else ts)
+        nonce = nonce or secrets.token_urlsafe(16)
+        kid = kid or self.kid
+        msg = f"paris-proof-v1|{kid}|{ts}|{nonce}|{method.upper()}|{unquote(urlsplit(url).path)}".encode()
+        r, s_ = decode_dss_signature(self.priv.sign(msg, ec.ECDSA(hashes.SHA256())))
+        sig = base64.urlsafe_b64encode(r.to_bytes(32, "big") + s_.to_bytes(32, "big")).rstrip(b"=").decode()
+        return f"{kid}.{ts}.{nonce}.{sig}"
+
+
+def signed(sess, dev, method, url, **kw):
+    headers = dict(kw.pop("headers", {}), **{"X-Paris-Proof": dev.proof(method, url)})
+    return sess.request(method, url, headers=headers, timeout=120, **kw)
+
+
+def sec_ra12(secret):
+    # RA-12: the counters are atomic. 24 parallel wrong codes: at most five are judged, the rest are locked; two parallel uses of one valid code: one wins
+    import threading
+    own = login(OWNER)
+    thief = copy_of(own)
+    out = []
+
+    def guess(i):
+        r = verify(thief, f"{(i * 7919) % 1000000:06d}")
+        out.append("BAD" if "STEP_UP_BAD_CODE" in (r.text or "") else "LOCKED" if "STEP_UP_LOCKED" in (r.text or "") else f"http{r.status_code}")
+    th = [threading.Thread(target=guess, args=(i + 1,)) for i in range(24)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    R.check("RA12_24_parallel_wrong_codes_judge_at_most_five_and_lock_the_rest", {"judged": out.count("BAD") <= 5, "locked": out.count("LOCKED") >= 19, "other": [x for x in out if x not in ("BAD", "LOCKED")]},
+            {"judged": True, "locked": True, "other": []})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    c = code(secret)
+    a, b = login(OWNER), login(OWNER)
+    res = []
+    th = [threading.Thread(target=lambda s=s: res.append(verify(s, c).status_code)) for s in (a, b)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    R.check("RA12_two_parallel_uses_of_one_valid_code_one_wins", sorted(res)[0] >= 400 and sorted(res)[1] == 200, True)
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+
+
+def sec_ra13(secret):
+    sm2 = CTX["sm2"]
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA clean start {TAG}"})
+    own = login(OWNER)
+    d1 = Device()
+    reg = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d1.pub, "label": "CI device 1"}, timeout=60)
+    R.check("RA13_the_owner_registers_his_first_device_with_a_code", {"status": reg.status_code, "devices": n_devices()}, {"status": 200, "devices": 1})
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        r = s_.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": "000000", "public_key": Device().pub, "label": "intruder"}, timeout=60)
+        w = s_.post(f"{URL}/api/resource/PARIS Owner Device", json={"kid": "x" * 32, "user": OWNER, "public_key": d1.pub, "status": "Active"}, timeout=60)
+        R.check(f"RA13_{who}_cannot_register_a_device_or_write_one", {"register": tagof(r), "write refused": w.status_code >= 400, "devices": n_devices()}, {"register": "ACCESS_OWNER_ONLY", "write refused": True, "devices": 1})
+    url = f"{URL}/api/resource/User/{VICTIM}"
+    body = role_body(["Accounts Manager"])
+    # E02b closed: a copy of the cookie from the same address with the same client string no longer inherits the code
+    same = copy_of(own, ua=own.headers.get("User-Agent"))
+    r = same.put(url, json=body, timeout=60)
+    R.check("RA13_a_copied_cookie_with_the_same_client_string_no_longer_inherits_the_code", {"asked": asks_step_up(r), "device proof named": "DEVICE_PROOF_REQUIRED" in r.text, "roles": roles_of(VICTIM)},
+            {"asked": True, "device proof named": True, "roles": ["Sales User"]})
+    r = signed(own, d1, "PUT", url, json=body)
+    ok_roles = roles_of(VICTIM)
+    restore_victim()
+    R.check("RA13_control_the_registered_device_acts_normally", {"status": r.status_code, "roles": ok_roles}, {"status": 200, "roles": ["Accounts Manager", "Sales User"]})
+    # proofs that must not work
+    other = Device()
+    h_ok = d1.proof("PUT", url)
+    cases = {
+        "replayed proof": None, "stale time": {"headers": {"X-Paris-Proof": d1.proof("PUT", url, ts=int(time.time()) - 600)}},
+        "other path": {"headers": {"X-Paris-Proof": d1.proof("PUT", url + "x")}}, "other method": {"headers": {"X-Paris-Proof": d1.proof("POST", url)}},
+        "key not registered": {"headers": {"X-Paris-Proof": other.proof("PUT", url)}}, "registered kid, foreign signature": {"headers": {"X-Paris-Proof": other.proof("PUT", url, kid=d1.kid)}},
+        "garbage": {"headers": {"X-Paris-Proof": "a.b.c.d"}}}
+    res = {}
+    first = own.put(url, json=body, headers={"X-Paris-Proof": h_ok}, timeout=60)
+    restore_victim()
+    replay = own.put(url, json=body, headers={"X-Paris-Proof": h_ok}, timeout=60)
+    res["replayed proof"] = (first.status_code, asks_step_up(replay))
+    for k, kw in cases.items():
+        if kw is None:
+            continue
+        r = own.put(url, json=body, **kw, timeout=60)
+        res[k] = asks_step_up(r)
+    R.check("RA13_bad_proofs_are_refused_and_nothing_changes", {"results": res, "roles": roles_of(VICTIM)},
+            {"results": {"replayed proof": (200, True), "stale time": True, "other path": True, "other method": True, "key not registered": True, "registered kid, foreign signature": True, "garbage": True},
+             "roles": ["Sales User"]})
+    # a new session: the code cannot even be tried without the device
+    new = login(OWNER)
+    c = code(secret)
+    r0 = verify(new, c)
+    r1 = signed(new, d1, "POST", VERIFY, data={"otp": c})
+    after = signed(new, d1, "PUT", url, json=body)
+    restore_victim()
+    R.check("RA13_the_code_is_not_judged_without_the_device_and_with_it_the_session_is_bound",
+            {"without proof": "DEVICE_PROOF_REQUIRED" in r0.text, "the code was not burned (the same code works with the proof)": r1.status_code, "valid_seconds": (r1.json().get("message") or {}).get("valid_seconds") if r1.status_code == 200 else None,
+             "acts with proof": after.status_code}, {"without proof": True, "the code was not burned (the same code works with the proof)": 200, "valid_seconds": 300, "acts with proof": 200})
+    # a second device: approved from the first (a code, and a request signed by the first)
+    d2 = Device()
+    blind_reg = login(OWNER).post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d2.pub, "label": "CI device 2"}, timeout=60)
+    ok_reg = signed(own, d1, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d2.pub, "label": "CI device 2"})
+    R.check("RA13_a_new_device_is_approved_from_a_registered_one_only", {"without a registered device": "DEVICE_PROOF_REQUIRED" in blind_reg.text, "approved": ok_reg.status_code, "devices": n_devices()},
+            {"without a registered device": True, "approved": 200, "devices": 2})
+    rv = signed(own, d1, "POST", f"{URL}{M}paris_erp.stepup.revoke_device", data={"kid": d2.kid, "otp": code(secret)})
+    gone = signed(own, d2, "PUT", url, json=body)
+    R.check("RA13_a_revoked_device_is_refused", {"revoked": rv.status_code, "devices": n_devices(), "revoked device acts": gone.status_code < 400, "roles": roles_of(VICTIM)},
+            {"revoked": 200, "devices": 1, "revoked device acts": False, "roles": ["Sales User"]})
+    since = now_stamp()
+    time.sleep(1)
+    rows = [x for x in audit_rows(rule="AC-OWNER-DEVICE")]
+    R.check("RA13_registrations_and_revocations_are_rows", sorted({x.get("event") for x in rows}), ["device_registered", "device_revoked"])
+    # the lost device: the bench path
+    ben = bench_json("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA the device is lost {TAG}"})
+    fresh_login = login(OWNER)
+    v = verify(fresh_login, code(secret))
+    act = fresh_login.put(url, json=body, timeout=60)
+    restore_victim()
+    lost_rows = [x for x in audit_rows(event="device_revoked") if x.get("route") == "bench" and TAG in (x.get("reason") or "")]
+    R.check("RA13_lost_device_the_bench_revokes_all_and_the_owner_is_back_to_code_only",
+            {"revoked": sorted(ben.get("revoked") or []) == [d1.kid], "os user logged": bool(lost_rows) and bool(json.loads(lost_rows[0].get("details") or "{}").get("os_user")), "devices": n_devices(),
+             "verify": v.status_code, "act": act.status_code}, {"revoked": True, "os user logged": True, "devices": 0, "verify": 200, "act": 200})
+    del since
+
+
+def sec_browser(secret):
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        R.not_tested("RA13_browser", f"playwright is not available: {e}")
+        return
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA browser start {TAG}"})
+    ctl = {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0}
+    ACT = "(a) => frappe.xcall('frappe.client.set_value', a).then(() => 'ok').catch(() => 'error')"
+    res = {}
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+
+            def open_page(ctx):
+                page = ctx.new_page()
+                page.goto(f"{URL}/app/todo", wait_until="domcontentloaded", timeout=120000)
+                page.wait_for_function("window.frappe && frappe.boot && frappe.boot.user && frappe.session && frappe.session.user", timeout=120000)
+                return page
+
+            ctx1 = b.new_context()
+            ctx1.request.post(f"{URL}/api/method/login", form={"usr": OWNER, "pwd": PW})
+            page = open_page(ctx1)
+            res["asset loaded"] = bool(page.evaluate("() => !!(frappe.paris_device && frappe.paris_device.register)"))
+            if not res["asset loaded"]:
+                R.check("RA13_browser_the_desk_asset_is_loaded", res, {"asset loaded": True})
+                return
+            reg = page.evaluate("(o) => frappe.paris_device.register(o, 'CI browser 1').then(r => 'ok:' + r.kid).catch(e => 'error ' + JSON.stringify(e).slice(0, 200))", code(secret))
+            res["registered"] = reg.startswith("ok:") and n_devices() == 1
+            res["action signed in the page"] = (page.evaluate(ACT, ctl), enabled_of(VICTIM))
+            restore_victim()
+            page2 = open_page(ctx1)                                    # a second tab: the same key (IndexedDB), the same session
+            res["second tab"] = (page2.evaluate(ACT, ctl), enabled_of(VICTIM))
+            restore_victim()
+            ua = page.evaluate("() => navigator.userAgent")
+            sid = [c_ for c_ in ctx1.cookies() if c_["name"] == "sid"][0]["value"]
+            t = requests.Session()
+            t.cookies.set("sid", sid)
+            t.headers["User-Agent"] = ua
+            tr = t.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 0}, timeout=60)
+            res["a copy of the cookie (same client string)"] = (asks_step_up(tr), enabled_of(VICTIM))
+            # the dialog: the code is old (window shortened), the action asks, the owner types a code, the request is repeated signed
+            bench("frappe.installer.update_site_config", args=["paris_stepup_window", 15])
+            time.sleep(18)
+            page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
+            page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
+            page.fill(".modal.show input[data-fieldname='otp']", code(secret))
+            page.click(".modal.show:has(input[data-fieldname='otp']) .btn-primary")
+            for _ in range(30):
+                time.sleep(1)
+                if enabled_of(VICTIM) == "0":
+                    break
+            res["dialog flow"] = (page.evaluate("() => window.__x"), enabled_of(VICTIM))
+            restore_victim()
+            bench("frappe.installer.update_site_config", args=["paris_stepup_window", 300])
+            # a new browser: asks, is approved from the first, then works
+            ctx2 = b.new_context()
+            ctx2.request.post(f"{URL}/api/method/login", form={"usr": OWNER, "pwd": PW})
+            pg2 = open_page(ctx2)
+            pk = pg2.evaluate("() => frappe.paris_device.request()")
+            ap = page.evaluate("(a) => frappe.paris_device.approve(a[0], 'CI browser 2', a[1]).then(() => 'ok').catch(e => 'error ' + JSON.stringify(e).slice(0, 200))", [pk, code(secret)])
+            res["approved"] = (ap, n_devices())
+            pg2.evaluate("() => frappe.paris_device.activate()")
+            vv = pg2.evaluate("(o) => frappe.xcall('paris_erp.stepup.verify', {otp: o}).then(() => 'ok').catch(() => 'error')", code(secret))
+            res["new browser acts"] = (vv, pg2.evaluate(ACT, ctl), enabled_of(VICTIM))
+            restore_victim()
+            kid2 = pg2.evaluate("() => frappe.paris_device.state().then(s => s.kid)")
+            rv = page.evaluate("(a) => frappe.paris_device.revoke(a[0], a[1]).then(() => 'ok').catch(() => 'error')", [kid2, code(secret)])
+            res["revoked"] = (rv, n_devices(), pg2.evaluate(ACT, ctl), enabled_of(VICTIM))
+            restore_victim()
+            b.close()
+    finally:
+        bench("frappe.installer.update_site_config", args=["paris_stepup_window", 300])
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA browser end {TAG}"})
+        restore_victim()
+    R.check("RA13_browser_the_desk_registers_signs_and_keeps_normal_use_working", res,
+            {"asset loaded": True, "registered": True, "action signed in the page": ("ok", "0"), "second tab": ("ok", "0"), "a copy of the cookie (same client string)": (True, "1"),
+             "dialog flow": ("error", "0"), "approved": ("ok", 2), "new browser acts": ("ok", "ok", "0"), "revoked": ("ok", 1, "error", "1")})
+
 
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
@@ -411,7 +638,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9)]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret))]
     for name, fn in sections:
         try:
             fn()
