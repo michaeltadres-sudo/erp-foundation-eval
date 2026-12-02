@@ -663,6 +663,7 @@ def sec_browser(secret):
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
+            page.press(".modal.show input[data-fieldname='otp']", "Tab")          # a Frappe control takes its value on change/blur
             page.evaluate("() => { document.querySelector('.modal.show .btn-modal-primary').click(); }")
             for _ in range(30):
                 time.sleep(1)
@@ -958,6 +959,7 @@ def sec_ra11(secret):
     R.check("RA11_a_non_owner_cannot_list_a_cashier_on_a_POS_Profile_and_no_user_permission_follows", res, {k: ("ACCESS_OWNER_ONLY", 0, 0) for k in res})
     nocode = login(OWNER)
     r0 = nocode.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
+    own = stepped(secret)                                          # the owner enters the code, then acts (the desk does the same); the earlier refused requests do not use it up
     since = now_stamp()
     r1 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
     why("RA11 owner with a code lists a cashier", r1, True)
