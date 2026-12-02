@@ -1,0 +1,76 @@
+name: paris-poc
+# D-056 PROOF OF CONCEPT, RA-14 (PARIS Branch Authority by a non-owner) and RA-15 (purchase-price side channels): tests/paris/poc_ra14_ra15.py.
+# Observation only: no app code is changed; every check prints CHECK paris_poc <id>=PROVEN|NOT-PROVEN|INCONCLUSIVE and the step does not fail on a finding.
+# Same pins as paris-audit.yml: frappe_docker commit from scripts/demo_up.sh (cf568a829790ef658d232daa75457dadf4e1ecc9), image frappe/erpnext:v16.60.0, MariaDB,
+# the same site setup and fixtures. Synthetic TEST data only; nothing talks to any PARIS system or paid service.
+on:
+  workflow_dispatch:
+  push:
+    branches: [paris-poc-ra14-15]
+permissions:
+  contents: read
+concurrency:
+  group: paris-poc-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  poc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Code under test
+        run: |
+          echo "INFO paris_poc app code and tests from $(git rev-parse HEAD)"
+          echo "INFO paris_poc app tree $(git rev-parse HEAD:apps/paris_erp)"
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          [ "$FD_COMMIT" = "cf568a829790ef658d232daa75457dadf4e1ecc9" ] || { echo "unexpected frappe_docker pin $FD_COMMIT"; exit 1; }
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          echo "INFO paris compose image: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Allow the TEST users (Frappe throttles user creation at 60 an hour by default)
+        run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
+      - name: "Site config admin_login_ips = the Docker gateway (as paris-audit.yml, CI only)"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+      - name: Load dataset through the API and verify
+        run: |
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
+          python3 tests/erpnext_load.py
+      - name: "D-041 WP0 harness self-check (tests/paris/d041_fixtures.py)"
+        if: always()
+        run: python3 tests/paris/d041_fixtures.py || true
+      - name: "D-056 PoC RA-14 / RA-15 (tests/paris/poc_ra14_ra15.py; default mode, then enforce)"
+        if: always()
+        run: python3 tests/paris/poc_ra14_ra15.py
+      - name: Server errors
+        if: always()
+        run: $COMPOSE logs backend --tail 400 2>&1 | grep -E "Traceback|Error|paris" -A8 | grep -v "GET /api\|POST /api" | tail -80 || true
