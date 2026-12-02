@@ -1,4 +1,5 @@
 name: paris-audit
+# D-051/D-052: the review A step (tests/paris/reviewA_attacks.py, copied byte-identical from paris-reviewA @ 3886587, never edited) is part of this workflow; regression=no runs review A alone, only=<ids> narrows it.
 # INDEPENDENT ADVERSARIAL AUDIT of the PARIS cashier system on the integrated branch paris-audit
 # (paris-erp-app + paris-pos-api + paris-pos-ui). Same pins as paris-pos-api.yml (frappe_docker commit from
 # scripts/demo_up.sh, ERPNext 16.60.0, MariaDB). Manual dispatch only.
@@ -17,6 +18,14 @@ on:
         description: "Mutation test, comma list: no_profile_check, no_return_qty, no_discount_cap, no_uuid_dedupe, no_stock_check"
         required: false
         default: ""
+      regression:
+        description: "yes = every earlier suite then review A; no = review A only"
+        required: false
+        default: "yes"
+      only:
+        description: "review A: comma list of attack ids to run (empty = all)"
+        required: false
+        default: ""
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
     branches: [paris-audit]
     paths:
@@ -26,7 +35,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}
   cancel-in-progress: true
 # TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
 # script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
@@ -111,7 +120,7 @@ jobs:
           if [ -n "$APP_COMMIT" ]; then
             git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
             rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
-            echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
+            echo "INFO paris_audit app code from commit $APP_COMMIT (red-evidence / rollback run); tests from $(git rev-parse --short HEAD)"
           else
             echo "INFO paris_audit app code and tests from $(git rev-parse --short HEAD)"
           fi
@@ -126,6 +135,7 @@ jobs:
           case ",$MUTATION," in *,no_uuid_dedupe,*) mutate no_uuid_dedupe 's/^(    |        )found = _existing\((.*)\)$/\1found = None/' 'found = _existing(';; esac
           case ",$MUTATION," in *,no_stock_check,*) mutate no_stock_check 's/^    if short:$/    if False:/' '^    if short:$';; esac
           git diff --stat -- apps/paris_erp | sed 's/^/INFO paris_audit app diff vs branch: /'
+          for f in tests/paris/*.py tests/common.py tests/erp_api.py; do echo "INFO reviewA blob $f $(git hash-object $f)"; done
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
@@ -170,22 +180,22 @@ jobs:
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
       - name: "D-046 WP3 step 0: the rollback and recovery paths of docs/PARIS_WP3_ROLLBACK.md, proved before enforcement is on"
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/d041_wp3_step0.py
       - name: "D-046 WP3: enforcement ON for every suite that follows (bench, logged with the OS user; the d041 suites below set their own mode)"
         run: |
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI WP3 enforcement on for the suites'}" | tail -1
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/audit_pos.py
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review2_attacks.py
       - name: Independent review 3 attacks (tests/paris/review3_attacks.py, copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review3_attacks.py
       - name: Independent review 3 runtime proofs (real scheduler, concurrent digest builds, browser; copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: |
           python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true; python3 -c 'import playwright, sys; print("INFO review3 playwright on", sys.version)' || true
           python3 -m playwright install --with-deps chromium > /tmp/pw.log 2>&1 || tail -5 /tmp/pw.log
@@ -194,31 +204,31 @@ jobs:
           echo "INFO paris_audit before review3 runtime: rq workers $($COMPOSE exec -T redis-queue redis-cli SMEMBERS rq:workers | tr -d '\r' | tr '\n' ' ')"
           python3 tests/paris/review3_runtime.py
       - name: Independent review 4 attacks (D-029; tests/paris/review4_attacks.py, copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review4_attacks.py
       - name: Independent review 5 attacks (tests/paris/review5_attacks.py, copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review5_attacks.py
       - name: Independent review 6 attacks (tests/paris/review6_attacks.py, copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review6_attacks.py
       - name: Independent review 7 attacks (tests/paris/review7_attacks.py, copied unchanged from paris-review2)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review7_attacks.py
       - name: Independent review 8 attacks (allow-list routes, manager blind while selling, onload sweep, setup load mode, mutual approvals, legacy-role listed user; paris-review2 only)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review8_attacks.py
       - name: Independent review 9 attacks (R9-1 shift state, R9-2 owner account, R9-3 rename, R9-4 counts, R9-5 cmd route, R9-6 export; tests/paris/review9_attacks.py, copied unchanged from paris-review9)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review9_attacks.py
       - name: Independent review 10 attacks (R10-1..R10-8; tests/paris/review10_attacks.py, copied unchanged from paris-review10)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review10_attacks.py
       - name: Independent review 11 attacks (R11-2 merge into the owner, R11-3 aliases, R11-5 role profiles; tests/paris/review11_attacks.py, copied unchanged from paris-review11)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review11_attacks.py
       - name: "Alias scan (review 11 R11-3, every alias of a guarded whitelisted function is guarded)"
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: |
           out=$($COMPOSE exec -T backend bench --site frontend execute paris_erp.alias_scan.report 2>&1 | tr -d '\r' | grep -E '^(NONE|UNGUARDED)' | tail -1)
           echo "INFO paris_audit alias scan: $out"
@@ -226,18 +236,16 @@ jobs:
           echo "CHECK paris_audit alias_scan_every_alias_of_a_guarded_function_is_guarded=$ok expected=NONE actual=$out"
           [ "$ok" = PASS ]
       - name: Independent review 12 attacks (R12-1 case variants of the owner id, R12-2 methods named in an argument, R12-3 router forms; tests/paris/review12_attacks.py, copied unchanged from paris-review12)
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review12_attacks.py
       - name: Independent review 13 attacks (tests/paris/review13_attacks.py, paris-review13 only)
-        if: always()
-        env:
-          R13_ONLY: ${{ inputs.only }}
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review13_attacks.py
       - name: "D-041 WP0: harness self-check (tests/paris/d041_fixtures.py)"
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: python3 tests/paris/d041_fixtures.py
       - name: "D-041 / D-042 suites (tests/paris/d041_suite_*.py; none exist in WP0, each later work package adds its own)"
-        if: always()
+        if: always() && inputs.regression != 'no'
         run: |
           n=0
           for f in tests/paris/d041_suite_*.py; do
@@ -248,6 +256,14 @@ jobs:
           done
           echo "INFO paris_d041 suites found: $n"
           [ -z "${rc:-}" ]
+      - name: Independent review A attacks (tests/paris/reviewA_attacks.py, paris-reviewA only)
+        if: always()
+        env:
+          RA_ONLY: ${{ inputs.only }}
+        run: |
+          python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true
+          python3 -m playwright install --with-deps chromium > /tmp/pwA.log 2>&1 || tail -5 /tmp/pwA.log
+          python3 tests/paris/reviewA_attacks.py
       - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
         if: always()
         run: |
