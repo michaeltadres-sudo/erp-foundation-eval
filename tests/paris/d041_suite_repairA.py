@@ -662,12 +662,17 @@ def sec_browser(secret):
             page.on("response", lambda r_: info(f"RA13 page response {r_.status} {r_.request.method} {r_.url[-70:]} {(r_.text() if ('stepup' in r_.url or 'set_value' in r_.url) else '')[:200]!r}") if ("stepup" in r_.url or "set_value" in r_.url) else None)
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
-            page.fill(".modal.show input[data-fieldname='otp']", code(secret))
-            page.press(".modal.show input[data-fieldname='otp']", "Tab")          # a Frappe control takes its value on change/blur
-            info("RA13 dialog before submit: " + json.dumps(page.evaluate("() => ({title: (cur_dialog && cur_dialog.title) || null, values: cur_dialog && cur_dialog.get_values ? Object.keys(cur_dialog.get_values() || {}) : null, otp_len: ((cur_dialog && cur_dialog.get_value && cur_dialog.get_value('otp')) || '').length, buttons: Array.from(document.querySelectorAll('.modal.show .modal-footer button')).map(b => b.className + ':' + b.innerText)})")))
+            otp_sel = ".modal.show input[data-fieldname='otp']"
+            page.click(otp_sel)
+            page.keyboard.type(code(secret), delay=40)                              # typed like a person, so the control sees key events
+            page.dispatch_event(otp_sel, "change")
+            page.press(otp_sel, "Tab")
+            info("RA13 dialog before submit: " + json.dumps(page.evaluate("() => (frappe.ui.open_dialogs || []).map(d => ({title: d.title, vals: Object.keys(d.get_values(true) || {}).map(k => k + ':' + String((d.get_values(true) || {})[k]).length)}))")))
             page.on("console", lambda m_: info(f"RA13 console {m_.type}: {m_.text[:200]}") if m_.type in ("error", "warning") else None)
             page.on("pageerror", lambda e_: info(f"RA13 pageerror: {str(e_)[:300]}"))
             page.click(".modal.show .modal-footer .btn-primary, .modal.show .btn-modal-primary", timeout=15000)
+            time.sleep(2)
+            info("RA13 after submit: " + json.dumps(page.evaluate("() => ({open: (frappe.ui.open_dialogs || []).length, shown: Array.from(document.querySelectorAll('.modal.show')).map(m => (m.innerText || '').slice(0, 160))})")))
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":
