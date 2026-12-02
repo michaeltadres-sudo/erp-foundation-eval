@@ -147,8 +147,8 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | RA-7 | HIGH: Administrator mints an OAuth Bearer Token for a sensitive account (OAuth rule audit-only) = impersonation by another route (B06a) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
 | RA-8 | MEDIUM-HIGH: admin_login_ips checked only at password sign-in; Administrator's bearer token / pre-existing API key work from any address (B06b/B07b) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
 | RA-9 | MEDIUM: a refusal row is lost when reference_name >140 chars (whole deferred batch rolled back) (A01) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
-| RA-10 | MEDIUM: read-only shares of money records not covered (e.g. Purchase Invoice) by the sensitive-share list (B08) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
-| RA-11 | MEDIUM: sm2 lists a cashier on a POS Profile (audit-only field) and branch_sync creates User Permissions without an owner decision (B10) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
+| RA-10 | MEDIUM: read-only shares of money records not covered (e.g. Purchase Invoice) by the sensitive-share list (B08) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A; D-054: owner-granted capabilities, matrix design pending owner review |
+| RA-11 | MEDIUM: sm2 lists a cashier on a POS Profile (audit-only field) and branch_sync creates User Permissions without an owner decision (B10) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A; D-054: owner-granted capabilities, matrix design pending owner review |
 | RA-12 | LOW: wrong-code lock not atomic (7-8 of 24 parallel codes checked before the lock) (E01) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
 | RA-13 | INFO: WP3b-L1 confirmed: copied cookie with same User-Agent from same address inherits the code; address is the only real binding (E02b) | — | — | — | Review A run 46669461551 (job 142720384136) | IN REPAIR ROUND A (D-051/D-052), implementing |
 | WP3b-L1 | Known limit: a copy of the owner's cookie used from the same address and same client string within 10 min after a code inherits it (binding is session+address+client, not a device key) | D-047 | — | INFO SU04c | Review A | OPEN (accepted limit, for review) |
@@ -156,6 +156,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
 | CI-1 | Integration CI: full regression on paris-integration, upgrade-from-previous-build test, rollback test, RC manifest, pinned RC image build (D-053) | D-053 | — | — | — | IN PROGRESS (side branch paris-ci) |
 | CI-2 | Production transfer runbook + staging rehearsal incl. backup/restore (D-053 §7) | D-053 | — | — | — | DESIGNED, not started |
+| PERM-1 | Capability matrix for POS cashier management and purchase/stock view/share/export, owner-granted per user/role, scoped by activity/branch/doctype, default deny, immediate revocation, full audit (D-054) | D-054 | — | — | — | DESIGN in progress |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
 | ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
@@ -187,6 +188,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 2 Dec 2026 | D-054: RA-10/RA-11 amended; PERM-1 design started |
 | 2 Dec 2026 | D-053 CI/RC design; CI-1 started, CI-2 designed |
 | 2 Dec 2026 | D-052 decisions recorded; Repair Round A implementation started |
 | 2 Dec 2026 | D-051 Repair Round A: RA-1..RA-13 in scope; rollback point paris-rollback-repairA = 02df311 |
