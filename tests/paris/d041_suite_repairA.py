@@ -106,6 +106,11 @@ def now_stamp():
     return bench("frappe.utils.now")
 
 
+def truth(out):
+    """bench execute prints nothing for a falsy result (rc=0): read it as false."""
+    return "true" if str(out).strip().strip('"').lower() == "true" else "false"
+
+
 def rows_since(since, **f):
     return [x for x in audit_rows(**f) if (x.get("creation") or "") >= since]
 
@@ -204,7 +209,7 @@ def sec_ra134(secret):
         try:
             r = S.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
             time.sleep(1)
-            res[f"{prop}={value}"] = {"owner read": bench("paris_erp.owner.owner_account").strip('"'), "Administrator is owner": bench("paris_erp.owner.is_owner", args=["Administrator"]).strip('"').lower(),
+            res[f"{prop}={value}"] = {"owner read": bench("paris_erp.owner.owner_account").strip('"'), "Administrator is owner": truth(bench("paris_erp.owner.is_owner", args=["Administrator"])),
                                       "Administrator gives Accounts Manager": tagof(r), "roles": roles_of(VICTIM)}
         finally:
             unplant(ps, "PARIS Settings")
@@ -222,13 +227,26 @@ def sec_ra134(secret):
                         ("delete_items", lambda s=s: s.post(f"{URL}{M}frappe.desk.reportview.delete_items", data={"items": json.dumps(["PARIS Settings"]), "doctype": "PARIS Settings"}, timeout=120))):
             r = fn()
             time.sleep(1)
-            res[f"{who} {how}"] = {"refused": r.status_code >= 400, "rows kept": len(settings_rows()) == len(snap)}
-    R.check("RA4_no_request_deletes_PARIS_Settings", res, {k: {"refused": True, "rows kept": True} for k in res})
+            info(f"RA4 {who} {how}: HTTP {r.status_code} {r.text[:100]!r}")
+            # Frappe's own permission check refuses first (PARIS Settings grants no delete); the bulk route answers 200 and skips the record: the proof is that the rows are still there
+            res[f"{who} {how}"] = {"settings kept": len(settings_rows()) == len(snap)}
+    R.check("RA4_no_request_deletes_PARIS_Settings", res, {k: {"settings kept": True} for k in res})
+    # the second layer (AC-SETTINGS-PROTECTED on_trash) is reached only by code that skips permissions: a background job does exactly that
+    since_job = now_stamp()
+    bench("frappe.enqueue", kwargs={"method": "frappe.delete_doc", "queue": "short", "enqueue_after_commit": True, "doctype": "PARIS Settings", "name": "PARIS Settings", "ignore_permissions": True})
+    job_rows = []
+    for _ in range(20):
+        time.sleep(3)
+        job_rows = rows_since(since_job, rule="AC-SETTINGS-PROTECTED")
+        if job_rows:
+            break
+    R.check("RA4_a_delete_that_skips_permissions_in_a_job_is_refused_for_everybody_and_leaves_a_row",
+            {"rows": len(job_rows) >= 1, "outcome": sorted({x.get("outcome") for x in job_rows}), "settings kept": len(settings_rows()) == len(snap)}, {"rows": True, "outcome": ["refused"], "settings kept": True})
     rr = S.post(f"{URL}{M}frappe.client.rename_doc", data={"doctype": "PARIS Settings", "old_name": "PARIS Settings", "new_name": "PARIS Settings X"}, timeout=120)
     R.check("RA4_no_request_renames_PARIS_Settings", {"refused": rr.status_code >= 400, "rows kept": settings_rows() == snap}, {"refused": True, "rows kept": True})
     time.sleep(2)
     rows = [x for x in rows_since(since, rule="AC-SETTINGS-PROTECTED")]
-    R.check("RA4_every_refused_delete_leaves_a_row", {"rows": len(rows) >= 3, "outcome": sorted({x.get("outcome") for x in rows})}, {"rows": True, "outcome": ["refused"]})
+    R.check("RA4_every_refused_rename_leaves_a_row", {"rows": len(rows) >= 1, "outcome": sorted({x.get("outcome") for x in rows})}, {"rows": True, "outcome": ["refused"]})
     own2 = stepped(CTX["secret"])
     CTX["own"] = own2 or own
 
@@ -242,7 +260,7 @@ def sec_lost_drill():
         clear_cache()
         owner_read = bench("paris_erp.owner.owner_account").strip('"')
         res = {"mode read": mode_now(), "owner read is the LOST marker": owner_read.startswith("PARIS-SETTINGS-LOST"),
-               "Administrator is owner": bench("paris_erp.owner.is_owner", args=["Administrator"]).strip('"').lower()}
+               "Administrator is owner": truth(bench("paris_erp.owner.is_owner", args=["Administrator"]))}
         r = S.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
         r2 = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
         r3 = login(OWNER).put(f"{URL}/api/resource/User/{VICTIM}", json=role_body(["Accounts Manager"]), timeout=120)
@@ -290,8 +308,8 @@ def sec_ra2(secret):
         fault("method_rule")
         r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.generate_keys", data={"user": VICTIM}, timeout=120)
         fault(None)
-        key = bench("frappe.db.get_value", args=["User", VICTIM, "api_key"]).strip('"')
-        R.check("RA2_a_fault_in_the_method_rule_refuses", {"tag": tagof(r), "no key made": key in ("None", "", "null")}, {"tag": "ACCESS_GUARD_FAULT", "no key made": True})
+        key = (sql("select api_key from tabUser where name=%s", [VICTIM]) or [{}])[0].get("api_key")
+        R.check("RA2_a_fault_in_the_method_rule_refuses", {"tag": tagof(r), "no key made": not key}, {"tag": "ACCESS_GUARD_FAULT", "no key made": True})
         fault("request_rules")
         r = sm2.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60)
         r_admin = S.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60)
@@ -309,7 +327,7 @@ def sec_ra2(secret):
         fault("*")
         bench("frappe.client.set_value", args=["User", VICTIM, "enabled", 0])
         fault(None)
-        R.check("RA2_the_bench_console_is_not_refused_by_a_fault", {"victim disabled by the bench": bench("frappe.db.get_value", args=["User", VICTIM, "enabled"]).strip('"') in ("0", "False")}, {"victim disabled by the bench": True})
+        R.check("RA2_the_bench_console_is_not_refused_by_a_fault", {"victim disabled by the bench": str((sql("select enabled from tabUser where name=%s", [VICTIM]) or [{}])[0].get("enabled")) == "0"}, {"victim disabled by the bench": True})
         restore_victim()
         # audit mode: a fault is a row, the work goes on (documented: audit mode refuses nothing)
         set_mode("audit", "RA-2 audit-mode fault")
