@@ -335,6 +335,7 @@ jobs:
           echo "INFO paris_rollback the repaired site before: owner devices $($COMPOSE exec -T backend bench --site frontend execute frappe.db.count --args "['PARIS Owner Device']" | tr -d '\r' | tail -1), audit rows $($COMPOSE exec -T backend bench --site frontend execute frappe.db.count --args "['PARIS Audit Log']" | tr -d '\r' | tail -1)"
           bash scripts/app_runtime.sh /tmp/rb/apps/paris_erp paris_erp 2>&1 | tail -12
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'audit', 'reason': 'CI rollback: step 0 runs before enforcement'}" | tail -1
+          sleep 5     # the rows of this switch are older than the start of step 0 (it counts the rows made since it began)
           rc=0
           python3 /tmp/rb/tests/paris/d041_wp3_step0.py || rc=1
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI rollback: enforcement on for WP3 and WP3b'}" | tail -1
