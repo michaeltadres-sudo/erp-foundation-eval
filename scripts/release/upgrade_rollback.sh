@@ -56,7 +56,7 @@ phase_prepare() {
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "dataset load failed"; exit 1; }
   python3 scripts/release/populate_site.py $TESTS/prev/tests 2>&1 | tee "$LOGS/populate.log" | grep '^INFO' | tail -12
   # no scheduler or worker may touch the data between the probe and the backup
-  bash scripts/release/probe.sh pre || exit 1
+  bash scripts/release/take_probe.sh pre || exit 1
   bx backup --with-files 2>&1 | tee "$LOGS/backup.log" | tail -8
   db=$($COMPOSE exec -T backend bash -c "ls -t $B/sites/$SITE/private/backups/*-database.sql.gz | head -1" | tr -d '\r')
   [ -n "$db" ] || { echo "no backup file found"; exit 1; }
@@ -83,10 +83,10 @@ phase_upgrade() {
   bash scripts/app_runtime.sh --guards paris_erp 2>&1 | tee "$LOGS/guards_after_upgrade.log" | grep "^CHECK"
   n=$(grep -c '=FAIL' "$LOGS/guards_after_upgrade.log" || true)
   check upgrade_runtime_guards_after_the_upgrade "$([ "${n:-0}" = 0 ] && echo PASS || echo "$FW")" "app listed, importable in every container, apps.txt once" "$(grep -c '=PASS' "$LOGS/guards_after_upgrade.log") pass, $n failing"
-  bash scripts/release/probe.sh post || exit 1
+  bash scripts/release/take_probe.sh post || exit 1
   rc=0; bx migrate > "$LOGS/migrate_2.log" 2>&1 || rc=$?
   check upgrade_second_migrate_exit_code "$(ok_or_fail $rc)" "0" "exit $rc"
-  bash scripts/release/probe.sh post2 || exit 1
+  bash scripts/release/take_probe.sh post2 || exit 1
   python3 scripts/release/compare_probe.py "$REL/probe_pre.json" "$REL/probe_post.json" upgrade | tee "$LOGS/compare_upgrade.log"
   python3 scripts/release/patch_check.py "$REL/patches_prev.txt" "$REL/patches_target.txt" "$REL/probe_pre.json" "$REL/probe_post.json" "$REL/probe_post2.json" | tee "$LOGS/patch_check.log"
   # the versions that really ran
@@ -121,7 +121,7 @@ phase_rollback() {
   bash scripts/app_runtime.sh --guards paris_erp 2>&1 | tee "$LOGS/guards_after_rollback.log" | grep "^CHECK"
   n=$(grep -c '=FAIL' "$LOGS/guards_after_rollback.log" || true)
   check rollback_runtime_guards_after_the_restore "$([ "${n:-0}" = 0 ] && echo PASS || echo "$FW")" "previous app listed, importable in every container, apps.txt once" "$(grep -c '=PASS' "$LOGS/guards_after_rollback.log") pass, $n failing"
-  bash scripts/release/probe.sh restored || exit 1
+  bash scripts/release/take_probe.sh restored || exit 1
   python3 scripts/release/compare_probe.py "$REL/probe_pre.json" "$REL/probe_restored.json" restore | tee "$LOGS/compare_restore.log"
   info "enforce mode after the restore: $(set_mode_enforce)"
 }
