@@ -622,6 +622,91 @@ def sec_browser(secret):
             {"asset loaded": True, "registered": True, "action signed in the page": ("ok", "0"), "second tab": ("ok", "0"), "a copy of the cookie (same client string)": (True, "1"),
              "dialog flow": ("error", "0"), "approved": ("ok", 2), "new browser acts": ("ok", "ok", "0"), "revoked": ("ok", 1, "error", "1")})
 
+# ---------------------------------------------------------------------------------------------------------------- RA-7 / RA-8
+def oauth_client():
+    if CTX.get("client"):
+        return CTX["client"]
+    cl = S.post(f"{URL}/api/resource/OAuth Client", json={"doctype": "OAuth Client", "app_name": f"TEST RepairA {TAG}", "scopes": "all openid", "redirect_uris": "https://example.invalid/cb",
+                                                        "default_redirect_uri": "https://example.invalid/cb", "grant_type": "Authorization Code", "response_type": "Code", "skip_authorization": 1}, timeout=120)
+    CTX["client"] = cl.json()["data"]["name"] if cl.status_code < 400 else None
+    return CTX["client"]
+
+
+def mint(sess, user):
+    from datetime import datetime, timedelta
+    tok = secrets.token_hex(15)
+    r = sess.post(f"{URL}/api/resource/OAuth Bearer Token", json={"doctype": "OAuth Bearer Token", "client": oauth_client(), "user": user, "scopes": "all", "access_token": tok,
+                                                                "refresh_token": secrets.token_hex(15), "expires_in": 36000,
+                                                                "expiration_time": (datetime.now() + timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S"), "status": "Active"}, timeout=120)
+    return tok, r
+
+
+def whoami_bearer(tok):
+    r = requests.get(f"{URL}{M}frappe.auth.get_logged_user", headers={"Authorization": f"Bearer {tok}"}, timeout=60)
+    return r.json().get("message") if r.status_code == 200 else f"http{r.status_code}"
+
+
+def sec_ra7(secret):
+    sm2 = CTX["sm2"]
+    if not oauth_client():
+        R.not_tested("RA7_oauth", "no OAuth Client could be made")
+        return
+    made = []
+    try:
+        res = {}
+        for who, s_ in (("Administrator", S), ("sm2", sm2)):
+            for target in (ACC, "Administrator"):
+                tok, r = mint(s_, target)
+                made.append(tok)
+                res[f"{who} mints for {'the accountant' if target == ACC else 'Administrator'}"] = tagof(r)
+        R.check("RA7_nobody_but_the_owner_mints_a_token_for_a_sensitive_account_or_Administrator", res, {k: "ACCESS_OWNER_ONLY" for k in res})
+        tok, r = mint(S, VICTIM)
+        made.append(tok)
+        R.check("RA7_control_a_token_for_an_ordinary_account_is_unchanged_audit_only", r.status_code, 200)
+        own = stepped(secret)
+        tok, r = mint(own, ACC)
+        made.append(tok)
+        R.check("RA7_control_the_owner_with_a_code_mints_one_for_an_accountant_and_it_works", {"mint": r.status_code, "acts as": whoami_bearer(tok) if r.status_code < 400 else None}, {"mint": 200, "acts as": ACC})
+        nocode = login(OWNER)
+        tok, r = mint(nocode, ACC)
+        made.append(tok)
+        R.check("RA7_the_owner_without_a_code_is_asked_for_one", asks_step_up(r), True)
+    finally:
+        for t in made:
+            sql("delete from `tabOAuth Bearer Token` where access_token=%s", [t])
+
+
+def sec_ra8(secret):
+    sm2 = CTX["sm2"]
+    own = stepped(secret)
+    g = {"owner": own.post(f"{URL}{M}frappe.core.doctype.user.user.generate_keys", data={"user": "Administrator"}, timeout=60),
+         "sm2": sm2.post(f"{URL}{M}frappe.core.doctype.user.user.generate_keys", data={"user": "Administrator"}, timeout=60)}
+    R.check("RA8_no_api_key_can_be_made_for_Administrator", {k: tagof(v) for k, v in g.items()}, {"owner": "ACCESS_OWNER_ONLY", "sm2": "ACCESS_OWNER_ONLY"})
+    key, sec_ = "ra" + secrets.token_hex(7), "ra" + secrets.token_hex(7)          # a key left on Administrator from before: planted by the bench (TEST site)
+    old_key = bench("frappe.db.get_value", args=["User", "Administrator", "api_key"]).strip('"')
+    bench("frappe.db.set_value", args=["User", "Administrator", "api_key", key])
+    bench("frappe.utils.password.set_encrypted_password", args=["User", "Administrator", sec_, "api_secret"])
+    orig = (bench_json("frappe.get_site_config") or {}).get("admin_login_ips")
+    hdr = {"Authorization": f"token {key}:{sec_}"}
+    out = {}
+    try:
+        ok_before = requests.get(f"{URL}{M}frappe.auth.get_logged_user", headers=hdr, timeout=60).json().get("message")
+        bench("frappe.installer.update_site_config", args=["admin_login_ips", "203.0.113.0/24"])
+        out["key GET"] = tagof(requests.get(f"{URL}{M}frappe.auth.get_logged_user", headers=hdr, timeout=60))
+        out["key write"] = tagof(requests.post(f"{URL}/api/resource/ToDo", json={"description": f"RA8 {TAG}"}, headers=hdr, timeout=60))
+        out["cookie GET"] = tagof(S.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60))
+        out["cookie write"] = tagof(S.post(f"{URL}/api/resource/ToDo", json={"description": f"RA8 cookie {TAG}"}, timeout=60))
+        out["owner (not Administrator) unaffected"] = own.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60).status_code
+    finally:
+        bench("frappe.installer.update_site_config", args=["admin_login_ips", orig if orig is not None else ""])
+        bench("frappe.db.set_value", args=["User", "Administrator", "api_key", None if old_key in ("None", "", "null") else old_key])
+        sql("delete from __Auth where doctype='User' and name='Administrator' and fieldname='api_secret'")
+    after = S.get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60).status_code
+    R.check("RA8_administrator_by_cookie_or_key_is_refused_outside_admin_login_ips_on_every_path",
+            {"key works from the listed address": ok_before, "after restore": after, **out},
+            {"key works from the listed address": "Administrator", "after restore": 200, "key GET": "ADMIN_IP", "key write": "ADMIN_IP", "cookie GET": "ADMIN_IP", "cookie write": "ADMIN_IP",
+             "owner (not Administrator) unaffected": 200})
+
 
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
@@ -638,7 +723,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret))]
     for name, fn in sections:
         try:
             fn()

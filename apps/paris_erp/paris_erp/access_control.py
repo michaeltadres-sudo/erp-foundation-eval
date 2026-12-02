@@ -165,12 +165,20 @@ def enforced(rule, doc=None):
     """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1)."""
     if rule.rule_id in ENFORCED:
         return True
+    if rule.rule_id in ("AC-OAUTH-TOKEN", "AC-OAUTH-CODE") and doc is not None:
+        return _token_is_sensitive(doc)             # RA-7: the rule follows the TARGET account, not the route
     field = PROTECTED_CUSTOMISATION.get(rule.rule_id)
     if field and doc is not None:
         protected = {key(d) for d in PROTECTED_DOCTYPES}
         stored = owner_guard.stored_row(doc.doctype, doc.name).get(field) if not doc.is_new() else None
         return key(doc.get(field)) in protected or key(stored) in protected
     return False
+
+
+def _token_is_sensitive(doc):
+    """RA-7: an OAuth Bearer Token / Authorization Code whose account (new or stored) is Administrator or a sensitive account."""
+    stored = owner_guard.stored_row(doc.doctype, doc.name).get("user") if not doc.is_new() else None
+    return any(u and sensitive(stored_name(u)) for u in (doc.get("user"), stored))
 
 
 def _owner_himself():
@@ -295,13 +303,15 @@ def delta(doc, event, rule):
     if new:
         if rule.doctype == "Deleted Document":
             return None                         # Frappe writes one on every delete: the insert is not a change
-        if kind == "token" and (frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user)):
-            return None                         # a token the person gets for himself (OAuth flow); the guest token endpoint is WP3's rule
+        if kind == "token" and not _token_is_sensitive(doc) and (frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user)):
+            return None                         # a token the person gets for himself (OAuth flow); the guest token endpoint is WP3's rule. Not for Administrator or a sensitive account (RA-7)
         if kind == "import" and not _import_is_security(doc):
             return None
         return "insert", []
     if kind == "token":
-        return None if frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user) else ("update", _changed(doc))
+        if not _token_is_sensitive(doc) and (frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user)):
+            return None
+        return "update", _changed(doc)
     ch = _changed(doc, fields=rule.fields)
     if kind in ("role", "children", "fields", "settings", "doctype"):
         ch = [f for f in ch if f in rule.fields]
@@ -531,7 +541,7 @@ def _guard(doc, method, rule):
     doc.flags[flag] = True
     op, fields = d
     allowed, why = decide(doc, rule, op, fields)
-    if (allowed and rule.kind == "user" and op == "update" and {"api_key", "api_secret"} & set(fields) and mode() == "enforce" and owner_guard.protected(doc.name)
+    if (allowed and rule.kind == "user" and op == "update" and {"api_key", "api_secret"} & set(fields) and mode() == "enforce" and (owner_guard.protected(doc.name) or same_user(doc.name, "Administrator"))
             and not owner_guard._console() and not why.startswith("flow:")):
         allowed, why = False, "owner keys"             # D-047 OD-8: the owner holds no API key; not even he can put one on his own account
     target_user = _target_user(doc)
@@ -623,6 +633,8 @@ def _refuse_direct(rule_id, action, target=None, why="the owner only"):
         from paris_erp import stepup
 
         frappe.throw(stepup.message("lower_mode" if "(lower_mode)" in why else None), AccessRefused)
+    if rule_id == "AC-ADMIN-IP":
+        frappe.throw(_("[ADMIN_IP] {0}: Administrator is used from the server or from the listed addresses only.").format(rule_id), AccessRefused)
     if rule_id == "AC-SETTINGS-PROTECTED":
         frappe.throw(_("[ACCESS_SETTINGS_PROTECTED] {0}: {1} is not done through the application; it is a server (bench) act.").format(rule_id, action), AccessRefused)
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action), AccessRefused)
@@ -665,8 +677,8 @@ def method_rule(method, fd):
 def _method_rule(method, fd):
     if method == GENERATE_KEYS and mode() == "enforce" and not owner_guard._skip() and not owner_guard._console():
         target = (fd or {}).get("user")
-        if isinstance(target, str) and target.strip() and owner_account() and same_user(target, owner_account()):
-            _refuse_direct("AC-OWNER-KEYS", method, target, why="the owner account holds no API key (OD-8)")      # not even the owner himself, not with a code
+        if isinstance(target, str) and target.strip() and ((owner_account() and same_user(target, owner_account())) or same_user(target, "Administrator")):
+            _refuse_direct("AC-OWNER-KEYS", method, target, why="the owner account and Administrator hold no API key (OD-8, RA-8)")      # not even the owner himself, not with a code
     if method in OWNER_ONLY_METHODS:
         require_owner(method, None, "AC-METHOD")
     elif method == RESET_OTP:
@@ -713,6 +725,13 @@ def request_rules(user, path, fd, method, http):
 def _request_rules(user, path, fd, method):
     if owner_guard._skip():
         return
+    if user == "Administrator" and getattr(frappe.local, "request", None) and not owner_guard._console():
+        # RA-8 (OD-10 on EVERY authenticated path): the session user is Administrator by cookie, bearer token, API key or Basic: the address rule applies where the user is resolved
+        ip = getattr(frappe.local, "request_ip", None)
+        if not admin_ip_allowed(ip):
+            if mode() == "enforce":
+                _refuse_direct("AC-ADMIN-IP", f"request as Administrator from {ip}", "Administrator", why="address not allowed")
+            _would_refuse_direct("AC-ADMIN-IP", f"request as Administrator from {ip}", "Administrator")
     if path.startswith("/backups"):
         require_owner("download of /backups", None, "AC-BACKUPS")
         return
