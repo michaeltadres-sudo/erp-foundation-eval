@@ -216,6 +216,12 @@ def sec_ra134(secret):
             restore_victim()
     R.check("RA3_a_property_setter_planted_by_sql_does_not_remove_the_owner_designation", res,
             {k: {"owner read": OWNER, "Administrator is owner": "false", "Administrator gives Accounts Manager": "ACCESS_OWNER_ONLY", "roles": ["Sales User"]} for k in res})
+    # drill (docs/PARIS_WP3_ROLLBACK.md): a Property Setter planted on a protected doctype is removed from the bench, which no guard stands in front of
+    ps = plant("PARIS Settings", "owner_account", "reqd", "0")
+    found = len(sql("select name from `tabProperty Setter` where name=%s", [ps]))
+    bench("frappe.delete_doc", kwargs={"doctype": "Property Setter", "name": ps, "force": 1})
+    clear_cache()
+    R.check("DRILL1_a_planted_property_setter_is_removed_from_the_bench", {"planted": found, "left": len(sql("select name from `tabProperty Setter` where name=%s", [ps]))}, {"planted": 1, "left": 0})
 
     # RA-4: nobody deletes PARIS Settings through a request (the owner with a code included)
     snap = settings_rows()

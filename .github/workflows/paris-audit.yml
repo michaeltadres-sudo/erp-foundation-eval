@@ -26,6 +26,10 @@ on:
         description: "review A: comma list of attack ids to run (empty = all)"
         required: false
         default: ""
+      rollback:
+        description: "yes = after everything else, put the code of the rollback point 02df311 back on the repaired site (data kept) and re-run step 0, WP3 and WP3b from that commit"
+        required: false
+        default: "no"
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
     branches: [paris-audit]
     paths:
@@ -35,7 +39,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}-${{ inputs.rollback }}
   cancel-in-progress: true
 # TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
 # script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
@@ -312,6 +316,24 @@ jobs:
           if [ "$hook" -ge 1 ] && [ -n "$n1" ] && [ "$n1" = "$n2" ] && [ "$c1" = "$c2" ] && echo "$n1" | grep -q '^EXC-'; then
             echo "CHECK paris_audit scheduled_digest_one_per_day=PASS expected=hook registered, same digest twice, no new digest actual=$n1/$n2 count $c1/$c2"
           else echo "CHECK paris_audit scheduled_digest_one_per_day=$FW expected=hook registered, same digest twice, no new digest actual=hook=$hook $n1/$n2 count $c1/$c2"; exit 1; fi
+      - name: "D-051 rollback: the code of 02df311 goes back on the repaired site (data kept); step 0, WP3 and WP3b run again from that commit"
+        if: always() && inputs.rollback == 'yes'
+        env:
+          ROLLBACK_COMMIT: 02df3110a9e4f36bc7822c71179adf724192485f
+        run: |
+          set -uo pipefail
+          git fetch -q --depth 1 origin "$ROLLBACK_COMMIT" || { echo "cannot fetch $ROLLBACK_COMMIT"; exit 1; }
+          rm -rf /tmp/rb && mkdir /tmp/rb && git archive FETCH_HEAD apps/paris_erp tests | tar -x -C /tmp/rb
+          echo "INFO paris_rollback code and tests from $(git rev-parse FETCH_HEAD)"
+          echo "INFO paris_rollback the repaired site before: owner devices $($COMPOSE exec -T backend bench --site frontend execute frappe.db.count --args "['PARIS Owner Device']" | tr -d '\r' | tail -1), audit rows $($COMPOSE exec -T backend bench --site frontend execute frappe.db.count --args "['PARIS Audit Log']" | tr -d '\r' | tail -1)"
+          bash scripts/app_runtime.sh /tmp/rb/apps/paris_erp paris_erp 2>&1 | tail -12
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'audit', 'reason': 'CI rollback: step 0 runs before enforcement'}" | tail -1
+          rc=0
+          python3 /tmp/rb/tests/paris/d041_wp3_step0.py || rc=1
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI rollback: enforcement on for WP3 and WP3b'}" | tail -1
+          python3 /tmp/rb/tests/paris/d041_suite_wp3.py || rc=1
+          python3 /tmp/rb/tests/paris/d041_suite_wp3b.py || rc=1
+          exit $rc
       - name: Uninstall paris_erp (the app must leave the site cleanly)
         if: always()
         run: |
