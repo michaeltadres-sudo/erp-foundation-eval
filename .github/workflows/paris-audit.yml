@@ -26,6 +26,10 @@ on:
         description: "review A: comma list of attack ids to run (empty = all)"
         required: false
         default: ""
+      sections:
+        description: "repair round A suite: comma list of sections to run (ra134, ra2, ra9, ra12, ra13, browser, ra7, ra8, ra6, ra5, cap, ra10, ra11); empty = all"
+        required: false
+        default: ""
       rollback:
         description: "yes = after everything else, put the code of the rollback point 02df311 back on the repaired site (data kept) and re-run step 0, WP3 and WP3b from that commit"
         required: false
@@ -39,7 +43,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}-${{ inputs.rollback }}
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}-${{ inputs.rollback }}-${{ inputs.sections }}
   cancel-in-progress: true
 # TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
 # script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
@@ -263,6 +267,8 @@ jobs:
           [ -z "${rc:-}" ]
       - name: "D-051 / D-052 repair round A suite (tests/paris/d041_suite_repairA.py, mode enforce)"
         if: always()
+        env:
+          RA_SECTIONS: ${{ inputs.sections }}
         run: |
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI mode for the repair round A suite'}" | tail -1
           python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || python3 -m pip install -q --user --break-system-packages cryptography || true

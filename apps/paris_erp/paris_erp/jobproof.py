@@ -107,7 +107,7 @@ def evaluate(rec, method, user):
         return False, "expired (the step-up window passed before the job ran)"
     if not is_owner(user):
         return False, "the user is no longer the designated owner"
-    if not frappe.db.sql("select 1 from `tabSessions` where sessionid = %s", (rec.get("sid"),)):
+    if not frappe.db.sql("select 1 from `tabSessions` where sid = %s", (rec.get("sid"),)):
         return False, "the session that enqueued the job has ended"
     if rec.get("kid") and rec["kid"] not in stepup.devices(user):
         return False, "the device that signed the step-up was revoked"

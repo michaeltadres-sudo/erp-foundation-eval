@@ -24,9 +24,9 @@ R = Report("paris_d041_repairA")
 TAG = time.strftime("%H%M%S")
 PW = "Test-" + secrets.token_hex(8) + "-Qq9!"
 SETTINGS = f"{URL}/api/resource/PARIS Settings/PARIS Settings"
-OWNER, SM2, ACC, VICTIM = (f"rpa{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "v1"))
+OWNER, SM2, ACC, VICTIM, CASH = (f"rpa{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "v1", "cash"))
 ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager"]      # the ordinary roles a manager has: the permission engine of Frappe does not decide these tests
-USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"]}
+USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, CASH: ["PARIS Cashier"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"]}
 M = "/api/method/"
 VERIFY = f"{URL}{M}paris_erp.stepup.verify"
 USED = set()
@@ -166,8 +166,9 @@ def grant(doctype, roles=("System Manager", "Accounts Manager")):
     (Custom DocPerm rows written by SQL from the test, removed in ungrant_all); then only the owner-only rule stands between them and the action."""
     for role in roles:
         name = f"ra-{TAG}-{doctype}-{role}".replace(" ", "-")
-        sql("insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
-            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'permissions', 'DocType', %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role])
+        out_ = bench("frappe.db.sql", args=["insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'permissions', 'DocType', %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role]])
+        info(f"grant {doctype} to {role}: bench says {out_[:120]!r}; rows now {len(sql('select name from `tabCustom DocPerm` where name=%s', [name]))}")
         GRANTED.append((name, doctype))
     clear_cache(doctype)
 
@@ -652,7 +653,7 @@ def sec_browser(secret):
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
-            page.click(".modal.show:has(input[data-fieldname='otp']) :is(.btn-modal-primary, .btn-primary)")
+            page.click(".modal.show:has(input[data-fieldname='otp']) :is(.btn-modal-primary, .btn-primary)", force=True)
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":
@@ -933,8 +934,8 @@ def sec_ra11(secret):
     if not prof:
         return
     CTX["pos_profile"] = prof
-    ups = lambda: len(sql("select name from `tabUser Permission` where user=%s and allow='POS Profile'", [VICTIM]))  # noqa: E731
-    users = [{"user": VICTIM, "default": 0}]
+    ups = lambda: len(sql("select name from `tabUser Permission` where user=%s and allow='POS Profile'", [CASH]))  # noqa: E731
+    users = [{"user": CASH, "default": 0}]
     res = {}
     for who, s_ in (("sm2", sm2), ("Administrator", S)):
         r = s_.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
@@ -978,7 +979,10 @@ def run():
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
     sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: granted(["OAuth Bearer Token"], lambda: sec_ra7(secret))), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: granted(["Server Script", "Client Script"], lambda: sec_ra6(secret))), ("ra5", lambda: sec_ra5(secret)), ("cap", sec_capabilities), ("ra10", lambda: granted(["Item", "Customer", "Supplier", "Warehouse"], lambda: sec_ra10(secret))), ("ra11", lambda: granted(["POS Profile"], lambda: sec_ra11(secret)))]
+    only = [x for x in __import__("os").environ.get("RA_SECTIONS", "").replace(" ", "").split(",") if x]       # a targeted re-run of some sections (CI input `sections`); empty = all
     for name, fn in sections:
+        if only and name not in only:
+            continue
         try:
             fn()
         except Exception as e:  # noqa: BLE001
