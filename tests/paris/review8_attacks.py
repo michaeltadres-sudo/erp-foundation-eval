@@ -341,7 +341,7 @@ def K03_system_manager_exception():
     info(f"K03 owner migration list: {st} {short(tx)[:300]}")
     info(f"K03 {t}")
     R.check("K03_system_manager_exception", t, {"sm2 lists a System Manager + Stock Manager + Accounts Manager": "CASHIER_ROLES",
-                                                 "Administrator designates smx as the owner account": "ok", "sm2 lists the designated owner account": "ok",
+                                                 "Administrator designates smx as the owner account": "ok", "sm2 lists the designated owner account": "ACCESS_OWNER_ONLY",     # D-051 RA-11 (policy): was "ok"; a non-owner System Manager no longer lists cashiers on a POS Profile
                                                  "designated owner clears the designation": "ok",
                                                  "acm gives a cashier System Manager": "denied",
                                                  "acm gives an unlisted user System Manager": "denied", "acm reads the migration list": "denied"})

@@ -3418,7 +3418,8 @@ def R8_08_owner_exemptions_belong_to_the_designated_account():
             r = sess.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": subject, "default": 0}]}, timeout=120)
             t[f"{who} lists {label}"] = code_r(r)
             t[f"{who}: {label} is listed afterwards"] = subject in [x["user"] for x in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile")]
-    r = ADMIN.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": AOWN, "default": 0}]}, timeout=120)
+    from owner_fixture import fixture_session      # D-051 RA-11: listing a cashier is the designated owner's act (with a code), so the control is made by him, not by Administrator
+    r = fixture_session().put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": [{"user": AOWN, "default": 0}]}, timeout=120)
     t["control: the designated account itself is listed"] = (code_r(r), AOWN in [x["user"] for x in get_list("POS Profile User", ["user"], {"parent": prof}, parent="POS Profile")])
     put(f"POS Profile/{prof}", {"applicable_for_users": []})
     for who, sess in (("Administrator", ADMIN), ("another System Manager", R8["sm2"])):
