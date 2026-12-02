@@ -25,7 +25,7 @@ TAG = time.strftime("%H%M%S")
 PW = "Test-" + secrets.token_hex(8) + "-Qq9!"
 SETTINGS = f"{URL}/api/resource/PARIS Settings/PARIS Settings"
 OWNER, SM2, ACC, VICTIM, CASH = (f"rpa{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "v1", "cash"))
-ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager"]      # the ordinary roles a manager has: the permission engine of Frappe does not decide these tests
+ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager", "Script Manager"]      # the ordinary roles a manager has: the permission engine of Frappe does not decide these tests
 USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, CASH: ["PARIS Cashier"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"]}
 M = "/api/method/"
 VERIFY = f"{URL}{M}paris_erp.stepup.verify"
@@ -99,6 +99,10 @@ def why(label, r, force=False):
     """Diagnostic line for a response that carries none of our tags (who refused it?)."""
     if r is not None and r.status_code >= 400 and (force or tagof(r).startswith("HTTP")):
         info(f"{label}: HTTP {r.status_code} {(r.text or '')[:260]!r}")
+        try:
+            info(f"{label}: traceback tail {str(r.json().get('exc'))[-900:]!r}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def mode_now():
@@ -190,7 +194,10 @@ def ungrant_all():
 
 
 def setup():
+    have = {x["name"] for x in sql("select name from tabRole")}
+    info("roles missing on this site (left out of the fixtures): " + ", ".join(sorted({r for rs in USERS.values() for r in rs} - have)))
     for u, roles in USERS.items():
+        roles = [r for r in roles if r in have]
         r = S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "RepairA", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": x} for x in roles]}, timeout=120)
         info(f"fixture user {u}: HTTP {r.status_code}")
     return designated_owner() is None
@@ -645,6 +652,7 @@ def sec_browser(secret):
             t = requests.Session()
             t.cookies.set("sid", sid)
             t.headers["User-Agent"] = ua
+            t.headers["X-Frappe-CSRF-Token"] = page.evaluate("() => frappe.csrf_token")      # whoever holds the cookie can read the desk page and its token
             tr = t.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 0}, timeout=60)
             info(f"RA13 copy of the cookie: HTTP {tr.status_code} {tr.text[:240]!r}")
             res["a copy of the cookie (same client string)"] = (asks_step_up(tr), enabled_of(VICTIM))
@@ -655,7 +663,7 @@ def sec_browser(secret):
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
-            page.click(".modal.show:has(input[data-fieldname='otp']) :is(.btn-modal-primary, .btn-primary)", force=True)
+            page.evaluate("() => { cur_dialog.get_primary_btn().trigger('click'); }")
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":

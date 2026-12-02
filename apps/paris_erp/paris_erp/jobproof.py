@@ -94,6 +94,18 @@ def selfcheck():
             "frappe.enqueue goes through the wrapper": bool(getattr(frappe.enqueue, "_paris_wrapped", False)) or "background_jobs" in inspect.getsource(frappe.enqueue)}
 
 
+def session_alive(sid):
+    """The session still exists (logout and expiry remove it): in Frappe's session cache, else in the Sessions table."""
+    if not sid:
+        return False
+    try:
+        if frappe.cache.hget("session", sid):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return bool(frappe.db.sql("select 1 from `tabSessions` where sid = %s", (sid,)))
+
+
 def evaluate(rec, method, user):
     """(ok, why) for a proof record at execution. Does not consume it."""
     from paris_erp import stepup
@@ -107,7 +119,7 @@ def evaluate(rec, method, user):
         return False, "expired (the step-up window passed before the job ran)"
     if not is_owner(user):
         return False, "the user is no longer the designated owner"
-    if not frappe.db.sql("select 1 from `tabSessions` where sid = %s", (rec.get("sid"),)):
+    if not session_alive(rec.get("sid")):
         return False, "the session that enqueued the job has ended"
     if rec.get("kid") and rec["kid"] not in stepup.devices(user):
         return False, "the device that signed the step-up was revoked"
@@ -150,6 +162,11 @@ def selftest(sid, user, kid=None):
     out = {}
     whys = {}
     out["_why"] = whys
+    try:
+        whys["diag"] = {"cache hit": bool(frappe.cache.hget("session", sid)), "table hit": bool(frappe.db.sql("select 1 from `tabSessions` where sid = %s", (sid,))),
+                        "table rows of the user": len(frappe.db.sql("select sid from `tabSessions` where user = %s", (user,))), "sid length": len(cstr(sid))}
+    except Exception as e:  # noqa: BLE001
+        whys["diag"] = f"fault {e!r}"[:200]
     session_user = frappe.session.user
     try:
         def run(case, rec, as_user=None, method="paris.test.job", twice=False):
