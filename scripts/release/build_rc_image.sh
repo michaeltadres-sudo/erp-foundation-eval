@@ -86,8 +86,8 @@ check rc_image_built "$(ok_or_fail $rc)" "docker build of the custom image succe
 [ "$rc" = 0 ] || { upd "build_error=\"docker build failed (see rc_image_build.log tail in the job log)\""; exit 1; }
 
 id=$(docker image inspect "$LOCAL" --format '{{.Id}}'); size=$(docker image inspect "$LOCAL" --format '{{.Size}}'); created=$(docker image inspect "$LOCAL" --format '{{.Created}}')
-base=$(docker image inspect python:3.14-slim-trixie --format '{{index .RepoDigests 0}}' 2>/dev/null || echo unknown)
-upd built=true "image_id=\"$id\"" "size_bytes=$size" "created=\"$created\"" "local_tag=\"$LOCAL\"" "recipe.base_image_unpinned=\"python:3.14-slim-trixie resolved to $base\""
+base=$(docker image inspect python:3.14-slim-trixie --format '{{index .RepoDigests 0}}' 2>/dev/null)
+upd built=true "image_id=\"$id\"" "size_bytes=$size" "created=\"$created\"" "local_tag=\"$LOCAL\"" "recipe.base_image_unpinned=\"python:3.14-slim-trixie (not pinned; local digest if known: ${base:-unknown})\""
 info "image id $id, $size bytes"
 
 # what is inside

@@ -96,7 +96,7 @@ for f, e in res["suites"].items():
               "failed_steps": [s["name"] for s in j.get("steps", []) if s.get("conclusion") == "failure"]}
         if j["status"] == "completed":
             with tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False) as tmp:
-                r = subprocess.run(["gh", "api", f"repos/{REPO}/actions/jobs/{j['id']}/logs"], stdout=tmp, stderr=subprocess.PIPE, text=True)
+                r = subprocess.run(["gh", "api", "--allow-escape-sequences", f"repos/{REPO}/actions/jobs/{j['id']}/logs"], stdout=tmp, stderr=subprocess.PIPE, text=True)
             if r.returncode == 0:
                 out = subprocess.run([sys.executable, os.path.join(HERE, "collect_results.py"), tmp.name], capture_output=True, text=True)
                 try:
