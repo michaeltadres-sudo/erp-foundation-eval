@@ -663,7 +663,7 @@ def sec_browser(secret):
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
-            page.evaluate("() => { cur_dialog.get_primary_btn().trigger('click'); }")
+            page.evaluate("() => { document.querySelector('.modal.show .btn-modal-primary').click(); }")
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":
@@ -961,6 +961,9 @@ def sec_ra11(secret):
     since = now_stamp()
     r1 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
     why("RA11 owner with a code lists a cashier", r1, True)
+    if r1.status_code >= 400:
+        time.sleep(2)
+        info("RA11 refusal rows: " + json.dumps([(x.get("rule"), (x.get("details") or "")[-700:]) for x in rows_since(since, event="access_refused")][:2]))
     time.sleep(2)
     flow = [x for x in rows_since(since, rule="AC-FLOW-BRANCH_SYNC") if x.get("outcome") == "allowed"]
     R.check("RA11_the_owner_with_a_code_lists_him_the_derived_flow_runs_and_names_its_cause",

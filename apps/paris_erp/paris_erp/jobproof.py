@@ -103,7 +103,10 @@ def session_alive(sid):
             return True
     except Exception:  # noqa: BLE001
         pass
-    return bool(frappe.db.sql("select 1 from `tabSessions` where sid = %s", (sid,)))
+    for candidate in (sid, hashlib.sha256(cstr(sid).encode()).hexdigest()):
+        if frappe.db.sql("select 1 from `tabSessions` where sid = %s", (candidate,)):
+            return True
+    return False
 
 
 def evaluate(rec, method, user):
@@ -164,7 +167,11 @@ def selftest(sid, user, kid=None):
     out["_why"] = whys
     try:
         whys["diag"] = {"cache hit": bool(frappe.cache.hget("session", sid)), "table hit": bool(frappe.db.sql("select 1 from `tabSessions` where sid = %s", (sid,))),
-                        "table rows of the user": len(frappe.db.sql("select sid from `tabSessions` where user = %s", (user,))), "sid length": len(cstr(sid))}
+                        "table rows of the user": len(frappe.db.sql("select sid from `tabSessions` where user = %s", (user,))), "sid length": len(cstr(sid)),
+                        "sha256 hit": bool(frappe.db.sql("select 1 from `tabSessions` where sid = %s", (hashlib.sha256(cstr(sid).encode()).hexdigest(),))),
+                        "table sid lengths": sorted({len(r[0]) for r in frappe.db.sql("select sid from `tabSessions` limit 20")}),
+                        "frappe.sessions names": sorted(n for n in dir(frappe.sessions) if "hash" in n.lower() or "sid" in n.lower())[:12],
+                        "cache session keys": [cstr(k)[-70:] for k in (frappe.cache.hkeys("session") or [])][:3]}
     except Exception as e:  # noqa: BLE001
         whys["diag"] = f"fault {e!r}"[:200]
     session_user = frappe.session.user

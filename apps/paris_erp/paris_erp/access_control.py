@@ -650,7 +650,9 @@ def _raise_pending(doc, pending):
     rule, op, fields, details, common, ref, why = pending
     doc.flags["paris_ac_pending"] = None
     if why == "step-up required":
-        details = dict(details, refused="step-up required", mode="enforce", context=_context())
+        from paris_erp import stepup as _su
+
+        details = dict(details, refused="step-up required", mode="enforce", context=_context(), stepup_state=_su.state())
         audit_log.defer("access_refused", *ref, reason=f"{rule.rule_id}: {op} refused (step-up required: no second-factor code in this session in the last five minutes)", branch="(access control)",
                         details=details, extra=dict(common, outcome="refused"))
         frappe.local.message_log = []

@@ -96,6 +96,16 @@ def fresh():
     return True
 
 
+def state():
+    """Why `fresh()` is False, for the refusal row (no secret in it): whether a code record exists for this session, its age, whether the client matches, whether devices are registered."""
+    try:
+        rec = _record("at")
+        return {"record": bool(rec), "age": (round(time.time() - float(rec.get("at") or 0), 1) if rec else None), "user_ok": bool(rec) and rec.get("user") == frappe.session.user,
+                "fp_ok": bool(rec) and rec.get("fp") == fingerprint(), "bound": bool(bound()), "window": window(), "auth_method": audit_log.auth_method()}
+    except Exception as e:  # noqa: BLE001
+        return {"state": f"fault {e!r}"[:120]}
+
+
 def needed():
     """The owner's security actions must be refused for want of a code: enforce mode, an owner designated, the setting on, and no fresh code in this session."""
     from paris_erp import access_control as AC
