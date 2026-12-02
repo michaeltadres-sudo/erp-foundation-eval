@@ -158,6 +158,36 @@ def unplant(name, doctype):
     clear_cache(doctype)
 
 
+GRANTED = []
+
+
+def grant(doctype, roles=("System Manager", "Accounts Manager")):
+    """Frappe's own permission engine refuses a non-Administrator on some doctypes before our rule is reached. To prove OUR rule the fixtures are given full rights on the doctype
+    (Custom DocPerm rows written by SQL from the test, removed in ungrant_all); then only the owner-only rule stands between them and the action."""
+    for role in roles:
+        name = f"ra-{TAG}-{doctype}-{role}".replace(" ", "-")
+        sql("insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'permissions', 'DocType', %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role])
+        GRANTED.append((name, doctype))
+    clear_cache(doctype)
+
+
+def granted(doctypes, fn):
+    try:
+        for dt in doctypes:
+            grant(dt)
+        return fn()
+    finally:
+        ungrant_all()
+
+
+def ungrant_all():
+    for name, doctype in GRANTED:
+        sql("delete from `tabCustom DocPerm` where name=%s", [name])
+        clear_cache(doctype)
+    GRANTED.clear()
+
+
 def setup():
     for u, roles in USERS.items():
         r = S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "RepairA", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": x} for x in roles]}, timeout=120)
@@ -622,7 +652,7 @@ def sec_browser(secret):
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
-            page.click(".modal.show:has(input[data-fieldname='otp']) .btn-primary")
+            page.click(".modal.show:has(input[data-fieldname='otp']) :is(.btn-modal-primary, .btn-primary)")
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":
@@ -780,6 +810,8 @@ def sec_ra5(secret):
     own = stepped(secret)
     sid = own.cookies.get("sid")
     cases = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid, "user": OWNER})
+    if isinstance(cases, dict) and "error" in cases:
+        info("RA5 selftest error: " + str(cases["error"]).replace("\n", " | ")[:900])
     if isinstance(cases, dict) and "unparsed" in cases:
         rc_, out_ = compose("exec", "-T", "backend", "bench", "--site", "frontend", "execute", "paris_erp.jobproof.selftest", "--kwargs", repr({"sid": sid, "user": OWNER}))
         info("RA5 selftest traceback tail: " + " | ".join(out_.strip().splitlines()[-12:])[:1500])
@@ -806,7 +838,7 @@ def sec_ra5(secret):
     with_code_state = enabled_of(VICTIM)
     restore_victim()
     rows = rows_since(since)
-    info("RA5 e2e rows: " + json.dumps([(x.get("auth_method"), x.get("outcome"), x.get("rule"), (x.get("reason") or "")[:110]) for x in rows if x.get("auth_method") == "job"][:6]))
+    info("RA5 e2e rows: " + json.dumps([(x.get("auth_method"), x.get("outcome"), x.get("rule"), (x.get("reason") or "")[:110], (x.get("details") or "")[-420:]) for x in rows if x.get("auth_method") == "job"][:2]))
     refused = [x for x in rows if "valid step-up proof" in (x.get("details") or "") or "valid step-up proof" in (x.get("reason") or "")]
     allowed = [x for x in rows if x.get("auth_method") == "job" and x.get("outcome") == "allowed" and (x.get("rule") or "").startswith("AC-USER")]
     R.check("RA5_end_to_end_a_job_of_the_owner_needs_the_proof",
@@ -907,11 +939,13 @@ def sec_ra11(secret):
     for who, s_ in (("sm2", sm2), ("Administrator", S)):
         r = s_.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
         res[who] = (tagof(r), len(sql("select name from `tabPOS Profile User` where parent=%s", [prof])), ups())
+        why(f"RA11 {who} lists a cashier", r)
     R.check("RA11_a_non_owner_cannot_list_a_cashier_on_a_POS_Profile_and_no_user_permission_follows", res, {k: ("ACCESS_OWNER_ONLY", 0, 0) for k in res})
     nocode = login(OWNER)
     r0 = nocode.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
     since = now_stamp()
     r1 = own.put(f"{URL}/api/resource/POS Profile/{prof}", json={"applicable_for_users": users}, timeout=120)
+    why("RA11 owner with a code lists a cashier", r1)
     time.sleep(2)
     flow = [x for x in rows_since(since, rule="AC-FLOW-BRANCH_SYNC") if x.get("outcome") == "allowed"]
     R.check("RA11_the_owner_with_a_code_lists_him_the_derived_flow_runs_and_names_its_cause",
@@ -943,7 +977,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: sec_ra7(secret)), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: sec_ra6(secret)), ("ra5", lambda: sec_ra5(secret)), ("cap", sec_capabilities), ("ra10", lambda: sec_ra10(secret)), ("ra11", lambda: sec_ra11(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9), ("ra12", lambda: sec_ra12(secret)), ("ra13", lambda: sec_ra13(secret)), ("browser", lambda: sec_browser(secret)), ("ra7", lambda: granted(["OAuth Bearer Token"], lambda: sec_ra7(secret))), ("ra8", lambda: sec_ra8(secret)), ("ra6", lambda: granted(["Server Script", "Client Script"], lambda: sec_ra6(secret))), ("ra5", lambda: sec_ra5(secret)), ("cap", sec_capabilities), ("ra10", lambda: granted(["Item", "Customer", "Supplier", "Warehouse"], lambda: sec_ra10(secret))), ("ra11", lambda: granted(["POS Profile"], lambda: sec_ra11(secret)))]
     for name, fn in sections:
         try:
             fn()

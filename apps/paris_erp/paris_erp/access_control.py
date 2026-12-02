@@ -562,7 +562,14 @@ def _hard_rule(doc, method):
     refused for EVERYBODY on every request and job (owner and Administrator included, whatever the mode); the bench console, install / migrate / uninstall are the only ways."""
     if owner_guard._skip() or owner_guard._console():
         return
-    _refuse_direct("AC-SETTINGS-PROTECTED", f"{'delete' if method == 'on_trash' else 'rename'} of {doc.doctype}", doc.doctype, why="never through a request or a job")
+    action = f"{'delete' if method == 'on_trash' else 'rename'} of {doc.doctype}"
+    # a document hook cannot commit (the refusal rolls the transaction back): the row is deferred to the end of the request, or to the queue for a job (the pattern of every doc-level refusal)
+    audit_log.defer("access_refused", doc.doctype, cstr(doc.name or doc.doctype), reason=f"AC-SETTINGS-PROTECTED: {action} refused (never through a request or a job)", branch="(access control)",
+                    details={"control": "access", "rule": "AC-SETTINGS-PROTECTED", "action": action, "request": audit_log.route(), "refused": "never through a request or a job", "mode": mode(),
+                             "context": _context()},
+                    extra=dict(target_doctype=doc.doctype, target_name=cstr(doc.name or doc.doctype), sensitivity="sensitive", rule="AC-SETTINGS-PROTECTED", route="doc_event:" + method, outcome="refused"))
+    frappe.local.message_log = []
+    frappe.throw(_("[ACCESS_SETTINGS_PROTECTED] AC-SETTINGS-PROTECTED: {0} is not done through the application; it is a server (bench) act.").format(action), AccessRefused)
 
 
 def guard(doc, method=None, *args, **kwargs):

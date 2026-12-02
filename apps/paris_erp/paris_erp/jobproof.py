@@ -173,6 +173,10 @@ def selftest(sid, user, kid=None):
         frappe.local.job = frappe._dict(job_name="x {paris-proof:" + "0" * 32 + "}", method="paris.test.job")
         frappe.local.paris_jobproof_ok = None
         out["unknown token"] = valid()
+    except Exception:  # noqa: BLE001  (bench-only helper: the traceback is the answer; bench execute would hide it behind a NameError)
+        import traceback
+
+        out["error"] = traceback.format_exc()[-900:]
     finally:
         frappe.local.job = None
         frappe.local.paris_jobproof_ok = None
