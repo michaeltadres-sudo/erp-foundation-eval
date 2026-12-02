@@ -662,15 +662,12 @@ def sec_browser(secret):
             page.on("response", lambda r_: info(f"RA13 page response {r_.status} {r_.request.method} {r_.url[-70:]} {(r_.text() if ('stepup' in r_.url or 'set_value' in r_.url) else '')[:200]!r}") if ("stepup" in r_.url or "set_value" in r_.url) else None)
             page.evaluate("(a) => { window.__x = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__x = 'ok'; }).catch(() => { window.__x = 'error'; }); }", ctl)
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
-            otp_sel = ".modal.show input[data-fieldname='otp']"
-            page.click(otp_sel)
-            page.keyboard.type(code(secret), delay=40)                              # typed like a person, so the control sees key events
-            page.dispatch_event(otp_sel, "change")
-            page.press(otp_sel, "Tab")
-            info("RA13 dialog before submit: " + json.dumps(page.evaluate("() => (frappe.ui.open_dialogs || []).map(d => ({title: d.title, vals: Object.keys(d.get_values(true) || {}).map(k => k + ':' + String((d.get_values(true) || {})[k]).length)}))")))
+            # the modal is animated in the headless browser (Playwright never sees it "stable"), so the real dialog object is driven: the code is set in its field, its own primary button is pressed
             page.on("console", lambda m_: info(f"RA13 console {m_.type}: {m_.text[:200]}") if m_.type in ("error", "warning") else None)
             page.on("pageerror", lambda e_: info(f"RA13 pageerror: {str(e_)[:300]}"))
-            page.click(".modal.show .modal-footer .btn-primary, .modal.show .btn-modal-primary", timeout=15000)
+            drv = page.evaluate("""(c) => { const d = (frappe.ui.open_dialogs || []).slice().reverse().find(x => x.get_field && x.get_field('otp'));
+                if (!d) return 'no dialog'; d.set_value('otp', c); const b = d.get_primary_btn(); const t = b.text(); b.trigger('click'); return 'clicked ' + t + ' title=' + d.title; }""", code(secret))
+            info("RA13 dialog drive: " + str(drv))
             time.sleep(2)
             info("RA13 after submit: " + json.dumps(page.evaluate("() => ({open: (frappe.ui.open_dialogs || []).length, shown: Array.from(document.querySelectorAll('.modal.show')).map(m => (m.innerText || '').slice(0, 160))})")))
             for _ in range(30):
