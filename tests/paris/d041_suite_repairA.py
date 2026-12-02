@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
 import stepup_auto  # noqa: E402
 from common import Report  # noqa: E402
-from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql, totp  # noqa: E402
+from d041_fixtures import audit_rows, bench, bench_json, compose, designated_owner, sql, totp  # noqa: E402
 from erp_api import S, URL  # noqa: E402
 
 stepup_auto.OFF = True
@@ -25,7 +25,8 @@ TAG = time.strftime("%H%M%S")
 PW = "Test-" + secrets.token_hex(8) + "-Qq9!"
 SETTINGS = f"{URL}/api/resource/PARIS Settings/PARIS Settings"
 OWNER, SM2, ACC, VICTIM = (f"rpa{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "v1"))
-USERS = {OWNER: ["System Manager"], SM2: ["System Manager"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"]}
+ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager"]      # the ordinary roles a manager has: the permission engine of Frappe does not decide these tests
+USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"]}
 M = "/api/method/"
 VERIFY = f"{URL}{M}paris_erp.stepup.verify"
 USED = set()
@@ -92,6 +93,12 @@ def tagof(r):
         if tag in t:
             return tag
     return "ok" if r.status_code < 400 else f"HTTP {r.status_code}"
+
+
+def why(label, r):
+    """Diagnostic line for a response that carries none of our tags (who refused it?)."""
+    if r is not None and r.status_code >= 400 and tagof(r).startswith("HTTP"):
+        info(f"{label}: HTTP {r.status_code} {(r.text or '')[:260]!r}")
 
 
 def mode_now():
@@ -483,7 +490,8 @@ def sec_ra12(secret):
     th = [threading.Thread(target=lambda s=s: res.append(verify(s, c).status_code)) for s in (a, b)]
     [t.start() for t in th]
     [t.join() for t in th]
-    R.check("RA12_two_parallel_uses_of_one_valid_code_one_wins", sorted(res)[0] >= 400 and sorted(res)[1] == 200, True)
+    res = sorted(res)
+    R.check("RA12_two_parallel_uses_of_one_valid_code_one_wins", {"statuses": [res[0], res[1] >= 400]}, {"statuses": [200, True]})
     bench("paris_erp.stepup.reset_attempts", args=[OWNER])
 
 
@@ -683,6 +691,7 @@ def sec_ra7(secret):
                 tok, r = mint(s_, target)
                 made.append(tok)
                 res[f"{who} mints for {'the accountant' if target == ACC else 'Administrator'}"] = tagof(r)
+                why(f"RA7 {who} mints for {target}", r)
         R.check("RA7_nobody_but_the_owner_mints_a_token_for_a_sensitive_account_or_Administrator", res, {k: "ACCESS_OWNER_ONLY" for k in res})
         tok, r = mint(S, VICTIM)
         made.append(tok)
@@ -690,6 +699,7 @@ def sec_ra7(secret):
         own = stepped(secret)
         tok, r = mint(own, ACC)
         made.append(tok)
+        why("RA7 owner with a code mints", r)
         R.check("RA7_control_the_owner_with_a_code_mints_one_for_an_accountant_and_it_works", {"mint": r.status_code, "acts as": whoami_bearer(tok) if r.status_code < 400 else None}, {"mint": 200, "acts as": ACC})
         nocode = login(OWNER)
         tok, r = mint(nocode, ACC)
@@ -739,7 +749,9 @@ def sec_ra6(secret):
     res = {}
     for who, s_ in (("sm2", sm2), ("Administrator", S)):
         res[f"{who} Client Script"] = tagof(s_.post(f"{URL}/api/resource/Client Script", json=cs(who), timeout=60))
-        res[f"{who} Server Script"] = tagof(s_.post(f"{URL}/api/resource/Server Script", json=dict(ss, name=ss["name"] + who, api_method=ss["api_method"] + who[:2]), timeout=60))
+        rr_ = s_.post(f"{URL}/api/resource/Server Script", json=dict(ss, name=ss["name"] + who, api_method=ss["api_method"] + who[:2]), timeout=60)
+        res[f"{who} Server Script"] = tagof(rr_)
+        why(f"RA6 {who} Server Script", rr_)
     R.check("RA6_nobody_but_the_owner_saves_a_client_or_server_script", res, {k: "ACCESS_OWNER_ONLY" for k in res})
     R.check("RA6_nothing_was_saved", len(sql("select name from `tabClient Script` where name like %s", [f"RA client {TAG}%"])) + len(sql("select name from `tabServer Script` where name like %s", [f"RA server {TAG}%"])), 0)
     nocode = login(OWNER)
@@ -768,6 +780,9 @@ def sec_ra5(secret):
     own = stepped(secret)
     sid = own.cookies.get("sid")
     cases = bench_json("paris_erp.jobproof.selftest", kwargs={"sid": sid, "user": OWNER})
+    if isinstance(cases, dict) and "unparsed" in cases:
+        rc_, out_ = compose("exec", "-T", "backend", "bench", "--site", "frontend", "execute", "paris_erp.jobproof.selftest", "--kwargs", repr({"sid": sid, "user": OWNER}))
+        info("RA5 selftest traceback tail: " + " | ".join(out_.strip().splitlines()[-12:])[:1500])
     R.check("RA5_the_proof_holds_only_for_the_job_it_was_made_for_once_and_while_everything_it_rests_on_holds", cases,
             {"valid proof": True, "replay of the same proof": [True, False], "no proof stored": False, "expired": False, "another user": False, "another method": False, "session ended": False,
              "second factor reset": False, "device revoked": False, "unknown token": False})
@@ -791,6 +806,7 @@ def sec_ra5(secret):
     with_code_state = enabled_of(VICTIM)
     restore_victim()
     rows = rows_since(since)
+    info("RA5 e2e rows: " + json.dumps([(x.get("auth_method"), x.get("outcome"), x.get("rule"), (x.get("reason") or "")[:110]) for x in rows if x.get("auth_method") == "job"][:6]))
     refused = [x for x in rows if "valid step-up proof" in (x.get("details") or "") or "valid step-up proof" in (x.get("reason") or "")]
     allowed = [x for x in rows if x.get("auth_method") == "job" and x.get("outcome") == "allowed" and (x.get("rule") or "").startswith("AC-USER")]
     R.check("RA5_end_to_end_a_job_of_the_owner_needs_the_proof",
@@ -812,11 +828,11 @@ def first(table, where=""):
 def sec_capabilities():
     caps = ["cashier.add", "cashier.link_pos", "cashier.move_pos", "cashier.enable_disable", "cashier.edit_perms", "purchase.view", "purchase.share_ro", "purchase.export", "stock.view",
             "stock.share_ro", "stock.export"]
-    got = {c: (bench("paris_erp.capabilities.has_capability", args=[OWNER, c, {"branch": "x"}]).strip('"').lower(), bench("paris_erp.capabilities.has_capability", args=[SM2, c, {}]).strip('"').lower())
+    got = {c: (truth(bench("paris_erp.capabilities.has_capability", args=[OWNER, c, {"branch": "x"}])), truth(bench("paris_erp.capabilities.has_capability", args=[SM2, c, {}])))
            for c in caps}
     R.check("CAP1_every_capability_id_passes_for_the_owner_and_for_nobody_else_until_a_grant_store_exists", got, {c: ("true", "false") for c in caps})
-    R.check("CAP1_an_unknown_capability_and_Guest_never_pass", [bench("paris_erp.capabilities.has_capability", args=[OWNER, "nonsense.thing", {}]).strip('"').lower(),
-                                                              bench("paris_erp.capabilities.has_capability", args=["Guest", "stock.view", {}]).strip('"').lower()], ["false", "false"])
+    R.check("CAP1_an_unknown_capability_and_Guest_never_pass", [truth(bench("paris_erp.capabilities.has_capability", args=[OWNER, "nonsense.thing", {}])),
+                                                              truth(bench("paris_erp.capabilities.has_capability", args=["Guest", "stock.view", {}]))], ["false", "false"])
 
 
 def sec_ra10(secret):
@@ -829,6 +845,7 @@ def sec_ra10(secret):
         for dt, n in targets:
             r = s_.post(f"{URL}{M}frappe.share.add", data={"doctype": dt, "name": n, "user": VICTIM, "read": 1}, timeout=120)
             res[f"{who} {dt}"] = (tagof(r), share_rows(VICTIM, dt, n))
+            why(f"RA10 {who} {dt}", r)
     R.check("RA10_a_read_only_share_of_a_stock_buying_or_selling_record_is_the_owners_alone", res, {k: ("ACCESS_OWNER_ONLY", 0) for k in res})
     td = S.post(f"{URL}/api/resource/ToDo", json={"description": f"RA10 control {TAG}"}, timeout=60).json()["data"]["name"]
     since = now_stamp()
@@ -841,6 +858,7 @@ def sec_ra10(secret):
     r0 = nocode.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
     since = now_stamp()
     r1 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
+    why("RA10 owner with a code shares Item", r1)
     r2 = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Warehouse", "name": wh, "user": VICTIM, "read": 1}, timeout=60)
     time.sleep(2)
     rows = [x for x in rows_since(since, rule="AC-DOCSHARE") if x.get("outcome") == "allowed"]
@@ -877,6 +895,7 @@ def sec_ra11(secret):
             "write_off_cost_center": comp.get("cost_center"), "cost_center": comp.get("cost_center"), "payments": [{"mode_of_payment": "Cash", "default": 1}], "applicable_for_users": []}
     made_by_admin = S.post(f"{URL}/api/resource/POS Profile", json=dict(body, __newname=name + " admin"), timeout=120)
     r = own.post(f"{URL}/api/resource/POS Profile", json=body, timeout=120)
+    why("RA11 owner creates the POS Profile", r)
     prof = r.json()["data"]["name"] if r.status_code < 400 else None
     R.check("RA11_a_branch_POS_Profile_is_made_by_the_owner_with_a_code_not_by_Administrator", {"Administrator": tagof(made_by_admin), "owner": r.status_code}, {"Administrator": "ACCESS_OWNER_ONLY", "owner": 200})
     if not prof:
