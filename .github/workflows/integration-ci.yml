@@ -1,0 +1,252 @@
+name: integration-ci
+# CI-1 (D-053, docs/PARIS_CI_RELEASE_DESIGN.md sections 4, 5, 9): the integration CI that stands between "reviewed" and "release candidate".
+#   plan              which commits: target_commit (default the pushed commit) and previous_commit (default the newest paris-build-<n> tip)
+#   regression   (a) the full regression: the four existing workflows (paris-erp, paris-pos-api, paris-pos-ui, paris-audit) are dispatched with
+#                    app_commit = target_commit and their results are collected (they have no workflow_call and are not edited)
+#   upgrade-rollback  (b) upgrade test: previous code + populated synthetic site + `bench backup`, switch to the target code, `bench migrate`, smoke suite,
+#                    patches applied once;  (c) rollback test: restore that backup on the previous code, smoke suite
+#   rc-image     (e) RC image build with frappe_docker's custom-image method (frappe v16.60.2, erpnext v16.60.0, paris_erp from target_commit),
+#                    image id / digest recorded, push to GHCR attempted with GITHUB_TOKEN (packages: write)
+#   manifest     (d) the RC manifest JSON as an artifact (commit, pins, patches with their commits, site config keys, run and job ids, results)
+# Synthetic TEST data only; nothing here touches production, a secret or a paid service. The scripts are in scripts/release/.
+# A push on paris-ci (the side branch of this workflow) runs only the offline lint job; a push on paris-integration runs everything.
+on:
+  workflow_dispatch:
+    inputs:
+      target_commit:
+        description: "Full commit id of the build under test (empty = the commit of this run)"
+        required: false
+        default: ""
+      previous_commit:
+        description: "Full commit id of the previous build / rollback point (empty = tip of the newest paris-build-<n> branch; none = the upgrade and rollback tests are NOT TESTED)"
+        required: false
+        default: ""
+      suite_ref:
+        description: "Branch that holds the four suite workflows and their tests (empty = the branch of this run)"
+        required: false
+        default: ""
+      run_regression:
+        description: "yes | no: part (a), the four suite workflows (about 100 minutes)"
+        required: false
+        default: "yes"
+      run_upgrade_rollback:
+        description: "yes | no: parts (b) and (c)"
+        required: false
+        default: "yes"
+      build_image:
+        description: "yes | no: part (e), the RC image build"
+        required: false
+        default: "yes"
+      push_image:
+        description: "yes | no: try to push the RC image to ghcr.io/<owner>/paris-erp:<target_commit>"
+        required: false
+        default: "yes"
+      rc_label:
+        description: "Label of the manifest, e.g. RC-1 (empty = RC-<short commit>)"
+        required: false
+        default: ""
+  push:
+    branches: [paris-integration, paris-ci]
+permissions:
+  contents: read
+concurrency:
+  group: integration-ci-${{ inputs.target_commit || github.sha }}-${{ github.event_name }}
+  cancel-in-progress: false
+env:
+  FRAPPE_REF: v16.60.2
+  ERPNEXT_REF: v16.60.0
+  REL_DIR: /tmp/release
+  FW: FAIL          # TI-1: a failing CHECK word is never written in this file
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Self-test of the release scripts (no Docker, no network)
+        run: scripts/release/selftest.sh
+
+  plan:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/paris-integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      target: ${{ steps.r.outputs.target }}
+      previous: ${{ steps.r.outputs.previous }}
+      have_previous: ${{ steps.r.outputs.have_previous }}
+      target_short: ${{ steps.r.outputs.target_short }}
+      suite_ref: ${{ steps.ref.outputs.suite_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: r
+        name: Resolve and validate the commits
+        env:
+          IN_TARGET: ${{ inputs.target_commit }}
+          IN_PREVIOUS: ${{ inputs.previous_commit }}
+          SHA: ${{ github.sha }}
+        run: scripts/release/resolve_commits.sh
+      - id: ref
+        name: Branch that holds the suite workflows
+        run: echo "suite_ref=${{ inputs.suite_ref || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+  regression:
+    needs: plan
+    if: inputs.run_regression != 'no'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: write      # dispatch the four suite workflows
+    steps:
+      - uses: actions/checkout@v4
+      - name: "(a) Dispatch the four suite workflows at the target commit and collect their results"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ needs.plan.outputs.suite_ref }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          OUT: /tmp/release/regression.json
+          WAIT_MIN: "270"
+        run: mkdir -p /tmp/release && python3 scripts/release/run_suites.py
+      - name: Upload the regression result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-regression
+          path: /tmp/release/regression.json
+          if-no-files-found: warn
+
+  upgrade-rollback:
+    needs: plan
+    if: inputs.run_upgrade_rollback != 'no' && needs.plan.outputs.have_previous == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+      PREV: ${{ needs.plan.outputs.previous }}
+      TARGET: ${{ needs.plan.outputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Code and tests of both commits
+        run: scripts/release/upgrade_rollback.sh extract
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - id: prepare
+        name: "(b) Start on the PREVIOUS commit, populate the synthetic site, bench backup"
+        run: scripts/release/upgrade_rollback.sh prepare
+      - id: upgrade
+        name: "(b) Switch to the TARGET commit, bench migrate, patches applied once"
+        if: steps.prepare.outcome == 'success'
+        run: scripts/release/upgrade_rollback.sh upgrade
+      - id: smoke_target
+        name: "(b) Smoke suite after the upgrade (audit core, cashier API; tests of the target commit)"
+        if: always() && steps.prepare.outcome == 'success'
+        run: scripts/release/upgrade_rollback.sh smoke target smoke_target
+      - id: rollback
+        name: "(c) Previous code back, restore the backup"
+        if: always() && steps.prepare.outcome == 'success'
+        run: scripts/release/upgrade_rollback.sh rollback
+      - id: smoke_rollback
+        name: "(c) Smoke suite after the restore (tests of the previous commit)"
+        if: always() && steps.rollback.outcome == 'success'
+        run: scripts/release/upgrade_rollback.sh smoke prev smoke_rollback
+      - name: Summaries and server errors
+        if: always()
+        run: |
+          python3 scripts/release/collect_results.py /tmp/release/logs/smoke_*.log > /tmp/release/smoke_results.json || true
+          echo "INFO paris_release checks recorded: $(wc -l < /tmp/release/checks.tsv 2>/dev/null || echo 0)"
+          $COMPOSE logs backend --tail 300 2>&1 | grep -E "Traceback|Error" -A6 | grep -v "GET /api\|POST /api" | tail -60 > /tmp/release/logs/server_errors_tail.log || true
+          tail -30 /tmp/release/logs/server_errors_tail.log || true
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-upgrade-rollback
+          path: /tmp/release
+          if-no-files-found: warn
+
+  rc-image:
+    needs: plan
+    if: inputs.build_image != 'no'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          df -h / | tail -1
+      - name: "(e) Build the RC image (frappe_docker custom image), record the digest, try the GHCR push"
+        env:
+          TARGET: ${{ needs.plan.outputs.target }}
+          REPO_URL: https://github.com/${{ github.repository }}
+          GHCR_OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PUSH: ${{ inputs.push_image || 'yes' }}
+        run: scripts/release/build_rc_image.sh
+      - name: Upload the image record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-rc-image
+          path: |
+            /tmp/release/rc_image.json
+            /tmp/release/checks.tsv
+            /tmp/release/logs/rc_image_inspect.log
+            /tmp/release/logs/ghcr_push.log
+            /tmp/release/logs/rc_local_push.log
+          if-no-files-found: warn
+
+  manifest:
+    needs: [plan, regression, upgrade-rollback, rc-image]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: /tmp/art
+      - name: "(d) Write the RC manifest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          ART: /tmp/art
+          OUT: /tmp/rc-manifest/RC-manifest.json
+          RC_LABEL: ${{ inputs.rc_label }}
+        run: |
+          mkdir -p /tmp/rc-manifest && ls -R /tmp/art | head -40
+          python3 scripts/release/make_manifest.py
+          python3 -c "import json; m=json.load(open('/tmp/rc-manifest/RC-manifest.json')); print(json.dumps({k: m[k] for k in ('rc_label','source','upstream_pins','verdict')}, indent=1)[:6000])"
+      - name: Upload the manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-manifest
+          path: /tmp/rc-manifest/RC-manifest.json
