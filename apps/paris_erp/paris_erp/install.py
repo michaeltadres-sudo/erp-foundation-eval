@@ -150,9 +150,24 @@ def remove_role_perms():
             frappe.delete_doc("Custom DocPerm", name, ignore_permissions=True, force=True)
 
 
+def ensure_mode_row(only_if_initialised=False):
+    """D-051 (RA-1 / RA-4): the access guard mode is stored EXPLICITLY (settings_read reads it raw; a missing row means damaged settings = enforce, nobody is the owner).
+    Install writes `audit`. The patch for an existing site writes `audit` (the value it already had) only when other PARIS Settings rows exist, i.e. the settings were
+    initialised before; a site whose settings were wiped is NOT healed silently by a migrate: the bench does that (access_control.restore_settings, logged)."""
+    from paris_erp import settings_read
+
+    if settings_read.raw("access_guard_mode") is not None:
+        return False
+    if only_if_initialised and not frappe.db.sql("select 1 from `tabSingles` where `doctype` = %s limit 1", (SETTINGS,)):
+        return False
+    frappe.db.set_single_value(SETTINGS, "access_guard_mode", "audit")
+    return True
+
+
 def after_install():
     ensure_custom_fields()
     ensure_settings_default()
+    ensure_mode_row()
     # D-032 (5): a fresh install starts in the initial setup load mode; the owner switches it off when the setup is done.
     # (Not on migrate: an existing site never gets it switched on silently.)
     from paris_erp.limits import switch_on_at_install

@@ -19,10 +19,10 @@ SETTINGS = "PARIS Settings"
 
 
 def owner_account():
-    # Before the field exists (an upgrade that has not migrated yet) the safe default applies: only Administrator.
-    if not frappe.get_meta(SETTINGS).has_field("owner_account"):
-        return None
-    return frappe.db.get_single_value(SETTINGS, "owner_account") or None
+    # D-051 (RA-3 / RA-4): read RAW (settings_read): a Property Setter or Custom Field cannot remove the designation, and damaged settings answer "nobody is the owner" (LOST).
+    from paris_erp import settings_read
+
+    return settings_read.owner()
 
 
 def stored_name(name):

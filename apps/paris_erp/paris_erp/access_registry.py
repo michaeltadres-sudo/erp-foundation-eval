@@ -72,7 +72,8 @@ _SETTINGS = [
     ("Social Login Key", "AC-SOCIAL-LOGIN"), ("LDAP Settings", "AC-LDAP"), ("Connected App", "AC-CONNECTED-APP"), ("SMS Settings", "AC-SMS-SETTINGS"),
     ("Push Notification Settings", "AC-PUSH-SETTINGS"))]
 _CUSTOMISATION = [(dt, "AC-CUSTOM-" + dt.upper().replace(" ", "-"), "any", "customisation_change",
-                   NO_INSERT if dt in ("Deleted Document",) else ("before_insert", "validate", "on_trash"), ()) for dt in (
+                   NO_INSERT if dt in ("Deleted Document",) else (("before_insert", "validate", "on_trash", "before_rename") if dt in ("Client Script", "Server Script")
+                                                                  else ("before_insert", "validate", "on_trash")), ()) for dt in (
     "Server Script", "Client Script", "Custom Field", "Property Setter", "Print Format", "Letter Head", "Notification", "Webhook", "Email Template",
     "Address Template", "Terms and Conditions", "Report", "Auto Email Report", "Scheduled Job Type", "Workflow", "Workspace", "Custom HTML Block", "Web Page",
     "Web Form", "Website Settings", "Website Script", "Website Theme", "Translation", "Log Settings", "Package Import", "Module Def", "Deleted Document",

@@ -179,9 +179,12 @@ def _owner_changes(doc, before):
     (checked in validate_settings, after the reason), raising it needs neither, and the step-up setting itself is the bench's alone."""
     from paris_erp import access_control as AC
 
+    from paris_erp import settings_read
+
     out = {}
     enforcing = AC.mode() == "enforce" and not _skip()
-    old, new = before.get("owner_account") or None, doc.get("owner_account") or None
+    # D-051 RA-1 / RA-3: the stored values of the three guard switches are read RAW (settings_read): a field type changed by a Property Setter must not change what "before" says
+    old, new = settings_read.owner() or None, doc.get("owner_account") or None
     if old != new:
         user = frappe.session.user
         if (not same_user(user, old)) if old else (not same_user(user, "Administrator")):
@@ -192,11 +195,11 @@ def _owner_changes(doc, before):
             if AC._stepup_needed():
                 AC._refuse_direct("AC-STEPUP", "change of PARIS Settings: owner_account", why="step-up required")
         out["owner_account"] = [old, new]
-    old_s = 1 if before.get("stepup_required") in (None, "") else cint(before.get("stepup_required"))
+    old_s = 1 if settings_read.stepup_required() else 0
     new_s = 1 if doc.get("stepup_required") in (None, "") else cint(doc.get("stepup_required"))
     if old_s != new_s:
         _refuse_owner(_("Changing the step-up setting (the bench does that: docs/PARIS_WP3_ROLLBACK.md)"))
-    old_m, new_m = before.get("access_guard_mode") or "audit", doc.get("access_guard_mode") or "audit"
+    old_m, new_m = settings_read.mode(), doc.get("access_guard_mode") or "audit"
     if old_m != new_m:
         # D-046 WP3: switching the access guard on, and back to audit (the rollback), is the owner's decision, with a reason like any PARIS limit
         if not is_owner(frappe.session.user):

@@ -250,12 +250,18 @@ jobs:
           n=0
           for f in tests/paris/d041_suite_*.py; do
             [ -e "$f" ] || continue
+            case "$f" in *repairA*) continue;; esac   # D-051: the repair round A suite has its own step below (it also runs when regression=no)
             case "$f" in *wp3*) m=enforce;; *) m=audit;; esac   # WP1 / WP2 / WP2b document audit-only behaviour (would_refuse rows); WP3 is the enforcement suite
             $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': '$m', 'reason': 'CI mode for $f'}" | tail -1
             n=$((n+1)); echo "INFO paris_d041 running $f in mode $m"; python3 "$f" || rc=1
           done
           echo "INFO paris_d041 suites found: $n"
           [ -z "${rc:-}" ]
+      - name: "D-051 / D-052 repair round A suite (tests/paris/d041_suite_repairA.py, mode enforce)"
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI mode for the repair round A suite'}" | tail -1
+          python3 tests/paris/d041_suite_repairA.py
       - name: Independent review A attacks (tests/paris/reviewA_attacks.py, paris-reviewA only)
         if: always()
         env:

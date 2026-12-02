@@ -103,10 +103,25 @@ def _norm(fieldtype, v):
     return cstr(v)
 
 
+def stored_row(doctype, name):
+    """RA-2: the stored row read by one SELECT * of the table (query builder): it can only return real columns (frappe.db.get_value(..., "*") expands the meta, and a virtual
+    Custom Field in the meta is a column that does not exist)."""
+    if not isinstance(doctype, str) or not isinstance(name, str):
+        return {}
+    table = frappe.qb.DocType(doctype)
+    rows = frappe.qb.from_(table).select("*").where(table.name == name).run(as_dict=True)
+    return rows[0] if rows else {}
+
+
+def _real_columns(doctype):
+    """The fields of the doctype that are columns of its table (RA-2: never a virtual field, never a layout field)."""
+    return [c for c in frappe.get_meta(doctype).get_valid_columns() if c not in META_CHILD_FIELDS]
+
+
 def changed_parts(doc):
     """Everything in `doc` that differs from the stored record: field names, and table fields whose rows differ. The allow-list is applied by the caller."""
     meta = frappe.get_meta(doc.doctype)
-    stored = frappe.db.get_value(doc.doctype, doc.name, "*", as_dict=True) or {}
+    stored = stored_row(doc.doctype, doc.name)
     changed = []
     for col, old in stored.items():
         df = meta.get_field(col)
@@ -118,7 +133,9 @@ def changed_parts(doc):
     if doc.get("new_password"):
         changed.append("new_password")
     for df in meta.get_table_fields():
-        cols = [f.fieldname for f in frappe.get_meta(df.options).fields if f.fieldtype not in NO_VALUE_TYPES and f.fieldtype not in frappe.model.table_fields]
+        real = set(_real_columns(df.options))
+        cols = [f.fieldname for f in frappe.get_meta(df.options).fields if f.fieldtype not in NO_VALUE_TYPES and f.fieldtype not in frappe.model.table_fields
+                and f.fieldname in real and not f.get("is_virtual")]
         new = [tuple(_norm("Data", r.get(c)) for c in cols) for r in doc.get(df.fieldname) or []]
         rows = frappe.get_all(df.options, filters={"parent": doc.name, "parenttype": doc.doctype, "parentfield": df.fieldname}, fields=cols, order_by="idx", limit_page_length=0)
         old = [tuple(_norm("Data", r.get(c)) for c in cols) for r in rows]

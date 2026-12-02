@@ -27,7 +27,14 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 
 # D-046 WP3: the rules that REFUSE when PARIS Settings.access_guard_mode = enforce (the owner's list: users, roles, Role / Module Profiles, User Permissions, Custom DocPerms,
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
-ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE"})
+ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
+                      "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT"})       # D-051 RA-6: the two doctypes whose purpose is to run code in a signed-in user's session
+# D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
+# and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
+PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
+                      "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "OAuth Bearer Token", "OAuth Authorization Code")
+PROTECTED_CUSTOMISATION = {"AC-CUSTOM-PROPERTY-SETTER": "doc_type", "AC-CUSTOM-CUSTOM-FIELD": "dt"}
+HARD_DOCTYPES = ("PARIS Settings",)          # AC-SETTINGS-PROTECTED: never deleted or renamed through a request or a job, by anybody
 MODES = ("audit", "enforce")
 MODE_FIELD = "access_guard_mode"
 # Whitelisted methods only the owner may call (design C.2 "Method layer", identity part): the names live in guarded_methods (pure data, read by hooks.py)
@@ -74,11 +81,10 @@ class AccessRefused(frappe.PermissionError):
 
 
 def mode():
-    """"enforce" only when PARIS Settings.access_guard_mode says so; anything else (unset, unknown, unreadable) is the audit-only behaviour of WP2."""
-    try:
-        return "enforce" if frappe.db.get_single_value("PARIS Settings", MODE_FIELD) == "enforce" else "audit"
-    except Exception:  # noqa: BLE001
-        return "audit"
+    """"enforce" unless PARIS Settings holds exactly the row `audit` (settings_read.mode: raw, strict; unknown, unreadable or missing is enforce; D-051 RA-1)."""
+    from paris_erp import settings_read
+
+    return settings_read.mode()
 
 
 def set_mode(mode, reason=None):
@@ -91,7 +97,9 @@ def set_mode(mode, reason=None):
         raise ValueError(f"mode must be one of {MODES}")
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("set_mode is for the bench console only")
-    old = frappe.db.get_single_value("PARIS Settings", MODE_FIELD) or "audit"
+    from paris_erp import settings_read
+
+    old = settings_read.raw(MODE_FIELD) or "enforce"
     frappe.db.set_single_value("PARIS Settings", MODE_FIELD, mode)
     try:
         os_user = getpass.getuser()
@@ -102,6 +110,35 @@ def set_mode(mode, reason=None):
                   sensitivity="owner", outcome="allowed", rule="AC-MODE", route="bench")
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"mode": mode, "was": old, "os_user": os_user}
+
+
+def restore_settings(reason=None):
+    """The bench recovery of damaged PARIS Settings (state LOST: the mode row is missing): `bench --site <site> execute paris_erp.access_control.restore_settings`.
+    Callable from the bench console only (not whitelisted). Writes the explicit mode row `enforce` (never lowers) and an empty owner designation (the D-033 bootstrap; the owner
+    designates himself again, with a reason), and logs one row naming the OS user. Rows that exist are left as they are. Returns what it wrote."""
+    import getpass
+    import os
+
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("restore_settings is for the bench console only")
+    from paris_erp import settings_read
+
+    wrote = {}
+    if settings_read.raw(MODE_FIELD) is None:
+        frappe.db.set_single_value("PARIS Settings", MODE_FIELD, "enforce")
+        wrote[MODE_FIELD] = "enforce"
+    if settings_read.raw("owner_account") is None:
+        frappe.db.set_single_value("PARIS Settings", "owner_account", "")
+        wrote["owner_account"] = ""
+    try:
+        os_user = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        os_user = os.environ.get("USER") or "unknown"
+    audit_log.log("access_mode_change", "PARIS Settings", "PARIS Settings", reason=reason or "PARIS Settings restored from the bench console", branch="(access control)",
+                  details={"control": "settings restore", "os_user": os_user, "before": {"settings": "damaged"}, "after": dict(wrote)}, sensitivity="owner", outcome="allowed",
+                  rule="AC-SETTINGS-PROTECTED", route="bench")
+    frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return {"wrote": wrote, "os_user": os_user}
 
 
 # ---------------------------------------------------------------------------------------------------------------- who is who
@@ -122,6 +159,18 @@ def sensitive(user):
 
 def _auth_method():
     return audit_log.auth_method()
+
+
+def enforced(rule, doc=None):
+    """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1)."""
+    if rule.rule_id in ENFORCED:
+        return True
+    field = PROTECTED_CUSTOMISATION.get(rule.rule_id)
+    if field and doc is not None:
+        protected = {key(d) for d in PROTECTED_DOCTYPES}
+        stored = owner_guard.stored_row(doc.doctype, doc.name).get(field) if not doc.is_new() else None
+        return key(doc.get(field)) in protected or key(stored) in protected
+    return False
 
 
 def _owner_himself():
@@ -206,7 +255,7 @@ def _stored(doc):
         return {}
     if frappe.get_meta(doc.doctype).issingle:
         return frappe.db.get_singles_dict(doc.doctype) or {}
-    return frappe.db.get_value(doc.doctype, doc.name, "*", as_dict=True) or {}
+    return owner_guard.stored_row(doc.doctype, doc.name)
 
 
 def _changed(doc, harmless=(), fields=None):
@@ -317,7 +366,7 @@ def decide(doc, rule, op, fields):
     if rule.kind == "user" and op == "update" and same_user(doc.name, frappe.session.user) and set(fields) <= {"new_password"} and not sensitive(doc.name):
         return True, "self-service"      # a sensitive account changes his own password through update_password with the old password, never through a document save
     if _owner_himself():
-        if rule.rule_id in ENFORCED and _stepup_needed():
+        if enforced(rule, doc) and _stepup_needed():
             return False, "step-up required"          # D-047 WP3b: the owner's security change needs a code entered in this session in the last ten minutes
         return True, "owner"
     if _owner_job():
@@ -356,8 +405,18 @@ def _event_for(rule, op, fields, who):
     return rule.event
 
 
+def _hard_rule(doc, method):
+    """RA-4 (AC-SETTINGS-PROTECTED): PARIS Settings holds the mode and the owner designation. Deleting it (frappe.delete_doc on a Single removes every row) or renaming it is
+    refused for EVERYBODY on every request and job (owner and Administrator included, whatever the mode); the bench console, install / migrate / uninstall are the only ways."""
+    if owner_guard._skip() or owner_guard._console():
+        return
+    _refuse_direct("AC-SETTINGS-PROTECTED", f"{'delete' if method == 'on_trash' else 'rename'} of {doc.doctype}", doc.doctype, why="never through a request or a job")
+
+
 def guard(doc, method=None, *args, **kwargs):
     """The doc_events["*"] entry point. Raises AccessRefused only in enforce mode for an enforced rule; a fault of its own never stops a save."""
+    if method in ("on_trash", "before_rename") and getattr(doc, "doctype", None) in HARD_DOCTYPES:
+        return _hard_rule(doc, method)
     rule = RULES.get(key(getattr(doc, "doctype", None)))
     if rule is None or method not in rule.events or method == "after_rename":
         return
@@ -408,7 +467,7 @@ def _guard(doc, method, rule):
         event = _event_for(rule, op, fields, why)
         audit_log.log(event, *ref, reason=f"{rule.rule_id}: {op} by {why}", branch="(access control)", details=dict(details, via=why), outcome="allowed", **common)
         return
-    if not (mode() == "enforce" and rule.rule_id in ENFORCED):
+    if not (mode() == "enforce" and enforced(rule, doc)):
         details = dict(details, would_refuse="the owner only (enforcement not active for this rule)", mode=mode(), context=_context())
         audit_log.defer("access_would_refuse", *ref, reason=f"{rule.rule_id}: {op} would be refused (owner only)", branch="(access control)", details=details,
                         extra=dict(common, outcome="would_refuse"))
@@ -482,6 +541,8 @@ def _refuse_direct(rule_id, action, target=None, why="the owner only"):
         from paris_erp import stepup
 
         frappe.throw(stepup.message("lower_mode" if "(lower_mode)" in why else None), AccessRefused)
+    if rule_id == "AC-SETTINGS-PROTECTED":
+        frappe.throw(_("[ACCESS_SETTINGS_PROTECTED] {0}: {1} is not done through the application; it is a server (bench) act.").format(rule_id, action), AccessRefused)
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action), AccessRefused)
 
 

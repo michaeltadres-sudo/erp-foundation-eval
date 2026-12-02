@@ -54,12 +54,10 @@ def ticket_ttl():
 
 
 def required():
-    """PARIS Settings.stepup_required (default 1); only the bench can lower it (set_stepup_required)."""
-    try:
-        v = frappe.db.get_single_value(SETTINGS, "stepup_required")
-    except Exception:  # noqa: BLE001
-        return True
-    return v is None or v == "" or cint(v) == 1
+    """PARIS Settings.stepup_required (default 1); only the bench can lower it (set_stepup_required). Read raw: exactly the row "0" switches it off (D-051)."""
+    from paris_erp import settings_read
+
+    return settings_read.stepup_required()
 
 
 def fingerprint():
@@ -215,7 +213,7 @@ def set_stepup_required(value, reason=None):
 
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("set_stepup_required is for the bench console only")
-    old = 1 if frappe.db.get_single_value(SETTINGS, "stepup_required") in (None, "") else cint(frappe.db.get_single_value(SETTINGS, "stepup_required"))
+    old = 1 if required() else 0
     new = 1 if cint(value) else 0
     frappe.db.set_single_value(SETTINGS, "stepup_required", new)
     try:
