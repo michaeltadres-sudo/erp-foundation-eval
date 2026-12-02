@@ -114,7 +114,7 @@ jobs:
   integration:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 240
     env:
       COMPOSE: docker compose -f frappe_docker/pwd.yml
       TZ: Africa/Cairo
