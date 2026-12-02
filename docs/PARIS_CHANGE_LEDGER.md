@@ -154,6 +154,8 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | WP3b-L1 | Known limit: a copy of the owner's cookie used from the same address and same client string within 10 min after a code inherits it (binding is session+address+client, not a device key) | D-047 | — | INFO SU04c | Review A | OPEN (accepted limit, for review) |
 | WP3b-L2 | Stolen session can send 5 wrong codes and lock the owner's step-up for 10 min (denial of service; bench reset documented) | D-047 | — | — | Review A | OPEN (accepted limit, for review) |
 | AUD-HMAC | Audit hash is plain sha256: a row inserted by raw SQL/DB access before the next seal is sealed as genuine (insertions undetected; edits/deletes detected). Option: keyed HMAC with key outside the DB | — | — | — | OWNER DECISION |
+| CI-1 | Integration CI: full regression on paris-integration, upgrade-from-previous-build test, rollback test, RC manifest, pinned RC image build (D-053) | D-053 | — | — | — | IN PROGRESS (side branch paris-ci) |
+| CI-2 | Production transfer runbook + staging rehearsal incl. backup/restore (D-053 §7) | D-053 | — | — | — | DESIGNED, not started |
 | ARCH-7 | Company figures protection: Property Setter vs class override duplication | D-039 #7 | — | — | — | DEFERRED |
 | ARCH-8 | Split api/pos.py and paris_pos.js | D-039 #8 | — | — | — | DEFERRED |
 | ARCH-9 | Return loyalty via Loyalty Point Entry doctype instead of raw SQL | D-039 #9 | — | — | — | DEFERRED (separate project, full financial tests) |
@@ -185,6 +187,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 2 Dec 2026 | D-053 CI/RC design; CI-1 started, CI-2 designed |
 | 2 Dec 2026 | D-052 decisions recorded; Repair Round A implementation started |
 | 2 Dec 2026 | D-051 Repair Round A: RA-1..RA-13 in scope; rollback point paris-rollback-repairA = 02df311 |
 | 1 Dec 2026 | Review A NOT READY (run 46669461551): RA-1..RA-13 open; test-change audit all PASS; VER-L01 verified; awaiting Michael before any fix |
