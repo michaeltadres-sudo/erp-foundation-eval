@@ -664,7 +664,10 @@ def sec_browser(secret):
             page.wait_for_selector(".modal.show input[data-fieldname='otp']", timeout=30000)
             page.fill(".modal.show input[data-fieldname='otp']", code(secret))
             page.press(".modal.show input[data-fieldname='otp']", "Tab")          # a Frappe control takes its value on change/blur
-            page.evaluate("() => { document.querySelector('.modal.show .btn-modal-primary').click(); }")
+            info("RA13 dialog before submit: " + json.dumps(page.evaluate("() => ({title: (cur_dialog && cur_dialog.title) || null, values: cur_dialog && cur_dialog.get_values ? Object.keys(cur_dialog.get_values() || {}) : null, otp_len: ((cur_dialog && cur_dialog.get_value && cur_dialog.get_value('otp')) || '').length, buttons: Array.from(document.querySelectorAll('.modal.show .modal-footer button')).map(b => b.className + ':' + b.innerText)})")))
+            page.on("console", lambda m_: info(f"RA13 console {m_.type}: {m_.text[:200]}") if m_.type in ("error", "warning") else None)
+            page.on("pageerror", lambda e_: info(f"RA13 pageerror: {str(e_)[:300]}"))
+            page.click(".modal.show .modal-footer .btn-primary, .modal.show .btn-modal-primary", timeout=15000)
             for _ in range(30):
                 time.sleep(1)
                 if enabled_of(VICTIM) == "0":
