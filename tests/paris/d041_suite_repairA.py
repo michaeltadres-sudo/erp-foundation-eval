@@ -369,6 +369,32 @@ def sec_ra2(secret):
         bench("frappe.installer.update_site_config", args=["paris_ci_mode", 0])
         restore_victim()
 
+# ---------------------------------------------------------------------------------------------------------------- RA-9
+def sec_ra9():
+    since = now_stamp()
+    names = ["N" * 140, "N" * 141, "N" * 191, "N" * 1000]
+    bench("paris_erp.audit_log.selftest_flush", args=[names], kwargs={"bad_index": 2})
+    time.sleep(1)
+    rows = [x for x in rows_since(since, rule="AC-SELFTEST")]
+    by_i = {}
+    for x in rows:
+        d = json.loads(x.get("details") or "{}")
+        by_i[d.get("i", "minimal")] = x
+    R.check("RA9_names_of_140_141_191_and_1000_characters_leave_a_row_each",
+            {"rows": len(rows), "lengths of reference_name": sorted(len(x.get("reference_name") or "") for x in rows if x.get("reference_name"))},
+            {"rows": 4, "lengths of reference_name": [100, 140, 140, 140]})
+    R.check("RA9_a_deliberately_unwritable_row_does_not_take_the_others_with_it_and_leaves_a_minimal_row",
+            {"others written": sorted(k for k in by_i if k != "minimal"), "minimal row has the write error": "write_error" in (rows[0].get("details") or "") or any("write_error" in (x.get("details") or "") for x in rows)},
+            {"others written": [0, 1, 3], "minimal row has the write error": True})
+    v = bench_json("paris_erp.audit_chain.verify_day")
+    R.check("RA9_the_hash_of_every_fitted_row_verifies", {"bad_hash": v.get("bad_hash") if isinstance(v, dict) else v}, {"bad_hash": []})
+    # through a real refusal path: a request layer refusal with a very long method name
+    since = now_stamp()
+    r = CTX["sm2"].post(f"{URL}{M}frappe.core.doctype.user.user.generate_keys" + "x" * 300, data={"user": VICTIM}, timeout=60)
+    time.sleep(1)
+    info(f"RA9 long method name: HTTP {r.status_code}")
+    R.check("RA9_the_site_still_answers_after_a_refusal_with_a_long_name", CTX["sm2"].get(f"{URL}/api/resource/ToDo?limit_page_length=1", timeout=60).status_code, 200)
+
 
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
@@ -385,7 +411,7 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     CTX["own"] = stepped(secret)
     R.check("RA02_every_actor_signs_in_and_the_owner_steps_up", {"owner": bool(CTX["own"]), "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])}, {"owner": True, "sm2": True, "acc": True})
-    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret))]
+    sections = [("ra134", lambda: sec_ra134(secret)), ("ra2", lambda: sec_ra2(secret)), ("ra9", sec_ra9)]
     for name, fn in sections:
         try:
             fn()

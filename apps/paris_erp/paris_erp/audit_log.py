@@ -86,6 +86,31 @@ def context():
     return {"auth_method": auth_method(), "route": route(), "ip": (getattr(frappe.local, "request_ip", None) or None), "request_id": request_id()}
 
 
+def _fit(values):
+    """RA-9: every text column of the row is cut to the length of its column BEFORE the row is built and hashed: a name longer than 140 characters (a Data / Link / Dynamic Link /
+    Select column) no longer makes the insert fail, and the hash is of what is stored."""
+    try:
+        meta = frappe.get_meta("PARIS Audit Log")
+        type_map = getattr(frappe.db, "type_map", {}) or {}
+    except Exception:  # noqa: BLE001
+        meta, type_map = None, {}
+    for fieldname, v in list(values.items()):
+        if not isinstance(v, str):
+            continue
+        df = meta.get_field(fieldname) if meta else None
+        limit = None
+        if df is not None:
+            kind = type_map.get(df.fieldtype)
+            if kind and kind[0] == "varchar":
+                limit = int(df.length or kind[1] or 140)
+        elif fieldname in ("event", "user", "reference_doctype", "reference_name", "pos_profile", "branch", "actor", "acting_as", "auth_method", "ip", "request_id", "target_doctype",
+                           "target_name", "target_user", "sensitivity", "outcome", "rule", "derived_from"):
+            limit = 140
+        if limit and len(v) > limit:
+            values[fieldname] = v[:limit]
+    return values
+
+
 def log(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None, target_doctype=None,
         target_name=None, target_user=None, sensitivity=None, outcome=None, rule=None, derived_from=None, route=None):
     from paris_erp.audit_chain import content_hash
@@ -97,7 +122,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
         details = dict(details or {}, impersonated_by=real, acting_as=user)
         acting_as, user = user, real
     ctx = context()
-    doc = frappe.get_doc({
+    doc = frappe.get_doc(_fit({
         "doctype": "PARIS Audit Log", "event": event, "user": user,
         "roles": ", ".join(sorted(r for r in frappe.get_roles(user) if r not in ("All", "Guest", "Desk User")))[:1000],
         "reference_doctype": reference_doctype, "reference_name": reference_name, "pos_profile": pos_profile or None,
@@ -106,7 +131,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
         "actor": user, "acting_as": acting_as, "auth_method": ctx["auth_method"], "route": (route or ctx["route"])[:500], "ip": ctx["ip"], "request_id": ctx["request_id"],
         "target_doctype": (target_doctype or reference_doctype or None), "target_name": (cstr(target_name or reference_name)[:140] or None), "target_user": target_user or None,
         "sensitivity": sensitivity or sensitivity_of(event),
-        "outcome": outcome or ("refused" if event.endswith("_refused") else "allowed"), "rule": (cstr(rule)[:140] or None), "derived_from": (cstr(derived_from)[:140] or None)})
+        "outcome": outcome or ("refused" if event.endswith("_refused") else "allowed"), "rule": (cstr(rule)[:140] or None), "derived_from": (cstr(derived_from)[:140] or None)}))
     doc.row_hash = content_hash("PARIS Audit Log", doc)
     doc.flags.ignore_permissions = True
     doc.flags.ignore_links = True       # the logged document may be one being inserted in this same transaction
@@ -153,20 +178,66 @@ def write_row(row):
 
 
 def flush_deferred(response=None, request=None):
+    """RA-9: the deferred rows are written ONE BY ONE, each in its own savepoint: a row that cannot be written never takes the others with it, and it is replaced by a minimal row
+    (event, rule, outcome, the first 100 characters of the names, the write error) so that a refusal is never recorded as nothing."""
     pend = getattr(frappe.local, "paris_deferred_logs", None)
     if not pend:
         return
     frappe.local.paris_deferred_logs = []
-    try:
-        for p in pend:
-            user = frappe.session.user
+    for n, p in enumerate(pend):
+        user = frappe.session.user
+        point = f"paris_audit_row_{n}"
+        try:
+            frappe.session.user = p["user"]          # the log row names the person who tried
             try:
-                frappe.session.user = p["user"]          # the log row names the person who tried
+                frappe.db.savepoint(point)
                 log(p["event"], p["reference_doctype"], p["reference_name"], reason=p["reason"], pos_profile=p["pos_profile"],
                     branch=p["branch"], details=p["details"], **(p.get("extra") or {}))
-            finally:
-                frappe.session.user = user
+            except Exception as exc:  # noqa: BLE001
+                _minimal_row(p, exc, point)
+        finally:
+            frappe.session.user = user
+    try:
         frappe.db.commit()  # nosemgrep: the record of a refused attempt survives the refusal
-    except Exception:
+    except Exception:  # noqa: BLE001
         frappe.db.rollback()
+        frappe.log_error(title="PARIS Audit Log: deferred rows not committed")
+
+
+def _minimal_row(p, exc, point):
+    """The row that could not be written, as a minimal row that can (names cut to 100 characters, no free text of the original)."""
+    try:
+        frappe.db.rollback(save_point=point)
+    except Exception:  # noqa: BLE001
+        pass
+    extra = p.get("extra") or {}
+    try:
+        frappe.db.savepoint(point + "m")
+        log(p["event"], cstr(p["reference_doctype"])[:100] or None, cstr(p["reference_name"])[:100] or None, reason=cstr(p["reason"])[:300] or None, branch=p.get("branch"),
+            details={"write_error": f"{type(exc).__name__}: {cstr(exc)[:200]}", "original_name_length": len(cstr(p["reference_name"])), "rule": extra.get("rule"), "outcome": extra.get("outcome"),
+                     "before": {"row": "could not be written as built"}, "after": {"row": "written minimal"}},
+            sensitivity=None, outcome=(extra.get("outcome") if extra.get("outcome") in ("allowed", "refused", "would_refuse", "error") else None), rule=extra.get("rule"),
+            route=extra.get("route"))
+    except Exception:  # noqa: BLE001
+        try:
+            frappe.db.rollback(save_point=point + "m")
+        except Exception:  # noqa: BLE001
+            pass
         frappe.log_error(title="PARIS Audit Log: deferred row not recorded")
+
+
+def selftest_flush(names, bad_index=None):
+    """Bench-only CI helper (RA-9): queues one refusal row per name (names of any length) as a request would, one of them deliberately unwritable (an invalid sensitivity), and flushes
+    them. Returns how many rows the batch had."""
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("selftest_flush is for the bench console only")
+    was = frappe.flags.in_test
+    frappe.flags.in_test = True            # defer() queues in memory instead of enqueueing a job when there is no request
+    try:
+        for i, n in enumerate(names):
+            defer("access_refused", "(method)", n, reason=f"selftest row {i}", branch="(audit selftest)", details={"i": i, "name_length": len(n)},
+                  extra=dict(target_doctype="(method)", target_name=n, sensitivity="bogus" if i == bad_index else "sensitive", rule="AC-SELFTEST", outcome="refused", route="selftest"))
+        flush_deferred()
+    finally:
+        frappe.flags.in_test = was
+    return len(names)
