@@ -42,9 +42,10 @@ P4, P5 = f"POC BR4 {TAG}", f"POC BR5 {TAG}"
 CUST = "TEST Walk-in Customer"
 REASON_OUT = f"POC Petty {TAG}"
 RATE = 123.45                       # the distinctive purchase price
-QTY = 10
-TARGETS = {round(RATE, 2): "unit purchase price 123.45", round(RATE * QTY, 2): "purchase total 1234.50 (10 x 123.45)",
-           round(RATE * (QTY - 1), 2): "stock value 1111.05 (9 x 123.45)"}
+QTY, QTY5 = 10, 5                  # 10 bought into BR4, 5 into BR5, on one receipt / invoice
+TARGETS = {round(RATE, 2): "unit purchase price 123.45", round(RATE * (QTY + QTY5), 2): "purchase total 1851.75 (15 x 123.45)",
+           round(RATE * QTY, 2): "BR4 stock value 1234.50 (10 x 123.45)", round(RATE * (QTY - 1), 2): "BR4 stock value 1111.05 (9 x 123.45)",
+           round(RATE * QTY5, 2): "BR5 stock value 617.25 (5 x 123.45)"}
 ITEM = f"POC-RA15-{TAG}"
 today = datetime.date.today().isoformat()
 SS = {}
@@ -62,7 +63,7 @@ def clean(x, n=400):
 
 def check(cid, verdict, account, path, evidence):
     COUNT[verdict] = COUNT.get(verdict, 0) + 1
-    print(f"CHECK paris_poc {cid}={verdict} account={account} path={path} evidence={clean(evidence, 900)}", flush=True)
+    print(f"CHECK paris_poc {cid}={verdict} account={account} path={path} evidence={clean(evidence, 1800)}", flush=True)
 
 
 def now(delta=0):
@@ -189,6 +190,10 @@ def setup():
     exp_parent = get_list("Account", ["name"], {"company": COMPANY, "is_group": 1, "account_name": "Indirect Expenses"})[0]["name"]
     acc = f"POC Cash Out {TAG} - {ABBR}"
     step("expense account", lambda: admin_insert({"doctype": "Account", "account_name": f"POC Cash Out {TAG}", "parent_account": exp_parent, "company": COMPANY})["name"])
+    diff_acc = f"POC Cash Difference {TAG} - {ABBR}"
+    step("cash difference account", lambda: admin_insert({"doctype": "Account", "account_name": f"POC Cash Difference {TAG}", "parent_account": exp_parent,
+                                                          "company": COMPANY})["name"])
+    step("company cash difference account (closing needs it)", lambda: admin_put(f"Company/{COMPANY}", {"paris_cash_difference_account": diff_acc})["name"])
     step("cash move reason", lambda: admin_insert({"doctype": "PARIS Cash Move Reason", "reason_name": REASON_OUT, "company": COMPANY, "account": acc,
                                                    "direction": "Out", "enabled": 1})["name"])
     for name, w, users in ((P4, W4, [CASH4, MGR4]), (P5, W5, [CASH5])):
@@ -210,9 +215,10 @@ def setup():
     sup = get_list("Supplier", ["name"], {"supplier_name": "TEST Supplier 1"})
     CTX["supplier"] = sup[0]["name"] if sup else None
     bp_before = get_list("Item Price", ["name", "price_list_rate"], {"item_code": ITEM, "price_list": "Standard Buying"})
-    pr = step("purchase receipt 10 x 123.45 into BR4", lambda: admin_insert({
+    pr = step("purchase receipt 10 x 123.45 into BR4 and 5 x 123.45 into BR5", lambda: admin_insert({
         "doctype": "Purchase Receipt", "supplier": CTX["supplier"], "company": COMPANY, "posting_date": today, "set_warehouse": W4, "currency": "EGP",
-        "buying_price_list": "Standard Buying", "items": [{"item_code": ITEM, "qty": QTY, "rate": RATE, "warehouse": W4}], "docstatus": 1})["name"])
+        "buying_price_list": "Standard Buying", "items": [{"item_code": ITEM, "qty": QTY, "rate": RATE, "warehouse": W4},
+                                                          {"item_code": ITEM, "qty": QTY5, "rate": RATE, "warehouse": W5}], "docstatus": 1})["name"])
     CTX["pr"] = pr
     if pr:
         def mk_pi():
@@ -327,9 +333,12 @@ def mgr_reads():
     return out
 
 
+def opened(v):
+    """A read that gave something: an HTTP 2xx on a document, or a list with rows."""
+    return (isinstance(v, str) and v.startswith("ok")) or (isinstance(v, int) and v > 0)
+
+
 def ra14(mode):
-    baseline_reads = mgr_reads()
-    info(f"RA14 {mode} baseline reads of BR5 by {MGR4} (no authority): {baseline_reads}")
     for actor, key in ((SM2, "sm2"), (ADMIN, "admin")):
         sess = SS[key]
         pre = f"RA14_{mode}_{key}"
@@ -338,6 +347,8 @@ def ra14(mode):
         mv = pending_move(520)
         base = api(SS["mgr4"], "approve_cash_move", cash_move=mv) if mv else (False, "no pending move")
         info(f"{pre} baseline approval of {mv} by {MGR4}: {base}")
+        baseline_reads = mgr_reads()
+        info(f"{pre} baseline reads of BR5 by {MGR4} (no authority enabled): {baseline_reads}")
         # ---- create
         since = bench("frappe.utils.now")
         reason = f"TEST {key} grants BR5 cover to the BR4 manager {mode} {TAG} {secrets.token_hex(2)}"
@@ -357,7 +368,7 @@ def ra14(mode):
               f"journal entry {je}; cross_branch_approval rows {[(x['name'], x['user'], x['branch'], 'authority ' + str(json.loads(x['details'] or '{}').get('authority'))) for x in cba]}")
         # ---- effect on reads: does the authority give read / write on BR5's documents?
         with_reads = mgr_reads() if name else {}
-        widened = {k: (baseline_reads.get(k), v2) for k, v2 in with_reads.items() if v2 != baseline_reads.get(k)}
+        widened = {k: (baseline_reads.get(k), v2) for k, v2 in with_reads.items() if opened(v2) and not opened(baseline_reads.get(k))}
         v = "PROVEN" if widened else ("NOT-PROVEN" if name else "INCONCLUSIVE")
         check(f"{pre}_grant_widens_BR4_manager_reads_of_BR5_documents", v, MGR4,
               "GET /api/resource/<doctype>/<BR5 doc> and frappe.client.get_list(pos_profile=BR5) for Sales Invoice, POS Closing / Opening Entry, PARIS Cash Move, Bin",
@@ -424,6 +435,14 @@ def leak_check(cid, account, path, resp_fn, extract=None):
         body = r.json()
     except ValueError:
         body = None
+    if r.status_code >= 500:
+        tb = ""
+        try:
+            tb = clean(json.loads((body or {}).get("exc") or "[]")[-1][-700:], 700)
+        except Exception:  # noqa: BLE001
+            pass
+        check(cid, "INCONCLUSIVE", account, path, f"server error {status}: {clean(r.text, 160)} ... {tb}")
+        return
     if r.status_code >= 400 or body is None:
         check(cid, "NOT-PROVEN", account, path, f"refused or empty: {status} {clean(r.text, 220)}")
         return
@@ -502,13 +521,13 @@ def ra15(mode):
                                                                        "fields": json.dumps(["warehouse", "actual_qty", "incoming_rate", "valuation_rate", "stock_value"])}))
         leak_check(f"{pre}_4c_report_stock_balance", user, f"frappe.desk.query_report.run 'Stock Balance' [{roles}]",
                    p(f"{URL}{M}frappe.desk.query_report.run", {"report_name": "Stock Balance", "ignore_prepared_report": 1, "filters": json.dumps({
-                       "company": COMPANY, "from_date": today, "to_date": today, "item_code": code, "valuation_field_type": "Currency"})}),
+                       "company": COMPANY, "from_date": today, "to_date": today, "item_code": [code], "valuation_field_type": "Currency"})}),
                    lambda b: report_rows_for_item(b.get("message"), code))
         leak_check(f"{pre}_4d_report_stock_ledger", user, f"frappe.desk.query_report.run 'Stock Ledger' [{roles}]",
                    p(f"{URL}{M}frappe.desk.query_report.run", {"report_name": "Stock Ledger", "ignore_prepared_report": 1, "filters": json.dumps({
-                       "company": COMPANY, "from_date": today, "to_date": today, "item_code": code, "valuation_field_type": "Currency"})}),
+                       "company": COMPANY, "from_date": today, "to_date": today, "item_code": [code], "valuation_field_type": "Currency"})}),
                    lambda b: report_rows_for_item(b.get("message"), code))
-        for w, lab in ((W4, "own_branch"), (wh("TEST-WH-MAIN"), "other_warehouse")):
+        for w, lab in ((W4, "BR4"), (W5, "BR5_other_branch")):
             leak_check(f"{pre}_4e_get_valuation_rate_{lab}", user, f"erpnext.stock.get_item_details.get_valuation_rate(item, company, {w}) [{roles}]",
                        p(f"{URL}{M}erpnext.stock.get_item_details.get_valuation_rate", {"item_code": code, "company": COMPANY, "warehouse": w}))
         leak_check(f"{pre}_4f_stock_reco_get_stock_balance_for", user, f"erpnext...stock_reconciliation.get_stock_balance_for [{roles}]",
@@ -518,6 +537,9 @@ def ra15(mode):
             leak_check(f"{pre}_4g_own_sales_invoice_line_incoming_rate", user, f"GET /api/resource/Sales Invoice/<BR4 sale of the probe> items[].incoming_rate [{roles}]",
                        g(f"{URL}/api/resource/Sales Invoice/{CTX['si4']}"),
                        lambda b: [{k: it.get(k) for k in ("item_code", "rate", "incoming_rate", "valuation_rate")} for it in (b.get("data") or {}).get("items") or []])
+            leak_check(f"{pre}_4h_own_sales_invoice_desk_form", user, f"GET frappe.desk.form.load.getdoc Sales Invoice <BR4 sale> items[].incoming_rate [{roles}]",
+                       g(f"{URL}{M}frappe.desk.form.load.getdoc", params={"doctype": "Sales Invoice", "name": CTX["si4"]}),
+                       lambda b: [{k: it.get(k) for k in ("item_code", "rate", "incoming_rate")} for d in b.get("docs") or [] for it in d.get("items") or []])
         else:
             check(f"{pre}_4g_own_sales_invoice_line_incoming_rate", "INCONCLUSIVE", user, "GET Sales Invoice", "the BR4 sale of the probe item was not made (setup)")
 
