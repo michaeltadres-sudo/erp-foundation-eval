@@ -185,7 +185,11 @@ def audit_since(since, ref_doctype=None, ref_name=None, extra=""):
     return sql(q + extra + " order by creation", v)
 
 
+SEEN_ROWS = set()
+
+
 def rows_txt(rows):
+    SEEN_ROWS.update(x["name"] for x in rows)
     return [(x["name"], x["event"], "user=" + str(x["user"]), "actor=" + str(x.get("actor")), "auth=" + str(x.get("auth_method")), clean(x.get("route"), 70), x.get("outcome"),
              x.get("rule")) for x in rows]
 
@@ -616,12 +620,15 @@ def new_a2_2(mode):
                                                                                                                               for u in cur + [CASH5]]}})},
                      lambda: tagof(SS["sm2"].put(f"{URL}/api/resource/POS Profile/{P4}", json={"hide_images": int(time.time()) % 2}, timeout=60)), pu,
                      lambda: sql("delete from `tabPOS Profile User` where parent=%s and user=%s", [P4, CASH5]), condition=f"doc.name == {P4!r}")
-    ba = lambda: [(x["name"], x["enabled"], x["granted_by"]) for x in sql("select name, enabled, granted_by from `tabPARIS Branch Authority` where user=%s", [MGR4])]  # noqa: E731
+    def ba():
+        rows = sql("select name, enabled, granted_by, enabled_by, last_changed_by from `tabPARIS Branch Authority` where user=%s", [MGR4]) or \
+            sql("select name, enabled, granted_by from `tabPARIS Branch Authority` where user=%s", [MGR4])
+        return [tuple(x.values()) for x in rows]
     m3 = f"PA2 ba {secrets.token_hex(3)}"
     vu = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
     a2_flow_enforced(f"{p}_AF09_flow_as_owner_creates_an_enabled_branch_authority", mode, f"PARIS Branch Authority {MGR4} @ {W5} enabled", "ToDo", "Doc Created",
                      {"action_type": "CreateDocument", "params": json.dumps({"doctype": BA, "values": {"user": MGR4, "warehouse": W5, "enabled": 1, "valid_until": vu,
-                                                                                                     "reason": f"TEST D-058 PoC A2new flow authority {TAG}"}})},
+                                                                                                     "reason": f"TEST D-058 PoC A2new flow authority {mode} {TAG} {secrets.token_hex(3)}"}})},
                      lambda: trigger_todo(SS["sm2"], m3)[1], ba, lambda: sql("update `tabPARIS Branch Authority` set enabled=0 where user=%s", [MGR4]),
                      condition=f"doc.description == {m3!r}")
     # 5. Flow Trigger run_as the owner (the Flow LLM agent): identity only; the agent itself needs the flow server (not provisioned) and an LLM (none, no paid service)
@@ -847,6 +854,13 @@ def main():
             except Exception:  # noqa: BLE001
                 check(f"{key.upper()}_{mode}_crashed", "INCONCLUSIVE", "-", fn.__name__, clean(traceback.format_exc(), 1500))
     set_mode("enforce")
+    try:
+        time.sleep(30)
+        seals = sealed(SEEN_ROWS)
+        missing = sorted(SEEN_ROWS - set(seals))
+        info(f"seal status at the end of the run: {len(seals)} of {len(SEEN_ROWS)} PoC audit rows sealed; not sealed {missing[:40]}")
+    except Exception as e:  # noqa: BLE001
+        info(f"final seal read failed: {clean(e, 200)}")
     print(f"RESULT paris_poc_a2new [{LABEL}] proven={COUNT['PROVEN']} not_proven={COUNT['NOT-PROVEN']} inconclusive={COUNT['INCONCLUSIVE']}", flush=True)
 
 
