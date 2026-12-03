@@ -1021,7 +1021,7 @@ def passkey_browser(secret):
         return
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey browser start {TAG}"})
     form = {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": "0"}
-    SEND = "(a) => frappe.paris_device.passkeySend('POST', '/api/method/' + a[0], $.param(a[1])).then(x => x.status + ' ' + (x.responseText || '').slice(0, 160))"
+    SEND = "(a) => frappe.paris_device.passkeySend('POST', '/api/method/' + a[0], $.param(a[1])).then(x => x.status + ' ' + (x.responseText || '').slice(0, 160)).catch(e => 'no assertion: ' + (e && e.name))"
     res = {}
     try:
         with sync_playwright() as p:
@@ -1059,7 +1059,8 @@ def passkey_browser(secret):
             # without user verification the platform authenticator does not give an assertion the server accepts
             cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
             nv = page.evaluate(SEND, ["frappe.client.set_value", form])
-            res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
+            info(f"A2_P05 without user verification: {nv[:160]!r}")
+    res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
             restore_victim()
             b.close()
     finally:
