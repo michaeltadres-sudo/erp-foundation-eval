@@ -305,3 +305,23 @@ What every option below shares:
 
 Recommendation (for Michael to decide): **E4 now** (revocation-only bench commands, which exist today) **plus E1 for the rare lowering case**, with scope list, 60-minute
 expiry, sealed rows and alerts as above. Nothing of this section is implemented in A2.
+
+---
+
+## 10. Results of step 2 (3 Dec 2026), evidence per job (logs read with `gh api .../actions/jobs/<id>/logs`, every `CHECK ...=FAIL` read)
+
+| Run / job | App code | What it shows |
+|---|---|---|
+| 47006134619 / 143911650898 | d4189bf (red) | every A2 attack works on the old code: repairA2 8/29; reviewB 3/6; PoC 114 proven; drill backup / restore PASS |
+| 47006413893 / 143912645833 | e415a4d | first green attempt: found the session-limit regression (wp3b SU05), unclassified census rows, harness defects, C09 policy |
+| 47025363618 / 143976819463 | d111e41 | audit 151/2 (C09 / H02: bootstrap owner not honoured, fixed caac644); repairA2 36/1 (Singles, fixed 24bff34) |
+| 47033248346 / 144003023813 | caac644 | audit 153/0; repairA2 36/1 (Singles); drill d4189bf suite NOT TESTED (PoC leftover owner, fixed ace924b) |
+| 47049355132 / 144057054054 | caac644 + D-058 tests (red) | D-058 checks fail on the old code (E02c, E04 all routes open; H10..H12 harness reason defect) |
+| 47054663641 / 144074926842 | caac644 + fixed D-058 tests (red) | H10 8 days accepted, H11 / H12 fail; H09 PASS (caac644 itself) |
+| 47054667400 / 144074961900 | 6e02c67 (green, sections ra14, nf3, screen) | repairA2 18/0/1; repairA 76/0; reviewA 26/0/1; poc_expect 225/0 |
+| 47049358610 / 144057067954 | 057152a (full green + drill) | audit 153/0; wp3 39/0; wp3b 47/0; repairA 76/0; reviewA 26/0; repairA2 40/4 (only H09..H12 = the harness reason defect, fixed in 6e02c67, green in 144074961900); poc_expect 225/0 incl. the cost / GL control; drill: d4189bf repair round A suite on the A2 site 71/0, restored pre-A2 backup step 0 11/0, forward 1/0 |
+| 47049422758 / 47049426072 / 47049429403 | 057152a | pos-api 55/0, pos-ui 26/0, paris-erp all pass (the cashier screen works) |
+
+Expected FAILs that stay: review11 T01 / T02, review13 X01 (WP6, untouched); reviewB RB13a (mandatory binding is OFF by D-058), RB13b (its v1 harness cannot make v2 proofs; ported as A2_D01..D06, PASS), RB_REC first check (closed for everybody, stricter than the reviewer's "owner only"; the reading part is A2_C01, PASS), RB6b (Frappe's own role refusal; A2_E02 covers Web Form with the doctype granted, PASS).
+
+Not implemented in this step (D-058 items still open): passkey (OD-A2-2), recovery (OD-A2-1), first-device window and mandatory binding behind an OFF flag (OD-A2-3); emergency access is design only (section 9).
