@@ -586,6 +586,41 @@ def sec_ra14(secret):
             {"created in the bootstrap": rb.status_code, "honoured during the bootstrap": during_ok,
              "honoured after an owner is designated": not (after_designation in ("", "None", "null") or "rc=" in after_designation)},
             {"created in the bootstrap": 200, "honoured during the bootstrap": True, "honoured after an owner is designated": False})
+    # D-058: 7 days at most, auto-expiry, renewal only by the owner
+    own = stepped(secret)
+    r = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=7)).isoformat(), reason=f"TEST A2 seven days {TAG}"), timeout=60)
+    seven = (r.json().get("data") or {}).get("name") if r.status_code < 400 else None
+    made.append(seven)
+    eight = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=8)).isoformat(), reason=f"TEST A2 eight days {TAG}"), timeout=60)
+    R.check("A2_H10_seven_days_at_most", {"7 days": r.status_code, "8 days": tagof(eight)}, {"7 days": 200, "8 days": "BAD_PAYLOAD"})
+    renew = {}
+    sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [date.today().isoformat(), seven])
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        renew[who] = tagof(s_.put(f"{url}/{seven}", json={"valid_until": (date.today() + timedelta(days=5)).isoformat()}, timeout=60))
+    left = (sql("select valid_until from `tabPARIS Branch Authority` where name=%s", [seven]) or [{}])[0].get("valid_until")
+    set_mode("audit", "RA14 renewal in audit mode")
+    try:
+        sm2.put(f"{url}/{seven}", json={"valid_until": (date.today() + timedelta(days=5)).isoformat()}, timeout=60)
+        renewed_by_sm2_honoured = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    finally:
+        set_mode("enforce", "RA14 back to enforce")
+    own2 = stepped(secret)
+    ok_renew = own2.put(f"{url}/{seven}", json={"valid_until": (date.today() + timedelta(days=6)).isoformat()}, timeout=60) if own2 else None
+    after_owner = bench_json("paris_erp.branch.authority_for", args=[wh, MGR])
+    R.check("A2_H11_only_the_owner_renews_an_authority",
+            {"refused": renew, "valid_until unchanged": str(left) == date.today().isoformat(),
+             "a renewal by sm2 in audit mode is not honoured": renewed_by_sm2_honoured in ("", "None", "null") or "rc=" in renewed_by_sm2_honoured,
+             "owner renews": getattr(ok_renew, "status_code", None), "honoured after the owner's renewal": isinstance(after_owner, dict) and after_owner.get("name") == seven},
+            {"refused": {"sm2": "ACCESS_OWNER_ONLY", "Administrator": "ACCESS_OWNER_ONLY"}, "valid_until unchanged": True, "a renewal by sm2 in audit mode is not honoured": True,
+             "owner renews": 200, "honoured after the owner's renewal": True})
+    sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [(date.today() - timedelta(days=1)).isoformat(), seven])
+    since = now_stamp()
+    off = bench_json("paris_erp.branch.expire_authorities")
+    st = (sql("select enabled from `tabPARIS Branch Authority` where name=%s", [seven]) or [{}])[0].get("enabled")
+    time.sleep(1)
+    rows = [x for x in rows_since(since, event="authority_change") if x.get("reference_name") == seven]
+    R.check("A2_H12_an_expired_authority_switches_itself_off_with_a_row",
+            {"switched off": isinstance(off, list) and seven in off, "enabled": st, "row": bool(rows)}, {"switched off": True, "enabled": 0, "row": True})
     for a in made:
         if a:
             sql("update `tabPARIS Branch Authority` set enabled=0 where name=%s", [a])
@@ -701,6 +736,59 @@ def sec_nf3(secret):
     R.check("A2_E03_every_code_field_of_the_installed_meta_is_classified", (cen or {}).get("unclassified") if isinstance(cen, dict) else cen, [])
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-4): screen code in form definitions
+def sec_screen(secret):
+    sm2 = CTX["sm2"]
+    ps = lambda prop, val, field="description": {"doctype": "Property Setter", "doctype_or_field": "DocField", "doc_type": "ToDo", "field_name": field, "property": prop,  # noqa: E731
+                                                 "property_type": "Data", "value": val}
+    cf = lambda n, **kw: dict({"doctype": "Custom Field", "dt": "ToDo", "fieldname": f"a2_{n}_{TAG}", "label": f"A2 {n}", "fieldtype": "Data"}, **kw)  # noqa: E731
+
+    def n_code():
+        return len(sql("select name from `tabProperty Setter` where doc_type='ToDo' and (value like 'eval:%%' or value like 'fn:%%' or value like '%%<%%')")) + \
+            len(sql("select name from `tabCustom Field` where dt='ToDo' and fieldname like %s", [f"a2_%_{TAG}"]))
+    res = {}
+    before = n_code()
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        routes = {
+            "REST PS depends_on eval": lambda: s_.post(f"{URL}/api/resource/Property Setter", json=ps("depends_on", "eval:frappe.xcall('frappe.client.set_value')"), timeout=60),
+            "REST PS mandatory_depends_on fn": lambda: s_.post(f"{URL}/api/resource/Property Setter", json=ps("mandatory_depends_on", "fn:x"), timeout=60),
+            "REST PS description HTML": lambda: s_.post(f"{URL}/api/resource/Property Setter", json=ps("description", "<img src=x onerror=alert(1)>"), timeout=60),
+            "v2 PS depends_on eval": lambda: s_.post(f"{URL}/api/v2/document/Property Setter", json=ps("read_only_depends_on", "eval:1"), timeout=60),
+            "client.insert PS": lambda: s_.post(f"{URL}{M}frappe.client.insert", data={"doc": json.dumps(ps("collapsible_depends_on", "eval:1"))}, timeout=60),
+            "client.insert_many PS": lambda: s_.post(f"{URL}{M}frappe.client.insert_many", data={"docs": json.dumps([ps("depends_on", "eval:2")])}, timeout=60),
+            "savedocs PS": lambda: s_.post(f"{URL}{M}frappe.desk.form.save.savedocs", data={"doc": json.dumps(dict(ps("depends_on", "eval:3"), __islocal=1, name=f"new-ps-{TAG}")), "action": "Save"}, timeout=60),
+            "REST Custom Field eval": lambda: s_.post(f"{URL}/api/resource/Custom Field", json=cf("ev" + who[:2], depends_on="eval:1"), timeout=60),
+            "REST Custom Field HTML": lambda: s_.post(f"{URL}/api/resource/Custom Field", json=cf("ht" + who[:2], fieldtype="HTML", options="<script>1</script>"), timeout=60),
+            "REST DocType with an eval field": lambda: s_.post(f"{URL}/api/resource/DocType", json={"doctype": "DocType", "name": f"A2 Screen {TAG} {who[:2]}", "module": "Custom", "custom": 1,
+                                                                                                   "fields": [{"fieldname": "a", "fieldtype": "Data", "label": "A", "depends_on": "eval:1"}],
+                                                                                                   "permissions": [{"role": "System Manager", "read": 1}]}, timeout=60),
+        }
+        for k, f in routes.items():
+            r = f()
+            res[f"{who} {k}"] = refused(r)
+            why(f"screen {who} {k}", r)
+    # bulk edit: a harmless Property Setter made by sm2 (allowed, audit only), then changed to code through bulk_update
+    plain = sm2.post(f"{URL}/api/resource/Property Setter", json=ps("description", f"A2 plain {TAG}"), timeout=60)
+    pn = (plain.json().get("data") or {}).get("name") if plain.status_code < 400 else None
+    if pn:
+        sm2.post(f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs",
+                 data={"doctype": "Property Setter", "action": "update", "docnames": json.dumps([pn]), "data": json.dumps({"value": "<b onclick=x>x</b>"})}, timeout=60)
+        time.sleep(2)
+        res["sm2 bulk edit turns a plain property setter into HTML"] = "<" not in str((sql("select value from `tabProperty Setter` where name=%s", [pn]) or [{}])[0].get("value"))
+        sql("delete from `tabProperty Setter` where name=%s", [pn])
+    after = n_code()
+    R.check("A2_E04_screen_code_in_form_definitions_is_refused_to_non_owners_on_every_route", {"refused": res, "code rows made": after - before},
+            {"refused": {k: True for k in res}, "code rows made": 0})
+    R.not_tested("A2_E04_data_import", "the Data Import tool was not driven (it inserts each row as a document, which runs the same document guard as every route above)")
+    ok_plain = sm2.post(f"{URL}/api/resource/Property Setter", json=ps("depends_on", "status"), timeout=60)
+    own = stepped(secret)
+    ok_owner = own.post(f"{URL}/api/resource/Property Setter", json=ps("depends_on", "eval:doc.status=='Open'"), timeout=60) if own else None
+    sql("delete from `tabProperty Setter` where doc_type='ToDo' and field_name='description' and property in ('depends_on','description')")
+    bench("frappe.clear_cache", kwargs={"doctype": "ToDo"})
+    R.check("A2_E04b_controls_a_plain_fieldname_condition_stays_free_and_the_owner_with_a_code_may_add_code",
+            {"sm2 plain depends_on": ok_plain.status_code, "owner eval": getattr(ok_owner, "status_code", None)}, {"sm2 plain depends_on": 200, "owner eval": 200})
+
+
 # ---------------------------------------------------------------------------------------------------------------- low items
 def sec_low(secret):
     own = login(OWNER)
@@ -772,7 +860,7 @@ def run():
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
-                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret))]
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret))]
     for name, fn in sections:
         if only and name not in only:
             continue
