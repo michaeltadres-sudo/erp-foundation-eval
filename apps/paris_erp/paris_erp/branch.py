@@ -124,17 +124,17 @@ def _authority_usable(a):
     (no enabled_by) grants nothing until the owner saves it again."""
     from frappe.utils import add_days, get_datetime
 
-    from paris_erp.owner import owner_account, same_user
+    from paris_erp.owner import is_owner
 
-    owner = owner_account()
-    if not (owner and a.get("enabled_by") and same_user(a.enabled_by, owner) and a.get("enabled_at") and a.get("valid_until")):
+    # is_owner: the designated account, or Administrator while none is designated (D-033 bootstrap), checked at the moment of use
+    if not (a.get("enabled_by") and is_owner(a.enabled_by) and a.get("enabled_at") and a.get("valid_until")):
         return False
     until, enabled_on = getdate(a.valid_until), getdate(get_datetime(a.enabled_at))
     if until < getdate(today()) or until > getdate(add_days(enabled_on, max_authority_days())):
         return False
     last = frappe.db.sql("select user from `tabPARIS Audit Log` where event='authority_change' and reference_doctype='PARIS Branch Authority' and reference_name=%s "
                          "order by creation desc limit 1", [a.name])
-    return bool(last) and same_user(last[0][0], owner)
+    return bool(last) and is_owner(last[0][0])
 
 
 def authority_for(branch, user=None):
