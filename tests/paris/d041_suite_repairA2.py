@@ -566,6 +566,26 @@ def sec_ra14(secret):
              "valid 200 days": too_long in ("", "None", "null") or "rc=" in too_long, "sm2 change in audit mode saved": am.status_code < 400,
              "after a non-owner change": after_audit in ("", "None", "null") or "rc=" in after_audit},
             {"enabled_by sm2 (sql)": True, "expired": True, "valid 200 days": True, "sm2 change in audit mode saved": True, "after a non-owner change": True})
+    # caac644: an authority enabled by Administrator while NO owner is designated (D-033 bootstrap: Administrator is the owner then) is honoured only during that
+    # bootstrap; once an owner is designated it grants nothing (is_owner is checked at the moment of use, not at the moment of the grant)
+    if auth:
+        sql("update `tabPARIS Branch Authority` set enabled=0 where name=%s", [auth])
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
+    try:
+        rb = S.post(url, json=dict(body, reason=f"TEST A2 bootstrap authority {TAG}"), timeout=60)
+        boot = (rb.json().get("data") or {}).get("name") if rb.status_code < 400 else None
+        made.append(boot)
+        why("RA14 bootstrap Administrator creates", rb)
+        during = bench_json("paris_erp.branch.authority_for", args=[wh, MGR])
+        during_ok = isinstance(during, dict) and bool(boot) and during.get("name") == boot
+    finally:
+        bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
+        bench("frappe.clear_cache", kwargs={"doctype": "PARIS Settings"})
+    after_designation = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    R.check("A2_H09_an_authority_enabled_by_Administrator_before_an_owner_was_designated_grants_nothing_after_the_designation",
+            {"created in the bootstrap": rb.status_code, "honoured during the bootstrap": during_ok,
+             "honoured after an owner is designated": not (after_designation in ("", "None", "null") or "rc=" in after_designation)},
+            {"created in the bootstrap": 200, "honoured during the bootstrap": True, "honoured after an owner is designated": False})
     for a in made:
         if a:
             sql("update `tabPARIS Branch Authority` set enabled=0 where name=%s", [a])
