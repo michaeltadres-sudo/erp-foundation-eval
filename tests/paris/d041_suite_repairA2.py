@@ -736,6 +736,146 @@ def sec_nf3(secret):
     R.check("A2_E03_every_code_field_of_the_installed_meta_is_classified", (cen or {}).get("unclassified") if isinstance(cen, dict) else cen, [])
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-1): owner recovery
+def rstatus(name):
+    return (sql("select status, failed_attempts from `tabPARIS Owner Recovery` where name=%s", [name]) or [{}])[0]
+
+
+def sec_recovery(secret):
+    sm2 = CTX["sm2"]
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
+    R.check("A2_R11_the_delay_cannot_be_shortened_without_the_ci_site_flag", truth(bench("paris_erp.recovery.delay_seconds").strip('"') == "172800"), "true")
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    try:
+        _sec_recovery(secret, sm2)
+    finally:
+        bench("frappe.installer.update_site_config", args=["paris_ci_site", 0])
+        bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 0])
+        for r in sql("select name from `tabPARIS Owner Recovery` where status='Waiting'"):
+            bench("paris_erp.recovery.cancel_bench", kwargs={"recovery": r["name"], "reason": f"TEST A2 suite end {TAG}"})
+
+
+def _sec_recovery(secret, sm2):
+    out = bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST A2 recovery code {TAG}"})
+    code1 = out.get("code") if isinstance(out, dict) else None
+    stored = (sql("select password from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'") or [{}])[0].get("password") or ""
+    plain = empty_as(bench_json("paris_erp.capture_tools.secret_scan", args=[{"recovery code": code1}]), {}) if code1 else "no code"
+    R.check("A2_R00_the_recovery_code_is_strong_and_stored_only_as_a_slow_hash",
+            {"length": len(code1 or "") >= 32, "hash form": stored.startswith("pbkdf2_sha256$600000$"), "code stored in clear anywhere": plain},
+            {"length": True, "hash form": True, "code stored in clear anywhere": {}})
+    # R01: no web route starts, completes or sets anything; nobody writes a recovery document
+    own = stepped(secret)
+    copy = copy_of(own) if own else None
+    web = {}
+    for who, s_ in (("Administrator", S), ("sm2", sm2), ("owner with a code", own), ("copy of the owner cookie", copy)):
+        for m in ("start", "complete", "set_second_person_secret", "revoke_everything", "cancel_bench"):
+            r = s_.post(f"{URL}{M}paris_erp.recovery.{m}", data={"reason": "TEST A2 web attempt reason", "recovery": "x", "second_person_secret": code1}, timeout=60)
+            web[f"{who} {m}"] = refused(r)
+    before = len(sql("select name from `tabPARIS Owner Recovery`"))
+    for who, s_ in (("Administrator", S), ("sm2", sm2)):
+        r = s_.post(f"{URL}/api/resource/PARIS Owner Recovery", json={"status": "Completed", "owner_account": OWNER, "reason": "TEST A2 forged"}, timeout=60)
+        web[f"{who} REST insert"] = refused(r)
+    R.check("A2_R01_no_web_route_starts_completes_or_writes_a_recovery", {"refused": web, "documents made": len(sql("select name from `tabPARIS Owner Recovery`")) - before},
+            {"refused": {k: True for k in web}, "documents made": 0})
+    # R02 start, a second start refused
+    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 the owner lost his phone {TAG}"})
+    rec = st.get("recovery") if isinstance(st, dict) else None
+    again = bench("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 a second start {TAG}"})
+    R.check("A2_R02_a_recovery_starts_from_the_bench_and_only_one_waits_at_a_time", {"started": bool(rec), "status": rstatus(rec).get("status"), "second": "already waiting" in again},
+            {"started": True, "status": "Waiting", "second": True})
+    # R03 before the delay, R05 a wrong code, R04 cancel attempts by others
+    early = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
+    R.check("A2_R03_complete_before_the_delay_is_refused", {"refused": "Not before" in early, "status": rstatus(rec).get("status")}, {"refused": True, "status": "Waiting"})
+    time.sleep(62)
+    wrong = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": "x" * 32})
+    R.check("A2_R05_a_wrong_code_is_refused_and_counted", {"refused": "wrong" in wrong, "row": rstatus(rec)}, {"refused": True, "row": {"status": "Waiting", "failed_attempts": 1}})
+    oth = {}
+    for who, s_ in (("Administrator", S), ("sm2", sm2), ("copy of the owner cookie without a code", copy_of(login(OWNER)))):
+        oth[who] = refused(s_.post(f"{URL}{M}paris_erp.recovery.cancel", data={"recovery": rec}, timeout=60))
+    R.check("A2_R04_nobody_but_the_owner_with_his_code_cancels", {"refused": oth, "status": rstatus(rec).get("status")},
+            {"refused": {k: True for k in oth}, "status": "Waiting"})
+    # R06 the owner cancels; the right code cannot complete a cancelled recovery; the code is not used up by a cancel
+    own = stepped(secret)
+    c = own.post(f"{URL}{M}paris_erp.recovery.cancel", data={"recovery": rec}, timeout=60)
+    after_cancel = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
+    R.check("A2_R06_the_owner_cancels_and_a_cancelled_recovery_cannot_be_completed",
+            {"cancel": c.status_code, "status": rstatus(rec).get("status"), "complete refused": "Cancelled" in after_cancel,
+             "code still stored": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'"))},
+            {"cancel": 200, "status": "Cancelled", "complete refused": True, "code still stored": True})
+    # R07 race: the owner's cancel and the bench's complete at the same moment: exactly one wins, and the state agrees with the winner
+    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 race recovery {TAG}"})
+    rec2 = st.get("recovery") if isinstance(st, dict) else None
+    time.sleep(62)
+    own = stepped(secret)
+    res = {}
+    t1 = threading.Thread(target=lambda: res.update(complete=bench("paris_erp.recovery.complete", kwargs={"recovery": rec2, "second_person_secret": code1})))
+    t2 = threading.Thread(target=lambda: res.update(cancel=own.post(f"{URL}{M}paris_erp.recovery.cancel", data={"recovery": rec2}, timeout=120).status_code))
+    t1.start(); t2.start(); t1.join(); t2.join()  # noqa: E702
+    final = rstatus(rec2).get("status")
+    completed_ok = '"status": "Completed"' in (res.get("complete") or "")
+    code_left = bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'"))
+    R.check("A2_R07_a_racing_cancel_and_complete_one_wins_and_the_state_agrees",
+            {"exactly one won": completed_ok != (res.get("cancel") == 200), "final": final in ("Completed", "Cancelled"),
+             "state agrees": (final == "Completed" and completed_ok and not code_left) or (final == "Cancelled" and res.get("cancel") == 200 and code_left)},
+            {"exactly one won": True, "final": True, "state agrees": True})
+    # R08 the full drill: a device, a session, an OAuth token and an API key exist; after the recovery none of them works; the code cannot be used twice
+    out = bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST A2 recovery code 2 {TAG}"})
+    code2 = out.get("code") if isinstance(out, dict) else None
+    dev = bind(secret)
+    old = login(OWNER)
+    verify(old, code(secret), dev)
+    from datetime import datetime
+    tok = secrets.token_hex(15)
+    if oauth_client():
+        sql("insert into `tabOAuth Bearer Token` (name, creation, modified, modified_by, owner, docstatus, idx, client, user, scopes, access_token, refresh_token, expires_in, expiration_time, status) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, %s, 'all', %s, %s, 36000, %s, 'Active')",
+            [tok, CTX["client"], OWNER, tok, secrets.token_hex(15), (datetime.now() + timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")])
+    bench("frappe.db.set_value", args=["User", OWNER, "api_key", "a2rec" + TAG])
+    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 full drill the phone is lost {TAG}"})
+    rec3 = st.get("recovery") if isinstance(st, dict) else None
+    time.sleep(62)
+    done = bench_json("paris_erp.recovery.complete", kwargs={"recovery": rec3, "second_person_secret": code2})
+    who = old.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    state = {"status": rstatus(rec3).get("status"), "active devices": len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [OWNER])),
+             "old session still the owner": who.status_code == 200 and who.json().get("message") == OWNER,
+             "oauth token active": bool(sql("select name from `tabOAuth Bearer Token` where access_token=%s and status='Active'", [tok])),
+             "api key left": bool(empty_as(bench("frappe.db.get_value", args=["User", OWNER, "api_key"]).strip('"'), "") not in ("", "None", "null")),
+             "code left": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'")),
+             "step-up records left": empty_as(bench("frappe.cache.get_keys", args=["paris_stepup_at:"]), "[]") in ("[]", "")}
+    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 replay of a used code {TAG}"})
+    rec4 = st.get("recovery") if isinstance(st, dict) else None
+    reuse = "No second-person recovery code" in json.dumps(st) or (rec4 and "wrong" in bench("paris_erp.recovery.complete", kwargs={"recovery": rec4, "second_person_secret": code2}))
+    fresh = login(OWNER)
+    newdev = bind(secret)
+    after = signed(login(OWNER) or fresh, newdev, "POST", VERIFY, data={"otp": code(secret)})[0] if newdev else None
+    sql("delete from `tabOAuth Bearer Token` where access_token=%s", [tok])
+    info(f"R08 completion: {json.dumps(done)[:600]}")
+    R.check("A2_R08_after_a_recovery_no_old_device_session_token_key_or_proof_works_and_the_code_is_used_up",
+            {**state, "a used code cannot start or complete again": bool(reuse), "the owner enrolls again and steps up": getattr(after, "status_code", None)},
+            {"status": "Completed", "active devices": 0, "old session still the owner": False, "oauth token active": False, "api key left": False, "code left": False,
+             "step-up records left": True, "a used code cannot start or complete again": True, "the owner enrolls again and steps up": 200})
+    unbind()
+    # R09 five wrong codes lock a recovery; the right code then cannot complete it
+    out = bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST A2 recovery code 3 {TAG}"})
+    code3 = out.get("code") if isinstance(out, dict) else None
+    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 locked recovery attempt {TAG}"})
+    rec5 = st.get("recovery") if isinstance(st, dict) else None
+    time.sleep(62)
+    for i in range(5):
+        bench("paris_erp.recovery.complete", kwargs={"recovery": rec5, "second_person_secret": f"wrong{i}" * 6})
+    right = bench("paris_erp.recovery.complete", kwargs={"recovery": rec5, "second_person_secret": code3})
+    R.check("A2_R09_five_wrong_codes_lock_the_recovery", {"status": rstatus(rec5).get("status"), "right code refused": "Locked" in right}, {"status": "Locked", "right code refused": True})
+    # R10 every step is a row, sealed by the audit chain
+    bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    rows = audit_rows(rule="AC-OWNER-RECOVERY")
+    steps = sorted({json.loads(x.get("details") or "{}").get("step", "")[:30] for x in rows if TAG in json.dumps(x) or x.get("reference_name") in (rec, rec2, rec3, rec5)})
+    chain = bench_json("paris_erp.audit_chain.verify_day")
+    R.check("A2_R10_every_recovery_step_is_a_sealed_row",
+            {"started": any(s_.startswith("started") for s_ in steps), "cancelled": any(s_.startswith("cancelled") for s_ in steps), "completed": any(s_.startswith("completed") for s_ in steps),
+             "refused": any(s_.startswith("complete refused") for s_ in steps), "chain ok": isinstance(chain, dict) and chain.get("ok"), "unsealed": (chain or {}).get("unsealed") if isinstance(chain, dict) else chain},
+            {"started": True, "cancelled": True, "completed": True, "refused": True, "chain ok": True, "unsealed": []})
+
+
 # ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-4): screen code in form definitions
 def sec_screen(secret):
     sm2 = CTX["sm2"]
@@ -860,7 +1000,7 @@ def run():
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
-                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret))]
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret))]
     for name, fn in sections:
         if only and name not in only:
             continue
