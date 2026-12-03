@@ -1490,15 +1490,29 @@ def _inert_import():
                 break
         return status
 
+    # Frappe itself refuses import for doctypes without "Allow Import" (Report, ToDo) and without the import permission; to reach the PARIS rules the actor gets the
+    # import permission on the three importable doctypes used here (Custom DocPerm by SQL, removed after)
+    for dt in ("Translation", "Web Page", "Customer"):
+        name = f"a2imp-{TAG}-{dt}".replace(" ", "-")
+        sql("insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, role, permlevel, `read`, `write`, `create`, `delete`, `import`, "
+            "`share`, `export`, `report`) values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, 'System Manager', 0, 1, 1, 1, 1, 1, 1, 1, 1)", [name, dt])
+        GRANTED.append((name, dt))
+        bench("frappe.clear_cache", kwargs={"doctype": dt})
     q = json.dumps(pi_payload("import-json")).replace('"', '""')
-    res = {"Translation": run_import("Translation", f'Language,Source Text,Translated Text\nen,A2 import {TAG},"{q}"\n', "tr"),
-           "Report with a script": run_import("Report", f'Report Name,Ref DocType,Report Type,Is Standard,Module,Javascript\nA2 import report {TAG},ToDo,Script Report,No,Desk,"{pi_payload("rep").replace(chr(34), chr(34) * 2)}"\n', "rep"),
-           "ToDo with HTML in a JSON string": run_import("ToDo", f'Description,Status\n"{q}",Open\n', "todo")}
+    try:
+        res = {"Translation": run_import("Translation", f'Language,Source Text,Translated Text\nen,A2 import {TAG},"{q}"\n', "tr"),
+               "Web Page with a script": run_import("Web Page", f'Title,Route,Published,Content Type,Main Section HTML\nA2 import page {TAG},a2-import-{TAG.lower()},1,HTML,'
+                                                               f'"{pi_payload("webpage").replace(chr(34), chr(34) * 2)}"\n', "page"),
+               "Customer with HTML in a JSON string": run_import("Customer", f'Customer Name,Customer Type,Customer Details\nA2 import customer {TAG},Company,"{q}"\n', "cust")}
+    finally:
+        ungrant_all()
     made = {"Translation": len(sql("select name from tabTranslation where source_text=%s", [f"A2 import {TAG}"])),
-            "Report": len(sql("select name from tabReport where name=%s", [f"A2 import report {TAG}"])),
-            "ToDo with a live onerror": len(sql("select name from tabToDo where owner=%s and description like %s and description like %s", [SM2, "%onerror%", "%import-json%"]))}
+            "Web Page": len(sql("select name from `tabWeb Page` where title=%s", [f"A2 import page {TAG}"])),
+            "Customer with a live onerror": len(sql("select name from tabCustomer where customer_name=%s and customer_details like %s", [f"A2 import customer {TAG}", "%onerror%"])),
+            "Customer imported": len(sql("select name from tabCustomer where customer_name=%s", [f"A2 import customer {TAG}"]))}
     info(f"A2_X04 imports by sm2: {res}; rows: {made}")
-    R.check("A2_X04_data_import_by_a_non_owner_cannot_insert_owner_only_or_live_html_rows", made, {"Translation": 0, "Report": 0, "ToDo with a live onerror": 0})
+    R.check("A2_X04_data_import_by_a_non_owner_cannot_insert_owner_only_or_live_html_rows", made,
+            {"Translation": 0, "Web Page": 0, "Customer with a live onerror": 0, "Customer imported": 1})
 
 
 # ---------------------------------------------------------------------------------------------------------------- Review C RC-2 (RA-15): every ERPNext / Frappe method that returns a cost
