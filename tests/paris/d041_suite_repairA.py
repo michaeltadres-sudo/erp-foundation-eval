@@ -486,24 +486,51 @@ class Device:
         self.pub = base64.b64encode(der).decode()
         self.kid = hashlib.sha256(der).hexdigest()[:32]
 
-    def proof(self, method, url, ts=None, nonce=None, kid=None):
+    def proof(self, method, url, ts=None, nonce=None, kid=None, body=b"", sess=None):
+        """D-057 NF-2 harness change (proof v2; assertions unchanged): the server nonce comes from paris_erp.stepup.nonce through `sess` (the session that will send the
+        request), the signature covers the method, the path with the query string and the sha256 of the exact body bytes."""
         import base64
+        import hashlib
         from urllib.parse import unquote, urlsplit
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
         ts = str(int(time.time()) if ts is None else ts)
-        nonce = nonce or secrets.token_urlsafe(16)
+        if nonce is None and sess is not None:
+            rr = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data={"count": 1}, timeout=60)
+            try:
+                nonce = (rr.json().get("message") or {}).get("nonces", [None])[0]
+            except ValueError:
+                nonce = None
+        nonce = nonce or secrets.token_urlsafe(24)
         kid = kid or self.kid
-        msg = f"paris-proof-v1|{kid}|{ts}|{nonce}|{method.upper()}|{unquote(urlsplit(url).path)}".encode()
+        sp = urlsplit(url)
+        target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
+        msg = f"paris-proof-v2|{kid}|{ts}|{nonce}|{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()
         r, s_ = decode_dss_signature(self.priv.sign(msg, ec.ECDSA(hashes.SHA256())))
         sig = base64.urlsafe_b64encode(r.to_bytes(32, "big") + s_.to_bytes(32, "big")).rstrip(b"=").decode()
-        return f"{kid}.{ts}.{nonce}.{sig}"
+        return f"v2.{kid}.{ts}.{nonce}.{sig}"
+
+
+def _body(kw):
+    """The exact bytes a request will carry (json= / data= encoded here, so that the signature covers them)."""
+    from urllib.parse import urlencode
+    if "json" in kw:
+        return json.dumps(kw.pop("json")).encode(), {"Content-Type": "application/json"}
+    if isinstance(kw.get("data"), dict):
+        return urlencode(kw.pop("data")).encode(), {"Content-Type": "application/x-www-form-urlencoded"}
+    return b"", {}
 
 
 def signed(sess, dev, method, url, **kw):
-    headers = dict(kw.pop("headers", {}), **{"X-Paris-Proof": dev.proof(method, url)})
-    return sess.request(method, url, headers=headers, timeout=120, **kw)
+    body, h = _body(kw)
+    headers = dict(kw.pop("headers", {}), **h, **{"X-Paris-Proof": dev.proof(method, url, body=body, sess=sess)})
+    return sess.request(method, url, headers=headers, data=body or None, timeout=120, **kw)
+
+
+def with_proof(sess, method, url, header, **kw):
+    body, h = _body(kw)
+    return sess.request(method, url, headers=dict(h, **{"X-Paris-Proof": header}), data=body or None, timeout=60, **kw)
 
 
 def sec_ra12(secret):
@@ -557,21 +584,22 @@ def sec_ra13(secret):
     R.check("RA13_control_the_registered_device_acts_normally", {"status": r.status_code, "roles": ok_roles}, {"status": 200, "roles": ["Accounts Manager", "Sales User"]})
     # proofs that must not work
     other = Device()
-    h_ok = d1.proof("PUT", url)
+    bb = json.dumps(body).encode()
+    h_ok = d1.proof("PUT", url, body=bb, sess=own)
     cases = {
-        "replayed proof": None, "stale time": {"headers": {"X-Paris-Proof": d1.proof("PUT", url, ts=int(time.time()) - 600)}},
-        "other path": {"headers": {"X-Paris-Proof": d1.proof("PUT", url + "x")}}, "other method": {"headers": {"X-Paris-Proof": d1.proof("POST", url)}},
-        "key not registered": {"headers": {"X-Paris-Proof": other.proof("PUT", url)}}, "registered kid, foreign signature": {"headers": {"X-Paris-Proof": other.proof("PUT", url, kid=d1.kid)}},
-        "garbage": {"headers": {"X-Paris-Proof": "a.b.c.d"}}}
+        "replayed proof": None, "stale time": lambda: d1.proof("PUT", url, ts=int(time.time()) - 600, body=bb, sess=own),
+        "other path": lambda: d1.proof("PUT", url + "x", body=bb, sess=own), "other method": lambda: d1.proof("POST", url, body=bb, sess=own),
+        "key not registered": lambda: other.proof("PUT", url, body=bb, sess=own), "registered kid, foreign signature": lambda: other.proof("PUT", url, kid=d1.kid, body=bb, sess=own),
+        "garbage": lambda: "a.b.c.d"}
     res = {}
-    first = own.put(url, json=body, headers={"X-Paris-Proof": h_ok}, timeout=60)
+    first = with_proof(own, "PUT", url, h_ok, json=body)
     restore_victim()
-    replay = own.put(url, json=body, headers={"X-Paris-Proof": h_ok}, timeout=60)
+    replay = with_proof(own, "PUT", url, h_ok, json=body)
     res["replayed proof"] = (first.status_code, asks_step_up(replay))
-    for k, kw in cases.items():
-        if kw is None:
+    for k, mk in cases.items():
+        if mk is None:
             continue
-        r = own.put(url, json=body, **kw, timeout=60)
+        r = with_proof(own, "PUT", url, mk(), json=body)
         res[k] = asks_step_up(r)
     R.check("RA13_bad_proofs_are_refused_and_nothing_changes", {"results": res, "roles": roles_of(VICTIM)},
             {"results": {"replayed proof": (200, True), "stale time": True, "other path": True, "other method": True, "key not registered": True, "registered kid, foreign signature": True, "garbage": True},

@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 
 import frappe
@@ -31,7 +32,7 @@ WINDOW, TICKET = 300, 120      # D-052: five minutes (was ten); the site config 
 MAX_FAILS, FAIL_SECONDS, USED_SECONDS = 5, 600, 180
 PURPOSES = ("lower_mode",)
 PROOF_HEADER = "X-Paris-Proof"
-PROOF_SKEW, NONCE_SECONDS, MAX_DEVICES = 120, 600, 5
+PROOF_SKEW, MAX_DEVICES = 120, 5
 DEVICE = "PARIS Owner Device"
 SETTINGS = "PARIS Settings"
 
@@ -130,7 +131,8 @@ def consume_ticket(purpose):
 
 def message(purpose=None):
     tag = "[STEP_UP_REQUIRED" + (":" + purpose if purpose else "") + "]"
-    device = " [DEVICE_PROOF_REQUIRED] This account has a registered device: the request must be signed by it (use the desk on that device, or the server path of docs/PARIS_WP3_ROLLBACK.md)." if bound() and not proof_kid() else ""
+    device = (" [DEVICE_PROOF_REQUIRED] This account has a registered device: the request must be signed by it (use the desk on that device, or the server path of docs/PARIS_WP3_ROLLBACK.md)."
+              + _nonce_text()) if bound() and not proof_kid() else ""
     if purpose:
         return _("{0} Lowering the access guard mode needs a code of your authenticator app entered for this action alone, and a written reason.").format(tag) + device
     return _("{0} Enter the code of your authenticator app (it stays valid for five minutes in this session).").format(tag) + device
@@ -199,35 +201,139 @@ def _signature_ok(pub, message_bytes, sig):
         return False
 
 
-def proof_message(kid, ts, nonce, method, path):
-    return f"paris-proof-v1|{kid}|{ts}|{nonce}|{method.upper()}|{path}".encode()
+NONCE_TTL, NONCE_BATCH, NONCE_RATE = 120, 10, 600
+CONSUME_SCRIPT = """
+local v = redis.call('GET', KEYS[1])
+if v then redis.call('DEL', KEYS[1]) end
+return v
+"""
+
+
+def _sid_hash(sid=None):
+    return hashlib.sha256(cstr(sid if sid is not None else _sid()).encode()).hexdigest()[:32]
+
+
+def _nonce_key(nonce):
+    return frappe.cache.make_key(f"paris_proof_nonce2:{nonce}")
+
+
+def issue_nonce():
+    """D-057 NF-2: a server nonce for the next signed request of THIS cookie session (single use, NONCE_TTL seconds). None outside a cookie session."""
+    sid = _sid()
+    if not sid or sid == "Guest" or frappe.session.user in ("", "Guest") or audit_log.auth_method() != "cookie":
+        return None
+    nonce = secrets.token_urlsafe(24)
+    frappe.cache.set(_nonce_key(nonce), json.dumps({"user": frappe.session.user, "sid": _sid_hash(sid), "at": time.time()}), ex=NONCE_TTL)
+    return nonce
+
+
+@frappe.whitelist(methods=["POST"])
+def nonce(count=1):
+    """Server nonces for the owner's device proofs (the owner's own cookie session only). A copied cookie can ask too, but it has no device key to sign with."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    _owner_session_only()
+    n = max(1, min(NONCE_BATCH, cint(count) or 1))
+    used = cint(frappe.cache.eval(COUNT_SCRIPT, 1, frappe.cache.make_key(f"paris_nonce_rate:{_sid_hash()}"), 60))
+    if used > NONCE_RATE:
+        frappe.throw(_("[RATE_LIMITED] Too many proof nonces in one minute."), frappe.PermissionError)
+    return {"nonces": [issue_nonce() for _i in range(n)], "ttl": NONCE_TTL}
+
+
+def proof_message(kid, ts, nonce_, method, target, body_sha):
+    """D-057 NF-2 (proof v2): the signature covers the key id, the time, a SERVER nonce, the HTTP method, the path WITH the query string, and the sha256 of the raw body."""
+    return f"paris-proof-v2|{kid}|{ts}|{nonce_}|{method.upper()}|{target}|{body_sha}".encode()
+
+
+def request_target(request):
+    q = request.query_string.decode("latin-1") if request.query_string else ""
+    return request.path + ("?" + q if q else "")
+
+
+def request_body_sha(request):
+    return hashlib.sha256(request.get_data(cache=True) or b"").hexdigest()
+
+
+def _verify_header(header):
+    """(kid, None) for a valid v2 proof of THIS request; (None, why) otherwise. The nonce is consumed FIRST (one atomic script), whatever the rest of the check says."""
+    request = getattr(frappe.local, "request", None)
+    if request is None:
+        return None, "no request"
+    if not header or len(header) > 600:
+        return None, "missing or too long"
+    parts = header.split(".")
+    if len(parts) != 5 or parts[0] != "v2":
+        return None, "not a v2 proof (v1 proofs are no longer accepted)"
+    _v, k, ts, nonce_, sig = parts
+    if not (re.fullmatch(r"[0-9a-f]{32}", k) and re.fullmatch(r"\d{10}", ts) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", nonce_)):
+        return None, "malformed"
+    raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(nonce_))
+    if not raw:
+        return None, "unknown, used or expired nonce"
+    rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+    if not (frappe.session.user and same_user(rec.get("user"), frappe.session.user)):
+        return None, "nonce of another user"
+    if audit_log.auth_method() != "cookie" or rec.get("sid") != _sid_hash():
+        return None, "nonce of another session"
+    if abs(time.time() - int(ts)) > PROOF_SKEW:
+        return None, "time outside the allowed skew"
+    keys = devices()
+    if k not in keys:
+        return None, "not an active device of the owner"
+    _, pub = _spki_kid(keys[k])
+    if not _signature_ok(pub, proof_message(k, ts, nonce_, request.method, request_target(request), request_body_sha(request)), _b64u_decode(sig)):
+        return None, "bad signature (other method, path, query or body)"
+    return k, None
+
+
+def check_proof_header():
+    """Called by blind.before_request for EVERY request. A request that carries X-Paris-Proof has its nonce consumed here, whether or not a security check runs later; a proof
+    that is present but not valid refuses the whole request (an honest client never sends one), with a row."""
+    request = getattr(frappe.local, "request", None)
+    header = frappe.get_request_header(PROOF_HEADER) if request is not None else None
+    if not header:
+        frappe.local.paris_proof = (None,)
+        return None
+    try:
+        kid, why = _verify_header(header)
+    except Exception as exc:  # noqa: BLE001  (a proof that cannot be read is an invalid proof)
+        kid, why = None, f"unreadable ({type(exc).__name__})"
+    frappe.local.paris_proof = (kid,)
+    if kid:
+        return kid
+    try:
+        audit_log.log("stepup_refused", "User", frappe.session.user or "Guest", reason="device proof invalid: " + why, branch="(access control)", sensitivity="owner", rule="AC-DEVICE-PROOF",
+                      outcome="refused", details={"control": "device proof v2", "refused": "device_proof_invalid", "why": why, "request": audit_log.route(),
+                                                  "before": {"proof": "presented"}, "after": {"proof": "refused"}})
+        frappe.db.commit()  # nosemgrep: the record of a refused proof must survive the refusal
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    frappe.local.message_log = []
+    from paris_erp.access_control import AccessRefused
+
+    frappe.throw(_("[STEP_UP_REQUIRED] [DEVICE_PROOF_INVALID] The device proof of this request is not valid ({0}). Every proof is good for one request, its body and its path only.").format(why),
+                 AccessRefused)
 
 
 def proof_kid():
-    """The kid of the registered device that signed THIS request (header X-Paris-Proof = kid.ts.nonce.signature; the signature covers kid, time, a nonce, the HTTP method and the
-    path), or None. Checked once per request: the nonce is single use (SET NX), the time must be within two minutes, the key must be an active device of the owner. A cookie that
-    was copied has no key and therefore no proof."""
+    """The kid of the registered device that signed THIS request (proof v2, checked and consumed by check_proof_header in before_request), or None."""
     done = getattr(frappe.local, "paris_proof", None)
     if done is not None:
         return done[0]
+    request = getattr(frappe.local, "request", None)
+    header = frappe.get_request_header(PROOF_HEADER) if request is not None else None
     kid = None
-    try:
-        request = getattr(frappe.local, "request", None)
-        header = frappe.get_request_header(PROOF_HEADER) if request else None
-        if header and len(header) < 400:
-            parts = header.split(".")
-            if len(parts) == 4:
-                k, ts, nonce, sig = parts
-                keys = devices()
-                if k in keys and re.fullmatch(r"\d{10}", ts) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", nonce) and abs(time.time() - int(ts)) <= PROOF_SKEW:
-                    _, pub = _spki_kid(keys[k])
-                    if _signature_ok(pub, proof_message(k, ts, nonce, request.method, request.path), _b64u_decode(sig)):
-                        if frappe.cache.set(frappe.cache.make_key(f"paris_proof_nonce:{k}:{nonce}"), 1, nx=True, ex=NONCE_SECONDS):      # single use
-                            kid = k
-    except Exception:  # noqa: BLE001  (a proof that cannot be read is no proof)
-        kid = None
+    if header:
+        try:
+            kid, _why = _verify_header(header)
+        except Exception:  # noqa: BLE001
+            kid = None
     frappe.local.paris_proof = (kid,)
     return kid
+
+
+def _nonce_text():
+    n = issue_nonce()
+    return f" [PROOF_NONCE:{n}]" if n else ""
 
 
 def _secret(user):
@@ -314,7 +420,7 @@ def _need_device_proof():
     kid = proof_kid()
     if not kid:
         _refuse("device_proof", _("[STEP_UP_REQUIRED] [DEVICE_PROOF_REQUIRED] This account has a registered device: this request must be signed by it. Use the desk on that device, or the server path "
-                                  "of docs/PARIS_WP3_ROLLBACK.md."), "step-up refused: the request is not signed by a registered device")
+                                  "of docs/PARIS_WP3_ROLLBACK.md.") + _nonce_text(), "step-up refused: the request is not signed by a registered device")
     return kid
 
 

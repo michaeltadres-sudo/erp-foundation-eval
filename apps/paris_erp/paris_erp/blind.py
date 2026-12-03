@@ -808,11 +808,13 @@ def apply_rules(user, path, fd, cmd, http, inner=False):
 
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
-    from paris_erp import capture_tools
+    from paris_erp import capture_tools, stepup
 
     capture_tools.neutralise()                        # D-057 NF-1: Frappe's recorder (its hook ran first) never keeps this request
     request = getattr(frappe.local, "request", None)
     path = (getattr(request, "path", "") or "") if request else ""
+    if request is not None:
+        stepup.check_proof_header()                   # D-057 NF-2: a device proof is checked and its nonce consumed on EVERY request that carries one
     if request is not None and path.startswith("/api/"):
         child_guard.route(path, request.method)       # review 8 R8-1: for every user, Administrator included
     try:

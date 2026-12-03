@@ -3,14 +3,14 @@
 // 1. The dialog. When a request is refused with [STEP_UP_REQUIRED] (or [STEP_UP_REQUIRED:lower_mode]) the owner is asked for the code of his authenticator app, the code is sent to
 //    paris_erp.stepup.verify, and the request that was refused (it had written nothing) is sent ONCE more.
 // 2. The device key (D-052). The owner may register this browser as a device: a WebCrypto ECDSA P-256 key pair is made with a NON-EXTRACTABLE private key, kept in IndexedDB; the public key
-//    is registered on the server (with a code). From then on every write request to the site carries the header X-Paris-Proof = kid.time.nonce.signature (the signature covers the key id,
-//    the time, a nonce, the HTTP method and the path), made by that key. The cookie alone is no longer enough for the owner's security actions: a copied cookie has no key.
+//    is registered on the server (with a code). From then on every write request to the site carries the header X-Paris-Proof = v2.kid.time.nonce.signature (D-057 NF-2: the
+//    signature covers the key id, the time, a SERVER nonce used once, the HTTP method, the path with the query string and the sha256 of the body), made by that key. The cookie alone is no longer enough for the owner's security actions: a copied cookie has no key.
 //    A new browser is enrolled by an already registered one: it makes a request (its public key), the owner approves it there with a code.
 (function () {
 	if (!window.$ || !window.frappe) {
 		return;
 	}
-	var DB = "paris_owner_device", STORE = "keys", PREFIX = "paris-proof-v1";
+	var DB = "paris_owner_device", STORE = "keys", PREFIX = "paris-proof-v2";
 	var enc = new TextEncoder();
 	var offset = 0; // seconds: server time minus browser time, from the Date header of any response
 	var keyRecord = null; // {user, kid, privateKey, publicKey, pending}
@@ -59,23 +59,58 @@
 		return idb("readwrite", function (s) { return s.put(rec); });
 	}
 
-	// ---- the proof header
-	function pathOf(url) {
+	// ---- the proof header (D-057 NF-2, proof v2): a SERVER nonce (single use, bound to this session), the time, the method, the path WITH the query string, and the sha256
+	// of the exact body that is sent. The nonces come from paris_erp.stepup.nonce (a small pool, refilled when low); a nonce that the server has not issued is refused.
+	var pool = [], poolAt = 0, NONCE_URL = "paris_erp.stepup.nonce";
+	function targetOf(url) {
 		var a = document.createElement("a");
 		a.href = url;
 		var p = a.pathname;
-		return decodeURIComponent(p.charAt(0) === "/" ? p : "/" + p);
+		p = decodeURIComponent(p.charAt(0) === "/" ? p : "/" + p);
+		var q = a.search && a.search.length > 1 ? a.search.slice(1) : "";
+		return q ? p + "?" + q : p;
 	}
-	function proof(method, url) {
-		var rec = keyRecord, ts = String(Math.floor(Date.now() / 1000 + offset)), nonce = b64u(crypto.getRandomValues(new Uint8Array(16)));
-		var message = [PREFIX, rec.kid, ts, nonce, method.toUpperCase(), pathOf(url)].join("|");
-		return crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, rec.privateKey, enc.encode(message)).then(function (sig) {
-			return [rec.kid, ts, nonce, b64u(sig)].join(".");
+	function nextNonce() {
+		if (pool.length && Date.now() - poolAt < 90000) return Promise.resolve(pool.shift());
+		return new Promise(function (resolve, reject) {
+			var x = new XMLHttpRequest();
+			x.open("POST", "/api/method/" + NONCE_URL, true);
+			x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+			x.setRequestHeader("X-Frappe-CSRF-Token", frappe.csrf_token || "");
+			x.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+			x.onload = function () {
+				try {
+					var m = JSON.parse(x.responseText).message;
+					pool = (m && m.nonces) || [];
+					poolAt = Date.now();
+					if (pool.length) return resolve(pool.shift());
+				} catch (e) { /* no nonce */ }
+				reject(new Error("no nonce"));
+			};
+			x.onerror = function () { reject(new Error("no nonce")); };
+			x.send("count=10");
+		});
+	}
+	function bodyBytes(data) {
+		if (data === undefined || data === null) return enc.encode("");
+		if (typeof data === "string") return enc.encode(data);
+		return null; // FormData / Blob: not signed (a security action has no file)
+	}
+	function proof(method, url, data) {
+		var rec = keyRecord, bytes = bodyBytes(data);
+		if (!bytes) return Promise.reject(new Error("body not signable"));
+		return Promise.all([nextNonce(), crypto.subtle.digest("SHA-256", bytes)]).then(function (r) {
+			var nonce = r[0], ts = String(Math.floor(Date.now() / 1000 + offset));
+			var message = [PREFIX, rec.kid, ts, nonce, method.toUpperCase(), targetOf(url), hex(r[1])].join("|");
+			return crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, rec.privateKey, enc.encode(message)).then(function (sig) {
+				return ["v2", rec.kid, ts, nonce, b64u(sig)].join(".");
+			});
 		});
 	}
 	function shouldSign(options) {
 		return !!(keyRecord && keyRecord.kid && !keyRecord.pending && keyRecord.user === frappe.session.user && options && options.crossDomain === false &&
-			(options.type || "GET").toUpperCase() !== "GET" && !(options.xhrFields && options.xhrFields.responseType) && (options.url || "").indexOf("/api/") !== -1);
+			(options.type || "GET").toUpperCase() !== "GET" && !(options.xhrFields && options.xhrFields.responseType) && (options.url || "").indexOf("/api/") !== -1 &&
+			(options.url || "").indexOf(NONCE_URL) === -1 && (options.data === undefined || options.data === null || typeof options.data === "string"));
 	}
 	// jQuery transport: signs asynchronously, then makes the same XMLHttpRequest jQuery would have made
 	$.ajaxTransport("+*", function (options) {
@@ -85,7 +120,8 @@
 		var xhr = null, aborted = false;
 		return {
 			send: function (headers, complete) {
-				proof(options.type, options.url).then(function (header) {
+				var body = options.hasContent && options.data !== undefined ? options.data : null;
+				proof(options.type, options.url, body).then(function (header) {
 					if (aborted) return;
 					xhr = new XMLHttpRequest();
 					xhr.open(options.type, options.url, true);
@@ -99,7 +135,7 @@
 					xhr.onload = function () { complete(xhr.status, xhr.statusText, { text: xhr.responseText }, xhr.getAllResponseHeaders()); };
 					xhr.onerror = function () { complete(0, "error"); };
 					xhr.ontimeout = function () { complete(0, "timeout"); };
-					xhr.send(options.hasContent && options.data !== undefined ? options.data : null);
+					xhr.send(body);
 				}, function () { complete(0, "error"); });
 			},
 			abort: function () { aborted = true; if (xhr) xhr.abort(); },
@@ -204,6 +240,12 @@
 			return;
 		}
 		var text = xhr.responseText || "";
+		if (text.indexOf("[DEVICE_PROOF_INVALID]") !== -1 && text.indexOf("not an active device") !== -1 && keyRecord && !keyRecord.pending) {
+			// the server no longer knows this browser's key (revoked): stop signing with it, so that ordinary work goes on; the owner registers again if he wants
+			paris.forget();
+			frappe.msgprint(__("This browser's owner device was revoked. Register it again (user menu, Owner device (PARIS)) before security actions."));
+			return;
+		}
 		var m = text.match(/\[STEP_UP_REQUIRED(?::(\w+))?\]/);
 		if (!m || (settings.url || "").indexOf("paris_erp.stepup.") !== -1) {
 			return;
