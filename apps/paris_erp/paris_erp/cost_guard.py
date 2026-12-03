@@ -14,6 +14,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import cstr
 
 COST_LEVEL = 2
 COST_READERS = ("System Manager", "Accounts Manager", "Accounts User", "Purchase Manager", "Purchase User", "Stock Manager")
@@ -45,6 +46,21 @@ VALUATION_METHODS = frozenset({
     "erpnext.stock.report.stock_and_account_value_comparison.stock_and_account_value_comparison.create_reposting_entries",
     "erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check.create_reposting_entries",
     "erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison.make_repost_entries",
+    # found by the census in the CI container (run 47169898328): stock value / valuation / revaluation work outside the stock module
+    "erpnext.accounts.doctype.period_closing_voucher.period_closing_voucher.get_stock_value_difference",
+    "erpnext.assets.doctype.asset.asset.get_values_from_purchase_doc",
+    "erpnext.assets.doctype.asset_capitalization.asset_capitalization.get_items_tagged_to_wip_composite_asset",
+    "erpnext.assets.doctype.asset_capitalization.asset_capitalization.set_warehouse_details",
+    "erpnext.manufacturing.doctype.job_card.job_card.make_stock_entry_for_semi_fg_item",
+    "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.get_account_details",
+    "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.check_journal_and_reversal",
+    "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.make_jv_entries",
+    "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.make_reverse_journal",
+})
+# the ones above that are DOCUMENT methods (reached by run_doc_method or /api/v2/document/<doctype>/<name>/method/<method>): (doctype, method)
+DOC_METHODS = frozenset({
+    ("Period Closing Voucher", "get_stock_value_difference"), ("Asset Capitalization", "set_warehouse_details"), ("Job Card", "make_stock_entry_for_semi_fg_item"),
+    ("Exchange Rate Revaluation", "check_journal_and_reversal"), ("Exchange Rate Revaluation", "make_jv_entries"), ("Exchange Rate Revaluation", "make_reverse_journal"),
 })
 # refused only with the argument that asks for the cost (the quantity stays readable)
 CONDITIONAL = {"erpnext.stock.utils.get_stock_balance": ("with_valuation_rate",)}
@@ -62,6 +78,8 @@ REVIEWED = {
     "erpnext.stock.utils.get_latest_stock_qty": "quantity only",
     "erpnext.stock.utils.scan_barcode": "item code / barcode lookup; the word is in a comment",
     "frappe.desk.doctype_settings.settings_map.get_settings_map": "the list of settings doctypes (Stock Settings fields named valuation)",
+    "erpnext.accounts.doctype.bank_statement_import_log.bank_statement_import_log.insert_transactions": "bank statement rows; the word is the bank-rule import",
+    "erpnext.accounts.doctype.bank_transaction_rule.bank_transaction_rule.run_rule_evaluation": "queues bank transaction rules (needs Bank Transaction write); no cost",
 }
 COST_CHART_SOURCES = ("Warehouse wise Stock Value", "Stock Value by Item Group")
 CHART_GET = "frappe.desk.doctype.dashboard_chart.dashboard_chart.get"
@@ -180,12 +198,37 @@ def request_rule(user, method, fd):
         return
     if method in VALUATION_METHODS:
         _refuse(method)
+    docm, dt = _doc_method(method, fd or {})
+    if docm and (dt, docm) in DOC_METHODS:
+        _refuse(f"{dt}.{docm}")
     if method in CONDITIONAL and any(frappe.utils.cint(fd.get(a)) for a in CONDITIONAL[method] if fd):
         _refuse(method + " with " + "/".join(CONDITIONAL[method]))
     if method == CHART_GET and _chart_source(fd or {}) in COST_CHART_SOURCES:
         _refuse(method + " of a stock value chart")
     if method == ITEM_DETAILS and _buying_context(_ctx(fd or {})):
         _refuse(method + " with a buying context")
+
+
+def _doc_method(method, fd):
+    """(method, doctype) of a document method call: run_doc_method (form_dict method + docs / dt) or /api/v2/document/<doctype>/<name>/method/<method>."""
+    from urllib.parse import unquote
+
+    path = cstr(getattr(getattr(frappe.local, "request", None), "path", "") or "")
+    if path.startswith("/api/v2/document/") and "/method/" in path:
+        head, m = path.rsplit("/method/", 1)
+        parts = head[len("/api/v2/document/"):].split("/")
+        return unquote(m).strip("/"), unquote(parts[0]) if parts else None
+    if method not in ("run_doc_method", "frappe.handler.run_doc_method"):
+        return None, None
+    dt = fd.get("dt")
+    docs = fd.get("docs")
+    if not dt and docs:
+        try:
+            d = json.loads(docs) if isinstance(docs, str) else docs
+            dt = d.get("doctype") if isinstance(d, dict) else None
+        except ValueError:
+            dt = None
+    return cstr(fd.get("method")) or None, dt
 
 
 def _chart_source(fd):
