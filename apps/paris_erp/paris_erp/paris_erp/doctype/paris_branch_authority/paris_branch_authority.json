@@ -46,7 +46,7 @@
    "fieldname": "valid_until",
    "fieldtype": "Date",
    "label": "Valid Until",
-   "description": "Required while enabled; at most PARIS_MAX_AUTHORITY_DAYS (30) days after it was enabled (D-057 RA-14)."
+   "description": "Required while enabled; at most 7 days after it was enabled (D-058); it is switched off by itself after that, and only the owner renews it."
   },
   {
    "fieldname": "reason",

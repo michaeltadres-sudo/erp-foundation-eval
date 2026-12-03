@@ -106,7 +106,7 @@ def manages_branch(branch, user=None):
     return bool(branch) and MANAGER_ROLE in _roles(user) and branch in user_branches(user)
 
 
-MAX_AUTHORITY_DAYS = 30        # D-057 RA-14 (OD-A2-5 pending: Michael decides the value): the longest a branch authority may run after the owner enabled it
+MAX_AUTHORITY_DAYS = 7         # D-058 (OD-A2-5): the longest a branch authority may run after the owner enabled it; renewal = a new enabling change by the owner
 
 
 def max_authority_days():
@@ -135,6 +135,25 @@ def _authority_usable(a):
     last = frappe.db.sql("select user from `tabPARIS Audit Log` where event='authority_change' and reference_doctype='PARIS Branch Authority' and reference_name=%s "
                          "order by creation desc limit 1", [a.name])
     return bool(last) and is_owner(last[0][0])
+
+
+def expire_authorities():
+    """D-058 auto-expiry (scheduler, daily, and the bench): every enabled authority that is past valid_until or that the use-time rule no longer honours is switched off,
+    with an authority_change row by the system. A switched-off authority comes back only by a new enabling change of the owner (with his code)."""
+    if not frappe.db.table_exists("PARIS Branch Authority"):
+        return []
+    from paris_erp.audit_log import log
+
+    off = []
+    for a in frappe.get_all("PARIS Branch Authority", filters={"enabled": 1}, fields=["name", "user", "warehouse", "valid_until", "reason", "enabled_by", "enabled_at"]):
+        if _authority_usable(a):
+            continue
+        frappe.db.set_value("PARIS Branch Authority", a.name, "enabled", 0, update_modified=True)
+        log("authority_change", "PARIS Branch Authority", a.name, reason="expired or no longer the owner's grant: switched off by the system", branch=a.warehouse,
+            details={"user": a.user, "fields": ["enabled"], "expired": True, "before": {"enabled": 1, "valid_until": str(a.valid_until)}, "after": {"enabled": 0}})
+        off.append(a.name)
+    frappe.db.commit()  # nosemgrep: a scheduled job commits its own work
+    return off
 
 
 def authority_for(branch, user=None):
