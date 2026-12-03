@@ -149,6 +149,8 @@ has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
 # D-057 RA-15: buying Item Price rows only for holders of PUR-VIEW; the cost keys out of a selling get_item_details answer
 permission_query_conditions["Item Price"] = "paris_erp.cost_guard.q_item_price"
 has_permission["Item Price"] = "paris_erp.cost_guard.item_price_permission"
+permission_query_conditions["PARIS Owner Recovery"] = "paris_erp.recovery.query_conditions"          # review C RC_R01: the owner's alone
+has_permission["PARIS Owner Recovery"] = "paris_erp.recovery.has_permission"
 # D-057 NF-1: the capture tools (Recorder: nobody; RQ Job / Console Log / System Console: the owner) and the scrub of the logs a non-owner can read
 has_permission.update({dt: "paris_erp.capture_tools.no_permission" for dt in ("Recorder", "Recorder Query", "Recorder Suggested Index")})
 has_permission.update({dt: "paris_erp.capture_tools.owner_permission" for dt in ("RQ Job", "Console Log", "System Console")})

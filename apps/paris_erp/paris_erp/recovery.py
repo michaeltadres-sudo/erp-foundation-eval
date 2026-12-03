@@ -235,3 +235,21 @@ def cancel(recovery=None):
 def cancel_bench(recovery=None, reason=None):
     _bench_only("recovery.cancel_bench")
     return _cancel(recovery, f"bench ({_os_user()}): {cstr(reason)[:120]}")
+
+
+# review C RC_R01: the recovery documents (who asked, why, when, the status) are read by the owner alone (and by Administrator, held by the owner, D-059). No list,
+# report or form shows them to another System Manager.
+def _reader(user):
+    from paris_erp.owner import is_owner
+
+    user = user or frappe.session.user
+    return user == "Administrator" or is_owner(user)
+
+
+def query_conditions(user=None, doctype=None):
+    return "" if _reader(user) else "1=0"
+
+
+def has_permission(doc, ptype=None, user=None, **kwargs):
+    return bool(_reader(user))
+
