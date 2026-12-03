@@ -1476,6 +1476,7 @@ def _inert_import():
         r = sm2.post(f"{URL}/api/resource/Data Import", json={"doctype": "Data Import", "reference_doctype": doctype, "import_type": "Insert New Records", "import_file": url,
                                                              "mute_emails": 1}, timeout=120)
         if r.status_code >= 400:
+            info(f"A2_X04 {label}: Data Import refused {r.status_code} {(r.text or '')[:300]}")
             return f"Data Import refused {tagof(r)}"
         di = r.json()["data"]["name"]
         st = sm2.post(f"{URL}{M}frappe.core.doctype.data_import.data_import.form_start_import", data={"data_import": di}, timeout=120)
@@ -1495,7 +1496,7 @@ def _inert_import():
            "ToDo with HTML in a JSON string": run_import("ToDo", f'Description,Status\n"{q}",Open\n', "todo")}
     made = {"Translation": len(sql("select name from tabTranslation where source_text=%s", [f"A2 import {TAG}"])),
             "Report": len(sql("select name from tabReport where name=%s", [f"A2 import report {TAG}"])),
-            "ToDo with a live onerror": len(sql("select name from tabToDo where owner=%s and description like %s", [SM2, "%onerror%"]))}
+            "ToDo with a live onerror": len(sql("select name from tabToDo where owner=%s and description like %s and description like %s", [SM2, "%onerror%", "%import-json%"]))}
     info(f"A2_X04 imports by sm2: {res}; rows: {made}")
     R.check("A2_X04_data_import_by_a_non_owner_cannot_insert_owner_only_or_live_html_rows", made, {"Translation": 0, "Report": 0, "ToDo with a live onerror": 0})
 
@@ -1675,10 +1676,12 @@ REDIS_SCAN = ("local out = {} for _, k in ipairs(redis.call('KEYS', '*')) do loc
 
 
 def redis_dump():
+    import subprocess
     text = ""
     for svc in ("redis-cache", "redis-queue"):
-        rc, out = compose("exec", "-T", svc, "redis-cli", "--raw", "EVAL", REDIS_SCAN, "0")
-        text += out
+        cmd = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split() + ["exec", "-T", svc, "redis-cli", "--raw", "EVAL", REDIS_SCAN, "0"]
+        p = subprocess.run(cmd, capture_output=True, timeout=300)
+        text += (p.stdout or b"").decode("utf-8", "replace") + (p.stderr or b"").decode("utf-8", "replace")
     return text
 
 
@@ -1713,11 +1716,12 @@ def sec_redis(secret):
 
 # ---------------------------------------------------------------------------------------------------------------- Review C RC-5 (RA-5): owner jobs end to end (the plan's G02..G05, numbered G03..G06 here)
 def stop_workers():
-    compose("stop", "queue-short", "queue-long")
+    # pause, not stop: `compose start` would also re-run pwd.yml's configurator (depends_on), which rewrites sites/apps.txt without the runtime-installed paris_erp
+    compose("pause", "queue-short", "queue-long")
 
 
 def start_workers():
-    compose("start", "queue-short", "queue-long")
+    compose("unpause", "queue-short", "queue-long")
     time.sleep(8)
 
 
