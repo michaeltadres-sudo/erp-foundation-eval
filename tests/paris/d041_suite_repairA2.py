@@ -986,9 +986,11 @@ def sec_passkey(secret):
     res["the same assertion again (same body)"] = tagof(send(s, "PUT", url, json_=body, header=h))
     res["the same assertion by a copy of the cookie"] = tagof(send(copy_of(s), "PUT", url, json_=body, header=h))
     # an assertion for operation A sent with operation B (a fresh nonce bound to A)
-    r = send(s, "PUT", url, json_={"roles": [{"role": "Sales User"}]})
+    other_body = {"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}], "bio": f"A2 operation A {TAG}"}       # a second role grant: refused, asks for a proof
+    r = send(s, "PUT", url, json_=other_body)
     n, op = challenge_of(r)
-    hb = pk.proof("PUT", url, json.dumps({"roles": [{"role": "Sales User"}]}).encode(), n, op)
+    info(f"A2_P04 operation A: {r.status_code} nonce={bool(n)}")
+    hb = pk.proof("PUT", url, json.dumps(other_body).encode(), n, op)
     res["an assertion of another operation"] = tagof(send(s, "PUT", url, json_=body, header=hb))
     # a nonce from the nonce route is not bound to an operation: not accepted for a passkey
     nn = Device.nonce(s)
