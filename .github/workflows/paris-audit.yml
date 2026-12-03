@@ -34,6 +34,14 @@ on:
         description: "yes = after everything else, put the code of the rollback point 02df311 back on the repaired site (data kept) and re-run step 0, WP3 and WP3b from that commit"
         required: false
         default: "no"
+      a2_drill:
+        description: "D-057 (9): yes = install the A2 rollback point d4189bf first, back the site up and prove the restore BEFORE the code under test is installed; after the suites roll back to d4189bf, restore the pre-A2 backup and go forward again"
+        required: false
+        default: "yes"
+      a2_sections:
+        description: "repair round A2 suite: comma list of sections (nf1, proof, nf4, ra14, ra15, nf3, low, ra5, scan); empty = all"
+        required: false
+        default: ""
   push:          # registers the workflow and runs the static job only; the integration job is dispatch-only
     branches: [paris-audit]
     paths:
@@ -43,7 +51,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}-${{ inputs.rollback }}-${{ inputs.sections }}
+  group: paris-audit-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}-${{ inputs.regression }}-${{ inputs.only }}-${{ inputs.rollback }}-${{ inputs.sections }}-${{ inputs.a2_drill }}-${{ inputs.a2_sections }}
   cancel-in-progress: true
 # TI-1 / review 11: a CHECK line is printed only by a check that ran, never by the echo of this file's source (the Actions log prints every
 # script line before it runs): the word is taken from this variable, so no line of this file contains the literal text of a failed check.
@@ -171,7 +179,17 @@ jobs:
           $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
       - name: Complete setup for the test company
         run: scripts/erpnext_setup.sh
+      - name: "D-057 (9) A2 drill: the rollback point d4189bf is installed first (the code under test comes after the backup)"
+        if: inputs.a2_drill != 'no'
+        env:
+          A2_BASE: d4189bf573de7922d42368c182ef62f49540a7dc
+        run: |
+          git fetch -q --depth 1 origin "$A2_BASE" || { echo "cannot fetch $A2_BASE"; exit 1; }
+          rm -rf /tmp/a2base && mkdir /tmp/a2base && git archive FETCH_HEAD apps/paris_erp tests | tar -x -C /tmp/a2base
+          echo "INFO paris_a2_drill base code and tests from $(git rev-parse FETCH_HEAD)"
+          bash scripts/app_runtime.sh /tmp/a2base/apps/paris_erp paris_erp
       - name: Install paris_erp at runtime and run the guard checks
+        if: inputs.a2_drill == 'no'
         run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: Allow the many TEST users the suites create (Frappe throttles user creation at 60 an hour by default)
         run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
@@ -187,6 +205,12 @@ jobs:
         run: |
           python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 tests/erpnext_load.py
+      - name: "D-057 (9) A2 drill: backup of the site on the rollback point, restore into a second site and compare, BEFORE the code under test is installed"
+        if: inputs.a2_drill != 'no'
+        run: bash tests/paris/a2_drill.sh backup_and_restore
+      - name: "D-057 (9) A2 drill: the code under test is installed over the backed-up site (migrate from d4189bf, the production upgrade path)"
+        if: inputs.a2_drill != 'no'
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
       - name: "D-046 WP3 step 0: the rollback and recovery paths of docs/PARIS_WP3_ROLLBACK.md, proved before enforcement is on"
         if: always() && inputs.regression != 'no'
         run: python3 tests/paris/d041_wp3_step0.py
@@ -287,6 +311,31 @@ jobs:
           python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true
           python3 -m playwright install --with-deps chromium > /tmp/pwA.log 2>&1 || tail -5 /tmp/pwA.log
           python3 tests/paris/reviewA_attacks.py
+      - name: "D-057 repair round A2 suite (tests/paris/d041_suite_repairA2.py, mode enforce)"
+        if: always()
+        env:
+          A2_SECTIONS: ${{ inputs.a2_sections }}
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI mode for the repair round A2 suite'}" | tail -1
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
+          python3 tests/paris/d041_suite_repairA2.py
+      - name: "Independent review B attacks (tests/paris/reviewB_attacks.py, byte-identical copy from paris-reviewB, never edited)"
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin 9d1ce49d90228e1ffc91fd8ae88fa4fd51d66dab && src=$(git rev-parse FETCH_HEAD:tests/paris/reviewB_attacks.py) || src=unknown
+          here=$(git hash-object tests/paris/reviewB_attacks.py); ok=$FW; [ "$src" = "$here" ] && ok=PASS
+          echo "CHECK paris_a2 reviewB_attacks_byte_identical_to_paris_reviewB=$ok expected=$src actual=$here"
+          python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || true
+          python3 -m playwright install --with-deps chromium > /tmp/pwB.log 2>&1 || tail -5 /tmp/pwB.log
+          python3 tests/paris/reviewB_attacks.py
+      - name: "PoC RA-14 / RA-15 (tests/paris/poc_ra14_ra15.py, byte-identical copy from paris-poc-ra14-15) and its expected verdicts after the repair"
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin eaaf9da1ee443d38fcef7cbe6e2572f310899991 && src=$(git rev-parse FETCH_HEAD:tests/paris/poc_ra14_ra15.py) || src=unknown
+          here=$(git hash-object tests/paris/poc_ra14_ra15.py); ok=$FW; [ "$src" = "$here" ] && ok=PASS
+          echo "CHECK paris_a2 poc_ra14_ra15_byte_identical_to_paris_poc=$ok expected=$src actual=$here"
+          python3 tests/paris/poc_ra14_ra15.py | tee /tmp/poc.log | grep -E "^(CHECK|RESULT|INFO paris_poc (start|phase))" | cut -c1-400
+          python3 tests/paris/poc_expect.py /tmp/poc.log
       - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
         if: always()
         run: |
@@ -323,6 +372,9 @@ jobs:
           if [ "$hook" -ge 1 ] && [ -n "$n1" ] && [ "$n1" = "$n2" ] && [ "$c1" = "$c2" ] && echo "$n1" | grep -q '^EXC-'; then
             echo "CHECK paris_audit scheduled_digest_one_per_day=PASS expected=hook registered, same digest twice, no new digest actual=$n1/$n2 count $c1/$c2"
           else echo "CHECK paris_audit scheduled_digest_one_per_day=$FW expected=hook registered, same digest twice, no new digest actual=hook=$hook $n1/$n2 count $c1/$c2"; exit 1; fi
+      - name: "D-057 (9) A2 drill: roll back to d4189bf on the same site (data kept), the repair round A suite of d4189bf runs; restore the pre-A2 backup; go forward again"
+        if: always() && inputs.a2_drill != 'no'
+        run: bash tests/paris/a2_drill.sh rollback_restore_forward
       - name: "D-051 rollback: the code of 02df311 goes back on the repaired site (data kept); step 0, WP3 and WP3b run again from that commit"
         if: always() && inputs.rollback == 'yes'
         env:
