@@ -1260,18 +1260,22 @@ def C09_cross_branch_approval_only_with_an_explicit_authority():
     ok, mv = api("cash_move", sess=C2, pos_profile=P2, direction="out", amount=CAP + 20, reason=REASON_OUT)
     name = mv["cash_move"] if ok else None
     t["without_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
-    ra = OWN.post(f"{URL}/api/resource/PARIS Branch Authority", json={"user": AM1, "warehouse": wh(W2), "reason": "TEST covering BR5 this week"}, timeout=120)
+    # D-057 RA-14 policy edit (old: the owner role holder aud.owner (System Manager) makes and enables the authority; new: the DESIGNATED owner account does, D-033:
+    # Administrator while none is designated, through owner_fixture.fixture_session, as for the POS Profile fixtures of RA-11). Every expectation is unchanged.
+    from owner_fixture import fixture_session
+    OWNR = fixture_session()
+    ra = OWNR.post(f"{URL}/api/resource/PARIS Branch Authority", json={"user": AM1, "warehouse": wh(W2), "reason": "TEST covering BR5 this week"}, timeout=120)
     st, txt = ra.status_code, ra.text[:300]
     auth = ra.json()["data"]["name"] if st < 400 else None
     t["owner_creates_it_disabled"] = (st, get_doc("PARIS Branch Authority", auth)["enabled"] if auth else txt[:120])
     t["disabled_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
     # D-057 RA-14 policy edit (old: {"enabled": 1}; new: a short valid_until is required while enabled): the owner enables it for one week
-    t["owner_enables"] = put_as(OWN, f"PARIS Branch Authority/{auth}", {"enabled": 1, "valid_until": str(datetime.date.today() + datetime.timedelta(days=7))}) if auth else None
+    t["owner_enables"] = put_as(OWNR, f"PARIS Branch Authority/{auth}", {"enabled": 1, "valid_until": str(datetime.date.today() + datetime.timedelta(days=7))}) if auth else None
     t["manager_edits_own_authority"] = denied(put_as(M1, f"PARIS Branch Authority/{auth}", {"valid_until": "2099-12-31"})) if auth else None
     t["enabled_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
     t["logged"] = [(x["event"], x["user"], x["branch"], x["reason"]) for x in audit_logs(reference_name=name or "-")]
     t["tracked"] = len(get_list("Version", ["name"], {"ref_doctype": "PARIS Branch Authority", "docname": auth or "-"})) >= 1
-    put_as(OWN, f"PARIS Branch Authority/{auth}", {"enabled": 0}) if auth else None
+    put_as(OWNR, f"PARIS Branch Authority/{auth}", {"enabled": 0}) if auth else None
     ok2, mv2 = api("cash_move", sess=C2, pos_profile=P2, direction="out", amount=CAP + 21, reason=REASON_OUT)
     t["after_disable"] = out(api("approve_cash_move", sess=M1, cash_move=mv2["cash_move"])) if ok2 else mv2
     t["gift_cancel_other_branch"] = None
