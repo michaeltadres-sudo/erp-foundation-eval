@@ -385,7 +385,7 @@ def _capability_for(rule, doc):
     from paris_erp import capabilities
 
     if rule.rule_id == "AC-POS-PROFILE-ACCESS":
-        return "cashier.link_pos", {"pos_profile": doc.name, "branch": doc.get("warehouse"), "company": doc.get("company")}
+        return "CASH-LINK", {"pos_profile": doc.name, "branch": doc.get("warehouse"), "company": doc.get("company")}
     if rule.rule_id == "AC-DOCSHARE":
         read_only = not any(doc.get(p) for p in ("write", "share", "submit", "everyone"))
         cap = capabilities.share_capability(_module_of(doc.get("share_doctype") or ""), read_only)

@@ -9,22 +9,45 @@ read by `_granted` only; every call site already goes through `has_capability`, 
 """
 import frappe
 
-# capability id -> what it allows (view, share and export are separate checks; a read-only share never allows edit, delete or submit)
+# capability id -> what it allows (view, share and export are separate checks; a read-only share never allows edit, delete or submit).
+# D-057 NF-4: the ids are the PERM-1 ids of docs/PARIS_PERMISSION_MATRIX.md; the ids used before (cashier.link_pos, ...) are accepted through LEGACY.
 CAPABILITIES = {
-    "cashier.add": "create a cashier account",
-    "cashier.link_pos": "add or remove a user on a POS Profile (the branch's cashier list)",
-    "cashier.move_pos": "move a cashier from one POS Profile / branch to another",
-    "cashier.enable_disable": "enable or disable a cashier account",
-    "cashier.edit_perms": "edit the permissions of a cashier",
-    "purchase.view": "view buying records",
-    "purchase.share_ro": "share a buying record read-only",
-    "purchase.export": "export buying records",
-    "stock.view": "view stock records",
-    "stock.share_ro": "share a stock record read-only",
-    "stock.export": "export stock records",
+    "CASH-ADD": "create a cashier account",
+    "CASH-LINK": "add or remove a user on a POS Profile (the branch's cashier list)",
+    "CASH-MOVE": "move a cashier from one POS Profile / branch to another",
+    "CASH-TOGGLE": "enable or disable a cashier account",
+    "CASH-EDIT": "edit the permissions of a cashier",
+    "PUR-VIEW": "view buying records (and purchase cost)",
+    "PUR-SHARE": "share a buying record read-only",
+    "PUR-EXPORT": "export buying records",
+    "STK-VIEW": "view stock records (and stock valuation)",
+    "STK-SHARE": "share a stock record read-only",
+    "STK-EXPORT": "export stock records",
 }
+LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
+          "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",
+          "stock.export": "STK-EXPORT"}
+# PERM-1 never-list (N1..N3): these never hold a capability, whatever a future grant says
+NEVER_ROLES = ("PARIS IT", "PARIS Cashier")
 # module of the shared doctype -> the share capability that could one day be granted; any other sensitive module (Accounts, Selling, Assets, Payments, PARIS ERP) has none: owner only
-SHARE_CAPABILITY_BY_MODULE = {"Buying": "purchase.share_ro", "Stock": "stock.share_ro"}
+SHARE_CAPABILITY_BY_MODULE = {"Buying": "PUR-SHARE", "Stock": "STK-SHARE"}
+
+
+def canonical(capability):
+    """The PERM-1 id of a capability id (old ids mapped), or None for an unknown id."""
+    c = LEGACY.get(capability, capability)
+    return c if c in CAPABILITIES else None
+
+
+def _never(user):
+    from paris_erp.owner import is_owner
+
+    if user == "Administrator":
+        return True
+    roles = set(frappe.get_roles(user))
+    if roles & set(NEVER_ROLES):
+        return True
+    return "System Manager" in roles and not is_owner(user)
 
 
 def _granted(user, capability, scope):
@@ -33,17 +56,25 @@ def _granted(user, capability, scope):
 
 
 def has_capability(user, capability, scope=None):
-    """True for the designated owner (not impersonated), or for an explicit grant of `capability` covering `scope`. Never for an unknown capability. The caller is responsible for
-    the owner's step-up (access_control.decide / require_owner do it)."""
+    """True for the designated owner (not impersonated) in his OWN cookie session with no code or device proof missing (D-057 NF-4: an API key, a token, Basic or OAuth
+    never passes, whoever holds it), or for an explicit grant of `capability` covering `scope` to a user who is not on the never-list, in his own cookie session. Never for
+    an unknown capability."""
     from paris_erp import audit_log
     from paris_erp.owner import is_owner, same_user
 
-    if capability not in CAPABILITIES or not user or user == "Guest":
+    capability = canonical(capability)
+    if capability is None or not user or user == "Guest":
         return False
-    if same_user(user, frappe.session.user) and audit_log.impersonator():
+    if same_user(user, frappe.session.user) and (audit_log.impersonator() or audit_log.auth_method() not in ("cookie", "bench")):
         return False
     if is_owner(user):
-        return True
+        if audit_log.auth_method() == "bench":
+            return True
+        from paris_erp import stepup
+
+        return not stepup.needed()
+    if _never(user):
+        return False
     return bool(_granted(user, capability, dict(scope or {})))
 
 
@@ -55,6 +86,7 @@ def share_capability(module, read_only):
 def revoke_shares(by_user=None, capability=None):
     """Revocation hook: removes at once the DocShare rows made by `by_user` (all of them when None) on doctypes of the module of `capability` (every module when None). Each removal passes
     the guard and is an audit row. Called by the grant store when a grant is withdrawn (later); callable from the bench now. Returns the names removed."""
+    capability = canonical(capability) if capability is not None else None
     modules = [m for m, c in SHARE_CAPABILITY_BY_MODULE.items() if capability in (None, c)]
     removed = []
     for r in frappe.get_all("DocShare", fields=["name", "share_doctype", "owner"], limit_page_length=0):
