@@ -572,7 +572,7 @@ def sec_ra14(secret):
         sql("update `tabPARIS Branch Authority` set enabled=0 where name=%s", [auth])
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
     try:
-        rb = S.post(url, json=dict(body, reason=f"TEST A2 bootstrap authority {TAG}"), timeout=60)
+        rb = S.post(url, json=dict(body, reason=f"TEST A2 manager covers the second branch cash during the bootstrap week {TAG}"), timeout=60)
         boot = (rb.json().get("data") or {}).get("name") if rb.status_code < 400 else None
         made.append(boot)
         why("RA14 bootstrap Administrator creates", rb)
@@ -588,10 +588,10 @@ def sec_ra14(secret):
             {"created in the bootstrap": 200, "honoured during the bootstrap": True, "honoured after an owner is designated": False})
     # D-058: 7 days at most, auto-expiry, renewal only by the owner
     own = stepped(secret)
-    r = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=7)).isoformat(), reason=f"TEST A2 seven days {TAG}"), timeout=60)
+    r = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=7)).isoformat(), reason=f"TEST A2 manager covers the other branch cash for seven days {TAG}"), timeout=60)
     seven = (r.json().get("data") or {}).get("name") if r.status_code < 400 else None
     made.append(seven)
-    eight = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=8)).isoformat(), reason=f"TEST A2 eight days {TAG}"), timeout=60)
+    eight = own.post(url, json=dict(body, valid_until=(date.today() + timedelta(days=8)).isoformat(), reason=f"TEST A2 manager covers the other branch cash for eight days {TAG}"), timeout=60)
     R.check("A2_H10_seven_days_at_most", {"7 days": r.status_code, "8 days": tagof(eight)}, {"7 days": 200, "8 days": "BAD_PAYLOAD"})
     renew = {}
     sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [date.today().isoformat(), seven])
