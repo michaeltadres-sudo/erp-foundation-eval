@@ -70,7 +70,10 @@ Not on the screen (owner-only forever, by design): changing roles directly, User
 | Manager with cashier management + figures of the same branch | Allowed with warning (he could add a cashier and watch the money) |
 | Company-wide figures for anyone but the owner | Allowed only with reason, appears on top of every monthly review |
 
-## 5. Templates (starting points, not live links)
+## 5. Position and templates (starting points, not live links)
+
+Each person has a recorded position (job) chosen by Michael; the position selects a template, then Michael picks each permission, limit and duration individually (D-061).
+
 
 Cashier, Branch manager, Accountant, Partner. Applying a template fills the switches; Michael adjusts and saves. Editing a template later never changes existing people silently: the screen lists who differs and Michael applies per person.
 
@@ -92,5 +95,5 @@ Cashier, Branch manager, Accountant, Partner. Applying a template fills the swit
 ## 8. Open questions for Michael (short)
 
 1. ANSWERED (3 Dec 2026): Michael picks the duration per permission himself, including no end date.
-2. Per-person discount and cash-out limits: needed now in phase 1 (recommended), or keep the branch-level limits for the pilot?
-3. Monthly review: on the 1st of each month via the digest (recommended)?
+2. ANSWERED (3 Dec 2026): every person gets a position (job: cashier, branch manager, accountant, partner, ...) and individually chosen permissions and limits; per-person discount and cash-out limits in phase 1.
+3. ANSWERED (3 Dec 2026): monthly "who has what" review on the 1st of each month.
