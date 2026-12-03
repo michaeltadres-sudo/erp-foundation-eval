@@ -77,6 +77,9 @@ def validate_user(doc, method=None):
         return
     roles = {r.role for r in (doc.get("roles") or [])}
     _check_cashier_roles(doc.name, roles)
+    from paris_erp.cost_guard import validate_roles
+
+    validate_roles(doc.name, roles)            # D-057 RA-15 (F): no Stock / Purchase role for PARIS staff
     if _exempt(doc.name, roles) or not roles & set(ACCOUNTS_ROLES):
         return
     if CASHIER_ROLE in roles:
@@ -127,6 +130,9 @@ def validate_has_role(doc, method=None):
     others = set(frappe.get_all("Has Role", filters={"parent": doc.parent, "parenttype": "User", "name": ["!=", doc.name or ""]}, pluck="role"))
     roles = others | {doc.role}
     _check_cashier_roles(doc.parent, roles)
+    from paris_erp.cost_guard import validate_roles
+
+    validate_roles(doc.parent, roles)          # D-057 RA-15 (F)
     if not _exempt(doc.parent, roles) and roles & set(ACCOUNTS_ROLES) and (CASHIER_ROLE in roles or _listed_on_profile(doc.parent)):
         _refuse(_("{0} is a cashier and cannot get an accountant role.").format(doc.parent))
 

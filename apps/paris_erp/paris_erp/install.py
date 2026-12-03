@@ -112,6 +112,9 @@ def _rules():
     for dt, ptypes in MANAGER_PERMS.items():
         out[(dt, APPROVER_ROLE, 0)] = ptypes
     out.update(LIMIT_LEVEL_PERMS)
+    from paris_erp.cost_guard import cost_rules
+
+    out.update({k: v for k, v in cost_rules().items() if k not in out})       # D-057 RA-15: level-2 read of the cost fields
     return out
 
 
@@ -177,6 +180,9 @@ def after_install():
     ensure_roles()
     ensure_role_perms()
     ensure_company_figures()
+    from paris_erp.cost_guard import ensure_cost_fields
+
+    ensure_cost_fields()
 
 
 def after_migrate():
@@ -184,8 +190,9 @@ def after_migrate():
     ensure_role_perms()
     ensure_company_figures()
     ensure_settings_default()
-    from paris_erp import capture_tools
+    from paris_erp import capture_tools, cost_guard
 
+    cost_guard.ensure_cost_fields()           # D-057 RA-15
     capture_tools.purge()                     # D-057 NF-1: no recording survives a deploy
 
 
@@ -195,6 +202,9 @@ def before_uninstall():
 
     remove_user_permissions()
     remove_role_perms()
+    from paris_erp.cost_guard import remove_cost_fields
+
+    remove_cost_fields()
 
 
 def after_uninstall():
