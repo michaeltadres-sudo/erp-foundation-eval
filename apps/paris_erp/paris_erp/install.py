@@ -184,6 +184,9 @@ def after_migrate():
     ensure_role_perms()
     ensure_company_figures()
     ensure_settings_default()
+    from paris_erp import capture_tools
+
+    capture_tools.purge()                     # D-057 NF-1: no recording survives a deploy
 
 
 def before_uninstall():

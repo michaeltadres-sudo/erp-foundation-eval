@@ -340,6 +340,9 @@ def verify(otp=None, purpose=None):
     """The owner's code. `purpose="lower_mode"` makes the single-use ticket that lowering the access guard mode from the desk needs (a code is needed for it even when the five
     minutes are still running). Once the owner has a registered device the request must be signed by it, and the step-up is bound to that key."""
     frappe.has_permission(SETTINGS, "read", throw=True)
+    from paris_erp import access_control as AC
+
+    AC._inject("verify")                          # CI only (paris_ci_mode + the bench's test fault): an unhandled error inside the code check, for the NF-1 log scan
     user = _owner_session_only()
     if purpose not in (None, "") and purpose not in PURPOSES:
         frappe.throw(_("[BAD_PAYLOAD] unknown purpose"), frappe.ValidationError)

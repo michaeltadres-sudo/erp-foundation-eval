@@ -97,13 +97,14 @@ doc_events = {
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
 before_request = ["paris_erp.blind.before_request"]
+before_job = ["paris_erp.capture_tools.neutralise"]           # D-057 NF-1: Frappe's recorder never keeps a job either
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
 # D-027 B: the owner's daily exceptions digest, written just after midnight for the day that ended (in-app only).
 # D-041 WP1: the audit seals every five minutes (rows a request did not seal), and at 00:10 the full sweep, the chain check of the day that
 # ended and its head for off-box storage, before the 00:15 digest.
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
-                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending"],
+                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"]}}
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
@@ -144,6 +145,13 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
+# D-057 NF-1: the capture tools (Recorder: nobody; RQ Job / Console Log / System Console: the owner) and the scrub of the logs a non-owner can read
+has_permission.update({dt: "paris_erp.capture_tools.no_permission" for dt in ("Recorder", "Recorder Query", "Recorder Suggested Index")})
+has_permission.update({dt: "paris_erp.capture_tools.owner_permission" for dt in ("RQ Job", "Console Log", "System Console")})
+for _dt in ("Error Log", "Integration Request", "Webhook Request Log", "Scheduled Job Log", "Access Log"):
+    doc_events.setdefault(_dt, {})
+    doc_events[_dt]["before_insert"] = "paris_erp.capture_tools.scrub"
+    doc_events[_dt]["before_save"] = "paris_erp.capture_tools.scrub"
 after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.

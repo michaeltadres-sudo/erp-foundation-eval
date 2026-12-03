@@ -290,6 +290,9 @@ def guarded_names():
     names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
     names |= set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS)       # review 12 R12-2
     names |= set(G.ACCESS_WRAPPED) | {"frappe.core.doctype.user.user.update_password", "frappe.www.login.send_login_link", "frappe.www.login.login_via_key"}     # D-046 WP3
+    from paris_erp import capture_tools
+
+    names |= set(capture_tools.CLOSED_METHODS) | set(capture_tools.OWNER_METHODS)          # D-057 NF-1
     return names
 
 
@@ -805,6 +808,9 @@ def apply_rules(user, path, fd, cmd, http, inner=False):
 
 def before_request():
     """Frappe before_request hook (runs for every request after the session is known)."""
+    from paris_erp import capture_tools
+
+    capture_tools.neutralise()                        # D-057 NF-1: Frappe's recorder (its hook ran first) never keeps this request
     request = getattr(frappe.local, "request", None)
     path = (getattr(request, "path", "") or "") if request else ""
     if request is not None and path.startswith("/api/"):
@@ -818,6 +824,8 @@ def before_request():
         frappe.local.message_log = []
         frappe.throw(_("[TEST_MODULE] Methods of test modules are not routes."), frappe.PermissionError)
     routed = path.startswith("/api/") or bool(fd.get("cmd"))
+    if request is not None:
+        capture_tools.request_rule(user, path, fd, method_of(path, fd) if routed else "")      # D-057 NF-1: every user, every route form
 
     def access():
         # D-046 WP3: for every user, Guest and Administrator included. It runs AFTER the PARIS rules above so that the more specific refusal (OWNER_ACCOUNT, COMPANY_FIGURES, ...) is the one that answers

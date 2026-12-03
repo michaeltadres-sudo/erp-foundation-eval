@@ -713,6 +713,8 @@ def _refuse_direct(rule_id, action, target=None, why="the owner only"):
         frappe.throw(stepup.message("lower_mode" if "(lower_mode)" in why else None), AccessRefused)
     if rule_id == "AC-ADMIN-IP":
         frappe.throw(_("[ADMIN_IP] {0}: Administrator is used from the server or from the listed addresses only.").format(rule_id), AccessRefused)
+    if rule_id == "AC-CAPTURE-TOOL":
+        frappe.throw(_("[CAPTURE_TOOL_CLOSED] {0}: {1} is closed for every user (D-057 NF-1).").format(rule_id, action), AccessRefused)
     if rule_id == "AC-SETTINGS-PROTECTED":
         frappe.throw(_("[ACCESS_SETTINGS_PROTECTED] {0}: {1} is not done through the application; it is a server (bench) act.").format(rule_id, action), AccessRefused)
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: {1} is for the designated owner account only.").format(rule_id, action), AccessRefused)
