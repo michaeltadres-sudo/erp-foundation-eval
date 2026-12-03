@@ -161,9 +161,9 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | NF-3 | HIGH (RB6): Report javascript runs in owner desk signed by his device key (code-doctype class, overlaps WP6) | — | — | — | job 143449270513 | IN REPAIR ROUND A2 (D-057) |
 | NF-4 | MEDIUM (RB54): capability path lets the owner through any login method incl. bearer token without a code | — | — | — | job 143449270513 | IN REPAIR ROUND A2 (D-057) |
 | A2 | Repair Round A2 (D-057): NF-1..NF-4, mandatory device binding + owner recovery, RA-5/6/10/11/13 gaps, RA-14, RA-15; WP6 T01/T02/X01 stay outside | — | — | — | — | PLAN at paris-audit 0a95652 (docs/PARIS_REPAIR_ROUND_A2.md) checked by lead against D-057; items c, d(server), f, h, i, j, k released for implementation; a, b, d(client key), e-key, OD-A2-1..6 await Michael |
-| NEW-A2-1 | Owner can create a PARIS Figures Grant without a code (copied owner cookie could grant figures access) — from code reading, NOT proven | — | — | — | — | OPEN, needs test proof then Michael |
-| NEW-A2-2 | Frappe Flow Trigger run_as / Auto Repeat / automation may run as a stored user, possibly the owner — from code reading, NOT proven | — | — | — | — | OPEN, needs test proof then Michael |
-| NEW-A2-3 | PARIS IT role missing on the CI site (untestable persona) | — | — | — | — | OPEN, test-harness gap |
+| NEW-A2-1 | Owner can create a PARIS Figures Grant without a code (copied owner cookie could grant figures access) — from code reading, NOT proven | — | — | — | — | PoC/test approved (D-058) |
+| NEW-A2-2 | Frappe Flow Trigger run_as / Auto Repeat / automation may run as a stored user, possibly the owner — from code reading, NOT proven | — | — | — | — | PoC/test approved (D-058) |
+| NEW-A2-3 | PARIS IT role missing on the CI site (untestable persona) | — | — | — | — | PoC/test approved (D-058) |
 | RA-14 | NEW (found by PERM-1 designer, not yet confirmed by a test): PARIS Branch Authority can be created by a non-owner System Manager and is not in the access registry, so it can widen a manager's branch scope | — | — | — | — | IN REPAIR ROUND A2 (D-057) |
 | RA-15 | NEW side channels of purchase prices (Item last purchase rate, buying Item Price, Supplier dashboard totals, Bin valuation) | — | — | — | — | IN REPAIR ROUND A2 (D-057) |
 | PERM-1 | Capability matrix for POS cashier management and purchase/stock view/share/export, owner-granted per user/role, scoped by activity/branch/doctype, default deny, immediate revocation, full audit (D-054) | D-054 | — | — | — | DESIGN approved with owner answers (D-055, D-056); implementation inside Repair Round A |
@@ -198,6 +198,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 3 Dec 2026 | D-058: A2 owner decisions (recovery conditions, passkey, first device without IP as primary, eval: owner-only, authority 7 days, emergency switches redesign); PoCs for NEW-A2-1/2 and PARIS IT test approved; binding stays OFF until recovery approved |
 | 3 Dec 2026 | D-057: Repair Round A2 approved with 11 conditions; started |
 | 2 Dec 2026 | Review B: NOT READY. RA-1..4, 7, 8, 9, 12 fixed; RA-5 inherits gap; RA-6, 10, 11 partial; RA-13 not fixed by default; new NF-1 (Critical, Recorder) NF-2, NF-3 (High) NF-4 (Medium); test-change audit PASS; rollback PASS |
 | 2 Dec 2026 | Repair Round A implemented at d4189bf; only pre-existing WP6 items review11 T01/T02 and review13 X01 still FAIL (named as not in this round); 7 policy/fixture test edits listed for the reviewer; independent review started |
