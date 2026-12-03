@@ -1409,10 +1409,20 @@ def _inert_browser(secret):
                      "or ignore_xss_filter=1) union select fieldname, fieldtype from `tabCustom Field` where dt=%s and ignore_xss_filter=1", [dt, dt])
         single = bool((sql("select issingle from tabDocType where name=%s", [dt]) or [{}])[0].get("issingle"))
         name = dt if single else (sql(f"select name from `tab{dt}` order by creation desc limit 1") or [{}])[0].get("name") if fields else None
-        if not fields or not name:
+        vals = {f["fieldname"]: (json.dumps(pi_payload(f"{dt}.{f['fieldname']}")) if f["fieldtype"] == "Code" else pi_payload(f"{dt}.{f['fieldname']}")) for f in fields}
+        if fields and not name:
+            # no record on this site: sm2 tries to make one with only these fields (a doctype with mandatory fields refuses; that refusal is recorded)
+            r = sm2.post(f"{URL}{M}frappe.client.insert", data={"doc": json.dumps(dict(vals, doctype=dt))}, timeout=60)
+            if r.status_code < 400:
+                name = (r.json().get("message") or {}).get("name")
+                written[dt] = name
+                originals.append((dt, name, None, single))
+            else:
+                refused_[dt] = "insert " + tagof(r)
+            continue
+        if not fields:
             nothing.append(dt)
             continue
-        vals = {f["fieldname"]: (json.dumps(pi_payload(f"{dt}.{f['fieldname']}")) if f["fieldtype"] == "Code" else pi_payload(f"{dt}.{f['fieldname']}")) for f in fields}
         before = sql(f"select {', '.join('`' + f['fieldname'] + '`' for f in fields)} from `tab{dt}` where name=%s", [name]) if not single else []
         r = sm2.post(f"{URL}{M}frappe.client.set_value", data={"doctype": dt, "name": name, "fieldname": json.dumps(vals)}, timeout=60)
         if r.status_code < 400:
@@ -1420,7 +1430,9 @@ def _inert_browser(secret):
             originals.append((dt, name, before[0] if before else None, single))
         else:
             refused_[dt] = tagof(r)
-    info(f"A2_X03 written by sm2: {written}; refused: {refused_}; nothing to write: {nothing}")
+    info(f"A2_X03 written by sm2: {written}")
+    info(f"A2_X03 refused to sm2: {refused_}")
+    info(f"A2_X03 no code / HTML / long-text field: {nothing}")
     ran = {}
     try:
         from playwright.sync_api import sync_playwright
@@ -1453,6 +1465,8 @@ def _inert_browser(secret):
             b.close()
     finally:
         for dt, name, before, single in originals:
+            if before is None and not single and name:
+                bench("frappe.delete_doc", args=[dt, name], kwargs={"force": 1, "ignore_permissions": 1})
             if before:
                 for k, v in before.items():
                     bench("frappe.db.set_value", args=[dt, name, k, v])
