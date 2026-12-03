@@ -1,0 +1,66 @@
+"""D-062 (NEW-A2-2): automations never run as the owner.
+
+Frappe 16 ships an automation engine (Automation Flow: run_as "Automation User" + automation_user, "Triggering User", "Document Owner") and Flow Triggers (run_as),
+whose runners switch identity with frappe.set_user. The PoC (paris-poc-a2new, run 47054305325) proved that a non-owner System Manager or Administrator could
+configure a flow that runs AS the designated owner and make a figures grant in his name. Three layers, all independent of the access guard mode:
+  1. creator: Automation Flow and Flow Trigger are owner-only documents (access_registry.CODE_BEARING; the access guard, audit records / enforce refuses);
+  2. execution identity: at save, in every mode and for everybody (the owner too), the owner and every never-list account (Administrator, PARIS IT, PARIS Cashier,
+     a non-owner System Manager) are refused as automation_user / Flow Trigger run_as, and a Flow Trigger must name its run_as (empty = its creator);
+  3. permissions: inside any job the owner counts as the owner only with a valid proof of his own request (paris_erp.owner.is_owner / jobproof, RA-5), so a flow run as
+     "Triggering User" when the owner happens to trigger it gets no owner power; every audit row written inside a job names the job, who enqueued it and, for an
+     Automation Flow, the flow and its author (audit_log.real_author)."""
+import frappe
+from frappe import _
+from frappe.utils import cstr
+
+
+def _forbidden_identity(user):
+    from paris_erp import capabilities
+    from paris_erp.owner import is_designated
+
+    if not user:
+        return "no user"
+    if is_designated(user):
+        return "the designated owner"
+    if user == "Administrator" or capabilities._never(user):
+        return "an account on the never-list (Administrator, PARIS IT, PARIS Cashier, a non-owner System Manager)"
+    return None
+
+
+def _refuse(doc, field, user, why):
+    from paris_erp import audit_log
+
+    audit_log.defer("control_change_refused", doc.doctype, doc.name or "(new)", reason=f"automation identity refused: {field} = {user} ({why})",
+                    details={"control": "automation identity", "field": field, "user": user, "why": why, "before": {}, "after": {field: user}})
+    frappe.throw(_("[AUTOMATION_IDENTITY] {0} cannot be {1}: {2}. Name a dedicated automation user without owner or administrator powers.").format(
+        user or "(empty)", field, why), frappe.PermissionError)
+
+
+def validate_flow(doc, method=None):
+    if frappe.flags.in_install or frappe.flags.in_migrate:
+        return
+    run_as = cstr(doc.get("run_as")) or "Automation User"
+    if run_as == "Automation User":
+        user = cstr(doc.get("automation_user")) or "Administrator"          # Frappe defaults an empty automation_user to Administrator
+        why = _forbidden_identity(user)
+        if why:
+            _refuse(doc, "automation_user", user, why)
+
+
+def validate_trigger(doc, method=None):
+    if frappe.flags.in_install or frappe.flags.in_migrate:
+        return
+    user = cstr(doc.get("run_as")) or cstr(doc.get("owner")) or frappe.session.user     # Frappe runs an empty run_as as the trigger's creator
+    why = _forbidden_identity(user)
+    if why:
+        _refuse(doc, "run_as", user, why)
+
+
+def run_started(doc, method=None):
+    """doc_events Automation Run before_insert: the runner records the run before it switches identity; the audit rows of its steps name the flow and its author."""
+    try:
+        flow = frappe.db.get_value("Automation Flow", doc.get("automation"), ["name", "owner", "modified_by"], as_dict=True) or {}
+        frappe.local.paris_automation = {"automation_flow": flow.get("name"), "flow_created_by": flow.get("owner"), "flow_last_changed_by": flow.get("modified_by"),
+                                         "runs_as": doc.get("user")}
+    except Exception:  # noqa: BLE001  (a record of the author is a help, never a reason to stop a run)
+        frappe.local.paris_automation = None

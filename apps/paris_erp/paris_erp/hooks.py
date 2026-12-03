@@ -227,6 +227,12 @@ for _ev in ("before_insert", "before_validate", "validate", "on_trash", "before_
 for _ev in ("validate", "before_update_after_submit"):
     _cur = doc_events["*"].get(_ev)
     doc_events["*"][_ev] = ["paris_erp.xss_guard.clean_json_html"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# D-062 (NEW-A2-2): an automation never runs as the owner or a never-list account (every mode); the run's audit rows name the flow and its author
+for _dt, _fn in (("Automation Flow", "paris_erp.automation_guard.validate_flow"), ("Flow Trigger", "paris_erp.automation_guard.validate_trigger")):
+    for _ev in ("before_validate", "validate"):          # before_validate: answered before any other rule; validate: again after the doctype filled its defaults
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = [_fn] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+doc_events.setdefault("Automation Run", {})["before_insert"] = "paris_erp.automation_guard.run_started"
 _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself

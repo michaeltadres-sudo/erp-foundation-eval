@@ -118,7 +118,8 @@ def session_alive(sid):
 def evaluate(rec, method, user):
     """(ok, why) for a proof record at execution. Does not consume it."""
     from paris_erp import stepup
-    from paris_erp.owner import is_owner, same_user
+    from paris_erp.owner import is_designated as is_owner
+    from paris_erp.owner import same_user
 
     if not rec:
         return False, "no proof (not enqueued by the owner with his code, or expired)"

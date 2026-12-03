@@ -54,9 +54,26 @@ def _impersonated():
         return False
 
 
+def is_designated(user):
+    """The account named by the designation (D-033: Administrator before an owner is designated). No context check: see is_owner."""
+    designated = owner_account()
+    return same_user(user, designated) if designated else same_user(user, "Administrator")
+
+
+def _in_job():
+    return bool(getattr(frappe.local, "job", None)) and getattr(frappe.local, "request", None) is None
+
+
 def is_owner(user=None):
     user = user or frappe.session.user
     if same_user(user, frappe.session.user) and _impersonated():
         return False        # review 9 R9-2: somebody acting as the owner account (an impersonation session) is not the owner
-    designated = owner_account()
-    return same_user(user, designated) if designated else same_user(user, "Administrator")
+    if not is_designated(user):
+        return False
+    # D-062 (NEW-A2-2): inside a background job (an Automation Flow, a Flow Trigger, any job that switched to the owner's identity) the designated owner counts as the
+    # owner ONLY with a valid proof of his own request at enqueue time (paris_erp.jobproof, RA-5). Before an owner is designated nothing changes (D-033).
+    if owner_account() and _in_job() and same_user(user, frappe.session.user):
+        from paris_erp import jobproof
+
+        return bool(jobproof.valid())
+    return True

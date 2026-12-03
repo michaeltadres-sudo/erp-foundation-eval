@@ -111,6 +111,24 @@ def _fit(values):
     return values
 
 
+def real_author():
+    """D-062 (NEW-A2-2): inside a background job, who really caused it: the job, the user who enqueued it, and for an Automation Flow the flow and its author. None outside
+    a job. Written into the details of every row made inside a job, so that a row whose actor is the account a job runs as still names the person behind it."""
+    job = getattr(frappe.local, "job", None)
+    if not job:
+        return None
+    get = job.get if hasattr(job, "get") else (lambda k, d=None: getattr(job, k, d))
+    out = {"job_method": cstr(get("method") or "")[:200], "job_name": cstr(get("job_name") or "")[:200], "enqueued_by": cstr(get("user") or "") or None}
+    auto = getattr(frappe.local, "paris_automation", None) if frappe.flags.get("in_automation_run") else None
+    if auto:
+        out.update(auto)
+    kw = get("kwargs") or {}
+    if isinstance(kw, dict) and kw.get("trigger"):
+        out["flow_trigger"] = cstr(kw.get("trigger"))[:140]
+        out["flow_trigger_created_by"] = frappe.db.get_value("Flow Trigger", kw.get("trigger"), "owner") if frappe.db.table_exists("Flow Trigger") else None
+    return out
+
+
 def log(event, reference_doctype=None, reference_name=None, reason=None, pos_profile=None, branch=None, details=None, target_doctype=None,
         target_name=None, target_user=None, sensitivity=None, outcome=None, rule=None, derived_from=None, route=None):
     from paris_erp.audit_chain import content_hash
@@ -121,6 +139,9 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
     if real and real != user:           # the row names the real actor; the account he acts as is in the details
         details = dict(details or {}, impersonated_by=real, acting_as=user)
         acting_as, user = user, real
+    author = real_author()
+    if author:
+        details = dict(details or {}, real_author=author)
     ctx = context()
     doc = frappe.get_doc(_fit({
         "doctype": "PARIS Audit Log", "event": event, "user": user,
@@ -152,6 +173,9 @@ def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_p
     real = impersonator()
     if real and real != frappe.session.user:
         details = dict(details or {}, impersonated_by=real, acting_as=frappe.session.user)
+    author = real_author()
+    if author:
+        details = dict(details or {}, real_author=author)
     row = {"user": real or frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
            "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details, "extra": extra or {}}
     if not getattr(frappe.local, "request", None) and not (frappe.flags.in_test or frappe.flags.in_install or frappe.flags.in_migrate):
