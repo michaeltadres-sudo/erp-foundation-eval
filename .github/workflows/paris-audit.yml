@@ -318,6 +318,8 @@ jobs:
         run: |
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI mode for the repair round A2 suite'}" | tail -1
           python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
+          python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || python3 -m pip install -q --user --break-system-packages playwright || true
+          python3 -m playwright install --with-deps chromium > /tmp/pwA2.log 2>&1 || tail -5 /tmp/pwA2.log
           python3 tests/paris/d041_suite_repairA2.py
       - name: "Independent review B attacks (tests/paris/reviewB_attacks.py, byte-identical copy from paris-reviewB, never edited)"
         if: always()

@@ -1,6 +1,6 @@
 """D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
 
-Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5.
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey.
 Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
 Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
 (server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
@@ -889,6 +889,185 @@ def _sec_recovery(secret, sm2):
             {"started": True, "cancelled": True, "completed": True, "refused": True, "chain ok": True, "unsealed": []})
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-2): passkeys
+class Passkey:
+    """A software WebAuthn platform authenticator (ES256): what a phone's passkey does, in Python. flags: UP=0x01, UV=0x04."""
+
+    def __init__(self, origin=URL):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.priv = ec.generate_private_key(ec.SECP256R1())
+        der = self.priv.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.pub = base64.b64encode(der).decode()
+        self.kid = hashlib.sha256(der).hexdigest()[:32]
+        self.cred = base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode()
+        self.count = 0
+        self.origin = origin
+        self.rp = urlsplit(origin).hostname
+
+    @staticmethod
+    def b64u(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    def auth_data(self, flags=0x05, count=None, rp=None):
+        if count is None:
+            self.count += 1
+            count = self.count
+        return hashlib.sha256((rp or self.rp).encode()).digest() + bytes([flags]) + count.to_bytes(4, "big")
+
+    def client_data(self, kind, challenge, origin=None):
+        return json.dumps({"type": kind, "challenge": challenge, "origin": origin or self.origin, "crossOrigin": False}).encode()
+
+    def sign(self, ad, cdj):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        return self.priv.sign(ad + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256()))
+
+    def register(self, sess, otp, flags=0x45, origin=None, rp=None, header=None):
+        n = Device.nonce(sess)
+        ad = self.auth_data(flags=flags, count=0, rp=rp)
+        cdj = self.client_data("webauthn.create", self.b64u(hashlib.sha256(f"paris-register-wa1|{n}".encode()).digest()), origin)
+        data = {"otp": otp, "nonce": n, "public_key": self.pub, "credential_id": self.cred, "authenticator_data": self.b64u(ad), "client_data_json": self.b64u(cdj), "label": "A2 passkey"}
+        return send(sess, "POST", f"{URL}{M}paris_erp.stepup.register_passkey", data=data, header=header)
+
+    def proof(self, method, url, body, nonce, op, flags=0x05, origin=None, rp=None, count=None, kid=None):
+        sp = urlsplit(url)
+        target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
+        kid = kid or self.kid
+        ch = self.b64u(hashlib.sha256(f"paris-proof-wa1|{kid}|{nonce}|{op}|{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()).digest())
+        ad = self.auth_data(flags=flags, count=count, rp=rp)
+        cdj = self.client_data("webauthn.get", ch, origin)
+        return ".".join(["wa1", kid, nonce, self.b64u(ad), self.b64u(cdj), self.b64u(self.sign(ad, cdj))])
+
+
+def challenge_of(r):
+    import re as _re
+    t = r.text or ""
+    n, o = _re.search(r"\[PROOF_NONCE:([A-Za-z0-9_-]+)\]", t), _re.search(r"\[PROOF_OP:([0-9a-f]{32})\]", t)
+    return (n.group(1), o.group(1)) if n and o else (None, None)
+
+
+def pk_send(sess, pk, method, url, json_=None, data=None, **kw):
+    """The desk's flow: the request is refused with a nonce bound to this operation; the passkey signs it; the identical request is sent again."""
+    r = send(sess, method, url, json_=json_, data=data)
+    n, op = challenge_of(r)
+    if not n:
+        return r, None
+    body, _h = body_of(json_, data)
+    h = pk.proof(method, url, body, n, op, **kw)
+    return send(sess, method, url, json_=json_, data=data, header=h), h
+
+
+def sec_passkey(secret):
+    # the origin the browser shows (CI: the test URL); production sets its HTTPS origin the same way (docs/PARIS_WP3_ROLLBACK.md)
+    bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey start {TAG}"})
+    own = login(OWNER)
+    bad = {}
+    for label, kw in (("no user verification", {"flags": 0x41}), ("no user presence", {"flags": 0x44}), ("wrong origin", {"origin": "https://evil.example"}),
+                      ("wrong relying party", {"rp": "evil.example"})):
+        bad[label] = tagof(Passkey().register(own, "000000", **kw))        # refused before the code is judged (a wrong code here would show as another tag)
+    R.check("A2_P01_a_passkey_without_presence_verification_or_from_another_origin_is_not_registered", {"tags": bad, "devices": len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [OWNER]))},
+            {"tags": {k: "BAD_PAYLOAD" for k in bad}, "devices": 0})
+    pk = Passkey()
+    reg = pk.register(own, code(secret))
+    why("passkey register", reg)
+    R.check("A2_P02_the_owner_registers_a_passkey_with_his_code", reg.status_code, 200)
+    s = login(OWNER)
+    v, _h = pk_send(s, pk, "POST", VERIFY, data={"otp": code(secret)})
+    url = f"{URL}/api/resource/User/{VICTIM}"
+    body = {"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]}
+    g, h = pk_send(s, pk, "PUT", url, json_=body)
+    ok_roles = roles_of(VICTIM)
+    restore_victim()
+    R.check("A2_P03_with_his_passkey_the_owner_steps_up_and_grants_a_role", {"verify": v.status_code, "grant": g.status_code, "roles": ok_roles},
+            {"verify": 200, "grant": 200, "roles": ["Accounts Manager", "Sales User"]})
+    res = {}
+    res["the same assertion again (same body)"] = tagof(send(s, "PUT", url, json_=body, header=h))
+    res["the same assertion by a copy of the cookie"] = tagof(send(copy_of(s), "PUT", url, json_=body, header=h))
+    # an assertion for operation A sent with operation B (a fresh nonce bound to A)
+    r = send(s, "PUT", url, json_={"roles": [{"role": "Sales User"}]})
+    n, op = challenge_of(r)
+    hb = pk.proof("PUT", url, json.dumps({"roles": [{"role": "Sales User"}]}).encode(), n, op)
+    res["an assertion of another operation"] = tagof(send(s, "PUT", url, json_=body, header=hb))
+    # a nonce from the nonce route is not bound to an operation: not accepted for a passkey
+    nn = Device.nonce(s)
+    res["a nonce not bound to the operation"] = tagof(send(s, "PUT", url, json_=body, header=pk.proof("PUT", url, json.dumps(body).encode(), nn, "0" * 32)))
+    for label, kw in (("no user verification", {"flags": 0x01}), ("no user presence", {"flags": 0x04}), ("wrong origin", {"origin": "https://evil.example"}),
+                      ("wrong relying party", {"rp": "evil.example"}), ("counter not increased", {"count": 1})):
+        r = send(s, "PUT", url, json_=body)
+        n, op = challenge_of(r)
+        res[label] = tagof(send(s, "PUT", url, json_=body, header=pk.proof("PUT", url, json.dumps(body).encode(), n, op, **kw)))
+    other = Passkey()
+    r = send(s, "PUT", url, json_=body)
+    n, op = challenge_of(r)
+    res["another key with the registered key id"] = tagof(send(s, "PUT", url, json_=body, header=other.proof("PUT", url, json.dumps(body).encode(), n, op, kid=pk.kid)))
+    d1 = Device()
+    res["a v2 (WebCrypto) proof with the passkey's key id"] = tagof(send(s, "PUT", url, json_=body, header=d1.sign("PUT", url, json.dumps(body).encode(), nonce=Device.nonce(s), kid=pk.kid)))
+    R.check("A2_P04_a_passkey_assertion_is_single_use_bound_to_one_operation_and_needs_presence_and_verification",
+            {"tags": res, "roles": roles_of(VICTIM)}, {"tags": {k: "DEVICE_PROOF_INVALID" for k in res}, "roles": ["Sales User"]})
+    unbind()
+    passkey_browser(secret)
+
+
+def passkey_browser(secret):
+    """The desk's own client (paris_stepup.js) with Chromium's virtual WebAuthn authenticator (platform, user verification): registers, signs one operation, keeps the cookie alone useless."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        R.not_tested("A2_P05_browser", f"playwright is not available: {e}")
+        return
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey browser start {TAG}"})
+    form = {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": "0"}
+    SEND = "(a) => frappe.paris_device.passkeySend('POST', '/api/method/' + a[0], $.param(a[1])).then(x => x.status + ' ' + (x.responseText || '').slice(0, 160))"
+    res = {}
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            ctx = b.new_context()
+            ctx.request.post(f"{URL}/api/method/login", form={"usr": OWNER, "pwd": PW})
+            page = ctx.new_page()
+            cdp = ctx.new_cdp_session(page)
+            cdp.send("WebAuthn.enable")
+            auth = cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+                                                                           "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
+            page.goto(f"{URL}/app/todo", wait_until="domcontentloaded", timeout=120000)
+            page.wait_for_function("window.frappe && frappe.session && frappe.session.user && frappe.paris_device", timeout=120000)
+            res["passkeys in the page"] = bool(page.evaluate("() => !!(window.PublicKeyCredential && frappe.paris_device.registerPasskey)"))
+            reg = page.evaluate("(o) => frappe.paris_device.registerPasskey(o, 'CI passkey').then(r => 'ok:' + r.key_type).catch(e => 'error ' + String(e && (e.message || JSON.stringify(e))).slice(0, 200))",
+                                code(secret))
+            info(f"A2_P05 register: {reg}")
+            res["registered"] = (reg, len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active' and key_type='webauthn'", [OWNER])))
+            v = page.evaluate(SEND, ["paris_erp.stepup.verify", {"otp": code(secret)}])
+            a = page.evaluate(SEND, ["frappe.client.set_value", form])
+            info(f"A2_P05 verify {v[:120]!r} act {a[:120]!r}")
+            res["code + passkey, then the action signed by the passkey"] = (v[:3], a[:3], enabled_of(VICTIM))
+            restore_victim()
+            creds = cdp.send("WebAuthn.getCredentials", {"authenticatorId": auth}).get("credentials", [])
+            res["the authenticator counted the assertions"] = bool(creds) and creds[0].get("signCount", 0) >= 2
+            # the cookie of this page, copied, with the step-up window open: refused (no passkey)
+            sid = [c_ for c_ in ctx.cookies() if c_["name"] == "sid"][0]["value"]
+            t = requests.Session()
+            t.cookies.set("sid", sid)
+            t.headers["User-Agent"] = page.evaluate("() => navigator.userAgent")
+            t.headers["X-Frappe-CSRF-Token"] = page.evaluate("() => frappe.csrf_token")
+            tr = t.post(f"{URL}{M}frappe.client.set_value", data=form, timeout=60)
+            res["a copy of the cookie"] = (tr.status_code, enabled_of(VICTIM))
+            restore_victim()
+            # without user verification the platform authenticator does not give an assertion the server accepts
+            cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
+            nv = page.evaluate(SEND, ["frappe.client.set_value", form])
+            res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
+            restore_victim()
+            b.close()
+    finally:
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey browser end {TAG}"})
+        restore_victim()
+    R.check("A2_P05_browser_the_desk_registers_a_passkey_and_signs_one_operation_with_it", res,
+            {"passkeys in the page": True, "registered": ("ok:webauthn", 1), "code + passkey, then the action signed by the passkey": ("200", "200", "0"),
+             "the authenticator counted the assertions": True, "a copy of the cookie": (403, "1"), "without user verification": (True, "1")})
+
+
 # ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-4): screen code in form definitions
 def sec_screen(secret):
     sm2 = CTX["sm2"]
@@ -1013,7 +1192,7 @@ def run():
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
-                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret))]
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret))]
     for name, fn in sections:
         if only and name not in only:
             continue
