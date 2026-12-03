@@ -209,26 +209,33 @@ def _strip(out, keys):
     return out
 
 
-def _stripped(method, kwargs):
-    from paris_erp.overrides import _guarded_original
-
-    out = _guarded_original(method, kwargs)
+def _stripped(method, out):
+    """The answer of `method` (already run through _guarded_original: the original's own permission checks and every PARIS rule) without the cost keys."""
     return out if sees_cost() else _strip(out, STRIPPED[method])
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 def item_dashboard_get_data(**kwargs):
-    return _stripped("erpnext.stock.dashboard.item_dashboard.get_data", kwargs)
+    from paris_erp.overrides import _guarded_original
+
+    m = "erpnext.stock.dashboard.item_dashboard.get_data"
+    return _stripped(m, _guarded_original(m, kwargs))
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 def quick_stock_balance_details(**kwargs):
-    return _stripped("erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details", kwargs)
+    from paris_erp.overrides import _guarded_original
+
+    m = "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details"
+    return _stripped(m, _guarded_original(m, kwargs))
 
 
 @frappe.whitelist(methods=["GET", "POST"])
 def stock_entry_warehouse_details(**kwargs):
-    return _stripped("erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details", kwargs)
+    from paris_erp.overrides import _guarded_original
+
+    m = "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details"
+    return _stripped(m, _guarded_original(m, kwargs))
 
 
 STRIP_WRAPPERS = {"erpnext.stock.dashboard.item_dashboard.get_data": "paris_erp.cost_guard.item_dashboard_get_data",
