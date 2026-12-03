@@ -53,6 +53,143 @@ def window():
     return _conf_seconds("paris_stepup_window", WINDOW)
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-3): mandatory binding (flag, OFF) and the first-device window
+FIRST_WINDOW = 900                     # 15 minutes at most; the site config key paris_first_device_window_seconds may only shorten it
+WINDOW_KEY = "paris_first_device_window"
+
+
+def _conf_raw(name):
+    try:
+        with open(frappe.get_site_path("site_config.json")) as fh:
+            return json.load(fh).get(name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def binding_required():
+    """D-058 (OD-A2-3) feature flag, OFF by default: the site config key paris_device_binding_required = 1 (a file on the server: only a shell sets it; read from the file at
+    every request). ON: nothing of the owner's security path works without a registered device (no code-only step-up, ever); the first device is registered only inside a
+    one-time first-device window opened from the bench."""
+    return cint(_conf_raw("paris_device_binding_required")) == 1
+
+
+def first_device_window_seconds():
+    return _conf_seconds("paris_first_device_window_seconds", FIRST_WINDOW)
+
+
+def _window_key():
+    return frappe.cache.make_key(WINDOW_KEY)
+
+
+def _window_rec():
+    raw = frappe.cache.get(_window_key())
+    if not raw:
+        return None
+    try:
+        rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+    except ValueError:
+        return None
+    return rec if time.time() <= float(rec.get("until") or 0) else None
+
+
+def first_device_window_state():
+    """Bench: whether a first-device window is open, until when, for which addresses (never a secret)."""
+    rec = _window_rec()
+    return {"open": bool(rec), "until": rec.get("until") if rec else None, "ips": rec.get("ips") if rec else None, "binding_required": binding_required()}
+
+
+def _bench_only(name):
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError(f"{name} is for the bench console only")
+
+
+def _os_user():
+    import getpass
+    import os
+
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001
+        return os.environ.get("USER") or "unknown"
+
+
+def _window_row(step, reason, details=None, outcome="allowed"):
+    audit_log.log("first_device_window", DEVICE, owner_account() or "(none)", reason=f"first-device window {step}: {reason}", branch="(access control)", sensitivity="owner",
+                  outcome=outcome, rule="AC-OWNER-DEVICE", route="bench" if not getattr(frappe.local, "request", None) else audit_log.route(),
+                  details=dict({"control": "device binding", "step": step, "binding_required": binding_required(), "before": {"window": step != "opened"},
+                                "after": {"window": step == "opened"}}, **(details or {})))
+
+
+def open_first_device_window(reason=None, ips=None):
+    """Bench only: `bench --site <site> execute paris_erp.stepup.open_first_device_window --kwargs "{'reason': '...'}"`. One window, at most 15 minutes, used by ONE registration
+    of the owner (his own cookie session and his code: the window is not the protection, it only allows the first registration to happen at all). `ips` (optional list) is an
+    EXTRA layer: the registering request must then come from one of them. Refused while the owner has an active device (new devices are approved from an enrolled one)."""
+    _bench_only("open_first_device_window")
+    if not owner_account():
+        frappe.throw(_("[FIRST_DEVICE_WINDOW] No owner account is designated."), frappe.ValidationError)
+    if len(cstr(reason).strip()) < 10:
+        frappe.throw(_("[FIRST_DEVICE_WINDOW] Give the reason (at least 10 characters)."), frappe.ValidationError)
+    if bound():
+        frappe.throw(_("[FIRST_DEVICE_WINDOW] The owner already has an active device: a new device is approved from it (or revoke_all_devices first)."), frappe.ValidationError)
+    secs = first_device_window_seconds()
+    ips = [cstr(x).strip() for x in (ips or []) if cstr(x).strip()]
+    rec = {"at": time.time(), "until": time.time() + secs, "ips": ips, "by": _os_user()}
+    frappe.cache.set(_window_key(), json.dumps(rec), ex=secs + 1)
+    _window_row("opened", cstr(reason).strip(), {"seconds": secs, "ips": ips, "os_user": rec["by"]})
+    frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return first_device_window_state()
+
+
+def close_first_device_window(reason=None):
+    """Bench only: closes an open first-device window (logged when one was open)."""
+    _bench_only("close_first_device_window")
+    return _close_window(cstr(reason).strip() or "closed from the bench console")
+
+
+def _close_window(reason):
+    was = bool(_window_rec())
+    frappe.cache.delete(_window_key())
+    if was:
+        _window_row("closed", reason, {"os_user": _os_user()})
+        frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return {"was_open": was}
+
+
+def set_binding_required(value, reason=None):
+    """Bench only: switches mandatory device binding (D-058 OD-A2-3) on or off in site_config.json; logged with the OS user. OFF by default; the owner decides when it goes on."""
+    _bench_only("set_binding_required")
+    from frappe.installer import update_site_config
+
+    old, new = binding_required(), cint(value) == 1
+    update_site_config("paris_device_binding_required", 1 if new else 0)
+    audit_log.log("access_mode_change", SETTINGS, SETTINGS, reason=reason or f"mandatory device binding {'on' if new else 'off'} from the bench console", branch="(access control)",
+                  details={"control": "device binding", "os_user": _os_user(), "before": {"binding_required": old}, "after": {"binding_required": new}}, sensitivity="owner",
+                  outcome="allowed", rule="AC-OWNER-DEVICE", route="bench")
+    frappe.db.commit()  # nosemgrep: a bench command commits its own work
+    return {"binding_required": new}
+
+
+def _first_device_gate():
+    """Binding ON and no device yet: the registration needs an open first-device window (and, when the window names addresses, one of them)."""
+    rec = _window_rec()
+    if not rec:
+        _refuse("first_device_window", _("[FIRST_DEVICE_WINDOW] Mandatory device binding is on and no first-device window is open: the server opens one (docs/PARIS_WP3_ROLLBACK.md)."),
+                "device registration refused: no first-device window is open")
+    ips = rec.get("ips") or []
+    ip = cstr(getattr(frappe.local, "request_ip", "") or "")
+    if ips and ip not in ips:
+        _refuse("first_device_window", _("[FIRST_DEVICE_WINDOW] This first-device window is for another address."),
+                "device registration refused: the first-device window is for another address", {"ip": ip})
+
+
+def _use_window(kid):
+    """The window is used ONCE: consumed atomically just before the device is stored (two registrations racing: one wins)."""
+    raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _window_key())
+    if not raw:
+        _refuse("first_device_window", _("[FIRST_DEVICE_WINDOW] The first-device window was used or has closed."), "device registration refused: the first-device window was used or closed")
+    _window_row("used", f"device {kid}", {"kid": kid})
+
+
 def ticket_ttl():
     return _conf_seconds("paris_stepup_ticket", TICKET)
 
@@ -94,7 +231,7 @@ def fresh():
     if bound():
         kid = proof_kid()
         return bool(kid) and rec.get("kid") == kid
-    return True
+    return not binding_required()          # D-058 (OD-A2-3): binding ON and no device: no step-up at all (a code alone never suffices)
 
 
 def state():
@@ -123,7 +260,7 @@ def consume_ticket(purpose):
     if sid:
         frappe.cache.delete_value(f"paris_stepup_ticket:{sid}")
     ok = bool(rec) and rec.get("purpose") == purpose and _valid(rec, ticket_ttl())
-    if ok and bound():
+    if ok and (bound() or binding_required()):
         kid = proof_kid()
         ok = bool(kid) and rec.get("kid") == kid
     return ok
@@ -133,6 +270,8 @@ def message(purpose=None):
     tag = "[STEP_UP_REQUIRED" + (":" + purpose if purpose else "") + "]"
     device = (" [DEVICE_PROOF_REQUIRED] This account has a registered device: the request must be signed by it (use the desk on that device, or the server path of docs/PARIS_WP3_ROLLBACK.md)."
               + _nonce_text()) if bound() and not proof_kid() else ""
+    if not bound() and binding_required():
+        device = " [DEVICE_REQUIRED] Mandatory device binding is on and the owner has no device: the server opens a first-device window (docs/PARIS_WP3_ROLLBACK.md)."
     if purpose:
         return _("{0} Lowering the access guard mode needs a code of your authenticator app entered for this action alone, and a written reason.").format(tag) + device
     return _("{0} Enter the code of your authenticator app (it stays valid for five minutes in this session).").format(tag) + device
@@ -414,6 +553,9 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
     user = _owner_session_only()
     was_bound = bound()
     signer = _need_device_proof()
+    gate = not was_bound and binding_required()
+    if gate:
+        _first_device_gate()
     raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(cstr(nonce)))
     rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw) if raw else {}
     if not raw or not same_user(rec.get("user"), user) or rec.get("sid") != _sid_hash():
@@ -431,6 +573,8 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
         frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
     if len(devices(user)) >= MAX_DEVICES:
         frappe.throw(_("[BAD_PAYLOAD] At most {0} devices; revoke one first.").format(MAX_DEVICES), frappe.ValidationError)
+    if gate:
+        _use_window(kid)
     doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
                           "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400],
                           "sign_count": int.from_bytes(ad[33:37], "big"), "rp_id": expected_rp_id()})
@@ -626,6 +770,9 @@ def verify(otp=None, purpose=None):
     user = _owner_session_only()
     if purpose not in (None, "") and purpose not in PURPOSES:
         frappe.throw(_("[BAD_PAYLOAD] unknown purpose"), frappe.ValidationError)
+    if binding_required() and not bound():        # D-058 (OD-A2-3): no device, no step-up (before the code is judged)
+        _refuse("device_required", _("[STEP_UP_REQUIRED] [DEVICE_REQUIRED] Mandatory device binding is on and the owner has no device: the server opens a first-device window "
+                                     "(docs/PARIS_WP3_ROLLBACK.md)."), "step-up refused: binding is mandatory and the owner has no device")
     kid = _need_device_proof()                    # before the code is judged: a copied cookie cannot even burn the owner's attempts
     _check_code(user, otp)
     sid = _sid()
@@ -648,6 +795,9 @@ def register_device(otp=None, public_key=None, label=None):
     user = _owner_session_only()
     was_bound = bound()
     signer = _need_device_proof()
+    gate = not was_bound and binding_required()
+    if gate:
+        _first_device_gate()
     try:
         kid, _pub = _spki_kid(cstr(public_key).strip())
     except ValueError:
@@ -657,6 +807,8 @@ def register_device(otp=None, public_key=None, label=None):
         frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
     if len(devices(user)) >= MAX_DEVICES:
         frappe.throw(_("[BAD_PAYLOAD] At most {0} devices; revoke one first.").format(MAX_DEVICES), frappe.ValidationError)
+    if gate:
+        _use_window(kid)
     doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
                           "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer})
     doc.flags.paris_stepup_write = True
@@ -721,6 +873,7 @@ def revoke_all_devices(reason=None):
     frappe.local.paris_devices = None
     if user:
         frappe.cache.delete(_failkey(user))
+    _close_window("closed by revoke_all_devices (a new window is opened on purpose, never left over)")
     try:
         os_user = getpass.getuser()
     except Exception:  # noqa: BLE001

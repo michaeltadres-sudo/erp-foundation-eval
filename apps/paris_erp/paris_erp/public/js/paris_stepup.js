@@ -332,6 +332,11 @@
 		if (!m || (settings.url || "").indexOf("paris_erp.stepup.") !== -1) {
 			return;
 		}
+		if (text.indexOf("[DEVICE_REQUIRED]") !== -1) {
+			// D-058 (OD-A2-3), binding mandatory and no device yet: a code cannot help; the server opens a first-device window
+			frappe.msgprint(__("Mandatory device binding is on and this account has no device yet. Ask for a first-device window (server), then register this device (user menu, Owner device (PARIS))."));
+			return;
+		}
 		var ch = proofChallengeOf(text);
 		if (isPasskey() && ch && !settings.paris_passkey_signed) {
 			// the step-up window may be open already: the passkey signs this operation and it is sent once more (refused again: the code prompt below)

@@ -80,6 +80,11 @@ The owner registers his browser as a device (user menu, "Owner device (PARIS)", 
 - **Passkey (D-058 OD-A2-2):** the owner may register a WebAuthn platform passkey (user menu, Owner device (PARIS), "Register a passkey of this device"; user verification
   required). It signs ONE operation at a time (a nonce the server binds to the refused request). The site config key `paris_webauthn_origin` must be the exact origin the
   browser shows (`https://erp.example`); when empty, Frappe's own site URL is used. Rolling back to d4189bf: `revoke_all_devices` (the old code knows no passkeys).
+- **Mandatory device binding (D-058 OD-A2-3), OFF by default.** Switched only from the server: `bench --site <site> execute paris_erp.stepup.set_binding_required
+  --kwargs "{'value': 1, 'reason': '...'}"` (logged; `value: 0` switches it off again; the owner decides when). ON: no code-only step-up at all, the owner's security
+  actions need a registered device. The FIRST device is registered only inside a first-device window: `paris_erp.stepup.open_first_device_window --kwargs "{'reason':
+  '...'}"` (15 minutes at most, used by one registration of the owner with his own session and his code; optional `'ips': ['…']` is an extra layer, never the protection);
+  `close_first_device_window`, `first_device_window_state`. `revoke_all_devices` and a completed recovery close any open window; open a new one afterwards.
 - **Recorder and capture tools** are closed for every user; nothing to configure. A recording made before the deploy is deleted at migrate and every five minutes.
   A profiler is a server tool (`bench --profile`), never a web route.
 - **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 7 days ahead (D-058, `MAX_AUTHORITY_DAYS`; it switches itself off when it expires, `paris_erp.branch.expire_authorities` daily; the site config key

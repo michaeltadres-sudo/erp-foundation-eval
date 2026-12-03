@@ -165,6 +165,7 @@ def revoke_everything(user, reset_totp=False):
     for prefix in ("paris_stepup_at:", "paris_stepup_ticket:", "paris_proof_nonce2:", "paris_jobproof:", "paris_stepup_failn_sid:"):
         frappe.cache.delete_keys(prefix)
     frappe.cache.delete(stepup._failkey(user))
+    frappe.cache.delete(stepup._window_key())          # D-058 (OD-A2-3): no first-device window survives a recovery; the server opens a new one on purpose
     out["pending step-up records, nonces and job proofs"] = "deleted"
     if reset_totp:
         from frappe.twofactor import clear_default
