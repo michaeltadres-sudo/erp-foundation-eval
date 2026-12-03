@@ -188,6 +188,11 @@ def bench_out(method, kwargs=None, args=None):
     return rc, out
 
 
+def flag_now():
+    """bench prints JSON (true) or nothing at all for False: read it as "True" / "False"."""
+    return "True" if bench("paris_erp.stepup.binding_required").strip().strip('"').lower() == "true" else "False"
+
+
 def set_binding(v, why):
     rc, out = bench_out("paris_erp.stepup.set_binding_required", kwargs={"value": v, "reason": f"TEST reviewC {why} {TAG}"})
     info(f"set_binding_required {v}: rc={rc} {out.strip()[-160:]!r}")
@@ -211,7 +216,7 @@ def setup():
     CTX["sm2"], CTX["cash"], CTX["bm"] = login(SM2), login(CASH), login(BM)
     R.check("RC00_setup_owner_designated_mode_enforce_actors_signed_in",
             {"owner": designated_owner(), "mode": bench("paris_erp.settings_read.mode").strip('"'), "secret": len(CTX["secret"]) >= 16,
-             "binding flag": bench("paris_erp.stepup.binding_required").strip('"'), "sessions": {k: bool(CTX[k]) for k in ("sm2", "cash", "bm")}},
+             "binding flag": flag_now(), "sessions": {k: bool(CTX[k]) for k in ("sm2", "cash", "bm")}},
             {"owner": OWNER, "mode": "enforce", "secret": True, "binding flag": "False", "sessions": {"sm2": True, "cash": True, "bm": True}})
     return True
 
@@ -459,7 +464,7 @@ def sec_binding():
     pre = login(OWNER)
     pv = pre.post(VERIFY, data={"otp": code(secret)}, timeout=60)
     set_binding(1, "binding on")
-    flag = bench("paris_erp.stepup.binding_required").strip('"')
+    flag = flag_now()
     g = pre.put(url, json=grant_body(), timeout=60)
     c = copy_of(pre).put(url, json=grant_body(), timeout=60)
     res["B1 flag"] = flag
@@ -535,6 +540,34 @@ def sec_binding():
     steps = sorted({(x.get("event"), json.loads(x.get("details") or "{}").get("step") or ("flag" if "binding_required" in (x.get("details") or "") else "")) for x in rows})
     res["B9 rows (event, step)"] = [list(s_) for s_ in steps][:8]
     res["B9 os user in the flag row"] = any("os_user" in (x.get("details") or "") and x.get("event") == "access_mode_change" for x in rows)
+    # B10: a completed recovery (flag ON) leaves no unprotected period: old session dead, no code-only step-up, no registration without a new window
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
+    try:
+        sec_ = bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST reviewC recovery code {TAG}"})
+        rcode = sec_.get("code") if isinstance(sec_, dict) else None
+        old = login(OWNER)
+        old.post(VERIFY, data={"otp": code(secret)}, timeout=60)
+        st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST reviewC lost device recovery {TAG}"})
+        rec = st.get("recovery") if isinstance(st, dict) else None
+        time.sleep(65)
+        done = bench_json("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": rcode})
+        who = old.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+        s10 = login(OWNER)
+        v10 = s10.post(VERIFY, data={"otp": code(secret)}, timeout=60)
+        d10 = Device()
+        r10 = s10.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d10.pub, "label": "RC after recovery"}, timeout=60)
+        g10 = s10.put(url, json=grant_body(), timeout=60)
+        res["B10 after a recovery with the flag ON"] = {"completed": (done or {}).get("status") if isinstance(done, dict) else str(done)[:80],
+                                                         "old session still the owner": who.status_code == 200 and (who.json() or {}).get("message") == OWNER,
+                                                         "verify": tagof(v10), "register without a window": tagof(r10), "role grant": tagof(g10), "devices": n_active(),
+                                                         "victim roles": roles_of(VICTIM)}
+        restore_victim()
+    finally:
+        bench("frappe.installer.update_site_config", args=["paris_ci_site", 0])
+        bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 0])
+        for r_ in sql("select name from `tabPARIS Owner Recovery` where status='Waiting'"):
+            bench("paris_erp.recovery.cancel_bench", kwargs={"recovery": r_["name"], "reason": f"TEST reviewC end {TAG}"})
     info(f"binding results: {res}")
     R.check("RC_B01_binding_on_no_code_only_path_before_during_or_after_a_window_and_after_revoke_all",
             {k: v for k, v in res.items() if not k.startswith(("B3 copy WITH", "B9 rows"))},
@@ -545,7 +578,9 @@ def sec_binding():
              "B5 three parallel registrations in one window: devices": 1, "B5 window closed after use": False,
              "B6 control: enrolled owner verifies and grants": (200, 200, ["Accounts Manager", "Sales User"]),
              "B7 after revoke-all: verify / register": ("DEVICE_REQUIRED", "FIRST_DEVICE_WINDOW", 0), "B8 sm2 opens a window through the web": True,
-             "B8 window state after the attempt": False, "B9 os user in the flag row": True})
+             "B8 window state after the attempt": False, "B9 os user in the flag row": True,
+             "B10 after a recovery with the flag ON": {"completed": "Completed", "old session still the owner": False, "verify": "DEVICE_REQUIRED",
+                                                       "register without a window": "FIRST_DEVICE_WINDOW", "role grant": "DEVICE_REQUIRED", "devices": 0, "victim roles": ["Sales User"]}})
     R.check("RC_B02_inside_a_first_device_window_a_stolen_cookie_with_a_phished_code_cannot_enroll",
             res["B3 copy WITH a phished code inside the window enrolls its own key and grants a role"], ("FIRST_DEVICE_WINDOW", 0, None, ["Sales User"]))
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST reviewC binding end {TAG}"})
@@ -568,7 +603,7 @@ def run():
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
     bench_json("paris_erp.access_control.set_mode", kwargs={"mode": "audit", "reason": f"TEST reviewC end {TAG}"})
     R.check("RCZ_site_left_without_owner_in_audit_mode_binding_off",
-            {"owner": designated_owner(), "mode": bench("paris_erp.settings_read.mode").strip('"'), "binding": bench("paris_erp.stepup.binding_required").strip('"')},
+            {"owner": designated_owner(), "mode": bench("paris_erp.settings_read.mode").strip('"'), "binding": flag_now()},
             {"owner": None, "mode": "audit", "binding": "False"})
 
 
