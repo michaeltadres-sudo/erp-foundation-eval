@@ -91,6 +91,10 @@ rollback_restore_forward() {
   RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,browser,ra7,ra8,ra6,ra5,cap,ra10,ra11" python3 "$BASE_DIR/tests/paris/d041_suite_repairA.py" | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
   [ "$rc_suite" = 0 ] || RC=1
   # (2) the pre-A2 backup restored over the site (with the d4189bf code that made it)
+  # review C RC-6: the d4189bf ra5 / browser sections enqueue owner jobs; a job still queued would run AFTER the restore and write a row into the restored
+  # site. The queues are emptied first (and the workers are given time to finish what they run).
+  $COMPOSE exec -T backend bench --site frontend purge-jobs > /dev/null 2>&1 || true
+  sleep 20
   $COMPOSE exec -T backend bench --site frontend restore $KEEP --db-root-username root --db-root-password $DBPW --force > /tmp/a2restore2.log 2>&1 || tail -20 /tmp/a2restore2.log
   $COMPOSE exec -T backend bench --site frontend migrate > /tmp/a2mig2.log 2>&1 || tail -10 /tmp/a2mig2.log
   $COMPOSE exec -T backend bench --site frontend clear-cache > /dev/null 2>&1
