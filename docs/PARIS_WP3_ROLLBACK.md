@@ -66,6 +66,26 @@ The owner registers his browser as a device (user menu, "Owner device (PARIS)", 
 - **Capability checks** (`paris_erp.capabilities.has_capability`) default to deny: only the owner, with a code, passes until grants exist. Nothing to configure now.
 - **Rollback to the pre-repair code** (commit 02df311): proved in CI (workflow input `rollback=yes`): the repair app is replaced by 02df311 on the same site and the old WP3 suites are run against it. The `PARIS Owner Device` table stays and is harmless.
 
+### 3.3 Repair round A2 (D-057): what changed for recovery and rollback
+
+- **Device proof v2.** Every request the owner's desk signs carries a server nonce (`paris_erp.stepup.nonce`), used once, bound to his session; the signature covers the
+  method, the path with the query string and the body. A proof that is present but not valid refuses the WHOLE request (`[DEVICE_PROOF_INVALID]`). A browser whose device
+  was revoked stops signing by itself (the desk forgets the key when the server says it is not an active device); register it again afterwards. Binding is still
+  opt-in until the owner decides OD-A2-3 (mandatory binding and first-device enrollment are NOT switched on in this round).
+- **Lost device:** unchanged for now (`revoke_all_devices`, section 3.2). The delayed, two-person recovery of `docs/PARIS_REPAIR_ROUND_A2.md` item (b) waits for OD-A2-1.
+- **Recorder and capture tools** are closed for every user; nothing to configure. A recording made before the deploy is deleted at migrate and every five minutes.
+  A profiler is a server tool (`bench --profile`), never a web route.
+- **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 30 days ahead (`MAX_AUTHORITY_DAYS`; the site config key
+  `paris_max_authority_days` may only shorten it). Rows made before A2 grant nothing until the owner saves them again.
+- **Purchase cost:** the cost fields are permission level 2 (Property Setters of module PARIS ERP). They go back to level 0 with
+  `bench --site <site> execute paris_erp.cost_guard.remove_cost_fields` (uninstall does it too).
+- **Bench reports:** `bench --site <site> execute paris_erp.access_control.list_tokens` (credentials of Administrator, the owner and sensitive accounts, never a secret) and
+  `paris_erp.access_control.list_scripts` (every script / code-bearing document with code).
+- **Rollback to d4189bf** (rollback point `paris-rollback-repairA2`): put the code of d4189bf back and migrate; then (1) `revoke_all_devices` (the old code cannot read v2
+  proofs; the owner registers again with the old desk), (2) optionally `remove_cost_fields` (the old code works with them in place: proved by the CI drill, which runs the
+  d4189bf repair round A suite on the A2 site), (3) the new PARIS Branch Authority fields stay (harmless). Proved in CI by `tests/paris/a2_drill.sh rollback_restore_forward`,
+  together with the restore of a backup taken on d4189bf before the A2 code was installed.
+
 ## 4. Administrator sign-in (OD-10)
 
 - With `access_guard_mode = enforce` Administrator signs in through the web only from the server itself (127.0.0.1, ::1) or from an address or network listed in the **site config** key `admin_login_ips` (comma, space or line separated, one address or CIDR each). The site config is a file on the server: only a shell can change it. Empty = the server itself only.
