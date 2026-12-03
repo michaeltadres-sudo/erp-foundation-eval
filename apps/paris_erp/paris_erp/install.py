@@ -194,6 +194,9 @@ def after_migrate():
 
     cost_guard.ensure_cost_fields()           # D-057 RA-15
     capture_tools.purge()                     # D-057 NF-1: no recording survives a deploy
+    from paris_erp import stepup
+
+    stepup.retire_webcrypto_devices()         # D-062 RC-3: browser keys sign nothing any more; marked Revoked with one row
 
 
 def before_uninstall():

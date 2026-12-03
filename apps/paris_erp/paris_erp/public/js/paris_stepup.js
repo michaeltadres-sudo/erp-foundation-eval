@@ -172,6 +172,8 @@
 		});
 	}
 	function shouldSign(options) {
+		// D-062 (RC-3): the WebCrypto browser key is retired: nothing signs silently any more (the server refuses v2 proofs); a passkey signs one operation on demand
+		if (options) return false;
 		return !!(keyRecord && keyRecord.kid && !keyRecord.pending && keyRecord.type !== "webauthn" && keyRecord.user === frappe.session.user && options && options.crossDomain === false &&
 			(options.type || "GET").toUpperCase() !== "GET" && !(options.xhrFields && options.xhrFields.responseType) && (options.url || "").indexOf("/api/") !== -1 &&
 			(options.url || "").indexOf(NONCE_URL) === -1 && (options.data === undefined || options.data === null || typeof options.data === "string"));
@@ -248,31 +250,11 @@
 		passkeySend: passkeySend,
 		// first device, or any device when this browser is already registered / the server is not bound yet: the code is the owner's own
 		// review C RC-4: inside a first-device window the one-time enrolment code printed by the server is needed too
-		register: function (otp, label, enrolmentCode) {
-			return newPair().then(function (p) {
-				return frappe.xcall("paris_erp.stepup.register_device", { otp: otp, public_key: p.publicKey, label: label || "", enrolment_code: enrolmentCode || "" }).then(function (r) {
-					return save({ user: frappe.session.user, kid: p.kid, privateKey: p.privateKey, publicKey: p.publicKey, pending: false }).then(function () { return r; });
-				});
-			});
-		},
-		// a new browser while the account already has a device: makes a key and returns its public key for the owner to approve on a registered device
-		request: function () {
-			return newPair().then(function (p) {
-				return save({ user: frappe.session.user, kid: p.kid, privateKey: p.privateKey, publicKey: p.publicKey, pending: true }).then(function () { return p.publicKey; });
-			});
-		},
-		// on a registered device: approve the public key of a new browser (a code of the owner, a request signed by this device)
-		approve: function (publicKey, label, otp) {
-			return frappe.xcall("paris_erp.stepup.register_device", { otp: otp, public_key: publicKey, label: label || "" });
-		},
-		// on the new browser, after the approval: the pending key becomes the device key
-		activate: function () {
-			return load().then(function (r) {
-				if (!r || !r.pending) return false;
-				r.pending = false;
-				return save(r).then(function () { return true; });
-			});
-		},
+		// D-062 (RC-3): browser keys are retired; the owner's device is a passkey (registerPasskey). Kept as a name so that old callers get a clear answer.
+		register: function () { return Promise.reject(new Error("Browser keys are retired (D-062): register a passkey of this device.")); },
+		request: function () { return Promise.reject(new Error("Browser keys are retired (D-062): register a passkey of this device.")); },
+		approve: function () { return Promise.reject(new Error("Browser keys are retired (D-062): register a passkey of this device.")); },
+		activate: function () { return Promise.resolve(false); },
 		revoke: function (kid, otp) { return frappe.xcall("paris_erp.stepup.revoke_device", { kid: kid, otp: otp }); },
 		list: function () { return frappe.xcall("paris_erp.stepup.list_devices"); },
 		forget: function () { // this browser only: removes the local key (the server keeps the device until it is revoked)
@@ -288,26 +270,13 @@
 					{ fieldname: "otp", fieldtype: "Data", label: __("Code of your authenticator app") },
 					{ fieldname: "label", fieldtype: "Data", label: __("Name of this device") },
 					{ fieldname: "enrolment_code", fieldtype: "Data", label: __("First-device enrolment code (printed by the server; only for the first device)") },
-					{ fieldname: "public_key", fieldtype: "Small Text", label: __("Public key of a new browser (to approve)") },
 				],
-				primary_action_label: __("Register this browser"),
+				primary_action_label: __("Register a passkey of this device"),
 				primary_action: function (v) {
-					paris.register(v.otp, v.label, v.enrolment_code).then(function () { frappe.show_alert({ message: __("This browser is registered"), indicator: "green" }); d.hide(); },
+					paris.registerPasskey(v.otp, v.label, v.enrolment_code).then(function () { frappe.show_alert({ message: __("Passkey registered"), indicator: "green" }); d.hide(); },
 						function () { d.hide(); });
 				},
-				secondary_action_label: __("Approve the browser with the key above"),
-				secondary_action: function () {
-					var v = d.get_values();
-					paris.approve(v.public_key, v.label, v.otp).then(function () { frappe.show_alert({ message: __("Device approved"), indicator: "green" }); d.hide(); });
-				},
 			});
-			if (window.PublicKeyCredential) {
-				// D-058: a passkey (face, fingerprint or PIN of this device) in place of the browser key
-				d.add_custom_action(__("Register a passkey of this device"), function () {
-					var v = d.get_values(true);
-					paris.registerPasskey(v.otp, v.label, v.enrolment_code).then(function () { frappe.show_alert({ message: __("Passkey registered"), indicator: "green" }); d.hide(); }, function () { d.hide(); });
-				});
-			}
 			paris.state().then(function (s) {
 				d.get_field("info").$wrapper.html("<p>" + (s.registered ? __("This browser is a registered device.") : s.pending ? __("This browser waits for approval.") : __("This browser is not registered.")) + "</p>");
 			});

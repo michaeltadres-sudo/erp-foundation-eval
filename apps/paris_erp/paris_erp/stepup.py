@@ -354,14 +354,17 @@ def _b64u_decode(text):
 
 
 def devices(user=None):
-    """{kid: public key (base64 SPKI)} of the ACTIVE devices of the owner. Cached for the request."""
+    """{kid: public key (base64 SPKI)} of the ACTIVE devices of the owner. Cached for the request.
+    D-062 (RC-3, option B): only PASSKEYS count. A WebCrypto browser key (key_type webcrypto, signed silently by page code) is no device for any sensitive action:
+    it is ignored here, its v2 proofs are refused, and no new one is registered."""
     user = user or owner_account()
     cached = getattr(frappe.local, "paris_devices", None)
     if cached is not None and cached[0] and user and same_user(cached[0], user):
         return cached[1]
     out = {}
     if user:
-        for r in frappe.get_all(DEVICE, filters={"user": user, "status": "Active"}, fields=["name", "public_key"], limit_page_length=0, ignore_permissions=True):
+        for r in frappe.get_all(DEVICE, filters={"user": user, "status": "Active", "key_type": "webauthn"}, fields=["name", "public_key"], limit_page_length=0,
+                                ignore_permissions=True):
             out[r.name] = r.public_key
     frappe.local.paris_devices = (user, out)
     return out
@@ -440,10 +443,19 @@ def request_op(request=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def nonce(count=1):
-    """Server nonces for the owner's device proofs (the owner's own cookie session only). A copied cookie can ask too, but it has no device key to sign with."""
+def nonce(count=1, op=None):
+    """Server nonces for the owner's device proofs (the owner's own cookie session only). A copied cookie can ask too, but it has no device key to sign with.
+    `op` (32 hex characters = sha256 of METHOD | path?query | sha256(body), the operation the client is about to send) binds the nonce to that ONE operation: a
+    passkey proof (wa1) is accepted only with a nonce bound to the request it comes with (the desk gets one from the refusal of the request instead)."""
     frappe.has_permission(SETTINGS, "read", throw=True)
     _owner_session_only()
+    if op is not None:
+        if not re.fullmatch(r"[0-9a-f]{32}", cstr(op)):
+            frappe.throw(_("[BAD_PAYLOAD] op is the 32-hex-character id of one operation."), frappe.ValidationError)
+        used = cint(frappe.cache.eval(COUNT_SCRIPT, 1, frappe.cache.make_key(f"paris_nonce_rate:{_sid_hash()}"), 60))
+        if used > NONCE_RATE:
+            frappe.throw(_("[RATE_LIMITED] Too many proof nonces in one minute."), frappe.PermissionError)
+        return {"nonces": [issue_nonce(cstr(op))], "ttl": NONCE_TTL}
     n = max(1, min(NONCE_BATCH, cint(count) or 1))
     used = cint(frappe.cache.eval(COUNT_SCRIPT, 1, frappe.cache.make_key(f"paris_nonce_rate:{_sid_hash()}"), 60))
     if used > NONCE_RATE:
@@ -475,6 +487,11 @@ def _verify_header(header):
     parts = header.split(".")
     if parts and parts[0] == "wa1":
         return _verify_passkey(parts)
+    if len(parts) == 5 and parts[0] == "v2":
+        # D-062 (RC-3): a WebCrypto proof is refused for every request; its nonce is still consumed so that it cannot be tried twice
+        if re.fullmatch(r"[A-Za-z0-9_-]{16,64}", parts[3] or ""):
+            frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(parts[3]))
+        return None, "WebCrypto browser keys are retired (D-062): only a passkey with user verification signs a sensitive action"
     if len(parts) != 5 or parts[0] != "v2":
         return None, "not a v2 proof (v1 proofs are no longer accepted)"
     _v, k, ts, nonce_, sig = parts
@@ -870,6 +887,9 @@ def register_device(otp=None, public_key=None, label=None, enrolment_code=None):
     _check_code(user, otp)
     if gate:
         _check_enrolment(wrec, enrolment_code)
+    # D-062 (RC-3): a WebCrypto browser key is no longer registered (page code signs with it silently); the owner registers a passkey (register_passkey)
+    _refuse("webcrypto_retired", _("[BAD_PAYLOAD] [WEBCRYPTO_RETIRED] Browser keys are no longer registered (D-062): register a passkey of this device (fingerprint, face or screen lock)."),
+            "device registration refused: WebCrypto browser keys are retired (D-062)")
     if frappe.db.exists(DEVICE, kid):
         frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
     if len(devices(user)) >= MAX_DEVICES:
@@ -912,8 +932,9 @@ def revoke_device(kid=None, otp=None):
     doc.flags.ignore_permissions = True
     doc.save()
     frappe.local.paris_devices = None
+    ended = end_what_keys_opened([kid])                # D-063 (c): its sessions, their nonces and step-up records, its job proofs
     audit_log.log("device_revoked", DEVICE, kid, reason=f"owner device revoked: {doc.label or kid}", branch="(access control)",
-                  details={"control": "device binding", "kid": kid, "revoked_by_kid": signer, "last_device": remaining == 0, "request": audit_log.route(),
+                  details={"control": "device binding", "kid": kid, "revoked_by_kid": signer, "last_device": remaining == 0, "request": audit_log.route(), "ended": ended,
                            "before": {"devices": remaining + 1}, "after": {"devices": remaining}}, sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
     frappe.db.commit()  # nosemgrep: the revocation and its row are kept together
     return {"ok": True, "devices": remaining}
@@ -936,10 +957,12 @@ def revoke_all_devices(reason=None):
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("revoke_all_devices is for the bench console only")
     user = owner_account()
-    kids = list(devices(user)) if user else []
+    # every active device of the owner, the retired WebCrypto keys included (D-062: they are no device, but they are revoked here too)
+    kids = frappe.get_all(DEVICE, filters={"user": user, "status": "Active"}, pluck="name", ignore_permissions=True) if user else []
     for kid in kids:
         frappe.db.set_value(DEVICE, kid, {"status": "Revoked", "revoked_at": frappe.utils.now_datetime()})
     frappe.local.paris_devices = None
+    end_what_keys_opened(kids)                         # D-063 (c)
     if user:
         frappe.cache.delete(_failkey(user))
     _close_window("closed by revoke_all_devices (a new window is opened on purpose, never left over)")
@@ -984,3 +1007,69 @@ def set_stepup_required(value, reason=None):
                   sensitivity="owner", outcome="allowed", rule="AC-STEPUP", route="bench")
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"stepup_required": new, "was": old, "os_user": os_user}
+
+
+def retire_webcrypto_devices():
+    """after_migrate (D-062, RC-3): every ACTIVE WebCrypto browser key is marked Revoked, with one row (they sign nothing any more; the owner registers a passkey)."""
+    rows = frappe.get_all(DEVICE, filters={"status": "Active", "key_type": ["!=", "webauthn"]}, pluck="name", ignore_permissions=True) if frappe.db.table_exists(DEVICE) else []
+    for kid in rows:
+        frappe.db.set_value(DEVICE, kid, {"status": "Revoked", "revoked_at": frappe.utils.now_datetime()}, update_modified=False)
+    if rows:
+        audit_log.log("device_revoked", DEVICE, "(webcrypto keys)", reason="D-062: WebCrypto browser keys retired at migrate; only passkeys sign sensitive actions",
+                      branch="(access control)", details={"control": "device binding", "kids": rows, "before": {"webcrypto": len(rows)}, "after": {"webcrypto": 0}},
+                      sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE", route="migrate")
+    frappe.local.paris_devices = None
+    return rows
+
+
+def _scan(prefix):
+    """(key without the site prefix, raw value) of every cache key starting with prefix."""
+    out = []
+    for full in frappe.cache.get_keys(prefix) or []:
+        k = full.decode() if isinstance(full, bytes) else str(full)
+        out.append((k.split("|", 1)[1] if "|" in k else k, full))
+    return out
+
+
+def end_what_keys_opened(kids):
+    """D-063 (c): revoking a device ends what it opened: every session that stepped up with it (the session itself, its step-up record and ticket, every nonce
+    issued to it) and every pending owner-job proof signed by it. Returns the counts (no secret)."""
+    from frappe.sessions import delete_session
+
+    kids = set(kids or [])
+    out = {"sessions ended": 0, "nonces deleted": 0, "job proofs deleted": 0}
+    if not kids:
+        return out
+    sids = set()
+    for key, _full in _scan("paris_stepup_at:"):
+        rec = frappe.cache.get_value(key, use_local_cache=False) or {}
+        if isinstance(rec, dict) and rec.get("kid") in kids:
+            sid = key.split(":", 1)[1]
+            sids.add(sid)
+            frappe.cache.delete_value(key)
+            frappe.cache.delete_value(f"paris_stepup_ticket:{sid}")
+    hashes = {_sid_hash(sid) for sid in sids}
+    for _key, full in _scan("paris_proof_nonce2:"):
+        raw = frappe.cache.get(full)
+        try:
+            rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw) if raw else {}
+        except ValueError:
+            rec = {}
+        if rec.get("sid") in hashes:
+            frappe.cache.delete(full)
+            out["nonces deleted"] += 1
+    from paris_erp import jobproof
+
+    for key, _full in _scan(jobproof.KEY):
+        rec = frappe.cache.get_value(key, use_local_cache=False) or {}
+        if isinstance(rec, dict) and (rec.get("kid") in kids or rec.get("sid") in sids):
+            frappe.cache.delete_value(key)
+            out["job proofs deleted"] += 1
+    for sid in sids:
+        try:
+            delete_session(sid, reason="PARIS: the owner device that stepped this session up was revoked (D-063)")
+            out["sessions ended"] += 1
+        except Exception as exc:  # noqa: BLE001
+            frappe.log_error(title="paris_erp end session of a revoked device", message=cstr(exc)[:300])
+    return out
+
