@@ -82,7 +82,7 @@ _CUSTOMISATION = [(dt, "AC-CUSTOM-" + dt.upper().replace(" ", "-"), "any", "cust
     "Transaction Deletion Record", "Flow Tool", "Flow Agent", "Flow Skill", "Flow Trigger",
     # D-057 NF-3: the other doctypes whose documents carry code or HTML run in the desk / website origin (census of the installed meta, tests/paris/d041_suite_repairA2.py)
     "Dashboard Chart", "Number Card", "Dashboard", "DocType Layout", "Web Template", "Form Tour", "Navbar Settings", "Studio Page", "Studio Component",
-    "Print Format Field Template", "Print Style", "Website Slideshow")]
+    "Print Format Field Template", "Print Style", "Website Slideshow", "Print Format Snippet", "Support Settings")]
 
 REGISTRY_ROWS = _ACCESS + _SETTINGS + _CUSTOMISATION
 TEMPLATE_DOCTYPES = ("Print Format", "Letter Head", "Email Template", "Address Template", "Terms and Conditions", "Notification", "Web Page", "Web Form")
@@ -101,6 +101,7 @@ CODE_BEARING = {
     "Letter Head": None, "Notification": None, "DocType Layout": None, "Website Script": None, "Website Theme": None, "Website Settings": None, "Web Template": None,
     "Form Tour": None, "Navbar Settings": None, "Studio Page": None, "Studio Component": None, "Flow Tool": None, "Website Slideshow": None, "Dashboard": "dashboard_has_code",
     "Workspace": "workspace_has_code", "Dashboard Chart": "chart_has_code", "Number Card": "card_has_code",
+    "Print Format Snippet": None, "Support Settings": None,          # found by the CI census: print snippets, the support portal's HTML sections
 }
 # Doctypes with Code / HTML Editor / unfiltered fields that do NOT run them in a browser: logs and stored data (shown escaped or never), and server-side expression layers that
 # are recorded for WP6 / OD-A2-4 (D-057 (8): not closed in this round). The census fails on any doctype in none of the lists.
@@ -110,6 +111,13 @@ CODE_INERT = (
     "Scheduled Job Log", "System Console", "System Health Report", "Unhandled Email", "Version", "Web Form Request", "Webhook Request Log", "Flow Run", "File",
     "Email Account", "Kanban Board", "List View Settings", "Dashboard Settings", "Desktop Layout", "User", "Social Login Key", "Studio App File", "Translation",
     "Onboarding Step", "Flow Agent", "Flow Skill",
+    # found by the CI census of Frappe 16.60.2 / ERPNext 16.60.0: stored data (JSON, tax maps, lists), logs and desk sidebar configuration (JSON filters, no code)
+    "Automation Run", "Flow Session", "Purchase Receipt", "Quotation", "Sales Order", "Supplier Quotation", "Purchase Order", "Purchase Invoice", "Common Code",
+    "Repost Accounting Ledger", "Company", "Repost Item Valuation", "Bank Statement Import", "Shareholder", "Task", "SMS Center", "Request for Quotation",
+    "Sidebar", "Custom Sidebar", "Workspace Sidebar",
 )
-CODE_WP6 = ("Email Template", "Address Template", "Assignment Rule", "Automation Flow", "Flow Trigger", "Webhook", "Workflow")        # server templates / expressions (T01 / X01 class)
+CODE_WP6 = ("Email Template", "Address Template", "Assignment Rule", "Automation Flow", "Flow Trigger", "Webhook", "Workflow",
+            # server-side formulas / conditions evaluated by safe_eval (the X01 class, WP6): recorded, not closed in this round
+            "Financial Report Template", "Inventory Dimension", "Service Level Agreement", "Quality Inspection Template", "Quality Inspection", "Supplier Scorecard Period",
+            "Supplier Scorecard", "Supplier Scorecard Criteria", "Pricing Rule")        # server templates / expressions (T01 / X01 class)
 CODE_OD_A2_4 = ("Custom Field", "Property Setter", "Customize Form")                                                              # desk eval: expressions (OD-A2-4)
