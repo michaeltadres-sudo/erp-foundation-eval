@@ -225,7 +225,7 @@
 	var paris = (frappe.paris_device = {
 		state: function () { return load().then(function (r) { return r ? { registered: !r.pending, pending: !!r.pending, kid: r.kid, type: r.type || "webcrypto" } : { registered: false, pending: false, kid: null }; }); },
 		// D-058 (OD-A2-2): a passkey of this phone / computer (platform authenticator, user verification REQUIRED) as the owner device; a code of the authenticator app as well
-		registerPasskey: function (otp, label) {
+		registerPasskey: function (otp, label, enrolmentCode) {
 			if (!window.PublicKeyCredential || !navigator.credentials) return Promise.reject(new Error("this browser has no passkeys"));
 			var user = frappe.session.user;
 			return nextNonce().then(function (nonce) {
@@ -238,7 +238,8 @@
 					var r = cred.response;
 					if (!r.getPublicKey || !r.getAuthenticatorData) throw new Error("this browser cannot export the passkey's public key");
 					return frappe.xcall("paris_erp.stepup.register_passkey", { otp: otp, nonce: nonce, public_key: b64(r.getPublicKey()), credential_id: b64u(cred.rawId),
-						authenticator_data: b64u(r.getAuthenticatorData()), client_data_json: b64u(r.clientDataJSON), label: label || "" }).then(function (m) {
+						authenticator_data: b64u(r.getAuthenticatorData()), client_data_json: b64u(r.clientDataJSON), label: label || "",
+						enrolment_code: enrolmentCode || "" }).then(function (m) {
 						return save({ user: user, kid: m.kid, type: "webauthn", credentialId: b64u(cred.rawId), pending: false }).then(function () { return m; });
 					});
 				});
@@ -246,9 +247,10 @@
 		},
 		passkeySend: passkeySend,
 		// first device, or any device when this browser is already registered / the server is not bound yet: the code is the owner's own
-		register: function (otp, label) {
+		// review C RC-4: inside a first-device window the one-time enrolment code printed by the server is needed too
+		register: function (otp, label, enrolmentCode) {
 			return newPair().then(function (p) {
-				return frappe.xcall("paris_erp.stepup.register_device", { otp: otp, public_key: p.publicKey, label: label || "" }).then(function (r) {
+				return frappe.xcall("paris_erp.stepup.register_device", { otp: otp, public_key: p.publicKey, label: label || "", enrolment_code: enrolmentCode || "" }).then(function (r) {
 					return save({ user: frappe.session.user, kid: p.kid, privateKey: p.privateKey, publicKey: p.publicKey, pending: false }).then(function () { return r; });
 				});
 			});
@@ -285,11 +287,12 @@
 					{ fieldname: "info", fieldtype: "HTML" },
 					{ fieldname: "otp", fieldtype: "Data", label: __("Code of your authenticator app") },
 					{ fieldname: "label", fieldtype: "Data", label: __("Name of this device") },
+					{ fieldname: "enrolment_code", fieldtype: "Data", label: __("First-device enrolment code (printed by the server; only for the first device)") },
 					{ fieldname: "public_key", fieldtype: "Small Text", label: __("Public key of a new browser (to approve)") },
 				],
 				primary_action_label: __("Register this browser"),
 				primary_action: function (v) {
-					paris.register(v.otp, v.label).then(function () { frappe.show_alert({ message: __("This browser is registered"), indicator: "green" }); d.hide(); },
+					paris.register(v.otp, v.label, v.enrolment_code).then(function () { frappe.show_alert({ message: __("This browser is registered"), indicator: "green" }); d.hide(); },
 						function () { d.hide(); });
 				},
 				secondary_action_label: __("Approve the browser with the key above"),
@@ -302,7 +305,7 @@
 				// D-058: a passkey (face, fingerprint or PIN of this device) in place of the browser key
 				d.add_custom_action(__("Register a passkey of this device"), function () {
 					var v = d.get_values(true);
-					paris.registerPasskey(v.otp, v.label).then(function () { frappe.show_alert({ message: __("Passkey registered"), indicator: "green" }); d.hide(); }, function () { d.hide(); });
+					paris.registerPasskey(v.otp, v.label, v.enrolment_code).then(function () { frappe.show_alert({ message: __("Passkey registered"), indicator: "green" }); d.hide(); }, function () { d.hide(); });
 				});
 			}
 			paris.state().then(function (s) {

@@ -20,7 +20,8 @@
   "key_type",
   "credential_id",
   "sign_count",
-  "rp_id"
+  "rp_id",
+  "enrolled_via"
  ],
  "fields": [
   {
@@ -109,6 +110,13 @@
    "fieldtype": "Data",
    "label": "Relying party",
    "read_only": 1
+  },
+  {
+   "fieldname": "enrolled_via",
+   "fieldtype": "Data",
+   "label": "Enrolled via",
+   "read_only": 1,
+   "description": "first_device_window: enrolled inside a first-device window with the bench's one-time enrolment code (review C RC-4)"
   }
  ],
  "is_submittable": 0,

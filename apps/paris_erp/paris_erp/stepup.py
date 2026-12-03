@@ -95,7 +95,65 @@ def _window_rec():
 def first_device_window_state():
     """Bench: whether a first-device window is open, until when, for which addresses (never a secret)."""
     rec = _window_rec()
-    return {"open": bool(rec), "until": rec.get("until") if rec else None, "ips": rec.get("ips") if rec else None, "binding_required": binding_required()}
+    last = frappe.cache.get(frappe.cache.make_key(LAST_ENROLMENT_KEY))
+    try:
+        last = json.loads(last.decode() if isinstance(last, bytes) else last) if last else None
+    except ValueError:
+        last = None
+    return {"open": bool(rec), "until": rec.get("until") if rec else None, "ips": rec.get("ips") if rec else None, "binding_required": binding_required(),
+            "enrolment_failures": cint(frappe.cache.get(_enrol_fail_key()) or 0) if rec else None, "last_enrolment": last}
+
+
+# review C RC-4: inside a window a stolen cookie and one phished code are not enough: the registration also needs the ONE-TIME ENROLMENT CODE that the bench command
+# opening the window prints on the server console (the owner reads it there or is told it by whoever ran the command, and types it on the device he enrols). Three wrong or
+# missing enrolment codes close the window. Every enrolment is an owner-sensitivity row and a notification in the owner's desk at once.
+ENROL_MAX_FAILS = 3
+LAST_ENROLMENT_KEY = "paris_first_device_last_enrolment"
+ENROL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _enrol_fail_key():
+    return frappe.cache.make_key("paris_first_device_enrol_fails")
+
+
+def _enrol_hash(code):
+    norm = "".join(ch for ch in cstr(code).upper() if ch.isalnum())
+    return hashlib.sha256(f"paris-enrol|{norm}".encode()).hexdigest()
+
+
+def _new_enrolment_code():
+    raw = "".join(secrets.choice(ENROL_ALPHABET) for _i in range(16))          # 16 x 5 bits = 80 bits, typed on a phone as four groups of four
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def _check_enrolment(rec, enrolment_code):
+    """After the owner's code is judged: the window's one-time enrolment code. A wrong or missing one is counted; the third closes the window."""
+    if rec.get("enrol") and secrets.compare_digest(rec["enrol"], _enrol_hash(enrolment_code)) and cstr(enrolment_code).strip():
+        return
+    n = cint(frappe.cache.eval(COUNT_SCRIPT, 1, _enrol_fail_key(), FIRST_WINDOW + 60))
+    if n >= ENROL_MAX_FAILS:
+        frappe.cache.delete(_window_key())
+        _window_row("closed", f"{n} wrong or missing enrolment codes", {"ip": cstr(getattr(frappe.local, "request_ip", "") or "")}, outcome="refused")
+        frappe.db.commit()  # nosemgrep: the closing of the window must survive the refusal
+    _refuse("first_device_window", _("[FIRST_DEVICE_WINDOW] The one-time enrolment code printed by the server when it opened the window is missing or wrong."),
+            "device registration refused: wrong or missing first-device enrolment code", {"enrolment_failures": n, "window_closed": n >= ENROL_MAX_FAILS})
+
+
+def _alert_enrolment(user, kid, label, key_type):
+    """The owner is told at once: an owner-sensitivity row (exceptions digest) and a notification in his desk; the window state shows the last enrolment."""
+    info = {"kid": kid, "label": cstr(label)[:80], "key_type": key_type, "ip": cstr(getattr(frappe.local, "request_ip", "") or ""),
+            "user_agent": cstr(frappe.get_request_header("User-Agent") or "")[:160] if getattr(frappe.local, "request", None) else "", "at": cstr(frappe.utils.now_datetime())}
+    frappe.cache.set(frappe.cache.make_key(LAST_ENROLMENT_KEY), json.dumps(info), ex=30 * 86400)
+    audit_log.log("first_device_enrolled", DEVICE, kid, reason=f"first device enrolled in a first-device window: {info['label'] or kid} from {info['ip']}", branch="(access control)",
+                  details=dict({"control": "device binding", "before": {"devices": 0}, "after": {"devices": 1}}, **info), sensitivity="owner", outcome="allowed", rule="AC-FIRST-DEVICE")
+    try:
+        n = frappe.get_doc({"doctype": "Notification Log", "for_user": user, "type": "Alert", "document_type": DEVICE, "document_name": kid,
+                            "subject": _("A first device was enrolled for your account ({0}, from {1}). If this was not you, ask for revoke_all_devices on the server now.").format(
+                                frappe.utils.escape_html(info["label"] or kid), frappe.utils.escape_html(info["ip"]))})
+        n.flags.ignore_permissions = True
+        n.insert()
+    except Exception as exc:  # noqa: BLE001  (the row above is the record; the desk notification is a courtesy)
+        frappe.log_error(title="paris_erp first-device notification", message=cstr(exc)[:300])
 
 
 def _bench_only(name):
@@ -133,11 +191,15 @@ def open_first_device_window(reason=None, ips=None):
         frappe.throw(_("[FIRST_DEVICE_WINDOW] The owner already has an active device: a new device is approved from it (or revoke_all_devices first)."), frappe.ValidationError)
     secs = first_device_window_seconds()
     ips = [cstr(x).strip() for x in (ips or []) if cstr(x).strip()]
-    rec = {"at": time.time(), "until": time.time() + secs, "ips": ips, "by": _os_user()}
+    enrol = _new_enrolment_code()
+    rec = {"at": time.time(), "until": time.time() + secs, "ips": ips, "by": _os_user(), "enrol": _enrol_hash(enrol)}
+    frappe.cache.delete(_enrol_fail_key())
     frappe.cache.set(_window_key(), json.dumps(rec), ex=secs + 1)
-    _window_row("opened", cstr(reason).strip(), {"seconds": secs, "ips": ips, "os_user": rec["by"]})
+    _window_row("opened", cstr(reason).strip(), {"seconds": secs, "ips": ips, "os_user": rec["by"], "enrolment_code": "printed once on the console, stored as a hash"})
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
-    return first_device_window_state()
+    out = first_device_window_state()
+    out["enrolment_code"] = enrol            # printed ONCE by bench execute; never stored in clear, never shown again
+    return out
 
 
 def close_first_device_window(reason=None):
@@ -180,6 +242,7 @@ def _first_device_gate():
     if ips and ip not in ips:
         _refuse("first_device_window", _("[FIRST_DEVICE_WINDOW] This first-device window is for another address."),
                 "device registration refused: the first-device window is for another address", {"ip": ip})
+    return rec
 
 
 def _use_window(kid):
@@ -545,7 +608,7 @@ def _verify_passkey(parts):
 
 
 @frappe.whitelist(methods=["POST"])
-def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, authenticator_data=None, client_data_json=None, label=None):
+def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, authenticator_data=None, client_data_json=None, label=None, enrolment_code=None):
     """D-058 (OD-A2-2): registers a WebAuthn platform credential (ES256; the browser's getPublicKey() as base64 SPKI) as an owner device. The owner's own cookie session, a code of
     his authenticator app, a registration nonce of this session (paris_erp.stepup.nonce), user presence AND user verification, the right origin and relying party; once he has
     a device, the request must also be signed by one (a new device is approved from an enrolled one)."""
@@ -554,8 +617,7 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
     was_bound = bound()
     signer = _need_device_proof()
     gate = not was_bound and binding_required()
-    if gate:
-        _first_device_gate()
+    wrec = _first_device_gate() if gate else None
     raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(cstr(nonce)))
     rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw) if raw else {}
     if not raw or not same_user(rec.get("user"), user) or rec.get("sid") != _sid_hash():
@@ -569,6 +631,8 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
     if why:
         frappe.throw(_("[BAD_PAYLOAD] Passkey registration refused: {0}.").format(why), frappe.ValidationError)
     _check_code(user, otp)
+    if gate:
+        _check_enrolment(wrec, enrolment_code)
     if frappe.db.exists(DEVICE, kid):
         frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
     if len(devices(user)) >= MAX_DEVICES:
@@ -577,7 +641,7 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
         _use_window(kid)
     doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
                           "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400],
-                          "sign_count": int.from_bytes(ad[33:37], "big"), "rp_id": expected_rp_id()})
+                          "sign_count": int.from_bytes(ad[33:37], "big"), "rp_id": expected_rp_id(), "enrolled_via": "first_device_window" if gate else ""})
     doc.flags.paris_stepup_write = True
     doc.flags.ignore_permissions = True
     doc.insert()
@@ -586,6 +650,8 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
                   details={"control": "device binding", "kid": kid, "key_type": "webauthn", "rp_id": expected_rp_id(), "approved_by_kid": signer, "first_device": not was_bound,
                            "request": audit_log.route(), "before": {"devices": len(devices(user)) - 1}, "after": {"devices": len(devices(user))}},
                   sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
+    if gate:
+        _alert_enrolment(user, kid, label, "webauthn")
     frappe.db.commit()  # nosemgrep: the registration and its row are kept together
     return {"ok": True, "kid": kid, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400]}
 
@@ -787,7 +853,7 @@ def verify(otp=None, purpose=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def register_device(otp=None, public_key=None, label=None):
+def register_device(otp=None, public_key=None, label=None, enrolment_code=None):
     """Registers a device key (a WebCrypto ECDSA P-256 public key, base64 SPKI) for the owner. Needs the owner's own cookie session, a valid code of his authenticator app for this
     action, and, once he has a device, a request signed by a device he already has (a new browser is approved from an enrolled one). Logged. The first registration also steps the
     session up (the code just entered)."""
@@ -796,13 +862,14 @@ def register_device(otp=None, public_key=None, label=None):
     was_bound = bound()
     signer = _need_device_proof()
     gate = not was_bound and binding_required()
-    if gate:
-        _first_device_gate()
+    wrec = _first_device_gate() if gate else None
     try:
         kid, _pub = _spki_kid(cstr(public_key).strip())
     except ValueError:
         frappe.throw(_("[BAD_PAYLOAD] The public key is not a P-256 key."), frappe.ValidationError)
     _check_code(user, otp)
+    if gate:
+        _check_enrolment(wrec, enrolment_code)
     if frappe.db.exists(DEVICE, kid):
         frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
     if len(devices(user)) >= MAX_DEVICES:
@@ -810,7 +877,7 @@ def register_device(otp=None, public_key=None, label=None):
     if gate:
         _use_window(kid)
     doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
-                          "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer})
+                          "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer, "enrolled_via": "first_device_window" if gate else ""})
     doc.flags.paris_stepup_write = True
     doc.flags.ignore_permissions = True
     doc.insert()
@@ -818,6 +885,8 @@ def register_device(otp=None, public_key=None, label=None):
     audit_log.log("device_registered", DEVICE, kid, reason=f"owner device registered: {cstr(label).strip()[:80] or kid}", branch="(access control)",
                   details={"control": "device binding", "kid": kid, "label": cstr(label).strip()[:80], "approved_by_kid": signer, "first_device": not was_bound, "request": audit_log.route(),
                            "before": {"devices": len(devices(user)) - 1}, "after": {"devices": len(devices(user))}}, sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
+    if gate:
+        _alert_enrolment(user, kid, label, "webcrypto")
     if not was_bound:
         rec = {"user": user, "at": time.time(), "fp": fingerprint(), "kid": kid}
         frappe.cache.set_value(f"paris_stepup_at:{_sid()}", rec, expires_in_sec=window() + 5)
@@ -855,7 +924,7 @@ def list_devices():
     """The owner's devices (kid, label, status, dates): the owner only."""
     frappe.has_permission(SETTINGS, "read", throw=True)
     user = _owner_session_only()
-    return frappe.get_all(DEVICE, filters={"user": user}, fields=["name as kid", "label", "status", "registered_at", "revoked_at"], order_by="registered_at asc", ignore_permissions=True)
+    return frappe.get_all(DEVICE, filters={"user": user}, fields=["name as kid", "label", "status", "registered_at", "revoked_at", "key_type", "enrolled_via"], order_by="registered_at asc", ignore_permissions=True)
 
 
 def revoke_all_devices(reason=None):
