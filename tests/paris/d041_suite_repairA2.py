@@ -673,6 +673,15 @@ def sec_nf3(secret):
             res[f"{who} {label}"] = tagof(r)
             why(f"NF3 {who} {label}", r)
     R.check("A2_E02_a_non_owner_cannot_save_a_code_bearing_document", res, {k: "ACCESS_OWNER_ONLY" for k in res})
+    # a Single's child rows carry code too (Navbar Settings items: a desk condition evaluated in the owner's browser)
+    nb = (S.get(f"{URL}/api/resource/Navbar Settings/Navbar Settings", timeout=60).json().get("data") or {})
+    rows = [{k: v for k, v in r.items() if k in ("item_label", "item_type", "route", "action", "hidden", "is_standard", "condition")} for r in (nb.get("settings_dropdown") or [])]
+    rows.append({"item_label": f"A2 {TAG}", "item_type": "Route", "route": "/app/todo", "condition": "frappe.session.user && true"})
+    before_rows = len(sql("select name from `tabNavbar Item` where parent='Navbar Settings'"))
+    nres = {who: tagof(s_.put(f"{URL}/api/resource/Navbar Settings/Navbar Settings", json={"settings_dropdown": rows}, timeout=60)) for who, s_ in (("sm2", sm2), ("Administrator", S))}
+    after_rows = len(sql("select name from `tabNavbar Item` where parent='Navbar Settings'"))
+    R.check("A2_E02c_a_non_owner_cannot_change_the_code_in_the_rows_of_a_code_bearing_single", {"tags": nres, "rows added": after_rows - before_rows},
+            {"tags": {"sm2": "ACCESS_OWNER_ONLY", "Administrator": "ACCESS_OWNER_ONLY"}, "rows added": 0})
     plain = sm2.post(f"{URL}/api/resource/Dashboard Chart", json={"doctype": "Dashboard Chart", "chart_name": f"A2 plain {TAG}", "chart_type": "Count", "document_type": "ToDo",
                                                                   "based_on": "creation", "timespan": "Last Year", "time_interval": "Monthly", "type": "Line", "timeseries": 1,
                                                                   "filters_json": "[]"}, timeout=60)

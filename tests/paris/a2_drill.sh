@@ -79,10 +79,13 @@ rollback_restore_forward() {
   bash scripts/app_runtime.sh "$BASE_DIR/apps/paris_erp" paris_erp 2>&1 | tail -6 | sed 's/^/INFO paris_a2_drill rollback install: /'
   bad=$(same_files "$BASE_DIR/apps/paris_erp")
   check rollback_every_container_runs_the_d4189bf_files "$([ -z "$bad" ] && echo 0 || echo 1)" "all equal" "[$bad]"
-  echo "INFO paris_a2_drill rollback leftovers: devices $(bx frappe.db.count --args "['PARIS Owner Device']"), A2 cost property setters $(bx frappe.db.sql --args "[\"select count(*) from \`tabProperty Setter\` where name like 'paris-a2-%'\"]")"
+  echo "INFO paris_a2_drill rollback leftovers: devices $(bx frappe.db.count --args "['PARIS Owner Device']"), A2 cost property setters $(bx frappe.db.sql --args "[\"select count(*) from \`tabProperty Setter\` where property='permlevel' and value='2' and module='PARIS ERP'\"]")"
   # documented rollback step (docs/PARIS_WP3_ROLLBACK.md 3.3): the old code cannot read proofs of the new format: revoke the devices of the A2 period first
   bx paris_erp.stepup.revoke_all_devices --kwargs "{'reason': 'CI A2 drill: rollback to d4189bf, devices of the A2 period revoked'}" | cut -c1-200 | sed 's/^/INFO paris_a2_drill revoke: /'
   $COMPOSE exec -T backend bench --site frontend execute frappe.installer.update_site_config --args "['paris_stepup_window', 300]" > /dev/null 2>&1
+  # the byte-identical PoC leaves its TEST owner designated: the d4189bf suite designates its own, so the designation is cleared first (bench, logged as a bench write)
+  echo "INFO paris_a2_drill designated owner before the d4189bf suite: $(bx frappe.db.get_single_value --args "['PARIS Settings', 'owner_account']") (cleared)"
+  bx frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
   bx paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI A2 drill: the d4189bf repair round A suite after the rollback'}" > /dev/null
   rc_suite=0
   RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,ra7,ra8,ra6,cap,ra10,ra11" python3 "$BASE_DIR/tests/paris/d041_suite_repairA.py" | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
