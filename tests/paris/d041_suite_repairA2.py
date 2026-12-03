@@ -21,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
 import stepup_auto  # noqa: E402
 from common import Report  # noqa: E402
-from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql, totp  # noqa: E402
+from d041_fixtures import SITE, audit_rows, bench, bench_json, compose, designated_owner, sql, totp  # noqa: E402
 from erp_api import S, URL  # noqa: E402
 
 stepup_auto.OFF = True
@@ -741,6 +741,16 @@ def rstatus(name):
     return (sql("select status, failed_attempts from `tabPARIS Owner Recovery` where name=%s", [name]) or [{}])[0]
 
 
+def bench_out(method, kwargs=None):
+    """The WHOLE output of a bench call (a refusal's message is in the traceback, not on the last line, which bench() returns)."""
+    a = ["exec", "-T", "backend", "bench", "--site", SITE, "execute", method]
+    if kwargs is not None:
+        a += ["--kwargs", repr(kwargs)]
+    rc, out = compose(*a)
+    info(f"bench {method}: rc={rc} {out.strip()[-300:]!r}")
+    return out
+
+
 def sec_recovery(secret):
     sm2 = CTX["sm2"]
     bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
@@ -780,14 +790,14 @@ def _sec_recovery(secret, sm2):
     # R02 start, a second start refused
     st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 the owner lost his phone {TAG}"})
     rec = st.get("recovery") if isinstance(st, dict) else None
-    again = bench("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 a second start {TAG}"})
+    again = bench_out("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 a second start {TAG}"})
     R.check("A2_R02_a_recovery_starts_from_the_bench_and_only_one_waits_at_a_time", {"started": bool(rec), "status": rstatus(rec).get("status"), "second": "already waiting" in again},
             {"started": True, "status": "Waiting", "second": True})
     # R03 before the delay, R05 a wrong code, R04 cancel attempts by others
-    early = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
+    early = bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
     R.check("A2_R03_complete_before_the_delay_is_refused", {"refused": "Not before" in early, "status": rstatus(rec).get("status")}, {"refused": True, "status": "Waiting"})
     time.sleep(62)
-    wrong = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": "x" * 32})
+    wrong = bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": "x" * 32})
     R.check("A2_R05_a_wrong_code_is_refused_and_counted", {"refused": "wrong" in wrong, "row": rstatus(rec)}, {"refused": True, "row": {"status": "Waiting", "failed_attempts": 1}})
     oth = {}
     for who, s_ in (("Administrator", S), ("sm2", sm2), ("copy of the owner cookie without a code", copy_of(login(OWNER)))):
@@ -797,7 +807,7 @@ def _sec_recovery(secret, sm2):
     # R06 the owner cancels; the right code cannot complete a cancelled recovery; the code is not used up by a cancel
     own = stepped(secret)
     c = own.post(f"{URL}{M}paris_erp.recovery.cancel", data={"recovery": rec}, timeout=60)
-    after_cancel = bench("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
+    after_cancel = bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": code1})
     R.check("A2_R06_the_owner_cancels_and_a_cancelled_recovery_cannot_be_completed",
             {"cancel": c.status_code, "status": rstatus(rec).get("status"), "complete refused": "Cancelled" in after_cancel,
              "code still stored": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'"))},
@@ -808,7 +818,7 @@ def _sec_recovery(secret, sm2):
     time.sleep(62)
     own = stepped(secret)
     res = {}
-    t1 = threading.Thread(target=lambda: res.update(complete=bench("paris_erp.recovery.complete", kwargs={"recovery": rec2, "second_person_secret": code1})))
+    t1 = threading.Thread(target=lambda: res.update(complete=bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec2, "second_person_secret": code1})))
     t2 = threading.Thread(target=lambda: res.update(cancel=own.post(f"{URL}{M}paris_erp.recovery.cancel", data={"recovery": rec2}, timeout=120).status_code))
     t1.start(); t2.start(); t1.join(); t2.join()  # noqa: E702
     final = rstatus(rec2).get("status")
@@ -842,9 +852,12 @@ def _sec_recovery(secret, sm2):
              "api key left": bool(empty_as(bench("frappe.db.get_value", args=["User", OWNER, "api_key"]).strip('"'), "") not in ("", "None", "null")),
              "code left": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'")),
              "step-up records left": empty_as(bench("frappe.cache.get_keys", args=["paris_stepup_at:"]), "[]") in ("[]", "")}
-    st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 replay of a used code {TAG}"})
-    rec4 = st.get("recovery") if isinstance(st, dict) else None
-    reuse = "No second-person recovery code" in json.dumps(st) or (rec4 and "wrong" in bench("paris_erp.recovery.complete", kwargs={"recovery": rec4, "second_person_secret": code2}))
+    st_out = bench_out("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 replay of a used code {TAG}"})
+    try:
+        rec4 = json.loads([x for x in st_out.strip().splitlines() if x.strip()][-1]).get("recovery")
+    except (ValueError, IndexError, AttributeError):
+        rec4 = None
+    reuse = "No second-person recovery code" in st_out or (rec4 and "wrong" in bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec4, "second_person_secret": code2}))
     fresh = login(OWNER)
     newdev = bind(secret)
     after = signed(login(OWNER) or fresh, newdev, "POST", VERIFY, data={"otp": code(secret)})[0] if newdev else None
@@ -863,7 +876,7 @@ def _sec_recovery(secret, sm2):
     time.sleep(62)
     for i in range(5):
         bench("paris_erp.recovery.complete", kwargs={"recovery": rec5, "second_person_secret": f"wrong{i}" * 6})
-    right = bench("paris_erp.recovery.complete", kwargs={"recovery": rec5, "second_person_secret": code3})
+    right = bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec5, "second_person_secret": code3})
     R.check("A2_R09_five_wrong_codes_lock_the_recovery", {"status": rstatus(rec5).get("status"), "right code refused": "Locked" in right}, {"status": "Locked", "right code refused": True})
     # R10 every step is a row, sealed by the audit chain
     bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
