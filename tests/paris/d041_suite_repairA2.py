@@ -1,6 +1,6 @@
 """D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
 
-Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding, inert, cost2, enrol, rc3, redis, jobs.
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding, inert, cost2, enrol, rc3, rc3b, routes, figures, automation, redis, jobs.
 Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
 Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
 (server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
@@ -154,9 +154,34 @@ def ungrant_all():
     GRANTED.clear()
 
 
-class Device:
-    """A device in Python: a P-256 key pair as WebCrypto makes it. proof() asks the server for a nonce with the given session (the nonce is bound to that session) and signs
-    the v2 message over the method, the path with the query string and the sha256 of the exact body bytes."""
+def raw_nonce(sess, op=None):
+    """A server nonce for this session; with `op` it is bound to that one operation (what a passkey proof needs)."""
+    data = {"count": 1}
+    if op:
+        data["op"] = op
+    r = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data=data, timeout=60)
+    try:
+        return (r.json().get("message") or {}).get("nonces", [None])[0]
+    except ValueError:
+        return None
+
+
+class NonceFrom:
+    """D-062 harness: "a nonce of this session", fetched when the proof is made, bound to the operation being signed (a passkey proof needs an op-bound nonce)."""
+
+    def __init__(self, sess):
+        self.sess = sess
+
+
+def op_of(method, url, body):
+    sp = urlsplit(url)
+    target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
+    return hashlib.sha256(f"{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()).hexdigest()[:32]
+
+
+class WebCryptoKey:
+    """D-062: the RETIRED device type, a P-256 key pair as WebCrypto made it, signing proof v2 (method, path with query, body hash, server nonce). Kept only to prove that
+    the server refuses it everywhere (A2_K*)."""
 
     def __init__(self):
         from cryptography.hazmat.primitives import serialization
@@ -166,18 +191,12 @@ class Device:
         self.pub = base64.b64encode(der).decode()
         self.kid = hashlib.sha256(der).hexdigest()[:32]
 
-    @staticmethod
-    def nonce(sess):
-        r = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data={"count": 1}, timeout=60)
-        try:
-            return (r.json().get("message") or {}).get("nonces", [None])[0]
-        except ValueError:
-            return None
-
     def sign(self, method, url, body=b"", nonce=None, ts=None, kid=None):
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+        if isinstance(nonce, NonceFrom):
+            nonce = raw_nonce(nonce.sess)
         sp = urlsplit(url)
         target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
         ts = str(int(time.time()) if ts is None else ts)
@@ -206,7 +225,7 @@ def send(sess, method, url, json_=None, data=None, header=None):
 
 def signed(sess, dev, method, url, json_=None, data=None, nonce_from=None):
     body, _h = body_of(json_, data)
-    n = Device.nonce(nonce_from or sess)
+    n = NonceFrom(nonce_from or sess)
     return send(sess, method, url, json_=json_, data=data, header=dev.sign(method, url, body, nonce=n)), n
 
 
@@ -230,7 +249,7 @@ def bind(secret):
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA2 clean start {TAG}"})
     own = login(OWNER)
     d = Device()
-    r = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d.pub, "label": "A2 device"}, timeout=60)
+    r = d.register(own, code(secret), extra={"label": "A2 device"})        # D-062: the owner's device is a passkey (policy edit of the harness)
     info(f"bind: register {r.status_code} {(r.text or '')[:160]!r}")
     return d if r.status_code == 200 else None
 
@@ -410,7 +429,8 @@ def sec_proof(secret):
         "another path": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url + "x", bb, nonce=Device.nonce(own))),
         "a nonce of another session of the owner": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=Device.nonce(other_sess))),
         "a nonce the server never issued": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=secrets.token_urlsafe(24))),
-        "time 200 s old": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=Device.nonce(own), ts=int(time.time()) - 200)),
+        # D-062 policy edit: a passkey proof carries no time (the v2 "time 200 s old" case); its equivalent is a nonce bound to ANOTHER operation
+        "a nonce bound to another operation": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=raw_nonce(own, "0" * 32))),
         "a key that is not registered": lambda: send(own, "PUT", url, json_=body, header=other.sign("PUT", url, bb, nonce=Device.nonce(own))),
         "the registered kid with a foreign signature": lambda: send(own, "PUT", url, json_=body, header=other.sign("PUT", url, bb, nonce=Device.nonce(own), kid=dev.kid)),
         "a v1 header": lambda: send(own, "PUT", url, json_=body, header=f"{dev.kid}.{int(time.time())}.{secrets.token_urlsafe(16)}.{'A' * 86}"),
@@ -923,13 +943,16 @@ class Passkey:
         from cryptography.hazmat.primitives.asymmetric import ec
         return self.priv.sign(ad + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256()))
 
-    def register(self, sess, otp, flags=0x45, origin=None, rp=None, header=None, extra=None):
-        n = Device.nonce(sess)
+    def register(self, sess, otp, flags=0x45, origin=None, rp=None, header=None, extra=None, signer=None):
+        n = raw_nonce(sess)
         ad = self.auth_data(flags=flags, count=0, rp=rp)
         cdj = self.client_data("webauthn.create", self.b64u(hashlib.sha256(f"paris-register-wa1|{n}".encode()).digest()), origin)
         data = {"otp": otp, "nonce": n, "public_key": self.pub, "credential_id": self.cred, "authenticator_data": self.b64u(ad), "client_data_json": self.b64u(cdj), "label": "A2 passkey"}
         data.update(extra or {})
-        return send(sess, "POST", f"{URL}{M}paris_erp.stepup.register_passkey", data=data, header=header)
+        url = f"{URL}{M}paris_erp.stepup.register_passkey"
+        if signer is not None and header is None:            # a new passkey approved by one the owner already has
+            header = signer.sign("POST", url, body_of(data=data)[0], nonce=NonceFrom(sess))
+        return send(sess, "POST", url, data=data, header=header)
 
     def proof(self, method, url, body, nonce, op, flags=0x05, origin=None, rp=None, count=None, kid=None):
         sp = urlsplit(url)
@@ -939,6 +962,21 @@ class Passkey:
         ad = self.auth_data(flags=flags, count=count, rp=rp)
         cdj = self.client_data("webauthn.get", ch, origin)
         return ".".join(["wa1", kid, nonce, self.b64u(ad), self.b64u(cdj), self.b64u(self.sign(ad, cdj))])
+
+
+class Device(Passkey):
+    """D-062 harness (policy edit): the owner's device is a passkey. Same interface as the retired WebCrypto Device of the older tests: .kid, .sign(method, url, body,
+    nonce=...): the nonce is fetched bound to THIS operation (Device.nonce(sess) = "a nonce of that session"); the proof is a wa1 assertion with presence and verification."""
+
+    @staticmethod
+    def nonce(sess):
+        return NonceFrom(sess)
+
+    def sign(self, method, url, body=b"", nonce=None, ts=None, kid=None):
+        op = op_of(method, url, body)
+        if isinstance(nonce, NonceFrom):
+            nonce = raw_nonce(nonce.sess, op)
+        return self.proof(method, url, body, nonce, op, kid=kid)
 
 
 def challenge_of(r):
@@ -994,7 +1032,7 @@ def sec_passkey(secret):
     hb = pk.proof("PUT", url, json.dumps(other_body).encode(), n, op)
     res["an assertion of another operation"] = tagof(send(s, "PUT", url, json_=body, header=hb))
     # a nonce from the nonce route is not bound to an operation: not accepted for a passkey
-    nn = Device.nonce(s)
+    nn = raw_nonce(s)
     res["a nonce not bound to the operation"] = tagof(send(s, "PUT", url, json_=body, header=pk.proof("PUT", url, json.dumps(body).encode(), nn, "0" * 32)))
     for label, kw in (("no user verification", {"flags": 0x01}), ("no user presence", {"flags": 0x04}), ("wrong origin", {"origin": "https://evil.example"}),
                       ("wrong relying party", {"rp": "evil.example"}), ("counter not increased", {"count": 1})):
@@ -1005,8 +1043,8 @@ def sec_passkey(secret):
     r = send(s, "PUT", url, json_=body)
     n, op = challenge_of(r)
     res["another key with the registered key id"] = tagof(send(s, "PUT", url, json_=body, header=other.proof("PUT", url, json.dumps(body).encode(), n, op, kid=pk.kid)))
-    d1 = Device()
-    res["a v2 (WebCrypto) proof with the passkey's key id"] = tagof(send(s, "PUT", url, json_=body, header=d1.sign("PUT", url, json.dumps(body).encode(), nonce=Device.nonce(s), kid=pk.kid)))
+    d1 = WebCryptoKey()
+    res["a v2 (WebCrypto) proof with the passkey's key id"] = tagof(send(s, "PUT", url, json_=body, header=d1.sign("PUT", url, json.dumps(body).encode(), nonce=raw_nonce(s), kid=pk.kid)))
     R.check("A2_P04_a_passkey_assertion_is_single_use_bound_to_one_operation_and_needs_presence_and_verification",
             {"tags": res, "roles": roles_of(VICTIM)}, {"tags": {k: "DEVICE_PROOF_INVALID" for k in res}, "roles": ["Sales User"]})
     unbind()
@@ -1114,10 +1152,11 @@ def grant_role(sess, dev=None):
 
 
 def reg_device(sess, dev, otp, label="A2 first device", enrol=None):
-    data = {"otp": otp, "public_key": dev.pub, "label": label}
+    """D-062: a device registration is a passkey registration (policy edit of the harness: register_device of a WebCrypto key is refused since D-062)."""
+    extra = {"label": label}
     if enrol:
-        data["enrolment_code"] = enrol
-    return sess.post(f"{URL}{M}paris_erp.stepup.register_device", data=data, timeout=60)
+        extra["enrolment_code"] = enrol
+    return dev.register(sess, otp, extra=extra)
 
 
 def open_window(reason, **kw):
@@ -1176,7 +1215,7 @@ def _sec_binding(secret, pre, since):
     own = login(OWNER)
     d1 = Device()
     res = {"opened": window_state(), "open refused while bound": None}
-    res["Administrator registers"] = ftag(S.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d1.pub}, timeout=60))
+    res["Administrator registers"] = ftag(d1.register(S, code(secret)))
     res["a copy of the owner cookie without a code"] = ftag(reg_device(copy_of(own), Device(), ""))
     res["the owner with a wrong code"] = ftag(reg_device(own, d1, "000000"))
     res["verify during the window"] = ftag(verify(login(OWNER), code(secret)))
@@ -1646,26 +1685,39 @@ def sec_enrol(secret):
         unbind()
 
 
-# ---------------------------------------------------------------------------------------------------------------- Review C RC-3 (OD-A2-2): page scripts and the WebCrypto key once a passkey exists
-# Tests written now; the server change waits for the owner's decision (coordinator, 3 Dec 2026). Until then these two checks are EXPECTED to FAIL.
+# ---------------------------------------------------------------------------------------------------------------- D-062 (RC-3, option B): passkeys only; WebCrypto retired
+# Owner decision D-062 + coordinator (option B): while the owner has no passkey the opt-in code-only path stays (binding flag OFF); once a passkey exists only a passkey
+# proof (wa1, UP + UV, bound to the operation, single use) signs a sensitive action; WebCrypto v2 proofs are refused everywhere; no WebCrypto key is registered; an old
+# WebCrypto key is no device. With the binding flag ON: a passkey always (no code-only path). A2_K01 / K02 were written before the decision (22ab2b0); their
+# expected results are unchanged.
+def legacy_webcrypto_row(key):
+    """A WebCrypto device as A2 (before D-062) stored it: written by SQL, since the server no longer registers one."""
+    sql("insert into `tabPARIS Owner Device` (name, creation, modified, modified_by, owner, docstatus, idx, kid, user, label, status, registered_at, public_key, key_type, sign_count) "
+        "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, %s, 'A2 legacy WebCrypto key', 'Active', now(), %s, 'webcrypto', 0)", [key.kid, key.kid, OWNER, key.pub])
+    bench("frappe.clear_cache")
+
+
 def sec_rc3(secret):
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 rc3 start {TAG}"})
-    bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])
     own = login(OWNER)
-    pk = Passkey()
+    pk = Device()
     reg = pk.register(own, code(secret))
-    d = Device()
+    wk = WebCryptoKey()
     s = login(OWNER)
-    v, _h = pk_send(s, pk, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d.pub, "label": "A2 webcrypto next to a passkey"})
-    info(f"A2_K setup: passkey {reg.status_code}; WebCrypto key approved by the passkey {v.status_code}")
+    v, _h = pk_send(s, pk, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": wk.pub, "label": "A2 webcrypto next to a passkey"})
+    info(f"A2_K setup: passkey {reg.status_code}; WebCrypto key registration signed by the passkey {v.status_code} {(v.text or '')[:160]!r}")
+    legacy_webcrypto_row(wk)            # as if registered before D-062
     s2 = login(OWNER)
-    vv = signed(s2, d, "POST", VERIFY, data={"otp": code(secret)})[0]
-    g = signed(s2, d, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]
+    vv = signed(s2, wk, "POST", VERIFY, data={"otp": code(secret)})[0]
+    g = signed(s2, wk, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]
     res = {"verify signed by the WebCrypto key": tagof(vv), "role grant signed by the WebCrypto key": tagof(g), "roles": roles_of(VICTIM)}
     restore_victim()
     R.check("A2_K01_once_a_passkey_exists_a_webcrypto_key_signs_no_security_action", res,
             {"verify signed by the WebCrypto key": "DEVICE_PROOF_INVALID", "role grant signed by the WebCrypto key": "DEVICE_PROOF_INVALID", "roles": ["Sales User"]})
-    # K02 in the browser: the desk's WebCrypto key next to a passkey; a script in the page (as RC-1's would) tries to act after the owner's step-up
+    R.check("A2_K03_no_webcrypto_key_is_registered_any_more", {"registration (signed by the passkey)": "WEBCRYPTO_RETIRED" in (v.text or ""),
+                                                                "devices that count": len(bench_json("paris_erp.stepup.devices", args=[OWNER]) or {})},
+            {"registration (signed by the passkey)": True, "devices that count": 1})
+    # K02 in the browser: a script in the owner's page tries to act after his step-up
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:  # noqa: BLE001
@@ -1681,13 +1733,17 @@ def sec_rc3(secret):
             page = ctx.new_page()
             page.goto(f"{URL}/app/todo", wait_until="domcontentloaded", timeout=120000)
             page.wait_for_function("window.frappe && frappe.session && frappe.session.user && frappe.paris_device", timeout=120000)
-            pubk = page.evaluate("() => frappe.paris_device.request()")
-            ap = pk_send(login(OWNER), pk, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": pubk, "label": "A2 desk key next to a passkey"})[0]
-            page.evaluate("() => frappe.paris_device.activate()")
-            vv = page.evaluate("(o) => frappe.xcall('paris_erp.stepup.verify', {otp: o}).then(() => 'ok').catch(() => 'error')", code(secret))
+            out["page script asks for a browser key"] = page.evaluate("() => frappe.paris_device.request().then(() => 'made').catch(e => 'refused')")
+            # the owner's step-up signed by his passkey (Python authenticator, as the desk does with the platform one)
+            sp = requests.Session()
+            sp.cookies.set("sid", [c_ for c_ in ctx.cookies() if c_["name"] == "sid"][0]["value"])
+            sp.headers["User-Agent"] = page.evaluate("() => navigator.userAgent")
+            sp.headers["X-Frappe-CSRF-Token"] = page.evaluate("() => frappe.csrf_token")
+            vv = signed(sp, pk, "POST", VERIFY, data={"otp": code(secret)})[0]
             act = page.evaluate("(a) => frappe.xcall('frappe.client.set_value', a).then(() => 'ok').catch(() => 'error')",
                                 {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0})
-            out = {"desk key approved": ap.status_code, "step-up in the page": vv, "page script acts": act, "victim enabled": enabled_of(VICTIM)}
+            time.sleep(3)
+            out.update({"step-up signed by the passkey": vv.status_code, "page script acts": act, "victim enabled": enabled_of(VICTIM)})
             b.close()
     finally:
         restore_victim()
@@ -1695,6 +1751,129 @@ def sec_rc3(secret):
     info(f"A2_K02: {out}")
     R.check("A2_K02_a_page_script_cannot_sign_a_security_action_silently_once_a_passkey_exists", {k: out.get(k) for k in ("page script acts", "victim enabled")},
             {"page script acts": "error", "victim enabled": "1"})
+    R.check("A2_K04_the_desk_makes_no_browser_key_and_signs_nothing_silently", {k: out.get(k) for k in ("page script asks for a browser key", "step-up signed by the passkey")},
+            {"page script asks for a browser key": "refused", "step-up signed by the passkey": 200})
+
+
+def sec_rc3b(secret):
+    """D-062 option B and the flag-ON path (option A), each proved."""
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 rc3b start {TAG}"})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    # K05 flag OFF, no passkey: a WebCrypto key is not registered; the opt-in code-only path stays (option B); an old WebCrypto key is no device
+    wk = WebCryptoKey()
+    own = login(OWNER)
+    r = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": wk.pub, "label": "A2 webcrypto"}, timeout=60)
+    legacy_webcrypto_row(wk)
+    s = stepped(secret)
+    g = grant_role(s) if s else None
+    res = {"WebCrypto registration": "WEBCRYPTO_RETIRED" in (r.text or ""), "code-only step-up with only an old WebCrypto key": bool(s), "role grant": getattr(g, "status_code", None),
+           "a v2 proof of the old key": tagof(signed(login(OWNER), wk, "POST", VERIFY, data={"otp": code(secret)})[0])}
+    restore_victim()
+    R.check("A2_K05_flag_off_without_a_passkey_the_code_only_path_stays_and_webcrypto_is_refused", res,
+            {"WebCrypto registration": True, "code-only step-up with only an old WebCrypto key": True, "role grant": 200, "a v2 proof of the old key": "DEVICE_PROOF_INVALID"})
+    # K06 flag ON (option A): an old WebCrypto key is no device: no step-up at all until a passkey is enrolled in a window (with the enrolment code)
+    binding_flag(1)
+    try:
+        r1 = verify(login(OWNER), code(secret))
+        _o, enrol = open_window(f"TEST A2 rc3b window {TAG}")
+        pk = Device()
+        reg = reg_device(login(OWNER), pk, code(secret), "A2 passkey flag on", enrol=enrol)
+        s2 = login(OWNER)
+        code_only = verify(s2, code(secret))
+        v2 = verify(s2, code(secret), pk)
+        g2 = grant_role(s2, pk)
+        res = {"verify with only an old WebCrypto key": ftag(r1), "passkey enrolled in the window": reg.status_code, "code without the passkey": ftag(code_only),
+               "code + passkey": v2.status_code, "role grant signed by the passkey": g2.status_code}
+        restore_victim()
+        R.check("A2_K06_flag_on_a_passkey_always_and_an_old_webcrypto_key_is_no_device", res,
+                {"verify with only an old WebCrypto key": "DEVICE_REQUIRED", "passkey enrolled in the window": 200, "code without the passkey": "DEVICE_PROOF_REQUIRED",
+                 "code + passkey": 200, "role grant signed by the passkey": 200})
+    finally:
+        binding_flag(0)
+        bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 rc3b end {TAG}"})
+    # K07 the migrate step retires old WebCrypto keys with one row
+    out = bench_json("paris_erp.stepup.retire_webcrypto_devices")
+    left = sql("select name from `tabPARIS Owner Device` where key_type='webcrypto' and status='Active'")
+    R.check("A2_K07_migrate_retires_every_active_webcrypto_key", {"retired": wk.kid in json.dumps(out), "still active": len(left)}, {"retired": True, "still active": 0})
+    unbind()
+    restore_victim()
+
+
+def sec_routes(secret):
+    """D-063 (a)/(b): a sensitive action straight against the server, on every route form: unsigned refused; a fresh passkey assertion for THAT request works once; an
+    assertion made for one route / operation does not work on another."""
+    dev = bind(secret)
+    if not dev:
+        R.check("A2_K08_device", False, True)
+        return
+    own = login(OWNER)
+    verify(own, code(secret), dev)
+    v_url = f"{URL}/api/resource/User/{VICTIM}"
+    routes = {
+        "REST v1 PUT": ("PUT", v_url, {"json_": {"enabled": 0}}),
+        "REST v2 PATCH": ("PATCH", f"{URL}/api/v2/document/User/{VICTIM}", {"json_": {"enabled": 0}}),
+        "/api/method set_value": ("POST", f"{URL}{M}frappe.client.set_value", {"data": {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0}}),
+        "cmd= set_value": ("POST", f"{URL}/", {"data": {"cmd": "frappe.client.set_value", "doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0}}),
+    }
+    res, headers = {}, {}
+    for label, (m, u, kw) in routes.items():
+        unsigned = send(own, m, u, **kw)
+        e1 = enabled_of(VICTIM)
+        body, _h = body_of(kw.get("json_"), kw.get("data"))
+        h = dev.sign(m, u, body, nonce=NonceFrom(own))
+        headers[label] = h
+        ok = send(own, m, u, header=h, **kw)
+        e2 = enabled_of(VICTIM)
+        restore_victim()
+        again = send(own, m, u, header=h, **kw)
+        e3 = enabled_of(VICTIM)
+        restore_victim()
+        res[label] = (tagof(unsigned), e1, ok.status_code, e2, tagof(again), e3)
+    # savedocs: the desk's form save of the User with a role added
+    udoc = S.get(v_url, timeout=60).json().get("data") or {}
+    udoc["roles"] = (udoc.get("roles") or []) + [{"doctype": "Has Role", "role": "Accounts Manager", "parentfield": "roles", "parenttype": "User", "parent": VICTIM}]
+    sd = f"{URL}{M}frappe.desk.form.save.savedocs"
+    form = {"doc": json.dumps(udoc, default=str), "action": "Save"}
+    uns = send(own, "POST", sd, data=form)
+    r_uns = roles_of(VICTIM)
+    hs = dev.sign("POST", sd, body_of(data=form)[0], nonce=NonceFrom(own))
+    ok = send(own, "POST", sd, data=form, header=hs)
+    r_ok = roles_of(VICTIM)
+    restore_victim()
+    res["desk savedocs (role added)"] = (tagof(uns), r_uns, ok.status_code, r_ok)
+    # transfer: the assertion of one route sent with another route's request
+    t = send(own, "PUT", v_url, json_={"enabled": 0}, header=dev.sign("POST", f"{URL}{M}frappe.client.set_value",
+                                                                       body_of(data={"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0})[0], nonce=NonceFrom(own)))
+    res["an assertion made for /api/method sent with REST PUT"] = (tagof(t), enabled_of(VICTIM))
+    restore_victim()
+    exp = {k: ("DEVICE_PROOF_REQUIRED", "1", 200, "0", "DEVICE_PROOF_INVALID", "1") for k in routes}
+    exp["desk savedocs (role added)"] = ("DEVICE_PROOF_REQUIRED", ["Sales User"], 200, ["Accounts Manager", "Sales User"])
+    exp["an assertion made for /api/method sent with REST PUT"] = ("DEVICE_PROOF_INVALID", "1")
+    R.check("A2_K08_every_route_needs_a_fresh_passkey_assertion_for_that_request_and_none_transfers", res, exp)
+    # D-063 (c): revoking a device ends what it opened: the sessions it stepped up, their nonces and pending proofs, and the key itself
+    dev2 = Device()
+    s_admin = login(OWNER)
+    verify(s_admin, code(secret), dev)
+    dev2.register(s_admin, code(secret), extra={"label": "A2 second passkey"}, signer=dev)
+    victim_session = login(OWNER)
+    verify(victim_session, code(secret), dev)                      # a session stepped up with dev
+    pending = raw_nonce(victim_session, op_of("PUT", v_url, json.dumps({"enabled": 0}).encode()))
+    s_rev = login(OWNER)
+    verify(s_rev, code(secret), dev2)
+    rv = signed(s_rev, dev2, "POST", f"{URL}{M}paris_erp.stepup.revoke_device", data={"kid": dev.kid, "otp": code(secret)})[0]
+    who = victim_session.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    late = send(victim_session, "PUT", v_url, json_={"enabled": 0}, header=dev.proof("PUT", v_url, json.dumps({"enabled": 0}).encode(), pending,
+                                                                                      op_of("PUT", v_url, json.dumps({"enabled": 0}).encode())))
+    fresh = login(OWNER)
+    old_key = verify(fresh, code(secret), dev)
+    res = {"revoke": rv.status_code, "the session it stepped up still signed in": who.status_code == 200 and (who.json() or {}).get("message") == OWNER,
+           "a nonce issued before, with the revoked key": tagof(late), "the revoked key on a new session": tagof(old_key), "victim enabled": enabled_of(VICTIM),
+           "the revoking session keeps working": verify(s_rev, code(secret), dev2).status_code}
+    restore_victim()
+    R.check("A2_K09_revoking_a_device_ends_its_sessions_nonces_proofs_and_key", res,
+            {"revoke": 200, "the session it stepped up still signed in": False, "a nonce issued before, with the revoked key": "DEVICE_PROOF_INVALID",
+             "the revoked key on a new session": "DEVICE_PROOF_INVALID", "victim enabled": "1", "the revoking session keeps working": 200})
+    unbind()
 
 
 # ---------------------------------------------------------------------------------------------------------------- Review C RC-5 (NF-1): Redis, key by key
@@ -1788,7 +1967,7 @@ def sec_jobs(secret):
         dev2 = Device()
         own2 = login(OWNER)
         verify(own2, code(secret), dev)
-        signed(own2, dev, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": dev2.pub, "label": "A2 second"})
+        dev2.register(own2, code(secret), extra={"label": "A2 second"}, signer=dev)
         signed(own2, dev2, "POST", f"{URL}{M}paris_erp.stepup.revoke_device", data={"kid": dev.kid, "otp": code(secret)})
     finally:
         start_workers()
@@ -1815,6 +1994,175 @@ def sec_jobs(secret):
     unbind()
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-062 NEW-A2-1: PARIS Figures Grant through the owner proof path
+FG = "PARIS Figures Grant"
+
+
+def fg_post(sess, user, route="rest", header=None, **extra):
+    body = dict({"doctype": FG, "user": user, "reason": f"TEST A2 figures grant for the branch {TAG}"}, **extra)
+    if route == "v2":
+        return send(sess, "POST", f"{URL}/api/v2/document/{FG}", json_=body, header=header)
+    if route == "savedocs":
+        return send(sess, "POST", f"{URL}{M}frappe.desk.form.save.savedocs", data={"doc": json.dumps(dict(body, __islocal=1, name=f"new-paris-figures-grant-{secrets.token_hex(3)}")),
+                                                                                   "action": "Save"}, header=header)
+    return send(sess, "POST", f"{URL}/api/resource/{FG}", json_=body, header=header)
+
+
+def fg_row(user):
+    rows = sql("select name, duration, valid_until, granted_by from `tabPARIS Figures Grant` where name=%s", [user])
+    return rows[0] if rows else None
+
+
+def fg_drop(user):
+    sql("delete from `tabPARIS Figures Grant` where name=%s", [user])
+
+
+def sec_figures(secret):
+    # audit (record only) and enforce (refuse) are measured separately: in audit the copy's grant goes through and its row is written (outcome allowed, the
+    # copy is the owner's own cookie); in enforce it is refused for want of a code
+    cash = CASH
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 figures start {TAG}"})
+    res = {}
+    for mode in ("audit", "enforce"):
+        set_mode(mode, f"figures {mode}")
+        fg_drop(cash)
+        own = login(OWNER)
+        copy = copy_of(own)
+        tags = {}
+        for route in ("rest", "v2", "savedocs"):
+            fg_drop(cash)
+            r = fg_post(copy, cash, route)
+            tags[route] = (tagof(r), bool(fg_row(cash)))
+        fg_drop(cash)
+        since = bench("frappe.utils.now").strip('"')
+        fg_post(copy, cash)
+        rows = [x for x in rows_since(since, rule="AC-FIGURES-GRANT")]
+        res[mode] = {"copy of the owner cookie, no code": tags, "row outcome": sorted({x.get("outcome") for x in rows})}
+        fg_drop(cash)
+    set_mode("enforce", "figures end of modes")
+    R.check("A2_W01_audit_mode_records_a_codeless_figures_grant_and_enforce_refuses_it", res,
+            {"audit": {"copy of the owner cookie, no code": {r: ("ok", True) for r in ("rest", "v2", "savedocs")}, "row outcome": ["allowed"]},
+             "enforce": {"copy of the owner cookie, no code": {r: ("STEP_UP_REQUIRED", False) for r in ("rest", "v2", "savedocs")}, "row outcome": ["refused"]}})
+    # W02 the owner with his code (no device yet: the opt-in path) grants; with a passkey he needs the passkey for it
+    s = stepped(secret)
+    ok = fg_post(s, cash, duration="One week") if s else None
+    row = fg_row(cash)
+    fg_drop(cash)
+    dev = bind(secret)
+    s2 = login(OWNER)
+    verify(s2, code(secret), dev)
+    unsigned = fg_post(s2, cash)
+    signed_ok = fg_post(s2, cash, header=dev.sign("POST", f"{URL}/api/resource/{FG}", body_of(json_={"doctype": FG, "user": cash, "reason": f"TEST A2 figures grant for the branch {TAG}"})[0],
+                                                    nonce=NonceFrom(s2)))
+    res = {"owner with his code": getattr(ok, "status_code", None), "duration one week": (row or {}).get("duration"),
+           "valid until": str((row or {}).get("valid_until")) == str(date.today() + timedelta(days=7)),
+           "bound owner, unsigned": tagof(unsigned), "bound owner, passkey-signed": signed_ok.status_code}
+    R.check("A2_W02_the_owner_grants_with_his_proof_and_chooses_the_duration", res,
+            {"owner with his code": 200, "duration one week": "One week", "valid until": True, "bound owner, unsigned": "DEVICE_PROOF_REQUIRED", "bound owner, passkey-signed": 200})
+    # W03 the alert: an owner row and a notification in his desk; W04 an expired grant opens nothing
+    alerts = sql("select name from `tabNotification Log` where for_user=%s and document_type=%s and document_name=%s", [OWNER, FG, cash])
+    sql("update `tabPARIS Figures Grant` set valid_until=%s where name=%s", [str(date.today() - timedelta(days=1)), cash])
+    expired = truth(bench("paris_erp.blind.has_figures_grant", args=[cash]))
+    sql("update `tabPARIS Figures Grant` set valid_until=NULL, duration='No end date' where name=%s", [cash])
+    live = truth(bench("paris_erp.blind.has_figures_grant", args=[cash]))
+    rows = [x for x in audit_rows(event="figures_grant") if cash in str(x.get("reference_name"))][:1]
+    R.check("A2_W03_every_grant_alerts_the_owner_and_an_expired_grant_opens_nothing",
+            {"desk notification": bool(alerts), "owner row": bool(rows) and rows[0].get("sensitivity") == "owner", "expired grant": expired, "grant without end": live},
+            {"desk notification": True, "owner row": True, "expired grant": "false", "grant without end": "true"})
+    fg_drop(cash)
+    unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- D-062 NEW-A2-2: automations never run as the owner
+def flow_doc(title, actions, automation_user=None, run_as="Automation User", condition=None):
+    d = {"doctype": "Automation Flow", "title": f"A2 {title} {TAG} {secrets.token_hex(2)}", "document_type": "ToDo", "enabled": 1, "trigger_type": "Doc Created",
+         "run_as": run_as, "condition": condition, "stop_on_error": 0, "actions": [dict({"step_type": "Action", "target": "trigger"}, **a) for a in actions]}
+    if automation_user:
+        d["automation_user"] = automation_user
+    return d
+
+
+def wait_run(flow, timeout=120):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        runs = sql("select name, status, user from `tabAutomation Run` where automation=%s", [flow])
+        if [x for x in runs if x["status"] not in ("Running", "Waiting")]:
+            return runs
+        time.sleep(4)
+    return sql("select name, status, user from `tabAutomation Run` where automation=%s", [flow])
+
+
+def sec_automation(secret):
+    sm2 = CTX["sm2"]
+    plain = f"rpbauto{TAG}@test.paris"
+    S.post(f"{URL}/api/resource/User", json={"email": plain, "first_name": "A2 automation", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=60)
+    grant_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": FG, "values": {"user": CASH, "reason": f"TEST A2 made by an automation {TAG}"}})}]
+    todo_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": "ToDo", "values": {"description": f"A2 automation made this {TAG}"}})}]
+    out = {}
+    for mode in ("audit", "enforce"):
+        set_mode(mode, f"automation {mode}")
+        s = stepped(secret)
+        tags = {}
+        for who, sess in (("sm2", sm2), ("Administrator", S), ("the owner with his code", s)):
+            for ident, user in (("the owner", OWNER), ("Administrator", "Administrator"), ("a non-owner System Manager", SM2), ("empty (Frappe: Administrator)", None)):
+                r = sess.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("identity", todo_action, automation_user=user), timeout=60) if sess else None
+                tags[f"{who} names {ident}"] = tagof(r) if r is not None else "no session"
+                if r is not None and r.status_code < 400:
+                    sql("update `tabAutomation Flow` set enabled=0 where name=%s", [(r.json().get("data") or {}).get("name")])
+            tr = sess.post(f"{URL}/api/resource/Flow Trigger", json={"title": f"A2 trigger {TAG} {secrets.token_hex(2)}", "enabled": 0, "event": "DocType Event", "run_as": OWNER,
+                                                                     "target_doctype": "ToDo", "doc_event": "after_insert", "prompt_template": "x"}, timeout=60) if sess else None
+            tags[f"{who} Flow Trigger run_as the owner"] = tagof(tr) if tr is not None else "no session"
+        out[mode] = tags
+    set_mode("enforce", "automation end of modes")
+    exp_ident = {}
+    for who in ("sm2", "Administrator", "the owner with his code"):
+        for ident in ("the owner", "Administrator", "a non-owner System Manager", "empty (Frappe: Administrator)"):
+            exp_ident[f"{who} names {ident}"] = "AUTOMATION_IDENTITY"
+        exp_ident[f"{who} Flow Trigger run_as the owner"] = "AUTOMATION_IDENTITY"
+    R.check("A2_Y01_no_automation_runs_as_the_owner_or_a_never_list_account_in_either_mode", out, {"audit": exp_ident, "enforce": exp_ident})
+    # Y02 creator: a non-owner cannot configure an automation (enforce) even with a harmless identity; audit records it
+    rec = {}
+    for mode in ("audit", "enforce"):
+        set_mode(mode, f"automation creator {mode}")
+        r = sm2.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("creator", todo_action, automation_user=plain), timeout=60)
+        rec[mode] = tagof(r)
+        if r.status_code < 400:
+            sql("update `tabAutomation Flow` set enabled=0 where name=%s", [(r.json().get("data") or {}).get("name")])
+    set_mode("enforce", "automation creator end")
+    R.check("A2_Y02_only_the_owner_configures_an_automation_audit_records_enforce_refuses", rec, {"audit": "ok", "enforce": "ACCESS_OWNER_ONLY"})
+    # Y03 execution identity and permissions: the owner's own flow (run_as Triggering User) fired by his own ordinary request runs in a job WITHOUT his powers;
+    # the row names the real author (the flow, who made it, the job); a dedicated automation user works
+    s = stepped(secret)
+    marker = f"A2 fires {secrets.token_hex(3)}"
+    fr = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("triggering", grant_action, run_as="Triggering User", condition=f"doc.description == {marker!r}"), timeout=60)
+    flow = (fr.json().get("data") or {}).get("name") if fr.status_code < 400 else None
+    fg_drop(CASH)
+    since = bench("frappe.utils.now").strip('"')
+    plain_owner = login(OWNER)                                    # his ordinary session, no code: the enqueue carries no proof
+    plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": marker}, timeout=60)
+    runs = wait_run(flow) if flow else []
+    made = bool(fg_row(CASH))
+    time.sleep(5)
+    rows = [x for x in audit_rows() if (x.get("creation") or "") >= since and "real_author" in str(x.get("details") or "")]
+    author = json.loads(rows[0]["details"]).get("real_author") if rows else {}
+    sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow])
+    fg_drop(CASH)
+    m2 = f"A2 plain {secrets.token_hex(3)}"
+    fp = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("plain user", todo_action, automation_user=plain, condition=f"doc.description == {m2!r}"), timeout=60) if s else None
+    flow2 = (fp.json().get("data") or {}).get("name") if fp is not None and fp.status_code < 400 else None
+    plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": m2}, timeout=60)
+    runs2 = wait_run(flow2) if flow2 else []
+    made2 = bool(sql("select name from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain]))
+    sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow2])
+    info(f"A2_Y03 runs {runs} rows {[(x.get('event'), x.get('outcome'), x.get('user')) for x in rows][:4]} author {author}; plain flow {fp.status_code if fp is not None else None} runs {runs2}")
+    R.check("A2_Y03_a_job_never_inherits_the_owner_s_powers_and_the_row_names_the_real_author",
+            {"the owner's flow saved": fr.status_code, "it ran": bool(runs), "a grant made as the owner in the job": made,
+             "row names the flow and its author": bool(author) and author.get("automation_flow") == flow and author.get("flow_created_by") == OWNER,
+             "row names the job": bool(author) and "drain" in str(author.get("job_method")), "control: a flow with a dedicated automation user runs": (bool(runs2), made2)},
+            {"the owner's flow saved": 200, "it ran": True, "a grant made as the owner in the job": False, "row names the flow and its author": True, "row names the job": True,
+             "control: a flow with a dedicated automation user runs": (True, True)})
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -1829,6 +2177,7 @@ def run():
     if mode_now() != "enforce":
         set_mode("enforce", "switch on")
     secret = bench("frappe.twofactor.get_otpsecret_for_", args=[OWNER]).strip().strip("'\"")
+    bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])      # D-062: the owner's devices are passkeys of this origin
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     R.check("A2_01_mode_enforce_secret_and_actors", {"mode": mode_now(), "secret": len(secret) >= 16, "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])},
             {"mode": "enforce", "secret": True, "sm2": True, "acc": True})
@@ -1837,7 +2186,7 @@ def run():
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
                 ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret)),
-                ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)),
+                ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)), ("rc3b", lambda: sec_rc3b(secret)), ("routes", lambda: sec_routes(secret)), ("figures", lambda: sec_figures(secret)), ("automation", lambda: sec_automation(secret)),
                 ("redis", lambda: sec_redis(secret)), ("jobs", lambda: sec_jobs(secret))]
     for name, fn in sections:
         if only and name not in only:

@@ -474,42 +474,86 @@ def n_devices():
 
 
 class Device:
-    """A device simulated in Python: a P-256 key pair as WebCrypto makes it (SPKI public key, signatures in IEEE P1363 form r||s)."""
+    """D-062 harness change (policy edit, documented in docs/PARIS_REPAIR_ROUND_A2.md section 13): the owner's device is a PASSKEY (WebAuthn, ES256, user presence and
+    verification) since WebCrypto browser keys are retired. The interface of the older v2 harness is kept: .kid, .register(...), .proof(method, url, body=, sess=, kid=,
+    nonce=): the nonce is fetched from `sess` bound to THIS operation (method, path with query, body hash), the proof is a wa1 assertion over it. Assertions unchanged
+    except where a case existed only for the v2 format (stale time -> a nonce bound to another operation)."""
 
     def __init__(self):
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric import ec
         import base64
         import hashlib
+        import os
+        from urllib.parse import urlsplit
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
         self.priv = ec.generate_private_key(ec.SECP256R1())
         der = self.priv.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         self.pub = base64.b64encode(der).decode()
         self.kid = hashlib.sha256(der).hexdigest()[:32]
+        self.cred = base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode()
+        self.count = 0
+        self.rp = urlsplit(URL).hostname
 
-    def proof(self, method, url, ts=None, nonce=None, kid=None, body=b"", sess=None):
-        """D-057 NF-2 harness change (proof v2; assertions unchanged): the server nonce comes from paris_erp.stepup.nonce through `sess` (the session that will send the
-        request), the signature covers the method, the path with the query string and the sha256 of the exact body bytes."""
+    @staticmethod
+    def _b64u(b):
         import base64
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    @staticmethod
+    def _nonce(sess, op=None):
+        data = {"count": 1}
+        if op:
+            data["op"] = op
+        rr = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data=data, timeout=60)
+        try:
+            return (rr.json().get("message") or {}).get("nonces", [None])[0]
+        except ValueError:
+            return None
+
+    def _ad(self, flags, count=None):
         import hashlib
-        from urllib.parse import unquote, urlsplit
+        if count is None:
+            self.count += 1
+            count = self.count
+        return hashlib.sha256(self.rp.encode()).digest() + bytes([flags]) + count.to_bytes(4, "big")
+
+    def _sign(self, ad, cdj):
+        import hashlib
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
-        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-        ts = str(int(time.time()) if ts is None else ts)
-        if nonce is None and sess is not None:
-            rr = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data={"count": 1}, timeout=60)
-            try:
-                nonce = (rr.json().get("message") or {}).get("nonces", [None])[0]
-            except ValueError:
-                nonce = None
-        nonce = nonce or secrets.token_urlsafe(24)
-        kid = kid or self.kid
+        return self.priv.sign(ad + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256()))
+
+    def register(self, sess, otp, label="CI device", signer=None):
+        """register_passkey with the owner's code; `signer` = a passkey he already has (a new device is approved from an enrolled one)."""
+        import hashlib
+        from urllib.parse import urlencode
+        n = self._nonce(sess)
+        ad = self._ad(0x45, count=0)
+        cdj = json.dumps({"type": "webauthn.create", "challenge": self._b64u(hashlib.sha256(f"paris-register-wa1|{n}".encode()).digest()), "origin": URL.rstrip("/"),
+                          "crossOrigin": False}).encode()
+        data = {"otp": otp, "nonce": n, "public_key": self.pub, "credential_id": self.cred, "authenticator_data": self._b64u(ad), "client_data_json": self._b64u(cdj), "label": label}
+        url = f"{URL}{M}paris_erp.stepup.register_passkey"
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        body = urlencode(data).encode()
+        if signer is not None:
+            headers["X-Paris-Proof"] = signer.proof("POST", url, body=body, sess=sess)
+        return sess.post(url, data=body, headers=headers, timeout=60)
+
+    def proof(self, method, url, ts=None, nonce=None, kid=None, body=b"", sess=None, op=None):
+        import hashlib
+        from urllib.parse import unquote, urlsplit
         sp = urlsplit(url)
         target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
-        msg = f"paris-proof-v2|{kid}|{ts}|{nonce}|{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()
-        r, s_ = decode_dss_signature(self.priv.sign(msg, ec.ECDSA(hashes.SHA256())))
-        sig = base64.urlsafe_b64encode(r.to_bytes(32, "big") + s_.to_bytes(32, "big")).rstrip(b"=").decode()
-        return f"v2.{kid}.{ts}.{nonce}.{sig}"
+        bsha = hashlib.sha256(body or b"").hexdigest()
+        op = op or hashlib.sha256(f"{method.upper()}|{target}|{bsha}".encode()).hexdigest()[:32]
+        if nonce is None and sess is not None:
+            nonce = self._nonce(sess, op)
+        nonce = nonce or secrets.token_urlsafe(24)
+        kid = kid or self.kid
+        ch = self._b64u(hashlib.sha256(f"paris-proof-wa1|{kid}|{nonce}|{op}|{method.upper()}|{target}|{bsha}".encode()).digest())
+        ad = self._ad(0x05)
+        cdj = json.dumps({"type": "webauthn.get", "challenge": ch, "origin": URL.rstrip("/"), "crossOrigin": False}).encode()
+        return ".".join(["wa1", kid, nonce, self._b64u(ad), self._b64u(cdj), self._b64u(self._sign(ad, cdj))])
 
 
 def _body(kw):
@@ -565,10 +609,11 @@ def sec_ra13(secret):
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA clean start {TAG}"})
     own = login(OWNER)
     d1 = Device()
-    reg = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d1.pub, "label": "CI device 1"}, timeout=60)
+    bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])      # D-062: passkeys of this origin
+    reg = d1.register(own, code(secret), "CI device 1")
     R.check("RA13_the_owner_registers_his_first_device_with_a_code", {"status": reg.status_code, "devices": n_devices()}, {"status": 200, "devices": 1})
     for who, s_ in (("sm2", sm2), ("Administrator", S)):
-        r = s_.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": "000000", "public_key": Device().pub, "label": "intruder"}, timeout=60)
+        r = Device().register(s_, "000000", "intruder")
         w = s_.post(f"{URL}/api/resource/PARIS Owner Device", json={"kid": "x" * 32, "user": OWNER, "public_key": d1.pub, "status": "Active"}, timeout=60)
         R.check(f"RA13_{who}_cannot_register_a_device_or_write_one", {"register": tagof(r), "write refused": w.status_code >= 400, "devices": n_devices()}, {"register": "ACCESS_OWNER_ONLY", "write refused": True, "devices": 1})
     url = f"{URL}/api/resource/User/{VICTIM}"
@@ -587,7 +632,8 @@ def sec_ra13(secret):
     bb = json.dumps(body).encode()
     h_ok = d1.proof("PUT", url, body=bb, sess=own)
     cases = {
-        "replayed proof": None, "stale time": lambda: d1.proof("PUT", url, ts=int(time.time()) - 600, body=bb, sess=own),
+        # D-062 policy edit: a passkey proof carries no time (the v2 "stale time" case); its equivalent is a nonce bound to another operation
+        "replayed proof": None, "stale time": lambda: d1.proof("PUT", url, nonce=Device._nonce(own, "0" * 32), body=bb),
         "other path": lambda: d1.proof("PUT", url + "x", body=bb, sess=own), "other method": lambda: d1.proof("POST", url, body=bb, sess=own),
         "key not registered": lambda: other.proof("PUT", url, body=bb, sess=own), "registered kid, foreign signature": lambda: other.proof("PUT", url, kid=d1.kid, body=bb, sess=own),
         "garbage": lambda: "a.b.c.d"}
@@ -616,8 +662,8 @@ def sec_ra13(secret):
              "acts with proof": after.status_code}, {"without proof": True, "the code was not burned (the same code works with the proof)": 200, "valid_seconds": 300, "acts with proof": 200})
     # a second device: approved from the first (a code, and a request signed by the first)
     d2 = Device()
-    blind_reg = login(OWNER).post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d2.pub, "label": "CI device 2"}, timeout=60)
-    ok_reg = signed(own, d1, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d2.pub, "label": "CI device 2"})
+    blind_reg = d2.register(login(OWNER), code(secret), "CI device 2")
+    ok_reg = d2.register(own, code(secret), "CI device 2", signer=d1)
     R.check("RA13_a_new_device_is_approved_from_a_registered_one_only", {"without a registered device": "DEVICE_PROOF_REQUIRED" in blind_reg.text, "approved": ok_reg.status_code, "devices": n_devices()},
             {"without a registered device": True, "approved": 200, "devices": 2})
     rv = signed(own, d1, "POST", f"{URL}{M}paris_erp.stepup.revoke_device", data={"kid": d2.kid, "otp": code(secret)})
@@ -642,6 +688,12 @@ def sec_ra13(secret):
 
 
 def sec_browser(secret):
+    # D-062 policy edit (documented, docs/PARIS_REPAIR_ROUND_A2.md section 13): this browser test drove the desk's WebCrypto browser key, which D-062 retired (the server
+    # refuses its registration and its proofs; the desk no longer makes one). The same behaviours with the desk's passkey are tested in the A2 suite with Chromium's virtual
+    # authenticator: A2_P05 (register, sign one operation, a copy of the cookie refused, no assertion without user verification), A2_P06 (the operation is shown before the
+    # passkey signs), A2_K02 / K04 (no browser key, a page script cannot act), A2_K09 (revocation). Old expectation: RA13_browser_... PASS with a WebCrypto key.
+    R.not_tested("RA13_browser_the_desk_registers_signs_and_keeps_normal_use_working", "D-062: WebCrypto browser keys are retired; the desk's passkey flow is tested by A2_P05, A2_P06, A2_K02, A2_K04, A2_K09")
+    return
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:  # noqa: BLE001

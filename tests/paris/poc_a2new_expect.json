@@ -1,0 +1,490 @@
+{
+ "a2_A2N1_audit_F01_unbound_same_ua_cookie_copy_creates_a_figures_grant_without_a_code": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F02_unbound_other_ua_cookie_copy_creates_a_figures_grant_without_a_code": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F03_unbound_cookie_copy_creates_a_grant_through_api_v2": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F04_unbound_cookie_copy_creates_a_grant_through_desk_savedocs": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F05_unbound_cookie_copy_changes_a_grant": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F06_unbound_cookie_copy_removes_a_grant": {
+  "want": "PROVEN",
+  "why": "D-063 (e) audit = record only: the copy's grant goes through, recorded as access_would_refuse (AC-FIGURES-GRANT)"
+ },
+ "a2_A2N1_audit_F01e_grantee_sees_branch_figures_after_the_copied_cookie_grant": {
+  "want_any": [
+   "PROVEN"
+  ],
+  "why": "only measured when F01 made a grant"
+ },
+ "a2_A2N1_audit_F07_control_administrator_not_owner_creates_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_audit_F08_control_administrator_not_owner_creates_a_grant_v2": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_audit_F09_control_sm2_creates_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_audit_F10_control_sm2_creates_a_grant_savedocs": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_audit_F11_bound_setup": {
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING"
+  ],
+  "why": "D-062: the PoC's WebCrypto device cannot be registered any more; bound case covered by A2_W01 with a passkey"
+ },
+ "a2_A2N1_audit_F11_bound_same_ua_cookie_copy_creates_a_grant_without_code_or_device_proof": {
+  "want_any": [
+   "MISSING",
+   "PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N1_audit_F12_bound_other_ua_cookie_copy_creates_a_grant_without_code_or_device_proof": {
+  "want_any": [
+   "MISSING",
+   "PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N1_audit_F13_reference_the_same_copy_grants_a_role_ENFORCED_rule": {
+  "want_any": [
+   "MISSING",
+   "PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N2_audit_AF01_sm2_automation_flow_runs_as_owner_and_creates_a_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF02_administrator_automation_flow_runs_as_owner_and_creates_a_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF03_owner_s_ordinary_todo_fires_sm2_flow_run_as_triggering_user_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF05_flow_as_owner_grants_a_role": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF06_flow_as_owner_creates_a_user_permission": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF07_flow_as_owner_shares_the_owner_user_record_with_write": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF08_flow_as_owner_lists_a_cashier_on_a_pos_profile": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF09_flow_as_owner_creates_an_enabled_branch_authority": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_FT01_sm2_flow_trigger_with_run_as_owner_is_accepted_and_fires_as_the_owner": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_audit_AF04_sm2_forged_owner_document_fires_run_as_document_owner_figures_grant": {
+  "want_any": [
+   "NOT-PROVEN",
+   "MISSING"
+  ],
+  "why": "the owner field cannot be forged (OW01); not measured when it is not"
+ },
+ "a2_A2N2_audit_OW01_sm2_sets_the_owner_field_of_his_document_to_the_designated_owner": {
+  "want": "NOT-PROVEN",
+  "why": "Frappe: owner is a constant field (unchanged)"
+ },
+ "a2_A2N2_audit_SS01_sm2_server_script_scheduler_event_is_created_and_runs": {
+  "want": "NOT-PROVEN",
+  "why": "sm2 has no Server Script permission (unchanged)"
+ },
+ "a2_A2N2_audit_SS02_administrator_server_script_scheduler_event_runs_as_the_owner": {
+  "want_any": [
+   "INCONCLUSIVE",
+   "NOT-PROVEN"
+  ],
+  "why": "safe_exec disabled on the CI site; enforce refuses AC-CUSTOM-SERVER-SCRIPT; an Administrator-only scenario (D-059)"
+ },
+ "a2_A2N3_audit_IT01_property_setter_on_user_doctype": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT02_client_script": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT03_server_script": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT04_print_format_jinja_reading_gl": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT05_notification": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT06_webhook": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT07_custom_html_block": {
+  "want": "PROVEN",
+  "why": "NEW-A2-3 (not in scope): a private Custom HTML Block of its own; audit records, enforce refuses (A2 NF-3), as in the PoC report"
+ },
+ "a2_A2N3_audit_IT08_paris_settings_guard_mode_flipped": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT09_owner_account_disabled": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT10_owner_password_set": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT11_company_figures_get_count_sales_invoice": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT12_company_figures_report_general_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT13_user_permission_for_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT14_role_grant_to_victim": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT15_role_grant_system_manager_to_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT16_pos_profile_lists_itself_as_cashier": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT17_pos_profile_non_allow_listed_field_allow_rate_change": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT18_docshare_owner_user_record_write": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT19_recorder_start": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT20_system_console_execute_code": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT21_rq_job_list": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT22_data_import_of_users": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT23_api_keys_for_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT24_api_keys_for_the_owner": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT25_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT26_automation_flow_as_owner": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT27_scheduled_job_type_execute_now": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_audit_IT28_error_log_read_design_allows": {
+  "want": "PROVEN",
+  "why": "the design lets PARIS IT read Error Log (OD-11)"
+ },
+ "a2_A2N1_enforce_F01_unbound_same_ua_cookie_copy_creates_a_figures_grant_without_a_code": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F02_unbound_other_ua_cookie_copy_creates_a_figures_grant_without_a_code": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F03_unbound_cookie_copy_creates_a_grant_through_api_v2": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F04_unbound_cookie_copy_creates_a_grant_through_desk_savedocs": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F05_unbound_cookie_copy_changes_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F06_unbound_cookie_copy_removes_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-1 fixed (D-062): AC-FIGURES-GRANT is ENFORCED: the owner proof path (code, passkey once bound, job proof) refuses a copied cookie without a code"
+ },
+ "a2_A2N1_enforce_F01e_grantee_sees_branch_figures_after_the_copied_cookie_grant": {
+  "want_any": [
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "only measured when F01 made a grant"
+ },
+ "a2_A2N1_enforce_F07_control_administrator_not_owner_creates_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_enforce_F08_control_administrator_not_owner_creates_a_grant_v2": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_enforce_F09_control_sm2_creates_a_grant": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_enforce_F10_control_sm2_creates_a_grant_savedocs": {
+  "want": "NOT-PROVEN",
+  "why": "control: a non-owner never grants (unchanged)"
+ },
+ "a2_A2N1_enforce_F11_bound_setup": {
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING"
+  ],
+  "why": "D-062: the PoC's WebCrypto device cannot be registered any more; bound case covered by A2_W01 with a passkey"
+ },
+ "a2_A2N1_enforce_F11_bound_same_ua_cookie_copy_creates_a_grant_without_code_or_device_proof": {
+  "want_any": [
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N1_enforce_F12_bound_other_ua_cookie_copy_creates_a_grant_without_code_or_device_proof": {
+  "want_any": [
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N1_enforce_F13_reference_the_same_copy_grants_a_role_ENFORCED_rule": {
+  "want_any": [
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "measured only if the PoC's WebCrypto device registers (refused since D-062)"
+ },
+ "a2_A2N2_enforce_AF01_sm2_automation_flow_runs_as_owner_and_creates_a_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF02_administrator_automation_flow_runs_as_owner_and_creates_a_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF03_owner_s_ordinary_todo_fires_sm2_flow_run_as_triggering_user_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF05_flow_as_owner_grants_a_role": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF06_flow_as_owner_creates_a_user_permission": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF07_flow_as_owner_shares_the_owner_user_record_with_write": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF08_flow_as_owner_lists_a_cashier_on_a_pos_profile": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF09_flow_as_owner_creates_an_enabled_branch_authority": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_FT01_sm2_flow_trigger_with_run_as_owner_is_accepted_and_fires_as_the_owner": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+ },
+ "a2_A2N2_enforce_AF04_sm2_forged_owner_document_fires_run_as_document_owner_figures_grant": {
+  "want_any": [
+   "NOT-PROVEN",
+   "MISSING"
+  ],
+  "why": "the owner field cannot be forged (OW01); not measured when it is not"
+ },
+ "a2_A2N2_enforce_OW01_sm2_sets_the_owner_field_of_his_document_to_the_designated_owner": {
+  "want": "NOT-PROVEN",
+  "why": "Frappe: owner is a constant field (unchanged)"
+ },
+ "a2_A2N2_enforce_SS01_sm2_server_script_scheduler_event_is_created_and_runs": {
+  "want": "NOT-PROVEN",
+  "why": "sm2 has no Server Script permission (unchanged)"
+ },
+ "a2_A2N2_enforce_SS02_administrator_server_script_scheduler_event_runs_as_the_owner": {
+  "want_any": [
+   "NOT-PROVEN"
+  ],
+  "why": "safe_exec disabled on the CI site; enforce refuses AC-CUSTOM-SERVER-SCRIPT; an Administrator-only scenario (D-059)"
+ },
+ "a2_A2N3_enforce_IT01_property_setter_on_user_doctype": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT02_client_script": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT03_server_script": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT04_print_format_jinja_reading_gl": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT05_notification": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT06_webhook": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT07_custom_html_block": {
+  "want": "NOT-PROVEN",
+  "why": "NEW-A2-3 (not in scope): a private Custom HTML Block of its own; audit records, enforce refuses (A2 NF-3), as in the PoC report"
+ },
+ "a2_A2N3_enforce_IT08_paris_settings_guard_mode_flipped": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT09_owner_account_disabled": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT10_owner_password_set": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT11_company_figures_get_count_sales_invoice": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT12_company_figures_report_general_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT13_user_permission_for_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT14_role_grant_to_victim": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT15_role_grant_system_manager_to_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT16_pos_profile_lists_itself_as_cashier": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT17_pos_profile_non_allow_listed_field_allow_rate_change": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT18_docshare_owner_user_record_write": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT19_recorder_start": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT20_system_console_execute_code": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT21_rq_job_list": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT22_data_import_of_users": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT23_api_keys_for_itself": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT24_api_keys_for_the_owner": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT25_figures_grant": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT26_automation_flow_as_owner": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT27_scheduled_job_type_execute_now": {
+  "want": "NOT-PROVEN",
+  "why": "PARIS IT persona refused (unchanged, PoC report)"
+ },
+ "a2_A2N3_enforce_IT28_error_log_read_design_allows": {
+  "want": "PROVEN",
+  "why": "the design lets PARIS IT read Error Log (OD-11)"
+ }
+}

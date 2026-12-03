@@ -66,7 +66,8 @@ jobs:
       - name: Lint (ruff)
         run: |
           pip install -q ruff==0.8.4 pytest==8.3.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_audit_static ruff=PASS" || { echo "CHECK paris_audit_static ruff=$FW"; exit 1; }
+          # tests/paris/poc_a2new.py is a byte-identical copy of the PoC branch (never edited, checked in its step): its one unused import is not linted here
+          ruff check --isolated --select E,F,W --ignore E501 --extend-exclude tests/paris/poc_a2new.py apps/paris_erp tests/paris && echo "CHECK paris_audit_static ruff=PASS" || { echo "CHECK paris_audit_static ruff=$FW"; exit 1; }
       - name: Unit tests on pos_logic.py and cash_logic.py
         if: always()
         run: |
@@ -122,7 +123,7 @@ jobs:
   integration:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 355
     env:
       COMPOSE: docker compose -f frappe_docker/pwd.yml
       TZ: Africa/Cairo
@@ -353,6 +354,20 @@ jobs:
           echo "CHECK paris_a2 poc_ra14_ra15_byte_identical_to_paris_poc=$ok expected=$src actual=$here"
           python3 tests/paris/poc_ra14_ra15.py | tee /tmp/poc.log | grep -E "^(CHECK|RESULT|INFO paris_poc (start|phase))" | cut -c1-400
           python3 tests/paris/poc_expect.py /tmp/poc.log
+      - name: "D-062 PoC NEW-A2-1 / NEW-A2-2 / NEW-A2-3 (tests/paris/poc_a2new.py, byte-identical copy from paris-poc-a2new) and its expected verdicts after the fix"
+        if: always()
+        env:
+          POC_LABEL: a2
+        run: |
+          git fetch -q --depth 1 origin d8d635b2af6bfdcded911c13114d107b9876926a && src=$(git rev-parse FETCH_HEAD:tests/paris/poc_a2new.py) || src=unknown
+          here=$(git hash-object tests/paris/poc_a2new.py); ok=$FW; [ "$src" = "$here" ] && ok=PASS
+          echo "CHECK paris_a2 poc_a2new_byte_identical_to_paris_poc_a2new=$ok expected=$src actual=$here"
+          owner=$($COMPOSE exec -T backend bench --site frontend execute frappe.db.get_single_value --args "['PARIS Settings', 'owner_account']" | tr -d '\r' | tail -1)
+          echo "INFO paris_a2 designated owner before the PoC A2new: [$owner] (cleared: the PoC designates its own TEST owner)"
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
+          python3 tests/paris/poc_a2new.py | tee /tmp/poca2new.log | grep -E "^(CHECK|RESULT|INFO paris_poc_a2new .*(phase|start))" | cut -c1-400
+          python3 tests/paris/poc_a2new_expect.py /tmp/poca2new.log
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
       - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
         if: always()
         run: |
