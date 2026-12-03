@@ -20,7 +20,52 @@ COST_READERS = ("System Manager", "Accounts Manager", "Accounts User", "Purchase
 COST_FIELDS = {"Item": ("last_purchase_rate", "valuation_rate"), "Sales Invoice Item": ("incoming_rate",), "POS Invoice Item": ("incoming_rate",),
                "Delivery Note Item": ("incoming_rate",), "Packed Item": ("incoming_rate",)}
 COST_PARENTS = ("Item", "Sales Invoice", "POS Invoice", "Delivery Note")         # the doctypes whose level-2 read decides who sees the fields above
-VALUATION_METHODS = frozenset({"erpnext.stock.get_item_details.get_valuation_rate"})
+# Review C RC-2: the census (cost_census below) of every whitelisted Frappe / ERPNext function whose code touches a purchase cost or a stock value. Each one is
+# refused (VALUATION_METHODS), refused under a condition (CONDITIONAL), answered with the cost keys removed (STRIPPED), or reviewed with the reason it shows no cost
+# (REVIEWED). A new function of an update that is in none of them fails the CI census (A2_I09).
+VALUATION_METHODS = frozenset({
+    "erpnext.stock.get_item_details.get_valuation_rate",
+    "erpnext.stock.utils.get_incoming_rate",                                                         # the moving-average cost of an outgoing line
+    "erpnext.buying.doctype.purchase_order.purchase_order.get_last_purchase_rate",
+    "erpnext.controllers.stock_controller.show_stock_ledger_preview",                                # the stock ledger (valuation) of a draft
+    "erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get",
+    "erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get",
+    "erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.get_items",                    # qty AND valuation_rate of every item of a warehouse
+    "erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.get_stock_balance_for",
+    "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv",                             # a landed cost voucher of a purchase
+    "erpnext.stock.doctype.stock_entry.stock_entry.move_sample_to_retention_warehouse",              # returns a stock entry with its rates
+    "erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison.get_repost_preview",
+    # revaluation work: not for staff (they read nothing, but they would start revaluations of the books)
+    "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.bulk_restart_reposting",
+    "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.execute_repost_item_valuation",
+    "erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.restart_reposting",
+    "erpnext.stock.doctype.bin.bin.recalculate_values",
+    "erpnext.stock.doctype.stock_reposting_settings.stock_reposting_settings.convert_to_item_wh_reposting",
+    "erpnext.stock.report.stock_and_account_value_comparison.stock_and_account_value_comparison.create_gl_reposting_entries",
+    "erpnext.stock.report.stock_and_account_value_comparison.stock_and_account_value_comparison.create_reposting_entries",
+    "erpnext.stock.report.stock_ledger_invariant_check.stock_ledger_invariant_check.create_reposting_entries",
+    "erpnext.stock.report.stock_valuation_comparison.stock_valuation_comparison.make_repost_entries",
+})
+# refused only with the argument that asks for the cost (the quantity stays readable)
+CONDITIONAL = {"erpnext.stock.utils.get_stock_balance": ("with_valuation_rate",)}
+# answered without the cost keys (the screens that call them keep working: quantities, warehouses)
+STRIPPED = {
+    "erpnext.stock.dashboard.item_dashboard.get_data": ("valuation_rate", "stock_value"),
+    "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details": ("value",),
+    "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details": ("basic_rate", "valuation_rate", "incoming_rate"),
+}
+REVIEWED = {
+    "erpnext.controllers.accounts_controller.update_child_qty_rate": "writes the selling / buying rate of an order the user may write; returns no cost",
+    "erpnext.stock.doctype.item.item.make_opening_stock_entry": "needs Item write; returns only the name of the reconciliation it makes",
+    "erpnext.stock.doctype.material_request.material_request.make_stock_entry": "maps a material request to a draft stock entry; sets a flag, no rate (rates come at submit)",
+    "erpnext.stock.doctype.quality_inspection.quality_inspection.item_query": "an item search; the valuation word is a filter on valuation_type",
+    "erpnext.stock.utils.get_latest_stock_qty": "quantity only",
+    "erpnext.stock.utils.scan_barcode": "item code / barcode lookup; the word is in a comment",
+    "frappe.desk.doctype_settings.settings_map.get_settings_map": "the list of settings doctypes (Stock Settings fields named valuation)",
+}
+COST_CHART_SOURCES = ("Warehouse wise Stock Value", "Stock Value by Item Group")
+CHART_GET = "frappe.desk.doctype.dashboard_chart.dashboard_chart.get"
+CENSUS_WORDS = r"valuation_rate|incoming_rate|last_purchase_rate|stock_value|valuation|purchase_rate|buying_rate|landed_cost|outgoing_rate|get_stock_balance|cost_of_goods"
 ITEM_DETAILS = "erpnext.stock.get_item_details.get_item_details"
 BUYING_DOCTYPES = frozenset({"Purchase Order", "Purchase Receipt", "Purchase Invoice", "Supplier Quotation", "Request for Quotation", "Material Request", "Blanket Order"})
 COST_KEYS = ("last_purchase_rate", "valuation_rate", "incoming_rate", "buying_price_list_rate")
@@ -135,8 +180,103 @@ def request_rule(user, method, fd):
         return
     if method in VALUATION_METHODS:
         _refuse(method)
+    if method in CONDITIONAL and any(frappe.utils.cint(fd.get(a)) for a in CONDITIONAL[method] if fd):
+        _refuse(method + " with " + "/".join(CONDITIONAL[method]))
+    if method == CHART_GET and _chart_source(fd or {}) in COST_CHART_SOURCES:
+        _refuse(method + " of a stock value chart")
     if method == ITEM_DETAILS and _buying_context(_ctx(fd or {})):
         _refuse(method + " with a buying context")
+
+
+def _chart_source(fd):
+    chart = fd.get("chart")
+    if isinstance(chart, str):
+        try:
+            chart = json.loads(chart)
+        except ValueError:
+            chart = None
+    if isinstance(chart, dict) and chart.get("source"):
+        return chart.get("source")
+    name = fd.get("chart_name") or (chart.get("name") if isinstance(chart, dict) else None)
+    return frappe.db.get_value("Dashboard Chart", name, "source") if name else None
+
+
+def _strip(out, keys):
+    if isinstance(out, dict):
+        return {k: (0 if k in keys else _strip(v, keys)) for k, v in out.items()}
+    if isinstance(out, list):
+        return [_strip(x, keys) for x in out]
+    return out
+
+
+def _stripped(method, kwargs):
+    from paris_erp.overrides import _guarded_original
+
+    out = _guarded_original(method, kwargs)
+    return out if sees_cost() else _strip(out, STRIPPED[method])
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def item_dashboard_get_data(**kwargs):
+    return _stripped("erpnext.stock.dashboard.item_dashboard.get_data", kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def quick_stock_balance_details(**kwargs):
+    return _stripped("erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details", kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def stock_entry_warehouse_details(**kwargs):
+    return _stripped("erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details", kwargs)
+
+
+STRIP_WRAPPERS = {"erpnext.stock.dashboard.item_dashboard.get_data": "paris_erp.cost_guard.item_dashboard_get_data",
+                  "erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details": "paris_erp.cost_guard.quick_stock_balance_details",
+                  "erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details": "paris_erp.cost_guard.stock_entry_warehouse_details"}
+
+
+def _whitelisted_functions(path, package):
+    """(dotted name, source) of every @frappe.whitelist function of a package directory (tests and patches excluded)."""
+    import ast
+    import os
+
+    out = []
+    base = os.path.dirname(path.rstrip("/"))
+    for dp, _dn, files in os.walk(path):
+        if "/tests" in dp or "/patches" in dp or "node_modules" in dp:
+            continue
+        for f in files:
+            if not f.endswith(".py") or f.startswith("test_"):
+                continue
+            p = os.path.join(dp, f)
+            try:
+                with open(p, encoding="utf-8", errors="ignore") as fh:
+                    src = fh.read()
+                tree = ast.parse(src)
+            except (SyntaxError, ValueError, OSError):
+                continue
+            mod = os.path.relpath(p, base)[:-3].replace(os.sep, ".")
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any("whitelist" in ast.unparse(d) for d in node.decorator_list):
+                    out.append((f"{mod}.{node.name}", ast.get_source_segment(src, node) or ""))
+    return out
+
+
+def cost_census():
+    """Bench / CI (review C RC-2): every whitelisted function of Frappe and ERPNext whose code names a cost or a stock value, and how PARIS treats it. "unclassified" must be
+    empty: a function an update adds there is a new way to the cost until it is classified here."""
+    import re
+
+    if getattr(frappe.local, "request", None):
+        raise frappe.PermissionError("cost_census is for the bench console only")
+    words = re.compile(CENSUS_WORDS, re.IGNORECASE)
+    found = sorted({name for app in ("frappe", "erpnext") if app in frappe.get_installed_apps()
+                    for name, src in _whitelisted_functions(frappe.get_app_path(app), app) if words.search(src)})
+    known = set(VALUATION_METHODS) | set(CONDITIONAL) | set(STRIPPED) | set(REVIEWED)
+    return {"found": len(found), "refused": sorted(x for x in found if x in VALUATION_METHODS), "conditional": sorted(x for x in found if x in CONDITIONAL),
+            "stripped": sorted(x for x in found if x in STRIPPED), "reviewed": sorted(x for x in found if x in REVIEWED),
+            "unclassified": [x for x in found if x not in known], "classified_but_gone": sorted(known - set(found))}
 
 
 @frappe.whitelist(methods=["GET", "POST"])

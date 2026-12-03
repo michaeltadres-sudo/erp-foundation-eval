@@ -294,6 +294,7 @@ def guarded_names():
 
     names |= set(capture_tools.CLOSED_METHODS) | set(capture_tools.OWNER_METHODS)          # D-057 NF-1
     names |= set(cost_guard.VALUATION_METHODS) | {cost_guard.ITEM_DETAILS}                 # D-057 RA-15
+    names |= set(cost_guard.CONDITIONAL) | set(cost_guard.STRIPPED) | {cost_guard.CHART_GET}  # review C RC-2
     names |= set(jobproof.BULK_METHODS)                                                    # D-057 RA-5
     return names
 

@@ -192,6 +192,10 @@ override_whitelisted_methods = {
 from paris_erp import guarded_methods as _G  # noqa: E402
 
 override_whitelisted_methods["erpnext.stock.get_item_details.get_item_details"] = "paris_erp.cost_guard.get_item_details"      # D-057 RA-15
+# review C RC-2: the cost keys are removed from these answers for a user without PUR-VIEW (the quantities stay)
+override_whitelisted_methods["erpnext.stock.dashboard.item_dashboard.get_data"] = "paris_erp.cost_guard.item_dashboard_get_data"
+override_whitelisted_methods["erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details"] = "paris_erp.cost_guard.quick_stock_balance_details"
+override_whitelisted_methods["erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details"] = "paris_erp.cost_guard.stock_entry_warehouse_details"
 
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.DISPATCHER_METHODS})     # review 12 R12-2
