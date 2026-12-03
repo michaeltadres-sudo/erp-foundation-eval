@@ -34,7 +34,7 @@ ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-RO
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
                       "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "OAuth Bearer Token", "OAuth Authorization Code",
-                      "PARIS Owner Device")          # D-057 NF-5: its Property Setters / Custom Fields are the owner's too
+                      "PARIS Owner Device", "PARIS Owner Recovery")          # D-057 NF-5 / D-058: their Property Setters / Custom Fields are the owner's too
 PROTECTED_CUSTOMISATION = {"AC-CUSTOM-PROPERTY-SETTER": "doc_type", "AC-CUSTOM-CUSTOM-FIELD": "dt"}
 HARD_DOCTYPES = ("PARIS Settings",)          # AC-SETTINGS-PROTECTED: never deleted or renamed through a request or a job, by anybody
 MODES = ("audit", "enforce")
