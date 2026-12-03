@@ -204,6 +204,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 4 Dec 2026 | D-064: standing directive — independent work without waiting; technical decisions by the lead with recorded reasons; approval still required for production/deploy/merge, owner powers or recovery, reducing protection, changing approved security decisions, irreversible or data-risk actions |
 | 4 Dec 2026 | D-062: passkey + UV mandatory for sensitive actions (old WebCrypto key removed); NEW-A2-1/2 added to A2; new independent review D required (recovery, first device, revocation, restore/rollback, permissions, cashier, emergency switches) |
 | 3 Dec 2026 | Review C (paris-reviewC 980ec40, runs 47144667737/47148317190, lead verified job 144402430356): NOT READY — RC-1, RC-2 High; RC-3, RC-4 Medium; recovery PASS; binding flag ON closes RB13a; NF-1, NF-2, NF-4, RA-14 FIXED; test-change audit PASS; rollback PASS |
 | 3 Dec 2026 | D-059: Administrator trusted and held only by Michael (Administrator-only attacks = accepted residual risk); single-branch pilot after A2 + review, plan to Michael first |
