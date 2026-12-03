@@ -221,6 +221,10 @@ doc_events["*"].update({ev: "paris_erp.child_guard.refuse_alone" for ev in ("bef
 for _ev in ("before_insert", "before_validate", "validate", "on_trash", "before_rename"):
     _cur = doc_events["*"].get(_ev)
     doc_events["*"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.guard"]
+# review C RC-1: HTML hidden in a JSON string (Frappe's sanitize_html returns valid JSON unchanged) is sanitised for every document, before Frappe's own sanitising
+for _ev in ("validate", "before_update_after_submit"):
+    _cur = doc_events["*"].get(_ev)
+    doc_events["*"][_ev] = ["paris_erp.xss_guard.clean_json_html"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
 _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
