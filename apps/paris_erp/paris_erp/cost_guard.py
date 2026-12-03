@@ -196,6 +196,10 @@ def request_rule(user, method, fd):
     """Called from blind.before_request with the function Frappe will run (blind.method_of)."""
     if not method or not user or user == "Guest" or sees_cost(user):
         return
+    from paris_erp import blind
+
+    if _figure_rule_refuses(blind, user, method):
+        return          # the blind (R6-1) / D-036 figure rule refuses it to this user with its own tag; one refusal, one row
     if method in VALUATION_METHODS:
         _refuse(method)
     docm, dt = _doc_method(method, fd or {})
@@ -207,6 +211,18 @@ def request_rule(user, method, fd):
         _refuse(method + " of a stock value chart")
     if method == ITEM_DETAILS and _buying_context(_ctx(fd or {})):
         _refuse(method + " with a buying context")
+
+
+def _figure_rule_refuses(blind, user, method):
+    """True when blind.before_request will refuse this method to this user anyway (a blind cashier: the server aggregates; a non-owner System Manager: the
+    company-wide figures, D-036). Only then does the cost rule step aside; otherwise it refuses itself."""
+    try:
+        if blind.is_blind(user) and (method in blind.BLOCKED_METHODS or method in blind.SERVER_AGGREGATE_METHODS) and not (
+                method in blind.GRANT_OPEN_METHODS and blind.sees_branch_figures(user)):
+            return True
+        return blind.owner_only_figures(user) and (method in blind.OWNER_ONLY_METHODS or method in blind.COMPANY_BALANCE_METHODS)
+    except Exception:  # noqa: BLE001  (fail closed: the cost rule refuses)
+        return False
 
 
 def _doc_method(method, fd):
