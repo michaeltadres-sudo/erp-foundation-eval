@@ -1,6 +1,6 @@
 """D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
 
-Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey.
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding.
 Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
 Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
 (server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
@@ -1068,6 +1068,152 @@ def passkey_browser(secret):
              "the authenticator counted the assertions": True, "a copy of the cookie": (403, "1"), "without user verification": (True, "1")})
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-3): first device, mandatory binding (flag OFF)
+def ftag(r):
+    t = (r.text or "") if r is not None else ""
+    for tag in ("FIRST_DEVICE_WINDOW", "DEVICE_REQUIRED", "STEP_UP_BAD_CODE"):
+        if f"[{tag}" in t:
+            return tag
+    return tagof(r)
+
+
+def binding_flag(v):
+    bench("frappe.installer.update_site_config", args=["paris_device_binding_required", v])
+
+
+def window_state():
+    out = bench_json("paris_erp.stepup.first_device_window_state")
+    return bool(isinstance(out, dict) and out.get("open"))
+
+
+def grant_role(sess, dev=None):
+    url, body = f"{URL}/api/resource/User/{VICTIM}", {"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]}
+    return signed(sess, dev, "PUT", url, json_=body)[0] if dev else send(sess, "PUT", url, json_=body)
+
+
+def reg_device(sess, dev, otp, label="A2 first device"):
+    return sess.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": otp, "public_key": dev.pub, "label": label}, timeout=60)
+
+
+def n_active():
+    return len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [OWNER]))
+
+
+def sec_binding(secret):
+    R.check("A2_F00_mandatory_binding_is_off_by_default", truth(bench("paris_erp.stepup.binding_required")), "false")
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 binding start {TAG}"})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    pre = stepped(secret)               # flag OFF, no device: today's code-only step-up, made BEFORE the switch
+    since = bench("frappe.utils.now").strip('"')
+    try:
+        binding_flag(1)
+        _sec_binding(secret, pre, since)
+    finally:
+        binding_flag(0)
+        bench("frappe.installer.update_site_config", args=["paris_first_device_window_seconds", 0])
+        bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 binding end {TAG}"})
+        bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+        unbind()
+        restore_victim()
+
+
+def _sec_binding(secret, pre, since):
+    sm2 = CTX["sm2"]
+    # F01 the switch and the time before any window: nothing acts without a device, a code is not enough, nothing registers
+    s = login(OWNER)
+    pk = Passkey()
+    res = {"a step-up made before the switch acts": tagof(grant_role(pre)) if pre else "no session", "verify with the right code": ftag(verify(s, code(secret))),
+           "register a device with the right code": ftag(reg_device(s, Device(), code(secret))), "register a passkey with the right code": ftag(pk.register(s, code(secret))),
+           "devices": n_active(), "roles": roles_of(VICTIM)}
+    restore_victim()
+    R.check("A2_F01_binding_on_and_no_window_nothing_acts_and_nothing_registers", res,
+            {"a step-up made before the switch acts": "STEP_UP_REQUIRED", "verify with the right code": "DEVICE_REQUIRED", "register a device with the right code": "FIRST_DEVICE_WINDOW",
+             "register a passkey with the right code": "FIRST_DEVICE_WINDOW", "devices": 0, "roles": ["Sales User"]})
+    # F02 the window opens from the bench only
+    web = {}
+    for who, s_ in (("Administrator", S), ("sm2", sm2), ("owner", login(OWNER))):
+        for m in ("open_first_device_window", "close_first_device_window", "set_binding_required"):
+            web[f"{who} {m}"] = refused(s_.post(f"{URL}{M}paris_erp.stepup.{m}", data={"reason": "TEST A2 web attempt to open", "value": 0}, timeout=60))
+    R.check("A2_F02_no_web_route_opens_the_first_device_window_or_switches_binding", {"refused": web, "open": window_state(), "flag": truth(bench("paris_erp.stepup.binding_required"))},
+            {"refused": {k: True for k in web}, "open": False, "flag": "true"})
+    # F03 during the window: only the owner, his own session, his code; once; verify still needs the device
+    opened = bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 first device {TAG}"})
+    own = login(OWNER)
+    d1 = Device()
+    res = {"opened": window_state(), "open refused while bound": None}
+    res["Administrator registers"] = ftag(S.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d1.pub}, timeout=60))
+    res["a copy of the owner cookie without a code"] = ftag(reg_device(copy_of(own), Device(), ""))
+    res["the owner with a wrong code"] = ftag(reg_device(own, d1, "000000"))
+    res["verify during the window"] = ftag(verify(login(OWNER), code(secret)))
+    res["still open"] = window_state()
+    ok = reg_device(own, d1, code(secret))
+    why("first device", ok)
+    res["the owner registers with his code"] = (ok.status_code, n_active(), window_state())
+    res["a second browser, unsigned, with a code"] = ftag(reg_device(login(OWNER), Device(), code(secret)))
+    res["open refused while bound"] = "already has" in opened + bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 second window {TAG}"})
+    s1 = login(OWNER)
+    v = verify(s1, code(secret), d1)
+    res["signed verify and signed grant"] = (v.status_code, grant_role(s1, d1).status_code)
+    restore_victim()
+    res["the same session unsigned"] = tagof(grant_role(s1))
+    res["roles"] = roles_of(VICTIM)
+    R.check("A2_F03_the_window_lets_the_owner_alone_register_one_device_with_his_code", res,
+            {"opened": True, "open refused while bound": True, "Administrator registers": "ACCESS_OWNER_ONLY", "a copy of the owner cookie without a code": "STEP_UP_BAD_CODE",
+             "the owner with a wrong code": "STEP_UP_BAD_CODE", "verify during the window": "DEVICE_REQUIRED", "still open": True,
+             "the owner registers with his code": (200, 1, False), "a second browser, unsigned, with a code": "DEVICE_PROOF_REQUIRED",
+             "signed verify and signed grant": (200, 200), "the same session unsigned": "DEVICE_PROOF_REQUIRED", "roles": ["Sales User"]})
+    # F06 after revoke-all: no device, no window, nothing acts, nothing registers
+    s2 = login(OWNER)
+    verify(s2, code(secret), d1)
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 binding revoke all {TAG}"})
+    res = {"the revoked device signs": tagof(signed(s2, d1, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]),
+           "unsigned": tagof(grant_role(s2)), "verify": ftag(verify(login(OWNER), code(secret))), "register": ftag(reg_device(login(OWNER), Device(), code(secret))),
+           "open": window_state(), "devices": n_active(), "roles": roles_of(VICTIM)}
+    bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 window then revoke all {TAG}"})
+    was = window_state()
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 revoke all closes the window {TAG}"})
+    res["revoke-all closes an open window"] = (was, window_state())
+    restore_victim()
+    R.check("A2_F06_after_revoke_all_nothing_acts_until_a_new_window", res,
+            {"the revoked device signs": "DEVICE_PROOF_INVALID", "unsigned": "STEP_UP_REQUIRED", "verify": "DEVICE_REQUIRED", "register": "FIRST_DEVICE_WINDOW", "open": False,
+             "devices": 0, "roles": ["Sales User"], "revoke-all closes an open window": (True, False)})
+    # F04 the window closes by itself (CI shortens 15 minutes to 20 seconds; the key can only shorten)
+    bench("frappe.installer.update_site_config", args=["paris_first_device_window_seconds", 20])
+    bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 expiring window {TAG}"})
+    time.sleep(25)
+    res = {"open": window_state(), "register": ftag(reg_device(login(OWNER), Device(), code(secret))), "devices": n_active()}
+    bench("frappe.installer.update_site_config", args=["paris_first_device_window_seconds", 99999])
+    res["the key cannot lengthen it"] = bench_json("paris_erp.stepup.first_device_window_seconds") == 900
+    bench("frappe.installer.update_site_config", args=["paris_first_device_window_seconds", 0])
+    R.check("A2_F04_the_window_expires_by_itself_and_lasts_at_most_15_minutes", res, {"open": False, "register": "FIRST_DEVICE_WINDOW", "devices": 0, "the key cannot lengthen it": True})
+    # F05 the address is an extra layer only: a window limited to another address refuses even the owner with his code
+    bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 window for one address {TAG}", "ips": ["203.0.113.9"]})
+    res = {"register from another address": ftag(reg_device(login(OWNER), Device(), code(secret))), "still open": window_state(), "devices": n_active()}
+    bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 close {TAG}"})
+    res["closed"] = not window_state()
+    R.check("A2_F05_an_address_limit_is_an_extra_layer_not_the_protection", res,
+            {"register from another address": "FIRST_DEVICE_WINDOW", "still open": True, "devices": 0, "closed": True})
+    # F07 two registrations racing in one window: exactly one device
+    bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 racing window {TAG}"})
+    a, b_ = login(OWNER), login(OWNER)
+    ca, cb = code(secret), code(secret)
+    out = {}
+    t1 = threading.Thread(target=lambda: out.update(a=reg_device(a, Device(), ca, "A2 race a").status_code))
+    t2 = threading.Thread(target=lambda: out.update(b=reg_device(b_, Device(), cb, "A2 race b").status_code))
+    t1.start(); t2.start(); t1.join(); t2.join()  # noqa: E702
+    R.check("A2_F07_two_registrations_racing_in_one_window_make_one_device", {"winners": sorted([out.get("a"), out.get("b")]).count(200), "devices": n_active(), "open": window_state()},
+            {"winners": 1, "devices": 1, "open": False})
+    # F08 every window step is a sealed row
+    bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    rows = [x for x in audit_rows(event="first_device_window") if (x.get("creation") or "") >= since]
+    steps = {str(x.get("reason") or "").split(":")[0] for x in rows}
+    refusals = [x for x in rows_since(since, event="stepup_refused") if "first_device_window" in str(x.get("details") or "")]
+    R.check("A2_F08_every_window_step_is_a_sealed_row",
+            {"opened": "first-device window opened" in steps, "consumed": "first-device window used" in steps, "closed": "first-device window closed" in steps,
+             "refusals logged": bool(refusals), "unsealed": [x["name"] for x in rows if not x.get("row_hash")]},
+            {"opened": True, "consumed": True, "closed": True, "refusals logged": True, "unsealed": []})
+
+
 # ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-4): screen code in form definitions
 def sec_screen(secret):
     sm2 = CTX["sm2"]
@@ -1192,7 +1338,7 @@ def run():
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
-                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret))]
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret))]
     for name, fn in sections:
         if only and name not in only:
             continue
