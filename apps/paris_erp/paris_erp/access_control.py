@@ -376,6 +376,22 @@ def _changed(doc, harmless=(), fields=None):
 KEY_CLEARING_FIELDS = frozenset({"reset_password_key", "redirect_url"})
 
 
+def _single_tables_changed(doc):
+    """D-057 NF-3: the child tables of a code-bearing Single (Navbar Settings items carry desk conditions): a table whose rows (their value fields) differ from the stored ones."""
+    from frappe.model import no_value_fields
+
+    out = []
+    for df in frappe.get_meta(doc.doctype).get_table_fields():
+        cmeta = frappe.get_meta(df.options)
+        cols = [c.fieldname for c in cmeta.fields if c.fieldtype not in no_value_fields]
+        stored = frappe.get_all(df.options, filters={"parent": doc.doctype, "parenttype": doc.doctype, "parentfield": df.fieldname}, fields=cols, order_by="idx asc",
+                                ignore_permissions=True, limit_page_length=0)
+        new = [{c: row.get(c) for c in cols} for row in (doc.get(df.fieldname) or [])]
+        if [{c: cstr(r.get(c)) for c in cols} for r in stored] != [{c: cstr(r.get(c)) for c in cols} for r in new]:
+            out.append(df.fieldname)
+    return out
+
+
 def delta(doc, event, rule):
     """(op, changed fields) of the security change this event carries, or None when it carries none."""
     new = doc.is_new()
@@ -406,7 +422,16 @@ def delta(doc, event, rule):
         if not _token_is_sensitive(doc) and (frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user)):
             return None
         return "update", _changed(doc)
-    ch = _changed(doc, fields=rule.fields)
+    fields, code_single = rule.fields, False
+    if not fields and rule.doctype in REG.CODE_BEARING and frappe.get_meta(doc.doctype).issingle:
+        code_single = True
+        # D-057 NF-3: a code-bearing Single (Website Settings, Website Script, Navbar Settings, Support Settings) has no row to compare: every value field is watched
+        from frappe.model import no_value_fields, table_fields
+
+        fields = tuple(df.fieldname for df in frappe.get_meta(doc.doctype).fields if df.fieldtype not in no_value_fields and df.fieldtype not in table_fields)
+    ch = _changed(doc, fields=fields)
+    if code_single:
+        ch = ch + _single_tables_changed(doc)
     if kind in ("role", "children", "fields", "settings", "doctype"):
         ch = [f for f in ch if f in rule.fields]
     if kind == "docshare":
