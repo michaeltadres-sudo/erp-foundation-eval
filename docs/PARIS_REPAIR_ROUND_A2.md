@@ -324,4 +324,19 @@ expiry, sealed rows and alerts as above. Nothing of this section is implemented 
 
 Expected FAILs that stay: review11 T01 / T02, review13 X01 (WP6, untouched); reviewB RB13a (mandatory binding is OFF by D-058), RB13b (its v1 harness cannot make v2 proofs; ported as A2_D01..D06, PASS), RB_REC first check (closed for everybody, stricter than the reviewer's "owner only"; the reading part is A2_C01, PASS), RB6b (Frappe's own role refusal; A2_E02 covers Web Form with the doctype granted, PASS).
 
-Not implemented in this step (D-058 items still open): passkey (OD-A2-2), recovery (OD-A2-1), first-device window and mandatory binding behind an OFF flag (OD-A2-3); emergency access is design only (section 9).
+## 11. D-058 part 2: recovery (OD-A2-1), passkey (OD-A2-2), first-device window + mandatory binding behind an OFF flag (OD-A2-3)
+
+| Item | Tests (commit) | Code (commit) | Red (old code) | Green |
+|---|---|---|---|---|
+| Recovery | A2_R00..R11 (871e72f; harness 482a570) | 4c9500f | 47071053427 / 144130273209 (app e4ab3b4): repairA2 4/11 | 47078308663 / 144155290728 (app 4c9500f): all 12 R checks PASS; again in 47092672705 / 144205687813 |
+| Passkey | A2_P01..P05 (84c56dd; harness 78efe35, 86d52fd, e23c412) | 3610333 | 47078308663 / 144155290728 (app 4c9500f): P01 / P02 fail, section stops | 47086084267 / 144182398780 (app 3610333): P01..P04 PASS; P05 in 47092672705 / 144205687813 (app b4e155d) PASS |
+| First device + binding (flag OFF) | A2_F00..F08 (5f5232f) | b4e155d, rule id 4332011 | 47078341528 / 144155396116 (app 3610333): repairA2 4/8 | 47078357439 / 144155453603 (app b4e155d): 13/0 |
+
+Targeted green of all three on b4e155d: run 47092672705 / job 144205687813, repairA2 29/0/0, repairA 76/0, reviewA 26/0/1, poc_expect 225/0.
+Full regression + drill on b4e155d (tests 78efe35): run 47086098900 / job 144182453730: every suite as in section 10, repairA2 69/1/1 (the P05 harness defect fixed in
+86d52fd / e23c412), drill: the d4189bf repair round A suite 70/1 (RA13 counts every AC-OWNER-DEVICE row and met the new first-device window rows: they have their own
+rule id since 4332011), restored step 0 11/0, forward 1/0. Cashier on b4e155d: pos-api 55/0 (47086115659), pos-ui 26/0 (47086129132), paris-erp pass (47086140245).
+Final full regression + drill on 4332011: run 47111307537 / job 144270510658: audit 153/0/9; wp3 39/0/2; wp3b 47/0/2; repairA 76/0; reviewA 26/0/1;
+repairA2 70/0/1 (A2_E04_data_import NOT TESTED); poc_expect 225/0; drill: d4189bf repair round A suite on the A2 site 71/0, restored pre-A2 backup step 0 11/0, forward 1/0.
+Remaining FAILs are the expected ones of section 10 (review11 T01 / T02, review13 X01, reviewB RB13a / RB13b / RB_REC / RB6b).
+Mandatory binding stays OFF (site config key absent = off). Emergency access remains design only (section 9).
