@@ -75,7 +75,7 @@ The owner registers his browser as a device (user menu, "Owner device (PARIS)", 
 - **Lost device:** unchanged for now (`revoke_all_devices`, section 3.2). The delayed, two-person recovery of `docs/PARIS_REPAIR_ROUND_A2.md` item (b) waits for OD-A2-1.
 - **Recorder and capture tools** are closed for every user; nothing to configure. A recording made before the deploy is deleted at migrate and every five minutes.
   A profiler is a server tool (`bench --profile`), never a web route.
-- **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 30 days ahead (`MAX_AUTHORITY_DAYS`; the site config key
+- **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 7 days ahead (D-058, `MAX_AUTHORITY_DAYS`; it switches itself off when it expires, `paris_erp.branch.expire_authorities` daily; the site config key
   `paris_max_authority_days` may only shorten it). Rows made before A2 grant nothing until the owner saves them again.
 - **Purchase cost:** the cost fields are permission level 2 (Property Setters of module PARIS ERP). They go back to level 0 with
   `bench --site <site> execute paris_erp.cost_guard.remove_cost_fields` (uninstall does it too).

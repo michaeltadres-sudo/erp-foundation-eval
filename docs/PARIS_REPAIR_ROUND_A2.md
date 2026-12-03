@@ -277,3 +277,31 @@ If a new problem outside this scope appears at any step: stop and report (D-051)
 - **Behaviour change for administrators:** Administrator and System Managers lose report / print format / web customisation, recorder, console, job tools (intended; the owner does them, or the bench).
 - **CI runtime:** the drill phases (backup, restore, two rollbacks, forward again) add an estimated 40-60 minutes to the paris-audit job (timeout 240 today; to be raised only if needed and recorded).
 - **Honest limit:** a person with a shell or database access bypasses every application control; A2 adds detection (device fingerprint, seals), not prevention, against that actor.
+
+---
+
+## 9. OD-A2-6 replacement: emergency access design (D-058: design only, NOT implemented; Michael decides first)
+
+D-058 refused the bench switches as proposed (`set_mode audit`, `set_stepup_required 0` lifting the owner's code and device for everybody). Requirements: two independent
+approvers, temporary and limited power, an append-only tamper-evident log, an immediate owner alert, and never a bypass of the owner account's own protection.
+
+What every option below shares:
+- **Scope is fixed in advance and narrow.** An emergency grant names ONE action family (for example "unlock the step-up of the owner", "switch one enforced rule to
+  audit for one doctype", "revoke all devices") and never: changing the owner designation, the owner's password / 2FA / devices except revocation, reading the
+  audit log differently, or anything on the owner account itself.
+- **Temporary.** A grant expires by itself (proposed 60 minutes, at most 4 hours), cannot be extended, and its expiry is checked at every use (server time).
+- **Append-only, tamper-evident log.** Each step (request, each approval, use, expiry) is a PARIS Audit Log row sealed by the existing chain (`audit_chain`), plus a copy
+  to the off-box head file (WP1). A deleted or edited row breaks `verify_day`.
+- **Immediate owner alert.** At the request: a queued WhatsApp record to the owner and to Beshoy, a desk banner, top of the digest (real off-box delivery needs a
+  provider: a production condition).
+- **Never bypasses the owner account protection.** The owner guard (`owner_guard`), the owner's sessions, keys and devices stay protected whatever the grant says.
+
+| Option | How | Two independent approvers | Pros | Cons |
+|---|---|---|---|---|
+| E1 Bench request + two sealed approval codes | `bench execute paris_erp.emergency.request` (scope, reason) -> pending; it becomes active only when two DIFFERENT approval codes are entered (bench), each held by a different person (Beshoy and a second trusted person, e.g. the accountant), each a 128-bit code stored as a slow hash | yes (two secrets held by two people) | no web surface; works when the web or the owner's devices are down | needs shell access; two people must be reachable; a shell user can still bypass the application (threat T2, detection only) |
+| E2 Bench request + in-app approval by the owner OR two approvers | as E1, but the owner alone (with his code and device) can approve or cancel in the desk; without him, two approval codes | yes, unless the owner approves himself | the normal case (owner present) is one click; the emergency case still needs two people | two paths to maintain; the in-app approval is a new owner action to protect (step-up + device) |
+| E3 Time-delayed request (no second person) | request opens a 24 h delay with alerts; the owner cancels | no (does not meet D-058) | simple | single person; rejected by the requirement |
+| E4 Keep only revocation-type bench commands | bench may only REVOKE (devices, sessions, tokens) and clear locks, never lower a protection; everything else waits for the owner (recovery, item b) | n/a (revoking never grants) | smallest risk, nothing to approve | an owner who is unreachable for long leaves the site with no emergency lowering at all |
+
+Recommendation (for Michael to decide): **E4 now** (revocation-only bench commands, which exist today) **plus E1 for the rare lowering case**, with scope list, 60-minute
+expiry, sealed rows and alerts as above. Nothing of this section is implemented in A2.
