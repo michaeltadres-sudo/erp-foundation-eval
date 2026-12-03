@@ -24,7 +24,7 @@ Status: DESIGN for Michael's review (requested 3 Dec 2026). Nothing implemented.
 | G7 | Revocation is immediate (open sessions, shares, pending exports and mobile tokens re-checked on the next request). |
 | G8 | No delegation: a person can never pass on or re-share a permission he holds, except read-only shares where the share capability itself was granted (PUR-SHARE / STK-SHARE). |
 | G9 | Every change is an audit row (who, for whom, before → after, reason, time), sealed in the chain; no edit or delete of history. |
-| G10 | Sensitive grants expire (default 90 days, max 180) and must be renewed by Michael; basic job permissions do not expire. |
+| G10 | Michael chooses the duration of each permission himself when granting it (one week, one month, three months, a chosen end date, or no end date), for any permission. When a duration is set, the permission switches off by itself at the end and Michael is reminded 14 days before; renewal only by Michael. (Michael, 3 Dec 2026) |
 | G11 | D-035 blind rule always wins: during a person's own open shift, money figures are hidden whatever he was granted. |
 | G12 | One source of truth: the catalogue of permissions lives in code (registry); a CI test fails if the screen, the registry and the server checks disagree. |
 
@@ -91,6 +91,6 @@ Cashier, Branch manager, Accountant, Partner. Applying a template fills the swit
 
 ## 8. Open questions for Michael (short)
 
-1. Default expiry for sensitive permissions: 90 days (recommended) or 30 or none?
+1. ANSWERED (3 Dec 2026): Michael picks the duration per permission himself, including no end date.
 2. Per-person discount and cash-out limits: needed now in phase 1 (recommended), or keep the branch-level limits for the pilot?
 3. Monthly review: on the 1st of each month via the digest (recommended)?
