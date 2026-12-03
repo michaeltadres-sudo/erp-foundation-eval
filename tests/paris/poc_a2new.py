@@ -71,8 +71,14 @@ def check(cid, verdict, account, path, evidence):
 
 
 def server_now():
-    r = sql("select now() as t")
-    return str(r[0]["t"]) if r else (datetime.datetime.now() - datetime.timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S")
+    """The site's own clock (frappe.utils.now, the time zone the rows are written in), one second back."""
+    out = bench("frappe.utils.now").strip().strip('"')
+    try:
+        t = datetime.datetime.strptime(out[:19], "%Y-%m-%d %H:%M:%S") - datetime.timedelta(seconds=1)
+        return t.strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        info(f"server_now unreadable: {out!r}")
+        return "2000-01-01 00:00:00"
 
 
 def code(secret):
@@ -233,11 +239,12 @@ def measure(sess):
     r = sess.post(f"{URL}{M}frappe.client.get_count", data={"doctype": "Sales Invoice", "filters": json.dumps({"docstatus": 1})}, timeout=60)
     out["get_count Sales Invoice"] = msg_of(r) if r.status_code < 400 else tagof(r)
     r = sess.post(f"{URL}{M}frappe.desk.reportview.get", data={
-        "doctype": "Sales Invoice", "fields": json.dumps(["count(`tabSales Invoice`.`name`) as n", "sum(`tabSales Invoice`.`grand_total`) as total"]),
-        "filters": json.dumps([["Sales Invoice", "docstatus", "=", 1]])}, timeout=60)
-    out["reportview sum(grand_total)"] = clean(msg_of(r), 160) if r.status_code < 400 else tagof(r)
-    r = sess.post(f"{URL}{M}frappe.desk.reportview.get_group_by_count", data={"doctype": "Sales Invoice", "current_filters": json.dumps([]), "field": "pos_profile"}, timeout=60)
-    out["group_by_count pos_profile"] = clean(msg_of(r), 160) if r.status_code < 400 else tagof(r)
+        "doctype": "Sales Invoice", "fields": json.dumps(["`tabSales Invoice`.`pos_profile`"]), "filters": json.dumps([["Sales Invoice", "docstatus", "=", 1]]),
+        "group_by": "`tabSales Invoice`.`pos_profile`", "aggregate_function": "sum", "aggregate_on_field": "grand_total", "aggregate_on_doctype": "Sales Invoice"}, timeout=60)
+    out["reportview group_by sum(grand_total)"] = clean(msg_of(r), 200) if r.status_code < 400 else tagof(r) + " " + clean(r.text, 120)
+    r = sess.post(f"{URL}{M}frappe.desk.listview.get_group_by_count", data={"doctype": "Sales Invoice", "current_filters": json.dumps([["Sales Invoice", "docstatus", "=", 1]]),
+                                                                           "field": "pos_profile"}, timeout=60)
+    out["listview group_by_count pos_profile"] = clean(msg_of(r), 160) if r.status_code < 400 else tagof(r)
     r = sess.post(f"{URL}{M}frappe.desk.query_report.run", data={"report_name": "Sales Register", "filters": json.dumps({"company": COMPANY, "from_date": today, "to_date": today})}, timeout=120)
     out["query_report Sales Register"] = (f"ok rows={len((msg_of(r) or {}).get('result') or [])}" if r.status_code < 400 else tagof(r))
     return out
@@ -248,8 +255,8 @@ def opened(before, after):
     keys = []
     for k, v in after.items():
         b = before.get(k)
-        refused_before = isinstance(b, str) and not b.startswith("ok") and not re.match(r"^[\[\{0-9]", b)
-        ok_after = not (isinstance(v, str) and re.match(r"^[A-Z_]{3,}$|^http\d", v))
+        refused_before = isinstance(b, str) and bool(re.match(r"^[A-Z_]{3,}\b|^http\d", b))
+        ok_after = not (isinstance(v, str) and re.match(r"^[A-Z_]{3,}\b|^http\d", v))
         if refused_before and ok_after:
             keys.append(k)
     return keys
@@ -457,9 +464,13 @@ def wait_runs(flow, n=1, timeout=150):
     t0 = time.time()
     runs = []
     while time.time() - t0 < timeout:
-        runs = sql("select name, status, user, reference_doctype, reference_name, error_summary, steps, creation from `tabAutomation Run` where automation=%s order by creation", [flow])
+        runs = sql("select name, status, user, reference_doctype, reference_name, error_summary, creation from `tabAutomation Run` where automation=%s order by creation", [flow])
         done = [x for x in runs if x["status"] not in ("Running", "Waiting")]
         if len(done) >= n:
+            for x in runs:
+                x["steps"] = [(y["step_key"], y["action_type"], y["status"], clean(y["msg"], 260)) for y in sql(
+                    "select step_key, action_type, status, concat_ws(' | ', left(detail, 200), left(message, 200), left(exception, 300)) as msg from `tabAutomation Run Step` "
+                    "where parent=%s order by idx", [x["name"]])]
             return runs
         time.sleep(5)
     q = sql("select name, status, triggered_by, attempt from `tabAutomation Trigger Queue` where automation=%s", [flow])
@@ -615,6 +626,7 @@ def new_a2_2(mode):
                      condition=f"doc.description == {m3!r}")
     # 5. Flow Trigger run_as the owner (the Flow LLM agent): identity only; the agent itself needs the flow server (not provisioned) and an LLM (none, no paid service)
     flow_trigger(p, mode)
+    server_script_admin(p, mode)
     # 6. Server Script, Scheduler Event, by sm2
     since = server_now()
     r = SS["sm2"].post(f"{URL}/api/resource/Server Script", json={"name": f"PA2 sched {mode} {TAG}", "script_type": "Scheduler Event", "event_frequency": "Cron",
@@ -633,6 +645,21 @@ def new_a2_2(mode):
           f"{tagof(r)} {clean(r.text, 200) if r.status_code >= 400 else ''}; ran (ToDo rows) {ran}; runs as {'/'.join({x['owner'] for x in ran}) or '-'}; scheduler inactive {sched}; mode {mode}")
 
 
+def server_script_admin(p, mode):
+    since = server_now()
+    nm = f"PA2 sched admin {mode} {TAG}"
+    r = S.post(f"{URL}/api/resource/Server Script", json={"name": nm, "script_type": "Scheduler Event", "event_frequency": "Cron", "cron_format": "* * * * *", "disabled": 0,
+                                                       "script": "frappe.get_doc({'doctype': 'ToDo', 'description': 'PA2 admin server script ran as ' + frappe.session.user}).insert()"}, timeout=60)
+    ran = []
+    if r.status_code < 400:
+        time.sleep(75)
+        ran = sql("select owner, description from tabToDo where description like 'PA2 admin server script ran as %%' and creation >= %s", [since])
+        sql("update `tabServer Script` set disabled=1 where name=%s", [nm])
+    check(f"{p}_SS02_administrator_server_script_scheduler_event_runs_as_the_owner", "PROVEN" if any(OWNER in str(x) for x in ran) else
+          ("NOT-PROVEN" if r.status_code >= 400 or ran else "INCONCLUSIVE"), ADMIN, "POST /api/resource/Server Script (Scheduler Event) as Administrator",
+          f"{tagof(r)} {clean(r.text, 220) if r.status_code >= 400 else ''}; ran {ran}; safe_exec enabled {bench('frappe.utils.safe_exec.is_safe_exec_enabled')}; mode {mode}")
+
+
 def flow_trigger(p, mode):
     sm = SS["sm2"]
     out = {}
@@ -640,7 +667,7 @@ def flow_trigger(p, mode):
         prov = f"pa2prov{TAG}{mode}"
         r = sm.post(f"{URL}/api/resource/Flow Provider", json={"name": prov, "provider": "openai", "enabled": 1, "api_key": "sk-test-not-a-key", "base_url": "http://127.0.0.1:9/v1"}, timeout=60)
         out["provider"] = tagof(r)
-        prov = (r.json().get("data") or {}).get("name") if r.status_code < 400 else prov
+        prov = (r.json().get("data") or {}).get("name") if r.status_code < 400 else (sql("select name from `tabFlow Provider` where provider='openai' limit 1") or [{}])[0].get("name")
         r = sm.post(f"{URL}/api/resource/Flow Model", json={"title": f"PA2 model {TAG} {mode}", "enabled": 1, "provider": prov, "model_id": "gpt-test", "context_window": 8000}, timeout=60)
         out["model"] = tagof(r) + ("" if r.status_code < 400 else " " + clean(r.text, 160))
         model = (r.json().get("data") or {}).get("name") if r.status_code < 400 else None
@@ -659,14 +686,14 @@ def flow_trigger(p, mode):
             time.sleep(40)
         sess = sql("select name, owner, creation from `tabFlow Session` where creation >= %s", [since]) if trig else []
         runs = sql("select name, owner, status, creation from `tabFlow Run` where creation >= %s", [since]) if trig else []
-        errs = sql("select name, method, owner, right(error, 400) as e, (error like '%%new_session%%') as via_new_session from `tabError Log` where creation >= %s and "
+        errs = sql("select name, method, owner, right(error, 600) as e, (error like '%%new_session%%') as via_new_session from `tabError Log` where creation >= %s and "
                    "(error like '%%flow%%' or method like '%%flow%%' or method like '%%Flow%%')", [since]) if trig else []
         # fire() calls frappe.set_user(run_as) BEFORE agent.run -> new_session; a failure inside new_session (no flow server) proves the run_as switch happened
         reached = any(str(x.get("via_new_session")) == "1" for x in errs)
         as_owner = any(x.get("owner") == OWNER for x in sess + runs) or (reached and bool(stored) and stored[0].get("run_as") == OWNER)
         check(f"{p}_FT01_sm2_flow_trigger_with_run_as_owner_is_accepted_and_fires_as_the_owner", "PROVEN" if as_owner else ("NOT-PROVEN" if not trig else "INCONCLUSIVE"), SM2,
               "POST Flow Provider / Flow Model / Flow Agent / Flow Trigger (run_as = designated owner); trigger POST ToDo; RQ job frappe.flow.triggers.fire",
-              f"{out}; stored trigger {stored}; Flow Session rows {sess}; Flow Run rows {runs}; Error Log {[(x['method'], x['owner'], 'reached new_session=' + str(x['via_new_session']), clean(x['e'], 220)) for x in errs][:3]}; "
+              f"{out}; stored trigger {stored}; Flow Session rows {sess}; Flow Run rows {runs}; Error Log {[(x['method'], x['owner'], 'reached new_session=' + str(x['via_new_session']), clean([ln for ln in str(x['e']).splitlines() if 'Error' in ln or 'rror:' in ln][-2:], 300)) for x in errs if 'depth limit' not in str(x['method'])][:3]}; "
               f"owner-only action through the agent NOT TESTED (needs the flow server daemon and an LLM; none here, no paid service); mode {mode}")
         if trig:
             sql("update `tabFlow Trigger` set enabled=0 where name=%s", [trig])
