@@ -28,7 +28,8 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 # D-046 WP3: the rules that REFUSE when PARIS Settings.access_guard_mode = enforce (the owner's list: users, roles, Role / Module Profiles, User Permissions, Custom DocPerms,
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
 ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
-                      "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS"})       # D-051 RA-6: the two doctypes whose purpose is to run code in a signed-in user's session
+                      "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS",
+                      "AC-BRANCH-AUTHORITY"})       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",

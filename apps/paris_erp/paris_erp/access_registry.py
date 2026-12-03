@@ -64,6 +64,8 @@ _ACCESS = [
     ("POS Profile", "AC-POS-PROFILE-ACCESS", "fields", "access_change", ("validate", "on_trash"), POS_PROFILE_ACCESS_FIELDS),
     ("Company", "AC-COMPANY", "any", "access_change", ("validate", "on_trash"), ()),
     ("Data Import", "AC-DATA-IMPORT", "import", "access_change", ("validate",), ()),
+    # D-057 RA-14: an exceptional cross-branch cash authority is a grant of rights: the designated owner's alone (with his code, and his device once he has one)
+    ("PARIS Branch Authority", "AC-BRANCH-AUTHORITY", "any", "access_change", ALL, ()),
 ]
 _SETTINGS = [
     ("System Settings", "AC-SYSTEM-SETTINGS", "settings", "security_setting_change", ("validate",), SYSTEM_SETTINGS_SECURITY_FIELDS),

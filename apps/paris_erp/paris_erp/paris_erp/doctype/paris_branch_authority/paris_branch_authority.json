@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "format:PBA-{#####}",
  "creation": "2026-11-28 16:00:00.000000",
- "description": "Exceptional authority for a PARIS Branch Manager to approve cash withdrawals in one more branch (owner decision D-025 #3). Off unless Enabled; granted by a System Manager only; every change is tracked and every use is logged in PARIS Audit Log.",
+ "description": "Exceptional authority for a PARIS Branch Manager to approve cash withdrawals in one more branch (owner decision D-025 #3). Off unless Enabled; created and changed by the designated owner only, with his code and device (D-057 RA-14); honoured only while the owner made the last enabling change and Valid Until is set and short; every change is tracked and every use is logged in PARIS Audit Log.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -11,7 +11,10 @@
   "enabled",
   "valid_until",
   "reason",
-  "granted_by"
+  "granted_by",
+  "enabled_by",
+  "enabled_at",
+  "last_changed_by"
  ],
  "fields": [
   {
@@ -42,7 +45,8 @@
   {
    "fieldname": "valid_until",
    "fieldtype": "Date",
-   "label": "Valid Until"
+   "label": "Valid Until",
+   "description": "Required while enabled; at most PARIS_MAX_AUTHORITY_DAYS (30) days after it was enabled (D-057 RA-14)."
   },
   {
    "fieldname": "reason",
@@ -53,14 +57,36 @@
   {
    "fieldname": "granted_by",
    "fieldtype": "Link",
-   "label": "Granted By",
+   "label": "Created By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "enabled_by",
+   "fieldtype": "Link",
+   "label": "Enabled By (server)",
+   "options": "User",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Who made the last change that left it enabled (set by the server). It is honoured only if this is the designated owner (D-057 RA-14)."
+  },
+  {
+   "fieldname": "enabled_at",
+   "fieldtype": "Datetime",
+   "label": "Enabled At (server)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_changed_by",
+   "fieldtype": "Link",
+   "label": "Last Changed By (server)",
    "options": "User",
    "read_only": 1
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-28 16:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Branch Authority",

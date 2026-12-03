@@ -106,14 +106,45 @@ def manages_branch(branch, user=None):
     return bool(branch) and MANAGER_ROLE in _roles(user) and branch in user_branches(user)
 
 
+MAX_AUTHORITY_DAYS = 30        # D-057 RA-14 (OD-A2-5 pending: Michael decides the value): the longest a branch authority may run after the owner enabled it
+
+
+def max_authority_days():
+    """The constant, or SHORTER from the site config `paris_max_authority_days` (never longer)."""
+    try:
+        n = int(frappe.get_site_config().get("paris_max_authority_days") or 0)
+    except Exception:  # noqa: BLE001
+        n = 0
+    return min(MAX_AUTHORITY_DAYS, n) if n >= 1 else MAX_AUTHORITY_DAYS
+
+
+def _authority_usable(a):
+    """D-057 RA-14, use time: the row counts only if the designated owner made the last change that left it enabled (server-set enabled_by, and the newest authority_change row
+    of the sealed audit log is his), valid_until is set, not past, and at most max_authority_days() after enabled_at. A row enabled by anyone else, by SQL, or before this rule
+    (no enabled_by) grants nothing until the owner saves it again."""
+    from frappe.utils import add_days, get_datetime
+
+    from paris_erp.owner import owner_account, same_user
+
+    owner = owner_account()
+    if not (owner and a.get("enabled_by") and same_user(a.enabled_by, owner) and a.get("enabled_at") and a.get("valid_until")):
+        return False
+    until, enabled_on = getdate(a.valid_until), getdate(get_datetime(a.enabled_at))
+    if until < getdate(today()) or until > getdate(add_days(enabled_on, max_authority_days())):
+        return False
+    last = frappe.db.sql("select user from `tabPARIS Audit Log` where event='authority_change' and reference_doctype='PARIS Branch Authority' and reference_name=%s "
+                         "order by creation desc limit 1", [a.name])
+    return bool(last) and same_user(last[0][0], owner)
+
+
 def authority_for(branch, user=None):
-    """The enabled, unexpired PARIS Branch Authority that lets this manager approve in another branch, or None."""
+    """The enabled, unexpired PARIS Branch Authority that lets this manager approve in another branch, or None (D-057 RA-14: only the owner's own, short, current grant)."""
     user = user or frappe.session.user
     if not branch or MANAGER_ROLE not in _roles(user) or not frappe.db.table_exists("PARIS Branch Authority"):
         return None
     for a in frappe.get_all("PARIS Branch Authority", filters={"user": user, "warehouse": branch, "enabled": 1},
-                            fields=["name", "valid_until", "reason"]):
-        if not a.valid_until or getdate(a.valid_until) >= getdate(today()):
+                            fields=["name", "valid_until", "reason", "enabled_by", "enabled_at"]):
+        if _authority_usable(a):
             return a
     return None
 
