@@ -330,6 +330,21 @@ jobs:
           python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --break-system-packages playwright || true
           python3 -m playwright install --with-deps chromium > /tmp/pwB.log 2>&1 || tail -5 /tmp/pwB.log
           python3 tests/paris/reviewB_attacks.py
+      - name: "Independent review C attacks (tests/paris/reviewC_attacks.py, byte-identical copy from paris-reviewC, never edited; the binding flag is switched ON and OFF inside)"
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin 3294f6039314b3f71457f0525509213e2c2ae90f && src=$(git rev-parse FETCH_HEAD:tests/paris/reviewC_attacks.py) || src=unknown
+          here=$(git hash-object tests/paris/reviewC_attacks.py); ok=$FW; [ "$src" = "$here" ] && ok=PASS
+          echo "CHECK paris_a2 reviewC_attacks_byte_identical_to_paris_reviewC=$ok expected=$src actual=$here"
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review C'}" | tail -1
+          python3 tests/paris/reviewC_attacks.py
+      - name: "Review B attacks again with mandatory binding ON (as review C ran them; bench set_binding_required, logged; OFF again after)"
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.stepup.set_binding_required --kwargs "{'value': 1, 'reason': 'CI: reviewB with mandatory binding on'}" | tail -1
+          rc=0; python3 tests/paris/reviewB_attacks.py || rc=$?
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.stepup.set_binding_required --kwargs "{'value': 0, 'reason': 'CI: binding back off'}" | tail -1
+          exit $rc
       - name: "PoC RA-14 / RA-15 (tests/paris/poc_ra14_ra15.py, byte-identical copy from paris-poc-ra14-15) and its expected verdicts after the repair"
         if: always()
         run: |

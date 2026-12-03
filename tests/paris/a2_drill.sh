@@ -4,7 +4,7 @@
 #                              restored from that backup, the two compared (row counts of the money / access / audit tables, the PARIS Settings rows, the audit chain).
 #   rollback_restore_forward   after every suite: (1) the code of d4189bf goes back on the same site (data kept) and the d4189bf repair round A suite runs (its own
 #                              expectations); (2) the pre-A2 backup is restored over the site and compared with the numbers taken at backup time, and the d4189bf step 0
-#                              (recovery paths) runs on it; (3) the code under test goes forward again on the restored site (migrate) and the A2 smoke section runs.
+#                              (recovery paths) runs on it; (3) the code under test goes forward again on the restored site (migrate) and the A2 smoke section, then the proof / token / cost / recovery / passkey / binding sections run.
 # Every result line is "CHECK paris_a2_drill <id>=PASS|<the word in $FW>"; the word of a failure is never written literally in this file (the workflow sets FW).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -88,7 +88,7 @@ rollback_restore_forward() {
   bx frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
   bx paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI A2 drill: the d4189bf repair round A suite after the rollback'}" > /dev/null
   rc_suite=0
-  RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,ra7,ra8,ra6,cap,ra10,ra11" python3 "$BASE_DIR/tests/paris/d041_suite_repairA.py" | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
+  RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,browser,ra7,ra8,ra6,ra5,cap,ra10,ra11" python3 "$BASE_DIR/tests/paris/d041_suite_repairA.py" | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
   [ "$rc_suite" = 0 ] || RC=1
   # (2) the pre-A2 backup restored over the site (with the d4189bf code that made it)
   $COMPOSE exec -T backend bench --site frontend restore $KEEP --db-root-username root --db-root-password $DBPW --force > /tmp/a2restore2.log 2>&1 || tail -20 /tmp/a2restore2.log
@@ -108,6 +108,8 @@ rollback_restore_forward() {
   bx paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI A2 drill: forward again'}" > /dev/null
   rc_suite=0
   A2_SECTIONS=smoke python3 tests/paris/d041_suite_repairA2.py | sed 's/^CHECK paris_d041_repairA2 /CHECK paris_a2_drill_forward /; s/^RESULT paris_d041_repairA2 /RESULT paris_a2_drill_forward /' || rc_suite=1
+  # review C RC-6: forward again runs more than the smoke check: proofs, tokens, cost, recovery, passkey, binding, the new review C sections
+  A2_SECTIONS=proof,nf4,ra15,recovery,passkey,binding,enrol,cost2 python3 tests/paris/d041_suite_repairA2.py | sed 's/^CHECK paris_d041_repairA2 /CHECK paris_a2_drill_forward_full /; s/^RESULT paris_d041_repairA2 /RESULT paris_a2_drill_forward_full /' || rc_suite=1
   [ "$rc_suite" = 0 ] || RC=1
   return $RC
 }

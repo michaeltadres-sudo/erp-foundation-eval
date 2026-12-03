@@ -1,6 +1,6 @@
 """D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
 
-Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding.
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding, inert, cost2, enrol, rc3, redis, jobs.
 Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
 Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
 (server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
@@ -923,11 +923,12 @@ class Passkey:
         from cryptography.hazmat.primitives.asymmetric import ec
         return self.priv.sign(ad + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256()))
 
-    def register(self, sess, otp, flags=0x45, origin=None, rp=None, header=None):
+    def register(self, sess, otp, flags=0x45, origin=None, rp=None, header=None, extra=None):
         n = Device.nonce(sess)
         ad = self.auth_data(flags=flags, count=0, rp=rp)
         cdj = self.client_data("webauthn.create", self.b64u(hashlib.sha256(f"paris-register-wa1|{n}".encode()).digest()), origin)
         data = {"otp": otp, "nonce": n, "public_key": self.pub, "credential_id": self.cred, "authenticator_data": self.b64u(ad), "client_data_json": self.b64u(cdj), "label": "A2 passkey"}
+        data.update(extra or {})
         return send(sess, "POST", f"{URL}{M}paris_erp.stepup.register_passkey", data=data, header=header)
 
     def proof(self, method, url, body, nonce, op, flags=0x05, origin=None, rp=None, count=None, kid=None):
@@ -1022,7 +1023,7 @@ def passkey_browser(secret):
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey browser start {TAG}"})
     form = {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": "0"}
     SEND = "(a) => frappe.paris_device.passkeySend('POST', '/api/method/' + a[0], $.param(a[1])).then(x => x.status + ' ' + (x.responseText || '').slice(0, 160)).catch(e => 'no assertion: ' + (e && e.name))"
-    res = {}
+    res, p6 = {}, "not reached"
     try:
         with sync_playwright() as p:
             b = p.chromium.launch()
@@ -1056,19 +1057,37 @@ def passkey_browser(secret):
             tr = t.post(f"{URL}{M}frappe.client.set_value", data=form, timeout=60)
             res["a copy of the cookie"] = (tr.status_code, enabled_of(VICTIM))
             restore_victim()
+            # P06 (review C RC-5): before the passkey is asked, the desk shows WHICH operation it will sign; the owner confirms; then it is signed and sent
+            page.evaluate("(a) => { window.__p6 = null; frappe.xcall('frappe.client.set_value', a).then(() => { window.__p6 = 'ok'; }).catch(() => { window.__p6 = 'error'; }); }",
+                          {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0})
+            try:
+                page.wait_for_selector(".modal.show .paris-pending-op", timeout=20000)
+                shown = page.evaluate("() => $('.modal.show .paris-pending-op').last().text()")
+                page.evaluate("() => $('.modal.show').filter(function () { return $(this).find('.paris-pending-op').length; }).last().find('.btn-modal-primary').trigger('click')")
+            except Exception as e:  # noqa: BLE001
+                shown = f"no dialog: {str(e)[:80]}"
+            for _ in range(20):
+                time.sleep(1)
+                if enabled_of(VICTIM) == "0":
+                    break
+            p6 = {"the operation is shown before the passkey": "frappe.client.set_value" in shown and "POST" in shown, "after the owner confirms, it is applied": enabled_of(VICTIM) == "0"}
+            info(f"A2_P06 shown {shown[:200]!r}")
+            restore_victim()
             # without user verification the platform authenticator does not give an assertion the server accepts
             cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
             nv = page.evaluate(SEND, ["frappe.client.set_value", form])
             info(f"A2_P05 without user verification: {nv[:160]!r}")
-            res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
+            res["without user verification"] = (nv, enabled_of(VICTIM))
             restore_victim()
             b.close()
     finally:
         bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 passkey browser end {TAG}"})
         restore_victim()
+    R.check("A2_P06_the_desk_shows_the_pending_operation_before_the_passkey_signs_it", p6,
+            {"the operation is shown before the passkey": True, "after the owner confirms, it is applied": True})
     R.check("A2_P05_browser_the_desk_registers_a_passkey_and_signs_one_operation_with_it", res,
             {"passkeys in the page": True, "registered": ("ok:webauthn", 1), "code + passkey, then the action signed by the passkey": ("200", "200", "0"),
-             "the authenticator counted the assertions": True, "a copy of the cookie": (403, "1"), "without user verification": (True, "1")})
+             "the authenticator counted the assertions": True, "a copy of the cookie": (403, "1"), "without user verification": ("no assertion: NotAllowedError", "1")})
 
 
 # ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-3): first device, mandatory binding (flag OFF)
@@ -1094,8 +1113,21 @@ def grant_role(sess, dev=None):
     return signed(sess, dev, "PUT", url, json_=body)[0] if dev else send(sess, "PUT", url, json_=body)
 
 
-def reg_device(sess, dev, otp, label="A2 first device"):
-    return sess.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": otp, "public_key": dev.pub, "label": label}, timeout=60)
+def reg_device(sess, dev, otp, label="A2 first device", enrol=None):
+    data = {"otp": otp, "public_key": dev.pub, "label": label}
+    if enrol:
+        data["enrolment_code"] = enrol
+    return sess.post(f"{URL}{M}paris_erp.stepup.register_device", data=data, timeout=60)
+
+
+def open_window(reason, **kw):
+    """Opens a first-device window from the bench; returns (whole output, the one-time enrolment code the bench printed or None)."""
+    out = bench_out("paris_erp.stepup.open_first_device_window", kwargs=dict({"reason": reason}, **kw))
+    try:
+        last = json.loads([x for x in out.strip().splitlines() if x.strip()][-1])
+        return out, (last.get("enrolment_code") if isinstance(last, dict) else None)
+    except (ValueError, IndexError):
+        return out, None
 
 
 def n_active():
@@ -1140,7 +1172,7 @@ def _sec_binding(secret, pre, since):
     R.check("A2_F02_no_web_route_opens_the_first_device_window_or_switches_binding", {"refused": web, "open": window_state(), "flag": truth(bench("paris_erp.stepup.binding_required"))},
             {"refused": {k: True for k in web}, "open": False, "flag": "true"})
     # F03 during the window: only the owner, his own session, his code; once; verify still needs the device
-    opened = bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 first device {TAG}"})
+    opened, enrol = open_window(f"TEST A2 first device {TAG}")
     own = login(OWNER)
     d1 = Device()
     res = {"opened": window_state(), "open refused while bound": None}
@@ -1149,7 +1181,7 @@ def _sec_binding(secret, pre, since):
     res["the owner with a wrong code"] = ftag(reg_device(own, d1, "000000"))
     res["verify during the window"] = ftag(verify(login(OWNER), code(secret)))
     res["still open"] = window_state()
-    ok = reg_device(own, d1, code(secret))
+    ok = reg_device(own, d1, code(secret), enrol=enrol)
     why("first device", ok)
     res["the owner registers with his code"] = (ok.status_code, n_active(), window_state())
     res["a second browser, unsigned, with a code"] = ftag(reg_device(login(OWNER), Device(), code(secret)))
@@ -1197,12 +1229,12 @@ def _sec_binding(secret, pre, since):
     R.check("A2_F05_an_address_limit_is_an_extra_layer_not_the_protection", res,
             {"register from another address": "FIRST_DEVICE_WINDOW", "still open": True, "devices": 0, "closed": True})
     # F07 two registrations racing in one window: exactly one device
-    bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 racing window {TAG}"})
+    _o, enrol7 = open_window(f"TEST A2 racing window {TAG}")
     a, b_ = login(OWNER), login(OWNER)
     ca, cb = code(secret), code(secret)
     out = {}
-    t1 = threading.Thread(target=lambda: out.update(a=reg_device(a, Device(), ca, "A2 race a").status_code))
-    t2 = threading.Thread(target=lambda: out.update(b=reg_device(b_, Device(), cb, "A2 race b").status_code))
+    t1 = threading.Thread(target=lambda: out.update(a=reg_device(a, Device(), ca, "A2 race a", enrol=enrol7).status_code))
+    t2 = threading.Thread(target=lambda: out.update(b=reg_device(b_, Device(), cb, "A2 race b", enrol=enrol7).status_code))
     t1.start(); t2.start(); t1.join(); t2.join()  # noqa: E702
     R.check("A2_F07_two_registrations_racing_in_one_window_make_one_device", {"winners": sorted([out.get("a"), out.get("b")]).count(200), "devices": n_active(), "open": window_state()},
             {"winners": 1, "devices": 1, "open": False})
@@ -1320,6 +1352,437 @@ def sec_ra5(secret):
     unbind()
 
 
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-1 (NF-3 / OD-A2-4): HTML in data the desk renders
+def pi_payload(label):
+    return f"<img src=x onerror=\"window.__pi=(window.__pi||[]).concat(['{label}'])\">"
+
+
+def sec_inert(secret):
+    sm2 = CTX["sm2"]
+    # X01 Translation is the owner's (owner + code + device when bound), whatever the text
+    tr = {}
+    for lab, txt in (("plain", "A2 plain text"), ("html", pi_payload("tr-html")), ("json-quoted html", json.dumps(pi_payload("tr-json")))):
+        tr[lab] = tagof(sm2.post(f"{URL}/api/resource/Translation", json={"language": "en", "source_text": f"A2 source {lab} {TAG}", "translated_text": txt}, timeout=60))
+    made_by_sm2 = len(sql("select name from tabTranslation where source_text like %s and owner=%s", [f"A2 source % {TAG}", SM2]))
+    own = stepped(secret)
+    ro = own.post(f"{URL}/api/resource/Translation", json={"language": "en", "source_text": f"A2 owner source {TAG}", "translated_text": "A2 owner text"}, timeout=60) if own else None
+    sql("delete from tabTranslation where source_text like %s", [f"A2 % {TAG}"])
+    R.check("A2_X01_only_the_owner_with_his_code_writes_a_translation", {"sm2": tr, "rows made by sm2": made_by_sm2, "owner with a code": getattr(ro, "status_code", None)},
+            {"sm2": {k: "ACCESS_OWNER_ONLY" for k in tr}, "rows made by sm2": 0, "owner with a code": 200})
+    # X02 HTML wrapped in a JSON string (Frappe's sanitize_html returns valid JSON unchanged) is cleaned in every ordinary text field, for every writer
+    todo = S.post(f"{URL}/api/resource/ToDo", json={"description": f"A2 owner todo {TAG}", "allocated_to": OWNER}, timeout=60).json().get("data", {}).get("name")
+    stored = {}
+    r = sm2.post(f"{URL}/api/resource/ToDo", json={"description": json.dumps(pi_payload("todo-json")), "allocated_to": OWNER}, timeout=60)
+    sm2_todo = (r.json().get("data") or {}).get("name") if r.status_code < 400 else None
+    stored["ToDo description (Text Editor) by sm2"] = (sql("select description from tabToDo where name=%s", [sm2_todo]) or [{}])[0].get("description") if sm2_todo else tagof(r)
+    c = sm2.post(f"{URL}{M}frappe.desk.form.utils.add_comment", data={"reference_doctype": "ToDo", "reference_name": todo, "content": json.dumps(pi_payload("comment-json")),
+                                                                    "comment_email": SM2, "comment_by": "sm2"}, timeout=60)
+    cname = (c.json().get("message") or {}).get("name") if c.status_code < 400 else None
+    stored["Comment content (HTML Editor) by sm2"] = (sql("select content from tabComment where name=%s", [cname]) or [{}])[0].get("content") if cname else tagof(c)
+    lab = sm2.post(f"{URL}/api/resource/Note", json={"title": json.dumps(pi_payload("note-title")), "public": 1, "content": json.dumps(pi_payload("note-json"))}, timeout=60)
+    note = (lab.json().get("data") or {}).get("name") if lab.status_code < 400 else None
+    stored["Note title and content by sm2"] = str(sql("select title, content from tabNote where name=%s", [note])) if note else tagof(lab)
+    info(f"A2_X02 stored: {json.dumps(stored)[:600]}")
+    R.check("A2_X02_html_inside_a_json_string_is_cleaned_like_any_other_html", {k: ("onerror" in str(v)) for k, v in stored.items()}, {k: False for k in stored})
+    CTX["inert"] = {"todo": todo, "sm2_todo": sm2_todo, "note": note}
+    # X03 every CODE_INERT doctype a non-owner can write, written with HTML in each of its code / HTML / markdown fields, then loaded in the owner's desk
+    _inert_browser(secret)
+    # X04 Data Import: the import inserts each row as a document of the importing user (sm2): the same rules
+    _inert_import()
+
+
+INERT_SKIP = {"System Console", "Recorder", "RQ Job", "Permission Inspector", "System Health Report"}       # closed / virtual / no stored rows (NF-1 covers them)
+
+
+def _inert_browser(secret):
+    sm2 = CTX["sm2"]
+    inert = bench_json("paris_erp.access_registry.code_inert_list")
+    if not isinstance(inert, list):
+        inert = []
+        R.check("A2_X03_census_lists_the_inert_doctypes", "no list", "a list")
+    written, refused_, nothing = {}, {}, []
+    originals = []
+    for dt in inert:
+        if dt in INERT_SKIP:
+            continue
+        fields = sql("select fieldname, fieldtype from tabDocField where parent=%s and (fieldtype in ('Code', 'HTML Editor', 'Markdown Editor', 'Text Editor', 'Long Text', 'Small Text') "
+                     "or ignore_xss_filter=1) union select fieldname, fieldtype from `tabCustom Field` where dt=%s and ignore_xss_filter=1", [dt, dt])
+        single = bool((sql("select issingle from tabDocType where name=%s", [dt]) or [{}])[0].get("issingle"))
+        name = dt if single else (sql(f"select name from `tab{dt}` order by creation desc limit 1") or [{}])[0].get("name") if fields else None
+        if not fields or not name:
+            nothing.append(dt)
+            continue
+        vals = {f["fieldname"]: (json.dumps(pi_payload(f"{dt}.{f['fieldname']}")) if f["fieldtype"] == "Code" else pi_payload(f"{dt}.{f['fieldname']}")) for f in fields}
+        before = sql(f"select {', '.join('`' + f['fieldname'] + '`' for f in fields)} from `tab{dt}` where name=%s", [name]) if not single else []
+        r = sm2.post(f"{URL}{M}frappe.client.set_value", data={"doctype": dt, "name": name, "fieldname": json.dumps(vals)}, timeout=60)
+        if r.status_code < 400:
+            written[dt] = name
+            originals.append((dt, name, before[0] if before else None, single))
+        else:
+            refused_[dt] = tagof(r)
+    info(f"A2_X03 written by sm2: {written}; refused: {refused_}; nothing to write: {nothing}")
+    ran = {}
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        R.not_tested("A2_X03_browser", f"playwright is not available: {e}")
+        return
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            ctx = b.new_context()
+            ctx.request.post(f"{URL}/api/method/login", form={"usr": OWNER, "pwd": PW})
+            page = ctx.new_page()
+            own_ = stepped(secret)
+            del own_
+            pages = ["/app", "/app/todo", f"/app/todo/{CTX['inert'].get('todo')}", f"/app/todo/{CTX['inert'].get('sm2_todo')}", "/app/note",
+                     f"/app/note/{CTX['inert'].get('note')}"]
+            for dt, name in written.items():
+                slug = dt.lower().replace(" ", "-")
+                pages += [f"/app/{slug}", f"/app/{slug}/{name}" if dt != name else f"/app/{slug}"]
+            for path in pages:
+                try:
+                    page.goto(f"{URL}{path}", wait_until="domcontentloaded", timeout=60000)
+                    page.wait_for_function("window.frappe && frappe.session && frappe.session.user", timeout=60000)
+                    time.sleep(3)
+                    got = page.evaluate("() => window.__pi || []")
+                except Exception as e:  # noqa: BLE001
+                    got = [f"page error {str(e)[:60]}"]
+                if got and not str(got[0]).startswith("page error"):
+                    ran[path] = got
+            b.close()
+    finally:
+        for dt, name, before, single in originals:
+            if before:
+                for k, v in before.items():
+                    bench("frappe.db.set_value", args=[dt, name, k, v])
+        bench("frappe.clear_cache")
+    R.check("A2_X03_html_written_by_a_non_owner_into_any_inert_doctype_does_not_run_in_the_owner_s_desk",
+            {"pages where a script ran": ran, "doctypes written by sm2": len(written)}, {"pages where a script ran": {}, "doctypes written by sm2": len(written)})
+    CTX["inert_written"] = written
+
+
+def _inert_import():
+    sm2 = CTX["sm2"]
+
+    def upload(name, text):
+        r = sm2.post(f"{URL}{M}upload_file", files={"file": (name, text.encode(), "text/csv")}, data={"is_private": 1, "folder": "Home"}, timeout=120)
+        return (r.json().get("message") or {}).get("file_url") if r.status_code < 400 else None
+
+    def run_import(doctype, text, label):
+        url = upload(f"a2_{label}_{TAG}.csv", text)
+        if not url:
+            return "upload refused"
+        r = sm2.post(f"{URL}/api/resource/Data Import", json={"doctype": "Data Import", "reference_doctype": doctype, "import_type": "Insert New Records", "import_file": url,
+                                                             "mute_emails": 1}, timeout=120)
+        if r.status_code >= 400:
+            return f"Data Import refused {tagof(r)}"
+        di = r.json()["data"]["name"]
+        st = sm2.post(f"{URL}{M}frappe.core.doctype.data_import.data_import.form_start_import", data={"data_import": di}, timeout=120)
+        if st.status_code >= 400:
+            return f"start refused {tagof(st)}"
+        status = None
+        for _ in range(30):
+            time.sleep(4)
+            status = (S.get(f"{URL}/api/resource/Data Import/{di}", timeout=60).json().get("data") or {}).get("status")
+            if status not in (None, "", "Pending"):
+                break
+        return status
+
+    q = json.dumps(pi_payload("import-json")).replace('"', '""')
+    res = {"Translation": run_import("Translation", f'Language,Source Text,Translated Text\nen,A2 import {TAG},"{q}"\n', "tr"),
+           "Report with a script": run_import("Report", f'Report Name,Ref DocType,Report Type,Is Standard,Module,Javascript\nA2 import report {TAG},ToDo,Script Report,No,Desk,"{pi_payload("rep").replace(chr(34), chr(34) * 2)}"\n', "rep"),
+           "ToDo with HTML in a JSON string": run_import("ToDo", f'Description,Status\n"{q}",Open\n', "todo")}
+    made = {"Translation": len(sql("select name from tabTranslation where source_text=%s", [f"A2 import {TAG}"])),
+            "Report": len(sql("select name from tabReport where name=%s", [f"A2 import report {TAG}"])),
+            "ToDo with a live onerror": len(sql("select name from tabToDo where owner=%s and description like %s", [SM2, "%onerror%"]))}
+    info(f"A2_X04 imports by sm2: {res}; rows: {made}")
+    R.check("A2_X04_data_import_by_a_non_owner_cannot_insert_owner_only_or_live_html_rows", made, {"Translation": 0, "Report": 0, "ToDo with a live onerror": 0})
+
+
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-2 (RA-15): every ERPNext / Frappe method that returns a cost
+def _has_rate(text, rate):
+    import re as _re
+    return any(abs(float(x) - rate) < 0.006 for x in _re.findall(r"-?\d+(?:\.\d+)?", text or "") if len(x) < 18)
+
+
+def sec_cost2(secret):
+    comp = first("Company")
+    wh = first("Warehouse", f"where is_group=0 and company='{comp}'")
+    ic, rate, qty = f"A2-COST-{TAG}", 77.77, 5
+    grp = first("Item Group", "where is_group=0") or "All Item Groups"
+    S.post(f"{URL}/api/resource/Item", json={"item_code": ic, "item_name": ic, "item_group": grp, "stock_uom": "Nos", "is_stock_item": 1}, timeout=120)
+    se = S.post(f"{URL}/api/resource/Stock Entry", json={"stock_entry_type": "Material Receipt", "company": comp, "docstatus": 1,
+                                                          "items": [{"item_code": ic, "qty": qty, "basic_rate": rate, "t_warehouse": wh, "uom": "Nos", "conversion_factor": 1}]}, timeout=180)
+    sen = (se.json().get("data") or {}).get("name") if se.status_code < 400 else None
+    info(f"A2 cost probe: receipt {se.status_code} {sen}; warehouse {wh}")
+    if not sen:
+        R.not_tested("A2_I07_cost_methods", f"the probe receipt failed: {(se.text or '')[:200]}")
+        return
+    today = date.today().isoformat()
+    inc = json.dumps({"item_code": ic, "warehouse": wh, "posting_date": today, "posting_time": "23:59:00", "qty": -1, "voucher_type": "Sales Invoice", "voucher_no": "A2-X", "company": comp})
+    calls = {
+        "get_stock_balance with_valuation_rate": ("erpnext.stock.utils.get_stock_balance", {"item_code": ic, "warehouse": wh, "with_valuation_rate": 1}),
+        "get_incoming_rate": ("erpnext.stock.utils.get_incoming_rate", {"args": inc}),
+        "get_last_purchase_rate": ("erpnext.buying.doctype.purchase_order.purchase_order.get_last_purchase_rate", {"item_code": ic, "conversion_rate": 1}),
+        "show_stock_ledger_preview": ("erpnext.controllers.stock_controller.show_stock_ledger_preview", {"company": comp, "doctype": "Stock Entry", "docname": sen}),
+        "quick_stock_balance": ("erpnext.stock.doctype.quick_stock_balance.quick_stock_balance.get_stock_item_details", {"warehouse": wh, "date": today, "item": ic}),
+        "item_dashboard.get_data": ("erpnext.stock.dashboard.item_dashboard.get_data", {"item_code": ic, "warehouse": wh}),
+        "stock entry get_warehouse_details": ("erpnext.stock.doctype.stock_entry.stock_entry.get_warehouse_details",
+                                              {"args": json.dumps({"item_code": ic, "warehouse": wh, "posting_date": today, "posting_time": "23:59:00", "qty": -1, "company": comp})}),
+        "chart warehouse_wise_stock_value": ("erpnext.stock.dashboard_chart_source.warehouse_wise_stock_value.warehouse_wise_stock_value.get", {"filters": json.dumps({"company": comp})}),
+        "chart stock_value_by_item_group": ("erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get", {"filters": json.dumps({"company": comp})}),
+        "stock reco get_stock_balance_for": ("erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.get_stock_balance_for",
+                                             {"item_code": ic, "warehouse": wh, "posting_date": today, "posting_time": "23:59:00"}),
+    }
+    value = round(rate * qty, 2)
+    res, ctl = {}, {}
+    cash, bm = login(CASH), login(BM)
+    for label, (meth, data) in calls.items():
+        a = S.post(f"{URL}{M}{meth}", data=data, timeout=120)
+        ctl[label] = (a.status_code, _has_rate(a.text, rate) or _has_rate(a.text, value))
+        for who, s_ in (("cashier", cash), ("branch manager", bm)):
+            for form, url in (("v1", f"{URL}{M}{meth}"), ("v2", f"{URL}/api/v2/method/{meth}")):
+                r = s_.post(url, data=data, timeout=120)
+                res[f"{who} {label} {form}"] = _has_rate(r.text, rate) or _has_rate(r.text, value)
+                if res[f"{who} {label} {form}"]:
+                    info(f"A2 cost LEAK {who} {label} {form}: {r.status_code} {(r.text or '')[:200]}")
+    # the chart route of the desk (Dashboard Chart documents of ERPNext whose source is a stock value source)
+    for ch in sql("select name from `tabDashboard Chart` where source in ('Warehouse wise Stock Value', 'Stock Value by Item Group')"):
+        for who, s_ in (("cashier", cash), ("branch manager", bm)):
+            r = s_.post(f"{URL}{M}frappe.desk.doctype.dashboard_chart.dashboard_chart.get", data={"chart_name": ch["name"], "refresh": 1}, timeout=120)
+            res[f"{who} dashboard chart {ch['name']}"] = _has_rate(r.text, value)
+    # control: the stock QUANTITY stays readable where it was (get_stock_balance without the valuation)
+    q = cash.post(f"{URL}{M}erpnext.stock.utils.get_stock_balance", data={"item_code": ic, "warehouse": wh}, timeout=60)
+    info(f"A2 cost controls (Administrator: status, value seen): {ctl}; cashier quantity: {q.status_code} {(q.text or '')[:120]}")
+    R.check("A2_I07_control_administrator_reads_the_probe_cost", {k: v[1] for k, v in ctl.items() if k in ("get_stock_balance with_valuation_rate", "get_incoming_rate")},
+            {"get_stock_balance with_valuation_rate": True, "get_incoming_rate": True})
+    R.check("A2_I08_no_erpnext_method_shows_a_cashier_or_branch_manager_a_purchase_cost_or_stock_value", res, {k: False for k in res})
+    cen = bench_json("paris_erp.cost_guard.cost_census")
+    R.check("A2_I09_census_every_whitelisted_method_that_touches_a_cost_is_classified", empty_as(cen, {}).get("unclassified") if isinstance(cen, dict) else cen, [])
+
+
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-4 (OD-A2-3): the first-device enrolment code
+def sec_enrol(secret):
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 enrol start {TAG}"})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    since = bench("frappe.utils.now").strip('"')
+    binding_flag(1)
+    try:
+        out, enrol = open_window(f"TEST A2 enrolment window {TAG}")
+        st = bench_json("paris_erp.stepup.first_device_window_state")
+        res = {"the bench printed a one-time enrolment code": bool(enrol) and len(enrol) >= 10, "the window state never shows it": bool(enrol) and enrol not in json.dumps(st)}
+        victim_sess = login(OWNER)
+        thief = copy_of(victim_sess)
+        t1 = Device()
+        ph = reg_device(thief, t1, code(secret), "A2 thief")
+        res["a copy of the cookie with a phished code, no enrolment code"] = (ftag(ph), n_active())
+        wrong = [ftag(reg_device(copy_of(victim_sess), Device(), code(secret), "A2 thief", enrol="WRONG-" + secrets.token_hex(4))) for _ in range(2)]
+        res["two wrong enrolment codes"] = wrong
+        res["after three failures the window is closed"] = window_state()
+        res["the owner with the right enrolment code after that"] = ftag(reg_device(login(OWNER), Device(), code(secret), enrol=enrol))
+        R.check("A2_N01_inside_a_window_a_stolen_cookie_and_a_phished_code_cannot_enrol_without_the_bench_s_enrolment_code", res,
+                {"the bench printed a one-time enrolment code": True, "the window state never shows it": True,
+                 "a copy of the cookie with a phished code, no enrolment code": ("FIRST_DEVICE_WINDOW", 0), "two wrong enrolment codes": ["FIRST_DEVICE_WINDOW"] * 2,
+                 "after three failures the window is closed": False, "the owner with the right enrolment code after that": "FIRST_DEVICE_WINDOW"})
+        # N02 the owner enrols with the enrolment code; a row warns him at once; the enrolment is visible (state, device list); the code cannot be used again
+        _o, enrol2 = open_window(f"TEST A2 enrolment window 2 {TAG}")
+        own = login(OWNER)
+        d = Device()
+        ok = reg_device(own, d, code(secret), "A2 enrolled", enrol=enrol2)
+        why("enrol", ok)
+        st = bench_json("paris_erp.stepup.first_device_window_state")
+        alerts = [x for x in rows_since(since, event="first_device_enrolled") if d.kid in str(x.get("details") or "") + str(x.get("reason") or "")]
+        lst = signed(own, d, "POST", f"{URL}{M}paris_erp.stepup.list_devices")[0]
+        res = {"registered": (ok.status_code, n_active()), "owner alert row": bool(alerts) and alerts[0].get("sensitivity") == "owner",
+               "the window state shows the last enrolment": isinstance(st, dict) and d.kid in json.dumps(st.get("last_enrolment") or {}),
+               "the device list marks it enrolled in a window": d.kid in (lst.text or "") and "first_device_window" in (lst.text or ""),
+               "the enrolment code a second time": ftag(reg_device(login(OWNER), Device(), code(secret), enrol=enrol2))}
+        R.check("A2_N02_the_owner_enrols_with_the_enrolment_code_is_alerted_and_sees_the_enrolment", res,
+                {"registered": (200, 1), "owner alert row": True, "the window state shows the last enrolment": True, "the device list marks it enrolled in a window": True,
+                 "the enrolment code a second time": "DEVICE_PROOF_REQUIRED"})
+        # N03 a passkey enrols the same way (and needs the enrolment code too)
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 enrol passkey {TAG}"})
+        bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])
+        _o, enrol3 = open_window(f"TEST A2 enrolment window passkey {TAG}")
+        own = login(OWNER)
+        no = Passkey().register(own, code(secret))
+        yes = Passkey().register(login(OWNER), code(secret), extra={"enrolment_code": enrol3})
+        R.check("A2_N03_a_passkey_enrolment_also_needs_the_enrolment_code", {"without": (ftag(no)), "with": yes.status_code, "devices": n_active()},
+                {"without": "FIRST_DEVICE_WINDOW", "with": 200, "devices": 1})
+    finally:
+        binding_flag(0)
+        bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 enrol end {TAG}"})
+        bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+        unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-3 (OD-A2-2): page scripts and the WebCrypto key once a passkey exists
+# Tests written now; the server change waits for the owner's decision (coordinator, 3 Dec 2026). Until then these two checks are EXPECTED to FAIL.
+def sec_rc3(secret):
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 rc3 start {TAG}"})
+    bench("frappe.installer.update_site_config", args=["paris_webauthn_origin", URL.rstrip("/")])
+    own = login(OWNER)
+    pk = Passkey()
+    reg = pk.register(own, code(secret))
+    d = Device()
+    s = login(OWNER)
+    v, _h = pk_send(s, pk, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d.pub, "label": "A2 webcrypto next to a passkey"})
+    info(f"A2_K setup: passkey {reg.status_code}; WebCrypto key approved by the passkey {v.status_code}")
+    s2 = login(OWNER)
+    vv = signed(s2, d, "POST", VERIFY, data={"otp": code(secret)})[0]
+    g = signed(s2, d, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]
+    res = {"verify signed by the WebCrypto key": tagof(vv), "role grant signed by the WebCrypto key": tagof(g), "roles": roles_of(VICTIM)}
+    restore_victim()
+    R.check("A2_K01_once_a_passkey_exists_a_webcrypto_key_signs_no_security_action", res,
+            {"verify signed by the WebCrypto key": "DEVICE_PROOF_INVALID", "role grant signed by the WebCrypto key": "DEVICE_PROOF_INVALID", "roles": ["Sales User"]})
+    # K02 in the browser: the desk's WebCrypto key next to a passkey; a script in the page (as RC-1's would) tries to act after the owner's step-up
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        R.not_tested("A2_K02_browser", f"playwright is not available: {e}")
+        unbind()
+        return
+    out = {}
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch()
+            ctx = b.new_context()
+            ctx.request.post(f"{URL}/api/method/login", form={"usr": OWNER, "pwd": PW})
+            page = ctx.new_page()
+            page.goto(f"{URL}/app/todo", wait_until="domcontentloaded", timeout=120000)
+            page.wait_for_function("window.frappe && frappe.session && frappe.session.user && frappe.paris_device", timeout=120000)
+            pubk = page.evaluate("() => frappe.paris_device.request()")
+            ap = pk_send(login(OWNER), pk, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": pubk, "label": "A2 desk key next to a passkey"})[0]
+            page.evaluate("() => frappe.paris_device.activate()")
+            vv = page.evaluate("(o) => frappe.xcall('paris_erp.stepup.verify', {otp: o}).then(() => 'ok').catch(() => 'error')", code(secret))
+            act = page.evaluate("(a) => frappe.xcall('frappe.client.set_value', a).then(() => 'ok').catch(() => 'error')",
+                                {"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0})
+            out = {"desk key approved": ap.status_code, "step-up in the page": vv, "page script acts": act, "victim enabled": enabled_of(VICTIM)}
+            b.close()
+    finally:
+        restore_victim()
+        unbind()
+    info(f"A2_K02: {out}")
+    R.check("A2_K02_a_page_script_cannot_sign_a_security_action_silently_once_a_passkey_exists", {k: out.get(k) for k in ("page script acts", "victim enabled")},
+            {"page script acts": "error", "victim enabled": "1"})
+
+
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-5 (NF-1): Redis, key by key
+REDIS_SCAN = ("local out = {} for _, k in ipairs(redis.call('KEYS', '*')) do local t = redis.call('TYPE', k).ok "
+              "if t == 'string' then table.insert(out, k .. '=' .. redis.call('GET', k)) elseif t == 'hash' then for _, v in ipairs(redis.call('HGETALL', k)) do table.insert(out, k .. '=' .. v) end "
+              "elseif t == 'list' then for _, v in ipairs(redis.call('LRANGE', k, 0, -1)) do table.insert(out, k .. '=' .. v) end end end return out")
+
+
+def redis_dump():
+    text = ""
+    for svc in ("redis-cache", "redis-queue"):
+        rc, out = compose("exec", "-T", svc, "redis-cli", "--raw", "EVAL", REDIS_SCAN, "0")
+        text += out
+    return text
+
+
+def sec_redis(secret):
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 redis start {TAG}"})
+    dev = bind(secret)
+    own = login(OWNER)
+    c1 = code(secret)
+    v = verify(own, c1, dev)
+    hdr_url = f"{URL}/api/resource/User/{VICTIM}"
+    body = {"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]}
+    g, n = signed(own, dev, "PUT", hdr_url, json_=body)
+    restore_victim()
+    rec = bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST A2 redis recovery code {TAG}"})
+    rcode = rec.get("code") if isinstance(rec, dict) else None
+    secret_ = secret
+    time.sleep(2)
+    dump = redis_dump()
+    sid = own.cookies.get("sid") or "no-sid"
+    lines = dump.splitlines()
+    found = {"the owner's TOTP secret": secret_ in dump, "the recovery code": bool(rcode) and rcode in dump,
+             "the code he typed, as a form value": any(f"otp={c1}" in x or f'"otp": "{c1}"' in x or f"'otp': '{c1}'" in x for x in lines),
+             "a device proof header": f"v2.{dev.kid}." in dump if dev else None,
+             "the session id outside Frappe's session store and the step-up keys": [x.split("=", 1)[0][:80] for x in lines if sid in x and not any(k in x.split("=", 1)[0] for k in ("session", "paris_stepup_", "paris_nonce_rate", "paris_jobproof", "last_active", "user_"))][:5]}
+    info(f"A2_C07 redis: {len(lines)} values scanned; verify {v.status_code} grant {g.status_code}")
+    R.check("A2_C07_redis_holds_no_code_secret_recovery_code_or_proof_header", found,
+            {"the owner's TOTP secret": False, "the recovery code": False, "the code he typed, as a form value": False, "a device proof header": False,
+             "the session id outside Frappe's session store and the step-up keys": []})
+    del n
+    unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- Review C RC-5 (RA-5): owner jobs end to end (the plan's G02..G05, numbered G03..G06 here)
+def stop_workers():
+    compose("stop", "queue-short", "queue-long")
+
+
+def start_workers():
+    compose("start", "queue-short", "queue-long")
+    time.sleep(8)
+
+
+def bulk_disable(sess, dev):
+    data = {"doctype": "User", "action": "update", "docnames": json.dumps([VICTIM] * 25), "data": json.dumps({"enabled": 0})}
+    return signed(sess, dev, "POST", f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs", data=data)[0]
+
+
+def wait_victim(state, seconds=60):
+    for _ in range(seconds // 2):
+        if enabled_of(VICTIM) == state:
+            return True
+        time.sleep(2)
+    return enabled_of(VICTIM) == state
+
+
+def sec_jobs(secret):
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 jobs start {TAG}"})
+    dev = bind(secret)
+    if not dev:
+        R.check("A2_G03_device", False, True)
+        return
+    res = {}
+    # G03 positive control: the device-bound owner's signed bulk job runs
+    own = login(OWNER)
+    verify(own, code(secret), dev)
+    r = bulk_disable(own, dev)
+    res["G03 the owner's signed bulk job runs"] = (r.status_code, wait_victim("0"))
+    restore_victim()
+    # G04 the device is revoked between the enqueue and the run: the job does nothing
+    own = login(OWNER)
+    verify(own, code(secret), dev)
+    stop_workers()
+    try:
+        r = bulk_disable(own, dev)
+        dev2 = Device()
+        own2 = login(OWNER)
+        verify(own2, code(secret), dev)
+        signed(own2, dev, "POST", f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": dev2.pub, "label": "A2 second"})
+        signed(own2, dev2, "POST", f"{URL}{M}paris_erp.stepup.revoke_device", data={"kid": dev.kid, "otp": code(secret)})
+    finally:
+        start_workers()
+    res["G04 device revoked before the job ran"] = (r.status_code, not wait_victim("0", 40))
+    restore_victim()
+    # G05 the owner logs out between the enqueue and the run
+    own = login(OWNER)
+    verify(own, code(secret), dev2)
+    stop_workers()
+    try:
+        r = bulk_disable(own, dev2)
+        own.post(f"{URL}{M}logout", timeout=60)
+    finally:
+        start_workers()
+    res["G05 the session ended before the job ran"] = (r.status_code, not wait_victim("0", 40))
+    restore_victim()
+    # G06 the same proof token run twice (bench selftest of the execution check, with a live session)
+    own = login(OWNER)
+    st = bench_json("paris_erp.jobproof.selftest", args=[own.cookies.get("sid"), OWNER, dev2.kid])
+    res["G06 a proof token used a second time"] = (st.get("replay of the same proof") if isinstance(st, dict) else st)
+    R.check("A2_G03_G06_owner_jobs_run_only_with_a_live_device_bound_proof_once", res,
+            {"G03 the owner's signed bulk job runs": (200, True), "G04 device revoked before the job ran": (200, True), "G05 the session ended before the job ran": (200, True),
+             "G06 a proof token used a second time": [True, False]})
+    unbind()
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -1341,7 +1804,9 @@ def run():
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
-                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret))]
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret)),
+                ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)),
+                ("redis", lambda: sec_redis(secret)), ("jobs", lambda: sec_jobs(secret))]
     for name, fn in sections:
         if only and name not in only:
             continue
