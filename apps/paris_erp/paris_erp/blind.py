@@ -290,10 +290,11 @@ def guarded_names():
     names |= set(G.BALANCE_METHODS) | set(owner_guard.ACCOUNT_METHODS) | set(overrides.GUARDED) | {"frappe.desk.notifications.get_open_count", "frappe.client.get_count"}
     names |= set(G.DISPATCHER_METHODS) | set(G.BEFORE_REQUEST_DISPATCHERS)       # review 12 R12-2
     names |= set(G.ACCESS_WRAPPED) | {"frappe.core.doctype.user.user.update_password", "frappe.www.login.send_login_link", "frappe.www.login.login_via_key"}     # D-046 WP3
-    from paris_erp import capture_tools, cost_guard
+    from paris_erp import capture_tools, cost_guard, jobproof
 
     names |= set(capture_tools.CLOSED_METHODS) | set(capture_tools.OWNER_METHODS)          # D-057 NF-1
     names |= set(cost_guard.VALUATION_METHODS) | {cost_guard.ITEM_DETAILS}                 # D-057 RA-15
+    names |= set(jobproof.BULK_METHODS)                                                    # D-057 RA-5
     return names
 
 
@@ -833,6 +834,9 @@ def before_request():
             from paris_erp import cost_guard
 
             cost_guard.request_rule(user, method_of(path, fd), fd)                               # D-057 RA-15: the cost methods, every route form
+            from paris_erp import jobproof
+
+            jobproof.request_rule(user, method_of(path, fd))                                      # D-057 RA-5: the owner's bulk jobs need the device proof at enqueue
 
     def access():
         # D-046 WP3: for every user, Guest and Administrator included. It runs AFTER the PARIS rules above so that the more specific refusal (OWNER_ACCOUNT, COMPANY_FIGURES, ...) is the one that answers

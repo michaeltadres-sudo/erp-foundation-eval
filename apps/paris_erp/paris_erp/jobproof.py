@@ -47,8 +47,14 @@ def capture(method):
     if stepup.needed():
         return None
     rec = stepup._record("at") or {}
-    return {"user": frappe.session.user, "method": cstr(method), "sid": cstr(getattr(frappe.session, "sid", "")), "kid": rec.get("kid"), "secret_fp": _secret_fp(frappe.session.user),
-            "until": time.time() + stepup.window() + 5}
+    kid = None
+    if stepup.bound():
+        # D-057 RA-5 gap: once the owner has a device, the ENQUEUING request itself must carry a valid device proof of the device that signed the code
+        kid = stepup.proof_kid()
+        if not kid or rec.get("kid") != kid:
+            return None
+    return {"user": frappe.session.user, "method": cstr(method), "sid": cstr(getattr(frappe.session, "sid", "")), "kid": kid or rec.get("kid"), "secret_fp": _secret_fp(frappe.session.user),
+            "until": time.time() + stepup.window() + 5, "bound": bool(kid)}
 
 
 def _wrap(original):
@@ -126,6 +132,8 @@ def evaluate(rec, method, user):
         return False, "the session that enqueued the job has ended"
     if rec.get("kid") and rec["kid"] not in stepup.devices(user):
         return False, "the device that signed the step-up was revoked"
+    if not rec.get("kid") and stepup.devices(user):
+        return False, "enqueued without a device proof, and the owner now has a registered device"       # D-057 RA-5: a code-only proof is not honoured once bound
     if rec.get("secret_fp") != _secret_fp(user):
         return False, "the second factor was reset after the job was enqueued"
     return True, "ok"
@@ -209,3 +217,21 @@ def selftest(sid, user, kid=None):
         frappe.local.paris_jobproof_ok = None
         frappe.session.user = session_user
     return out
+
+
+# D-057 RA-5: the methods by which the owner starts work that runs later as him. Once he has a device, a request of his cookie session to one of these without a valid
+# device proof is refused at once (the desk signs and asks; a copy of his cookie has no key), instead of a job that would be refused later, silently.
+BULK_METHODS = frozenset({
+    "frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs", "frappe.desk.reportview.delete_items",
+    "frappe.core.doctype.data_import.data_import.form_start_import", "frappe.model.rename_doc.bulk_rename",
+})
+
+
+def request_rule(user, method):
+    from paris_erp import access_control as AC
+    from paris_erp import stepup
+
+    if method not in BULK_METHODS or not user or user == "Guest" or not AC._owner_himself() or AC.mode() != "enforce" or not stepup.bound():
+        return
+    if not stepup.proof_kid():
+        AC._refuse_direct("AC-JOB-PROOF", method, None, why="step-up required: a job of the owner is started only by a request signed by his device")
