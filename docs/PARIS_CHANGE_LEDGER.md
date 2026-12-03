@@ -198,6 +198,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 29 Nov 2026 | D-040: order confirmed; ARCH-4/5 moved to Build 2 |
 | 29 Nov 2026 | Ruleset protect-builds active on paris-integration and paris-build-* (verified) |
 | 30 Nov 2026 | R10-4 → D-041 design study (no implementation) |
+| 3 Dec 2026 | D-059: Administrator trusted and held only by Michael (Administrator-only attacks = accepted residual risk); single-branch pilot after A2 + review, plan to Michael first |
 | 3 Dec 2026 | PoC A2new: NEW-A2-1 PROVEN (Medium), NEW-A2-2 PROVEN (High), NEW-A2-3 PARIS IT attacks refused in enforce (Low); awaiting Michael |
 | 3 Dec 2026 | D-058: A2 owner decisions (recovery conditions, passkey, first device without IP as primary, eval: owner-only, authority 7 days, emergency switches redesign); PoCs for NEW-A2-1/2 and PARIS IT test approved; binding stays OFF until recovery approved |
 | 3 Dec 2026 | D-057: Repair Round A2 approved with 11 conditions; started |
