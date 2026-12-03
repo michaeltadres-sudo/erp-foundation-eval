@@ -374,7 +374,7 @@ def _failkey(user):
     return frappe.cache.make_key(f"paris_stepup_failn:{user}")
 
 
-MAX_SESSION_FAILS = 3
+MAX_SESSION_FAILS = 4        # attempts judged per session in ten minutes (the per-user lock is 5): one session alone never reaches it
 
 
 def _sess_failkey():

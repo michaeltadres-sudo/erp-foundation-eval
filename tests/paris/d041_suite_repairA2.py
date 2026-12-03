@@ -89,6 +89,15 @@ def why(label, r):
         info(f"{label}: HTTP {r.status_code} {(r.text or '')[:300]!r}")
 
 
+def empty_as(value, default):
+    """bench execute prints nothing for an empty list / dict / None (d041_fixtures.bench then answers rc=0): read it as the empty value."""
+    if isinstance(value, dict) and str(value.get("unparsed", "")).startswith("rc="):
+        return default
+    if isinstance(value, str) and value.startswith("rc="):
+        return default
+    return value
+
+
 def truth(out):
     return "true" if str(out).strip().strip('"').lower() == "true" else "false"
 
@@ -243,7 +252,7 @@ def setup():
 # ---------------------------------------------------------------------------------------------------------------- smoke (also run by the drill after the restore)
 def sec_smoke():
     r = S.get(f"{URL}{M}frappe.recorder.get", timeout=60)
-    cen = bench_json("paris_erp.access_control.code_census")
+    cen = empty_as(bench_json("paris_erp.access_control.code_census"), {})
     ps = bench("frappe.db.get_value", args=["Property Setter", {"doc_type": "Item", "field_name": "last_purchase_rate", "property": "permlevel"}, "value"]).strip('"')
     R.check("A2_S01_smoke_recorder_closed_census_classified_cost_field_hidden",
             {"Administrator recorder.get": tagof(r), "unclassified": (cen or {}).get("unclassified") if isinstance(cen, dict) else cen, "Item.last_purchase_rate permlevel": ps},
@@ -284,7 +293,7 @@ def sec_nf1(secret):
     v = verify(a, c)
     a.post(f"{URL}/api/resource/ToDo", json={"description": f"A2 rec {TAG}"}, timeout=60)
     time.sleep(2)
-    stored = bench_json("frappe.recorder.export_data")
+    stored = empty_as(bench_json("frappe.recorder.export_data"), [])
     flag = bench("frappe.cache.get_value", args=["recorder-intercept"])
     sid = a.cookies.get("sid")
     text = json.dumps(stored, default=str) if isinstance(stored, (list, dict)) else str(stored)
@@ -343,7 +352,7 @@ def sec_scan(secret):
         for i, h in enumerate(headers):
             if h:
                 needles[f"proof header {i + 1}"] = h
-        hits = bench_json("paris_erp.capture_tools.secret_scan", args=[needles])
+        hits = empty_as(bench_json("paris_erp.capture_tools.secret_scan", args=[needles]), {})
         R.check("A2_C05_an_error_log_of_the_code_check_holds_no_code",
                 {"fault answered": r1.status_code >= 500, "error log written": bool(err), "code masked": masked}, {"fault answered": True, "error log written": True, "code masked": True})
         R.check("A2_C06_the_owner_s_codes_session_id_and_proof_headers_are_stored_nowhere_but_the_session_table",
@@ -495,7 +504,7 @@ def sec_nf4(secret):
     R.check("A2_F04_control_the_owner_with_his_code_shares_read_only_and_it_is_a_row", {"status": r.status_code, "row": bool(rows)}, {"status": 200, "row": True})
     never = {u: truth(bench("paris_erp.capabilities.has_capability", args=[u, "PUR-SHARE", {}])) for u in (SM2, CASH, "Administrator")}
     R.check("A2_F05_the_never_list_never_passes", never, {SM2: "false", CASH: "false", "Administrator": "false"})
-    legacy = {k: bench("paris_erp.capabilities.canonical", args=[k]).strip('"') for k in ("cashier.link_pos", "purchase.share_ro", "stock.export", "nonsense.x")}
+    legacy = {k: empty_as(bench("paris_erp.capabilities.canonical", args=[k]).strip('"'), "None") for k in ("cashier.link_pos", "purchase.share_ro", "stock.export", "nonsense.x")}
     R.check("A2_F06_legacy_capability_ids_map_to_the_PERM_1_ids", legacy, {"cashier.link_pos": "CASH-LINK", "purchase.share_ro": "PUR-SHARE", "stock.export": "STK-EXPORT", "nonsense.x": "None"})
 
 
@@ -621,7 +630,7 @@ CODE_DOCS = {
                            "web_form_fields": [{"fieldname": "description", "fieldtype": "Text Editor", "label": "D"}]},
     "Dashboard Chart (custom)": lambda n: {"doctype": "Dashboard Chart", "chart_name": n, "chart_type": "Custom", "source": "Warehouse wise Stock Value", "type": "Bar"},
     "Number Card (custom)": lambda n: {"doctype": "Number Card", "label": n, "type": "Custom", "method": "frappe.ping"},
-    "DocType Layout": lambda n: {"doctype": "DocType Layout", "document_type": "ToDo", "route": "a2-" + n.lower().replace(" ", "-"), "client_script": "console.log(1)"},
+    "DocType Layout": lambda n: {"doctype": "DocType Layout", "name": n, "document_type": "ToDo", "route": "a2-" + n.lower().replace(" ", "-"), "client_script": "console.log(1)"},
     "Website Script": None, "Navbar Settings": None, "Website Settings": None,
 }
 SINGLE_EDITS = {"Website Script": {"javascript": "console.log('a2')"}, "Website Settings": {"head_html": "<script>1</script>"}, "Navbar Settings": {"announcement_widget": "<b>a2</b>"}}
@@ -645,7 +654,8 @@ def sec_nf3(secret):
             why(f"NF3 {who} {label}", r)
     R.check("A2_E02_a_non_owner_cannot_save_a_code_bearing_document", res, {k: "ACCESS_OWNER_ONLY" for k in res})
     plain = sm2.post(f"{URL}/api/resource/Dashboard Chart", json={"doctype": "Dashboard Chart", "chart_name": f"A2 plain {TAG}", "chart_type": "Count", "document_type": "ToDo",
-                                                                  "based_on": "creation", "timespan": "Last Year", "time_interval": "Monthly", "type": "Line", "timeseries": 1}, timeout=60)
+                                                                  "based_on": "creation", "timespan": "Last Year", "time_interval": "Monthly", "type": "Line", "timeseries": 1,
+                                                                  "filters_json": "[]"}, timeout=60)
     if plain.status_code < 400:
         bench("frappe.delete_doc", args=["Dashboard Chart", f"A2 plain {TAG}"], kwargs={"force": 1, "ignore_permissions": 1})
     why("NF3 plain chart", plain)
@@ -675,7 +685,7 @@ def sec_low(secret):
     [t.join() for t in th]
     other = login(OWNER)
     v = other.post(VERIFY, data={"otp": code(secret)}, timeout=60)
-    R.check("A2_J01_one_session_cannot_reach_the_owner_s_lock_his_other_session_still_verifies", {"judged": out.count("BAD") <= 3, "other session": v.status_code}, {"judged": True, "other session": 200})
+    R.check("A2_J01_one_session_cannot_reach_the_owner_s_lock_his_other_session_still_verifies", {"judged": out.count("BAD") <= 4, "other session": v.status_code}, {"judged": True, "other session": 200})
     bench("paris_erp.stepup.reset_attempts", args=[OWNER])
     lt = bench_json("paris_erp.access_control.list_tokens")
     ls = bench_json("paris_erp.access_control.list_scripts")

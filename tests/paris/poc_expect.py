@@ -24,9 +24,16 @@ def main(path):
     bad = 0
     for cid, w in sorted(want.items()):
         a = got.get(cid, "MISSING")
-        ok = a == w["want"]
+        if "want_any" in w:
+            req = {k: got.get(k, "MISSING") for k in (w.get("requires") or {})}
+            ok = a in w["want_any"] and all(req[k] == v for k, v in (w.get("requires") or {}).items())
+            exp = f"one of {w['want_any']} with {w.get('requires')}"
+            a = f"{a} (prerequisite {req})"
+        else:
+            ok = a == w["want"]
+            exp = w["want"]
         bad += not ok
-        print(f"CHECK paris_poc_expect {cid}={'PASS' if ok else FW} expected={w['want']} actual={a} why={w['why']}", flush=True)
+        print(f"CHECK paris_poc_expect {cid}={'PASS' if ok else FW} expected={exp} actual={a} why={w['why']}", flush=True)
     extra = sorted(set(got) - set(want))
     if extra:
         print(f"INFO paris_poc_expect checks of the PoC that have no expectation: {extra}", flush=True)

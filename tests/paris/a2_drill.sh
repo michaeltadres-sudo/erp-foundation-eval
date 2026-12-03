@@ -8,7 +8,8 @@
 # Every result line is "CHECK paris_a2_drill <id>=PASS|<the word in $FW>"; the word of a failure is never written literally in this file (the workflow sets FW).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-COMPOSE="docker compose -f frappe_docker/pwd.yml"
+COMPOSE="docker compose -f $PWD/frappe_docker/pwd.yml"
+export COMPOSE                    # the suites of the base commit run from their own folder: they find the containers through this (d041_fixtures.compose)
 FW=${FW:-FAIL}
 DBPW=admin                       # the CI MariaDB root password of the pinned frappe_docker pwd.yml (test only)
 B=/home/frappe/frappe-bench
@@ -84,7 +85,7 @@ rollback_restore_forward() {
   $COMPOSE exec -T backend bench --site frontend execute frappe.installer.update_site_config --args "['paris_stepup_window', 300]" > /dev/null 2>&1
   bx paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI A2 drill: the d4189bf repair round A suite after the rollback'}" > /dev/null
   rc_suite=0
-  ( cd "$BASE_DIR" && RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,ra7,ra8,ra6,cap,ra10,ra11" python3 tests/paris/d041_suite_repairA.py ) | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
+  RA_SECTIONS="ra134,ra2,ra9,ra12,ra13,ra7,ra8,ra6,cap,ra10,ra11" python3 "$BASE_DIR/tests/paris/d041_suite_repairA.py" | sed 's/^CHECK paris_d041_repairA /CHECK paris_a2_drill_rollback_repairA /; s/^RESULT paris_d041_repairA /RESULT paris_a2_drill_rollback_repairA /' || rc_suite=1
   [ "$rc_suite" = 0 ] || RC=1
   # (2) the pre-A2 backup restored over the site (with the d4189bf code that made it)
   $COMPOSE exec -T backend bench --site frontend restore $KEEP --db-root-username root --db-root-password $DBPW --force > /tmp/a2restore2.log 2>&1 || tail -20 /tmp/a2restore2.log
@@ -95,7 +96,7 @@ rollback_restore_forward() {
   after=$(fingerprint frontend)
   check restore_over_the_site_gives_back_the_pre_A2_state "$([ "$after" = "$(cat /tmp/a2pre.fingerprint)" ] && echo 0 || echo 1)" "$(cat /tmp/a2pre.fingerprint)" "$after"
   rc_suite=0
-  ( cd "$BASE_DIR" && python3 tests/paris/d041_wp3_step0.py ) | sed 's/^CHECK paris_d041_wp3_step0 /CHECK paris_a2_drill_restored_step0 /; s/^CHECK \([a-z0-9_]*\) /CHECK paris_a2_drill_restored_\1 /' || rc_suite=1
+  python3 "$BASE_DIR/tests/paris/d041_wp3_step0.py" | sed 's/^CHECK paris_d041_wp3_step0 /CHECK paris_a2_drill_restored_step0 /; s/^RESULT paris_d041_wp3_step0 /RESULT paris_a2_drill_restored_step0 /' || rc_suite=1
   [ "$rc_suite" = 0 ] || RC=1
   # (3) forward again: the code under test on the restored site
   bash scripts/app_runtime.sh apps/paris_erp paris_erp 2>&1 | tail -6 | sed 's/^/INFO paris_a2_drill forward install: /'

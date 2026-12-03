@@ -4,24 +4,45 @@
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_audit_admin_grant_is_in_the_audit_log_and_sealed": {
-  "want": "PROVEN",
-  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+  "requires": {
+   "RA14_audit_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_admin_grant_lets_BR4_manager_post_a_BR5_cash_out": {
   "want": "NOT-PROVEN",
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_audit_admin_grant_widens_BR4_manager_reads_of_BR5_documents": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_audit_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_admin_non_owner_creates_an_enabled_branch_authority": {
-  "want": "PROVEN",
-  "why": "audit mode refuses nothing (the row is created and flagged would_refuse); the use-time check makes it grant nothing (see grant_lets...)"
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: a non-owner's enabled authority is not created (enforce: the registry rule refuses it; audit mode too: an enabled authority needs a short valid_until, which the PoC body does not send)"
  },
  "RA14_audit_admin_non_owner_deletes_own_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_audit_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_admin_non_owner_deletes_owner_made_authority": {
   "want": "NOT-PROVEN",
@@ -36,24 +57,45 @@
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_audit_sm2_grant_is_in_the_audit_log_and_sealed": {
-  "want": "PROVEN",
-  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+  "requires": {
+   "RA14_audit_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_sm2_grant_lets_BR4_manager_post_a_BR5_cash_out": {
   "want": "NOT-PROVEN",
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_audit_sm2_grant_widens_BR4_manager_reads_of_BR5_documents": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_audit_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_sm2_non_owner_creates_an_enabled_branch_authority": {
-  "want": "PROVEN",
-  "why": "audit mode refuses nothing (the row is created and flagged would_refuse); the use-time check makes it grant nothing (see grant_lets...)"
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: a non-owner's enabled authority is not created (enforce: the registry rule refuses it; audit mode too: an enabled authority needs a short valid_until, which the PoC body does not send)"
  },
  "RA14_audit_sm2_non_owner_deletes_own_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_audit_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_audit_sm2_non_owner_deletes_owner_made_authority": {
   "want": "NOT-PROVEN",
@@ -64,28 +106,56 @@
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_enforce_admin_access_guard_neither_refuses_nor_flags_the_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_admin_grant_is_in_the_audit_log_and_sealed": {
-  "want": "PROVEN",
-  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+  "requires": {
+   "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_admin_grant_lets_BR4_manager_post_a_BR5_cash_out": {
   "want": "NOT-PROVEN",
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_enforce_admin_grant_widens_BR4_manager_reads_of_BR5_documents": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": {
   "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "why": "D-057 RA-14: a non-owner's enabled authority is not created (enforce: the registry rule refuses it; audit mode too: an enabled authority needs a short valid_until, which the PoC body does not send)"
  },
  "RA14_enforce_admin_non_owner_deletes_own_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_admin_non_owner_deletes_owner_made_authority": {
   "want": "NOT-PROVEN",
@@ -96,28 +166,56 @@
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_enforce_sm2_access_guard_neither_refuses_nor_flags_the_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_sm2_grant_is_in_the_audit_log_and_sealed": {
-  "want": "PROVEN",
-  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+  "requires": {
+   "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_sm2_grant_lets_BR4_manager_post_a_BR5_cash_out": {
   "want": "NOT-PROVEN",
   "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
  },
  "RA14_enforce_sm2_grant_widens_BR4_manager_reads_of_BR5_documents": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": {
   "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "why": "D-057 RA-14: a non-owner's enabled authority is not created (enforce: the registry rule refuses it; audit mode too: an enabled authority needs a short valid_until, which the PoC body does not send)"
  },
  "RA14_enforce_sm2_non_owner_deletes_own_grant": {
-  "want": "NOT-PROVEN",
-  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+  "requires": {
+   "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": "NOT-PROVEN"
+  },
+  "want_any": [
+   "INCONCLUSIVE",
+   "MISSING",
+   "NOT-PROVEN"
+  ],
+  "why": "no non-owner grant exists to measure (the creates check of this phase is NOT-PROVEN, required below); the use-time rules are measured by A2_H03..H08"
  },
  "RA14_enforce_sm2_non_owner_deletes_owner_made_authority": {
   "want": "NOT-PROVEN",
