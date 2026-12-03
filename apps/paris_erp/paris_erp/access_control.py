@@ -223,6 +223,63 @@ def code_census():
     return out
 
 
+# D-058 (OD-A2-4): code that runs on the owner's screen through the form definition itself: desk expressions (eval: / fn:) in the depends_on family, the HTML of an
+# HTML field, HTML in a label or description. Property Setters and Custom Fields carrying it (on ANY doctype) and DocTypes whose fields carry it are the owner's alone.
+EXPR_PROPS = ("depends_on", "mandatory_depends_on", "read_only_depends_on", "collapsible_depends_on")
+SCREEN_RULES = ("AC-CUSTOM-PROPERTY-SETTER", "AC-CUSTOM-CUSTOM-FIELD", "AC-DOCTYPE-PERMS")
+
+
+def _is_expr(value):
+    v = cstr(value).strip().lower()
+    return v.startswith("eval:") or v.startswith("fn:")
+
+
+def _field_has_screen_code(df):
+    """df: a dict-like field definition (DocField / Custom Field row)."""
+    if any(_is_expr(df.get(p)) for p in EXPR_PROPS):
+        return True
+    if cstr(df.get("fieldtype")) == "HTML" and cstr(df.get("options")).strip():
+        return True
+    return any("<" in cstr(df.get(p)) for p in ("label", "description"))
+
+
+def screen_code(doc):
+    """True when this Property Setter / Custom Field / DocType carries code run on the screen of whoever opens the form."""
+    dt = doc.doctype
+    if dt == "Custom Field":
+        return _field_has_screen_code(doc)
+    if dt == "Property Setter":
+        prop, val = cstr(doc.get("property")), doc.get("value")
+        if prop in EXPR_PROPS and _is_expr(val):
+            return True
+        if prop in ("label", "description") and "<" in cstr(val):
+            return True
+        if prop == "options" and cstr(val).strip() and doc.get("doc_type") and doc.get("field_name"):
+            try:
+                df = frappe.get_meta(doc.doc_type).get_field(doc.field_name)
+            except Exception:  # noqa: BLE001  (an unknown target: treated as code, fail closed)
+                return True
+            return bool(df) and df.fieldtype == "HTML"
+        return False
+    if dt == "DocType":
+        return any(_field_has_screen_code(f) for f in (doc.get("fields") or []))
+    return False
+
+
+def _doctype_screen_code_changed(doc):
+    """D-058: a DocType save that adds or changes screen code in its fields (compared with the stored DocField rows)."""
+    if doc.is_new():
+        return screen_code(doc)
+    cols = ["fieldname", "fieldtype", "options", "label", "description"] + list(EXPR_PROPS)
+    stored = {r.fieldname: r for r in frappe.get_all("DocField", filters={"parent": doc.name, "parenttype": "DocType"}, fields=cols, ignore_permissions=True, limit_page_length=0)}
+    for f in doc.get("fields") or []:
+        if _field_has_screen_code(f):
+            old = stored.get(f.get("fieldname"))
+            if old is None or any(cstr(old.get(c)) != cstr(f.get(c)) for c in cols):
+                return True
+    return False
+
+
 def enforced(rule, doc=None):
     """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1), plus a
     document that carries code run in a browser (D-057 NF-3)."""
@@ -230,6 +287,8 @@ def enforced(rule, doc=None):
         return True
     if doc is not None and rule.doctype in REG.CODE_BEARING and code_bearing(doc):
         return True
+    if doc is not None and rule.rule_id in SCREEN_RULES and screen_code(doc):
+        return True             # D-058 (OD-A2-4)
     if rule.rule_id in ("AC-OAUTH-TOKEN", "AC-OAUTH-CODE") and doc is not None:
         return _token_is_sensitive(doc)             # RA-7: the rule follows the TARGET account, not the route
     field = PROTECTED_CUSTOMISATION.get(rule.rule_id)
@@ -434,6 +493,8 @@ def delta(doc, event, rule):
         ch = ch + _single_tables_changed(doc)
     if kind in ("role", "children", "fields", "settings", "doctype"):
         ch = [f for f in ch if f in rule.fields]
+    if rule.rule_id == "AC-DOCTYPE-PERMS" and "fields" not in ch and _doctype_screen_code_changed(doc):
+        ch = ch + ["fields"]        # D-058: new or changed screen code in the fields of a DocType
     if kind == "docshare":
         return ("update", ch) if ch else None
     if kind == "import":
