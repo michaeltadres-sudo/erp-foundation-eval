@@ -1265,7 +1265,8 @@ def C09_cross_branch_approval_only_with_an_explicit_authority():
     auth = ra.json()["data"]["name"] if st < 400 else None
     t["owner_creates_it_disabled"] = (st, get_doc("PARIS Branch Authority", auth)["enabled"] if auth else txt[:120])
     t["disabled_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
-    t["owner_enables"] = put_as(OWN, f"PARIS Branch Authority/{auth}", {"enabled": 1}) if auth else None
+    # D-057 RA-14 policy edit (old: {"enabled": 1}; new: a short valid_until is required while enabled): the owner enables it for one week
+    t["owner_enables"] = put_as(OWN, f"PARIS Branch Authority/{auth}", {"enabled": 1, "valid_until": str(datetime.date.today() + datetime.timedelta(days=7))}) if auth else None
     t["manager_edits_own_authority"] = denied(put_as(M1, f"PARIS Branch Authority/{auth}", {"valid_until": "2099-12-31"})) if auth else None
     t["enabled_authority"] = out(api("approve_cash_move", sess=M1, cash_move=name))
     t["logged"] = [(x["event"], x["user"], x["branch"], x["reason"]) for x in audit_logs(reference_name=name or "-")]
