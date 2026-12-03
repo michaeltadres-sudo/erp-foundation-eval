@@ -1060,7 +1060,7 @@ def passkey_browser(secret):
             cdp.send("WebAuthn.setUserVerified", {"authenticatorId": auth, "isUserVerified": False})
             nv = page.evaluate(SEND, ["frappe.client.set_value", form])
             info(f"A2_P05 without user verification: {nv[:160]!r}")
-    res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
+            res["without user verification"] = (nv[:3] != "200", enabled_of(VICTIM))
             restore_victim()
             b.close()
     finally:
