@@ -66,6 +66,8 @@ _ACCESS = [
     ("Data Import", "AC-DATA-IMPORT", "import", "access_change", ("validate",), ()),
     # D-057 RA-14: an exceptional cross-branch cash authority is a grant of rights: the designated owner's alone (with his code, and his device once he has one)
     ("PARIS Branch Authority", "AC-BRANCH-AUTHORITY", "any", "access_change", ALL, ()),
+    # D-062 (NEW-A2-1): a figures grant opens a branch's sales figures: the owner's alone through the same proof path (code, passkey once bound, job proof)
+    ("PARIS Figures Grant", "AC-FIGURES-GRANT", "any", "access_change", ALL, ()),
 ]
 _SETTINGS = [
     ("System Settings", "AC-SYSTEM-SETTINGS", "settings", "security_setting_change", ("validate",), SYSTEM_SETTINGS_SECURITY_FIELDS),

@@ -236,11 +236,13 @@ def has_figures_grant(user):
     # is not a grant. A row without the recorded creation time (made before this rule) is not a grant until the owner grants again.
     if not user or not frappe.db.table_exists("PARIS Figures Grant"):
         return False
-    row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation"], as_dict=True)
+    row = frappe.db.get_value("PARIS Figures Grant", user, ["user", "user_creation", "valid_until"], as_dict=True)
     from paris_erp import owner
 
     if not row or not owner.same_user(row.user, user) or not row.user_creation:       # R12-1: the id as the database matches it
         return False
+    if row.valid_until and frappe.utils.getdate(row.valid_until) < frappe.utils.getdate(frappe.utils.nowdate()):
+        return False                                                                  # D-060 / D-062: the duration the owner chose has passed
     return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
 
 

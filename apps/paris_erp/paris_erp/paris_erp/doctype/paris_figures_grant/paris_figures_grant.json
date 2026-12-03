@@ -10,7 +10,9 @@
   "reason",
   "granted_by",
   "granted_on",
-  "user_creation"
+  "user_creation",
+  "duration",
+  "valid_until"
  ],
  "fields": [
   {
@@ -48,6 +50,20 @@
    "fieldtype": "Datetime",
    "label": "User record created (تاريخ إنشاء المستخدم)",
    "read_only": 1
+  },
+  {
+   "fieldname": "duration",
+   "fieldtype": "Select",
+   "label": "Duration",
+   "options": "No end date\nOne week\nOne month\nThree months\nUntil a date",
+   "default": "No end date",
+   "description": "D-060: the owner chooses how long this grant lasts (week, month, three months, a chosen date, or no end date)."
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "Valid until",
+   "description": "Set by the server from the duration (or the chosen date). After this date the grant opens nothing."
   }
  ],
  "is_submittable": 0,
