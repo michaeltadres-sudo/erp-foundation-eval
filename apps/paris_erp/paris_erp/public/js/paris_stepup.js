@@ -124,6 +124,16 @@
 			return ["wa1", rec.kid, ch.nonce, b64u(r.authenticatorData), b64u(r.clientDataJSON), b64u(r.signature)].join(".");
 		});
 	}
+	// review C RC-5: before the passkey is asked, the owner sees WHICH operation it will sign (method, path with the query, the body), and confirms it
+	function confirmOperation(method, url, data) {
+		return new Promise(function (resolve, reject) {
+			var body = typeof data === "string" ? data : "";
+			try { body = decodeURIComponent(body.replace(/\+/g, " ")); } catch (e) { /* shown as sent */ }
+			var html = '<div class="paris-pending-op"><p>' + __("Your passkey will sign this operation, and only this one:") + "</p><pre style=\"white-space: pre-wrap\">" +
+				frappe.utils.escape_html(method.toUpperCase() + " " + targetOf(url)) + "\n" + frappe.utils.escape_html(body.slice(0, 600)) + "</pre></div>";
+			frappe.confirm(html, function () { resolve(); }, function () { reject(new Error("cancelled")); });
+		});
+	}
 	// one request with the passkey: sent, and when refused with an operation-bound nonce, signed and sent ONCE more
 	function passkeySend(method, url, data) {
 		function raw(header) {
@@ -340,7 +350,9 @@
 		var ch = proofChallengeOf(text);
 		if (isPasskey() && ch && !settings.paris_passkey_signed) {
 			// the step-up window may be open already: the passkey signs this operation and it is sent once more (refused again: the code prompt below)
-			passkeyProof(settings.type || "GET", settings.url, settings.data, ch).then(function (h) {
+			confirmOperation(settings.type || "GET", settings.url, settings.data).then(function () {
+				return passkeyProof(settings.type || "GET", settings.url, settings.data, ch);
+			}).then(function (h) {
 				$.ajax($.extend({}, settings, { paris_passkey_signed: true, headers: $.extend({}, settings.headers || {}, { "X-Paris-Proof": h }) }));
 			}, function () { frappe.msgprint(__("The passkey did not sign (cancelled or not available).")); });
 			return;
@@ -361,7 +373,9 @@
 					passkeySend("POST", "/api/method/paris_erp.stepup.verify", $.param({ otp: values.otp, purpose: purpose || "" })).then(function (x) {
 						asking = false;
 						if (x.status !== 200) { frappe.msgprint(__("The code or the passkey was refused.")); return; }
-						return passkeyProof(settings.type || "GET", settings.url, settings.data, ch).then(function (h) {
+						return confirmOperation(settings.type || "GET", settings.url, settings.data).then(function () {
+							return passkeyProof(settings.type || "GET", settings.url, settings.data, ch);
+						}).then(function (h) {
 							$.ajax($.extend({}, settings, { paris_stepup_retried: true, paris_passkey_signed: true, headers: $.extend({}, settings.headers || {}, { "X-Paris-Proof": h }) }));
 						});
 					}).catch(function () { asking = false; });
