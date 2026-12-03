@@ -18,7 +18,7 @@ import unicodedata
 
 import frappe
 from frappe import _
-from frappe.utils import cstr
+from frappe.utils import cint, cstr
 
 from paris_erp import access_registry as REG
 from paris_erp import audit_log, owner_guard
@@ -162,9 +162,72 @@ def _auth_method():
     return audit_log.auth_method()
 
 
+def _cv(doc, field):
+    """The new value, or the stored one for a delete."""
+    v = doc.get(field)
+    if v in (None, "") and not doc.is_new():
+        v = owner_guard.stored_row(doc.doctype, doc.name).get(field)
+    return v
+
+
+def workspace_has_code(doc):
+    return bool(cint(_cv(doc, "public"))) or "custom_block" in cstr(_cv(doc, "content")) or "custom_block" in cstr(owner_guard.stored_row(doc.doctype, doc.name).get("content") if not doc.is_new() else "")
+
+
+def chart_has_code(doc):
+    return cstr(_cv(doc, "chart_type")) == "Custom" or cstr(_cv(doc, "custom_options")).strip() not in ("", "{}", "null")
+
+
+def dashboard_has_code(doc):
+    return cstr(_cv(doc, "chart_options")).strip() not in ("", "{}", "null")
+
+
+def card_has_code(doc):
+    return cstr(_cv(doc, "type")) == "Custom"
+
+
+def code_bearing(doc):
+    """D-057 NF-3: the document carries code / HTML run in a browser (access_registry.CODE_BEARING)."""
+    if doc is None or doc.doctype not in REG.CODE_BEARING:
+        return False
+    cond = REG.CODE_BEARING[doc.doctype]
+    return True if cond is None else bool(globals()[cond](doc))
+
+
+def code_census():
+    """Bench / CI: every doctype of the installed meta with a Code / HTML Editor field or an unfiltered (ignore_xss_filter) field, and the list it is in. A doctype in no list
+    is returned under "unclassified" (the Upgrade Gate fails on it). Child tables are reported with their parent doctype."""
+    out = {"code_bearing": [], "inert": [], "wp6": [], "od_a2_4": [], "enforced_elsewhere": [], "unclassified": []}
+    for dt in frappe.get_all("DocType", filters={"istable": 0}, pluck="name", limit_page_length=0):
+        try:
+            meta = frappe.get_meta(dt)
+        except Exception:  # noqa: BLE001
+            continue
+        tables = [meta] + [frappe.get_meta(df.options) for df in meta.get_table_fields() if df.options]
+        hit = [f"{m.name}.{df.fieldname}" for m in tables for df in m.fields if df.fieldtype in ("Code", "HTML Editor") or df.get("ignore_xss_filter")]
+        if not hit:
+            continue
+        if dt in REG.CODE_BEARING:
+            out["code_bearing"].append(dt)
+        elif dt in ("Client Script", "Server Script"):
+            out["enforced_elsewhere"].append(dt)
+        elif dt in REG.CODE_INERT or dt.startswith("PARIS "):
+            out["inert"].append(dt)
+        elif dt in REG.CODE_WP6:
+            out["wp6"].append(dt)
+        elif dt in REG.CODE_OD_A2_4 or dt == "DocType":
+            out["od_a2_4"].append(dt)
+        else:
+            out["unclassified"].append({"doctype": dt, "fields": hit[:8]})
+    return out
+
+
 def enforced(rule, doc=None):
-    """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1)."""
+    """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1), plus a
+    document that carries code run in a browser (D-057 NF-3)."""
     if rule.rule_id in ENFORCED:
+        return True
+    if doc is not None and rule.doctype in REG.CODE_BEARING and code_bearing(doc):
         return True
     if rule.rule_id in ("AC-OAUTH-TOKEN", "AC-OAUTH-CODE") and doc is not None:
         return _token_is_sensitive(doc)             # RA-7: the rule follows the TARGET account, not the route

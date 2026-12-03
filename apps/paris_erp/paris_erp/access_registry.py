@@ -79,7 +79,10 @@ _CUSTOMISATION = [(dt, "AC-CUSTOM-" + dt.upper().replace(" ", "-"), "any", "cust
     "Server Script", "Client Script", "Custom Field", "Property Setter", "Print Format", "Letter Head", "Notification", "Webhook", "Email Template",
     "Address Template", "Terms and Conditions", "Report", "Auto Email Report", "Scheduled Job Type", "Workflow", "Workspace", "Custom HTML Block", "Web Page",
     "Web Form", "Website Settings", "Website Script", "Website Theme", "Translation", "Log Settings", "Package Import", "Module Def", "Deleted Document",
-    "Transaction Deletion Record", "Flow Tool", "Flow Agent", "Flow Skill", "Flow Trigger")]
+    "Transaction Deletion Record", "Flow Tool", "Flow Agent", "Flow Skill", "Flow Trigger",
+    # D-057 NF-3: the other doctypes whose documents carry code or HTML run in the desk / website origin (census of the installed meta, tests/paris/d041_suite_repairA2.py)
+    "Dashboard Chart", "Number Card", "Dashboard", "DocType Layout", "Web Template", "Form Tour", "Navbar Settings", "Studio Page", "Studio Component",
+    "Print Format Field Template", "Print Style", "Website Slideshow")]
 
 REGISTRY_ROWS = _ACCESS + _SETTINGS + _CUSTOMISATION
 TEMPLATE_DOCTYPES = ("Print Format", "Letter Head", "Email Template", "Address Template", "Terms and Conditions", "Notification", "Web Page", "Web Form")
@@ -88,3 +91,25 @@ CODE_DOCTYPES = ("Server Script", "Client Script", "Webhook", "Website Script", 
 DERIVED_FLOWS = {"branch_sync": ("User Permission",), "role_profile_cascade": ("User",), "recovery": ("User",)}
 # a doctype saved by Frappe itself during normal work is listed here with the reason, so that a reviewer sees what the WP2 audit mode would have to except
 KNOWN_SYSTEM_WRITERS = {"Deleted Document": "made by Frappe on every delete: insert is not a delta"}
+
+# D-057 NF-3 / RA-6: documents that carry code or HTML executed in the browser of whoever opens them (desk or website: the same origin as the owner's desk and his device
+# key), or templates rendered as the user who triggers them. Creating, changing, renaming or deleting one is the designated owner's alone (with his code and device), whoever
+# else asks (Administrator and every System Manager included). The value names a condition: None = always; otherwise the document carries code only when the condition holds
+# (a chart / card / workspace without custom code stays an ordinary document). Client Script and Server Script keep their own rules (RA-6, D-051).
+CODE_BEARING = {
+    "Report": None, "Web Form": None, "Custom HTML Block": None, "Web Page": None, "Print Format": None, "Print Format Field Template": None, "Print Style": None,
+    "Letter Head": None, "Notification": None, "DocType Layout": None, "Website Script": None, "Website Theme": None, "Website Settings": None, "Web Template": None,
+    "Form Tour": None, "Navbar Settings": None, "Studio Page": None, "Studio Component": None, "Flow Tool": None, "Website Slideshow": None, "Dashboard": "dashboard_has_code",
+    "Workspace": "workspace_has_code", "Dashboard Chart": "chart_has_code", "Number Card": "card_has_code",
+}
+# Doctypes with Code / HTML Editor / unfiltered fields that do NOT run them in a browser: logs and stored data (shown escaped or never), and server-side expression layers that
+# are recorded for WP6 / OD-A2-4 (D-057 (8): not closed in this round). The census fails on any doctype in none of the lists.
+CODE_INERT = (
+    "Access Log", "Communication", "Comment", "Console Log", "Data Import", "Data Import Log", "Deleted Document", "Email Queue", "Error Log", "Integration Request",
+    "Notification Log", "Package Import", "Patch Log", "Permission Inspector", "Personal Data Deletion Request", "Prepared Report", "RQ Job", "Recorder", "SMS Log",
+    "Scheduled Job Log", "System Console", "System Health Report", "Unhandled Email", "Version", "Web Form Request", "Webhook Request Log", "Flow Run", "File",
+    "Email Account", "Kanban Board", "List View Settings", "Dashboard Settings", "Desktop Layout", "User", "Social Login Key", "Studio App File", "Translation",
+    "Onboarding Step", "Flow Agent", "Flow Skill",
+)
+CODE_WP6 = ("Email Template", "Address Template", "Assignment Rule", "Automation Flow", "Flow Trigger", "Webhook", "Workflow")        # server templates / expressions (T01 / X01 class)
+CODE_OD_A2_4 = ("Custom Field", "Property Setter", "Customize Form")                                                              # desk eval: expressions (OD-A2-4)
