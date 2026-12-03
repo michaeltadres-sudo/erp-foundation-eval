@@ -374,6 +374,13 @@ def _failkey(user):
     return frappe.cache.make_key(f"paris_stepup_failn:{user}")
 
 
+MAX_SESSION_FAILS = 3
+
+
+def _sess_failkey():
+    return frappe.cache.make_key(f"paris_stepup_failn_sid:{_sid_hash()}")
+
+
 def _fails(user):
     return cint(frappe.cache.get(_failkey(user)))
 
@@ -430,6 +437,10 @@ def _check_code(user, otp):
     if not secret:
         _refuse("no_device", _("[STEP_UP_NO_DEVICE] No authenticator app is set up for this account. Set one up in your user settings, or use the server (bench) path of docs/PARIS_WP3_ROLLBACK.md."),
                 "step-up refused: the owner has no second-factor secret")
+    ns = cint(frappe.cache.eval(COUNT_SCRIPT, 1, _sess_failkey(), FAIL_SECONDS))      # D-057 NF-5 (RA-12): one session alone cannot reach the per-user lock
+    if ns > MAX_SESSION_FAILS:
+        _refuse("session_locked", _("[STEP_UP_LOCKED] Too many wrong codes in this session. Sign in again, or wait ten minutes."),
+                "step-up refused: too many wrong codes in this session", {"attempts_in_this_session": ns})
     n = _attempt(user)
     if n > MAX_FAILS:
         _refuse("locked", _("[STEP_UP_LOCKED] Too many wrong codes. Try again in ten minutes, or ask for the server (bench) path of docs/PARIS_WP3_ROLLBACK.md."),
@@ -438,6 +449,7 @@ def _check_code(user, otp):
     if step is None or not frappe.cache.set(frappe.cache.make_key(f"paris_stepup_usedn:{user}:{step}"), 1, nx=True, ex=USED_SECONDS):
         _refuse("bad_code", _("[STEP_UP_BAD_CODE] The code is wrong, old or already used."), "step-up refused: wrong, old or replayed code", {"wrong_codes_in_a_row": n})
     frappe.cache.delete(_failkey(user))
+    frappe.cache.delete(_sess_failkey())
     return step
 
 
@@ -564,6 +576,7 @@ def reset_attempts(user):
         raise frappe.PermissionError("reset_attempts is for the bench console only")
     frappe.cache.delete_value(f"paris_stepup_fail:{user}")
     frappe.cache.delete(_failkey(user))
+    frappe.cache.delete_keys("paris_stepup_failn_sid:")          # the per-session counters too (they hold no user name)
     return {"user": user, "cleared": True}
 
 

@@ -33,7 +33,8 @@ ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-RO
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
-                      "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "OAuth Bearer Token", "OAuth Authorization Code")
+                      "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "OAuth Bearer Token", "OAuth Authorization Code",
+                      "PARIS Owner Device")          # D-057 NF-5: its Property Setters / Custom Fields are the owner's too
 PROTECTED_CUSTOMISATION = {"AC-CUSTOM-PROPERTY-SETTER": "doc_type", "AC-CUSTOM-CUSTOM-FIELD": "dt"}
 HARD_DOCTYPES = ("PARIS Settings",)          # AC-SETTINGS-PROTECTED: never deleted or renamed through a request or a job, by anybody
 MODES = ("audit", "enforce")
@@ -959,3 +960,54 @@ def on_login(login_manager=None):
         raise
     except Exception as exc:  # noqa: BLE001
         fail_closed("sign-in check", exc, direct=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------- D-057 NF-5: bench reports (never web routes)
+def _bench_only(name):
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError(f"{name} is for the bench console only")
+
+
+def list_tokens():
+    """Bench only: the credentials of Administrator, the owner and every sensitive account (OAuth bearer tokens and authorization codes, API keys): who, which client, when,
+    status. Never a secret or a token value."""
+    _bench_only("list_tokens")
+    users = {r.name for r in frappe.get_all("User", fields=["name"], limit_page_length=0) if r.name == "Administrator" or sensitive(r.name)}
+    out = {"oauth_bearer_tokens": [], "oauth_codes": [], "api_keys": []}
+    if frappe.db.table_exists("OAuth Bearer Token"):
+        for r in frappe.get_all("OAuth Bearer Token", fields=["name", "user", "client", "status", "creation", "expiration_time"], limit_page_length=0):
+            if r.user in users:
+                out["oauth_bearer_tokens"].append({"name": r.name[:8] + "...", "user": r.user, "client": r.client, "status": r.status, "created": str(r.creation), "expires": str(r.expiration_time)})
+    if frappe.db.table_exists("OAuth Authorization Code"):
+        for r in frappe.get_all("OAuth Authorization Code", fields=["name", "user", "client", "validity", "creation"], limit_page_length=0):
+            if r.user in users:
+                out["oauth_codes"].append({"user": r.user, "client": r.client, "validity": r.validity, "created": str(r.creation)})
+    for r in frappe.get_all("User", filters={"api_key": ["is", "set"]}, fields=["name", "api_key"], limit_page_length=0):
+        if r.name in users:
+            out["api_keys"].append({"user": r.name, "api_key": (r.api_key or "")[:4] + "..."})
+    return out
+
+
+def list_scripts():
+    """Bench only: every Client Script / Server Script and every document of a code-bearing doctype (D-057 NF-3) that carries code: doctype, name, owner, modified, enabled."""
+    _bench_only("list_scripts")
+    out = []
+    for dt in ("Client Script", "Server Script") + tuple(REG.CODE_BEARING):
+        if not frappe.db.table_exists(dt):
+            continue
+        meta = frappe.get_meta(dt)
+        if meta.issingle:
+            out.append({"doctype": dt, "name": dt, "single": True})
+            continue
+        fields = ["name", "owner", "modified"] + (["enabled"] if meta.has_field("enabled") else []) + (["disabled"] if meta.has_field("disabled") else [])
+        filters = {}
+        if meta.has_field("is_standard"):
+            filters["is_standard"] = ["in", ["No", "0", 0]]
+        elif meta.has_field("standard"):
+            filters["standard"] = ["in", ["No", "0", 0]]
+        for r in frappe.get_all(dt, fields=fields, filters=filters, limit_page_length=0):
+            if dt in REG.CODE_BEARING and REG.CODE_BEARING[dt] is not None:
+                if not code_bearing(frappe.get_doc(dt, r.name)):
+                    continue
+            out.append(dict(r, doctype=dt, modified=str(r.modified)))
+    return out
