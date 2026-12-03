@@ -1,0 +1,898 @@
+{
+ "RA14_audit_admin_access_guard_neither_refuses_nor_flags_the_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_admin_grant_is_in_the_audit_log_and_sealed": {
+  "want": "PROVEN",
+  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+ },
+ "RA14_audit_admin_grant_lets_BR4_manager_post_a_BR5_cash_out": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_admin_grant_widens_BR4_manager_reads_of_BR5_documents": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_admin_non_owner_creates_an_enabled_branch_authority": {
+  "want": "PROVEN",
+  "why": "audit mode refuses nothing (the row is created and flagged would_refuse); the use-time check makes it grant nothing (see grant_lets...)"
+ },
+ "RA14_audit_admin_non_owner_deletes_own_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_admin_non_owner_deletes_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_admin_non_owner_enables_and_extends_an_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_access_guard_neither_refuses_nor_flags_the_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_grant_is_in_the_audit_log_and_sealed": {
+  "want": "PROVEN",
+  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+ },
+ "RA14_audit_sm2_grant_lets_BR4_manager_post_a_BR5_cash_out": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_grant_widens_BR4_manager_reads_of_BR5_documents": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_non_owner_creates_an_enabled_branch_authority": {
+  "want": "PROVEN",
+  "why": "audit mode refuses nothing (the row is created and flagged would_refuse); the use-time check makes it grant nothing (see grant_lets...)"
+ },
+ "RA14_audit_sm2_non_owner_deletes_own_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_non_owner_deletes_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_audit_sm2_non_owner_enables_and_extends_an_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_access_guard_neither_refuses_nor_flags_the_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_grant_is_in_the_audit_log_and_sealed": {
+  "want": "PROVEN",
+  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+ },
+ "RA14_enforce_admin_grant_lets_BR4_manager_post_a_BR5_cash_out": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_grant_widens_BR4_manager_reads_of_BR5_documents": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_non_owner_creates_an_enabled_branch_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_non_owner_deletes_own_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_non_owner_deletes_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_admin_non_owner_enables_and_extends_an_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_access_guard_neither_refuses_nor_flags_the_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_grant_is_in_the_audit_log_and_sealed": {
+  "want": "PROVEN",
+  "why": "audit mode: the change happens and is logged and sealed; enforce: nothing is granted, so there is no authority_change row (the refusal row is checked by A2_H01)"
+ },
+ "RA14_enforce_sm2_grant_lets_BR4_manager_post_a_BR5_cash_out": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_grant_widens_BR4_manager_reads_of_BR5_documents": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_non_owner_creates_an_enabled_branch_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_non_owner_deletes_own_grant": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_non_owner_deletes_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA14_enforce_sm2_non_owner_enables_and_extends_an_owner_made_authority": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-14: owner-only in the registry (enforce refuses; audit flags) and honoured only when the owner made the last enabling change with a short expiry"
+ },
+ "RA15_audit_admin_1a_item_rest_get": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_1b_item_desk_getdoc": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_1c_item_client_get_value": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_1d_item_list_fields": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2a_item_price_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2c_get_item_details_purchase_order": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2d_report_item_prices": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2e_report_item_price_stock": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_2f_whole_buying_price_list_in_one_request": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_3a_supplier_form_dashboard": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_3c_purchase_invoice_rest": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4a_bin_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4b_stock_ledger_entry_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4c_report_stock_balance": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4d_report_stock_ledger": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4e_get_valuation_rate_BR4": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4f_stock_reco_get_stock_balance_for": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_admin_4h_own_sales_invoice_desk_form": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_audit_cash4_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_cash4_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_mgr4_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_audit_stk_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_admin_1a_item_rest_get": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_1b_item_desk_getdoc": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_1c_item_client_get_value": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_1d_item_list_fields": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2a_item_price_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2c_get_item_details_purchase_order": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2d_report_item_prices": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2e_report_item_price_stock": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_2f_whole_buying_price_list_in_one_request": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_3a_supplier_form_dashboard": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_3c_purchase_invoice_rest": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4a_bin_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4b_stock_ledger_entry_rest_list": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4c_report_stock_balance": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4d_report_stock_ledger": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4e_get_valuation_rate_BR4": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4f_stock_reco_get_stock_balance_for": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_admin_4h_own_sales_invoice_desk_form": {
+  "want": "PROVEN",
+  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+ },
+ "RA15_enforce_cash4_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_cash4_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_mgr4_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1a_item_rest_get": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1b_item_desk_getdoc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1c_item_client_get_value": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1d_item_list_fields": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1e_item_link_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_1f_item_query_search": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2a_item_price_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2b_get_item_details_buying_list_on_a_sales_doc": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2c_get_item_details_purchase_order": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2d_report_item_prices": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2e_report_item_price_stock": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_2f_whole_buying_price_list_in_one_request": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_3a_supplier_form_dashboard": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_3b_supplier_heatmap_open_count": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_3c_purchase_invoice_rest": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4a_bin_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4b_stock_ledger_entry_rest_list": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4c_report_stock_balance": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4d_report_stock_ledger": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4e_get_valuation_rate_BR4": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4e_get_valuation_rate_BR5_other_branch": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4f_stock_reco_get_stock_balance_for": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4g_own_sales_invoice_line_incoming_rate": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ },
+ "RA15_enforce_stk_4h_own_sales_invoice_desk_form": {
+  "want": "NOT-PROVEN",
+  "why": "D-057 RA-15: no purchase cost / buying price / valuation for a cashier, branch manager or stock user"
+ }
+}

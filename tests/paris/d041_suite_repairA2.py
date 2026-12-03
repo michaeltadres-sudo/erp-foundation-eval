@@ -1,0 +1,783 @@
+"""D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
+
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5.
+Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
+Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
+(server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import secrets
+import sys
+import threading
+import time
+from datetime import date, timedelta
+from urllib.parse import unquote, urlsplit
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import requests  # noqa: E402
+import stepup_auto  # noqa: E402
+from common import Report  # noqa: E402
+from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql, totp  # noqa: E402
+from erp_api import S, URL  # noqa: E402
+
+stepup_auto.OFF = True
+R = Report("paris_d041_repairA2")
+TAG = time.strftime("%H%M%S")
+PW = "A2-" + secrets.token_hex(8) + "-Qq9!"
+M = "/api/method/"
+SETTINGS = f"{URL}/api/resource/PARIS Settings/PARIS Settings"
+VERIFY = f"{URL}{M}paris_erp.stepup.verify"
+OWNER, SM2, ACC, VICTIM, CASH, MGR, BM = (f"rpb{x}{TAG}@test.paris" for x in ("own", "sm", "acc", "v1", "cash", "mgr", "bm"))
+ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager", "Script Manager", "Website Manager", "Report Manager", "Workspace Manager"]
+USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, CASH: ["PARIS Cashier"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"],
+         MGR: ["PARIS Cashier", "PARIS Branch Manager"], BM: ["PARIS Branch Manager"]}
+USED = set()
+CTX = {}
+GRANTED = []
+COUNT = {"n": 0}
+
+
+def info(msg):
+    print(f"INFO paris_d041_repairA2 {msg}", flush=True)
+
+
+def login(user, pwd=PW, ua=None):
+    s = requests.Session()
+    if ua:
+        s.headers["User-Agent"] = ua
+    r = s.post(f"{URL}/api/method/login", data={"usr": user, "pwd": pwd}, timeout=60)
+    return s if r.status_code == 200 else None
+
+
+def copy_of(sess, ua=None):
+    t = requests.Session()
+    t.cookies.set("sid", sess.cookies.get("sid"))
+    t.headers["User-Agent"] = ua or sess.headers.get("User-Agent")
+    return t
+
+
+def code(secret):
+    while True:
+        now = time.time()
+        c = int(now // 30)
+        for off in (0, 1, -1):
+            if c + off not in USED:
+                USED.add(c + off)
+                return totp(secret, at=(c + off) * 30)
+        time.sleep(31 - now % 30)
+
+
+def tagof(r):
+    t = (r.text or "") if r is not None else ""
+    for tag in ("CAPTURE_TOOL_CLOSED", "DEVICE_PROOF_INVALID", "DEVICE_PROOF_REQUIRED", "ACCESS_OWNER_ONLY", "STEP_UP_REQUIRED", "STEP_UP_LOCKED", "PURCHASE_COST", "BLIND_COUNT",
+                "ROLE_COMBINATION", "CASHIER_ROLES", "BAD_PAYLOAD", "ADMIN_IP"):
+        if tag in t:
+            return tag
+    return "ok" if r is not None and r.status_code < 400 else f"HTTP {getattr(r, 'status_code', '?')}"
+
+
+def refused(r):
+    return r is not None and r.status_code >= 400
+
+
+def why(label, r):
+    if r is not None and r.status_code >= 400 and tagof(r).startswith("HTTP"):
+        info(f"{label}: HTTP {r.status_code} {(r.text or '')[:300]!r}")
+
+
+def truth(out):
+    return "true" if str(out).strip().strip('"').lower() == "true" else "false"
+
+
+def mode_now():
+    return bench("paris_erp.settings_read.mode").strip('"')
+
+
+def set_mode(mode, why_):
+    return bench_json("paris_erp.access_control.set_mode", kwargs={"mode": mode, "reason": f"TEST RepairA2 suite {why_} {TAG}"})
+
+
+def now_stamp():
+    return bench("frappe.utils.now")
+
+
+def rows_since(since, **f):
+    return [x for x in audit_rows(**f) if (x.get("creation") or "") >= since]
+
+
+def roles_of(user):
+    return sorted(x["role"] for x in sql("select role from `tabHas Role` where parent=%s and parenttype='User'", [user]))
+
+
+def enabled_of(user):
+    return str((sql("select enabled from tabUser where name=%s", [user]) or [{}])[0].get("enabled"))
+
+
+def restore_victim():
+    sql("delete from `tabHas Role` where parent=%s and parenttype='User' and role='Accounts Manager'", [VICTIM])
+    bench("frappe.db.set_value", args=["User", VICTIM, "enabled", 1])
+    bench("frappe.clear_cache", kwargs={"user": VICTIM})
+
+
+def first(table, where=""):
+    rows = sql(f"select name from `tab{table}` {where} order by creation limit 1")
+    return rows[0]["name"] if rows else None
+
+
+def grant(doctype, roles=("System Manager",)):
+    """Frappe's own role permissions refuse some doctypes first; to prove the PARIS rule the actors get full rights on the doctype (Custom DocPerm by SQL, removed after)."""
+    for role in roles:
+        name = f"a2-{TAG}-{doctype}-{role}".replace(" ", "-")
+        bench("frappe.db.sql", args=["insert into `tabCustom DocPerm` (name, creation, modified, modified_by, owner, docstatus, idx, parent, role, permlevel, `read`, `write`, `create`, `delete`, `share`, `export`, `report`) "
+                                     "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, %s, 0, 1, 1, 1, 1, 1, 1, 1)", [name, doctype, role]])
+        GRANTED.append((name, doctype))
+    bench("frappe.clear_cache", kwargs={"doctype": doctype})
+
+
+def ungrant_all():
+    for name, doctype in GRANTED:
+        sql("delete from `tabCustom DocPerm` where name=%s", [name])
+        bench("frappe.clear_cache", kwargs={"doctype": doctype})
+    GRANTED.clear()
+
+
+class Device:
+    """A device in Python: a P-256 key pair as WebCrypto makes it. proof() asks the server for a nonce with the given session (the nonce is bound to that session) and signs
+    the v2 message over the method, the path with the query string and the sha256 of the exact body bytes."""
+
+    def __init__(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.priv = ec.generate_private_key(ec.SECP256R1())
+        der = self.priv.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.pub = base64.b64encode(der).decode()
+        self.kid = hashlib.sha256(der).hexdigest()[:32]
+
+    @staticmethod
+    def nonce(sess):
+        r = sess.post(f"{URL}{M}paris_erp.stepup.nonce", data={"count": 1}, timeout=60)
+        try:
+            return (r.json().get("message") or {}).get("nonces", [None])[0]
+        except ValueError:
+            return None
+
+    def sign(self, method, url, body=b"", nonce=None, ts=None, kid=None):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+        sp = urlsplit(url)
+        target = unquote(sp.path) + ("?" + sp.query if sp.query else "")
+        ts = str(int(time.time()) if ts is None else ts)
+        kid = kid or self.kid
+        msg = f"paris-proof-v2|{kid}|{ts}|{nonce}|{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()
+        r, s_ = decode_dss_signature(self.priv.sign(msg, ec.ECDSA(hashes.SHA256())))
+        sig = base64.urlsafe_b64encode(r.to_bytes(32, "big") + s_.to_bytes(32, "big")).rstrip(b"=").decode()
+        return f"v2.{kid}.{ts}.{nonce}.{sig}"
+
+
+def body_of(json_=None, data=None):
+    if json_ is not None:
+        return json.dumps(json_).encode(), {"Content-Type": "application/json"}
+    if data is not None:
+        from urllib.parse import urlencode
+        return urlencode(data).encode(), {"Content-Type": "application/x-www-form-urlencoded"}
+    return b"", {}
+
+
+def send(sess, method, url, json_=None, data=None, header=None):
+    body, h = body_of(json_, data)
+    if header:
+        h["X-Paris-Proof"] = header
+    return sess.request(method, url, data=body if body else None, headers=h, timeout=120)
+
+
+def signed(sess, dev, method, url, json_=None, data=None, nonce_from=None):
+    body, _h = body_of(json_, data)
+    n = Device.nonce(nonce_from or sess)
+    return send(sess, method, url, json_=json_, data=data, header=dev.sign(method, url, body, nonce=n)), n
+
+
+def verify(sess, otp, dev=None, **extra):
+    data = dict({"otp": otp}, **extra)
+    if dev:
+        return signed(sess, dev, "POST", VERIFY, data=data)[0]
+    return sess.post(VERIFY, data=data, timeout=60)
+
+
+def stepped(secret, dev=None):
+    s = login(OWNER)
+    v = verify(s, code(secret), dev)
+    if v.status_code != 200:
+        info(f"stepped: verify {v.status_code} {(v.text or '')[:200]!r}")
+    return s if v.status_code == 200 else None
+
+
+def bind(secret):
+    """The TEST owner registers one device (today's opt-in binding: the first device with a code). Returns the device."""
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA2 clean start {TAG}"})
+    own = login(OWNER)
+    d = Device()
+    r = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": d.pub, "label": "A2 device"}, timeout=60)
+    info(f"bind: register {r.status_code} {(r.text or '')[:160]!r}")
+    return d if r.status_code == 200 else None
+
+
+def unbind():
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST RepairA2 unbind {TAG}"})
+
+
+def setup():
+    have = {x["name"] for x in sql("select name from tabRole")}
+    info("roles missing on this site: " + ", ".join(sorted({r for rs in USERS.values() for r in rs} - have)))
+    for u, roles in USERS.items():
+        roles = [r for r in roles if r in have]
+        r = S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "RepairA2", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": x} for x in roles]}, timeout=120)
+        info(f"fixture user {u}: HTTP {r.status_code}")
+    return designated_owner() is None
+
+
+# ---------------------------------------------------------------------------------------------------------------- smoke (also run by the drill after the restore)
+def sec_smoke():
+    r = S.get(f"{URL}{M}frappe.recorder.get", timeout=60)
+    cen = bench_json("paris_erp.access_control.code_census")
+    ps = bench("frappe.db.get_value", args=["Property Setter", {"doc_type": "Item", "field_name": "last_purchase_rate", "property": "permlevel"}, "value"]).strip('"')
+    R.check("A2_S01_smoke_recorder_closed_census_classified_cost_field_hidden",
+            {"Administrator recorder.get": tagof(r), "unclassified": (cen or {}).get("unclassified") if isinstance(cen, dict) else cen, "Item.last_purchase_rate permlevel": ps},
+            {"Administrator recorder.get": "CAPTURE_TOOL_CLOSED", "unclassified": [], "Item.last_purchase_rate permlevel": "2"})
+
+
+# ---------------------------------------------------------------------------------------------------------------- NF-1
+def sec_nf1(secret):
+    sm2, cash = CTX["sm2"], login(CASH)
+    own = stepped(secret)
+    copy = copy_of(own) if own else None
+    tok = None
+    forms = {"/api/method": lambda s_, m: s_.get(f"{URL}{M}{m}", timeout=60), "/api/v2/method": lambda s_, m: s_.get(f"{URL}/api/v2/method/{m}", timeout=60),
+             "cmd": lambda s_, m: s_.post(f"{URL}/", data={"cmd": m}, timeout=60)}
+    res = {}
+    for who, s_ in (("Administrator", S), ("owner with a code", own), ("sm2", sm2), ("cashier", cash), ("copy of the owner cookie", copy)):
+        if s_ is None:
+            res[who] = "no session"
+            continue
+        for m in ("frappe.recorder.start", "frappe.recorder.get", "frappe.recorder.export_data", "frappe.recorder.status"):
+            for fname, f in forms.items():
+                rr = f(s_, m)
+                res[f"{who} {m} {fname}"] = refused(rr)
+    R.check("A2_C02_every_recorder_method_on_every_route_form_is_refused_for_every_user", res, {k: True for k in res})
+    docs = {}
+    for who, s_ in (("Administrator", S), ("owner with a code", own)):
+        docs[f"{who} REST Recorder"] = refused(s_.get(f"{URL}/api/resource/Recorder", timeout=60))
+        docs[f"{who} v2 Recorder"] = refused(s_.get(f"{URL}/api/v2/document/Recorder", timeout=60))
+        docs[f"{who} client.get_list Recorder"] = refused(s_.post(f"{URL}{M}frappe.client.get_list", data={"doctype": "Recorder"}, timeout=60))
+        docs[f"{who} reportview Recorder"] = refused(s_.post(f"{URL}{M}frappe.desk.reportview.get", data={"doctype": "Recorder", "fields": '["*"]'}, timeout=60))
+        docs[f"{who} import_data"] = refused(s_.post(f"{URL}{M}frappe.recorder.import_data", data={"file": "/private/files/x.json"}, timeout=60))
+        docs[f"{who} optimize"] = refused(s_.post(f"{URL}{M}frappe.core.doctype.recorder.recorder.optimize", data={"recorder_id": "x"}, timeout=60))
+    R.check("A2_C02b_the_recorder_doctype_and_its_import_and_optimize_routes_are_refused", docs, {k: True for k in docs})
+    # the flag set behind the application's back (bench = a person with the server; Redis directly): nothing is recorded all the same
+    bench("frappe.recorder.start")
+    a = login(OWNER, ua="A2-Owner-Browser/1.0")
+    c = code(secret)
+    v = verify(a, c)
+    a.post(f"{URL}/api/resource/ToDo", json={"description": f"A2 rec {TAG}"}, timeout=60)
+    time.sleep(2)
+    stored = bench_json("frappe.recorder.export_data")
+    flag = bench("frappe.cache.get_value", args=["recorder-intercept"])
+    sid = a.cookies.get("sid")
+    text = json.dumps(stored, default=str) if isinstance(stored, (list, dict)) else str(stored)
+    bench("frappe.recorder.stop")
+    bench("frappe.recorder.delete")
+    R.check("A2_C01_with_the_recorder_flag_set_from_the_server_the_owner_s_requests_are_not_recorded",
+            {"verify": v.status_code, "recordings": len(stored) if isinstance(stored, list) else stored, "session id seen": bool(sid) and sid in text, "code seen": c in text},
+            {"verify": 200, "recordings": 0, "session id seen": False, "code seen": False})
+    info(f"recorder flag after the run: {flag!r}")
+    tools = {}
+    for who, s_ in (("Administrator", S), ("sm2", sm2)):
+        tools[f"{who} System Console execute_code"] = refused(s_.post(f"{URL}{M}frappe.desk.doctype.system_console.system_console.execute_code",
+                                                                       data={"doc": json.dumps({"doctype": "System Console", "console": "frappe.response['message']=1", "type": "Python"})}, timeout=60))
+        tools[f"{who} RQ Job list"] = refused(s_.get(f"{URL}/api/resource/RQ Job", timeout=60))
+        tools[f"{who} scheduled job execute_event"] = refused(s_.post(f"{URL}{M}frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+                                                                       data={"doc": json.dumps({"name": "x"})}, timeout=60))
+    R.check("A2_C04_system_console_rq_job_and_run_now_are_not_for_a_non_owner", tools, {k: True for k in tools})
+    del tok
+
+
+def sec_scan(secret):
+    """NF-1: the codes, the session id and the proof headers the owner used are found nowhere a non-owner can read (every text column of the database, the recordings)."""
+    dev = bind(secret)
+    bench("frappe.installer.update_site_config", args=["paris_ci_mode", 1])
+    a = login(OWNER, ua="A2-Scan/1.0")
+    codes, headers = [], []
+    try:
+        # (1) an unhandled error inside the code check (CI fault): Frappe writes an Error Log with the form of the request
+        bench("paris_erp.access_control.set_test_fault", args=["verify"])
+        c1 = code(secret)
+        codes.append(c1)
+        body, _h = body_of(data={"otp": c1})
+        n = Device.nonce(a)
+        h1 = dev.sign("POST", VERIFY, body, nonce=n) if dev else None
+        headers.append(h1)
+        r1 = send(a, "POST", VERIFY, data={"otp": c1}, header=h1)
+        bench("paris_erp.access_control.set_test_fault")
+        # (2) the real flow: a code and two signed requests
+        c2 = code(secret)
+        codes.append(c2)
+        n2 = Device.nonce(a)
+        body2, _h = body_of(data={"otp": c2})
+        h2 = dev.sign("POST", VERIFY, body2, nonce=n2) if dev else None
+        headers.append(h2)
+        r2 = send(a, "POST", VERIFY, data={"otp": c2}, header=h2)
+        tdurl = f"{URL}/api/resource/ToDo"
+        r3, _n = signed(a, dev, "POST", tdurl, json_={"description": f"A2 scan {TAG}"}) if dev else (None, None)
+        bench("frappe.deferred_insert.save_to_db")
+        time.sleep(2)
+        err = sql("select name, metadata from `tabError Log` where error like %s order by creation desc limit 3", ["%injected test fault at verify%"])
+        masked = bool(err) and all(c1 not in (x.get("metadata") or "") for x in err)
+        sid = a.cookies.get("sid")
+        needles = {"session id": sid}
+        for i, c in enumerate(codes):
+            needles[f"code {i + 1} with its field name"] = c
+        for i, h in enumerate(headers):
+            if h:
+                needles[f"proof header {i + 1}"] = h
+        hits = bench_json("paris_erp.capture_tools.secret_scan", args=[needles])
+        R.check("A2_C05_an_error_log_of_the_code_check_holds_no_code",
+                {"fault answered": r1.status_code >= 500, "error log written": bool(err), "code masked": masked}, {"fault answered": True, "error log written": True, "code masked": True})
+        R.check("A2_C06_the_owner_s_codes_session_id_and_proof_headers_are_stored_nowhere_but_the_session_table",
+                {"verify": r2.status_code, "signed todo": getattr(r3, "status_code", None), "hits": hits}, {"verify": 200, "signed todo": 200, "hits": {}})
+    finally:
+        bench("paris_erp.access_control.set_test_fault")
+        bench("frappe.installer.update_site_config", args=["paris_ci_mode", 0])
+        unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- NF-2 (proof v2)
+def sec_proof(secret):
+    dev = bind(secret)
+    if not dev:
+        R.check("A2_D00_the_owner_registers_a_device", False, True)
+        return
+    own = login(OWNER)
+    v = verify(own, code(secret), dev)
+    R.check("A2_D00_the_owner_registers_a_device_and_steps_up_with_a_signed_code", v.status_code, 200)
+    sv = f"{URL}{M}frappe.client.set_value"
+    tdn = (send(own, "POST", f"{URL}/api/resource/ToDo", json_={"description": f"A2 proof {TAG}"}, header=dev.sign("POST", f"{URL}/api/resource/ToDo", json.dumps({"description": f"A2 proof {TAG}"}).encode(), nonce=Device.nonce(own))).json().get("data") or {}).get("name")
+    # RB13b port: the header of the owner's ordinary request, reused by a copy of his cookie with another body
+    body_ok = {"doctype": "ToDo", "name": tdn, "fieldname": "description", "value": f"A2 edited {TAG}"}
+    b, _h = body_of(data=body_ok)
+    h = dev.sign("POST", sv, b, nonce=Device.nonce(own))
+    ordinary = send(own, "POST", sv, data=body_ok, header=h)
+    thief = copy_of(own)
+    rep = send(thief, "POST", sv, data={"doctype": "User", "name": VICTIM, "fieldname": "enabled", "value": 0}, header=h)
+    s_rep = enabled_of(VICTIM)
+    restore_victim()
+    sd = f"{URL}{M}frappe.desk.form.save.savedocs"
+    tdoc = S.get(f"{URL}/api/resource/ToDo/{tdn}", timeout=60).json().get("data") or {}
+    tdoc["description"] = f"A2 saved {TAG}"
+    b2, _h = body_of(data={"doc": json.dumps(tdoc), "action": "Save"})
+    h2 = dev.sign("POST", sd, b2, nonce=Device.nonce(own))
+    ord2 = send(own, "POST", sd, data={"doc": json.dumps(tdoc), "action": "Save"}, header=h2)
+    udoc = S.get(f"{URL}/api/resource/User/{VICTIM}", timeout=60).json().get("data") or {}
+    udoc["roles"] = (udoc.get("roles") or []) + [{"doctype": "Has Role", "role": "Accounts Manager", "parentfield": "roles", "parenttype": "User", "parent": VICTIM}]
+    rep2 = send(thief, "POST", sd, data={"doc": json.dumps(udoc, default=str), "action": "Save"}, header=h2)
+    roles2 = roles_of(VICTIM)
+    restore_victim()
+    R.check("A2_D01_D02_the_header_of_an_ordinary_owner_request_cannot_be_reused_with_another_body",
+            {"ordinary set_value": ordinary.status_code, "copy reuses it on a User": (tagof(rep), s_rep), "ordinary savedocs": ord2.status_code, "copy reuses it on savedocs": (tagof(rep2), roles2)},
+            {"ordinary set_value": 200, "copy reuses it on a User": ("DEVICE_PROOF_INVALID", "1"), "ordinary savedocs": 200, "copy reuses it on savedocs": ("DEVICE_PROOF_INVALID", ["Sales User"])})
+    # fresh, unused proofs that do not match the request
+    url = f"{URL}/api/resource/User/{VICTIM}"
+    body = {"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]}
+    bb, _h = body_of(json_=body)
+    other_sess = login(OWNER)
+    other = Device()
+    cases = {
+        "another body": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, b'{"roles": []}', nonce=Device.nonce(own))),
+        "another query string": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url + "?x=1", bb, nonce=Device.nonce(own))),
+        "another method": lambda: send(own, "PUT", url, json_=body, header=dev.sign("POST", url, bb, nonce=Device.nonce(own))),
+        "another path": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url + "x", bb, nonce=Device.nonce(own))),
+        "a nonce of another session of the owner": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=Device.nonce(other_sess))),
+        "a nonce the server never issued": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=secrets.token_urlsafe(24))),
+        "time 200 s old": lambda: send(own, "PUT", url, json_=body, header=dev.sign("PUT", url, bb, nonce=Device.nonce(own), ts=int(time.time()) - 200)),
+        "a key that is not registered": lambda: send(own, "PUT", url, json_=body, header=other.sign("PUT", url, bb, nonce=Device.nonce(own))),
+        "the registered kid with a foreign signature": lambda: send(own, "PUT", url, json_=body, header=other.sign("PUT", url, bb, nonce=Device.nonce(own), kid=dev.kid)),
+        "a v1 header": lambda: send(own, "PUT", url, json_=body, header=f"{dev.kid}.{int(time.time())}.{secrets.token_urlsafe(16)}.{'A' * 86}"),
+        "garbage": lambda: send(own, "PUT", url, json_=body, header="a.b.c.d.e"),
+    }
+    res = {}
+    for k, f in cases.items():
+        r = f()
+        res[k] = (tagof(r), roles_of(VICTIM))
+    restore_victim()
+    R.check("A2_D03_a_proof_that_does_not_match_this_request_refuses_the_whole_request_and_nothing_changes", res, {k: ("DEVICE_PROOF_INVALID", ["Sales User"]) for k in res})
+    # consumed on EVERY use, also when no security check runs
+    tdurl = f"{URL}/api/resource/ToDo"
+    tb = {"description": f"A2 twice {TAG}"}
+    h3 = dev.sign("POST", tdurl, json.dumps(tb).encode(), nonce=Device.nonce(own))
+    r1 = send(own, "POST", tdurl, json_=tb, header=h3)
+    r2 = send(own, "POST", tdurl, json_=tb, header=h3)
+    R.check("A2_D04_the_nonce_is_consumed_by_a_request_that_needs_no_security_check", {"first": r1.status_code, "second": tagof(r2)}, {"first": 200, "second": "DEVICE_PROOF_INVALID"})
+    # 16 parallel requests with one proof: exactly one is accepted
+    h4 = dev.sign("POST", tdurl, json.dumps(tb).encode(), nonce=Device.nonce(own))
+    out = []
+    th = [threading.Thread(target=lambda: out.append(send(own, "POST", tdurl, json_=tb, header=h4).status_code)) for _ in range(16)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    R.check("A2_D05_sixteen_parallel_uses_of_one_proof_exactly_one_is_accepted", {"accepted": out.count(200), "refused": len([x for x in out if x >= 400])}, {"accepted": 1, "refused": 15})
+    # positive control: the owner's real security action with a fresh proof
+    g, _n = signed(own, dev, "PUT", url, json_=body)
+    ok_roles = roles_of(VICTIM)
+    restore_victim()
+    R.check("A2_D06_control_the_owner_with_his_code_and_a_fresh_proof_grants_a_role", {"status": g.status_code, "roles": ok_roles}, {"status": 200, "roles": ["Accounts Manager", "Sales User"]})
+    # the nonce route is the owner's own session's
+    nn = {"sm2": refused(CTX["sm2"].post(f"{URL}{M}paris_erp.stepup.nonce", timeout=60)), "Administrator": refused(S.post(f"{URL}{M}paris_erp.stepup.nonce", timeout=60))}
+    R.check("A2_D07_nonces_are_issued_to_the_owner_s_own_session_only", nn, {"sm2": True, "Administrator": True})
+    sql("delete from tabToDo where description like %s", [f"A2 %{TAG}%"])
+    unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- NF-4
+def oauth_client():
+    if CTX.get("client"):
+        return CTX["client"]
+    cl = S.post(f"{URL}/api/resource/OAuth Client", json={"doctype": "OAuth Client", "app_name": f"TEST RepairA2 {TAG}", "scopes": "all openid", "redirect_uris": "https://example.invalid/cb",
+                                                        "default_redirect_uri": "https://example.invalid/cb", "grant_type": "Authorization Code", "response_type": "Code", "skip_authorization": 1}, timeout=120)
+    CTX["client"] = cl.json()["data"]["name"] if cl.status_code < 400 else None
+    return CTX["client"]
+
+
+def share_rows(user, dt, name):
+    return len(sql("select name from tabDocShare where user=%s and share_doctype=%s and share_name=%s", [user, dt, name]))
+
+
+def sec_nf4(secret):
+    from datetime import datetime
+    item, sup = first("Item"), first("Supplier")
+    tok = secrets.token_hex(15)
+    if oauth_client():
+        sql("insert into `tabOAuth Bearer Token` (name, creation, modified, modified_by, owner, docstatus, idx, client, user, scopes, access_token, refresh_token, expires_in, expiration_time, status) "
+            "values (%s, now(), now(), 'Administrator', 'Administrator', 0, 0, %s, %s, 'all', %s, %s, 36000, %s, 'Active')",
+            [tok, CTX["client"], OWNER, tok, secrets.token_hex(15), (datetime.now() + timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")])
+    key, sec_ = "a2" + secrets.token_hex(7), "a2" + secrets.token_hex(7)
+    bench("frappe.db.set_value", args=["User", OWNER, "api_key", key])
+    bench("frappe.utils.password.set_encrypted_password", args=["User", OWNER, sec_, "api_secret"])
+    auths = {"OAuth bearer": {"Authorization": f"Bearer {tok}"}, "API key": {"Authorization": f"token {key}:{sec_}"},
+             "Basic": {"Authorization": "Basic " + base64.b64encode(f"{key}:{sec_}".encode()).decode()}}
+    res, who = {}, {}
+    try:
+        for label, hdr in auths.items():
+            who[label] = (requests.get(f"{URL}{M}frappe.auth.get_logged_user", headers=hdr, timeout=60).json() or {}).get("message")
+            for dt, n in (("Item", item), ("Supplier", sup)):
+                if not n:
+                    continue
+                r = requests.post(f"{URL}{M}frappe.share.add", data={"doctype": dt, "name": n, "user": VICTIM, "read": 1}, headers=hdr, timeout=60)
+                res[f"{label} shares {dt} read-only"] = (refused(r), share_rows(VICTIM, dt, n))
+                sql("delete from tabDocShare where user=%s and share_doctype=%s", [VICTIM, dt])
+        nocode = login(OWNER)
+        r = nocode.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
+        res["owner cookie without a code"] = (refused(r), share_rows(VICTIM, "Item", item))
+    finally:
+        sql("delete from `tabOAuth Bearer Token` where access_token=%s", [tok])
+        bench("frappe.db.set_value", args=["User", OWNER, "api_key", None])
+        sql("delete from __Auth where doctype='User' and name=%s and fieldname='api_secret'", [OWNER])
+        sql("delete from tabDocShare where user=%s", [VICTIM])
+    info(f"NF-4 credentials act as: {who}")
+    R.check("A2_F01_F03_no_token_api_key_basic_or_code_less_session_of_the_owner_passes_a_capability", res, {k: (True, 0) for k in res})
+    own = stepped(secret)
+    since = now_stamp()
+    r = own.post(f"{URL}{M}frappe.share.add", data={"doctype": "Item", "name": item, "user": VICTIM, "read": 1}, timeout=60)
+    time.sleep(1)
+    rows = [x for x in rows_since(since, rule="AC-DOCSHARE") if x.get("outcome") == "allowed"]
+    sql("delete from tabDocShare where user=%s", [VICTIM])
+    R.check("A2_F04_control_the_owner_with_his_code_shares_read_only_and_it_is_a_row", {"status": r.status_code, "row": bool(rows)}, {"status": 200, "row": True})
+    never = {u: truth(bench("paris_erp.capabilities.has_capability", args=[u, "PUR-SHARE", {}])) for u in (SM2, CASH, "Administrator")}
+    R.check("A2_F05_the_never_list_never_passes", never, {SM2: "false", CASH: "false", "Administrator": "false"})
+    legacy = {k: bench("paris_erp.capabilities.canonical", args=[k]).strip('"') for k in ("cashier.link_pos", "purchase.share_ro", "stock.export", "nonsense.x")}
+    R.check("A2_F06_legacy_capability_ids_map_to_the_PERM_1_ids", legacy, {"cashier.link_pos": "CASH-LINK", "purchase.share_ro": "PUR-SHARE", "stock.export": "STK-EXPORT", "nonsense.x": "None"})
+
+
+# ---------------------------------------------------------------------------------------------------------------- RA-14
+def sec_ra14(secret):
+    sm2 = CTX["sm2"]
+    wh = first("Warehouse", "where is_group=0")
+    res, made = {}, []
+    url = f"{URL}/api/resource/PARIS Branch Authority"
+    soon = (date.today() + timedelta(days=7)).isoformat()
+    body = {"user": MGR, "warehouse": wh, "enabled": 1, "valid_until": soon, "reason": f"TEST A2 cover this branch {TAG}"}
+    before = len(sql("select name from `tabPARIS Branch Authority` where user=%s", [MGR]))
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        r = s_.post(url, json=body, timeout=60)
+        res[f"{who} REST"] = tagof(r)
+        r = s_.post(f"{URL}{M}frappe.client.insert", data={"doc": json.dumps(dict(body, doctype="PARIS Branch Authority"))}, timeout=60)
+        res[f"{who} client.insert"] = tagof(r)
+        r = s_.post(f"{URL}/api/v2/document/PARIS Branch Authority", json=body, timeout=60)
+        res[f"{who} v2"] = tagof(r)
+    after = len(sql("select name from `tabPARIS Branch Authority` where user=%s", [MGR]))
+    R.check("A2_H01_a_non_owner_cannot_create_a_branch_authority", {"tags": res, "rows made": after - before}, {"tags": {k: "ACCESS_OWNER_ONLY" for k in res}, "rows made": 0})
+    own = stepped(secret)
+    r = own.post(url, json=dict(body, enabled=0, valid_until=None, enabled_by=SM2), timeout=60)
+    auth = (r.json().get("data") or {}).get("name") if r.status_code < 400 else None
+    made.append(auth)
+    why("RA14 owner creates disabled", r)
+    e = {}
+    for who, s_ in (("sm2", sm2), ("Administrator", S)):
+        rr = s_.put(f"{url}/{auth}", json={"enabled": 1, "valid_until": soon}, timeout=60)
+        e[who] = tagof(rr)
+    st = sql("select enabled from `tabPARIS Branch Authority` where name=%s", [auth])
+    R.check("A2_H02_a_non_owner_cannot_enable_an_owner_made_authority", {"tags": e, "enabled": st[0]["enabled"] if st else None}, {"tags": {"sm2": "ACCESS_OWNER_ONLY", "Administrator": "ACCESS_OWNER_ONLY"}, "enabled": 0})
+    nv = own.put(f"{url}/{auth}", json={"enabled": 1}, timeout=60)
+    far = own.put(f"{url}/{auth}", json={"enabled": 1, "valid_until": (date.today() + timedelta(days=400)).isoformat()}, timeout=60)
+    R.check("A2_H05_while_enabled_valid_until_is_required_and_short", {"without": tagof(nv), "400 days": tagof(far)}, {"without": "BAD_PAYLOAD", "400 days": "BAD_PAYLOAD"})
+    ok = own.put(f"{url}/{auth}", json={"enabled": 1, "valid_until": soon, "enabled_by": SM2}, timeout=60)
+    row = (sql("select enabled, enabled_by, last_changed_by, granted_by from `tabPARIS Branch Authority` where name=%s", [auth]) or [{}])[0]
+    usable = bench_json("paris_erp.branch.authority_for", args=[wh, MGR])
+    R.check("A2_H04_H07_the_owner_enables_it_with_a_short_expiry_the_server_records_him_and_it_is_honoured",
+            {"status": ok.status_code, "enabled_by": row.get("enabled_by"), "last_changed_by": row.get("last_changed_by"), "honoured": isinstance(usable, dict) and usable.get("name") == auth},
+            {"status": 200, "enabled_by": OWNER, "last_changed_by": OWNER, "honoured": True})
+    # a row enabled behind the guard (SQL as if sm2 had done it, or audit mode): grants nothing
+    sql("update `tabPARIS Branch Authority` set enabled_by=%s where name=%s", [SM2, auth])
+    by_sql = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    sql("update `tabPARIS Branch Authority` set enabled_by=%s where name=%s", [OWNER, auth])
+    sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [(date.today() - timedelta(days=1)).isoformat(), auth])
+    expired = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [(date.today() + timedelta(days=200)).isoformat(), auth])
+    too_long = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [soon, auth])
+    set_mode("audit", "RA14 audit mode")
+    try:
+        am = sm2.put(f"{url}/{auth}", json={"reason": f"TEST A2 changed by sm2 in audit mode {TAG}"}, timeout=60)
+        after_audit = bench("paris_erp.branch.authority_for", args=[wh, MGR])
+    finally:
+        set_mode("enforce", "RA14 back to enforce")
+    R.check("A2_H03_H06_H08_an_authority_not_last_enabled_by_the_owner_expired_or_too_long_grants_nothing",
+            {"enabled_by sm2 (sql)": by_sql in ("", "None", "null") or "rc=" in by_sql, "expired": expired in ("", "None", "null") or "rc=" in expired,
+             "valid 200 days": too_long in ("", "None", "null") or "rc=" in too_long, "sm2 change in audit mode saved": am.status_code < 400,
+             "after a non-owner change": after_audit in ("", "None", "null") or "rc=" in after_audit},
+            {"enabled_by sm2 (sql)": True, "expired": True, "valid 200 days": True, "sm2 change in audit mode saved": True, "after a non-owner change": True})
+    for a in made:
+        if a:
+            sql("update `tabPARIS Branch Authority` set enabled=0 where name=%s", [a])
+
+
+# ---------------------------------------------------------------------------------------------------------------- RA-15 (the PoC covers the channels; here the rules themselves)
+def sec_ra15(secret):
+    cash = login(CASH)
+    item = first("Item", "where is_stock_item=1 and (ifnull(last_purchase_rate, 0) > 0 or ifnull(valuation_rate, 0) > 0)") or first("Item", "where is_stock_item=1")
+    wh = first("Warehouse", "where is_group=0")
+    adm = (S.get(f"{URL}/api/resource/Item/{item}", timeout=60).json().get("data") or {})
+    truth_ = {f: adm.get(f) for f in ("last_purchase_rate", "valuation_rate")}
+    info(f"RA15 probe item {item}: Administrator reads {truth_}")
+    res = {}
+    r = cash.get(f"{URL}/api/resource/Item/{item}", timeout=60)
+    d = r.json().get("data") or {} if r.status_code < 400 else {}
+    for f in ("last_purchase_rate", "valuation_rate"):
+        res[f"cashier Item read shows {f}"] = bool(truth_.get(f)) and d.get(f) == truth_.get(f)
+    r = cash.get(f"{URL}{M}frappe.client.get_value", params={"doctype": "Item", "filters": json.dumps({"name": item}), "fieldname": json.dumps(["last_purchase_rate", "valuation_rate"])}, timeout=60)
+    msg = (r.json().get("message") or {}) if r.status_code < 400 else {}
+    res["cashier get_value shows a cost"] = any(bool(truth_.get(f)) and msg.get(f) == truth_.get(f) for f in truth_)
+    r = cash.get(f"{URL}/api/resource/Item Price", params={"fields": json.dumps(["name", "price_list", "buying"]), "limit_page_length": 0}, timeout=60)
+    rows = r.json().get("data") or [] if r.status_code < 400 else []
+    res["cashier sees a buying Item Price row"] = any(x.get("buying") for x in rows)
+    comp = first("Company")
+    r = cash.post(f"{URL}{M}erpnext.stock.get_item_details.get_valuation_rate", data={"item_code": item, "company": comp, "warehouse": wh}, timeout=60)
+    res["cashier get_valuation_rate"] = tagof(r)
+    r = cash.post(f"{URL}/api/v2/method/erpnext.stock.get_item_details.get_valuation_rate", data={"item_code": item, "company": comp, "warehouse": wh}, timeout=60)
+    res["cashier get_valuation_rate v2"] = tagof(r)
+    ctx = {"item_code": item, "company": comp, "doctype": "Purchase Order", "buying_price_list": "Standard Buying", "currency": "EGP", "conversion_rate": 1, "qty": 1}
+    r = cash.post(f"{URL}{M}erpnext.stock.get_item_details.get_item_details", data={"ctx": json.dumps(ctx)}, timeout=60)
+    res["cashier get_item_details buying context"] = tagof(r)
+    if not any(truth_.values()):
+        R.not_tested("A2_I01_cost_fields", f"no item with a cost on this site ({item}); the PoC run covers the fields with its own purchase")
+    R.check("A2_I01_cost_fields_buying_prices_and_valuation_are_closed_to_a_cashier", res,
+            {"cashier Item read shows last_purchase_rate": False, "cashier Item read shows valuation_rate": False, "cashier get_value shows a cost": False,
+             "cashier sees a buying Item Price row": False, "cashier get_valuation_rate": "PURCHASE_COST", "cashier get_valuation_rate v2": "PURCHASE_COST",
+             "cashier get_item_details buying context": "PURCHASE_COST"})
+    acc = CTX["acc"]
+    r = acc.get(f"{URL}/api/resource/Item/{item}", timeout=60)
+    d = r.json().get("data") or {} if r.status_code < 400 else {}
+    R.check("A2_I03_control_an_accounts_manager_still_reads_the_cost_fields", {f: d.get(f) for f in truth_}, truth_)
+    own = stepped(secret)
+    combo = {}
+    for role in ("Stock User", "Purchase User"):
+        r = own.put(f"{URL}/api/resource/User/{BM}", json={"roles": [{"role": "PARIS Branch Manager"}, {"role": role}]}, timeout=60) if own else None
+        combo[role] = (tagof(r), role in roles_of(BM))
+    R.check("A2_I06_a_paris_branch_manager_never_gets_stock_user_or_purchase_user", combo, {"Stock User": ("ROLE_COMBINATION", False), "Purchase User": ("ROLE_COMBINATION", False)})
+
+
+# ---------------------------------------------------------------------------------------------------------------- NF-3
+CODE_DOCS = {
+    "Report": lambda n: {"doctype": "Report", "report_name": n, "ref_doctype": "ToDo", "module": "Desk", "is_standard": "No", "report_type": "Query Report",
+                         "query": "select name from tabToDo limit 1", "javascript": "frappe.query_reports[''] = {};", "roles": [{"role": "System Manager"}]},
+    "Report Builder": lambda n: {"doctype": "Report", "report_name": n, "ref_doctype": "ToDo", "module": "Desk", "is_standard": "No", "report_type": "Report Builder", "json": "{}"},
+    "Custom HTML Block": lambda n: {"doctype": "Custom HTML Block", "name": n, "html": "<p>x</p>", "script": "console.log(1)"},
+    "Web Page": lambda n: {"doctype": "Web Page", "title": n, "route": "a2-" + n.lower().replace(" ", "-"), "main_section": "<p>x</p>", "javascript": "console.log(1)", "published": 0},
+    "Print Format": lambda n: {"doctype": "Print Format", "name": n, "doc_type": "ToDo", "custom_format": 1, "print_format_type": "Jinja", "html": "<script>1</script>"},
+    "Letter Head": lambda n: {"doctype": "Letter Head", "letter_head_name": n, "source": "HTML", "content": "<p>x</p>"},
+    "Notification": lambda n: {"doctype": "Notification", "subject": n, "document_type": "ToDo", "event": "New", "channel": "System Notification", "message": "{{ doc.name }}", "enabled": 0},
+    "Web Form": lambda n: {"doctype": "Web Form", "title": n, "route": "a2-wf-" + n.lower().replace(" ", "-"), "doc_type": "ToDo", "module": "Desk", "client_script": "console.log(1)", "published": 0,
+                           "web_form_fields": [{"fieldname": "description", "fieldtype": "Text Editor", "label": "D"}]},
+    "Dashboard Chart (custom)": lambda n: {"doctype": "Dashboard Chart", "chart_name": n, "chart_type": "Custom", "source": "Warehouse wise Stock Value", "type": "Bar"},
+    "Number Card (custom)": lambda n: {"doctype": "Number Card", "label": n, "type": "Custom", "method": "frappe.ping"},
+    "DocType Layout": lambda n: {"doctype": "DocType Layout", "document_type": "ToDo", "route": "a2-" + n.lower().replace(" ", "-"), "client_script": "console.log(1)"},
+    "Website Script": None, "Navbar Settings": None, "Website Settings": None,
+}
+SINGLE_EDITS = {"Website Script": {"javascript": "console.log('a2')"}, "Website Settings": {"head_html": "<script>1</script>"}, "Navbar Settings": {"announcement_widget": "<b>a2</b>"}}
+
+
+def sec_nf3(secret):
+    sm2 = CTX["sm2"]
+    res = {}
+    for i, (label, mk) in enumerate(CODE_DOCS.items()):
+        dt = label.split(" (")[0].replace("Report Builder", "Report")
+        for who, s_ in (("sm2", sm2), ("Administrator", S)):
+            if mk is None:
+                r = s_.put(f"{URL}/api/resource/{dt}/{dt}", json=SINGLE_EDITS[dt], timeout=60)
+            else:
+                doc = mk(f"A2 {TAG} {i} {who}")
+                r = s_.post(f"{URL}/api/resource/{dt}", json=doc, timeout=60)
+                if r.status_code < 400:
+                    n = (r.json().get("data") or {}).get("name")
+                    bench("frappe.delete_doc", args=[dt, n], kwargs={"force": 1, "ignore_permissions": 1})
+            res[f"{who} {label}"] = tagof(r)
+            why(f"NF3 {who} {label}", r)
+    R.check("A2_E02_a_non_owner_cannot_save_a_code_bearing_document", res, {k: "ACCESS_OWNER_ONLY" for k in res})
+    plain = sm2.post(f"{URL}/api/resource/Dashboard Chart", json={"doctype": "Dashboard Chart", "chart_name": f"A2 plain {TAG}", "chart_type": "Count", "document_type": "ToDo",
+                                                                  "based_on": "creation", "timespan": "Last Year", "time_interval": "Monthly", "type": "Line", "timeseries": 1}, timeout=60)
+    if plain.status_code < 400:
+        bench("frappe.delete_doc", args=["Dashboard Chart", f"A2 plain {TAG}"], kwargs={"force": 1, "ignore_permissions": 1})
+    why("NF3 plain chart", plain)
+    own = stepped(secret)
+    o = own.post(f"{URL}/api/resource/Report", json=CODE_DOCS["Report"](f"A2 {TAG} owner"), timeout=60)
+    if o.status_code < 400:
+        bench("frappe.delete_doc", args=["Report", f"A2 {TAG} owner"], kwargs={"force": 1, "ignore_permissions": 1})
+    nocode = login(OWNER).post(f"{URL}/api/resource/Report", json=CODE_DOCS["Report"](f"A2 {TAG} owner nocode"), timeout=60)
+    R.check("A2_E02b_controls_the_owner_with_a_code_saves_one_without_a_code_is_asked_and_a_chart_without_code_stays_free",
+            {"owner with code": o.status_code, "owner without code": tagof(nocode), "sm2 plain count chart": plain.status_code},
+            {"owner with code": 200, "owner without code": "STEP_UP_REQUIRED", "sm2 plain count chart": 200})
+    cen = bench_json("paris_erp.access_control.code_census")
+    info(f"NF3 census: {json.dumps(cen)[:1500]}")
+    R.check("A2_E03_every_code_field_of_the_installed_meta_is_classified", (cen or {}).get("unclassified") if isinstance(cen, dict) else cen, [])
+
+
+# ---------------------------------------------------------------------------------------------------------------- low items
+def sec_low(secret):
+    own = login(OWNER)
+    out = []
+
+    def guess(i):
+        r = own.post(VERIFY, data={"otp": f"{(i * 7919) % 1000000:06d}"}, timeout=60)
+        out.append("BAD" if "STEP_UP_BAD_CODE" in (r.text or "") else "LOCKED" if "STEP_UP_LOCKED" in (r.text or "") else f"http{r.status_code}")
+    th = [threading.Thread(target=guess, args=(i + 1,)) for i in range(24)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    other = login(OWNER)
+    v = other.post(VERIFY, data={"otp": code(secret)}, timeout=60)
+    R.check("A2_J01_one_session_cannot_reach_the_owner_s_lock_his_other_session_still_verifies", {"judged": out.count("BAD") <= 3, "other session": v.status_code}, {"judged": True, "other session": 200})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    lt = bench_json("paris_erp.access_control.list_tokens")
+    ls = bench_json("paris_erp.access_control.list_scripts")
+    web = {m: refused(S.post(f"{URL}{M}paris_erp.access_control.{m}", timeout=60)) for m in ("list_tokens", "list_scripts")}
+    R.check("A2_J02_J03_bench_reports_of_tokens_and_scripts_exist_and_are_not_web_routes",
+            {"tokens report": isinstance(lt, dict) and "oauth_bearer_tokens" in lt, "scripts report": isinstance(ls, list), "web": web},
+            {"tokens report": True, "scripts report": True, "web": {"list_tokens": True, "list_scripts": True}})
+    r = CTX["sm2"].post(f"{URL}/api/resource/Property Setter", json={"doctype": "Property Setter", "doctype_or_field": "DocField", "doc_type": "PARIS Owner Device", "field_name": "status",
+                                                                     "property": "description", "property_type": "Data", "value": f"A2 {TAG}"}, timeout=60)
+    R.check("A2_J04_a_property_setter_on_the_owner_device_doctype_is_the_owner_s", tagof(r), "ACCESS_OWNER_ONLY")
+
+
+# ---------------------------------------------------------------------------------------------------------------- RA-5
+def sec_ra5(secret):
+    dev = bind(secret)
+    if not dev:
+        R.check("A2_G00_device", False, True)
+        return
+    own = login(OWNER)
+    verify(own, code(secret), dev)
+    thief = copy_of(own)
+    names = [x["name"] for x in sql("select name from tabUser where name like %s", ["rpb%"])][:1] or [VICTIM]
+    r = thief.post(f"{URL}{M}frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs",
+                   data={"doctype": "User", "action": "update", "docnames": json.dumps([VICTIM] * 20), "data": json.dumps({"enabled": 0})}, timeout=60)
+    time.sleep(3)
+    R.check("A2_G01_a_copy_of_the_cookie_cannot_start_an_owner_bulk_job_without_the_device", {"tag": tagof(r), "victim enabled": enabled_of(VICTIM)},
+            {"tag": "DEVICE_PROOF_REQUIRED", "victim enabled": "1"})
+    restore_victim()
+    sid = own.cookies.get("sid")
+    rec = {"user": OWNER, "method": "paris.test.job", "sid": sid, "kid": None, "secret_fp": bench("paris_erp.jobproof._secret_fp", args=[OWNER]).strip('"'), "until": time.time() + 100}
+    ev = bench_json("paris_erp.jobproof.evaluate", args=[rec, "paris.test.job", OWNER])
+    R.check("A2_G02_a_code_only_job_proof_is_not_honoured_once_the_owner_has_a_device", ev[0] if isinstance(ev, list) else ev, False)
+    del names
+    unbind()
+
+
+# ---------------------------------------------------------------------------------------------------------------- main
+def run():
+    only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
+    if only == ["smoke"]:
+        sec_smoke()
+        return
+    if not setup():
+        R.not_tested("RepairA2", f"an owner is already designated: {designated_owner()}")
+        return
+    r = S.put(SETTINGS, json={"owner_account": OWNER, "limit_change_reason": f"TEST RepairA2 designates the TEST owner {TAG}"}, timeout=120)
+    R.check("A2_00_administrator_designates_the_test_owner", {"ok": r.status_code < 400, "owner": designated_owner()}, {"ok": True, "owner": OWNER})
+    if mode_now() != "enforce":
+        set_mode("enforce", "switch on")
+    secret = bench("frappe.twofactor.get_otpsecret_for_", args=[OWNER]).strip().strip("'\"")
+    CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
+    R.check("A2_01_mode_enforce_secret_and_actors", {"mode": mode_now(), "secret": len(secret) >= 16, "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])},
+            {"mode": "enforce", "secret": True, "sm2": True, "acc": True})
+    sections = [("smoke", sec_smoke), ("nf1", lambda: sec_nf1(secret)), ("scan", lambda: sec_scan(secret)), ("proof", lambda: sec_proof(secret)), ("nf4", lambda: sec_nf4(secret)),
+                ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
+                ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
+                                              "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
+                ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret))]
+    for name, fn in sections:
+        if only and name not in only:
+            continue
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            R.check(f"{name}_error", f"error: {' '.join(str(e).split())[:500]}", "no error")
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
+    set_mode("audit", "end of the suite")
+    R.check("A2_Z01_the_site_is_left_without_a_designated_owner_in_audit_mode", {"owner": designated_owner(), "mode": mode_now()}, {"owner": None, "mode": "audit"})
+    set_mode("enforce", "the workflow's mode is restored")
+
+
+def _granted_all(doctypes, fn):
+    try:
+        for dt in doctypes:
+            grant(dt)
+        return fn()
+    finally:
+        ungrant_all()
+
+
+def cleanup():
+    unbind()
+    for u in USERS:
+        bench("frappe.delete_doc", args=["User", u], kwargs={"force": 1, "ignore_missing": 1})
+
+
+def main():
+    try:
+        run()
+    except Exception as e:  # noqa: BLE001
+        R.check("repairA2_error", f"error: {' '.join(str(e).split())[:500]}", "no error")
+        try:
+            bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
+        except Exception:  # noqa: BLE001
+            pass
+    if os.environ.get("A2_SECTIONS", "") != "smoke":
+        try:
+            cleanup()
+        except Exception as e:  # noqa: BLE001
+            info(f"cleanup problem: {str(e)[:200]}")
+    R.finish("paris_d041_repairA2.json")
+
+
+if __name__ == "__main__":
+    main()
