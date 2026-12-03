@@ -72,7 +72,14 @@ The owner registers his browser as a device (user menu, "Owner device (PARIS)", 
   method, the path with the query string and the body. A proof that is present but not valid refuses the WHOLE request (`[DEVICE_PROOF_INVALID]`). A browser whose device
   was revoked stops signing by itself (the desk forgets the key when the server says it is not an active device); register it again afterwards. Binding is still
   opt-in until the owner decides OD-A2-3 (mandatory binding and first-device enrollment are NOT switched on in this round).
-- **Lost device:** unchanged for now (`revoke_all_devices`, section 3.2). The delayed, two-person recovery of `docs/PARIS_REPAIR_ROUND_A2.md` item (b) waits for OD-A2-1.
+- **Lost device (D-058 OD-A2-1):** from the server only. Beshoy's recovery code is set once with `bench --site <site> execute paris_erp.recovery.set_second_person_secret
+  --kwargs "{'reason': '...'}"` (shown once, >= 128 bits, stored as PBKDF2-SHA256 600 000). `paris_erp.recovery.start --kwargs "{'reason': '...'}"` opens a recovery that
+  waits 48 hours (the owner, still holding his device, cancels it in the desk with his code: `paris_erp.recovery.cancel`); `paris_erp.recovery.complete --kwargs
+  "{'recovery': 'POR-…', 'second_person_secret': '…'}"` after the delay revokes every device, session, OAuth token, API key, pending step-up record, nonce and job proof of the
+  owner, and uses the code up (a new one must be set). Five wrong codes lock that recovery. `revoke_all_devices` (section 3.2) still works for the server operator.
+- **Passkey (D-058 OD-A2-2):** the owner may register a WebAuthn platform passkey (user menu, Owner device (PARIS), "Register a passkey of this device"; user verification
+  required). It signs ONE operation at a time (a nonce the server binds to the refused request). The site config key `paris_webauthn_origin` must be the exact origin the
+  browser shows (`https://erp.example`); when empty, Frappe's own site URL is used. Rolling back to d4189bf: `revoke_all_devices` (the old code knows no passkeys).
 - **Recorder and capture tools** are closed for every user; nothing to configure. A recording made before the deploy is deleted at migrate and every five minutes.
   A profiler is a server tool (`bench --profile`), never a web route.
 - **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 7 days ahead (D-058, `MAX_AUTHORITY_DAYS`; it switches itself off when it expires, `paris_erp.branch.expire_authorities` daily; the site config key

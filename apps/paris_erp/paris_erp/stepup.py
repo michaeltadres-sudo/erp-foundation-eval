@@ -217,14 +217,24 @@ def _nonce_key(nonce):
     return frappe.cache.make_key(f"paris_proof_nonce2:{nonce}")
 
 
-def issue_nonce():
-    """D-057 NF-2: a server nonce for the next signed request of THIS cookie session (single use, NONCE_TTL seconds). None outside a cookie session."""
+def issue_nonce(op=None):
+    """D-057 NF-2: a server nonce for the next signed request of THIS cookie session (single use, NONCE_TTL seconds). None outside a cookie session.
+    D-058 (OD-A2-2): `op` binds the nonce to ONE operation (the hash of the method, the path with the query and the body of the refused request): a passkey proof is accepted
+    only with a nonce bound to the operation it is sent with."""
     sid = _sid()
     if not sid or sid == "Guest" or frappe.session.user in ("", "Guest") or audit_log.auth_method() != "cookie":
         return None
     nonce = secrets.token_urlsafe(24)
-    frappe.cache.set(_nonce_key(nonce), json.dumps({"user": frappe.session.user, "sid": _sid_hash(sid), "at": time.time()}), ex=NONCE_TTL)
+    frappe.cache.set(_nonce_key(nonce), json.dumps({"user": frappe.session.user, "sid": _sid_hash(sid), "at": time.time(), "op": op}), ex=NONCE_TTL)
     return nonce
+
+
+def request_op(request=None):
+    """D-058: the operation id of a request = sha256 of METHOD | path?query | sha256(body), first 32 hex characters."""
+    request = request or getattr(frappe.local, "request", None)
+    if request is None:
+        return None
+    return hashlib.sha256(f"{request.method.upper()}|{request_target(request)}|{request_body_sha(request)}".encode()).hexdigest()[:32]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -261,6 +271,8 @@ def _verify_header(header):
     if not header or len(header) > 600:
         return None, "missing or too long"
     parts = header.split(".")
+    if parts and parts[0] == "wa1":
+        return _verify_passkey(parts)
     if len(parts) != 5 or parts[0] != "v2":
         return None, "not a v2 proof (v1 proofs are no longer accepted)"
     _v, k, ts, nonce_, sig = parts
@@ -279,10 +291,159 @@ def _verify_header(header):
     keys = devices()
     if k not in keys:
         return None, "not an active device of the owner"
+    if frappe.db.get_value(DEVICE, k, "key_type") == "webauthn":
+        return None, "a passkey signs only passkey proofs (wa1)"
     _, pub = _spki_kid(keys[k])
     if not _signature_ok(pub, proof_message(k, ts, nonce_, request.method, request_target(request), request_body_sha(request)), _b64u_decode(sig)):
         return None, "bad signature (other method, path, query or body)"
     return k, None
+
+
+# ---------------------------------------------------------------------------------------------------------------- D-058 (OD-A2-2): passkeys (WebAuthn, platform)
+UP, UV = 0x01, 0x04
+
+
+def expected_origin():
+    """The origin a passkey must have been used on: the site config paris_webauthn_origin, else the origin of this site as Frappe builds it (frappe.utils.get_url)."""
+    conf = frappe.get_site_config() or {}
+    return cstr(conf.get("paris_webauthn_origin") or frappe.utils.get_url()).rstrip("/")
+
+
+def expected_rp_id():
+    from urllib.parse import urlparse
+
+    return urlparse(expected_origin()).hostname or ""
+
+
+def passkey_challenge(kid, nonce_, op, method, target, body_sha):
+    """The WebAuthn challenge of a sensitive request: the server nonce, the operation id and the request itself (method, path with query, body hash)."""
+    return _b64u(hashlib.sha256(f"paris-proof-wa1|{kid}|{nonce_}|{op}|{method.upper()}|{target}|{body_sha}".encode()).digest())
+
+
+def _client_data_ok(cdj, kind, challenge):
+    try:
+        cd = json.loads(cdj.decode())
+    except Exception:  # noqa: BLE001
+        return "client data unreadable"
+    if cd.get("type") != kind:
+        return "wrong ceremony type"
+    if cd.get("challenge") != challenge:
+        return "challenge does not match this operation"
+    if cstr(cd.get("origin")).rstrip("/") != expected_origin():
+        return "wrong origin"
+    return None
+
+
+def _auth_data_ok(ad):
+    if len(ad) < 37:
+        return "authenticator data too short", 0
+    if ad[:32] != hashlib.sha256(expected_rp_id().encode()).digest():
+        return "wrong relying party", 0
+    flags = ad[32]
+    if not (flags & UP):
+        return "user presence missing", 0
+    if not (flags & UV):
+        return "user verification missing", 0
+    return None, int.from_bytes(ad[33:37], "big")
+
+
+def _der_ok(pub, data, sig):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    try:
+        pub.verify(sig, data, ec.ECDSA(hashes.SHA256()))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def _verify_passkey(parts):
+    """wa1.kid.nonce.authenticatorData.clientDataJSON.signature (base64url). The nonce is consumed first; it must be bound to THIS operation."""
+    request = frappe.local.request
+    if len(parts) != 6:
+        return None, "malformed passkey proof"
+    _v, k, nonce_, ad_b, cd_b, sig_b = parts
+    if not (re.fullmatch(r"[0-9a-f]{32}", k) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", nonce_)):
+        return None, "malformed"
+    raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(nonce_))
+    if not raw:
+        return None, "unknown, used or expired nonce"
+    rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+    if not (frappe.session.user and same_user(rec.get("user"), frappe.session.user)):
+        return None, "nonce of another user"
+    if audit_log.auth_method() != "cookie" or rec.get("sid") != _sid_hash():
+        return None, "nonce of another session"
+    op = request_op(request)
+    if not rec.get("op") or rec.get("op") != op:
+        return None, "the nonce was issued for another operation"
+    keys = devices()
+    if k not in keys:
+        return None, "not an active device of the owner"
+    dev = frappe.db.get_value(DEVICE, k, ["key_type", "sign_count"], as_dict=True) or {}
+    if dev.get("key_type") != "webauthn":
+        return None, "this device is not a passkey"
+    try:
+        ad, cdj, sig = _b64u_decode(ad_b), _b64u_decode(cd_b), _b64u_decode(sig_b)
+    except Exception:  # noqa: BLE001
+        return None, "undecodable passkey proof"
+    why = _client_data_ok(cdj, "webauthn.get", passkey_challenge(k, nonce_, op, request.method, request_target(request), request_body_sha(request)))
+    if why:
+        return None, why
+    why, count = _auth_data_ok(ad)
+    if why:
+        return None, why
+    _kid, pub = _spki_kid(keys[k])
+    if not _der_ok(pub, ad + hashlib.sha256(cdj).digest(), sig):
+        return None, "bad passkey signature"
+    stored = cint(dev.get("sign_count"))
+    if (count or stored) and count <= stored:
+        return None, "signature counter did not increase (cloned authenticator?)"
+    if count:
+        frappe.db.set_value(DEVICE, k, "sign_count", count, update_modified=False)
+    return k, None
+
+
+@frappe.whitelist(methods=["POST"])
+def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, authenticator_data=None, client_data_json=None, label=None):
+    """D-058 (OD-A2-2): registers a WebAuthn platform credential (ES256; the browser's getPublicKey() as base64 SPKI) as an owner device. The owner's own cookie session, a code of
+    his authenticator app, a registration nonce of this session (paris_erp.stepup.nonce), user presence AND user verification, the right origin and relying party; once he has
+    a device, the request must also be signed by one (a new device is approved from an enrolled one)."""
+    frappe.has_permission(SETTINGS, "read", throw=True)
+    user = _owner_session_only()
+    was_bound = bound()
+    signer = _need_device_proof()
+    raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(cstr(nonce)))
+    rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw) if raw else {}
+    if not raw or not same_user(rec.get("user"), user) or rec.get("sid") != _sid_hash():
+        frappe.throw(_("[BAD_PAYLOAD] The registration nonce is unknown, used, expired or of another session."), frappe.ValidationError)
+    try:
+        kid, _pub = _spki_kid(cstr(public_key).strip())
+        ad, cdj = _b64u_decode(cstr(authenticator_data)), _b64u_decode(cstr(client_data_json))
+    except Exception:  # noqa: BLE001
+        frappe.throw(_("[BAD_PAYLOAD] The passkey registration is not readable (a P-256 key is required)."), frappe.ValidationError)
+    why = _client_data_ok(cdj, "webauthn.create", _b64u(hashlib.sha256(f"paris-register-wa1|{nonce}".encode()).digest())) or _auth_data_ok(ad)[0]
+    if why:
+        frappe.throw(_("[BAD_PAYLOAD] Passkey registration refused: {0}.").format(why), frappe.ValidationError)
+    _check_code(user, otp)
+    if frappe.db.exists(DEVICE, kid):
+        frappe.throw(_("[BAD_PAYLOAD] This device is already registered."), frappe.ValidationError)
+    if len(devices(user)) >= MAX_DEVICES:
+        frappe.throw(_("[BAD_PAYLOAD] At most {0} devices; revoke one first.").format(MAX_DEVICES), frappe.ValidationError)
+    doc = frappe.get_doc({"doctype": DEVICE, "kid": kid, "user": user, "public_key": cstr(public_key).strip(), "label": cstr(label).strip()[:80], "status": "Active",
+                          "registered_at": frappe.utils.now_datetime(), "registered_by_kid": signer, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400],
+                          "sign_count": int.from_bytes(ad[33:37], "big"), "rp_id": expected_rp_id()})
+    doc.flags.paris_stepup_write = True
+    doc.flags.ignore_permissions = True
+    doc.insert()
+    frappe.local.paris_devices = None
+    audit_log.log("device_registered", DEVICE, kid, reason=f"owner passkey registered: {cstr(label).strip()[:80] or kid}", branch="(access control)",
+                  details={"control": "device binding", "kid": kid, "key_type": "webauthn", "rp_id": expected_rp_id(), "approved_by_kid": signer, "first_device": not was_bound,
+                           "request": audit_log.route(), "before": {"devices": len(devices(user)) - 1}, "after": {"devices": len(devices(user))}},
+                  sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
+    frappe.db.commit()  # nosemgrep: the registration and its row are kept together
+    return {"ok": True, "kid": kid, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400]}
 
 
 def check_proof_header():
@@ -332,8 +493,9 @@ def proof_kid():
 
 
 def _nonce_text():
-    n = issue_nonce()
-    return f" [PROOF_NONCE:{n}]" if n else ""
+    op = request_op()
+    n = issue_nonce(op)
+    return f" [PROOF_NONCE:{n}] [PROOF_OP:{op}]" if n else ""
 
 
 def _secret(user):

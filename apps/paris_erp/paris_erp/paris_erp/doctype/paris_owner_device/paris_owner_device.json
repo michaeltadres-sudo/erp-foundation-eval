@@ -5,23 +5,115 @@
  "allow_rename": 0,
  "autoname": "field:kid",
  "creation": "2026-12-02 01:00:00.000000",
- "description": "D-052 RA-13: a device key (WebCrypto ECDSA P-256 public key) the owner registered. Once one is active, the owner's step-up and every security request must be signed by a registered device. Written by paris_erp.stepup only; never deleted.",
+ "description": "D-052 RA-13: a device key (WebCrypto ECDSA P-256 public key) the owner registered. Once one is active, the owner's step-up and every security request must be signed by a registered device. Written by paris_erp.stepup only; never deleted. D-058 (OD-A2-2): a device may be a WebAuthn platform passkey (key_type webauthn): each sensitive request then carries a user-verified assertion bound to that operation.",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["kid", "user", "label", "status", "registered_at", "revoked_at", "registered_by_kid", "public_key"],
+ "field_order": [
+  "kid",
+  "user",
+  "label",
+  "status",
+  "registered_at",
+  "revoked_at",
+  "registered_by_kid",
+  "public_key",
+  "key_type",
+  "credential_id",
+  "sign_count",
+  "rp_id"
+ ],
  "fields": [
-  {"fieldname": "kid", "fieldtype": "Data", "label": "Key id", "reqd": 1, "unique": 1, "read_only": 1, "in_list_view": 1},
-  {"fieldname": "user", "fieldtype": "Link", "label": "Owner", "options": "User", "reqd": 1, "read_only": 1, "in_list_view": 1},
-  {"fieldname": "label", "fieldtype": "Data", "label": "Label", "read_only": 1, "in_list_view": 1},
-  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Active\nRevoked", "default": "Active", "read_only": 1, "in_list_view": 1},
-  {"fieldname": "registered_at", "fieldtype": "Datetime", "label": "Registered at", "read_only": 1},
-  {"fieldname": "revoked_at", "fieldtype": "Datetime", "label": "Revoked at", "read_only": 1},
-  {"fieldname": "registered_by_kid", "fieldtype": "Data", "label": "Approved by device", "read_only": 1},
-  {"fieldname": "public_key", "fieldtype": "Text", "label": "Public key (SPKI, base64)", "reqd": 1, "read_only": 1}
+  {
+   "fieldname": "kid",
+   "fieldtype": "Data",
+   "label": "Key id",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Owner",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Label",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Active\nRevoked",
+   "default": "Active",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "registered_at",
+   "fieldtype": "Datetime",
+   "label": "Registered at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revoked_at",
+   "fieldtype": "Datetime",
+   "label": "Revoked at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "registered_by_kid",
+   "fieldtype": "Data",
+   "label": "Approved by device",
+   "read_only": 1
+  },
+  {
+   "fieldname": "public_key",
+   "fieldtype": "Text",
+   "label": "Public key (SPKI, base64)",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "key_type",
+   "fieldtype": "Select",
+   "label": "Key type",
+   "options": "webcrypto\nwebauthn",
+   "default": "webcrypto",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "credential_id",
+   "fieldtype": "Small Text",
+   "label": "Passkey credential id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sign_count",
+   "fieldtype": "Int",
+   "label": "Signature counter",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rp_id",
+   "fieldtype": "Data",
+   "label": "Relying party",
+   "read_only": 1
+  }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-02 01:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Owner Device",

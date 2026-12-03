@@ -6,6 +6,10 @@
 //    is registered on the server (with a code). From then on every write request to the site carries the header X-Paris-Proof = v2.kid.time.nonce.signature (D-057 NF-2: the
 //    signature covers the key id, the time, a SERVER nonce used once, the HTTP method, the path with the query string and the sha256 of the body), made by that key. The cookie alone is no longer enough for the owner's security actions: a copied cookie has no key.
 //    A new browser is enrolled by an already registered one: it makes a request (its public key), the owner approves it there with a code.
+// 3. The passkey (D-058 OD-A2-2). Instead of the WebCrypto key the owner may register a WebAuthn platform passkey (phone / laptop; synced passkeys allowed), with user verification
+//    REQUIRED. A passkey does not sign every request: when a request is refused with [PROOF_NONCE:n] [PROOF_OP:op] (a server nonce bound to THAT operation), the passkey signs a
+//    challenge = sha256("paris-proof-wa1|kid|n|op|METHOD|path?query|sha256(body)") and the identical request is sent once more with X-Paris-Proof = wa1.kid.n.authData.clientData.sig.
+//    The assertion is good for that one operation and once only (the server consumes the nonce, checks UP and UV, the origin, the relying party and the counter).
 (function () {
 	if (!window.$ || !window.frappe) {
 		return;
@@ -91,6 +95,56 @@
 			x.send("count=10");
 		});
 	}
+	function unb64u(s) {
+		s = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+		while (s.length % 4) s += "=";
+		var bin = atob(s), out = new Uint8Array(bin.length);
+		for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+		return out;
+	}
+	function isPasskey() {
+		return !!(keyRecord && keyRecord.type === "webauthn" && keyRecord.kid && keyRecord.user === frappe.session.user);
+	}
+	function proofChallengeOf(text) {
+		var n = /\[PROOF_NONCE:([A-Za-z0-9_-]+)\]/.exec(text || ""), o = /\[PROOF_OP:([0-9a-f]{32})\]/.exec(text || "");
+		return n && o ? { nonce: n[1], op: o[1] } : null;
+	}
+	// the passkey signs ONE operation: the nonce the server bound to it, the method, the path with the query and the exact body
+	function passkeyProof(method, url, data, ch) {
+		var rec = keyRecord, bytes = bodyBytes(data);
+		if (!ch || !bytes || !isPasskey() || !navigator.credentials) return Promise.reject(new Error("no passkey"));
+		return crypto.subtle.digest("SHA-256", bytes).then(function (bodySha) {
+			var text = ["paris-proof-wa1", rec.kid, ch.nonce, ch.op, method.toUpperCase(), targetOf(url), hex(bodySha)].join("|");
+			return crypto.subtle.digest("SHA-256", enc.encode(text));
+		}).then(function (challenge) {
+			return navigator.credentials.get({ publicKey: { challenge: challenge, rpId: location.hostname, timeout: 60000, userVerification: "required",
+				allowCredentials: [{ type: "public-key", id: unb64u(rec.credentialId) }] } });
+		}).then(function (cred) {
+			var r = cred.response;
+			return ["wa1", rec.kid, ch.nonce, b64u(r.authenticatorData), b64u(r.clientDataJSON), b64u(r.signature)].join(".");
+		});
+	}
+	// one request with the passkey: sent, and when refused with an operation-bound nonce, signed and sent ONCE more
+	function passkeySend(method, url, data) {
+		function raw(header) {
+			return new Promise(function (resolve) {
+				var x = new XMLHttpRequest();
+				x.open(method, url, true);
+				x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+				x.setRequestHeader("X-Frappe-CSRF-Token", frappe.csrf_token || "");
+				x.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+				if (header) x.setRequestHeader("X-Paris-Proof", header);
+				x.onload = function () { resolve(x); };
+				x.onerror = function () { resolve(x); };
+				x.send(data);
+			});
+		}
+		return raw(null).then(function (x) {
+			var ch = x.status === 403 && proofChallengeOf(x.responseText);
+			if (!ch) return x;
+			return passkeyProof(method, url, data, ch).then(raw);
+		});
+	}
 	function bodyBytes(data) {
 		if (data === undefined || data === null) return enc.encode("");
 		if (typeof data === "string") return enc.encode(data);
@@ -108,7 +162,7 @@
 		});
 	}
 	function shouldSign(options) {
-		return !!(keyRecord && keyRecord.kid && !keyRecord.pending && keyRecord.user === frappe.session.user && options && options.crossDomain === false &&
+		return !!(keyRecord && keyRecord.kid && !keyRecord.pending && keyRecord.type !== "webauthn" && keyRecord.user === frappe.session.user && options && options.crossDomain === false &&
 			(options.type || "GET").toUpperCase() !== "GET" && !(options.xhrFields && options.xhrFields.responseType) && (options.url || "").indexOf("/api/") !== -1 &&
 			(options.url || "").indexOf(NONCE_URL) === -1 && (options.data === undefined || options.data === null || typeof options.data === "string"));
 	}
@@ -159,7 +213,28 @@
 		});
 	}
 	var paris = (frappe.paris_device = {
-		state: function () { return load().then(function (r) { return r ? { registered: !r.pending, pending: !!r.pending, kid: r.kid } : { registered: false, pending: false, kid: null }; }); },
+		state: function () { return load().then(function (r) { return r ? { registered: !r.pending, pending: !!r.pending, kid: r.kid, type: r.type || "webcrypto" } : { registered: false, pending: false, kid: null }; }); },
+		// D-058 (OD-A2-2): a passkey of this phone / computer (platform authenticator, user verification REQUIRED) as the owner device; a code of the authenticator app as well
+		registerPasskey: function (otp, label) {
+			if (!window.PublicKeyCredential || !navigator.credentials) return Promise.reject(new Error("this browser has no passkeys"));
+			var user = frappe.session.user;
+			return nextNonce().then(function (nonce) {
+				return crypto.subtle.digest("SHA-256", enc.encode("paris-register-wa1|" + nonce)).then(function (challenge) {
+					return navigator.credentials.create({ publicKey: {
+						rp: { id: location.hostname, name: "PARIS" }, user: { id: enc.encode(user), name: user, displayName: user }, challenge: challenge,
+						pubKeyCredParams: [{ type: "public-key", alg: -7 }], timeout: 60000, attestation: "none",
+						authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "preferred", userVerification: "required" } } });
+				}).then(function (cred) {
+					var r = cred.response;
+					if (!r.getPublicKey || !r.getAuthenticatorData) throw new Error("this browser cannot export the passkey's public key");
+					return frappe.xcall("paris_erp.stepup.register_passkey", { otp: otp, nonce: nonce, public_key: b64(r.getPublicKey()), credential_id: b64u(cred.rawId),
+						authenticator_data: b64u(r.getAuthenticatorData()), client_data_json: b64u(r.clientDataJSON), label: label || "" }).then(function (m) {
+						return save({ user: user, kid: m.kid, type: "webauthn", credentialId: b64u(cred.rawId), pending: false }).then(function () { return m; });
+					});
+				});
+			});
+		},
+		passkeySend: passkeySend,
 		// first device, or any device when this browser is already registered / the server is not bound yet: the code is the owner's own
 		register: function (otp, label) {
 			return newPair().then(function (p) {
@@ -213,6 +288,13 @@
 					paris.approve(v.public_key, v.label, v.otp).then(function () { frappe.show_alert({ message: __("Device approved"), indicator: "green" }); d.hide(); });
 				},
 			});
+			if (window.PublicKeyCredential) {
+				// D-058: a passkey (face, fingerprint or PIN of this device) in place of the browser key
+				d.add_custom_action(__("Register a passkey of this device"), function () {
+					var v = d.get_values(true);
+					paris.registerPasskey(v.otp, v.label).then(function () { frappe.show_alert({ message: __("Passkey registered"), indicator: "green" }); d.hide(); }, function () { d.hide(); });
+				});
+			}
 			paris.state().then(function (s) {
 				d.get_field("info").$wrapper.html("<p>" + (s.registered ? __("This browser is a registered device.") : s.pending ? __("This browser waits for approval.") : __("This browser is not registered.")) + "</p>");
 			});
@@ -250,6 +332,14 @@
 		if (!m || (settings.url || "").indexOf("paris_erp.stepup.") !== -1) {
 			return;
 		}
+		var ch = proofChallengeOf(text);
+		if (isPasskey() && ch && !settings.paris_passkey_signed) {
+			// the step-up window may be open already: the passkey signs this operation and it is sent once more (refused again: the code prompt below)
+			passkeyProof(settings.type || "GET", settings.url, settings.data, ch).then(function (h) {
+				$.ajax($.extend({}, settings, { paris_passkey_signed: true, headers: $.extend({}, settings.headers || {}, { "X-Paris-Proof": h }) }));
+			}, function () { frappe.msgprint(__("The passkey did not sign (cancelled or not available).")); });
+			return;
+		}
 		if (text.indexOf("[DEVICE_PROOF_REQUIRED]") !== -1 && !(keyRecord && keyRecord.kid && !keyRecord.pending)) {
 			frappe.msgprint(__("This account has a registered device and this browser is not it. Use the registered device, or ask for the server path (docs/PARIS_WP3_ROLLBACK.md)."));
 			return;
@@ -261,6 +351,17 @@
 		frappe.prompt(
 			[{ fieldname: "otp", fieldtype: "Data", label: __("Code of your authenticator app"), reqd: 1 }],
 			function (values) {
+				if (isPasskey()) {
+					// the code goes with a passkey proof; then the refused request, signed with the nonce the server bound to it
+					passkeySend("POST", "/api/method/paris_erp.stepup.verify", $.param({ otp: values.otp, purpose: purpose || "" })).then(function (x) {
+						asking = false;
+						if (x.status !== 200) { frappe.msgprint(__("The code or the passkey was refused.")); return; }
+						return passkeyProof(settings.type || "GET", settings.url, settings.data, ch).then(function (h) {
+							$.ajax($.extend({}, settings, { paris_stepup_retried: true, paris_passkey_signed: true, headers: $.extend({}, settings.headers || {}, { "X-Paris-Proof": h }) }));
+						});
+					}).catch(function () { asking = false; });
+					return;
+				}
 				frappe.call({
 					method: "paris_erp.stepup.verify",
 					type: "POST",
