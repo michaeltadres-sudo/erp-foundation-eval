@@ -115,7 +115,7 @@ def _os_user():
 
 def _window_row(step, reason, details=None, outcome="allowed"):
     audit_log.log("first_device_window", DEVICE, owner_account() or "(none)", reason=f"first-device window {step}: {reason}", branch="(access control)", sensitivity="owner",
-                  outcome=outcome, rule="AC-OWNER-DEVICE", route="bench" if not getattr(frappe.local, "request", None) else audit_log.route(),
+                  outcome=outcome, rule="AC-FIRST-DEVICE", route="bench" if not getattr(frappe.local, "request", None) else audit_log.route(),
                   details=dict({"control": "device binding", "step": step, "binding_required": binding_required(), "before": {"window": step != "opened"},
                                 "after": {"window": step == "opened"}}, **(details or {})))
 
@@ -164,7 +164,7 @@ def set_binding_required(value, reason=None):
     update_site_config("paris_device_binding_required", 1 if new else 0)
     audit_log.log("access_mode_change", SETTINGS, SETTINGS, reason=reason or f"mandatory device binding {'on' if new else 'off'} from the bench console", branch="(access control)",
                   details={"control": "device binding", "os_user": _os_user(), "before": {"binding_required": old}, "after": {"binding_required": new}}, sensitivity="owner",
-                  outcome="allowed", rule="AC-OWNER-DEVICE", route="bench")
+                  outcome="allowed", rule="AC-FIRST-DEVICE", route="bench")
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"binding_required": new}
 
