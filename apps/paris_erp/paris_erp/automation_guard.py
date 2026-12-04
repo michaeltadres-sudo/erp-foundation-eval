@@ -68,7 +68,7 @@ def run_started(doc, method=None):
                                          "runs_as": doc.get("user")}
     except Exception:  # noqa: BLE001  (a record of the author is a help, never a reason to stop a run)
         frappe.local.paris_automation = None
-    if frappe.flags.in_install or frappe.flags.in_migrate:
+    if frappe.flags.in_install or frappe.flags.in_migrate or doc.flags.get("paris_refused_record"):
         return
     user = cstr(doc.get("user"))
     why = _forbidden_identity(user)
@@ -81,5 +81,25 @@ def run_started(doc, method=None):
                     reason=f"automation run refused: it would run as {user} ({why}); run_as {cstr(flow.get('run_as'))}, flow made by {cstr(flow.get('owner'))}",
                     details={"control": "automation identity at run", "field": "run_as", "user": user, "why": why, "run_as": flow.get("run_as"),
                              "reference": [doc.get("reference_doctype"), doc.get("reference_name")], "real_author": author})
-    frappe.throw(_("[AUTOMATION_IDENTITY] this automation would run as {0}: {1}. A job never runs with the owner's or an administrator's powers.").format(user, why),
-                 frappe.PermissionError)
+    message = _("[AUTOMATION_IDENTITY] this automation would run as {0}: {1}. A job never runs with the owner's or an administrator's powers.").format(user, why)
+    # the refusal rolls the run back with the drainer's savepoint; a Failed run with no step is recorded in its own commit, so the flow's history shows the refused run
+    frappe.enqueue("paris_erp.automation_guard.record_refused_run", queue="short", enqueue_after_commit=False,
+                   values={"automation": doc.get("automation"), "automation_title": doc.get("automation_title"), "reference_doctype": doc.get("reference_doctype"),
+                           "reference_name": doc.get("reference_name"), "user": user, "depth": doc.get("depth"), "queue_row": doc.get("queue_row"),
+                           "actions_snapshot": doc.get("actions_snapshot"), "error_summary": message})
+    frappe.throw(message, frappe.PermissionError)
+
+
+def record_refused_run(values):
+    """Worker: the record of a run refused by run_started (status Failed, no step ran). One per queue row, however many times the drainer retries it."""
+    from frappe.utils import now_datetime
+
+    if values.get("queue_row") and frappe.db.exists("Automation Run", {"queue_row": values["queue_row"], "status": "Failed", "error_summary": ("like", "[AUTOMATION_IDENTITY]%")}):
+        return
+    run = frappe.new_doc("Automation Run")
+    run.update(dict(values, status="Failed", started_at=now_datetime(), ended_at=now_datetime()))
+    run.flags.ignore_links = True
+    run.flags.ignore_permissions = True
+    run.flags.paris_refused_record = True
+    run.insert()
+    frappe.db.commit()  # nosemgrep: the record of a refused run must survive (worker, its own transaction)
