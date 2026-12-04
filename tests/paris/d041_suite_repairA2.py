@@ -975,7 +975,7 @@ class Device(Passkey):
     def sign(self, method, url, body=b"", nonce=None, ts=None, kid=None):
         op = op_of(method, url, body)
         if isinstance(nonce, NonceFrom):
-            nonce = raw_nonce(nonce.sess, op)
+            nonce = raw_nonce(nonce.sess, op) or f"none{secrets.token_hex(8)}"     # no nonce (e.g. the session was ended): the proof is still sent, and must be refused
         return self.proof(method, url, body, nonce, op, kid=kid)
 
 
@@ -1240,8 +1240,11 @@ def _sec_binding(secret, pre, since):
     s2 = login(OWNER)
     verify(s2, code(secret), d1)
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 binding revoke all {TAG}"})
-    res = {"the revoked device signs": tagof(signed(s2, d1, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]),
-           "unsigned": tagof(grant_role(s2)), "verify": ftag(verify(login(OWNER), code(secret))), "register": ftag(reg_device(login(OWNER), Device(), code(secret))),
+    s3 = login(OWNER)
+    alive = s2.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    res = {"the session the revoked device stepped up is ended": (alive.status_code >= 400, OWNER not in (alive.text or "")),
+           "the revoked device signs (a new session)": tagof(signed(s3, d1, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]),
+           "unsigned": tagof(grant_role(s3)), "verify": ftag(verify(login(OWNER), code(secret))), "register": ftag(reg_device(login(OWNER), Device(), code(secret))),
            "open": window_state(), "devices": n_active(), "roles": roles_of(VICTIM)}
     bench_out("paris_erp.stepup.open_first_device_window", kwargs={"reason": f"TEST A2 window then revoke all {TAG}"})
     was = window_state()
@@ -1249,7 +1252,7 @@ def _sec_binding(secret, pre, since):
     res["revoke-all closes an open window"] = (was, window_state())
     restore_victim()
     R.check("A2_F06_after_revoke_all_nothing_acts_until_a_new_window", res,
-            {"the revoked device signs": "DEVICE_PROOF_INVALID", "unsigned": "STEP_UP_REQUIRED", "verify": "DEVICE_REQUIRED", "register": "FIRST_DEVICE_WINDOW", "open": False,
+            {"the session the revoked device stepped up is ended": (True, True), "the revoked device signs (a new session)": "DEVICE_PROOF_INVALID", "unsigned": "STEP_UP_REQUIRED", "verify": "DEVICE_REQUIRED", "register": "FIRST_DEVICE_WINDOW", "open": False,
              "devices": 0, "roles": ["Sales User"], "revoke-all closes an open window": (True, False)})
     # F04 the window closes by itself (CI shortens 15 minutes to 20 seconds; the key can only shorten)
     bench("frappe.installer.update_site_config", args=["paris_first_device_window_seconds", 20])
@@ -2133,8 +2136,9 @@ def sec_automation(secret):
     sm2 = CTX["sm2"]
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation start {TAG}"})
     plain = f"rpbauto{TAG}@test.paris"
-    pu = S.post(f"{URL}/api/resource/User", json={"email": plain, "first_name": "A2 automation", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": "Sales User"}]}, timeout=60)
-    info(f"A2_Y automation user {plain}: {pu.status_code} {(pu.text or '')[:200]!r}")
+    pu = bench("frappe.client.insert", kwargs={"doc": {"doctype": "User", "email": plain, "first_name": "A2 automation", "send_welcome_email": 0, "new_password": PW,
+                                                         "roles": [{"role": "Sales User"}]}})     # bench (logged): the guard refuses a User insert to Administrator in enforce
+    info(f"A2_Y automation user {plain}: {str(pu)[:200]!r}")
     grant_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": FG, "values": {"user": CASH, "reason": f"TEST A2 made by an automation {TAG}"}})}]
     todo_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": "ToDo", "values": {"description": f"A2 automation made this {TAG}"}})}]
     out = {}
