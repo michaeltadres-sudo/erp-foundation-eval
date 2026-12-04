@@ -121,8 +121,22 @@ def start(reason=None, reset_totp=0):
     doc.flags.ignore_permissions = True
     doc.insert()
     _row(doc.name, "started", details={"owner": owner, "not_before": str(doc.not_before), "delay_seconds": delay_seconds(), "reset_totp": doc.reset_totp, "alert": "owner and second person"})
+    _alert_owner(owner, doc.name, f"PARIS: a recovery of your account was started from the server; it can complete after {doc.not_before}. If you did not ask for it, "
+                 "cancel it now (desk, with your code and passkey).")
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"recovery": doc.name, "not_before": str(doc.not_before), "delay_seconds": delay_seconds()}
+
+
+def _alert_owner(owner, name, subject):
+    """review D RD-4 (D-064, design D-058 b.5): the owner is told at once in his desk (Notification Log, shown on every page) and a row records that he was."""
+    try:
+        n = frappe.get_doc({"doctype": "Notification Log", "for_user": owner, "type": "Alert", "document_type": DOCTYPE, "document_name": name,
+                            "subject": frappe.utils.escape_html(subject)[:140], "email_content": frappe.utils.escape_html(subject)})
+        n.flags.ignore_permissions = True
+        n.insert()
+        _row(name, "owner alerted", details={"alert": "desk notification", "notification": n.name, "owner": owner})
+    except Exception as exc:  # noqa: BLE001  (the recovery row above is the record; a failed alert is recorded too)
+        _row(name, "owner alert failed", outcome="refused", details={"alert": "desk notification", "error": str(exc)[:200]})
 
 
 def _lock(name):
@@ -193,10 +207,25 @@ def complete(recovery=None, second_person_secret=None):
                 {"wrong_codes": n, "locked": n >= MAX_WRONG})
     if not same_owner(rec.owner_account):
         _refuse(rec.name, "complete refused: the designated owner changed", _("[RECOVERY] The designated owner changed since the recovery started."))
+    # review D RD-5 (D-064): the claim comes BEFORE any work and is committed while the row lock is held: the code is deleted (single use) and the row is
+    # Completed in one transaction. A second completion waits on the lock, then finds Completed and is refused without touching the row; Frappe's session
+    # clean-up in revoke_everything commits on its own, so nothing after the claim can leave the recovery half done and Waiting.
+    frappe.db.sql("update `tabPARIS Owner Recovery` set status='Completed', closed_at=%s, closed_by=%s, outcome=%s where name=%s and status='Waiting'",
+                            (now_datetime(), f"bench ({_os_user()})", "revoking", rec.name))
+    if not frappe.db.sql("select row_count()")[0][0]:
+        _refuse(rec.name, "complete refused: already completed", _("[RECOVERY] This recovery is {0}.").format("Completed"))
     _store(None)                                     # single use: a used code can never be used again
-    done = revoke_everything(rec.owner_account, bool(cint(rec.reset_totp)))
-    _set(rec.name, status="Completed", closed_at=now_datetime(), closed_by=f"bench ({_os_user()})", outcome=frappe.as_json(done)[:1000])
+    frappe.db.commit()  # nosemgrep: the claim (status Completed + code deleted) is one transaction, before any revocation
+    try:
+        done = revoke_everything(rec.owner_account, bool(cint(rec.reset_totp)))
+    except Exception as exc:
+        frappe.db.rollback()
+        _row(rec.name, "completed: revocation failed (run stepup.revoke_all_devices from the bench)", outcome="refused", details={"error": str(exc)[:300]})
+        frappe.db.commit()  # nosemgrep: the record of the failure survives
+        raise
+    frappe.db.set_value(DOCTYPE, rec.name, "outcome", frappe.as_json(done)[:1000], update_modified=False)
     _row(rec.name, "completed", details={"revoked": done, "code": "used and deleted"})
+    _alert_owner(rec.owner_account, rec.name, "PARIS: the recovery of your account was completed; every old device and session was revoked.")
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"recovery": rec.name, "status": "Completed", "revoked": done}
 
