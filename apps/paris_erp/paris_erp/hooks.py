@@ -96,7 +96,7 @@ doc_events = {
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
-before_request = ["paris_erp.blind.before_request"]
+before_request = ["paris_erp.blind.before_request", "paris_erp.integrity.request_tick"]      # review D RD-1: the integrity check, queued at most every five minutes
 before_job = ["paris_erp.capture_tools.neutralise"]           # D-057 NF-1: Frappe's recorder never keeps a job either
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
@@ -104,7 +104,7 @@ auth_hooks = ["paris_erp.blind.after_auth"]
 # D-041 WP1: the audit seals every five minutes (rows a request did not seal), and at 00:10 the full sweep, the chain check of the day that
 # ended and its head for off-box storage, before the 00:15 digest.
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
-                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled"],
+                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
                              "5 0 * * *": ["paris_erp.branch.expire_authorities"]}}       # D-058: branch authorities expire by themselves
 
@@ -233,6 +233,10 @@ for _dt, _fn in (("Automation Flow", "paris_erp.automation_guard.validate_flow")
         _cur = doc_events.setdefault(_dt, {}).get(_ev)
         doc_events[_dt][_ev] = [_fn] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
 doc_events.setdefault("Automation Run", {})["before_insert"] = "paris_erp.automation_guard.run_started"
+# review D RD-1 (D-064): a scheduled job runs only a scheduler event an installed app declares (or a Server Script's), whoever saves it
+for _ev in ("before_validate", "validate"):
+    _cur = doc_events.setdefault("Scheduled Job Type", {}).get(_ev)
+    doc_events["Scheduled Job Type"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.scheduler_guard.validate_job_type"]
 _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
