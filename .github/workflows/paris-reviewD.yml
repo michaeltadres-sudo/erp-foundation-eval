@@ -91,7 +91,10 @@ jobs:
           echo "INFO paris_reviewD binding flag: $($COMPOSE exec -T backend bench --site frontend execute paris_erp.stepup.binding_required | tr -d '\r' | tail -1)"
       - name: "Review D attacks (tests/paris/reviewD_attacks.py; the binding flag is switched OFF / ON inside by the bench command)"
         if: always()
-        run: python3 tests/paris/reviewD_attacks.py
+        run: |
+          export RD_SECTIONS="$(git log -1 --format=%B | sed -n 's/^RD_SECTIONS=//p' | head -1)"
+          echo "INFO paris_reviewD sections: [${RD_SECTIONS:-all}]"
+          python3 tests/paris/reviewD_attacks.py
       - name: "Review D drill: purge-jobs empties the queues"
         if: always()
         run: bash tests/paris/reviewD_drill.sh purge

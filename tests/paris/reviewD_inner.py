@@ -72,6 +72,16 @@ elif WHAT == "rq":
     frappe.db.commit()
     out["enqueued"] = jobs
 
+elif WHAT == "complete":
+    # the bench command recovery.complete as `bench execute` runs it (no request, no job), but the real exception is printed (bench execute hides it behind its eval fallback)
+    from paris_erp import recovery as RC
+
+    try:
+        out["result"] = RC.complete(ARG.get("recovery"), ARG.get("code"))
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+
 elif WHAT == "flow":
     from paris_erp import access_control as AC
 

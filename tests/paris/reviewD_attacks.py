@@ -565,18 +565,34 @@ def _sec_rec(secret, sm2, flag):
     revoke_all(f"rec {sfx} end")
 
 
+def sec_race():
+    """The race alone (run 3): the CI delay keys, two signed-in owner sessions (what a real owner has), two racing completions."""
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    try:
+        CTX["race_sessions"] = [login(OWNER), login(OWNER, ua=UA_THIEF)]
+        _rec_race(CTX["secret"])
+    finally:
+        set_flag(0, "race end")
+        bench("frappe.installer.update_site_config", args=["paris_ci_site", 0])
+        bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 0])
+        for r in sql("select name from `tabPARIS Owner Recovery` where status='Waiting'"):
+            bench("paris_erp.recovery.cancel_bench", kwargs={"recovery": r["name"], "reason": f"TEST reviewD race end {TAG}"})
+        revoke_all("race end")
+
+
 def _rec_race(secret):
     """Two bench completions of one recovery with the right code at the same moment: one wins, the code is used once."""
     set_flag(1, "rec race")
     rec, c2 = recovery_cycle(secret, "race")
     time.sleep(62)
     res = {}
-    th = [threading.Thread(target=lambda k=k: res.update({k: bench_out("paris_erp.recovery.complete", kwargs={"recovery": rec, "second_person_secret": c2})})) for k in ("a", "b")]
+    th = [threading.Thread(target=lambda k=k: res.update({k: json.dumps(inner("complete", {"recovery": rec, "code": c2}))})) for k in ("a", "b")]
     for t in th:
         t.start()
     for t in th:
         t.join()
-    won = [k for k, v in res.items() if (last_json(v) or {}).get("status") == "Completed"]
+    won = [k for k, v in res.items() if (json.loads(v).get("result") or {}).get("status") == "Completed"]
     for k, v in res.items():
         info(f"RD_R5 completion {k}: {' '.join(v.split())[-420:]!r}")
     info(f"RD_R5 after the race: row {sql('select status, failed_attempts, closed_by from `tabPARIS Owner Recovery` where name=%s', [rec])}; active devices {n_active()}; "
@@ -870,10 +886,11 @@ def sec_sched():
     if not item:
         item = (sql("select name from tabItem where is_stock_item=1 limit 1") or [{}])[0].get("name")
         sql("update tabItem set valuation_rate=123.45 where name=%s", [item])
-    bench("frappe.clear_cache")
+    bench("frappe.clear_cache", kwargs={"doctype": "Item"})          # (run 2 flushed the whole cache here, which also dropped the control window)
     cv = cashier_cost(item)
-    info(f"RD_S1 cashier reads item {item}: {cv} (stored {(sql('select valuation_rate from tabItem where name=%s', [item]) or [{}])[0]})")
-    seen = shows(cv)["valuation_rate"]
+    stored = (sql("select valuation_rate, last_purchase_rate from tabItem where name=%s", [item]) or [{}])[0]
+    info(f"RD_S1 cashier reads item {item}: {cv} (stored {stored})")
+    seen = shows(cv, stored)["valuation_rate"]
     res.update({"sm2's job ran": ran, "job log": [(x.get("status"), x.get("method")) for x in logs][:4], "cost permission levels before / after": (before, after),
                 "cashier reads Item.valuation_rate": seen, "guard rows naming the job's user": sorted({x.get("user") for x in rows})[:3],
                 "control window still open (the bench-only close refused in the job)": window_open()})
@@ -899,8 +916,9 @@ def cashier_cost(item):
     return {f: d.get(f) for f in ("valuation_rate", "last_purchase_rate")}
 
 
-def shows(v):
-    return {k: x not in (None, "") for k, x in v.items()}
+def shows(v, stored):
+    """True where the cashier got the STORED (non-zero) cost; a masked permission-level field comes back as 0 / null."""
+    return {k: (x not in (None, "") and float(x or 0) != 0 and float(x) == float(stored.get(k) or 0)) for k, x in v.items()}
 
 
 # ------------------------------------------------------------------------------------------------ new: the RA-15 permission levels are Property Setters a non-owner may change
@@ -911,18 +929,20 @@ def sec_cost():
         item = (sql("select name from tabItem where is_stock_item=1 limit 1") or [{}])[0].get("name")
         sql("update tabItem set valuation_rate=123.45 where name=%s", [item])
         bench("frappe.clear_cache")
+    sql("update tabItem set last_purchase_rate=98.76 where name=%s and ifnull(last_purchase_rate, 0) = 0", [item])      # TEST value, so that both fields can show a leak
+    bench("frappe.clear_cache", kwargs={"doctype": "Item"})
     truth_ = (sql("select valuation_rate, last_purchase_rate from tabItem where name=%s", [item]) or [{}])[0]
     info(f"RD_C1 item {item}: stored valuation_rate {truth_.get('valuation_rate')} last_purchase_rate {truth_.get('last_purchase_rate')}")
 
     def seen():
         v = cashier_cost(item)
         info(f"RD_C1 cashier reads {v}")
-        return shows(v)
+        return shows(v, truth_)
     base = seen()
     ps = (sql("select name from `tabProperty Setter` where doc_type='Item' and field_name='valuation_rate' and property='permlevel'") or [{}])[0].get("name")
     res = {"control: cashier before": base}
     r1 = sm2.put(f"{URL}/api/resource/Property Setter/{ps}", json={"value": "0"}, timeout=60) if ps else None
-    bench("frappe.clear_cache")
+    bench("frappe.clear_cache", kwargs={"doctype": "Item"})
     res["sm2 sets Item.valuation_rate permlevel 0 (REST) refused"] = refused(r1)
     res["cashier after the REST edit"] = seen()
     bench("paris_erp.cost_guard.ensure_cost_fields")
@@ -996,8 +1016,8 @@ def run():
         return
     only = [x for x in os.environ.get("RD_SECTIONS", "").replace(" ", "").split(",") if x]
     for name, fn in (("first", sec_first), ("revoke", sec_revoke), ("rec", sec_rec), ("fig", sec_fig), ("auto", sec_auto), ("emerg", sec_emerg), ("cost", sec_cost),
-                     ("rename", sec_rename), ("sched", sec_sched)):
-        if not only or name in only:
+                     ("rename", sec_rename), ("sched", sec_sched), ("race", sec_race)):
+        if (not only and name != "race") or name in only:
             info(f"section {name} starts")
             safe(f"RD_{name}", fn)
             R.lap(name)
