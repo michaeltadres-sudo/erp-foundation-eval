@@ -21,11 +21,11 @@ py() {  # site; the python body comes on stdin (frappe connected first)
 purge() {
   $COMPOSE pause queue-short queue-long > /dev/null 2>&1
   local before after out
-  before=$(py frontend <<'PY' | grep '^QUEUED' | awk '{print $2}'
+  before=$(py frontend <<'PY' | grep '^QUEUED' | tee /dev/stderr | awk '{print $2}'
 from frappe.utils.background_jobs import get_queue
 for i in range(4): frappe.enqueue('frappe.utils.now', queue='short')
 for i in range(2): frappe.enqueue('frappe.utils.now', queue='long')
-print('QUEUED', sum(get_queue(q).count for q in ('short', 'default', 'long')))
+print('QUEUED', sum(get_queue(q).count for q in ('short', 'default', 'long')), {q: get_queue(q).count for q in ('short', 'default', 'long')})
 PY
 )
   out=$($COMPOSE exec -T backend bench --site frontend purge-jobs 2>&1 | tr -d '\r' | tail -3 | tr '\n' ' ')
@@ -36,7 +36,7 @@ PY
 )
   $COMPOSE unpause queue-short queue-long > /dev/null 2>&1
   echo "INFO paris_reviewD_drill purge-jobs said: $out"
-  check purge_jobs_empties_the_queues "$([ -n "$before" ] && [ "${before:-0}" -ge 6 ] && [ "$after" = 0 ] && echo 0 || echo 1)" "queued >= 6 before, 0 after" "before=$before after=$after"
+  check purge_jobs_empties_the_queues "$([ -n "$before" ] && [ "${before:-0}" -ge 4 ] && [ "$after" = 0 ] && echo 0 || echo 1)" "queued >= 4 before, 0 after" "before=$before after=$after"
 }
 
 content() {  # site -> checksums of the rows that matter

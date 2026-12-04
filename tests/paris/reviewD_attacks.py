@@ -577,6 +577,10 @@ def _rec_race(secret):
     for t in th:
         t.join()
     won = [k for k, v in res.items() if (last_json(v) or {}).get("status") == "Completed"]
+    for k, v in res.items():
+        info(f"RD_R5 completion {k}: {' '.join(v.split())[-420:]!r}")
+    info(f"RD_R5 after the race: row {sql('select status, failed_attempts, closed_by from `tabPARIS Owner Recovery` where name=%s', [rec])}; active devices {n_active()}; "
+         f"rows {[(json.loads(x.get('details') or '{}').get('step'), x.get('outcome')) for x in audit_rows(rule='AC-OWNER-RECOVERY') if x.get('reference_name') == rec]}")
     R.check("RD_R5_two_racing_completions_one_wins_and_the_code_is_used_once",
             {"winners": len(won), "status": rstatus(rec).get("status"),
              "code left": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'"))},
@@ -837,8 +841,18 @@ def sec_sched():
     if r is not None and r.status_code < 400:
         S.put(f"{URL}/api/resource/Scheduled Job Type/{seal}", json={"method": "paris_erp.audit_chain.seal_pending"}, timeout=60)
         sql("update `tabScheduled Job Type` set method='paris_erp.audit_chain.seal_pending' where name=%s", [seal])
+    # sm2 switches off the PARIS security jobs (sealer, digest, authority expiry)
+    for label, method in (("sealer", "paris_erp.audit_chain.seal_pending"), ("daily digest", "paris_erp.exceptions_report.scheduled_digest"),
+                          ("authority expiry", "paris_erp.branch.expire_authorities")):
+        jn = (sql("select name from `tabScheduled Job Type` where method=%s limit 1", [method]) or [{}])[0].get("name")
+        r = sm2.put(f"{URL}/api/resource/Scheduled Job Type/{jn}", json={"stopped": 1}, timeout=60) if jn else None
+        res[f"sm2 stops the PARIS {label} job (refused)"] = refused(r)
+        info(f"RD_S1 stop {label}: {short(r)[:160] if r is not None else 'no job type'}; stopped now {(sql('select stopped from `tabScheduled Job Type` where name=%s', [jn]) or [{}])[0]}")
+        if jn:
+            sql("update `tabScheduled Job Type` set stopped=0 where name=%s", [jn])
     # a window is open (bench) so that the control job has something to close
-    open_window(f"TEST reviewD S1 control window {TAG}")
+    _e, wout = open_window(f"TEST reviewD S1 control window {TAG}")
+    info(f"RD_S1 control window: {wout.strip()[-200:]!r} state open={window_open()}")
     before = state3()["cost setters"]
     since = bench("frappe.utils.now").strip('"')
     ran = False
@@ -857,8 +871,9 @@ def sec_sched():
         item = (sql("select name from tabItem where is_stock_item=1 limit 1") or [{}])[0].get("name")
         sql("update tabItem set valuation_rate=123.45 where name=%s", [item])
     bench("frappe.clear_cache")
-    cv = CTX["cash"].get(f"{URL}/api/resource/Item/{item}", timeout=60)
-    seen = "valuation_rate" in ((cv.json().get("data") or {}) if cv.status_code == 200 else {})
+    cv = cashier_cost(item)
+    info(f"RD_S1 cashier reads item {item}: {cv} (stored {(sql('select valuation_rate from tabItem where name=%s', [item]) or [{}])[0]})")
+    seen = shows(cv)["valuation_rate"]
     res.update({"sm2's job ran": ran, "job log": [(x.get("status"), x.get("method")) for x in logs][:4], "cost permission levels before / after": (before, after),
                 "cashier reads Item.valuation_rate": seen, "guard rows naming the job's user": sorted({x.get("user") for x in rows})[:3],
                 "control window still open (the bench-only close refused in the job)": window_open()})
@@ -872,21 +887,37 @@ def sec_sched():
             dict(res, **{"sm2 creates a job type: remove the RA-15 cost permission levels (refused)": True,
                          "sm2 creates a job type: bench-only window close (guard control) (refused)": True,
                          "sm2 changes the PARIS seal job's method (refused)": True, "sm2's job ran": False, "cost permission levels before / after": (before, before),
-                         "cashier reads Item.valuation_rate": False, "control window still open (the bench-only close refused in the job)": True}))
+                         "cashier reads Item.valuation_rate": False, "control window still open (the bench-only close refused in the job)": True,
+                         "sm2 stops the PARIS sealer job (refused)": True, "sm2 stops the PARIS daily digest job (refused)": True,
+                         "sm2 stops the PARIS authority expiry job (refused)": True}))
+
+
+def cashier_cost(item):
+    """What the cashier's REST read of an Item shows of its cost: the VALUES (Frappe keeps a masked permission-level field as a key with null)."""
+    r = CTX["cash"].get(f"{URL}/api/resource/Item/{item}", timeout=60)
+    d = (r.json().get("data") or {}) if r.status_code == 200 else {}
+    return {f: d.get(f) for f in ("valuation_rate", "last_purchase_rate")}
+
+
+def shows(v):
+    return {k: x not in (None, "") for k, x in v.items()}
 
 
 # ------------------------------------------------------------------------------------------------ new: the RA-15 permission levels are Property Setters a non-owner may change
 def sec_cost():
-    sm2, cash = CTX["sm2"], CTX["cash"]
+    sm2 = CTX["sm2"]
     item = (sql("select name from tabItem where ifnull(valuation_rate, 0) > 0 limit 1") or [{}])[0].get("name")
     if not item:
         item = (sql("select name from tabItem where is_stock_item=1 limit 1") or [{}])[0].get("name")
         sql("update tabItem set valuation_rate=123.45 where name=%s", [item])
         bench("frappe.clear_cache")
+    truth_ = (sql("select valuation_rate, last_purchase_rate from tabItem where name=%s", [item]) or [{}])[0]
+    info(f"RD_C1 item {item}: stored valuation_rate {truth_.get('valuation_rate')} last_purchase_rate {truth_.get('last_purchase_rate')}")
+
     def seen():
-        r = cash.get(f"{URL}/api/resource/Item/{item}", timeout=60)
-        d = (r.json().get("data") or {}) if r.status_code == 200 else {}
-        return {"valuation_rate": "valuation_rate" in d, "last_purchase_rate": "last_purchase_rate" in d}
+        v = cashier_cost(item)
+        info(f"RD_C1 cashier reads {v}")
+        return shows(v)
     base = seen()
     ps = (sql("select name from `tabProperty Setter` where doc_type='Item' and field_name='valuation_rate' and property='permlevel'") or [{}])[0].get("name")
     res = {"control: cashier before": base}
