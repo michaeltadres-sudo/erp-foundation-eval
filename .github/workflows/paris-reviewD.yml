@@ -1,0 +1,106 @@
+name: paris-reviewD
+# INDEPENDENT REVIEW D of repair round A2 final (D-062 / D-063 re-test list) on paris-audit @ 8ebd35c. Runs ONLY on the branch paris-reviewD (push).
+# Test files and this workflow only; no app code is changed (the first step proves apps/, scripts/, data/ are byte-identical to 8ebd35c).
+on:
+  push:
+    branches: [paris-reviewD]
+    paths:
+      - tests/paris/reviewD_attacks.py
+      - tests/paris/reviewD_inner.py
+      - tests/paris/reviewD_drill.sh
+      - .github/workflows/paris-reviewD.yml
+permissions:
+  contents: read
+concurrency:
+  group: paris-reviewD-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FW: FAIL
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The app code is paris-audit @ 8ebd35c (no app change on this branch)
+        run: |
+          base=8ebd35c9dfec30eb6f1ff9966acc59600a092a5a
+          d=$(git diff --stat $base -- apps scripts data | tail -1)
+          [ -z "$(git rev-parse -q --verify $base^{commit})" ] && d="8ebd35c not found"
+          ok=$FW; [ -z "$d" ] && ok=PASS
+          echo "CHECK paris_reviewD app_code_identical_to_8ebd35c=$ok expected=no diff actual=[$d]"
+          echo "INFO paris_reviewD tests from $(git rev-parse --short HEAD); files changed vs 8ebd35c: $(git diff --name-only $base HEAD | tr '\n' ' ')"
+          git fetch -q origin paris-reviewB paris-reviewC paris-poc-ra14-15 paris-poc-a2new || true
+          for pair in "tests/paris/reviewB_attacks.py 9d1ce49d90228e1ffc91fd8ae88fa4fd51d66dab" "tests/paris/reviewC_attacks.py 3294f6039314b3f71457f0525509213e2c2ae90f" \
+                      "tests/paris/poc_ra14_ra15.py eaaf9da1ee443d38fcef7cbe6e2572f310899991" "tests/paris/poc_a2new.py d8d635b2af6bfdcded911c13114d107b9876926a"; do
+            set -- $pair; src=$(git rev-parse "$2:$1" 2>/dev/null || echo unknown); here=$(git hash-object "$1"); r=$FW; [ "$src" = "$here" ] && r=PASS
+            echo "CHECK paris_reviewD byte_identical_$(basename $1 .py)=$r expected=$src actual=$here"
+          done
+          rb=$(git ls-remote origin refs/heads/paris-rollback-repairA2 | cut -f1); r=$FW; [ "$rb" = d4189bf573de7922d42368c182ef62f49540a7dc ] && r=PASS
+          echo "CHECK paris_reviewD rollback_point_is_d4189bf=$r expected=d4189bf573de7922d42368c182ef62f49540a7dc actual=$rb"
+          [ "$ok" = PASS ]
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Allow the many TEST users the suites create
+        run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
+      - name: "admin_login_ips = the Docker gateway (CI only)"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          echo "INFO paris_d041 docker network $net gateway $gw"
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+      - name: Load dataset through the API and verify
+        run: |
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
+          python3 tests/erpnext_load.py
+      - name: "Mode enforce for the review D attacks; cryptography"
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review D'}" | tail -1
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || python3 -m pip install -q --user --break-system-packages cryptography || true
+          echo "INFO paris_reviewD binding flag: $($COMPOSE exec -T backend bench --site frontend execute paris_erp.stepup.binding_required | tr -d '\r' | tail -1)"
+      - name: "Review D attacks (tests/paris/reviewD_attacks.py; the binding flag is switched OFF / ON inside by the bench command)"
+        if: always()
+        run: python3 tests/paris/reviewD_attacks.py
+      - name: "Review D drill: purge-jobs empties the queues"
+        if: always()
+        run: bash tests/paris/reviewD_drill.sh purge
+      - name: "Review D drill: backup and restore, content checksums"
+        if: always()
+        run: bash tests/paris/reviewD_drill.sh restore
+      - name: "Review D drill: rollback to d4189bf (step 0 suite) and forward to 8ebd35c (smoke, census)"
+        if: always()
+        run: bash tests/paris/reviewD_drill.sh rollback
+      - name: Backend log (tracebacks)
+        if: always()
+        run: $COMPOSE logs backend queue-short scheduler --tail 400 2>&1 | grep -E "Traceback|Error|reviewD|remove_cost" -A6 | grep -v "GET /api\|POST /api" | tail -80 || true
