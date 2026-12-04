@@ -2124,6 +2124,11 @@ def wait_run(flow, timeout=120):
     return sql("select name, status, user from `tabAutomation Run` where automation=%s", [flow])
 
 
+def ytag(r):
+    t = (r.text or "") if r is not None else ""
+    return "AUTOMATION_IDENTITY" if "[AUTOMATION_IDENTITY]" in t else tagof(r)
+
+
 def sec_automation(secret):
     sm2 = CTX["sm2"]
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation start {TAG}"})
@@ -2140,12 +2145,12 @@ def sec_automation(secret):
         for who, sess in (("sm2", sm2), ("Administrator", S), ("the owner with his code", s)):
             for ident, user in (("the owner", OWNER), ("Administrator", "Administrator"), ("a non-owner System Manager", SM2), ("empty (Frappe: Administrator)", None)):
                 r = sess.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("identity", todo_action, automation_user=user), timeout=60) if sess else None
-                tags[f"{who} names {ident}"] = tagof(r) if r is not None else "no session"
+                tags[f"{who} names {ident}"] = ytag(r) if r is not None else "no session"
                 if r is not None and r.status_code < 400:
                     sql("update `tabAutomation Flow` set enabled=0 where name=%s", [(r.json().get("data") or {}).get("name")])
             tr = sess.post(f"{URL}/api/resource/Flow Trigger", json={"title": f"A2 trigger {TAG} {secrets.token_hex(2)}", "enabled": 0, "event": "DocType Event", "run_as": OWNER,
                                                                      "target_doctype": "ToDo", "doc_event": "after_insert", "prompt_template": "x"}, timeout=60) if sess else None
-            tags[f"{who} Flow Trigger run_as the owner"] = tagof(tr) if tr is not None else "no session"
+            tags[f"{who} Flow Trigger run_as the owner"] = ytag(tr) if tr is not None else "no session"
         out[mode] = tags
     set_mode("enforce", "automation end of modes")
     exp_ident = {}

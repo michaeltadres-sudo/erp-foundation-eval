@@ -365,7 +365,7 @@ jobs:
           owner=$($COMPOSE exec -T backend bench --site frontend execute frappe.db.get_single_value --args "['PARIS Settings', 'owner_account']" | tr -d '\r' | tail -1)
           echo "INFO paris_a2 designated owner before the PoC A2new: [$owner] (cleared: the PoC designates its own TEST owner)"
           $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
-          python3 tests/paris/poc_a2new.py | tee /tmp/poca2new.log | grep -E "^(CHECK|RESULT|INFO paris_poc_a2new .*(phase|start))" | cut -c1-400
+          python3 tests/paris/poc_a2new.py | tee /tmp/poca2new.log | grep -E "^(CHECK|RESULT|INFO paris_poc_a2new .*(phase|start))" | cut -c1-3000
           python3 tests/paris/poc_a2new_expect.py /tmp/poca2new.log
           $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
       - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
