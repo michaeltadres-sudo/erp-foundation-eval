@@ -340,3 +340,54 @@ Final full regression + drill on 4332011: run 47111307537 / job 144270510658: au
 repairA2 70/0/1 (A2_E04_data_import NOT TESTED); poc_expect 225/0; drill: d4189bf repair round A suite on the A2 site 71/0, restored pre-A2 backup step 0 11/0, forward 1/0.
 Remaining FAILs are the expected ones of section 10 (review11 T01 / T02, review13 X01, reviewB RB13a / RB13b / RB_REC / RB6b).
 Mandatory binding stays OFF (site config key absent = off). Emergency access remains design only (section 9).
+
+## 12. Review C (docs/PARIS_REVIEW_C.md on paris-reviewC, verdict NOT READY): fixes, tests, evidence
+
+`tests/paris/reviewC_attacks.py` runs in CI as a byte-identical copy of paris-reviewC 3294f60 (blob f507afc9...), followed by review B again with mandatory binding
+ON (as review C ran it). Tests first: 22ab2b0 (and harness commits 1f5f9b5, 73ac213, 3ac44c6); red runs on the review's own code 207b1a9.
+
+| Finding | Fix (commit) | Tests | Red (207b1a9) | Green |
+|---|---|---|---|---|
+| RC-1 Translation / HTML in a JSON string (High) | 2cadf31: Translation, Onboarding Step, Studio App File, Flow Agent, Flow Skill owner-only (CODE_BEARING); `xss_guard.clean_json_html` on every save, every writer | A2_X01..X04; review C RC_X01..X03 | A2_X01 / X02 / X04 FAIL (sm2 saved translations; JSON-quoted `<img onerror>` stored in ToDo, Note; Data Import made a Translation and a Customer with live HTML), RC_X01..X03 FAIL | A2_X01..X04 PASS, RC_X01 PASS (RC_X02 / X03 have nothing to load: no translation can be stored) |
+| RC-2 cost through ERPNext methods (High) | 9a4bb26, f75f722, bacbff0: census `cost_guard.cost_census` of every whitelisted Frappe / ERPNext function that names a cost (42 in the CI image), each refused / refused with its argument / answered without the cost keys / reviewed | A2_I07..I09; review C RC_C00 / C01 | A2_I08 FAIL (get_stock_balance with_valuation_rate and get_incoming_rate show 77.77), A2_I09 FAIL, RC_C01 FAIL | A2_I08 PASS (v1 and v2, cashier and branch manager, incl. the desk's stock value charts), RC_C01 PASS; A2_I09 PASS from bacbff0 |
+| RC-3 WebCrypto key next to a passkey (Medium) | NOT CHANGED: waits for Michael's decision (coordinator) | A2_K01, A2_K02 written now | FAIL | FAIL, as expected until the decision |
+| RC-4 first-device window: cookie + phished code (Medium) | 91e4e3b: a one-time enrolment code printed by the bench command (80 bits, stored as a hash, 3 failures close the window); owner row + desk notification; device marked `enrolled_via` | A2_N01..N03; A2_F03 / F07 policy edit (register with the enrolment code); review C RC_B02 | A2_N01..N03 FAIL, RC_B02 FAIL (thief enrols, grants a role) | A2_N01..N03 PASS, RC_B02 PASS |
+| RC-5 plan items | Redis scan A2_C07; owner jobs end to end A2_G03_G06; 023f5a5 pending operation shown before the passkey (A2_P06) | A2_C07, A2_G03_G06, A2_P06 | A2_P06 FAIL (A2_C07, G03_G06 already hold on 207b1a9) | all PASS |
+| RC-6 harness / drill | A2_P05 last step expects exactly NotAllowedError; drill re-runs d4189bf's ra5 and browser sections; forward step runs proof, nf4, ra15, recovery, passkey, binding, enrol, cost2 | | | see the full run |
+
+Protocol change for review C (stated, not hidden): RC_B01 parts B5 / B6 register inside a window WITHOUT the enrolment code (written before the factor existed), so
+they now find 0 devices; every other part of RC_B01 passes. Their content is ported with the code: A2_F07 (two racing registrations, one device) and A2_N02 (the
+enrolled owner acts). RB13a with the flag OFF stays an owner decision (D-058); with the flag ON it passes.
+
+Re-audit of `access_registry.CODE_INERT` (A2_X03, browser): sm2 writes an `<img onerror>` (JSON-quoted in Code fields) into every Code / HTML Editor / Markdown /
+Text Editor / long-text field of the newest record of each inert doctype (or creates one), then the owner's desk loads the list and form of each and the pages that
+show them (home, ToDo with sm2's comment, Note). Result in the green runs: nothing ran. Moved to owner-only instead of being proved: Translation, Onboarding Step,
+Studio App File, Flow Agent, Flow Skill. Doctypes a non-owner cannot write at all (Frappe refuses: Kanban Board, User of another person, File, Version, Email Queue,
+Notification Log, Patch Log, Deleted Document) are inert for the D-059 threat model; doctypes with no record that sm2 cannot create either are listed in the job log
+(NOT TESTED in the browser).
+
+Administrator-only scenarios among the new checks (D-059): none is an attack that needs Administrator; Administrator appears only as the control that still reads
+the cost (A2_I07, RC_C00).
+
+## 13. D-062 / D-063 (4 Dec 2026): RC-3 passkeys only, NEW-A2-1, NEW-A2-2
+
+| Item | Tests (first) | Code | What it does |
+|---|---|---|---|
+| RC-3, option B (coordinator) | c3b18ee, aba5693: A2_K01..K10 | cf8ce7d, 417b4fb | Only passkeys count as devices (wa1: presence + verification, bound to one operation, single use). WebCrypto v2 proofs refused on every request; no WebCrypto key registered; migrate retires active ones. An owner who never had a device keeps the opt-in code-only path (flag OFF); an owner whose WebCrypto keys were retired is "device enrolment required": no code-only path until he enrols a passkey through the first-device path (window + enrolment code), with an owner row and desk notification. Binding flag ON = a passkey always. Revoking a device ends the sessions it stepped up, their nonces and step-up records, and its job proofs (D-063 c). `stepup.nonce(op=...)` issues a nonce bound to one operation. |
+| NEW-A2-1 | A2_W01..W03; PoC A2N1 F01..F13 (poc_a2new_expect.json) | 4a112cf | AC-FIGURES-GRANT ENFORCED (owner proof path: code, passkey once bound, job proof); duration per D-060 (week / month / three months / date / none; default none); expired grant opens nothing; owner row + desk notification for every grant, change, removal. Audit mode records, enforce refuses. |
+| NEW-A2-2 | A2_Y01..Y03; PoC A2N2 AF01..AF09, FT01 | f1dedfe | Creator: Automation Flow / Flow Trigger owner-only. Identity: owner and never-list accounts refused as automation_user / run_as in every mode, for every author (empty = Administrator / the creator, refused too). Permissions: inside a job the owner is the owner only with a valid job proof (RA-5). Every row written in a job names the real author (job, enqueuer, flow and its author). The engine stays on (site config `automation_disabled: 1` stops it; not set by default). |
+
+Policy edits of older tests (old -> new, decision, evidence):
+
+| File / check | Old | New | Decision |
+|---|---|---|---|
+| d041_suite_repairA2.py harness (`Device`, `bind`, `reg_device`, `signed`) | the owner's device = a WebCrypto key signing v2 | the owner's device = a passkey (same interface; nonce bound to the operation) | D-062 (WebCrypto retired) |
+| A2_D03 case "time 200 s old" | a v2 proof with an old time is refused | "a nonce bound to another operation" is refused (a wa1 proof carries no time) | D-062 |
+| d041_suite_repairA.py harness (`Device`) and RA13 "stale time" | v2 WebCrypto key; stale time refused | passkey; a nonce bound to another operation refused | D-062 |
+| RA13_browser_the_desk_registers_signs_and_keeps_normal_use_working | PASS with the desk's WebCrypto key | NOT TESTED: superseded by A2_P05, P06, K02, K04, K09 (desk passkey with Chromium's virtual authenticator) | D-062 |
+| A2_F03 / A2_F07 | register in a window with the owner's code | with the code AND the bench's enrolment code | review C RC-4 |
+| A2_K05 (new in c3b18ee, never green) | "only an old WebCrypto key -> code-only works" | covers only an owner who never had a device; the old-key case is K10 (refused) | coordinator, D-064 #7 |
+
+Review C / review B checks that change because of D-062 (byte-identical files, not edited): RC_B01 B5 / B6 and review B RB13b / RB54 / RB13a-bound register or
+sign with a WebCrypto key: refused now (protocol change, like RB13b's v1 harness before). The bound cases are covered with passkeys (A2_D*, A2_K08, A2_W02, A2_F07).
+

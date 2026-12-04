@@ -84,7 +84,17 @@ The owner registers his browser as a device (user menu, "Owner device (PARIS)", 
   --kwargs "{'value': 1, 'reason': '...'}"` (logged; `value: 0` switches it off again; the owner decides when). ON: no code-only step-up at all, the owner's security
   actions need a registered device. The FIRST device is registered only inside a first-device window: `paris_erp.stepup.open_first_device_window --kwargs "{'reason':
   '...'}"` (15 minutes at most, used by one registration of the owner with his own session and his code; optional `'ips': ['…']` is an extra layer, never the protection);
-  `close_first_device_window`, `first_device_window_state`. `revoke_all_devices` and a completed recovery close any open window; open a new one afterwards.
+  `close_first_device_window`, `first_device_window_state`. Review C RC-4: the command prints a ONE-TIME ENROLMENT CODE (four groups of four characters) once;
+  the owner types it on the device he enrols, with his authenticator code. Three wrong or missing enrolment codes close the window. Every enrolment is an owner row
+  (`first_device_enrolled`) and a notification in his desk; if it was not him: `revoke_all_devices` at once. `revoke_all_devices` and a completed recovery close any open window; open a new one afterwards.
+- **Review C (RC-1 / RC-2):** Translation, Onboarding Step, Studio App File, Flow Agent and Flow Skill are the owner's (with his code); HTML hidden in a JSON string
+  is cleaned on every save (`paris_erp.xss_guard`). The stock cost methods of ERPNext listed in `paris_erp.cost_guard` (census: `bench --site <site> execute
+  paris_erp.cost_guard.cost_census`) are refused or answered without the cost for users without PUR-VIEW. Rolling back to d4189bf removes all of this with the code
+  (nothing to undo in the data).
+- **D-062:** the owner's device is a passkey only. WebCrypto browser keys are retired at migrate; an owner who had only those must enrol a passkey through the
+  first-device path (`open_first_device_window` prints the enrolment code) before any sensitive action. Automations: Automation Flow / Flow Trigger are the owner's to
+  configure and never run as the owner or a never-list account; to stop the engine completely: `bench --site <site> set-config --parse automation_disabled 1`.
+  Figures grants carry a duration (D-060) and alert the owner.
 - **Recorder and capture tools** are closed for every user; nothing to configure. A recording made before the deploy is deleted at migrate and every five minutes.
   A profiler is a server tool (`bench --profile`), never a web route.
 - **Branch authority:** only the owner (with his code) creates or enables one, with `Valid Until` at most 7 days ahead (D-058, `MAX_AUTHORITY_DAYS`; it switches itself off when it expires, `paris_erp.branch.expire_authorities` daily; the site config key
