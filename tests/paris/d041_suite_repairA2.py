@@ -938,7 +938,7 @@ class Passkey:
     def client_data(self, kind, challenge, origin=None):
         return json.dumps({"type": kind, "challenge": challenge, "origin": origin or self.origin, "crossOrigin": False}).encode()
 
-    def sign(self, ad, cdj):
+    def _sig(self, ad, cdj):
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec
         return self.priv.sign(ad + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256()))
@@ -961,7 +961,7 @@ class Passkey:
         ch = self.b64u(hashlib.sha256(f"paris-proof-wa1|{kid}|{nonce}|{op}|{method.upper()}|{target}|{hashlib.sha256(body or b'').hexdigest()}".encode()).digest())
         ad = self.auth_data(flags=flags, count=count, rp=rp)
         cdj = self.client_data("webauthn.get", ch, origin)
-        return ".".join(["wa1", kid, nonce, self.b64u(ad), self.b64u(cdj), self.b64u(self.sign(ad, cdj))])
+        return ".".join(["wa1", kid, nonce, self.b64u(ad), self.b64u(cdj), self.b64u(self._sig(ad, cdj))])
 
 
 class Device(Passkey):
@@ -2126,8 +2126,10 @@ def wait_run(flow, timeout=120):
 
 def sec_automation(secret):
     sm2 = CTX["sm2"]
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation start {TAG}"})
     plain = f"rpbauto{TAG}@test.paris"
-    S.post(f"{URL}/api/resource/User", json={"email": plain, "first_name": "A2 automation", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=60)
+    pu = S.post(f"{URL}/api/resource/User", json={"email": plain, "first_name": "A2 automation", "send_welcome_email": 0, "new_password": PW, "roles": [{"role": "Sales User"}]}, timeout=60)
+    info(f"A2_Y automation user {plain}: {pu.status_code} {(pu.text or '')[:200]!r}")
     grant_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": FG, "values": {"user": CASH, "reason": f"TEST A2 made by an automation {TAG}"}})}]
     todo_action = [{"action_type": "CreateDocument", "params": json.dumps({"doctype": "ToDo", "values": {"description": f"A2 automation made this {TAG}"}})}]
     out = {}
@@ -2158,13 +2160,18 @@ def sec_automation(secret):
         set_mode(mode, f"automation creator {mode}")
         r = sm2.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("creator", todo_action, automation_user=plain), timeout=60)
         rec[mode] = tagof(r)
+        info(f"A2_Y02 {mode}: {r.status_code} {(r.text or '')[:300]!r}")
         if r.status_code < 400:
             sql("update `tabAutomation Flow` set enabled=0 where name=%s", [(r.json().get("data") or {}).get("name")])
     set_mode("enforce", "automation creator end")
     R.check("A2_Y02_only_the_owner_configures_an_automation_audit_records_enforce_refuses", rec, {"audit": "ok", "enforce": "ACCESS_OWNER_ONLY"})
     # Y03 execution identity and permissions: the owner's own flow (run_as Triggering User) fired by his own ordinary request runs in a job WITHOUT his powers;
     # the row names the real author (the flow, who made it, the job); a dedicated automation user works
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation Y03 {TAG}"})
     s = stepped(secret)
+    if not s:
+        R.check("A2_Y03_a_job_never_inherits_the_owner_s_powers_and_the_row_names_the_real_author", "the owner could not step up", "the owner steps up")
+        return
     marker = f"A2 fires {secrets.token_hex(3)}"
     fr = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("triggering", grant_action, run_as="Triggering User", condition=f"doc.description == {marker!r}"), timeout=60)
     flow = (fr.json().get("data") or {}).get("name") if fr.status_code < 400 else None
