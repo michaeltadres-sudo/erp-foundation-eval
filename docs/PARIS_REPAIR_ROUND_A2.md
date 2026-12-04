@@ -275,7 +275,7 @@ If a new problem outside this scope appears at any step: stop and report (D-051)
 - **Breaking the cashier flow** (RA-15 permlevel): proved by the pos suites and the cost-equality check before the commit is kept.
 - **Frappe internals** relied on: `frappe.local._recorder` (NF-1), `validate_higher_perm_levels` (RA-15), `enqueue` wrapper (RA-5, existing): each has a canary check that fails on an upgrade.
 - **Behaviour change for administrators:** Administrator and System Managers lose report / print format / web customisation, recorder, console, job tools (intended; the owner does them, or the bench).
-- **CI runtime:** the drill phases (backup, restore, two rollbacks, forward again) add an estimated 40-60 minutes to the paris-audit job (timeout 240 today; to be raised only if needed and recorded).
+- **CI runtime:** the drill phases (backup, restore, two rollbacks, forward again) add an estimated 40-60 minutes to the paris-audit job (timeout 240 at the time; raised and recorded: 330 minutes in 1de3627 (review C RC-6 drill), 355 minutes in c3b18ee (the D-062 sections); the workflow file says 355).
 - **Honest limit:** a person with a shell or database access bypasses every application control; A2 adds detection (device fingerprint, seals), not prevention, against that actor.
 
 ---
