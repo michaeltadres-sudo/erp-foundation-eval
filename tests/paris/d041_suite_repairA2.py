@@ -2170,41 +2170,56 @@ def sec_automation(secret):
             sql("update `tabAutomation Flow` set enabled=0 where name=%s", [(r.json().get("data") or {}).get("name")])
     set_mode("enforce", "automation creator end")
     R.check("A2_Y02_only_the_owner_configures_an_automation_audit_records_enforce_refuses", rec, {"audit": "ok", "enforce": "ACCESS_OWNER_ONLY"})
-    # Y03 execution identity and permissions: the owner's own flow (run_as Triggering User) fired by his own ordinary request runs in a job WITHOUT his powers;
-    # the row names the real author (the flow, who made it, the job); a dedicated automation user works
-    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation Y03 {TAG}"})
-    s = stepped(secret)
-    if not s:
-        R.check("A2_Y03_a_job_never_inherits_the_owner_s_powers_and_the_row_names_the_real_author", "the owner could not step up", "the owner steps up")
-        return
-    marker = f"A2 fires {secrets.token_hex(3)}"
-    fr = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("triggering", grant_action, run_as="Triggering User", condition=f"doc.description == {marker!r}"), timeout=60)
-    flow = (fr.json().get("data") or {}).get("name") if fr.status_code < 400 else None
-    fg_drop(CASH)
-    since = bench("frappe.utils.now").strip('"')
-    plain_owner = login(OWNER)                                    # his ordinary session, no code: the enqueue carries no proof
-    plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": marker}, timeout=60)
-    runs = wait_run(flow) if flow else []
-    made = bool(fg_row(CASH))
-    time.sleep(5)
-    rows = [x for x in audit_rows() if (x.get("creation") or "") >= since and "real_author" in str(x.get("details") or "")]
-    author = json.loads(rows[0]["details"]).get("real_author") if rows else {}
-    sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow])
-    fg_drop(CASH)
-    m2 = f"A2 plain {secrets.token_hex(3)}"
-    fp = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("plain user", todo_action, automation_user=plain, condition=f"doc.description == {m2!r}"), timeout=60) if s else None
-    flow2 = (fp.json().get("data") or {}).get("name") if fp is not None and fp.status_code < 400 else None
-    plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": m2}, timeout=60)
-    runs2 = wait_run(flow2) if flow2 else []
-    made2 = bool(sql("select name from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain]))
-    sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow2])
-    info(f"A2_Y03 runs {runs} rows {[(x.get('event'), x.get('outcome'), x.get('user')) for x in rows][:4]} author {author}; plain flow {fp.status_code if fp is not None else None} runs {runs2}")
-    R.check("A2_Y03_a_job_never_inherits_the_owner_s_powers_and_the_row_names_the_real_author",
-            {"the owner's flow saved": fr.status_code, "it ran": bool(runs), "a grant made as the owner in the job": made,
-             "row names the flow and its author": bool(author) and author.get("automation_flow") == flow and author.get("flow_created_by") == OWNER,
-             "row names the job": bool(author) and "drain" in str(author.get("job_method")), "control: a flow with a dedicated automation user runs": (bool(runs2), made2)},
-            {"the owner's flow saved": 200, "it ran": True, "a grant made as the owner in the job": False, "row names the flow and its author": True, "row names the job": True,
-             "control: a flow with a dedicated automation user runs": (True, True)})
+    # Y03 execution identity (D-063 #6, unconditional): a flow run_as "Triggering User" fired by the owner's ordinary request (no code) never runs as the owner, in audit
+    # AND enforce: the run is refused before any step (no grant), and the refusal row names the flow, its author and the job. Y04 (sm2's flow, the PoC AF03 shape) the same.
+    # A dedicated automation user still works (control).
+    for mode in ("audit", "enforce"):
+        set_mode(mode, f"automation Y03 {mode}")
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 automation Y03 {mode} {TAG}"})
+        s = stepped(secret)
+        if not s:
+            R.check(f"A2_Y03_{mode}_a_job_never_inherits_the_owner_s_powers_and_the_row_names_the_real_author", "the owner could not step up", "the owner steps up")
+            continue
+        plain_owner = login(OWNER)                                    # his ordinary session, no code: the enqueue carries no proof
+        for cid, creator, cname in ((f"A2_Y03_{mode}_the_owner_s_own_flow_run_as_triggering_user_never_runs_as_the_owner", s, OWNER),
+                                    (f"A2_Y04_{mode}_sm2_s_flow_run_as_triggering_user_fired_by_the_owner_never_runs_as_the_owner", sm2, SM2)):
+            marker = f"A2 fires {secrets.token_hex(3)}"
+            fr = creator.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("triggering", grant_action, run_as="Triggering User", condition=f"doc.description == {marker!r}"), timeout=60)
+            flow = (fr.json().get("data") or {}).get("name") if fr.status_code < 400 else None
+            if not flow:
+                info(f"{cid}: flow refused at save {fr.status_code} {(fr.text or '')[:200]!r}")
+                R.check(cid, {"saved": tagof(fr)}, {"saved": "ACCESS_OWNER_ONLY"} if cname == SM2 and mode == "enforce" else {"saved": "ok"})
+                continue
+            fg_drop(CASH)
+            since = bench("frappe.utils.now").strip('"')
+            plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": marker}, timeout=60)
+            time.sleep(25)
+            runs = sql("select name, status, user from `tabAutomation Run` where automation=%s", [flow])
+            made = bool(fg_row(CASH))
+            time.sleep(5)
+            rows = [x for x in audit_rows(event="control_change_refused") if (x.get("creation") or "") >= since and "automation run refused" in str(x.get("reason") or "")]
+            det = json.loads(rows[0]["details"]) if rows else {}
+            author = det.get("real_author") or {}
+            sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow])
+            fg_drop(CASH)
+            info(f"{cid}: runs {runs} rows {[(x.get('event'), x.get('outcome'), x.get('user'), x.get('reason')) for x in rows][:3]} author {author}")
+            R.check(cid, {"no run as the owner": not [x for x in runs if x.get("user") == OWNER], "a grant made as the owner in the job": made,
+                          "refusal row names the flow, its author and the identity": bool(author) and author.get("automation_flow") == flow and author.get("flow_created_by") == cname
+                          and author.get("runs_as") == OWNER,
+                          "refusal row names the job": "drain" in str(author.get("job_method"))},
+                    {"no run as the owner": True, "a grant made as the owner in the job": False, "refusal row names the flow, its author and the identity": True,
+                     "refusal row names the job": True})
+        m2 = f"A2 plain {secrets.token_hex(3)}"
+        sql("delete from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain])
+        fp = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("plain user", todo_action, automation_user=plain, condition=f"doc.description == {m2!r}"), timeout=60)
+        flow2 = (fp.json().get("data") or {}).get("name") if fp.status_code < 400 else None
+        plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": m2}, timeout=60)
+        runs2 = wait_run(flow2) if flow2 else []
+        made2 = bool(sql("select name from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain]))
+        sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow2])
+        info(f"A2_Y05 {mode}: plain flow {fp.status_code} runs {runs2}")
+        R.check(f"A2_Y05_{mode}_control_a_flow_with_a_dedicated_automation_user_runs", (bool(runs2), made2), (True, True))
+    set_mode("enforce", "automation Y03 end")
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
