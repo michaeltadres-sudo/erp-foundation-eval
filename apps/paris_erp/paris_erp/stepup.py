@@ -713,6 +713,9 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
     if gate:
         _alert_enrolment(user, kid, label, "webauthn")
         _clear_enrolment_required(user, kid)
+    if not was_bound:
+        # as register_device did for the first WebCrypto key: the code just entered steps this session up, bound to the new passkey (each request still needs its proof)
+        frappe.cache.set_value(f"paris_stepup_at:{_sid()}", {"user": user, "at": time.time(), "fp": fingerprint(), "kid": kid}, expires_in_sec=window() + 5)
     frappe.db.commit()  # nosemgrep: the registration and its row are kept together
     return {"ok": True, "kid": kid, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400]}
 
