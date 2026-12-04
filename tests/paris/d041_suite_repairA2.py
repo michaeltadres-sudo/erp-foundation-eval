@@ -1759,18 +1759,48 @@ def sec_rc3b(secret):
     """D-062 option B and the flag-ON path (option A), each proved."""
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 rc3b start {TAG}"})
     bench("paris_erp.stepup.reset_attempts", args=[OWNER])
-    # K05 flag OFF, no passkey: a WebCrypto key is not registered; the opt-in code-only path stays (option B); an old WebCrypto key is no device
+    # K05 flag OFF: an owner who NEVER had a device keeps the opt-in code-only path; a WebCrypto key is not registered and its v2 proofs are refused
     wk = WebCryptoKey()
     own = login(OWNER)
     r = own.post(f"{URL}{M}paris_erp.stepup.register_device", data={"otp": code(secret), "public_key": wk.pub, "label": "A2 webcrypto"}, timeout=60)
-    legacy_webcrypto_row(wk)
     s = stepped(secret)
     g = grant_role(s) if s else None
-    res = {"WebCrypto registration": "WEBCRYPTO_RETIRED" in (r.text or ""), "code-only step-up with only an old WebCrypto key": bool(s), "role grant": getattr(g, "status_code", None),
-           "a v2 proof of the old key": tagof(signed(login(OWNER), wk, "POST", VERIFY, data={"otp": code(secret)})[0])}
+    res = {"WebCrypto registration": "WEBCRYPTO_RETIRED" in (r.text or ""), "code-only step-up of an owner who never had a device": bool(s), "role grant": getattr(g, "status_code", None),
+           "a v2 proof": tagof(signed(login(OWNER), wk, "POST", VERIFY, data={"otp": code(secret)})[0])}
     restore_victim()
-    R.check("A2_K05_flag_off_without_a_passkey_the_code_only_path_stays_and_webcrypto_is_refused", res,
-            {"WebCrypto registration": True, "code-only step-up with only an old WebCrypto key": True, "role grant": 200, "a v2 proof of the old key": "DEVICE_PROOF_INVALID"})
+    R.check("A2_K05_flag_off_an_owner_without_any_device_keeps_the_code_only_path_and_webcrypto_is_refused", res,
+            {"WebCrypto registration": True, "code-only step-up of an owner who never had a device": True, "role grant": 200, "a v2 proof": "DEVICE_PROOF_INVALID"})
+    # K10 (coordinator, D-064 #7): an owner whose ONLY devices were WebCrypto keys does not fall back to code-only: the migrate step retires them and marks him;
+    # every sensitive action waits for a passkey enrolled through the first-device path (window + enrolment code); a thief with a phished code cannot enrol
+    legacy_webcrypto_row(wk)
+    since = bench("frappe.utils.now").strip('"')
+    retired = bench_json("paris_erp.stepup.retire_webcrypto_devices")
+    s3 = login(OWNER)
+    v3 = verify(s3, code(secret))
+    g3 = grant_role(s3)
+    res = {"retired": wk.kid in json.dumps(retired), "code-only verify": ftag(v3), "role grant": tagof(g3), "roles": roles_of(VICTIM),
+           "passkey without a window": ftag(reg_device(login(OWNER), Device(), code(secret), "A2 no window"))}
+    _o, enrol = open_window(f"TEST A2 re-enrolment after the retirement {TAG}")
+    thief = copy_of(login(OWNER))
+    res["a stolen cookie + a phished code, no enrolment code"] = (ftag(reg_device(thief, Device(), code(secret), "A2 thief")), n_active())
+    pk = Device()
+    res["the owner with the window's enrolment code"] = reg_device(login(OWNER), pk, code(secret), "A2 re-enrolled passkey", enrol=enrol).status_code
+    s4 = login(OWNER)
+    res["afterwards: code + passkey"] = verify(s4, code(secret), pk).status_code
+    res["afterwards: code only (another session)"] = ftag(verify(login(OWNER), code(secret)))
+    rows = rows_since(since, rule="AC-FIRST-DEVICE")
+    res["rows"] = sorted({(x.get("event"), x.get("sensitivity")) for x in rows if x.get("event") in ("device_enrolment_required", "first_device_enrolled")})
+    res["owner notified"] = bool(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and subject like %s", [OWNER, since, "%retired%"]))
+    restore_victim()
+    R.check("A2_K10_retired_webcrypto_keys_mean_enrolment_required_through_the_first_device_path", res,
+            {"retired": True, "code-only verify": "DEVICE_REQUIRED", "role grant": "STEP_UP_REQUIRED", "roles": ["Sales User"], "passkey without a window": "FIRST_DEVICE_WINDOW",
+             "a stolen cookie + a phished code, no enrolment code": ("FIRST_DEVICE_WINDOW", 0), "the owner with the window's enrolment code": 200,
+             "afterwards: code + passkey": 200, "afterwards: code only (another session)": "DEVICE_PROOF_REQUIRED",
+             "rows": [("device_enrolment_required", "owner"), ("first_device_enrolled", "owner")], "owner notified": True})
+    unbind()
+    bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 rc3b re-enrolment end {TAG}"})
+    wk2 = WebCryptoKey()
+    legacy_webcrypto_row(wk2)
     # K06 flag ON (option A): an old WebCrypto key is no device: no step-up at all until a passkey is enrolled in a window (with the enrolment code)
     binding_flag(1)
     try:
@@ -1794,8 +1824,10 @@ def sec_rc3b(secret):
     # K07 the migrate step retires old WebCrypto keys with one row
     out = bench_json("paris_erp.stepup.retire_webcrypto_devices")
     left = sql("select name from `tabPARIS Owner Device` where key_type='webcrypto' and status='Active'")
-    R.check("A2_K07_migrate_retires_every_active_webcrypto_key", {"retired": wk.kid in json.dumps(out), "still active": len(left)}, {"retired": True, "still active": 0})
+    R.check("A2_K07_migrate_retires_every_active_webcrypto_key", {"retired": wk2.kid in json.dumps(out), "still active": len(left)}, {"retired": True, "still active": 0})
     unbind()
+    sql("delete from `tabDefaultValue` where parent='__default' and defkey='paris_device_enrolment_required'")      # TEST cleanup of K07's mark (the owner never re-enrols here)
+    bench("frappe.clear_cache")
     restore_victim()
 
 
