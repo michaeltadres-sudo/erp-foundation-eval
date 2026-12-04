@@ -387,6 +387,13 @@ Policy edits of older tests (old -> new, decision, evidence):
 | RA13_browser_the_desk_registers_signs_and_keeps_normal_use_working | PASS with the desk's WebCrypto key | NOT TESTED: superseded by A2_P05, P06, K02, K04, K09 (desk passkey with Chromium's virtual authenticator) | D-062 |
 | A2_F03 / A2_F07 | register in a window with the owner's code | with the code AND the bench's enrolment code | review C RC-4 |
 | A2_K05 (new in c3b18ee, never green) | "only an old WebCrypto key -> code-only works" | covers only an owner who never had a device; the old-key case is K10 (refused) | coordinator, D-064 #7 |
+| A2_Y03 (stricter) | the owner's flow run_as Triggering User fired by his ordinary request runs, without his powers | no run as the owner at all, in audit AND enforce: the run is refused at its start (Failed, no step, [AUTOMATION_IDENTITY]); Y04 the same for sm2's flow; Y05 control | coordinator, D-063 #6 |
+| A2_F06 (stricter) | the revoked device signs on the session it stepped up -> DEVICE_PROOF_INVALID | that session is ended by revoke-all; the revoked device signs on a new session -> DEVICE_PROOF_INVALID | D-063 (c) |
+
+PoC a2new AF03 in audit mode stays NOT-PROVEN (an expectation edit 6d8984b was reverted by 44097d5 on the coordinator's instruction). Fix instead: `automation_guard.run_started`
+(Automation Run before_insert, before the runner switches identity) refuses every run whose identity is the designated owner or a never-list account, in every guard mode;
+the refusal row (control_change_refused, "automation run refused") names the flow, its author, the identity and the drain job; `record_refused_run` keeps a Failed run with no
+step in the flow's history. Red: run 47245961150 (AF03 audit PROVEN, Y03/Y04 audit grant made as the owner); green: run 47246005268 (no run, no grant) and the final run.
 
 Review C / review B checks that change because of D-062 (byte-identical files, not edited): RC_B01 B5 / B6 and review B RB13b / RB54 / RB13a-bound register or
 sign with a WebCrypto key: refused now (protocol change, like RB13b's v1 harness before). The bound cases are covered with passkeys (A2_D*, A2_K08, A2_W02, A2_F07).
