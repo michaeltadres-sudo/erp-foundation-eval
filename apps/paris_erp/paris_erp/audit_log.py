@@ -140,7 +140,7 @@ def log(event, reference_doctype=None, reference_name=None, reason=None, pos_pro
         details = dict(details or {}, impersonated_by=real, acting_as=user)
         acting_as, user = user, real
     author = real_author()
-    if author:
+    if author and author.get("job_method") != "paris_erp.audit_log.write_row" and not (details or {}).get("real_author"):       # a deferred row already names the job that caused it; the writer job is not its author
         details = dict(details or {}, real_author=author)
     ctx = context()
     doc = frappe.get_doc(_fit({
