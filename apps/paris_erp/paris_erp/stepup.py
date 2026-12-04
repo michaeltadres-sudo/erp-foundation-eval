@@ -73,6 +73,49 @@ def binding_required():
     return cint(_conf_raw("paris_device_binding_required")) == 1
 
 
+ENROL_REQUIRED_KEY = "paris_device_enrolment_required"
+
+
+def enrolment_required(user=None):
+    """D-062 / D-064 #7 (coordinator 4 Dec): an owner whose device keys were retired (WebCrypto) does NOT fall back to the code-only path: until he enrols a passkey
+    through the first-device path (bench window + one-time enrolment code + his own session + his code) every sensitive action is refused. True while the owner has an
+    ACTIVE WebCrypto key or the retirement marked him; cleared by his passkey enrolment. An owner who never had a device keeps the opt-in path (flag OFF)."""
+    user = user or owner_account()
+    if not user:
+        return False
+    if same_user(cstr(frappe.db.get_default(ENROL_REQUIRED_KEY) or ""), user):
+        return True
+    return bool(frappe.db.exists(DEVICE, {"user": user, "status": "Active", "key_type": ["!=", "webauthn"]}))
+
+
+def device_needed():
+    """No code-only path: mandatory binding is on (bench flag) or the owner must enrol a passkey after his WebCrypto keys were retired."""
+    return binding_required() or enrolment_required()
+
+
+def _mark_enrolment_required(user, kids):
+    frappe.db.set_default(ENROL_REQUIRED_KEY, user)
+    audit_log.log("device_enrolment_required", DEVICE, user, reason="D-062: the owner's WebCrypto keys were retired; every sensitive action waits for a passkey enrolled "
+                  "through the first-device path (bench window + enrolment code)", branch="(access control)", sensitivity="owner", outcome="allowed", rule="AC-FIRST-DEVICE",
+                  route="migrate" if not getattr(frappe.local, "request", None) else audit_log.route(),
+                  details={"control": "device binding", "retired": kids, "before": {"code_only": False}, "after": {"enrolment_required": True}})
+    try:
+        n = frappe.get_doc({"doctype": "Notification Log", "for_user": user, "type": "Alert", "document_type": DEVICE, "document_name": kids[0] if kids else None,
+                            "subject": _("PARIS: your browser device keys were retired. Register a passkey: ask for a first-device window and its enrolment code on the server.")})
+        n.flags.ignore_permissions = True
+        n.insert()
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="paris_erp enrolment notification", message=cstr(exc)[:300])
+
+
+def _clear_enrolment_required(user, kid):
+    if same_user(cstr(frappe.db.get_default(ENROL_REQUIRED_KEY) or ""), user):
+        frappe.db.set_default(ENROL_REQUIRED_KEY, "")
+        audit_log.log("device_enrolment_required", DEVICE, kid, reason="D-062: the owner enrolled a passkey through the first-device path; sensitive actions need it from now on",
+                      branch="(access control)", sensitivity="owner", outcome="allowed", rule="AC-FIRST-DEVICE",
+                      details={"control": "device binding", "kid": kid, "before": {"enrolment_required": True}, "after": {"enrolment_required": False}})
+
+
 def first_device_window_seconds():
     return _conf_seconds("paris_first_device_window_seconds", FIRST_WINDOW)
 
@@ -100,7 +143,7 @@ def first_device_window_state():
         last = json.loads(last.decode() if isinstance(last, bytes) else last) if last else None
     except ValueError:
         last = None
-    return {"open": bool(rec), "until": rec.get("until") if rec else None, "ips": rec.get("ips") if rec else None, "binding_required": binding_required(),
+    return {"open": bool(rec), "until": rec.get("until") if rec else None, "ips": rec.get("ips") if rec else None, "binding_required": binding_required(), "enrolment_required": enrolment_required(),
             "enrolment_failures": cint(frappe.cache.get(_enrol_fail_key()) or 0) if rec else None, "last_enrolment": last}
 
 
@@ -294,7 +337,7 @@ def fresh():
     if bound():
         kid = proof_kid()
         return bool(kid) and rec.get("kid") == kid
-    return not binding_required()          # D-058 (OD-A2-3): binding ON and no device: no step-up at all (a code alone never suffices)
+    return not device_needed()          # D-058 (OD-A2-3): binding ON and no device: no step-up at all (a code alone never suffices)
 
 
 def state():
@@ -323,7 +366,7 @@ def consume_ticket(purpose):
     if sid:
         frappe.cache.delete_value(f"paris_stepup_ticket:{sid}")
     ok = bool(rec) and rec.get("purpose") == purpose and _valid(rec, ticket_ttl())
-    if ok and (bound() or binding_required()):
+    if ok and (bound() or device_needed()):
         kid = proof_kid()
         ok = bool(kid) and rec.get("kid") == kid
     return ok
@@ -333,7 +376,7 @@ def message(purpose=None):
     tag = "[STEP_UP_REQUIRED" + (":" + purpose if purpose else "") + "]"
     device = (" [DEVICE_PROOF_REQUIRED] This account has a registered device: the request must be signed by it (use the desk on that device, or the server path of docs/PARIS_WP3_ROLLBACK.md)."
               + _nonce_text()) if bound() and not proof_kid() else ""
-    if not bound() and binding_required():
+    if not bound() and device_needed():
         device = " [DEVICE_REQUIRED] Mandatory device binding is on and the owner has no device: the server opens a first-device window (docs/PARIS_WP3_ROLLBACK.md)."
     if purpose:
         return _("{0} Lowering the access guard mode needs a code of your authenticator app entered for this action alone, and a written reason.").format(tag) + device
@@ -633,7 +676,7 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
     user = _owner_session_only()
     was_bound = bound()
     signer = _need_device_proof()
-    gate = not was_bound and binding_required()
+    gate = not was_bound and device_needed()
     wrec = _first_device_gate() if gate else None
     raw = frappe.cache.eval(CONSUME_SCRIPT, 1, _nonce_key(cstr(nonce)))
     rec = json.loads(raw.decode() if isinstance(raw, bytes) else raw) if raw else {}
@@ -669,6 +712,7 @@ def register_passkey(otp=None, nonce=None, public_key=None, credential_id=None, 
                   sensitivity="owner", outcome="allowed", rule="AC-OWNER-DEVICE")
     if gate:
         _alert_enrolment(user, kid, label, "webauthn")
+        _clear_enrolment_required(user, kid)
     frappe.db.commit()  # nosemgrep: the registration and its row are kept together
     return {"ok": True, "kid": kid, "key_type": "webauthn", "credential_id": cstr(credential_id)[:400]}
 
@@ -853,7 +897,7 @@ def verify(otp=None, purpose=None):
     user = _owner_session_only()
     if purpose not in (None, "") and purpose not in PURPOSES:
         frappe.throw(_("[BAD_PAYLOAD] unknown purpose"), frappe.ValidationError)
-    if binding_required() and not bound():        # D-058 (OD-A2-3): no device, no step-up (before the code is judged)
+    if device_needed() and not bound():        # D-058 (OD-A2-3): no device, no step-up (before the code is judged)
         _refuse("device_required", _("[STEP_UP_REQUIRED] [DEVICE_REQUIRED] Mandatory device binding is on and the owner has no device: the server opens a first-device window "
                                      "(docs/PARIS_WP3_ROLLBACK.md)."), "step-up refused: binding is mandatory and the owner has no device")
     kid = _need_device_proof()                    # before the code is judged: a copied cookie cannot even burn the owner's attempts
@@ -878,7 +922,7 @@ def register_device(otp=None, public_key=None, label=None, enrolment_code=None):
     user = _owner_session_only()
     was_bound = bound()
     signer = _need_device_proof()
-    gate = not was_bound and binding_required()
+    gate = not was_bound and device_needed()
     wrec = _first_device_gate() if gate else None
     try:
         kid, _pub = _spki_kid(cstr(public_key).strip())
@@ -1012,8 +1056,14 @@ def set_stepup_required(value, reason=None):
 def retire_webcrypto_devices():
     """after_migrate (D-062, RC-3): every ACTIVE WebCrypto browser key is marked Revoked, with one row (they sign nothing any more; the owner registers a passkey)."""
     rows = frappe.get_all(DEVICE, filters={"status": "Active", "key_type": ["!=", "webauthn"]}, pluck="name", ignore_permissions=True) if frappe.db.table_exists(DEVICE) else []
+    owners = {}
     for kid in rows:
+        owners.setdefault(frappe.db.get_value(DEVICE, kid, "user"), []).append(kid)
         frappe.db.set_value(DEVICE, kid, {"status": "Revoked", "revoked_at": frappe.utils.now_datetime()}, update_modified=False)
+    owner = owner_account()
+    for user, kids in owners.items():
+        if owner and same_user(user, owner):
+            _mark_enrolment_required(user, kids)        # no silent fall-back to the code-only path (D-064 #7)
     if rows:
         audit_log.log("device_revoked", DEVICE, "(webcrypto keys)", reason="D-062: WebCrypto browser keys retired at migrate; only passkeys sign sensitive actions",
                       branch="(access control)", details={"control": "device binding", "kids": rows, "before": {"webcrypto": len(rows)}, "after": {"webcrypto": 0}},
