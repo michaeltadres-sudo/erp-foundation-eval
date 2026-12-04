@@ -94,7 +94,9 @@ REGISTRY_ROWS = _ACCESS + _SETTINGS + _CUSTOMISATION
 TEMPLATE_DOCTYPES = ("Print Format", "Letter Head", "Email Template", "Address Template", "Terms and Conditions", "Notification", "Web Page", "Web Form")
 CODE_DOCTYPES = ("Server Script", "Client Script", "Webhook", "Website Script", "Custom HTML Block", "Scheduled Job Type")
 # derived system flows (design C.5): {flow: doctypes it may write}
-DERIVED_FLOWS = {"branch_sync": ("User Permission",), "role_profile_cascade": ("User",), "recovery": ("User",)}
+DERIVED_FLOWS = {"branch_sync": ("User Permission",), "role_profile_cascade": ("User",), "recovery": ("User",),
+                 "rename_grant_drop": ("PARIS Figures Grant",)}      # D-064: the grant of a user id the owner renames is dropped (removal only; access_control.decide)
+DERIVED_FLOW_OPS = {"rename_grant_drop": ("delete",)}                # a flow listed here may make only these operations; any other write in it is decided as usual
 # a doctype saved by Frappe itself during normal work is listed here with the reason, so that a reviewer sees what the WP2 audit mode would have to except
 KNOWN_SYSTEM_WRITERS = {"Deleted Document": "made by Frappe on every delete: insert is not a delta"}
 

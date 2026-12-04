@@ -211,7 +211,16 @@ def after_rename(doc, method=None, old=None, new=None, *a, **kw):
         return
     frappe.flags.paris_grant_dropped_by_rename = {"old": old, "new": new, "by": frappe.session.user}
     try:
-        frappe.delete_doc("PARIS Figures Grant", old, ignore_permissions=True, force=True)
+        from paris_erp import access_control as AC
+        from paris_erp.owner import is_owner
+
+        if _console() or is_owner(frappe.session.user):
+            # D-064: a rename the owner made (or the bench) drops the grant as a registered derived flow: removal only (DERIVED_FLOW_OPS), recorded in one
+            # access_change row (rule AC-FLOW-RENAME_GRANT_DROP, derived_from = the rename). It removes access, never grants it. Anybody else: the drop is decided as usual.
+            with AC.system_flow("rename_grant_drop", cause=f"rename of User {old} to {new} by {frappe.session.user}"):
+                frappe.delete_doc("PARIS Figures Grant", old, ignore_permissions=True, force=True)
+        else:
+            frappe.delete_doc("PARIS Figures Grant", old, ignore_permissions=True, force=True)
     finally:
         frappe.flags.paris_grant_dropped_by_rename = None
 

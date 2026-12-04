@@ -581,7 +581,7 @@ def decide(doc, rule, op, fields):
     if not owner_guard._console():
         _inject("decide")
     current = flow()
-    if current and doc.doctype in REG.DERIVED_FLOWS.get(current["name"], ()):
+    if current and doc.doctype in REG.DERIVED_FLOWS.get(current["name"], ()) and op in REG.DERIVED_FLOW_OPS.get(current["name"], (op,)):
         return True, "flow:" + current["name"]
     if owner_guard._console():
         return True, "bench"
