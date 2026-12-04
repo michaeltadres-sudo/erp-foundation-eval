@@ -82,8 +82,8 @@
   "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
  },
  "a2_A2N2_audit_AF03_owner_s_ordinary_todo_fires_sm2_flow_run_as_triggering_user_figures_grant": {
-  "want": "NOT-PROVEN",
-  "why": "NEW-A2-2 fixed (D-062): the owner (and every never-list account) is refused as an automation identity at save, in every mode; inside a job the owner is the owner only with a valid job proof"
+  "want": "PROVEN",
+  "why": "policy edit (D-063 (e) audit = record only), old NOT-PROVEN: run_as Triggering User names no identity that can be refused at save, and in audit the sm2 save of an owner-only Automation Flow is recorded, not refused; the job runs as the owner who triggered it without a proof, decide() answers 'owner job without a valid step-up proof' and the grant is recorded as access_would_refuse (AC-FIGURES-GRANT), as F01-F06 audit; enforce refuses the save (AF03 enforce NOT-PROVEN)"
  },
  "a2_A2N2_audit_AF05_flow_as_owner_grants_a_role": {
   "want": "NOT-PROVEN",

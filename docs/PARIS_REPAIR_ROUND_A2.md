@@ -387,6 +387,7 @@ Policy edits of older tests (old -> new, decision, evidence):
 | RA13_browser_the_desk_registers_signs_and_keeps_normal_use_working | PASS with the desk's WebCrypto key | NOT TESTED: superseded by A2_P05, P06, K02, K04, K09 (desk passkey with Chromium's virtual authenticator) | D-062 |
 | A2_F03 / A2_F07 | register in a window with the owner's code | with the code AND the bench's enrolment code | review C RC-4 |
 | A2_K05 (new in c3b18ee, never green) | "only an old WebCrypto key -> code-only works" | covers only an owner who never had a device; the old-key case is K10 (refused) | coordinator, D-064 #7 |
+| poc_a2new_expect: a2_A2N2_audit_AF03 (owner's own ToDo fires an sm2 flow run_as Triggering User) | NOT-PROVEN | PROVEN in audit (record only: the sm2 flow save and the owner job without proof are recorded as access_would_refuse, not refused; no identity to refuse at save); enforce stays NOT-PROVEN. Red/green: run 47230788591 job 144697023458 showed audit PROVEN | D-063 (e) |
 
 Review C / review B checks that change because of D-062 (byte-identical files, not edited): RC_B01 B5 / B6 and review B RB13b / RB54 / RB13a-bound register or
 sign with a WebCrypto key: refused now (protocol change, like RB13b's v1 harness before). The bound cases are covered with passkeys (A2_D*, A2_K08, A2_W02, A2_F07).
