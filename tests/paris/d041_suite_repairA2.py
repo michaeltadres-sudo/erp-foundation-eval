@@ -2221,7 +2221,7 @@ def sec_automation(secret):
         sql("delete from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain])
         fp = s.post(f"{URL}/api/resource/Automation Flow", json=flow_doc("plain user", todo_action, automation_user=plain, condition=f"doc.description == {m2!r}"), timeout=60)
         flow2 = (fp.json().get("data") or {}).get("name") if fp.status_code < 400 else None
-        plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": m2}, timeout=60)
+        plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": m2, "allocated_to": plain}, timeout=60)   # the trigger document must be readable by the automation user (runner: check_permission read)
         runs2 = wait_run(flow2) if flow2 else []
         made2 = bool(sql("select name from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain]))
         sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow2])
