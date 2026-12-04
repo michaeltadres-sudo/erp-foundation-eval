@@ -1,0 +1,180 @@
+name: paris-erp
+# Quality gate for the paris_erp app (docs/PARIS_APP_PLAN.md, section 5).
+#   static       ruff + the U* unit tests on cash_logic.py (seconds, no ERPNext)
+#   integration  pinned frappe_docker + ERPNext 16.60.0, install the app at runtime, guards, CD* tests, the stricter
+#                F_cash_shortage_booked check, a feature-off run that must FAIL, stop/start survival, then uninstall-app
+#                with the stock POS still working. Runs only on manual dispatch (about 30-40 minutes).
+# Synthetic TEST data only; nothing here talks to any PARIS system or to a paid service.
+on:
+  workflow_dispatch:
+    inputs:
+      app_commit:
+        description: "Install apps/paris_erp from this commit instead of the branch head (red evidence: 6c98702 = logic absent). Tests always come from the branch head."
+        required: false
+        default: ""
+      mutation:
+        description: "Mutation test (red evidence): no_je_ignore_permissions | no_closing_index (the app does not create the pos_opening_entry index)"
+        required: false
+        default: ""
+  push:
+    branches: [paris-erp-app]
+    paths:
+      - apps/paris_erp/**
+      - tests/paris/**
+      - tests/erpnext_pos.py
+      - tests/erp_api.py
+      - tests/common.py
+      - scripts/**
+      - trial/EXTRA_APPS
+      - .github/workflows/paris-erp.yml
+permissions:
+  contents: read
+concurrency:
+  group: paris-erp-${{ github.ref }}-${{ github.event_name }}-${{ inputs.app_commit }}-${{ inputs.mutation }}
+  cancel-in-progress: true
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint (ruff)
+        run: |
+          pip install -q ruff==0.8.4 pytest==8.3.4
+          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=FAIL"; exit 1; }
+      - name: Unit tests U1-U11 on cash_logic.py and R1-R2 on the runtime script
+        if: always()
+        run: |
+          rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py tests/paris/test_runtime_scripts.py > /tmp/u.log 2>&1 || rc=$?
+          tail -40 /tmp/u.log
+          sed -nE 's/.*::test_([UR][0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=FAIL/'
+          exit $rc
+      - name: Shell syntax of the runtime scripts
+        if: always()
+        run: |
+          for f in scripts/app_runtime.sh scripts/apps_txt.sh; do bash -n "$f" && echo "CHECK paris_static bash_syntax_$(basename $f .sh)=PASS" || { echo "CHECK paris_static bash_syntax_$(basename $f .sh)=FAIL"; exit 1; }; done
+
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: App code under test
+        env:
+          APP_COMMIT: ${{ inputs.app_commit }}
+          MUTATION: ${{ inputs.mutation }}
+        run: |
+          if [ -n "$APP_COMMIT" ]; then
+            # Needs the full 40-character commit id (a short id cannot be fetched); any failure stops the job.
+            git fetch -q --depth 1 origin "$APP_COMMIT" || { echo "cannot fetch $APP_COMMIT"; exit 1; }
+            rm -rf apps/paris_erp && git checkout -q FETCH_HEAD -- apps/paris_erp || exit 1
+            echo "INFO paris app code from commit $APP_COMMIT (red-evidence run); tests from $(git rev-parse --short HEAD)"
+          else
+            echo "INFO paris app code and tests from $(git rev-parse --short HEAD)"
+          fi
+          if [ "$MUTATION" = no_je_ignore_permissions ]; then
+            f=apps/paris_erp/paris_erp/cash_difference.py
+            grep -q "^    je.flags.ignore_permissions = True" $f || { echo "mutation target not found"; exit 1; }
+            sed -i '/^    je.flags.ignore_permissions = True/d' $f
+            echo "INFO paris MUTATION no_je_ignore_permissions applied: $(grep -c 'je.flags.ignore_permissions' $f) ignore_permissions lines left in $f (the cancel path keeps its own)"
+          fi
+          if [ "$MUTATION" = no_closing_index ]; then
+            i=apps/paris_erp/paris_erp/install.py; t=apps/paris_erp/paris_erp/patches.txt
+            grep -q "^    ensure_indexes()" $i || { echo "mutation target not found"; exit 1; }
+            sed -i 's/^    ensure_indexes().*$/    pass  # MUTATION no_closing_index/' $i && sed -i '/add_closing_opening_index/d' $t
+            echo "INFO paris MUTATION no_closing_index applied: ensure_indexes calls left $(grep -c '^    ensure_indexes()' $i), patch lines left $(grep -c add_closing_opening_index $t)"
+          fi
+          echo "INFO paris doc_events wired: $(grep -c 'paris_erp.cash_difference' apps/paris_erp/paris_erp/hooks.py); cash_logic stub: $(grep -c NotImplementedError apps/paris_erp/paris_erp/cash_logic.py)"
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          # Same pin and image as scripts/demo_up.sh.
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          echo "INFO paris compose image: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Load dataset through the API and verify
+        run: |
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
+          python3 tests/erpnext_load.py
+      - name: Configure the TEST Cash Difference account (TEST data)
+        run: python3 tests/paris/paris_setup.py
+      - name: Native POS scenario with the app on (branch 1) - F_cash_shortage_booked must PASS
+        if: always()
+        run: python3 tests/erpnext_pos.py
+      - name: Cash difference integration tests CD1-CD15 (branch 2)
+        if: always()
+        run: python3 tests/paris/paris_cash_diff.py main
+      - name: Concurrency across branches CC0-CC7 (BR1, BR2, a third profile on the main warehouse)
+        if: always()
+        run: python3 tests/paris/paris_concurrency.py
+      - name: Feature-off run (branch 3) - the stricter F_cash_shortage_booked must FAIL
+        if: always()
+        env:
+          POS_WH: TEST-WH-BR3
+          POS_NO_STOCK: TEST-M10-BLK-M
+        run: |
+          python3 tests/paris/paris_setup.py --no-default-profile "TEST POS BR1"
+          python3 tests/paris/paris_setup.py --feature off
+          rc=0; python3 tests/erpnext_pos.py > /tmp/off.log 2>&1 || rc=$?
+          python3 tests/paris/paris_setup.py --feature on   # always back on before any assertion below
+          grep -E "^CHECK erpnext (F_|K1.9)|^RESULT|^INFO erpnext possible" /tmp/off.log | sed 's/^/INFO paris feature_off: /'
+          # On a shared site this run also sees branch 1's sales in the day's ledger, so other F_ totals differ; only the
+          # closing-specific checks below are the evidence here.
+          f=$(grep -oE "^CHECK erpnext F_cash_shortage_booked=[A-Z]+" /tmp/off.log | cut -d= -f2)
+          l=$(grep -oE "^CHECK erpnext F_cash_shortage_linked_to_closing=[A-Z]+" /tmp/off.log | cut -d= -f2)
+          s=$(grep -oE "^CHECK erpnext K1.9_session_closed=[A-Z]+" /tmp/off.log | cut -d= -f2)
+          ok=FAIL; [ "$f" = FAIL ] && [ "$l" = FAIL ] && [ "$s" = PASS ] && [ "$rc" != 0 ] && ok=PASS
+          echo "CHECK paris feature_off_F_check_fails=$ok expected=F_cash_shortage_booked:FAIL,linked:FAIL,session_closed:PASS,exit!=0 actual=$f,$l,$s,exit=$rc"
+          [ "$ok" = PASS ]
+      - name: Stop/start survival
+        if: always()
+        run: |
+          $COMPOSE stop > /dev/null 2>&1
+          $COMPOSE start > /dev/null 2>&1
+          for i in $(seq 1 60); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
+          for i in $(seq 1 60); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && break; sleep 5; done
+          n=$($COMPOSE exec -T backend bash -c "grep -cx paris_erp /home/frappe/frappe-bench/sites/apps.txt" | tr -d '\r')
+          echo "INFO paris after stop/start, before repair: apps.txt lists paris_erp $n time(s): $($COMPOSE exec -T backend cat /home/frappe/frappe-bench/sites/apps.txt | tr '\n' ' ')"
+          bash scripts/apps_txt.sh --restart
+          for i in $(seq 1 60); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && break; sleep 5; done
+          g=0; bash scripts/app_runtime.sh --guards paris_erp || g=1
+          python3 tests/paris/paris_cash_diff.py survival && [ "$g" = 0 ]
+      - name: Uninstall paris_erp; the stock POS closing still works
+        if: always()
+        run: |
+          $COMPOSE exec -T backend bench --site frontend uninstall-app paris_erp --yes --no-backup 2>&1 | tail -6
+          apps=$($COMPOSE exec -T backend bench --site frontend list-apps | tr -d '\r')
+          if echo "$apps" | grep -q "^paris_erp"; then echo "CHECK paris uninstall_app_removed_from_site=FAIL actual=$(echo $apps)"; exit 1
+          else echo "CHECK paris uninstall_app_removed_from_site=PASS expected=absent actual=absent"; fi
+          $COMPOSE restart backend frontend websocket queue-short queue-long scheduler > /dev/null 2>&1
+          for i in $(seq 1 60); do curl -s -m 5 http://localhost:8080/api/method/ping | grep -q pong && break; sleep 5; done
+          python3 tests/paris/paris_cash_diff.py after-uninstall
+      - name: Server errors
+        if: always()
+        run: $COMPOSE logs backend --tail 300 2>&1 | grep -E "Traceback|Error|paris" -A6 | grep -v "GET /api\|POST /api" | tail -60 || true

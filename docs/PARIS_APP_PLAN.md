@@ -155,3 +155,40 @@ Rules:
 | T9 | Michael tries it himself | Michael |
 | T10–T11 | AI reports, then a real LLM after approval | ~2 wk |
 | — | ETA | deferred until the accountant confirms it is required |
+
+## Cashier screen requirements, confirmed by Michael (28 Nov 2026)
+Required in the first version of our cashier screen:
+1. Several open invoices at the same time (tabs).
+2. Large number pad for quantity, discount and price.
+3. Model pictures in the item picker.
+4. Returns by looking up the invoice (number or date), choosing only the pieces coming back.
+5. Cash in/out of the drawer with a written reason.
+6. A note on a line or on the whole invoice.
+7. **Loyalty points** for customers.
+8. **Gift cards.**
+9. **Working without internet is essential:** the internet drops sometimes in the branches.
+
+Effect on the design (needs a separate review before building):
+- **Offline:**
+  - Local storage in the browser (IndexedDB): items, prices, branch stock, and customers with their points balance.
+  - Invoices waiting to sync.
+  - Each invoice gets a client UUID so it can't be recorded twice when it syncs.
+  - Sync as soon as the internet comes back.
+  - Shortages that show up at sync time (stock sold in two branches) go into a review report instead of failing silently.
+- **Risks of working offline:**
+  - Stock is not live between branches.
+  - The loyalty points or gift card balance may have been spent in another branch meanwhile.
+  - Suggested rule (needs Michael's decision): redeem points and gift cards only while online, and earn them offline.
+- The MVP estimate (3–5 weeks) **goes up** because of offline mode, loyalty and gift cards. Re-estimate after checking what ERPNext already offers (Loyalty Program, Gift Card / Coupon Code) — **VERIFY**.
+- Reference: AE System, which Michael tried before. He liked its detailed screens and its well-organised sales invoice. The screen videos are not in this session; waiting for him to resend them.
+
+### More requirements from Michael (28 Nov 2026)
+10. **Send the invoice to the customer on WhatsApp after the purchase.**
+    - Michael previously wanted to try Green-API with WhatsApp Business.
+    - The final service and its cost need his approval before connecting it (the zero-cost rule applies).
+    - Offline, the message waits and is sent once the internet is back.
+11. **The customer's name and phone number appear on the invoice.**
+12. **Credit sales:** the customer's name and phone number are **mandatory**. The server refuses a credit invoice without them, not only the screen.
+    - Proposed: on a normal cash sale, name and phone are optional.
+    - Phone validation: an Egyptian mobile number, 11 digits starting with 01.
+    - Credit offline: Michael's decision is needed on the credit limit, which cannot be checked without the internet.

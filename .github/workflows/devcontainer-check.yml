@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: devcontainer-check
+  group: devcontainer-check-${{ github.ref }}-${{ inputs.target }}
   cancel-in-progress: true
 jobs:
   devcontainer:
@@ -67,12 +67,17 @@ jobs:
           probe "forwarded, iPhone Chrome user agent" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"
           probe "root path" -H "Host: $H" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $H" -L
           [ "$T" = odoo ] && devcontainer exec --workspace-folder . docker logs odoo 2>&1 | grep -E "ERROR|CRITICAL|WARNING|Traceback" -A6 | tail -30 || true
+      - name: PARIS app - simulate a container that lost the copied app (native)
+        if: always()
+        run: |
+          [ "$(cat trial/TARGET)" = native ] || exit 0
+          devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T queue-long bash -c 'rm -rf /home/frappe/frappe-bench/apps/paris_erp; cd /home/frappe/frappe-bench && ./env/bin/python -c "import paris_erp" 2>&1 | tail -1' | sed 's/^/INFO devcontainer queue-long after removing the app: /' || true
       - name: After a stop and start (as when the Codespace is reopened) the system answers again
         if: always()
         run: |
           T=$(cat trial/TARGET); P=$([ "$T" = odoo ] && echo 8069 || echo 8080); U=$([ "$T" = odoo ] && echo /web/login || echo /login)
           devcontainer exec --workspace-folder . bash -c 'docker stop $(docker ps -q) > /dev/null; sleep 3; docker ps -q | wc -l'
-          devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tail -8 | cut -c1-240
+          devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tee restart.log | tail -8 | cut -c1-240
           r=$(devcontainer exec --workspace-folder . curl -s -m 30 -o /dev/null -w '%{http_code} %{size_download}' "http://localhost:$P$U")
           echo "CHECK devcontainer answers_after_restart=$([ "${r%% *}" = 200 ] && [ "${r##* }" -gt 1000 ] && echo PASS || echo FAIL) http_and_bytes=$r"
           if [ "$T" = posawesome ]; then
@@ -81,6 +86,15 @@ jobs:
             a=$(devcontainer exec --workspace-folder . docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps 2>/dev/null | grep -c "^posawesome")
             echo "CHECK devcontainer posawesome_active_after_restart=$([ "$a" -ge 1 ] && echo PASS || echo FAIL)"
           fi
+      - name: PARIS app after the stop and start - guards, then a closing still posts its Journal Entry (native)
+        if: always()
+        run: |
+          [ "$(cat trial/TARGET)" = native ] || { echo "INFO devcontainer paris_erp checks run for target native only"; exit 0; }
+          PW=$(grep -o 'Administrator *password: [^ ]*' DEMO_LOGIN.txt | sed 's/.*password: //'); echo "::add-mask::$PW"
+          grep -E "paris|self-heal|apps_txt|app_runtime" restart.log | tail -20 | cut -c1-200 | sed "s/^/INFO devcontainer restart: /" || true
+          g=0; devcontainer exec --workspace-folder . bash scripts/app_runtime.sh --guards paris_erp || g=1
+          s=0; devcontainer exec --workspace-folder . env ERP_ADMIN_PW="$PW" python3 tests/paris/paris_cash_diff.py survival || s=1
+          [ "$g" = 0 ] && [ "$s" = 0 ] && echo "CHECK devcontainer paris_erp_survives_restart=PASS" || { echo "CHECK devcontainer paris_erp_survives_restart=FAIL guards_rc=$g survival_rc=$s"; exit 1; }
       - name: What the cashier gets when the browser asks for the POS Awesome page
         if: always()
         run: |

@@ -1,0 +1,60 @@
+"""Install steps for paris_erp. Every step is idempotent, so running it again changes nothing."""
+import json
+import os
+
+import frappe
+
+SETTINGS = "PARIS Settings"
+FEATURE_FIELD = "enable_cash_difference_posting"
+_KEEP = ("fieldname", "fieldtype", "label", "options", "description", "insert_after", "read_only", "no_copy",
+         "search_index", "module", "allow_on_submit")
+
+
+def custom_field_defs():
+    """The custom fields, read from the same fixtures file that `migrate` imports."""
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "custom_field.json"), encoding="utf-8") as f:
+        rows = json.load(f)
+    out = {}
+    for r in rows:
+        out.setdefault(r["dt"], []).append({k: r[k] for k in _KEEP if k in r})
+    return out
+
+
+def ensure_custom_fields():
+    # Frappe imports fixtures only after after_install has run; create the fields here so they exist at once.
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields(custom_field_defs(), update=True)
+
+
+def ensure_settings_default():
+    # A Single has no stored value until it is first saved; store the documented default (on) once.
+    stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, FEATURE_FIELD))
+    if not stored:
+        frappe.db.set_single_value(SETTINGS, FEATURE_FIELD, 1)
+
+
+# (doctype, fieldname) that paris_erp queries with locking reads; see patches/add_closing_opening_index.py.
+INDEXES = [("POS Closing Entry", "pos_opening_entry")]
+
+
+def ensure_indexes():
+    """Create each index once, and record search_index=1 as a Property Setter (module PARIS ERP, so uninstall-app
+    removes it). Without that record Frappe's schema sync drops an index on a field whose search_index is 0."""
+    from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
+    for doctype, field in INDEXES:
+        frappe.db.add_index(doctype, [field])   # named `<field>_index`, as Frappe's own search_index; no-op if present
+        filters = {"doc_type": doctype, "field_name": field, "property": "search_index"}
+        name = frappe.db.get_value("Property Setter", filters, "name")
+        if not name:
+            name = make_property_setter(doctype, field, "search_index", "1", "Check", validate_fields_for_doctype=False).name
+        elif frappe.db.get_value("Property Setter", name, "value") != "1":
+            frappe.db.set_value("Property Setter", name, "value", "1")
+        frappe.db.set_value("Property Setter", name, "module", "PARIS ERP")
+
+
+def after_install():
+    ensure_custom_fields()
+    ensure_settings_default()
+    ensure_indexes()   # install marks patches as done without running them, so the index is created here too
