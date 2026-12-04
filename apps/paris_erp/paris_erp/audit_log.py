@@ -174,7 +174,7 @@ def defer(event, reference_doctype=None, reference_name=None, reason=None, pos_p
     if real and real != frappe.session.user:
         details = dict(details or {}, impersonated_by=real, acting_as=frappe.session.user)
     author = real_author()
-    if author:
+    if author and not (details or {}).get("real_author"):       # keep a real author the caller already supplied (e.g. the automation run start, D-063 #6)
         details = dict(details or {}, real_author=author)
     row = {"user": real or frappe.session.user, "event": event, "reference_doctype": reference_doctype, "reference_name": reference_name,
            "reason": reason, "pos_profile": pos_profile, "branch": branch, "details": details, "extra": extra or {}}
