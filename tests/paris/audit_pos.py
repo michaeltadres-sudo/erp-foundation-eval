@@ -4417,6 +4417,8 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     t["the grant removal by rename is logged"] = any("user rename" in (x.get("details") or "") for x in audit_logs(event="figures_grant", reference_name=u))
     t["sm2 renames the other user to the old id (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
     t["sm2 renames the other user to the old id"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))   # WP3: the owner does what sm2 did before
+    info(f"D36_04 diagnostics (before the logins): {t}; users u={bool(get_list('User', ['name'], {'name': u}))} moved={bool(get_list('User', ['name'], {'name': moved}))} "
+         f"other={bool(get_list('User', ['name'], {'name': other}))}; refusals {[(x.get('event'), x.get('reason')) for x in audit_logs(event='control_change_refused')][:4]}")
     t["the new holder of the old id has no figures"] = _state(login(u, PW[AC1]))
     t["the renamed person has no figures"] = _state(login(moved, PW[AC1]))
     # put the names back for the next steps (Administrator renames: no grant exists any more)

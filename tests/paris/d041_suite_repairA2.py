@@ -2225,7 +2225,9 @@ def sec_automation(secret):
         runs2 = wait_run(flow2) if flow2 else []
         made2 = bool(sql("select name from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain]))
         sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow2])
-        info(f"A2_Y05 {mode}: plain flow {fp.status_code} runs {runs2}")
+        steps2 = sql("select s.parent, s.step_key, s.status, left(s.detail, 600) as detail, left(s.message, 600) as message, left(s.exception, 600) as exception, right(s.traceback, 1500) as tb from `tabAutomation Run Step` s join `tabAutomation Run` r on r.name = s.parent "
+                     "where r.automation=%s", [flow2]) if flow2 else []
+        info(f"A2_Y05 {mode}: plain flow {fp.status_code} runs {runs2} steps {steps2}")
         R.check(f"A2_Y05_{mode}_control_a_flow_with_a_dedicated_automation_user_runs", (bool(runs2), made2), (True, True))
     set_mode("enforce", "automation Y03 end")
 
