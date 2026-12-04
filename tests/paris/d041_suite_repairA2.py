@@ -2314,6 +2314,12 @@ def sec_rd(secret):
             {"jobs restored": {m: (now_jobs[m].get("name") is not None, now_jobs[m].get("stopped"), str(now_jobs[m].get("last_execution") or "")[:4] != "2099") for m in PARIS_JOBS},
              "cost permission levels restored": cost_setters() == before_setters, "integrity rows": bool(rows), "desk alert to the owner": bool(alerts)},
             {"jobs restored": {m: (True, 0, True) for m in PARIS_JOBS}, "cost permission levels restored": True, "integrity rows": True, "desk alert to the owner": True})
+    if cost_setters() != before_setters:
+        bench("paris_erp.cost_guard.ensure_cost_fields")                       # never leave the cost levels open for the suites that follow
+    for m in PARIS_JOBS:
+        sql("update `tabScheduled Job Type` set stopped=0 where method=%s", [m])
+    sql("update `tabScheduled Job Type` set last_execution=NULL where last_execution > now()")
+    sql("delete from `tabScheduled Job Type` where method='frappe.utils.now'")       # the row this test re-pointed (the check made a new one for the PARIS job)
     # RD-2 a PARIS protection kept in a Property Setter / Custom Field is the owner's: sm2 cannot change or delete one (company figures, a PARIS custom field)
     cf = (sql("select name from `tabProperty Setter` where module='PARIS ERP' and doc_type='Company' and property='permlevel' limit 1") or [{}])[0].get("name")
     pcf = (sql("select name from `tabCustom Field` where module='PARIS ERP' limit 1") or [{}])[0].get("name")
@@ -2321,8 +2327,13 @@ def sec_rd(secret):
          "sm2 deletes a company figure setter": tagof(sm2.delete(f"{URL}/api/resource/Property Setter/{cf}", timeout=60)) if cf else "none",
          "sm2 clears the module of a PARIS setter first": tagof(sm2.put(f"{URL}/api/resource/Property Setter/{cf}", json={"module": ""}, timeout=60)) if cf else "none",
          "sm2 changes a PARIS custom field": tagof(sm2.put(f"{URL}/api/resource/Custom Field/{pcf}", json={"read_only": 1, "hidden": 1}, timeout=60)) if pcf else "none",
-         "sm2 deletes a PARIS custom field": tagof(sm2.delete(f"{URL}/api/resource/Custom Field/{pcf}", timeout=60)) if pcf else "none"}
-    R.check("A2_RD2_the_paris_protections_in_property_setters_and_custom_fields_are_the_owner_s", t, {k: "ACCESS_OWNER_ONLY" for k in t})
+         }
+    rd = sm2.delete(f"{URL}/api/resource/Custom Field/{pcf}", timeout=60) if pcf else None
+    info(f"A2_RD2 sm2 deletes a PARIS custom field: {getattr(rd, 'status_code', None)} {(getattr(rd, 'text', '') or '')[:300]!r}")
+    # Frappe's own Custom Field.on_trash may answer first (it runs before the document hooks): any refusal counts, and the field must still be there
+    t["sm2 deletes a PARIS custom field (refused, the field stays)"] = (refused(rd), bool(sql("select name from `tabCustom Field` where name=%s", [pcf]))) if pcf else "none"
+    R.check("A2_RD2_the_paris_protections_in_property_setters_and_custom_fields_are_the_owner_s", t,
+            dict({k: "ACCESS_OWNER_ONLY" for k in t}, **{"sm2 deletes a PARIS custom field (refused, the field stays)": (True, True)}))
     # RD-4 / RD-5: the recovery start alerts the owner at once; two racing completions: exactly one wins, the code is used once, one completed row
     bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
     bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
