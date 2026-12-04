@@ -389,6 +389,13 @@ Policy edits of older tests (old -> new, decision, evidence):
 | A2_K05 (new in c3b18ee, never green) | "only an old WebCrypto key -> code-only works" | covers only an owner who never had a device; the old-key case is K10 (refused) | coordinator, D-064 #7 |
 | A2_Y03 (stricter) | the owner's flow run_as Triggering User fired by his ordinary request runs, without his powers | no run as the owner at all, in audit AND enforce: the run is refused at its start (Failed, no step, [AUTOMATION_IDENTITY]); Y04 the same for sm2's flow; Y05 control | coordinator, D-063 #6 |
 | A2_F06 (stricter) | the revoked device signs on the session it stepped up -> DEVICE_PROOF_INVALID | that session is ended by revoke-all; the revoked device signs on a new session -> DEVICE_PROOF_INVALID | D-063 (c) |
+| A2_Y05 (test design, D-064) | the trigger ToDo is the owner's own | the trigger ToDo is allocated to the automation user (the runner checks read access to it); expectation unchanged | D-064 #4; step error read in run 47281315446 |
+
+D-064 fixes after the final run 47253894570: defer() keeps a supplied real_author (Y03/Y04 green in run 47281315446); a grant row's "after" names valid_until only
+when a date is set (paris_audit D34_03 green unchanged, run 47289348620); D36_04: diagnosed in run 47289348620 (the owner's rename answered STEP_UP_REQUIRED, the grant
+row stayed, the renamed id existed): the newly ENFORCED AC-FIGURES-GRANT refused owner_guard.after_rename's grant drop. Fix: the drop is the registered derived flow
+rename_grant_drop, entered only for a rename by the owner (or the bench), allowed for the delete of PARIS Figures Grant only (DERIVED_FLOW_OPS), recorded in one
+access_change row (AC-FLOW-RENAME_GRANT_DROP). It removes access, never grants it; the old D36_04 is unchanged.
 
 PoC a2new AF03 in audit mode stays NOT-PROVEN (an expectation edit 6d8984b was reverted by 44097d5 on the coordinator's instruction). Fix instead: `automation_guard.run_started`
 (Automation Run before_insert, before the runner switches identity) refuses every run whose identity is the designated owner or a never-list account, in every guard mode;
