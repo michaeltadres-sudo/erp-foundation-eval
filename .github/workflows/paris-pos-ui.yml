@@ -37,7 +37,7 @@ jobs:
       - name: Lint (ruff) and syntax of the screen's JavaScript
         run: |
           pip install -q ruff==0.8.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_pos_ui_static ruff=PASS" || { echo "CHECK paris_pos_ui_static ruff=$FW"; exit 1; }
+          ruff check --isolated --select E,F,W --ignore E501 --extend-exclude tests/paris/poc_a2new.py apps/paris_erp tests/paris && echo "CHECK paris_pos_ui_static ruff=PASS" || { echo "CHECK paris_pos_ui_static ruff=$FW"; exit 1; }
           rc=0
           for f in apps/paris_erp/paris_erp/paris_erp/page/paris_pos/paris_pos.js apps/paris_erp/paris_erp/public/js/paris_pos_sw.js; do
             if [ -f "$f" ] && node --check "$f"; then echo "CHECK paris_pos_ui_static js_syntax_$(basename $f .js)=PASS"

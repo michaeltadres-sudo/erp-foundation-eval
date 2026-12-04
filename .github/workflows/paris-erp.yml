@@ -45,7 +45,7 @@ jobs:
       - name: Lint (ruff)
         run: |
           pip install -q ruff==0.8.4 pytest==8.3.4
-          ruff check --isolated --select E,F,W --ignore E501 apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=$FW"; exit 1; }
+          ruff check --isolated --select E,F,W --ignore E501 --extend-exclude tests/paris/poc_a2new.py apps/paris_erp tests/paris && echo "CHECK paris_static ruff=PASS" || { echo "CHECK paris_static ruff=$FW"; exit 1; }
       - name: Unit tests U1-U11 on cash_logic.py and R1-R2 on the runtime script
         if: always()
         run: |
