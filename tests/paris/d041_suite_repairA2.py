@@ -73,7 +73,7 @@ def code(secret):
 
 def tagof(r):
     t = (r.text or "") if r is not None else ""
-    for tag in ("CAPTURE_TOOL_CLOSED", "DEVICE_PROOF_INVALID", "DEVICE_PROOF_REQUIRED", "ACCESS_OWNER_ONLY", "STEP_UP_REQUIRED", "STEP_UP_LOCKED", "PURCHASE_COST", "BLIND_COUNT",
+    for tag in ("SCHEDULER_METHOD", "CAPTURE_TOOL_CLOSED", "DEVICE_PROOF_INVALID", "DEVICE_PROOF_REQUIRED", "ACCESS_OWNER_ONLY", "STEP_UP_REQUIRED", "STEP_UP_LOCKED", "PURCHASE_COST", "BLIND_COUNT",
                 "ROLE_COMBINATION", "CASHIER_ROLES", "BAD_PAYLOAD", "ADMIN_IP"):
         if tag in t:
             return tag
@@ -2232,6 +2232,131 @@ def sec_automation(secret):
     set_mode("enforce", "automation Y03 end")
 
 
+# ---------------------------------------------------------------------------------------------------------------- review D (D-064): scheduler, PARIS protections, recovery alert / atomicity
+PARIS_JOBS = ("paris_erp.audit_chain.seal_pending", "paris_erp.exceptions_report.scheduled_digest", "paris_erp.branch.expire_authorities")
+
+
+def job_row(method):
+    return (sql("select name, method, stopped, frequency, cron_format, last_execution from `tabScheduled Job Type` where method=%s limit 1", [method]) or [{}])[0]
+
+
+def cost_setters():
+    return sql("select doc_type, field_name, value from `tabProperty Setter` where property='permlevel' and module='PARIS ERP' order by doc_type, field_name")
+
+
+def sec_rd(secret):
+    sm2 = CTX["sm2"]
+    seal = job_row(PARIS_JOBS[0])
+    tags = {}
+    # RD-1 a non-owner System Manager (and Administrator, control of the same rule) cannot make, change, stop or remove a job type, nor touch its logs or the queue
+    for who, sess in (("sm2", sm2), ("Administrator", S)):
+        r = sess.post(f"{URL}/api/resource/Scheduled Job Type", json={"method": "paris_erp.cost_guard.remove_cost_fields", "frequency": "Cron", "cron_format": "* * * * *"}, timeout=60)
+        tags[f"{who} creates a job type"] = tagof(r)
+        if r.status_code < 400:
+            sql("update `tabScheduled Job Type` set stopped=1 where name=%s", [(r.json().get("data") or {}).get("name")])
+        for label, body in (("stops the sealer", {"stopped": 1}), ("changes the sealer's method", {"method": "paris_erp.cost_guard.remove_cost_fields"}),
+                            ("changes the sealer's cron", {"cron_format": "0 0 1 1 *"}),
+                            ("moves the sealer's last run into the future", {"last_execution": "2099-01-01 00:00:00"})):
+            r = sess.put(f"{URL}/api/resource/Scheduled Job Type/{seal.get('name')}", json=body, timeout=60)
+            tags[f"{who} {label}"] = tagof(r)
+        r = sess.delete(f"{URL}/api/resource/Scheduled Job Type/{seal.get('name')}", timeout=60)
+        tags[f"{who} deletes the sealer job type"] = tagof(r)
+        lg = (sql("select name from `tabScheduled Job Log` order by creation desc limit 1") or [{}])[0].get("name")
+        if lg:
+            tags[f"{who} edits a job log"] = tagof(sess.put(f"{URL}/api/resource/Scheduled Job Log/{lg}", json={"status": "Complete", "details": "x"}, timeout=60))
+            tags[f"{who} deletes a job log"] = tagof(sess.delete(f"{URL}/api/resource/Scheduled Job Log/{lg}", timeout=60))
+        for label, meth, data in (("stops a queued job", "frappe.core.doctype.rq_job.rq_job.stop_job", {"job_id": "x"}),
+                                  ("clears the failed jobs", "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs", {}),
+                                  ("skips the sealer's next run", "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution",
+                                   {"doc": json.dumps({"name": seal.get("name")})}),
+                                  ("runs a job type now", "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event", {"doc": json.dumps({"name": seal.get("name")})})):
+            tags[f"{who} {label}"] = tagof(sess.post(f"{URL}{M}{meth}", data=data, timeout=60))
+        tags[f"{who} switches the scheduler off (System Settings)"] = tagof(sess.put(f"{URL}/api/resource/System Settings/System Settings", json={"enable_scheduler": 0}, timeout=60))
+    after = job_row(PARIS_JOBS[0])
+    info(f"A2_RD1 {tags}; sealer after {after}")
+    # the guard's own refusals carry ACCESS_OWNER_ONLY; where Frappe's permission check answers first (a job log, a delete) any refusal counts
+    loose = ("job log", "deletes the sealer")
+    tags = {k: (("refused" if v != "ok" else "ok") if any(x in k for x in loose) else v) for k, v in tags.items()}
+    exp = {k: ("refused" if any(x in k for x in loose) else "ACCESS_OWNER_ONLY") for k in tags}
+    R.check("A2_RD1_only_the_owner_configures_the_scheduler_and_the_queue_in_enforce",
+            {"refusals": tags, "sealer unchanged": (after.get("method"), after.get("stopped"), after.get("cron_format")) == (seal.get("method"), seal.get("stopped"), seal.get("cron_format"))},
+            {"refusals": exp, "sealer unchanged": True})
+    # control (review 3 K01 pattern): moving a last run into the past only makes a job run sooner - allowed to Administrator as before
+    past = S.put(f"{URL}/api/resource/Scheduled Job Type/{seal.get('name')}", json={"last_execution": "2020-01-01 00:00:00"}, timeout=60)
+    sql("update `tabScheduled Job Type` set last_execution=%s where name=%s", [seal.get("last_execution"), seal.get("name")])
+    R.check("A2_RD1b_control_a_last_run_moved_into_the_past_is_still_allowed", tagof(past), "ok")
+    # RD-1 the method of a job type must be a scheduler event of an installed app (or a Server Script's): even the owner with his code cannot schedule another function
+    s = stepped(secret)
+    r = s.post(f"{URL}/api/resource/Scheduled Job Type", json={"method": "paris_erp.cost_guard.remove_cost_fields", "frequency": "Cron", "cron_format": "* * * * *"}, timeout=60) if s else None
+    info(f"A2_RD1c owner: {getattr(r, 'status_code', None)} {(getattr(r, 'text', '') or '')[:200]!r}")
+    R.check("A2_RD1c_a_job_type_runs_only_a_scheduler_event_of_an_installed_app", {"owner with his code": "SCHEDULER_METHOD" in (getattr(r, "text", "") or "")},
+            {"owner with his code": True})
+    # RD-1 self-protection: the PARIS security jobs and the PARIS protections are checked; what was changed behind the guard (SQL) is restored and the owner alerted
+    since = bench("frappe.utils.now").strip('"')
+    sql("update `tabScheduled Job Type` set stopped=1 where method=%s", [PARIS_JOBS[0]])
+    sql("update `tabScheduled Job Type` set last_execution='2099-01-01 00:00:00' where method=%s", [PARIS_JOBS[1]])
+    sql("update `tabScheduled Job Type` set method='frappe.utils.now' where method=%s", [PARIS_JOBS[2]])
+    before_setters = cost_setters()
+    sql("delete from `tabProperty Setter` where property='permlevel' and module='PARIS ERP' and doc_type='Item' and field_name='valuation_rate'")
+    sql("update `tabProperty Setter` set value='0' where property='permlevel' and module='PARIS ERP' and doc_type='Item' and field_name='last_purchase_rate'")
+    bench("frappe.cache.delete_value", args=["paris_integrity_last"])
+    login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)          # any request starts the check (at most every five minutes)
+    t0 = time.time()
+    while time.time() - t0 < 90:
+        time.sleep(6)
+        if cost_setters() == before_setters and not job_row(PARIS_JOBS[0]).get("stopped") and job_row(PARIS_JOBS[2]).get("name"):
+            break
+    now_jobs = {m: job_row(m) for m in PARIS_JOBS}
+    rows = [x for x in audit_rows(rule="AC-INTEGRITY") if (x.get("creation") or "") >= since]
+    alerts = sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and subject like %s", [OWNER, since, "%PARIS integrity%"])
+    info(f"A2_RD1d jobs {now_jobs}; setters {cost_setters()}; rows {[(x.get('event'), x.get('reason')) for x in rows][:6]}; alerts {len(alerts)}")
+    R.check("A2_RD1d_a_request_starts_the_self_check_which_restores_the_paris_jobs_and_cost_levels_and_alerts_the_owner",
+            {"jobs restored": {m: (now_jobs[m].get("name") is not None, now_jobs[m].get("stopped"), str(now_jobs[m].get("last_execution") or "")[:4] != "2099") for m in PARIS_JOBS},
+             "cost permission levels restored": cost_setters() == before_setters, "integrity rows": bool(rows), "desk alert to the owner": bool(alerts)},
+            {"jobs restored": {m: (True, 0, True) for m in PARIS_JOBS}, "cost permission levels restored": True, "integrity rows": True, "desk alert to the owner": True})
+    # RD-2 a PARIS protection kept in a Property Setter / Custom Field is the owner's: sm2 cannot change or delete one (company figures, a PARIS custom field)
+    cf = (sql("select name from `tabProperty Setter` where module='PARIS ERP' and doc_type='Company' and property='permlevel' limit 1") or [{}])[0].get("name")
+    pcf = (sql("select name from `tabCustom Field` where module='PARIS ERP' limit 1") or [{}])[0].get("name")
+    t = {"sm2 lowers a company figure level": tagof(sm2.put(f"{URL}/api/resource/Property Setter/{cf}", json={"value": "0"}, timeout=60)) if cf else "none",
+         "sm2 deletes a company figure setter": tagof(sm2.delete(f"{URL}/api/resource/Property Setter/{cf}", timeout=60)) if cf else "none",
+         "sm2 clears the module of a PARIS setter first": tagof(sm2.put(f"{URL}/api/resource/Property Setter/{cf}", json={"module": ""}, timeout=60)) if cf else "none",
+         "sm2 changes a PARIS custom field": tagof(sm2.put(f"{URL}/api/resource/Custom Field/{pcf}", json={"read_only": 1, "hidden": 1}, timeout=60)) if pcf else "none",
+         "sm2 deletes a PARIS custom field": tagof(sm2.delete(f"{URL}/api/resource/Custom Field/{pcf}", timeout=60)) if pcf else "none"}
+    R.check("A2_RD2_the_paris_protections_in_property_setters_and_custom_fields_are_the_owner_s", t, {k: "ACCESS_OWNER_ONLY" for k in t})
+    # RD-4 / RD-5: the recovery start alerts the owner at once; two racing completions: exactly one wins, the code is used once, one completed row
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 60])
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    try:
+        c2 = (bench_json("paris_erp.recovery.set_second_person_secret", kwargs={"reason": f"TEST A2 RD recovery code {TAG}"}) or {}).get("code")
+        since = bench("frappe.utils.now").strip('"')
+        st = bench_json("paris_erp.recovery.start", kwargs={"reason": f"TEST A2 RD-4 recovery start alert {TAG}"}) or {}
+        rec = st.get("recovery")
+        alerts = sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and document_type='PARIS Owner Recovery'", [OWNER, since])
+        arow = [x for x in audit_rows(rule="AC-OWNER-RECOVERY") if x.get("reference_name") == rec and "alert" in str(x.get("details") or "")]
+        R.check("A2_RD4_a_recovery_start_alerts_the_owner_in_his_desk_at_once", {"desk alert": bool(alerts), "alert row": bool(arow)}, {"desk alert": True, "alert row": True})
+        time.sleep(62)
+        out = {}
+
+        def go(k):
+            rc, o = compose("exec", "-T", "backend", "bench", "--site", SITE, "execute", "paris_erp.recovery.complete", "--kwargs", repr({"recovery": rec, "second_person_secret": c2}))
+            out[k] = o
+        th = [threading.Thread(target=go, args=(k,)) for k in ("a", "b")]
+        [x.start() for x in th]
+        [x.join() for x in th]
+        won = [k for k, o in out.items() if '"status": "Completed"' in o]
+        done_rows = [x for x in audit_rows(rule="AC-OWNER-RECOVERY") if x.get("reference_name") == rec and json.loads(x.get("details") or "{}").get("step") == "completed"]
+        info(f"A2_RD5 outputs {[(k, o.strip()[-160:]) for k, o in out.items()]}; row {rstatus(rec)}")
+        R.check("A2_RD5_two_racing_completions_exactly_one_wins_and_leaves_one_completed_row",
+                {"winners": len(won), "status": rstatus(rec).get("status"), "failed attempts": rstatus(rec).get("failed_attempts"), "completed rows": len(done_rows),
+                 "code left": bool(sql("select name from `__Auth` where doctype='PARIS Owner Recovery' and name='second_person'"))},
+                {"winners": 1, "status": "Completed", "failed attempts": 0, "completed rows": 1, "code left": False})
+    finally:
+        bench("frappe.installer.update_site_config", args=["paris_ci_site", 0])
+        bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 0])
+        for r in sql("select name from `tabPARIS Owner Recovery` where status='Waiting'"):
+            bench("paris_erp.recovery.cancel_bench", kwargs={"recovery": r["name"], "reason": f"TEST A2 RD end {TAG}"})
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -2255,7 +2380,7 @@ def run():
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
                 ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret)),
-                ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)), ("rc3b", lambda: sec_rc3b(secret)), ("routes", lambda: sec_routes(secret)), ("figures", lambda: sec_figures(secret)), ("automation", lambda: sec_automation(secret)),
+                ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)), ("rc3b", lambda: sec_rc3b(secret)), ("routes", lambda: sec_routes(secret)), ("figures", lambda: sec_figures(secret)), ("automation", lambda: sec_automation(secret)), ("rd", lambda: sec_rd(secret)),
                 ("redis", lambda: sec_redis(secret)), ("jobs", lambda: sec_jobs(secret))]
     for name, fn in sections:
         if only and name not in only:

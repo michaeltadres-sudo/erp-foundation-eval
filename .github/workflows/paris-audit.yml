@@ -368,6 +368,25 @@ jobs:
           python3 tests/paris/poc_a2new.py | tee /tmp/poca2new.log | grep -E "^(CHECK|RESULT|INFO paris_poc_a2new .*(phase|start))" | cut -c1-3000
           python3 tests/paris/poc_a2new_expect.py /tmp/poca2new.log
           $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
+      - name: "Independent review D attacks (tests/paris/reviewD_attacks.py + reviewD_inner.py, byte-identical copies from paris-reviewD bc9911d, never edited): all sections, then the recovery race alone"
+        if: always()
+        run: |
+          git fetch -q --depth 1 origin bc9911ddb928730854c916cd1d100e02b5cfceca || true
+          for f in reviewD_attacks reviewD_inner; do
+            src=$(git rev-parse bc9911ddb928730854c916cd1d100e02b5cfceca:tests/paris/$f.py 2>/dev/null || echo unknown)
+            here=$(git hash-object tests/paris/$f.py); ok=$FW; [ "$src" = "$here" ] && ok=PASS
+            echo "CHECK paris_a2 ${f}_byte_identical_to_paris_reviewD=$ok expected=$src actual=$here"
+          done
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review D'}" | tail -1
+          rc=0; RD_SECTIONS= python3 tests/paris/reviewD_attacks.py || rc=$?
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review D race'}" | tail -1
+          RD_SECTIONS=race python3 tests/paris/reviewD_attacks.py || rc=$?
+          $COMPOSE exec -T backend bench --site frontend disable-scheduler | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI after review D'}" | tail -1
+          exit $rc
       - name: "D-041 WP1: the published daily heads (the stub off-box channel) as artifact paris-audit-heads"
         if: always()
         run: |
