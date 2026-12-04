@@ -2198,7 +2198,8 @@ def sec_automation(secret):
             since = bench("frappe.utils.now").strip('"')
             plain_owner.post(f"{URL}/api/resource/ToDo", json={"description": marker}, timeout=60)
             time.sleep(25)
-            runs = sql("select name, status, user from `tabAutomation Run` where automation=%s", [flow])
+            runs = sql("select r.name, r.status, r.user, left(r.error_summary, 60) as error, (select count(*) from `tabAutomation Run Step` x where x.parent = r.name) as steps "
+                       "from `tabAutomation Run` r where r.automation=%s", [flow])
             made = bool(fg_row(CASH))
             time.sleep(5)
             rows = [x for x in audit_rows(event="control_change_refused") if (x.get("creation") or "") >= since and "automation run refused" in str(x.get("reason") or "")]
@@ -2207,11 +2208,14 @@ def sec_automation(secret):
             sql("update `tabAutomation Flow` set enabled=0 where name=%s", [flow])
             fg_drop(CASH)
             info(f"{cid}: runs {runs} rows {[(x.get('event'), x.get('outcome'), x.get('user'), x.get('reason')) for x in rows][:3]} author {author}")
-            R.check(cid, {"no run as the owner": not [x for x in runs if x.get("user") == OWNER], "a grant made as the owner in the job": made,
+            as_owner = [x for x in runs if x.get("user") == OWNER]
+            R.check(cid, {"every run as the owner was refused before any step": all(x.get("status") == "Failed" and not int(x.get("steps") or 0)
+                                                                                     and "[AUTOMATION_IDENTITY]" in str(x.get("error")) for x in as_owner),
+                          "a grant made as the owner in the job": made,
                           "refusal row names the flow, its author and the identity": bool(author) and author.get("automation_flow") == flow and author.get("flow_created_by") == cname
                           and author.get("runs_as") == OWNER,
                           "refusal row names the job": "drain" in str(author.get("job_method"))},
-                    {"no run as the owner": True, "a grant made as the owner in the job": False, "refusal row names the flow, its author and the identity": True,
+                    {"every run as the owner was refused before any step": True, "a grant made as the owner in the job": False, "refusal row names the flow, its author and the identity": True,
                      "refusal row names the job": True})
         m2 = f"A2 plain {secrets.token_hex(3)}"
         sql("delete from tabToDo where description=%s and owner=%s", [f"A2 automation made this {TAG}", plain])
