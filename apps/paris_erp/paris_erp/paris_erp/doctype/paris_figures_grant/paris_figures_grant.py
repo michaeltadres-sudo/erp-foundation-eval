@@ -97,7 +97,7 @@ class PARISFiguresGrant(Document):
         action = "granted" if before is None else "changed"
         audit_log.log("figures_grant", self.doctype, self.name, reason=self.reason, branch=_branch_of(self.user), sensitivity="owner",
                       details={"action": action, "user": self.user, "granted_by": frappe.session.user, "duration": self.duration, "valid_until": str(self.valid_until or ""),
-                               "before": {"may_see_figures": 0 if before is None else 1}, "after": {"may_see_figures": 1, "valid_until": str(self.valid_until or "")}})
+                               "before": {"may_see_figures": 0 if before is None else 1}, "after": dict({"may_see_figures": 1}, **({"valid_until": str(self.valid_until)} if self.valid_until else {}))})
         _alert_owner(f"figures grant {action}: {self.user} ({self.duration}{', until ' + str(self.valid_until) if self.valid_until else ''})", self.name)
 
     def on_trash(self):
