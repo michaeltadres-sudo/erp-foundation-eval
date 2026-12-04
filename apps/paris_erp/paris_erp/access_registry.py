@@ -31,6 +31,7 @@ SYSTEM_SETTINGS_SECURITY_FIELDS = (
     "allow_guests_to_upload_files", "deny_multiple_sessions", "session_expiry", "session_expiry_mobile", "allow_consecutive_login_attempts",
     "allow_login_after_fail", "enable_password_policy", "minimum_password_score", "password_reset_limit", "logout_on_password_reset",
     "force_user_to_reset_password", "enable_prepared_report_user", "document_share_key_expiry", "strip_exif_metadata_from_uploaded_images",
+    "enable_scheduler",         # review D RD-1: the scheduler runs the PARIS sealer, digest and expiry jobs (a change of it is enforced: access_control.enforced)
 )
 
 SENSITIVE_ROLES = ("System Manager", "PARIS IT", "PARIS Owner", "Accounts User", "Accounts Manager", "Auditor", "Script Manager", "Workspace Manager")
@@ -68,6 +69,9 @@ _ACCESS = [
     ("PARIS Branch Authority", "AC-BRANCH-AUTHORITY", "any", "access_change", ALL, ()),
     # D-062 (NEW-A2-1): a figures grant opens a branch's sales figures: the owner's alone through the same proof path (code, passkey once bound, job proof)
     ("PARIS Figures Grant", "AC-FIGURES-GRANT", "any", "access_change", ALL, ()),
+    # review D RD-1 (D-064): the scheduler's evidence and its queue are the owner's (a log is written by the scheduler itself: its insert is not a change)
+    ("Scheduled Job Log", "AC-SCHEDULED-JOB-LOG", "any", "customisation_change", ("validate", "on_trash", "before_rename"), ()),
+    ("RQ Job", "AC-RQ-JOB", "any", "customisation_change", ("on_trash",), ()),
 ]
 _SETTINGS = [
     ("System Settings", "AC-SYSTEM-SETTINGS", "settings", "security_setting_change", ("validate",), SYSTEM_SETTINGS_SECURITY_FIELDS),
@@ -95,8 +99,9 @@ TEMPLATE_DOCTYPES = ("Print Format", "Letter Head", "Email Template", "Address T
 CODE_DOCTYPES = ("Server Script", "Client Script", "Webhook", "Website Script", "Custom HTML Block", "Scheduled Job Type")
 # derived system flows (design C.5): {flow: doctypes it may write}
 DERIVED_FLOWS = {"branch_sync": ("User Permission",), "role_profile_cascade": ("User",), "recovery": ("User",),
-                 "rename_grant_drop": ("PARIS Figures Grant",)}      # D-064: the grant of a user id the owner renames is dropped (removal only; access_control.decide)
-DERIVED_FLOW_OPS = {"rename_grant_drop": ("delete",)}                # a flow listed here may make only these operations; any other write in it is decided as usual
+                 "rename_grant_drop": ("PARIS Figures Grant",),      # D-064: the grant of a user id the owner renames is dropped (removal only; access_control.decide)
+                 "integrity_restore": ("Property Setter", "Scheduled Job Type")}     # review D RD-1 / RD-2: paris_erp.integrity puts PARIS's own protections back
+DERIVED_FLOW_OPS = {"rename_grant_drop": ("delete",), "integrity_restore": ("insert", "update")}     # a flow listed here may make only these operations
 # a doctype saved by Frappe itself during normal work is listed here with the reason, so that a reviewer sees what the WP2 audit mode would have to except
 KNOWN_SYSTEM_WRITERS = {"Deleted Document": "made by Frappe on every delete: insert is not a delta"}
 

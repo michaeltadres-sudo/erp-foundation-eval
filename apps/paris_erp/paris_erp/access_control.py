@@ -29,7 +29,8 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
 ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
                       "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS",
-                      "AC-BRANCH-AUTHORITY", "AC-FIGURES-GRANT"})       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
+                      "AC-BRANCH-AUTHORITY", "AC-FIGURES-GRANT",
+                      "AC-CUSTOM-SCHEDULED-JOB-TYPE", "AC-SCHEDULED-JOB-LOG", "AC-RQ-JOB"})       # review D RD-1 (D-064): the scheduler and its queue run code as Administrator       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
@@ -291,11 +292,35 @@ def enforced(rule, doc=None):
         return True             # D-058 (OD-A2-4)
     if rule.rule_id in ("AC-OAUTH-TOKEN", "AC-OAUTH-CODE") and doc is not None:
         return _token_is_sensitive(doc)             # RA-7: the rule follows the TARGET account, not the route
+    if rule.rule_id == "AC-SYSTEM-SETTINGS" and doc is not None:
+        return _scheduler_switch_changed(doc)            # review D RD-1: switching the scheduler on / off is the owner's (the other settings stay audit-only)
     field = PROTECTED_CUSTOMISATION.get(rule.rule_id)
     if field and doc is not None:
         protected = {key(d) for d in PROTECTED_DOCTYPES}
         stored = owner_guard.stored_row(doc.doctype, doc.name).get(field) if not doc.is_new() else None
-        return key(doc.get(field)) in protected or key(stored) in protected
+        return key(doc.get(field)) in protected or key(stored) in protected or paris_protection(doc)
+    return False
+
+
+def _scheduler_switch_changed(doc):
+    stored = frappe.db.get_single_value("System Settings", "enable_scheduler")
+    return cstr(doc.get("enable_scheduler")) not in ("", cstr(stored)) and cint(doc.get("enable_scheduler")) != cint(stored)
+
+
+def paris_protection(doc):
+    """review D RD-2 (D-064): a Property Setter / Custom Field that implements a PARIS protection (module PARIS ERP, now or as stored; or a setter on a field PARIS
+    keeps at a permission level: the RA-15 cost fields, the D-033 company figures). Creating, changing or deleting one is the owner's (code + passkey)."""
+    stored = owner_guard.stored_row(doc.doctype, doc.name) if not doc.is_new() else {}
+    if "PARIS ERP" in (cstr(doc.get("module")), cstr(stored.get("module"))):
+        return True
+    if doc.doctype == "Property Setter":
+        from paris_erp import cost_guard
+        from paris_erp.blind import COMPANY_FIGURE_FIELDS
+
+        pairs = {(dt, f) for dt, fs in cost_guard.COST_FIELDS.items() for f in fs} | {("Company", f) for f in COMPANY_FIGURE_FIELDS}
+        for row in (doc, stored):
+            if (cstr(row.get("doc_type")), cstr(row.get("field_name"))) in pairs:
+                return True
     return False
 
 
@@ -472,8 +497,8 @@ def delta(doc, event, rule):
         ch = [f for f in ch if not (f in KEY_CLEARING_FIELDS and not doc.get(f))]    # Frappe's reset_user_data only CLEARS the key after a reset: not a change of access
         return ("update", ch) if ch else None
     if new:
-        if rule.doctype == "Deleted Document":
-            return None                         # Frappe writes one on every delete: the insert is not a change
+        if rule.doctype in ("Deleted Document", "Scheduled Job Log"):
+            return None                         # Frappe writes one on every delete / every scheduled run: the insert is not a change
         if kind == "token" and not _token_is_sensitive(doc) and (frappe.session.user == "Guest" or same_user(doc.get("user"), frappe.session.user)):
             return None                         # a token the person gets for himself (OAuth flow); the guest token endpoint is WP3's rule. Not for Administrator or a sensitive account (RA-7)
         if kind == "import" and not _import_is_security(doc):
@@ -497,11 +522,22 @@ def delta(doc, event, rule):
         ch = [f for f in ch if f in rule.fields]
     if rule.rule_id == "AC-DOCTYPE-PERMS" and "fields" not in ch and _doctype_screen_code_changed(doc):
         ch = ch + ["fields"]        # D-058: new or changed screen code in the fields of a DocType
+    if rule.rule_id == "AC-CUSTOM-SCHEDULED-JOB-TYPE":
+        ch = [f for f in ch if f != "next_execution" and not (f == "last_execution" and _not_in_future(doc.get("last_execution")))]   # run sooner: no change of control
     if kind == "docshare":
         return ("update", ch) if ch else None
     if kind == "import":
         return ("update", ch) if ch and _import_is_security(doc) else None
     return ("update", ch) if ch else None
+
+
+def _not_in_future(value):
+    from frappe.utils import get_datetime, now_datetime
+
+    try:
+        return not value or get_datetime(value) <= now_datetime()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _import_is_security(doc):

@@ -82,6 +82,9 @@ ACCESS_OWNER_ONLY_METHODS = (
     "frappe.utils.backups.get_backup_encryption_key",
     "frappe.desk.page.backups.backups.schedule_files_backup",
     "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution",     # review D RD-1: a skipped run of the sealer / digest
+    "frappe.core.doctype.rq_job.rq_job.stop_job",                                          # review D RD-1: a PARIS job stopped in the queue
+    "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs",                                # review D RD-1: the evidence of failed jobs
     "frappe.desk.doctype.system_console.system_console.execute_code",
     "frappe.sessions.clear_all_sessions",
 )
