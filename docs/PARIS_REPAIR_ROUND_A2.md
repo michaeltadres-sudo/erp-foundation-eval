@@ -405,3 +405,57 @@ step in the flow's history. Red: run 47245961150 (AF03 audit PROVEN, Y03/Y04 aud
 Review C / review B checks that change because of D-062 (byte-identical files, not edited): RC_B01 B5 / B6 and review B RB13b / RB54 / RB13a-bound register or
 sign with a WebCrypto key: refused now (protocol change, like RB13b's v1 harness before). The bound cases are covered with passkeys (A2_D*, A2_K08, A2_W02, A2_F07).
 
+
+## 14. Review D (paris-reviewD, NOT READY): RD-1, RD-2, RD-4, RD-5 fixed (D-064)
+
+- RD-1: Scheduled Job Type, Scheduled Job Log (edit / delete), RQ Job (delete) ENFORCED owner-only; rq_job.stop_job / remove_failed_jobs, skip_next_execution owner-only
+  methods; System Settings.enable_scheduler enforced; a job type runs only a scheduler event of an installed app (or a Server Script's), for everybody
+  (paris_erp/scheduler_guard.py, with the census); PARIS checks its security jobs and permission levels every five minutes and from any request (paris_erp/integrity.py:
+  restored through the derived flow integrity_restore, row AC-INTEGRITY, owner desk alert).
+- RD-2: a Property Setter / Custom Field that implements a PARIS protection (module PARIS ERP, or an RA-15 cost field / D-033 company figure) is enforced owner-only.
+- RD-4: a recovery start (and completion) alerts the owner at once (desk notification + row). RD-5: complete claims the recovery (Completed + code deleted, committed under the
+  row lock) before any revocation; a racing completion is refused without touching the row.
+- reviewD_attacks.py / reviewD_inner.py run byte-identical in CI (all sections, then the race). Evidence: red 47363542900, green 47364184232, final runs below.
+- Job timeout: 240 -> 330 (1de3627) -> 355 minutes (c3b18ee).
+
+## 15. D-065 / D-066 (Michael, 4 Dec 2026): binding ON by default; emergency switches approved by a passkey
+
+Implemented (paris_erp/stepup.py, paris_erp/emergency.py, doctypes PARIS Emergency Request / PARIS Emergency Approver, patch d065_binding_on):
+- D-065: stepup.binding_required() is ON by code; OFF only while an approved emergency binding_off is active. No code-only path before the first device, after recovery or
+  revoke-all; the first device only through the bench window + one-time enrolment code. The old site config key is removed by the patch and its presence is detected.
+- D-066: set_mode audit / set_stepup_required 0 / set_binding_required 0 from the bench create a request; it acts only when the owner or the PARIS Emergency Approver
+  (owner-set only, AC-EMERGENCY-APPROVER enforced; his own passkey through his own window + enrolment code) approves it with his passkey; four hours at most, then
+  restored at the next request or by the scheduler; a request nobody approves expires (four hours); raising acts at once and ends a lowering; alerts (desk notification,
+  queued PARIS WhatsApp Message, owner rows at the top of the digest) to the owner and the approver on request, approval, restore and expiry; bootstrap (immediate effect)
+  only while no owner designation exists in the sealed history (owner_designated rows, older limit_change rows naming owner_account); out-of-band changes (binding key
+  present, mode / step-up setting different from the expected values) detected at every request, in the bench and in the sealer job (config_drift + alerts).
+- Honest limit (D-066): full server or database access can bypass software controls; this makes it harder and visible.
+
+Tests: A2 sections d065 (A2_D065_01..03) and d066 (A2_EM01..EM09, EM01 = without the approval the request has no effect); stepup_auto selftest SA01 (the passkey answer only
+for the suite's own owner session). Red 48069238923 (old app), green 48069316801 / 48137025911 and the final runs.
+
+Harness (coordinator decisions A/B, 8 Dec) - policy edits, old -> new -> decision -> proof:
+
+| File / helper | Old | New | Decision | Proof |
+|---|---|---|---|---|
+| tests/paris/stepup_auto.py | answers [STEP_UP_REQUIRED] with the owner's code | also answers DEVICE_* refusals with the TEST owner's software passkey (enrolled through the window + enrolment code), ONLY for the suite's own Session object | D-065 + coordinator condition | SA01 PASS; paris_audit / review2-13 / wp suites |
+| set_mode / binding helpers of A2, repairA, wp3, wp3b, step 0 | bench lowers at once | bench request approved by the TEST emergency approver's (or the owner's) passkey (tests/paris/emergency_harness.py) | D-066 | the suites pass; A2_EM01 proves no effect without approval |
+| A2, repairA, wp3b pre-D-065 code-only sections | run with binding OFF by default | run under an approved emergency binding_off (sealed request + approval rows) | D-065 / coordinator A | A2_D065_* prove the default |
+| A2_F00 | "binding is off by default" | "binding is off only under the approved binding_off request" | D-065 | A2_F00 PASS, A2_D065_01 |
+| step 0 S0_07 | bench lowers the mode | bench request approved with the owner's passkey (step 0 designates an owner first, so no bootstrap) | D-066 (D) | S0_07 / S0_11 |
+| workflow | bench set_mode audit for the d041 loop; nothing before byte-identical files | emergency_harness lower ... (mode_audit for the loop; binding_off before reviewA/B/C and the two PoCs, plus mode_audit before the two PoCs); everything raised before review D and our suites | coordinator B | poc_expect 225/0, poc_a2new 112/0 |
+
+D-066 in-file-lowering gap (byte-identical files lower a protection from the bench INSIDE themselves while their own TEST owner is designated; the request they make is not
+approved, so the check cannot run as written; listed individually, coordinator decision B):
+
+| Check | Why |
+|---|---|
+| reviewB RBZ_site_left_without_owner_in_audit_mode (both runs) | the file lowers the mode at its end; the request is not approved (expects audit) |
+| reviewC RCZ_site_left_without_owner_in_audit_mode_binding_off | same, and binding is ON by code (D-065) |
+| reviewD RDZ_site_left_without_owner_in_audit_mode_binding_off (both runs) | same as RCZ |
+| reviewD RD00_setup_owner_designated_mode_enforce_actors_signed_in (both runs) | expects "binding flag False" at setup; D-065 makes it True by default |
+| reviewD RD_Y1 (the audit half) | the file's own set_mode audit is an unapproved request; the audit half runs in enforce, so sm2's flow is refused under the label "audit" and `ok` is False (every run detail is otherwise identical) |
+| PoC audit phases | none left: both PoCs get an approved mode_audit before they start (poc_expect 225/0, poc_a2new 112/0) |
+
+Earlier expected FAILs that stay: WP6 review11 T01/T02, review13 X01; reviewB RB13a (code-only residual, now only under the approved binding_off; PASSes in the flag-ON
+run), RB_REC, RB6b (tag differences), RB13b / RB54 NOT TESTED; reviewC RC_B01 B5/B6 (WebCrypto protocol change).
