@@ -192,6 +192,8 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | P-02 | Security coverage assessment of the whole system | D-031 | Later phase |
 | P-03 | Offline shift closing, offline customer list, local recovery | D-022, D-023, D-029 | Design after the review |
 | P-04 | Mission 01 alerts | — | Approved in principle, not started |
+| P-05 | **OFF-1 (open finding, from reading the code, NOT yet proven by a test):** `api/pos.py` bootstrap caches every enabled Customer (name, mobile, balance) on every cashier device, which D-029 did not approve without controls. To be proven or disproven by an actual test in the independent offline security review before any decision | D-029, D-067 | Open; test plan to be prepared |
+| P-06 | D-067 study projects: OWNER LAB, PARIS AI, website, HR (Frappe HR), manufacturing (BELLA), mobile for every role, offline A/B/C + off-server backup, WhatsApp Cloud API sender, activity layer, sellability | D-067, D-068 | Study delivered 9 Dec; nothing approved for implementation |
 
 ## Integration builds
 
@@ -252,3 +254,5 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 30 Nov 2026 | R10-1..3, 5..8 IMPL at df51ce1 (red 46325046555, green 46328261418/46329329075/46328266513/46328268867; only review10 D01 = R10-4 red); TI-1 recorded; review 11 started |
 | 30 Nov 2026 | Review 10 NOT READY (run 46322418929); R9-1, R9-3, ARCH-1, ARCH-6 VERIFIED; R9-2/4/5/6 and D36 REOPENED; R10-1..R10-8 added |
 | 30 Nov 2026 | Round delivered at paris-audit c3da39c (R9-1..6, D-036, ARCH-1, ARCH-6 → IMPL); runs 46311895928/46311902884/46311909250/46311916714 verified by the lead; review 10 started |
+
+| 9 Dec 2026 | D-067 strategic directive and D-068 technical choices recorded; P-05 (OFF-1 open finding) and P-06 (D-067 study projects) added; roadmap study delivered |
