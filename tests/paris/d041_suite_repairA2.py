@@ -62,12 +62,15 @@ def copy_of(sess, ua=None):
 
 
 def code(secret):
+    """D-066 harness: the 30-second steps are registered with the ones the emergency harness uses in this process (stepup_auto._used): the server refuses a replayed step,
+    and the harness signs the owner in with the same secret (A2_D065_02 in run 48094366202 got the harness's step as its c-1)."""
     while True:
         now = time.time()
         c = int(now // 30)
         for off in (0, 1, -1):
-            if c + off not in USED:
+            if c + off not in USED and (secret, c + off) not in stepup_auto._used:
                 USED.add(c + off)
+                stepup_auto._used.add((secret, c + off))
                 return totp(secret, at=(c + off) * 30)
         time.sleep(31 - now % 30)
 
@@ -2475,7 +2478,7 @@ def sec_d066(secret):
     login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
     time.sleep(3)
     late = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, approver=True) if au else None
-    R.check("A2_EM05_a_request_nobody_approves_expires", {k: em_req(v.get("request")).get("status") for k, v in reqs.items()} | {"late approval": tagof(late) if late else "no approver",
+    R.check("A2_EM05_a_request_nobody_approves_expires", {k: em_req(v.get("request")).get("status") for k, v in reqs.items()} | {"late approval": tagof(late) if late is not None else "no approver",
                                                                                                                                "mode": mode_now()},
             {"mode_audit": "Expired", "stepup_off": "Expired", "binding_off": "Expired", "late approval": "HTTP 417", "mode": "enforce"})
     # EM03 / EM04 the approver approves (his passkey): active at most four hours, alerts to the owner and the approver, then the automatic restore (60 s here)
@@ -2491,13 +2494,13 @@ def sec_d066(secret):
     notes = {u: len(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and document_type='PARIS Emergency Request'", [u, since])) for u in who}
     msgs = len(sql("select name from `tabPARIS WhatsApp Message` where creation >= %s and message like %s", [since, "%EMERGENCY%"]))
     R.check("A2_EM03_an_approved_request_acts_for_its_time_and_the_owner_and_approver_are_alerted_on_request_and_execution",
-            {"approval": tagof(ok) if ok else "no approver", "status": q.get("status"), "mode while active": m1, "at most four hours": bool(q.get("duration_seconds")) and q["duration_seconds"] <= 14400,
+            {"approval": tagof(ok) if ok is not None else "no approver", "status": q.get("status"), "mode while active": m1, "at most four hours": bool(q.get("duration_seconds")) and q["duration_seconds"] <= 14400,
              "desk alerts (request + approval)": {u: n >= 2 for u, n in notes.items()}, "queued messages": msgs >= 2,
              "rows": sorted({x.get("event") for x in audit_rows() if (x.get("creation") or "") >= since and str(x.get("event")).startswith("emergency_")}),
              "chain ok": isinstance(chain, dict) and chain.get("ok")},
             {"approval": "ok", "status": "Active", "mode while active": "audit", "at most four hours": True, "desk alerts (request + approval)": {u: True for u in who},
              "queued messages": True, "rows": ["emergency_approved", "emergency_requested"], "chain ok": True})
-    info(f"A2_EM03 span {span}")
+    info(f"A2_EM03 (active_until, approved_at) {span}")
     time.sleep(65)
     login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)               # any request restores (the scheduler does too)
     time.sleep(3)

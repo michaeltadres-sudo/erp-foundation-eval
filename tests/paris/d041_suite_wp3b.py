@@ -67,8 +67,9 @@ def code(secret, back=0):
         now = time.time()
         c = int(now // 30)
         for off in (0, 1, -1):
-            if c + off not in USED:
+            if c + off not in USED and (secret, c + off) not in stepup_auto._used:      # D-066 harness: one register with the emergency harness
                 USED.add(c + off)
+                stepup_auto._used.add((secret, c + off))
                 return totp(secret, at=(c + off) * 30)
         time.sleep(31 - now % 30)
 
