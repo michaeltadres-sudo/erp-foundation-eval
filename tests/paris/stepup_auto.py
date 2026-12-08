@@ -64,6 +64,8 @@ def _request(self, method, url, *a, **kw):
         purpose = "lower_mode" if "[STEP_UP_REQUIRED:lower_mode]" in resp.text else None
         self._paris_busy = True
         try:
+            if "DEVICE_" in resp.text or _bound(user):
+                return _with_passkey(self, user, base, purpose, method, url, a, kw, resp)
             data = {"otp": _code(_secret(user))}
             if purpose:
                 data["purpose"] = purpose
@@ -79,6 +81,44 @@ def _request(self, method, url, *a, **kw):
             self._paris_busy = False
     except Exception:  # noqa: BLE001
         return resp
+
+
+def _bound(user):
+    try:
+        from d041_fixtures import sql
+        return bool(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active' and key_type='webauthn' limit 1", [user]))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _with_passkey(self, user, base, purpose, method, url, a, kw, resp):
+    """D-065 (policy edit of this helper): mandatory device binding is ON. What the desk does for a person with a passkey: the TEST owner's software passkey (registered
+    through the bench window + enrolment code the first time, kept for the job in a file) signs the step-up (with his code) and then the refused request itself."""
+    import emergency_harness as EH
+    import soft_passkey as SP
+    from d041_fixtures import designated_owner
+
+    if (designated_owner() or "").lower() != user.lower() or a or kw.get("files"):
+        return resp
+    pk, fresh_sess = EH.ensure_passkey(self, user, "stepup_auto")
+    if fresh_sess is not self:
+        self.cookies.update(fresh_sess.cookies)            # the owner's earlier passkeys were revoked (they were not held by this job): signed in again
+    send = lambda sess, m, u, **k: _orig(sess, m, u, **k)  # noqa: E731
+    data = {"otp": _code(_secret(user))}
+    if purpose:
+        data["purpose"] = purpose
+    vurl = f"{base}/api/method/paris_erp.stepup.verify"
+    v = _orig(self, "POST", vurl, data=data, headers={"X-Paris-Proof": SP.header_for(send, self, pk, "POST", vurl, data=data) or ""}, timeout=60)
+    if v.status_code >= 400:
+        data["otp"] = _code(_secret(user, fresh=True))
+        v = _orig(self, "POST", vurl, data=data, headers={"X-Paris-Proof": SP.header_for(send, self, pk, "POST", vurl, data=data) or ""}, timeout=60)
+    if v.status_code >= 400:
+        return resp
+    CALLS["stepups"] += 1
+    hk = {k: kw[k] for k in ("data", "json", "params", "headers") if k in kw}
+    h = SP.header_for(send, self, pk, method, url, **hk)
+    kw2 = dict(kw, headers=dict(kw.get("headers") or {}, **({"X-Paris-Proof": h} if h else {})))
+    return _orig(self, method, url, **kw2)
 
 
 def install():

@@ -18,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
 from common import Report  # noqa: E402
 from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql  # noqa: E402
+import emergency_harness as EH  # noqa: E402
 from erp_api import ADMIN_PW, COMPANY, S, URL  # noqa: E402
 
 R = Report("paris_d041_wp3")
@@ -69,6 +70,10 @@ def mode_now():
 
 
 def set_mode(mode, why):
+    """D-066 (policy edit of the harness): raising acts at once; lowering is a request approved by the TEST emergency approver's passkey (the real path)."""
+    if mode == "audit":
+        out = EH.lower("mode_audit", f"WP3 suite {why} {TAG}")
+        return dict(out or {}, mode=bench("paris_erp.settings_read.mode").strip('"'))
     return bench_json("paris_erp.access_control.set_mode", kwargs={"mode": mode, "reason": f"TEST WP3 suite {why} {TAG}"})
 
 
@@ -171,6 +176,8 @@ def run():
     if mode_now() != "enforce":
         info("the suite expects the workflow to have switched the mode to enforce; switching it here from the bench")
         set_mode("enforce", "switch on")
+    # D-066: the TEST owner designates the TEST emergency approver (his own passkey approves every lowering of this suite)
+    EH.prepare_approver("WP3 suite")
     R.check("W01_the_mode_is_enforce", mode_now(), "enforce")
 
     own, sm2, cash, bm, acc = (login(u) for u in (OWNER, SM2, CASH, BM, ACC))

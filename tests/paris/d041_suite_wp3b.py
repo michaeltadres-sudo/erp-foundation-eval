@@ -14,6 +14,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
+import emergency_harness as EH  # noqa: E402
 import stepup_auto  # noqa: E402
 from common import Report  # noqa: E402
 from d041_fixtures import audit_rows, bench, bench_json, designated_owner, sql, totp  # noqa: E402
@@ -89,6 +90,10 @@ def mode_now():
 
 
 def set_mode(mode, why):
+    """D-066 (policy edit of the harness): raising acts at once; lowering is a request approved by the TEST emergency approver's passkey (the real path)."""
+    if mode == "audit":
+        out = EH.lower("mode_audit", f"WP3b suite {why} {TAG}")
+        return dict(out or {}, mode=bench("paris_erp.settings_read.mode").strip('"'))
     return bench_json("paris_erp.access_control.set_mode", kwargs={"mode": mode, "reason": f"TEST WP3b suite {why} {TAG}"})
 
 
@@ -157,6 +162,9 @@ def run():
     R.check("W00_administrator_designates_the_test_owner_while_none_is_designated", {"ok": r.status_code < 400, "owner": designated_owner()}, {"ok": True, "owner": OWNER})
     if mode_now() != "enforce":
         set_mode("enforce", "switch on")
+    # D-066: the TEST owner designates the TEST emergency approver (his own passkey approves every lowering of this suite)
+    EH.prepare_approver("WP3b suite")
+    EH.lower("binding_off", "WP3b suite: the pre-D-065 code-only cases run under an approved emergency binding_off (policy edit)")
     secret = bench("frappe.twofactor.get_otpsecret_for_", args=[OWNER]).strip().strip("'\"")
     R.check("W01_the_mode_is_enforce_and_the_owner_has_a_second_factor_secret", {"mode": mode_now(), "secret": len(secret) >= 16}, {"mode": "enforce", "secret": True})
     own = login(OWNER)

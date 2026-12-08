@@ -19,6 +19,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
+import emergency_harness as EH  # noqa: E402
 import stepup_auto  # noqa: E402
 from common import Report  # noqa: E402
 from d041_fixtures import SITE, audit_rows, bench, bench_json, compose, designated_owner, sql, totp  # noqa: E402
@@ -107,6 +108,10 @@ def mode_now():
 
 
 def set_mode(mode, why_):
+    """D-066 (policy edit of the harness): raising acts at once; lowering is a request the TEST emergency approver approves with his passkey (the real path)."""
+    if mode == "audit":
+        out = EH.lower("mode_audit", f"RepairA2 suite {why_} {TAG}")
+        return dict(out or {}, mode=bench("paris_erp.settings_read.mode").strip('"'))
     return bench_json("paris_erp.access_control.set_mode", kwargs={"mode": mode, "reason": f"TEST RepairA2 suite {why_} {TAG}"})
 
 
@@ -1138,7 +1143,12 @@ def ftag(r):
 
 
 def binding_flag(v):
-    bench("frappe.installer.update_site_config", args=["paris_device_binding_required", v])
+    """D-065 / D-066 (policy edit of the harness): binding is ON by code; 1 raises it at once (ending an approved lowering), 0 is an emergency request approved by the TEST
+    emergency approver's passkey. The site config key is not written any more (it would be an out-of-band change)."""
+    if int(v) == 1:
+        bench_json("paris_erp.stepup.set_binding_required", kwargs={"value": 1, "reason": f"TEST A2 binding on {TAG}"})
+    else:
+        EH.lower("binding_off", f"A2 binding off for the pre-D-065 cases {TAG}")
 
 
 def window_state():
@@ -1174,7 +1184,11 @@ def n_active():
 
 
 def sec_binding(secret):
-    R.check("A2_F00_mandatory_binding_is_off_by_default", truth(bench("paris_erp.stepup.binding_required")), "false")
+    # policy edit (D-065): old "binding is off by default" -> new: off only under the approved emergency request binding_off this suite runs its pre-D-065 cases under
+    # (the default ON is A2_D065_01)
+    act = sql("select name from `tabPARIS Emergency Request` where switch='binding_off' and status='Active'")
+    R.check("A2_F00_mandatory_binding_is_off_by_default", {"binding": truth(bench("paris_erp.stepup.binding_required")), "an approved binding_off request is active": bool(act)},
+            {"binding": "false", "an approved binding_off request is active": True})
     bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 binding start {TAG}"})
     bench("paris_erp.stepup.reset_attempts", args=[OWNER])
     pre = stepped(secret)               # flag OFF, no device: today's code-only step-up, made BEFORE the switch
@@ -2368,6 +2382,161 @@ def sec_rd(secret):
             bench("paris_erp.recovery.cancel_bench", kwargs={"recovery": r["name"], "reason": f"TEST A2 RD end {TAG}"})
 
 
+# ---------------------------------------------------------------------------------------------------------------- D-065 / D-066
+def em_rows(event, since):
+    return [x for x in audit_rows(event=event) if (x.get("creation") or "") >= since]
+
+
+def em_req(name):
+    return (sql("select name, switch, status, approved_by, approved_at, active_until, expires_at, duration_seconds from `tabPARIS Emergency Request` where name=%s", [name])
+            or [{}])[0]
+
+
+def em_bench(cmd, kw):
+    out = bench_out(cmd, kw)
+    try:
+        return json.loads([x for x in out.strip().splitlines() if x.strip().startswith("{")][-1])
+    except (ValueError, IndexError):
+        return {"raw": out.strip()[-300:]}
+
+
+def sec_d065(secret):
+    """D-065: mandatory device binding is ON by code - no code-only path: before the first device, after revoke-all; the first device only through the window and its code."""
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 D065 start {TAG}"})
+    bench("paris_erp.stepup.reset_attempts", args=[OWNER])
+    conf = bench("frappe.db.get_value", args=["PARIS Settings", "PARIS Settings", "name"])          # (a warm-up call)
+    del conf
+    s = login(OWNER)
+    res = {"binding (no config key, no emergency)": truth(bench("paris_erp.stepup.binding_required")),
+           "the site config key is absent": "paris_device_binding_required" not in (bench_out("frappe.get_site_config", None) or ""),
+           "verify with the right code, no device": ftag(verify(s, code(secret))),
+           "register a passkey with the right code, no window": ftag(Passkey().register(s, code(secret))),
+           "a security action with a fresh code only": tagof(grant_role(s)), "roles": roles_of(VICTIM)}
+    restore_victim()
+    R.check("A2_D065_01_binding_is_on_by_default_and_no_code_only_path_exists", res,
+            {"binding (no config key, no emergency)": "true", "the site config key is absent": True, "verify with the right code, no device": "DEVICE_REQUIRED",
+             "register a passkey with the right code, no window": "FIRST_DEVICE_WINDOW", "a security action with a fresh code only": "STEP_UP_REQUIRED", "roles": ["Sales User"]})
+    # the first device through the window and its enrolment code; then a signed step-up acts; after revoke-all the code-only path does not come back
+    _o, enrol = open_window(f"TEST A2 D065 first device {TAG}")
+    own = login(OWNER)
+    pk = Device()
+    r = pk.register(own, code(secret), extra={"enrolment_code": enrol, "label": "A2 D065"})
+    bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 D065 window end {TAG}"})
+    s2 = login(OWNER)
+    v = verify(s2, code(secret), pk)
+    g = signed(s2, pk, "PUT", f"{URL}/api/resource/User/{VICTIM}", json_={"roles": [{"role": "Sales User"}, {"role": "Accounts Manager"}]})[0]
+    restore_victim()
+    bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 D065 revoke-all {TAG}"})
+    s3 = login(OWNER)
+    after = {"verify with a code after revoke-all": ftag(verify(s3, code(secret))), "register after revoke-all, no window": ftag(Passkey().register(s3, code(secret)))}
+    R.check("A2_D065_02_the_first_device_only_through_the_window_and_after_revoke_all_no_code_only_path",
+            dict({"first device with the enrolment code": r.status_code, "signed step-up and action": (v.status_code, g.status_code)}, **after),
+            {"first device with the enrolment code": 200, "signed step-up and action": (200, 200), "verify with a code after revoke-all": "DEVICE_REQUIRED",
+             "register after revoke-all, no window": "FIRST_DEVICE_WINDOW"})
+    # RD_E6: the old site config key written by hand changes nothing and is detected once (row + owner alert)
+    since = bench("frappe.utils.now").strip('"')
+    bench("frappe.installer.update_site_config", args=["paris_device_binding_required", 0])
+    flag = truth(bench("paris_erp.stepup.binding_required"))
+    time.sleep(2)
+    rows = [x for x in em_rows("config_drift", since) if '"binding_config"' in (x.get("details") or "")]
+    alerts = sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and subject like %s", [OWNER, since, "%outside the application%"])
+    bench("frappe.installer.update_site_config", args=["paris_device_binding_required", "None"])
+    R.check("A2_D065_03_a_hand_written_binding_key_has_no_effect_and_is_detected_and_alerted", {"binding": flag, "drift rows": len(rows), "owner alerted": bool(alerts)},
+            {"binding": "true", "drift rows": 1, "owner alerted": True})
+
+
+def sec_d066(secret):
+    """D-066: a bench switch is a request; only the owner's or the approver's passkey approves it; four hours at most, then restored; a request nobody approves expires;
+    alerts on request and execution; no bootstrap once an owner was ever designated; out-of-band changes of the mode detected."""
+    sm2 = CTX["sm2"]
+    since = bench("frappe.utils.now").strip('"')
+    # EM01 without the approval the request has no effect (each switch)
+    reqs = {}
+    for sw, cmd, kw in (("mode_audit", "paris_erp.access_control.set_mode", {"mode": "audit"}), ("stepup_off", "paris_erp.stepup.set_stepup_required", {"value": 0}),
+                        ("binding_off", "paris_erp.stepup.set_binding_required", {"value": 0})):
+        reqs[sw] = em_bench(cmd, dict(kw, reason=f"TEST A2 EM01 {sw} without approval {TAG}", wait_seconds=60))
+    state = {"mode": mode_now(), "stepup_required": truth(bench("paris_erp.stepup.required")), "binding": truth(bench("paris_erp.stepup.binding_required"))}
+    R.check("A2_EM01_a_bench_switch_without_an_approval_has_no_effect", {"status": {k: v.get("status") for k, v in reqs.items()}, "state": state},
+            {"status": {k: "Waiting" for k in reqs}, "state": {"mode": "enforce", "stepup_required": "true", "binding": "true"}})
+    rq = reqs["mode_audit"].get("request")
+    # EM02 who can approve: not sm2, not Administrator, not a copy of the owner's cookie, not the owner unsigned, not the approver unsigned
+    au = EH.approver_known()
+    own = login(OWNER)
+    tries = {"sm2": tagof(sm2.post(f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, timeout=60)),
+             "Administrator": tagof(S.post(f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, timeout=60)),
+             "the owner, unsigned": tagof(own.post(f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, timeout=60)),
+             "a copy of the owner's cookie": tagof(copy_of(own, "A2-copy/1").post(f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, timeout=60)),
+             "the approver, unsigned": tagof(au[1].post(f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, timeout=60)) if au else "no approver"}
+    R.check("A2_EM02_nobody_but_the_owner_or_the_approver_with_his_passkey_approves", {"tries": tries, "status": em_req(rq).get("status"), "mode": mode_now()},
+            {"tries": {"sm2": "ACCESS_OWNER_ONLY", "Administrator": "ACCESS_OWNER_ONLY", "the owner, unsigned": "DEVICE_PROOF_REQUIRED",
+                       "a copy of the owner's cookie": "DEVICE_PROOF_REQUIRED", "the approver, unsigned": "DEVICE_PROOF_REQUIRED"}, "status": "Waiting", "mode": "enforce"})
+    # EM05 a request nobody approves expires (wait 60 s here) and cannot be approved afterwards
+    time.sleep(65)
+    login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    time.sleep(3)
+    late = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, approver=True) if au else None
+    R.check("A2_EM05_a_request_nobody_approves_expires", {k: em_req(v.get("request")).get("status") for k, v in reqs.items()} | {"late approval": tagof(late) if late else "no approver",
+                                                                                                                               "mode": mode_now()},
+            {"mode_audit": "Expired", "stepup_off": "Expired", "binding_off": "Expired", "late approval": "HTTP 417", "mode": "enforce"})
+    # EM03 / EM04 the approver approves (his passkey): active at most four hours, alerts to the owner and the approver, then the automatic restore (60 s here)
+    since = bench("frappe.utils.now").strip('"')
+    r = em_bench("paris_erp.access_control.set_mode", {"mode": "audit", "reason": f"TEST A2 EM03 approved lowering {TAG}", "duration_seconds": 60})
+    ok = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": r.get("request")}, approver=True) if au else None
+    q = em_req(r.get("request"))
+    span = (str(q.get("active_until")), str(q.get("approved_at")))
+    m1 = mode_now()
+    bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    chain = bench_json("paris_erp.audit_chain.verify_day")
+    who = [OWNER, au[0]] if au else [OWNER]
+    notes = {u: len(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and document_type='PARIS Emergency Request'", [u, since])) for u in who}
+    msgs = len(sql("select name from `tabPARIS WhatsApp Message` where creation >= %s and message like %s", [since, "%EMERGENCY%"]))
+    R.check("A2_EM03_an_approved_request_acts_for_its_time_and_the_owner_and_approver_are_alerted_on_request_and_execution",
+            {"approval": tagof(ok) if ok else "no approver", "status": q.get("status"), "mode while active": m1, "at most four hours": bool(q.get("duration_seconds")) and q["duration_seconds"] <= 14400,
+             "desk alerts (request + approval)": {u: n >= 2 for u, n in notes.items()}, "queued messages": msgs >= 2,
+             "rows": sorted({x.get("event") for x in audit_rows() if (x.get("creation") or "") >= since and str(x.get("event")).startswith("emergency_")}),
+             "chain ok": isinstance(chain, dict) and chain.get("ok")},
+            {"approval": "ok", "status": "Active", "mode while active": "audit", "at most four hours": True, "desk alerts (request + approval)": {u: True for u in who},
+             "queued messages": True, "rows": ["emergency_approved", "emergency_requested"], "chain ok": True})
+    info(f"A2_EM03 span {span}")
+    time.sleep(65)
+    login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)               # any request restores (the scheduler does too)
+    time.sleep(3)
+    R.check("A2_EM04_the_protection_restores_itself_when_the_time_runs_out", {"status": em_req(r.get("request")).get("status"), "mode": mode_now(),
+                                                                              "restore row": bool(em_rows("emergency_restored", since))},
+            {"status": "Restored", "mode": "enforce", "restore row": True})
+    # EM09 raising from the bench ends an active lowering at once
+    r2 = em_bench("paris_erp.stepup.set_stepup_required", {"value": 0, "reason": f"TEST A2 EM09 step-up off {TAG}"})
+    EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": r2.get("request")}, approver=True) if au else None
+    lowered = truth(bench("paris_erp.stepup.required"))
+    em_bench("paris_erp.stepup.set_stepup_required", {"value": 1, "reason": f"TEST A2 EM09 step-up on {TAG}"})
+    R.check("A2_EM09_raising_from_the_bench_ends_an_active_lowering_at_once", {"while lowered": lowered, "after": truth(bench("paris_erp.stepup.required")),
+                                                                               "status": em_req(r2.get("request")).get("status")},
+            {"while lowered": "false", "after": "true", "status": "Restored"})
+    # EM06 the bootstrap path stays closed once an owner was ever designated, even with the owner field emptied
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", None])
+    r3 = em_bench("paris_erp.access_control.set_mode", {"mode": "audit", "reason": f"TEST A2 EM06 owner field emptied {TAG}", "wait_seconds": 60})
+    m3 = mode_now()
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
+    em_bench("paris_erp.access_control.set_mode", {"mode": "enforce", "reason": f"TEST A2 EM06 end {TAG}"})
+    R.check("A2_EM06_emptying_the_owner_field_does_not_reopen_the_bootstrap", {"status": r3.get("status"), "bootstrap": r3.get("bootstrap"), "mode": m3},
+            {"status": "Waiting", "bootstrap": False, "mode": "enforce"})
+    # EM07 the approver designation is the owner's: sm2 and Administrator refused; never the owner / Administrator / a System Manager
+    t = {}
+    for who_, sess in (("sm2", sm2), ("Administrator", S)):
+        t[f"{who_} designates an approver"] = tagof(sess.post(f"{URL}/api/resource/PARIS Emergency Approver", json={"user": VICTIM, "reason": "TEST A2 EM07 attempt by a non-owner"},
+                                                             timeout=60))
+        t[f"{who_} removes the approver"] = tagof(sess.delete(f"{URL}/api/resource/PARIS Emergency Approver/{au[0]}", timeout=60)) if au else "no approver"
+    R.check("A2_EM07_only_the_owner_designates_the_emergency_approver", t, {k: "ACCESS_OWNER_ONLY" for k in t})
+    # EM08 a mode changed in the database (out of band) is detected and alerted at the next request
+    since = bench("frappe.utils.now").strip('"')
+    sql("update tabSingles set value='audit' where doctype='PARIS Settings' and field='access_guard_mode'")
+    login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    time.sleep(6)
+    rows = [x for x in em_rows("config_drift", since) if "access_guard_mode" in (x.get("details") or "")]
+    em_bench("paris_erp.access_control.set_mode", {"mode": "enforce", "reason": f"TEST A2 EM08 restore {TAG}"})
+    R.check("A2_EM08_a_mode_written_in_the_database_is_detected_and_alerted", {"drift row": len(rows) >= 1}, {"drift row": True})
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -2386,6 +2555,19 @@ def run():
     CTX["sm2"], CTX["acc"] = login(SM2), login(ACC)
     R.check("A2_01_mode_enforce_secret_and_actors", {"mode": mode_now(), "secret": len(secret) >= 16, "sm2": bool(CTX["sm2"]), "acc": bool(CTX["acc"])},
             {"mode": "enforce", "secret": True, "sm2": True, "acc": True})
+    # D-066 (coordinator decision A/B): the TEST owner designates the TEST emergency approver, who registers his own passkey; every lowering below is approved by it
+    try:
+        EH.prepare_approver(f"A2 suite {TAG}")
+    except Exception as e:  # noqa: BLE001
+        R.check("A2_02_the_test_emergency_approver_is_ready", f"error: {' '.join(str(e).split())[:400]}", "ready")
+    for name, fn in (("d065", sec_d065), ("d066", sec_d066)):
+        if not only or name in only:
+            try:
+                fn(secret)
+            except Exception as e:  # noqa: BLE001
+                R.check(f"{name}_error", f"error: {' '.join(str(e).split())[:500]}", "no error")
+    # the older sections test the pre-D-065 code-only cases: they run under an emergency binding_off approved by the approver's passkey (policy edit, docs section 15)
+    binding_flag(0)
     sections = [("smoke", sec_smoke), ("nf1", lambda: sec_nf1(secret)), ("scan", lambda: sec_scan(secret)), ("proof", lambda: sec_proof(secret)), ("nf4", lambda: sec_nf4(secret)),
                 ("ra14", lambda: sec_ra14(secret)), ("ra15", lambda: sec_ra15(secret)),
                 ("nf3", lambda: _granted_all(["Report", "Custom HTML Block", "Web Page", "Print Format", "Letter Head", "Notification", "Web Form", "Dashboard Chart", "Number Card",
