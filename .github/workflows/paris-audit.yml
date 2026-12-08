@@ -380,7 +380,7 @@ jobs:
           python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
           # D-065 / D-066 (coordinator decision B): this file drives the owner by code only (pre-D-065); the harness approves an emergency binding_off with the TEST owner's
           # passkey (the real approval path, sealed rows); the file itself is unchanged
-          python3 tests/paris/emergency_harness.py lower binding_off "CI: poc_ra14_ra15 runs its pre-D-065 code-only owner cases" || true
+          python3 tests/paris/emergency_harness.py lower binding_off,mode_audit "CI: poc_ra14_ra15 runs its pre-D-065 code-only owner cases and its audit phase first" || true
           python3 tests/paris/poc_ra14_ra15.py | tee /tmp/poc.log | grep -E "^(CHECK|RESULT|INFO paris_poc (start|phase))" | cut -c1-400
           python3 tests/paris/poc_expect.py /tmp/poc.log
       - name: "D-062 PoC NEW-A2-1 / NEW-A2-2 / NEW-A2-3 (tests/paris/poc_a2new.py, byte-identical copy from paris-poc-a2new) and its expected verdicts after the fix"
@@ -397,7 +397,7 @@ jobs:
           python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
           # D-065 / D-066 (coordinator decision B): this file drives the owner by code only (pre-D-065); the harness approves an emergency binding_off with the TEST owner's
           # passkey (the real approval path, sealed rows); the file itself is unchanged
-          python3 tests/paris/emergency_harness.py lower binding_off "CI: poc_a2new runs its pre-D-065 code-only owner cases" || true
+          python3 tests/paris/emergency_harness.py lower binding_off,mode_audit "CI: poc_a2new runs its pre-D-065 code-only owner cases and its audit phase first" || true
           python3 tests/paris/poc_a2new.py | tee /tmp/poca2new.log | grep -E "^(CHECK|RESULT|INFO paris_poc_a2new .*(phase|start))" | cut -c1-3000
           python3 tests/paris/poc_a2new_expect.py /tmp/poca2new.log
           $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null

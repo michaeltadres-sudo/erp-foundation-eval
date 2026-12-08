@@ -63,6 +63,10 @@ def last_json(out):
 
 
 def _code(secret):
+    try:
+        return _SA._code(secret)          # one register of used 30-second steps per process (stepup_auto's): a code is never sent twice
+    except Exception:  # noqa: BLE001
+        pass
     while True:
         now = time.time()
         c = int(now // 30)
@@ -191,6 +195,7 @@ def prepare_approver(reason, keep_owner_passkey=False):
     if not keep_owner_passkey:
         bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST harness: the suite starts without an owner device ({reason})"[:200]})
         SP.forget(owner)
+    time.sleep(31 - time.time() % 30)     # the suite's own codes start on a 30-second step the harness has not used (the server refuses a replayed step)
     return True
 
 
