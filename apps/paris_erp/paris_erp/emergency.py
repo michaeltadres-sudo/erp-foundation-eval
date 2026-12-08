@@ -30,6 +30,7 @@ from paris_erp.owner import owner_account, same_user
 DOCTYPE = "PARIS Emergency Request"
 APPROVER = "PARIS Emergency Approver"
 SWITCHES = {"mode_audit": "the access guard mode to audit", "stepup_off": "the owner step-up off", "binding_off": "the owner device binding off"}
+RULES = {"mode_audit": ("AC-MODE", "access mode"), "stepup_off": ("AC-STEPUP", "step-up setting"), "binding_off": ("AC-FIRST-DEVICE", "device binding")}     # the rows keep the rule they had
 MAX_SECONDS = 4 * 3600
 MIN_SECONDS = 60
 WAIT_SECONDS = 4 * 3600
@@ -110,7 +111,7 @@ def _set_deadline():
     rows = frappe.db.sql("""select min(t) from (select min(active_until) t from `tabPARIS Emergency Request` where status='Active'
                             union all select min(expires_at) t from `tabPARIS Emergency Request` where status='Waiting') x""")
     t = rows[0][0] if rows and rows[0][0] else None
-    frappe.cache.set_value(DEADLINE_KEY, get_datetime(t).timestamp() if t else 0)
+    frappe.cache.set_value(DEADLINE_KEY, str(t) if t else "none")       # in the SITE's time (now_datetime), never an OS timestamp: the two time zones differ
 
 
 def active(switch):
@@ -153,7 +154,8 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
     if name not in SWITCHES:
         raise ValueError(f"unknown switch {name}")
     osu = _os_user()
-    common = {"control": "emergency switch", "switch": name, "os_user": osu, "before": before or {}, "after": after or {}}
+    rule, control = RULES[name]
+    common = {"control": control, "emergency": True, "switch": name, "os_user": osu, "before": before or {}, "after": after or {}}
     if not lower:
         ended = []
         for r in frappe.get_all(DOCTYPE, filters={"switch": name, "status": "Active"}, pluck="name", ignore_permissions=True):
@@ -163,7 +165,7 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
             _close(r, "Cancelled", f"bench ({osu}): protection raised before an approval")
         state = _apply(name, False)
         audit_log.log(row_event, "PARIS Settings", "PARIS Settings", reason=reason or f"{SWITCHES[name]}: protection restored from the bench", branch="(access control)",
-                      details=dict(common, raised=True, ended=ended, state=state), sensitivity="owner", outcome="allowed", rule="AC-EMERGENCY", route="bench")
+                      details=dict(common, raised=True, ended=ended, state=state), sensitivity="owner", outcome="allowed", rule=rule, route="bench")
         _set_deadline()
         frappe.db.commit()  # nosemgrep: a bench command commits its own work
         return {"switch": name, "status": "raised", "ended": ended, "os_user": osu}
@@ -174,7 +176,7 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
     already = active(name)
     if already:
         audit_log.log(row_event, "PARIS Settings", "PARIS Settings", reason=f"{SWITCHES[name]}: already lowered under the approved request {already}", branch="(access control)",
-                      details=dict(common, request=already, lowered=True, already_active=True), sensitivity="owner", outcome="allowed", rule="AC-EMERGENCY", route="bench")
+                      details=dict(common, request=already, lowered=True, already_active=True), sensitivity="owner", outcome="allowed", rule=rule, route="bench")
         frappe.db.commit()  # nosemgrep: a bench command commits its own work
         return {"switch": name, "status": "Active", "request": already, "os_user": osu}
     now = now_datetime()
@@ -186,7 +188,7 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
     bootstrap = not ever_designated()
     audit_log.log(row_event, "PARIS Settings", "PARIS Settings", reason=cstr(reason).strip()[:500] or f"{SWITCHES[name]} requested from the bench", branch="(access control)",
                   details=dict(common, request=doc.name, lowered=True, requested=True, bootstrap=bootstrap, duration_seconds=secs), sensitivity="owner", outcome="allowed",
-                  rule="AC-EMERGENCY", route="bench")
+                  rule=rule, route="bench")
     _row("emergency_requested", doc.name, f"emergency request {doc.name}: {SWITCHES[name]} for {secs} s, by {osu}: {cstr(reason).strip()[:300]}",
          {"switch": name, "duration_seconds": secs, "expires_at": str(doc.expires_at), "bootstrap": bootstrap, "before": {"status": None}, "after": {"status": "Waiting"}})
     if bootstrap:
@@ -297,8 +299,14 @@ def tick(force=False):
         deadline = frappe.cache.get_value(DEADLINE_KEY)
     except Exception:  # noqa: BLE001
         deadline = None
-    if not force and deadline is not None and (not deadline or time.time() < float(deadline)):
-        return []
+    if not force and deadline:
+        if deadline == "none":
+            return []
+        try:
+            if now_datetime() < get_datetime(deadline):
+                return []
+        except Exception:  # noqa: BLE001
+            pass
     done = []
     now = now_datetime()
     for r in frappe.db.sql("select name from `tabPARIS Emergency Request` where status='Active' and active_until <= %s", (now,), as_dict=True):
