@@ -221,6 +221,15 @@ jobs:
       - name: Adversarial audit tests (A* refunds, B* server authority, C* drawer, D* stock, E* loyalty/gift, F* sync, G* access)
         if: always() && inputs.regression != 'no'
         run: python3 tests/paris/audit_pos.py
+      - name: "Coordinator condition (8 Dec): stepup_auto answers DEVICE_* refusals only for the suite's own owner session (tests/paris/stepup_auto_selftest.py)"
+        if: always() && inputs.regression != 'no'
+        run: |
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || true
+          owner=$($COMPOSE exec -T backend bench --site frontend execute frappe.db.get_single_value --args "['PARIS Settings', 'owner_account']" | tr -d '\r' | tail -1)
+          echo "INFO paris_stepup_auto_selftest owner before: [$owner] (cleared for the selftest's own TEST owner)"
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', None]" > /dev/null
+          python3 tests/paris/stepup_auto_selftest.py
+          [ -n "$owner" ] && [ "$owner" != "None" ] && [ "$owner" != '""' ] && $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'owner_account', '$owner']" > /dev/null || true
       - name: Independent review 2 attacks (tests/paris/review2_attacks.py, copied from paris-review2)
         if: always() && inputs.regression != 'no'
         run: python3 tests/paris/review2_attacks.py

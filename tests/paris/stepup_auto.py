@@ -47,6 +47,21 @@ def _code(secret):
         time.sleep(31 - now % 30)
 
 
+ALLOWED = {}          # coordinator condition (8 Dec): id(Session) -> the sid that session got from its OWN password sign-in. Only these sessions are answered with a passkey.
+
+
+def allow(session):
+    """A suite marks a session as its legitimate owner session (done automatically for a session that signed in with a password in this process)."""
+    sid = session.cookies.get("sid")
+    if sid:
+        ALLOWED[id(session)] = sid
+
+
+def _allowed(session):
+    """The SAME Session object that signed in, still on the sid it got: a copy of the cookie (another Session object, or a cookie set by hand) is never answered."""
+    return bool(ALLOWED.get(id(session))) and ALLOWED.get(id(session)) == session.cookies.get("sid")
+
+
 def _request(self, method, url, *a, **kw):
     resp = _orig(self, method, url, *a, **kw)
     try:
@@ -54,6 +69,7 @@ def _request(self, method, url, *a, **kw):
             body = kw.get("data") if isinstance(kw.get("data"), dict) else (kw.get("json") if isinstance(kw.get("json"), dict) else {})
             if body.get("usr"):
                 self._paris_user = body["usr"]
+                allow(self)
         if OFF or resp.status_code != 403 or "[STEP_UP_REQUIRED" not in resp.text or getattr(self, "_paris_busy", False):
             return resp
         user = getattr(self, "_paris_user", None)
@@ -98,11 +114,12 @@ def _with_passkey(self, user, base, purpose, method, url, a, kw, resp):
     import soft_passkey as SP
     from d041_fixtures import designated_owner
 
-    if (designated_owner() or "").lower() != user.lower() or a or kw.get("files"):
-        return resp
+    if not _allowed(self) or (designated_owner() or "").lower() != user.lower() or a or kw.get("files"):
+        return resp                                         # not the suite's own owner session (a copied cookie, another user): no answer at all
     pk, fresh_sess = EH.ensure_passkey(self, user, "stepup_auto")
     if fresh_sess is not self:
         self.cookies.update(fresh_sess.cookies)            # the owner's earlier passkeys were revoked (they were not held by this job): signed in again
+        allow(self)
     send = lambda sess, m, u, **k: _orig(sess, m, u, **k)  # noqa: E731
     data = {"otp": _code(_secret(user))}
     if purpose:
