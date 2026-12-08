@@ -134,7 +134,7 @@ def _harness_owner():
     if not sql("select name from tabUser where name=%s", [HARNESS_OWNER]):
         bench("frappe.client.insert", kwargs={"doc": {"doctype": "User", "email": HARNESS_OWNER, "first_name": "PARIS harness owner", "send_welcome_email": 0,
                                                        "new_password": "Hh-" + secrets.token_hex(8) + "-Qq9!", "roles": [{"role": "System Manager"}]}})
-    r = send(S, "PUT", f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": HARNESS_OWNER, "limit_change_reason": "TEST harness owner for an emergency approval"})
+    r = send(S, "PUT", f"{URL}/api/resource/PARIS Settings/PARIS Settings", json={"owner_account": HARNESS_OWNER, "limit_change_reason": f"TEST harness owner for an emergency approval {secrets.token_hex(4)}"})     # a new reason each time (LIMIT_REASON_REQUIRED)
     if r.status_code >= 400:
         raise RuntimeError(f"harness owner designation: {r.status_code} {(r.text or '')[:300]}")
     return HARNESS_OWNER

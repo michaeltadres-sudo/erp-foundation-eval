@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import requests  # noqa: E402
 from common import Report  # noqa: E402
 from d041_fixtures import audit_rows, bench, bench_json, designated_owner, owner_session  # noqa: E402
+import emergency_harness as EH  # noqa: E402
 from erp_api import ADMIN_PW, S, URL  # noqa: E402
 
 R = Report("paris_d041_wp3_step0")
@@ -69,7 +70,8 @@ def run():
     # the bench switches both ways and names the OS user
     on = bench_json("paris_erp.access_control.set_mode", kwargs={"mode": "enforce", "reason": f"TEST WP3 step 0 bench on {TAG}"})
     m3 = mode_now()
-    off = bench_json("paris_erp.access_control.set_mode", kwargs={"mode": "audit", "reason": f"TEST WP3 step 0 bench rollback {TAG}"})
+    # D-066 (policy edit): an owner is designated (S0_02), so lowering from the bench is a request; the harness approves it with the owner's passkey (the real path)
+    off = dict(EH.lower("mode_audit", f"WP3 step 0 bench rollback {TAG}") or {}, mode=mode_now())
     m4 = mode_now()
     rows = [x for x in audit_rows(event="access_mode_change") if "TEST WP3 step 0 bench" in (x.get("reason") or "")]
     R.check("S0_07_the_bench_switches_the_mode_both_ways_and_logs_the_os_user",

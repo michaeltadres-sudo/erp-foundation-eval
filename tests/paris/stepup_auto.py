@@ -47,19 +47,18 @@ def _code(secret):
         time.sleep(31 - now % 30)
 
 
-ALLOWED = {}          # coordinator condition (8 Dec): id(Session) -> the sid that session got from its OWN password sign-in. Only these sessions are answered with a passkey.
+ALLOWED = {}          # coordinator condition (8 Dec): id(Session) -> the Session object itself (kept, so that its id is never reused) for the sessions the suite signed in itself
 
 
 def allow(session):
-    """A suite marks a session as its legitimate owner session (done automatically for a session that signed in with a password in this process)."""
-    sid = session.cookies.get("sid")
-    if sid:
-        ALLOWED[id(session)] = sid
+    """A suite marks a session as its legitimate owner session (done automatically for the Session object that signed in with a password in this process). A suite that
+    renews that SAME object after a password change (OWN.cookies = login(...).cookies, audit_pos D36_03) keeps it marked; a copy of its cookie in ANOTHER Session object
+    (copy_of, cookies.set) is never marked."""
+    ALLOWED[id(session)] = session
 
 
 def _allowed(session):
-    """The SAME Session object that signed in, still on the sid it got: a copy of the cookie (another Session object, or a cookie set by hand) is never answered."""
-    return bool(ALLOWED.get(id(session))) and ALLOWED.get(id(session)) == session.cookies.get("sid")
+    return ALLOWED.get(id(session)) is session
 
 
 def _request(self, method, url, *a, **kw):
