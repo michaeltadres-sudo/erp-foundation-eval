@@ -2424,6 +2424,7 @@ def sec_d065(secret):
     own = login(OWNER)
     pk = Device()
     r = pk.register(own, code(secret), extra={"enrolment_code": enrol, "label": "A2 D065"})
+    info(f"A2_D065_02 first device registration: {r.status_code} {(r.text or '')[:300]!r}")
     bench_out("paris_erp.stepup.close_first_device_window", kwargs={"reason": f"TEST A2 D065 window end {TAG}"})
     s2 = login(OWNER)
     v = verify(s2, code(secret), pk)
