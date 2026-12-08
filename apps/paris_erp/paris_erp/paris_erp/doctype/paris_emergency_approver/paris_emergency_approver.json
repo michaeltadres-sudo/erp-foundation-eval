@@ -1,0 +1,67 @@
+{
+ "actions": [],
+ "allow_copy": 0,
+ "allow_import": 0,
+ "allow_rename": 0,
+ "autoname": "field:user",
+ "creation": "2026-12-08 12:00:00.000000",
+ "description": "D-066: the person who may approve an emergency request when the owner is unavailable (Beshoy), with his OWN passkey. Designated and removed by the designated owner only (step-up and passkey: AC-EMERGENCY-APPROVER). Never the owner, Administrator or a never-list account.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "reason",
+  "designated_by",
+  "designated_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Approver",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "reqd": 1
+  },
+  {
+   "fieldname": "designated_by",
+   "fieldtype": "Data",
+   "label": "Designated by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "designated_on",
+   "fieldtype": "Datetime",
+   "label": "Designated on",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-08 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Emergency Approver",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

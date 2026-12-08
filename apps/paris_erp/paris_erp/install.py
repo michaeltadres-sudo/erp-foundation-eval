@@ -183,6 +183,9 @@ def after_install():
     from paris_erp.cost_guard import ensure_cost_fields
 
     ensure_cost_fields()
+    from paris_erp import emergency
+
+    emergency.expect_current()          # D-066: a fresh site's switches are the expected values
 
 
 def after_migrate():
@@ -197,6 +200,10 @@ def after_migrate():
     from paris_erp import stepup
 
     stepup.retire_webcrypto_devices()         # D-062 RC-3: browser keys sign nothing any more; marked Revoked with one row
+    from paris_erp import emergency
+
+    if emergency._expected() is None:
+        emergency.expect_current()            # D-066: the values a fresh or migrated site has are the expected ones (out-of-band changes are compared with them)
 
 
 def before_uninstall():

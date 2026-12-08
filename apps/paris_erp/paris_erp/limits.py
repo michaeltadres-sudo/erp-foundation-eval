@@ -254,7 +254,18 @@ def validate_settings(doc, method=None):
 def on_update_settings(doc, method=None):
     info = doc.flags.get("paris_mode_change")
     doc.flags.paris_mode_change = None
+    owner_change = (doc.flags.get("paris_limit_change") or {}).get("changes", {}).get("owner_account")
     _log(doc)
+    if owner_change and owner_change[1]:
+        from paris_erp import audit_log as _al
+
+        # D-066 (D): the sealed marker that an owner was designated on this site; the bench bootstrap path is closed for good from here on
+        _al.log("owner_designated", SETTINGS, SETTINGS, reason=f"owner designated: {owner_change[1]}", branch="(owner account)", sensitivity="owner", outcome="allowed",
+                rule="AC-OWNER-DESIGNATION", details={"control": "owner designation", "before": {"owner_account": owner_change[0]}, "after": {"owner_account": owner_change[1]}})
+    if info:
+        from paris_erp import emergency
+
+        emergency.expect_current()          # D-066: the owner's own change of the mode is a legitimate one
     if info:
         from paris_erp import audit_log
 

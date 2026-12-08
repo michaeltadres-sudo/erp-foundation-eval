@@ -96,7 +96,7 @@ doc_events = {
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
-before_request = ["paris_erp.blind.before_request", "paris_erp.integrity.request_tick"]      # review D RD-1: the integrity check, queued at most every five minutes
+before_request = ["paris_erp.blind.before_request", "paris_erp.integrity.request_tick", "paris_erp.emergency.request_tick"]      # D-066: restore / expiry and out-of-band check at every request      # review D RD-1: the integrity check, queued at most every five minutes
 before_job = ["paris_erp.capture_tools.neutralise"]           # D-057 NF-1: Frappe's recorder never keeps a job either
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
@@ -104,7 +104,7 @@ auth_hooks = ["paris_erp.blind.after_auth"]
 # D-041 WP1: the audit seals every five minutes (rows a request did not seal), and at 00:10 the full sweep, the chain check of the day that
 # ended and its head for off-box storage, before the 00:15 digest.
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
-                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled"],
+                             "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled", "paris_erp.emergency.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
                              "5 0 * * *": ["paris_erp.branch.expire_authorities"]}}       # D-058: branch authorities expire by themselves
 

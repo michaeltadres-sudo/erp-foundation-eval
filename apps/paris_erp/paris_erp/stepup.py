@@ -67,10 +67,22 @@ def _conf_raw(name):
 
 
 def binding_required():
-    """D-058 (OD-A2-3) feature flag, OFF by default: the site config key paris_device_binding_required = 1 (a file on the server: only a shell sets it; read from the file at
-    every request). ON: nothing of the owner's security path works without a registered device (no code-only step-up, ever); the first device is registered only inside a
-    one-time first-device window opened from the bench."""
-    return cint(_conf_raw("paris_device_binding_required")) == 1
+    """D-065 (Michael, 4 Dec 2026): mandatory device binding is ON - by code, not by a file. Nothing of the owner's security path works without his registered passkey (no
+    code-only step-up, ever: before the first device, after a recovery, after revoke-all); the first device is registered only inside a one-time first-device window opened from
+    the bench, with its enrolment code. It is OFF only while an emergency request 'binding_off' approved by the owner or the emergency approver with his passkey is active
+    (D-066, at most four hours). The old site config key paris_device_binding_required is not read for the effect; its presence is an out-of-band change (emergency.check_drift)."""
+    cached = getattr(frappe.local, "paris_binding", None)
+    if cached is not None:
+        return cached
+    from paris_erp import emergency
+
+    try:
+        emergency.check_drift()
+        on = not emergency.active("binding_off")
+    except Exception:  # noqa: BLE001  (a fault never lowers it)
+        on = True
+    frappe.local.paris_binding = on
+    return on
 
 
 ENROL_REQUIRED_KEY = "paris_device_enrolment_required"
@@ -260,18 +272,18 @@ def _close_window(reason):
     return {"was_open": was}
 
 
-def set_binding_required(value, reason=None):
-    """Bench only: switches mandatory device binding (D-058 OD-A2-3) on or off in site_config.json; logged with the OS user. OFF by default; the owner decides when it goes on."""
+def set_binding_required(value, reason=None, duration_seconds=None, wait_seconds=None):
+    """Bench only. D-065 / D-066: ON (value 1) acts at once and ends an active lowering; OFF (value 0) is an emergency REQUEST that acts only after the owner or the emergency
+    approver approves it with his passkey, for at most four hours (paris_erp.emergency)."""
     _bench_only("set_binding_required")
-    from frappe.installer import update_site_config
+    from paris_erp import emergency
 
-    old, new = binding_required(), cint(value) == 1
-    update_site_config("paris_device_binding_required", 1 if new else 0)
-    audit_log.log("access_mode_change", SETTINGS, SETTINGS, reason=reason or f"mandatory device binding {'on' if new else 'off'} from the bench console", branch="(access control)",
-                  details={"control": "device binding", "os_user": _os_user(), "before": {"binding_required": old}, "after": {"binding_required": new}}, sensitivity="owner",
-                  outcome="allowed", rule="AC-FIRST-DEVICE", route="bench")
-    frappe.db.commit()  # nosemgrep: a bench command commits its own work
-    return {"binding_required": new}
+    old = binding_required()
+    out = emergency.switch("binding_off", cint(value) != 1, reason=reason or f"mandatory device binding {'on' if cint(value) == 1 else 'off'} from the bench console",
+                           duration_seconds=duration_seconds, wait_seconds=wait_seconds, before={"binding_required": old}, after={"binding_required": cint(value) == 1})
+    frappe.local.paris_binding = None
+    out["binding_required"] = binding_required()
+    return out
 
 
 def _first_device_gate():
@@ -411,6 +423,18 @@ def devices(user=None):
             out[r.name] = r.public_key
     frappe.local.paris_devices = (user, out)
     return out
+
+
+def _device_user():
+    """D-066: whose passkeys sign this request: the designated emergency approver's own, when he is the one signed in; otherwise the owner's."""
+    try:
+        from paris_erp import emergency
+
+        if emergency.is_approver(frappe.session.user):
+            return frappe.session.user
+    except Exception:  # noqa: BLE001
+        pass
+    return owner_account()
 
 
 def bound():
@@ -640,7 +664,7 @@ def _verify_passkey(parts):
     op = request_op(request)
     if not rec.get("op") or rec.get("op") != op:
         return None, "the nonce was issued for another operation"
-    keys = devices()
+    keys = devices(_device_user())
     if k not in keys:
         return None, "not an active device of the owner"
     dev = frappe.db.get_value(DEVICE, k, ["key_type", "sign_count"], as_dict=True) or {}
@@ -1034,26 +1058,19 @@ def reset_attempts(user):
     return {"user": user, "cleared": True}
 
 
-def set_stepup_required(value, reason=None):
-    """Bench only (the rollback of WP3b): `bench --site <site> execute paris_erp.stepup.set_stepup_required --kwargs "{'value': 0, 'reason': '...'}"`. Logged with the OS user.
-    The desk refuses every change of this field (limits.validate_settings)."""
-    import getpass
-    import os
-
+def set_stepup_required(value, reason=None, duration_seconds=None, wait_seconds=None):
+    """Bench only. D-066: 1 (required) acts at once and ends an active lowering; 0 is an emergency REQUEST that acts only after the owner or the emergency approver approves it
+    with his passkey, for at most four hours (paris_erp.emergency). The desk refuses every change of this field (limits.validate_settings)."""
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("set_stepup_required is for the bench console only")
+    from paris_erp import emergency
+
     old = 1 if required() else 0
     new = 1 if cint(value) else 0
-    frappe.db.set_single_value(SETTINGS, "stepup_required", new)
-    try:
-        os_user = getpass.getuser()
-    except Exception:  # noqa: BLE001
-        os_user = os.environ.get("USER") or "unknown"
-    audit_log.log("access_mode_change", SETTINGS, SETTINGS, reason=reason or f"stepup_required set to {new} from the bench console", branch="(access control)",
-                  details={"control": "step-up setting", "os_user": os_user, "lowered": bool(old and not new), "before": {"stepup_required": old}, "after": {"stepup_required": new}},
-                  sensitivity="owner", outcome="allowed", rule="AC-STEPUP", route="bench")
-    frappe.db.commit()  # nosemgrep: a bench command commits its own work
-    return {"stepup_required": new, "was": old, "os_user": os_user}
+    out = emergency.switch("stepup_off", not new, reason=reason or f"stepup_required set to {new} from the bench console", duration_seconds=duration_seconds,
+                           wait_seconds=wait_seconds, before={"stepup_required": old}, after={"stepup_required": new})
+    out.update({"stepup_required": 1 if required() else 0, "was": old})
+    return out
 
 
 def retire_webcrypto_devices():

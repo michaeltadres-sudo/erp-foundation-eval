@@ -30,7 +30,8 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
                       "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS",
                       "AC-BRANCH-AUTHORITY", "AC-FIGURES-GRANT",
-                      "AC-CUSTOM-SCHEDULED-JOB-TYPE", "AC-SCHEDULED-JOB-LOG", "AC-RQ-JOB"})       # review D RD-1 (D-064): the scheduler and its queue run code as Administrator       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
+                      "AC-CUSTOM-SCHEDULED-JOB-TYPE", "AC-SCHEDULED-JOB-LOG", "AC-RQ-JOB",
+                      "AC-EMERGENCY-APPROVER"})       # D-066: who may approve an emergency request is the owner's choice (step-up and passkey)       # review D RD-1 (D-064): the scheduler and its queue run code as Administrator       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
@@ -90,29 +91,22 @@ def mode():
     return settings_read.mode()
 
 
-def set_mode(mode, reason=None):
+def set_mode(mode, reason=None, duration_seconds=None, wait_seconds=None):
     """The rollback and the last resort (docs/PARIS_WP3_ROLLBACK.md): `bench --site <site> execute paris_erp.access_control.set_mode --kwargs "{'mode': 'audit', 'reason': '...'}"`.
-    Callable from the bench console only (it is not whitelisted); written as an access_mode_change row that names the OS user."""
-    import getpass
-    import os
-
+    Callable from the bench console only (it is not whitelisted). D-066: 'enforce' acts at once (and ends an active lowering); 'audit' is an emergency REQUEST that acts only
+    after the owner or the emergency approver approves it with his passkey, for at most four hours (paris_erp.emergency). Every call is an access_mode_change row with the OS user."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("set_mode is for the bench console only")
+    from paris_erp import emergency
     from paris_erp import settings_read
 
     old = settings_read.raw(MODE_FIELD) or "enforce"
-    frappe.db.set_single_value("PARIS Settings", MODE_FIELD, mode)
-    try:
-        os_user = getpass.getuser()
-    except Exception:  # noqa: BLE001
-        os_user = os.environ.get("USER") or "unknown"
-    audit_log.log("access_mode_change", "PARIS Settings", "PARIS Settings", reason=reason or f"access_guard_mode set to {mode} from the bench console", branch="(access control)",
-                  details={"control": "access mode", "os_user": os_user, "lowered": (mode == "audit" and old == "enforce"), "before": {MODE_FIELD: old}, "after": {MODE_FIELD: mode}},
-                  sensitivity="owner", outcome="allowed", rule="AC-MODE", route="bench")
-    frappe.db.commit()  # nosemgrep: a bench command commits its own work
-    return {"mode": mode, "was": old, "os_user": os_user}
+    out = emergency.switch("mode_audit", mode == "audit", reason=reason or f"access_guard_mode set to {mode} from the bench console", duration_seconds=duration_seconds,
+                           wait_seconds=wait_seconds, before={MODE_FIELD: old}, after={MODE_FIELD: mode})
+    out.update({"mode": settings_read.mode(), "was": old})
+    return out
 
 
 def restore_settings(reason=None):
@@ -140,6 +134,9 @@ def restore_settings(reason=None):
     audit_log.log("access_mode_change", "PARIS Settings", "PARIS Settings", reason=reason or "PARIS Settings restored from the bench console", branch="(access control)",
                   details={"control": "settings restore", "os_user": os_user, "before": {"settings": "damaged"}, "after": dict(wrote)}, sensitivity="owner", outcome="allowed",
                   rule="AC-SETTINGS-PROTECTED", route="bench")
+    from paris_erp import emergency
+
+    emergency.expect_current()                      # D-066: the restored values are the expected ones
     frappe.db.commit()  # nosemgrep: a bench command commits its own work
     return {"wrote": wrote, "os_user": os_user}
 

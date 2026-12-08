@@ -7,3 +7,4 @@ paris_erp.patches.add_closing_opening_index
 paris_erp.patches.arm_setup_mode_expiry
 paris_erp.patches.audit_chain_genesis
 paris_erp.patches.ensure_mode_row
+paris_erp.patches.d065_binding_on

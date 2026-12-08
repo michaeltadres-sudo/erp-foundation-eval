@@ -56,7 +56,17 @@ LABELS = {
     "stepup_verified": "Owner entered a second-factor code (step-up)",
     "stepup_refused": "Owner step-up code refused",
     "privileged_login": "Privileged sign-in",
+    # D-066 / review D: shown FIRST in the digest
+    "emergency_requested": "EMERGENCY switch requested from the server",
+    "emergency_approved": "EMERGENCY switch approved and active",
+    "emergency_restored": "Emergency switch ended, protection restored",
+    "emergency_expired": "Emergency request expired (nobody approved it)",
+    "emergency_cancelled": "Emergency request cancelled",
+    "emergency_approver": "Emergency approver changed",
+    "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
+    "integrity_restored": "PARIS protection found changed and restored",
 }
+URGENT = ("config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
 
 
 def is_reader(user=None):
@@ -137,7 +147,8 @@ def collect_range(first, last):
                                   "branch", "reason", "details"], order_by="logged_at asc, name asc", limit_page_length=0)
     users = {lg.user for lg in logs}
     names = {u.name: u.full_name for u in frappe.get_all("User", filters={"name": ["in", list(users)]}, fields=["name", "full_name"])} if users else {}
-    return [row(lg, names) for lg in logs]
+    rows = [row(lg, names) for lg in logs]
+    return sorted(rows, key=lambda r: 0 if r.get("event") in URGENT else 1)        # D-066: emergency and out-of-band rows at the top (stable: time order kept)
 
 
 def collect(day):

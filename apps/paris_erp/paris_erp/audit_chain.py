@@ -97,6 +97,13 @@ def seal_pending(response=None, request=None, full=False):
     Hooked to after_request (a request that logged something), to the five-minute cron, and to the nightly sweep (full=True)."""
     if not frappe.db.exists("DocType", SEAL):
         return {"status": "nothing", "reason": "no seal doctype yet"}
+    if not getattr(frappe.local, "request", None):
+        try:
+            from paris_erp import emergency
+
+            emergency.check_drift()           # D-066 (RD_E6): the sealer job also compares the protections with their expected values
+        except Exception:  # noqa: BLE001
+            frappe.log_error(title="paris_erp drift check in the sealer")
     got = frappe.db.sql("select get_lock(%s, 0)", (_lock_key(),))[0][0]
     if not got:
         return {"status": "busy"}
