@@ -2568,7 +2568,10 @@ def set_zone(z):
 def zone_case():
     """(zone, site date in it, the server's PARIS date): a time zone whose local date differs from the PARIS date right now (Pago Pago is 13 h behind Cairo,
     Kiritimati 12 h ahead, so one of the two always gives another date). The caller puts the zone back."""
-    p = date.fromisoformat(bench("paris_erp.clock.today").strip('"')[:10])
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    p = datetime.now(timezone.utc).astimezone(ZoneInfo("Africa/Cairo")).date()          # the PARIS date, computed here from UTC (independent of the app under test)
     for z in ("Pacific/Pago_Pago", "Pacific/Kiritimati"):
         set_zone(z)
         d = date.fromisoformat(bench("frappe.utils.nowdate").strip('"')[:10])
@@ -2604,7 +2607,24 @@ def sec_re(secret):
             set_zone(tz0)
 
 
+def chain_now():
+    bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+    v = bench_json("paris_erp.audit_chain.verify_day")
+    return v if isinstance(v, dict) else {"raw": str(v)[:300]}
+
+
 def _sec_re(secret, sm2, au, tz0):
+    c0 = chain_now()
+    info(f"A2_RE1g audit chain before the time zone tests: { {k: c0.get(k) for k in ('ok', 'rows', 'bad_hash', 'missing', 'unsealed', 'double', 'chain', 'pending')} }")
+    _sec_re_zone(secret, sm2, au, tz0)
+    time.sleep(5)
+    c1 = chain_now()
+    info(f"A2_RE1g audit chain after the time zone tests: { {k: c1.get(k) for k in ('ok', 'rows', 'bad_hash', 'missing', 'unsealed', 'double', 'chain', 'pending')} }")
+    R.check("A2_RE1g_a_legitimate_time_zone_change_leaves_the_audit_chain_verifiable", {"before": c0.get("ok"), "after": c1.get("ok")}, {"before": True, "after": True})
+    _sec_re_rest(secret, sm2, au, tz0)
+
+
+def _sec_re_zone(secret, sm2, au, tz0):
     # RE1a: the site time zone is the owner's (enforce): sm2 and Administrator refused, the zone unchanged
     t = {}
     for who, sess in (("sm2", sm2), ("Administrator", S)):
@@ -2686,6 +2706,9 @@ def _sec_re(secret, sm2, au, tz0):
     R.check("A2_RE1e_a_figures_grant_ends_by_the_paris_date_whatever_the_time_zone_does",
             {"zone": z or "none found", "grant valid": seen}, {"zone": z or "none found", "grant valid": "true" if until >= paris_day else "false"})
     info(f"A2_RE1e zone {z}: site day {site_day}, PARIS day {paris_day}, grant until {until}")
+
+
+def _sec_re_rest(secret, sm2, au, tz0):
     # RE3: inside an approved audit window the emergency approver stays the owner's (sm2 and Administrator cannot add, forge, rewrite or remove one)
     r = em_bench("paris_erp.access_control.set_mode", {"mode": "audit", "reason": f"TEST A2 RE3 approved audit window {TAG}", "duration_seconds": 120})
     ok = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": r.get("request")}, approver=True) if au else None
