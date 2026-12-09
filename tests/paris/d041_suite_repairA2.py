@@ -2627,6 +2627,22 @@ def _sec_re(secret, sm2, au, tz0):
     c1 = chain_now()
     info(f"A2_RE1g audit chain after the time zone tests: { {k: c1.get(k) for k in ('ok', 'rows', 'bad_hash', 'missing', 'unsealed', 'double', 'chain', 'pending')} }")
     R.check("A2_RE1g_a_legitimate_time_zone_change_leaves_the_audit_chain_verifiable", {"before": c0.get("ok"), "after": c1.get("ok")}, {"before": True, "after": True})
+    # RE1h: rows written while the zone was set ahead carry a creation time in the future; once their seal leaves the one-hour sealing window (simulated here by moving
+    # those seals' sealed_at two hours back - sealed_at is not part of a seal's hash), the sealer must not seal them a second time
+    now_s = bench("frappe.utils.now").strip('"')
+    fut = [x["name"] for x in sql("select name from `tabPARIS Audit Log` where creation > %s", [now_s])]
+    moved = []
+    fs = set(fut)
+    for n in fut:
+        for x in sql("select name, seq, `rows` from `tabPARIS Audit Seal` where `rows` like %s and sealed_at <= %s", [f'%"{n}"%', now_s]):
+            only_future = all(e[1] in fs for e in json.loads(x.get("rows") or "[]"))       # a seal with a row of normal time is left alone (moving it would re-seal that row)
+            if only_future and x["name"] not in moved:
+                sql("update `tabPARIS Audit Seal` set sealed_at = date_sub(sealed_at, interval 2 hour) where name=%s", [x["name"]])
+                moved.append(x["name"])
+    c2 = chain_now()
+    info(f"A2_RE1h future rows {len(fut)}; seals moved back {len(moved)}; chain {c2.get('ok')} double {c2.get('double')}")
+    R.check("A2_RE1h_rows_written_while_the_zone_was_ahead_are_sealed_once",
+            {"future rows found": len(fut) > 0, "double": c2.get("double"), "chain ok": c2.get("ok")}, {"future rows found": True, "double": [], "chain ok": True})
     _sec_re_rest(secret, sm2, au, tz0)
 
 
