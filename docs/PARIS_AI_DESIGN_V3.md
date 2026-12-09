@@ -1,0 +1,606 @@
+# PARIS AI, version 3 of the design: a continuous team (Owner AI, Activity AIs, expert roles, proactive alerts)
+
+**Status: DESIGN READY, NOT IMPLEMENTED (D-067 rule 6).** Study only. No code, no migration, no CI run, no API key, no real data, no spending and no change to any system was made to write this document. The owner brief of 9 Dec 03:49 approves no spending, no paid API use beyond D-070 and no real data; every build step needs Michael's separate approval (D-069 D).
+**Written:** 9 Dec 2026.
+**Builds on:** `docs/PARIS_AI_DESIGN.md` (v1, commit `14bd677`) and `docs/PARIS_AI_DESIGN_V2.md` (v2, commit `c2e51ff`). **Everything in v2 stays:** the analysis gateway (DAL), the fixed read catalogue and its limits, the read-only database login on views, pseudonymisation and re-identification on the server, the number validator with cell ids and the server calculator, the data classification table, zero control power. v3 adds what sits on top: who the assistants are, how they are kept apart, how they work without anyone asking, how they remember decisions, and how alerts are built and delivered.
+**Unchanged decisions:** D-068, D-070 (key only in the test environment on fake data until 22 Dec 2026), D-033/034/035/036, D-059, D-071 and all others.
+
+**Conventions:** `[SRC file:line]` = read in `apps/paris_erp/paris_erp/` on `origin/paris-audit` @ `65ad347`. `[STD]` = ERPNext / Frappe behaviour from general knowledge, not read or tested here: **UNVERIFIED**. `[DOC …]` = a project document. `DM-n` = a decision that needs Michael (section 11); none is assumed.
+
+---
+
+## 0. ملخص لمايكل (بالمصري)
+
+1. **ده تصميم على الورق بس.** مفيش كود، مفيش مفتاح، مفيش صرف، مفيش بيانات حقيقية.
+2. **الفكرة:** PARIS AI مش شاشة أسئلة. هو فريق شغال طول الوقت:
+   - **مساعد المالك:** بيشوف كل الأنشطة والفروع، يربط بينهم، يرتب الأولويات، يديك ملخص وتوصيات، ويفتكر القرارات اللي فاتت ونتيجتها ويفكرك باللي محتاج متابعة.
+   - **مساعد لكل نشاط** (PARIS، DONNA، BELLA، Kids، Home Wear): شغال جوه بيانات نشاطه بس، وبيساعد مدير النشاط.
+   - **7 أدوار خبرة** تحت مساعد المالك: مبيعات وفروع، مشتريات وموردين، مخزون وموديلات، مالية، رقابة واحتيال، تسويق ومواسم، مستشار إدارة.
+3. **أحسن تركيبة (أأمن وأرخص):** مش 12 موديل منفصل. التركيبة هي:
+   - **محرك مراقبة بكود عادي** شغال بجدول ثابت على السيرفر، هو اللي يكتشف المشاكل والفرص ويحسب الأرقام. ده مابيكلفش ولا توكن.
+   - **كاتب واحد** (Claude) بيتنده لما يبقى فيه حاجة تتكتب: الملخص اليومي، والتحليل العميق.
+   - "الخبراء" هم وحدات تحليل في الكود + طريقة كتابة لكل تخصص، مش عملاء أذكياء بيكلموا بعض. كده مفيش مكان التعليمات المزروعة تتنقل منه، والتكلفة أقل.
+4. **العزل بين الأنشطة بيعمله السيرفر، مش تعليمات للموديل.** مساعد النشاط حرفياً مابيوصلوش غير بيانات نشاطه. مفيش ذاكرة مشتركة ولا رسايل بين المساعدين. ومفيش زرار "ابعت لنشاط تاني".
+5. **كل تنبيه فيه 7 حاجات:** إيه اللي حصل، الدليل، الأهمية، السبب المحتمل، الاقتراح، النتيجة المتوقعة، ودرجة الثقة. ومكتوب قدام كل جملة: **حقيقة مؤكدة** أو **توقع** أو **اقتراح**. والسيرفر هو اللي بيحط العلامة دي مش الموديل.
+6. **المراقبة مش محتاجة حد فاتح التطبيق.** شغالة من مهام مجدولة على السيرفر. التنبيهات جوه التطبيق في الأول. الواتساب بعدين وعن طريق Meta الرسمي بس، ومش متوافق عليه دلوقتي.
+7. **الأمان زي ما هو وأشد:** مفيش دخول مباشر على قاعدة البيانات، مفيش كلمات سر توصل للموديل، مفيش SQL حر، مفيش تعديل لأي رقم أو فاتورة أو مخزون أو صلاحية. التنفيذ من شاشات PARIS ERP وموافقاتها بس.
+8. **إيه اللي ينفع بالبيانات الموجودة النهارده:** المبيعات والخصومات والمرتجعات والدرج والصرف من الدرج ومشاكل المزامنة وتغييرات الأسعار وحركة المخزون.
+   **وإيه اللي محتاج إضافات في البرنامج:** البائع على الفاتورة، مصاريف كل فرع بتصنيف، سجل القرارات والتوصيات، خاصية الموسم على الصنف، طبقة الأنشطة، التحويل بين الفروع بتأكيد الاستلام، مواعيد توريد الموردين، وتقويم العروض والمناسبات. التفاصيل في القسم 5.
+9. **التكلفة، مفصولة:**
+   - **التجربة** (لحد 22 ديسمبر، بيانات وهمية، من رصيد D-070): حوالي 46 دولار، بحد صرف 60.
+   - **التشغيل الحقيقي** (مش متوافق عليه): لو أنت بس حوالي 33 دولار في الشهر. بكل مديري الأنشطة حوالي 56 دولار. بحد شهري 60 بيوقف تلقائي. المراقبة والتنبيهات نفسها تقريباً ببلاش لأنها كود.
+10. **المراقبة الأوتوماتيك مش بتشتغل بحسابك ولا بحساب Administrator.** كل مساعد له "هوية خدمة" خاصة بيه: مالهاش كلمة سر ولا مفتاح ولا تقدر تدخل بيها، تقرا بس جوه نطاقها، وماتقدرش تكتب أو تعدل أو تمسح أي حاجة. لو أي فحص صلاحية فشل أو العزل اتكسر، المهمة بتقف فوراً وتتسجل كحادثة، ومابتحاولش تاني ولا تلف حوالين الحماية. وأنت بس اللي تشغلها تاني.
+11. **ترتيب مقترح للبداية:** مراقب جودة البيانات الأول، بعده تنبيهات المبيعات والمخزون والرقابة في "وضع الظل" كام أسبوع (تتولد ومتتبعتش) عشان نقيس دقتها، وبعدين تتفتح ليك.
+12. **المطلوب منك:** 20 قرار في القسم 11، ومفيش واحد منهم اتفترض.
+
+---
+
+## 1. The structure chosen, and why
+
+### 1.1 Options considered
+
+| Option | What it is | Security | Cost | Complexity | Verdict |
+|---|---|---|---|---|---|
+| S-A | **Multi-agent**: an owner agent, five activity agents and seven expert agents, each a model session, passing messages to each other | worst: every message between agents is model-written text read by another model, a channel for injected instructions and for data crossing activity lines; isolation would depend on prompts | highest: every hop is tokens; agents talk even when nothing happened | highest: orchestration, loops, shared memory | **Rejected** |
+| S-B | One model session per assistant with its own tools and long-lived memory | isolation depends on memory hygiene; long sessions accumulate context | high | high | Rejected |
+| S-C | **Deterministic monitor engine + one stateless writer.** Detection, numbers, priorities, causes checks and outcome measurement are code, run by the scheduler. The model is called per piece of text with a fresh context that the server assembled for exactly one reader's scope. "Assistants" and "experts" are configurations, not processes | best: the only thing separating activities is the server's scope token; no agent-to-agent channel exists; no memory inside the model | lowest: zero tokens for monitoring; tokens only for summaries and for deep questions | lowest: v2 plus a scheduler and four doctypes | **Chosen** |
+
+### 1.2 What the pieces are under S-C
+
+| Name in the owner's brief | What it is technically |
+|---|---|
+| **Owner AI** | the v2 pipeline run with the owner's ScopeToken (group level, all classes) + the cross-activity operations of 3.2 + the decision log of section 4 + the daily executive summary |
+| **Activity AI** (one per activity) | the same code run with a ScopeToken limited to one activity. It is not a separate program, model, key or prompt family: it is a scope. An activity assistant "exists" for an activity when at least one person holds a grant for it |
+| **Expert roles** (7) | for each role: (a) a set of deterministic analysis modules and monitoring rules, (b) a subset of the v2 read catalogue, (c) a short "role card" appended to the fixed system prompt that sets vocabulary and what a good recommendation looks like in that field. A question or alert is tagged with one or more roles by code |
+| **Proactive monitoring** | scheduler jobs declared in `hooks.py` that run the rules, write alerts and build summaries (section 6) |
+| **Memory** | server documents only (alerts, recommendations, decisions, outcomes). The model has no memory between calls; what it should "remember" is fetched by a read operation inside the reader's scope |
+
+Why experts are not separate models: the expertise that matters here is knowing which numbers to compute and which thresholds to watch, and that is code. A role card costs about 150 tokens; a separate agent costs a full context per turn and adds a channel between models that would have to be secured. One writer with seven role cards gives the same text quality for a fraction of the cost, and leaves nothing for one "expert" to tell another.
+
+### 1.3 Expert roles: modules, operations, rules
+
+| Role | Deterministic modules (v1 K-ids, v2 operations) | Monitoring rules (section 6.2) |
+|---|---|---|
+| Sales and branch performance | K1, K3; `SALES_GROUPED`, `SALES_LINES`, `DISCOUNT_DISTRIBUTION`, `PRICE_VOLUME_MIX` | W-S1..S4 |
+| Purchasing and suppliers | K6; `PURCHASE_GROUPED`, `PURCHASE_LINES`, `SUPPLIER_SCORECARD`, `OPEN_ORDERS` | W-P1..P4 |
+| Stock and model / size / colour movement | K4, K5; `STOCK_SNAPSHOT`, `STOCK_MOVES`, `STOCK_AGEING`, `MODEL_LIFECYCLE`, `SIZE_CURVE_FIT`, `TRANSFERS`, new `TRANSFER_SUGGEST` | W-K1..K5 |
+| Finance: profitability, costs, liquidity | K2; `MARGIN_GROUPED`, `MARGIN_LINES`, new `EXPENSES_GROUPED`, new `LIQUIDITY` | W-F1..F4 |
+| Control, anomaly, fraud | K7, K8, K9; `CASH_SHIFTS`, `RETURNS_LINES`, `COUNT_DIFFERENCES`, `OUTLIERS` | W-C1..C6 (v1 A1–A13) |
+| Marketing and seasons | K10; `SEASON_COMPARE`, `BASKET_PAIRS`, `CUSTOMER_COHORTS`, `FORECAST_SERIES`, new `SEASON_READINESS` | W-M1..M3 |
+| Management / strategy adviser | K11; `ABC_PARETO`, new `CROSS_ACTIVITY_*` (owner only), new `RECO_LOG` | W-A1..A3 |
+
+New operations are added to the v2 catalogue under the same rule: each one narrow, read-only and independently reviewed.
+
+---
+
+## 2. Isolation between assistants (enforced by the server)
+
+**Principle: an activity assistant is separated from other activities by what the server lets its request read, never by what the prompt tells the model.** A model that ignores every instruction still receives only its activity's rows.
+
+| # | Mechanism | Detail |
+|---|---|---|
+| ISO-1 | Scope before everything | every request and every scheduled build starts from `effective_scope(reader)` (v1 2.2). For an activity manager the token holds one activity, its company, its branches, his classes. The gateway adds the predicates; no parameter can widen them (v2 3.3) |
+| ISO-2 | Activity derived from masters | a row's activity comes from `activity_of(doc)`: POS Profile, else warehouse, else cost centre `[DOC entity 1.4]`. Nobody types an activity on a transaction, so a row cannot be mis-tagged into another assistant's view. **Not built** (section 5) |
+| ISO-3 | Separate stores | alerts, summaries, conversations, alias maps and recommendations each carry `scope_level` and `activity`. An activity-level document is opened only by a reader whose current scope contains that activity; a group-level document only by the owner. Checked at every opening, by a `has_permission` hook and query conditions, like the branch rules `[SRC branch.py:311-345]` |
+| ISO-4 | No channel between assistants | there is no message, memory, cache or prompt content shared between two scopes. The Owner AI does not read activity assistants' texts; it reads data through its own scope. An activity assistant never receives owner-level text |
+| ISO-5 | Separate alias maps | aliases are random per conversation / per summary (v2 3.5), so `B1` in DONNA's text and `B1` in PARIS's text are unrelated |
+| ISO-6 | Cross-activity facts are a class of their own | anything computed across two or more activities (comparisons, shared-supplier price gaps, a model stagnant in one activity and fast in another, group totals, eliminations) has class `group`: owner only (D-036). No operation of class `group` is in any activity-level catalogue subset |
+| ISO-7 | The seam with BELLA | a buying activity sees what it paid BELLA and what it received; it never sees BELLA's cost, margin, capacity or other customers `[DOC entity 6.3]`. BELLA's assistant sees what each activity bought from it (its own sales), not that activity's retail sell-through. Only the Owner AI joins the two sides |
+| ISO-8 | No forwarding | no feature sends an alert or answer to a person outside its scope. If the owner wants an activity manager to act on a group-level finding, the system builds a **new** alert inside that manager's scope from that activity's own data (DM-6); the owner-level text is never copied |
+| ISO-9 | Shared masters | suppliers, models or customers that serve several activities are visible to an activity only through its own transactions. A supplier's scorecard for DONNA uses DONNA's purchases only |
+| ISO-10 | Prompt cache | only the fixed system prompt, role cards and catalogue summary may be cached at the provider; they contain no data. Scope-dependent content is never before a cache breakpoint (v2 3.7) |
+
+**Until `PARIS Activity` exists**, there is no activity scope to enforce, so no Activity AI can be released: the only levels the code knows are branch and company `[SRC branch.py:1-20]`. Activity = Company was the old assumption and is superseded by D-068 (6) / D-069 (A) `[DOC entity 6.1]`.
+
+---
+
+## 3. Owner AI
+
+### 3.1 What it does
+
+1. **Daily executive summary** (section 6.4): the few things that matter today, ordered by priority, each with its facts.
+2. **Cross-activity linking** (3.2): findings no single activity can see.
+3. **Prioritisation** (3.3): one ordered list across all roles and activities.
+4. **Follow-up** (section 4): past decisions and recommendations, their measured outcome, and what is overdue.
+5. **Deep questions**: the v2 pipeline at group scope.
+
+### 3.2 Cross-activity operations (class `group`, owner only; each is deterministic code)
+
+| Operation | Finding it produces | Needs |
+|---|---|---|
+| `CROSS_MODEL_GAP` | the same model or item group stagnant in one activity or branch and fast or out of stock in another → transfer or re-allocation candidate | common item coding across activities (DM-12) |
+| `CROSS_SUPPLIER_PRICE` | the same supplier or the same item bought at different prices or terms by two activities | purchases recorded per activity |
+| `BELLA_PIPELINE` | BELLA production and internal supply vs the buying activities' sell-through and cover: over-supply, under-supply, internal profit still sitting in stock | manufacturing, internal supply, eliminations `[DOC entity 2, 7.2]` — not built |
+| `CROSS_DISCOUNT_POLICY` | activities or branches with a much higher discount or return rate for the same item group | K1 per activity |
+| `CROSS_SEASON_TIMING` | an item group that started selling earlier in one activity or region than in another | season attribute; history |
+| `CROSS_CASH_CONTROL` | control score per activity and branch (shortage rate, stale shifts, open exceptions, count differences) on one scale | K8, K9 |
+| `GROUP_LIQUIDITY` | cash and bank positions, payables due and receivables per entity, with inter-entity balances shown separately | accounting go-live per entity; `[STD]` |
+| `CROSS_CUSTOMER_OVERLAP` | share of customers buying from more than one activity (counts only, groups ≥ 10) | a customer key shared across activities; UNVERIFIED |
+
+### 3.3 Priority
+
+`priority = severity_of_rule × materiality × confidence_weight × freshness_weight`, all from code:
+- **materiality** = the money at stake as computed by the rule (lost margin, stock value at risk, cash difference), on a log scale against the activity's monthly sales;
+- **confidence_weight** from 6.3;
+- ties are broken by age. The model never orders the list; it words the list it is given.
+
+---
+
+## 4. Memory: the decision and recommendation log
+
+The model remembers nothing. Continuity comes from four append-only doctypes (new, `paris_erp` only):
+
+| Doctype | Holds | Written by |
+|---|---|---|
+| `PARIS AI Alert` | one detected situation (6.3) | monitor engine |
+| `PARIS AI Recommendation` | a proposed action: kind, subject, scope, formula id, fact ids, quantity fact, **expected result** (metric, baseline value, target value, measurement window, formula), status | monitor engine / deep analysis (server-validated) |
+| `PARIS AI Decision` | what a person decided about a recommendation or alert: accepted / rejected / deferred / done manually, by whom, when, an optional reason from a **fixed list** (free text is stored for humans but never sent to the model, v2 D15), a follow-up date, and an optional link to the ERPNext document the person made himself | the person, on the normal screen |
+| `PARIS AI Outcome` | the measurement: the same metric recomputed by code at the end of the window, compared with baseline and with a control where one exists (the same model in branches that did not act; the same weekdays before), result class met / partly / not met / cannot tell, and why it cannot tell | monitor engine |
+
+Rules:
+- An outcome is a **fact** (measured). Attribution ("the transfer caused it") is at best a labelled hypothesis: with few branches there is rarely a clean control, and the text must say so.
+- Follow-up rule W-A2 raises a reminder when: a recommendation is still Proposed after N days; a decision was "accepted" but no linked document exists after N days; a follow-up date passed; an outcome window closed.
+- The log also measures the assistant: per rule and per recommendation kind, the share accepted, the share whose outcome was met, and the share marked "wrong". Rules with poor results are listed for human review `[DOC audit 6.8]`.
+- Every row is hash-chained like the audit log `[SRC audit_log.py:132-166]` and scoped like every AI document (ISO-3). A recommendation or decision changes nothing in ERPNext: no code path reads these doctypes to create, change or approve a document (v2 section 5).
+- Read operation `RECO_LOG` returns the reader's own scope's alerts, recommendations, decisions and outcomes (codes, dates, metrics; no free text) so that a summary can say "the transfer suggested on 3 Dec was accepted; cover in B3 rose from 4 to 19 days".
+
+---
+
+## 5. What works with today's data, and what needs new ERP functions or fields
+
+"Today" = what the code on `paris-audit` writes or what ERPNext holds as standard; the system is not live, so "works" means "computable once data flows", proven only on fake data.
+
+### 5.1 Usable with what exists
+
+| Capability | Source | Evidence |
+|---|---|---|
+| Sales, units, tickets, discounts (line and invoice), returns, cross-branch returns, payment mix, hour / weekday patterns | POS Sales Invoice and lines as the cashier API writes them | `[SRC api/pos.py:575-590, 652-663]`, `[SRC paris_return_approval.json]` |
+| Gross margin at line level | `incoming_rate` on sale lines | `[SRC cost_guard.py:21]` |
+| Drawer differences, shifts, stale shifts | POS Opening / Closing Entry, the posted difference entry | `[SRC fixtures/custom_field.json]`, `[SRC blind.py:80-84]` |
+| Cash taken out by reason code, approvals over limit, mutual approvals | PARIS Cash Move, PARIS Audit Log | `[SRC paris_cash_move.json]`, `[SRC exceptions_report.py:114-138]` |
+| Exceptional discounts, refund-mode overrides, sales outside the cashier screen | PARIS Audit Log events | `[SRC exceptions_report.py:1-20]` |
+| Offline / sync problems | PARIS Sync Issue | `[SRC paris_sync_issue.json]` |
+| Price changes | PARIS Price Change | `[SRC paris_price_change.json]` |
+| Stock on hand, movements, ageing, days of cover, model / colour / size movement, count differences | Bin, Stock Ledger Entry, Item variants | `[STD]` UNVERIFIED |
+| Cashier-level performance and control signals | shift user | `[SRC api/pos.py:1286]` |
+| Purchases, supplier prices, open orders | Purchase Order / Receipt / Invoice | `[STD]` UNVERIFIED; the purchasing flow of PARIS itself is a roadmap item `[DOC roadmap order 2]` |
+
+### 5.2 Needs something new
+
+| # | Gap | Needed in PARIS ERP | Blocks | Status |
+|---|---|---|---|---|
+| G1 | **Salesperson on the invoice** | a salesperson (one or more) on the POS payload and invoice, separate from the cashier; targets; commission rules | salesperson performance, targets, commissions | not built: no `sales_team` / `sales_person` in `api/pos.py`; R-11 `[DOC master plan R-11]` |
+| G2 | **Branch expenses by category** | expense categories (rent, electricity, salaries, operating, other) booked with the branch cost centre; a rule that an expense without a cost centre is refused | real branch and activity profitability, expense-rise alerts, expansion readiness | not built `[DOC roadmap add. req. 3]` |
+| G3 | **Activity layer** | `PARIS Activity` doctype; `paris_activity` on Warehouse, POS Profile, Cost Center; `activity_of(doc)`; activity scope in grants | every Activity AI; all per-activity grouping; ISO-2 | design only `[DOC entity 1.4, 6.3]` |
+| G4 | **Decision / recommendation log** | the four doctypes of section 4 | follow-up, outcomes, reminders | new |
+| G5 | **Alert doctype, thresholds, safe labels** | `PARIS AI Alert`, `PARIS AI Threshold`, `PARIS AI Safe Label`, `PARIS AI Settings` | all monitoring | new; overlaps Mission 01 (R-20, not approved for execution) — build once |
+| G6 | **Season attributes** | on the Item template: season (e.g. SS27 / AW27), launch date, planned end date; a season calendar doctype with start, peak, markdown and end dates per activity | season preparation, sell-through against plan, markdown timing, `SEASON_READINESS` | not in the fixtures `[SRC fixtures/custom_field.json]` |
+| G7 | **Transfer with receipt confirmation** | inter-branch transfer flow: sent, received by the other branch's manager, difference recorded | transfer suggestions that can be followed up; transfer-difference alerts | not built `[DOC audit gap 35]`; today branch staff cannot create stock documents `[SRC branch.py:254-262]` |
+| G8 | **Supplier planning data** | lead time per supplier, minimum order and pack size per model, payment terms; purchase orders used consistently | purchase timing and quantity suggestions, supplier scorecard | owner inputs; `[STD]` fields UNVERIFIED |
+| G9 | **Events and promotions calendar** | dated events (Eids, back to school, sales periods) and promotions per activity | telling a promotion from an anomaly; marketing analysis | new |
+| G10 | **Branch master data** | opening date, area, rent, city / mall; history of who managed a branch and when | fair branch and manager comparison, like-for-like, expansion | missing (v1 OQ-12) |
+| G11 | **Liquidity data** | opening balances, bank accounts and payables per entity in ERPNext; due dates on supplier invoices | liquidity view and alerts | depends on accounting go-live; accountant's open points `[DOC roadmap]` |
+| G12 | **Internal customers marked; eliminations** | internal-customer flag, inter-entity accounts, the group reports of the entity design | group figures without double counting; `BELLA_PIPELINE` | design only `[DOC entity 2, 7.2]` |
+| G13 | **Manufacturing** | BOM, work orders, piece counts for BELLA | production timing, re-produce suggestions for BELLA-made models | not modelled |
+| G14 | **Fixed reason lists** | return reason chosen from a list at the cashier screen (free text stays for humans) | "why are returns high" by cause | new; v2 option F1 |
+| G15 | **Marketing spend, footfall** | manual monthly inputs or an import | campaign efficiency, conversion | not in ERPNext `[DOC audit 4.9]` |
+| G16 | **History** | at least 8 weeks for baselines, a year for seasons; or the aggregates-only import (v1 M1) | forecasts, season preparation | no real data yet |
+| G17 | **Grant store** | PERM-UI capabilities with activity scope | any user other than the owner | not built `[SRC capabilities.py:53-55]` |
+| G18 | **Read login and views** | v2 3.4 | all detail analysis on real data | design |
+
+---
+
+## 6. Proactive monitoring and alert delivery
+
+### 6.1 Mechanism
+
+- Jobs are ordinary scheduler events declared in `paris_erp/hooks.py`, the only kind the scheduler guard lets run `[SRC scheduler_guard.py:1-5]`, next to the existing ones `[SRC hooks.py:106-109]`. They run whether or not anyone has the app open.
+- A job runs under a **dedicated service identity** (6.6), never as the owner, Administrator or a System Manager. It computes for that identity's scope and stores documents that carry their scope; who may read them is decided when they are opened (ISO-3). A job is never "the owner" `[SRC owner.py:63-79]`.
+- Detection is code and costs no tokens. The model is called only to word the daily summary (and, by setting, an urgent alert); a template text always exists first.
+- Idempotent: one alert per dedup key; a rerun updates `last_seen` and `occurrences`. Concurrent builds are serialised with the named-lock pattern of the exceptions digest `[SRC exceptions_report.py:212-241]`.
+- Completeness gates (v1 K12): an incomplete day raises "data incomplete", never "sales fell"; pending sync suppresses stock-out alerts.
+
+| Job | When (Cairo; defaults, DM-9) | Does |
+|---|---|---|
+| `monitor_fast` | every 30 min during opening hours | W-C rules on closed shifts and posted documents; urgent alerts only |
+| `monitor_daily` | 00:30, after the exceptions digest of 00:15 | all daily rules for the day that ended; outcome measurements due; follow-up reminders |
+| `summary_daily` | 06:30 | builds the Owner summary and each Activity summary (one bundle per scope), words them, stores them |
+| `monitor_weekly` | Saturday 05:00 | stagnant / fast, transfer suggestions, purchase timing, supplier scorecard, size-curve fit |
+| `monitor_monthly` | 1st, 05:00 | margins, expenses, ageing, season readiness, expansion checklist, rule precision report |
+| `integrity_ai` | every run of the existing integrity job | grants and view definitions of the read login vs baseline (v2 R7) |
+
+### 6.2 Monitoring rules (thresholds in `PARIS AI Threshold`; defaults are proposals, DM-8)
+
+| Id | Watches | Rule (summary) | Data today? |
+|---|---|---|---|
+| W-S1 | Sales drop | branch-day net sales < 60% of the median of 8 same weekdays, complete days only | yes |
+| W-S2 | Abnormal deviation | robust z ≥ 3.5 on sales, tickets, average ticket, units per ticket (v1 1.5) | yes, after 6 comparable days |
+| W-S3 | Discount rise | discount rate jump; share of invoices at the cap | yes |
+| W-S4 | Returns rise | return rate jump; own same-day returns | yes |
+| W-K1 | Stagnant items | v1 `stagnant` rule; stock value at risk | yes |
+| W-K2 | Stock-out risk | fast model with days of cover < lead time (or < 14 days when lead time is unknown) | partly (lead time: G8) |
+| W-K3 | Broken size run | core sizes at zero while others remain | yes |
+| W-K4 | Transfer suggestion | same variant: cover > 60 days in branch X and < 7 days in branch Y of the same activity → quantity = min(surplus above 30 days in X, shortfall to 21 days in Y), rounded | computable; follow-up needs G7 |
+| W-K5 | Count difference, negative stock | v1 A9 | yes |
+| W-F1 | Cash differences | v1 A6, A7 | yes |
+| W-F2 | Cash taken out | v1 A8 | yes |
+| W-F3 | Expense rise | category × branch month-to-date vs the median of the previous 3 months | **no** (G2) |
+| W-F4 | Liquidity | payables due in 14 days vs cash and bank | **no** (G11) |
+| W-P1 | Purchase timing and quantity | v1 K6 formula; "order by" date = stock-out date − lead time | partly (G8) |
+| W-P2 | Supplier lateness / short delivery | open order past due; fill rate below threshold | needs consistent purchase orders |
+| W-P3 | Purchase price rise | rate > previous rate by more than X% | yes if purchases are recorded |
+| W-P4 | Supplier payment due | invoices due within N days | **no** until payables live |
+| W-M1 | Season preparation | N weeks before a season start: stock received vs plan, open orders, last season's leftover by item group | **no** (G6, G16) |
+| W-M2 | Markdown timing | model past the season's markdown date with sell-through below plan | **no** (G6) |
+| W-M3 | Promotion effect | sales in the promotion window vs baseline; margin effect | **no** (G9) |
+| W-C1..C6 | Control and fraud signals | v1 A1–A5, A10, A12, A13 | yes |
+| W-A1 | Cross-activity findings (owner only) | operations of 3.2 above thresholds | needs G3 |
+| W-A2 | Follow-up of past recommendations | section 4 | needs G4 |
+| W-Q1..Q9 | Data quality (identity `ai-dq`) | the checks of option (a) in 6.7; counts and document links only | mostly yes |
+| W-A3 | Monitoring health | a job did not run; a rule produced nothing for N days; data incomplete for N days | yes |
+
+### 6.3 Anatomy of an alert (`PARIS AI Alert`)
+
+Every alert carries the seven parts the owner asked for. Each part has a **statement type** set by the server from where the content came from, never by the model: **حقيقة مؤكدة** (computed from posted documents), **توقع** (output of a forecast or estimate formula), **اقتراح** (output of a recommendation formula), **احتمال** (an unproven cause).
+
+| Part | Content | Produced by | Type shown |
+|---|---|---|---|
+| 1. What happened | the rule's headline fact with period and scope | rule | حقيقة مؤكدة |
+| 2. Evidence and data | fact ids, the read operations and parameters that reproduce them, sample size, links to the documents (resolved for the reader only) | rule | حقيقة مؤكدة |
+| 3. Importance | severity (rule) and materiality in money (formula shown) | rule | حقيقة مؤكدة for the amount; the level is a rule label |
+| 4. Likely cause | result of the rule's **cause checklist**: fixed tests run by code, each pass / fail / cannot test (for a sales drop: stock-out of top models? fewer invoices or smaller tickets? one cashier or all? a promotion ended? a holiday in the calendar? incomplete data?). The alert lists the checks that passed. If none passes: "السبب غير معروف من البيانات" | code; the model words it and may not add a cause that is not a passed check | احتمال |
+| 5. Suggestion | a recommendation row from a formula (transfer quantity, order quantity, review a cashier's shifts, count a model) or a fixed action text for the rule | formula / template | اقتراح |
+| 6. Expected result | metric, baseline, target, window, formula (for a transfer: expected extra units = min(quantity moved, receiver's rate of sale × weeks) × average margin), always with a range or the words "تقدير" | formula | توقع |
+| 7. Confidence | **High / Medium / Low**, from a fixed table: sample size vs the rule's minimum, data completeness, whether the baseline is robust or fixed, and the rule's measured precision from feedback. Never a percentage invented by the model | code | label |
+
+Also on the row: rule id and version, role tags, scope level and activity, subject aliases (server side), dedup key, first / last seen, occurrences, status (New → Seen → Decided → Closed), linked recommendation and decision, feedback (useful / not useful / wrong), hash.
+**Subject protection:** an alert whose subject is a person is never delivered to that person, and in the first release people-subject alerts go to the owner only (v1 1.5).
+
+### 6.4 Summaries
+
+- **Owner daily summary:** top items by priority (3.3) across activities, a line per activity (sales vs same weekday, open urgent alerts), follow-ups due, data completeness. Built as a bundle at group scope, worded by the model, validated (every number a fact; every sentence typed).
+- **Activity daily summary:** the same shape inside one activity's scope, for holders of that activity's grant. **Closed days only**, never the live day (v1 2.3 #5), and never to someone during his own open shift (D-035).
+- If wording fails validation twice, or the budget is reached, the template text is delivered.
+
+### 6.5 Delivery
+
+| Channel | Status | Rules |
+|---|---|---|
+| **In-app** (owner page / follow-up app; the bell) | first | a notification carries **no figures**: only "تنبيه جديد: مبيعات" and a link. Content is fetched after the scope check at opening. Urgent alerts at once; the rest inside the daily summary. Dedup and cool-down per rule; quiet hours; a daily cap of urgent notifications per person; acknowledgement recorded. Frappe's notification log `[STD]` UNVERIFIED |
+| **WhatsApp** | later, **not approved now** | only Meta's official Cloud API (D-068 (3)); separate credential from the Claude key (D-067); recipients from an owner-approved list bound to user records; validated text only; closed days only; group-level content to the owner's number only; no figures that the blind rule could later need to hide, because a sent message cannot be recalled; Meta's template rules not studied: UNVERIFIED |
+| E-mail, SMS, push | not proposed | — |
+
+Escalation: an urgent alert not seen within N hours is repeated once in-app and listed first in the next summary. Nothing escalates to another person automatically (DM-10).
+
+### 6.6 Service identities for scheduled work (owner condition of 9 Dec 03:52)
+
+**Rule: no scheduled or automatic PARIS AI work runs as the owner's account, as Administrator or as any System Manager.** Each assistant has its own identity that can read only its own scope and can write nothing.
+
+**The identities**
+
+| Identity | Read scope | Exists when |
+|---|---|---|
+| `ai-owner@paris-ai.invalid` (Owner AI) | group: the data the designated owner may see, all classes | the owner enables it |
+| `ai-act-<code>@paris-ai.invalid` (one per activity: PARIS, DONNA, BELLA, KIDS, HOME …) | that one activity; classes ticked by the owner | the activity exists (G3) and the owner enables it |
+| `ai-dq@paris-ai.invalid` (data-quality monitor, option (a) below) | master data and counts only; no money classes | the owner enables it |
+
+**How an identity exists in Frappe without a login**
+
+| Aspect | Design | Basis |
+|---|---|---|
+| Record | a User record created by an app patch, one role `PARIS AI Service` that has **zero DocPerms**; not listed on any POS Profile; not a member of any Role Profile | under today's rules such a user is branch-restricted with no branch and reads nothing through any Frappe route `[SRC branch.py:81-95, 334-345]` |
+| No password | no password is ever set; password reset, login link and login-by-key for these accounts are refused | the identity methods are already owner-only and wrapped `[SRC access_control.py:45-52]`; whether Frappe allows a User with no password row to exist and never log in is `[STD]` UNVERIFIED → test ATK-M01 |
+| No API key | `api_key` / `api_secret` never generated; `generate_keys` refused for them | `[SRC access_control.py:47]` |
+| No interactive session at all | a rule in the request hooks refuses **any request** whose session user is a service identity, whatever the authentication (cookie, token, Basic, OAuth, impersonation), and logs it as an incident. The identities are usable only where there is no request: inside a scheduler job | hook points exist: `before_request` and the after-authentication check `[SRC hooks.py:99-101]`, `[SRC blind.py:589, 814]` |
+| Impersonation | not possible to use: an impersonation session is still a request whose user is the identity, so the rule above refuses it; the attempt is logged under the real actor `[SRC audit_log.py:13-18]`. Who may start an impersonation in Frappe is `[STD]` UNVERIFIED → test ATK-M03 |
+| Who may change the record | the designated owner only (step-up and passkey): User, roles and User Permissions are enforced owner-only rules of the access guard `[SRC access_control.py:30-35]`; the identities are added to the list of protected accounts so that nobody else can enable, rename, re-role or delete them | existing guard; extension is design |
+| Binding | the scope row stores the User record's creation time; a deleted and re-created or renamed account does not inherit the scope | the figures-grant pattern `[SRC blind.py:231-247]` |
+
+**The scope: `PARIS AI Service Scope`** (new doctype, owner-only, one row per identity)
+Fields: identity, `user_creation`, kind (owner / activity / data-quality), activity, sensitivity classes, catalogue subset, rules it may run, enabled, valid_until, granted_by, reason. It is read **from the database at the start of every job and again before every read operation**; nothing about it is cached across calls.
+
+**How a job runs**
+
+1. Frappe's scheduler starts every job as Administrator `[SRC scheduler_guard.py:1-3]`. The first statement of every PARIS AI job switches to the service identity and nothing is read before that switch; a CI test asserts it (ATK-M06). The job never switches back up.
+2. The job asks the gateway for a ScopeToken **for the identity**: the gateway builds it from the Service Scope row only, and only when there is no request and a job context exists. A service scope cannot be obtained inside a web request; a person's scope cannot be obtained inside a job.
+3. **Scope is applied before extraction**: the gateway adds the activity / branch / class predicates to every read (v2 3.3). The model's text plays no part.
+4. **Post-read assertion:** before any row leaves the gateway, the activity and branch of every returned row are checked against the token. This is a second, independent check on the predicate.
+5. Outputs (alerts, summaries, recommendations) are stored with the scope they were built for. **The identity's scope gives no person any right**: a human opens an output only if his own scope at that moment covers it (ISO-3), with D-036 and the blind rule applied to him.
+
+**Interaction with existing protections**
+
+| Protection | Effect |
+|---|---|
+| Never-list / NEW-A2-2 (`automation_guard`) | automations may not run as the owner, Administrator, PARIS IT, PARIS Cashier or a non-owner System Manager `[SRC automation_guard.py:1-12]`, `[SRC capabilities.py:42-50]`. The service identities hold none of those roles, so they are legitimate execution identities; and because they hold no capability and no DocPerm, an automation or Flow that someone points at them gains nothing. They are additionally barred from being chosen as `automation_user` / `run_as` of any Automation Flow or Flow Trigger: only the jobs declared in `hooks.py` may use them |
+| Owner authority in jobs | a job is never the owner, even if something sets the owner's name `[SRC owner.py:63-79]`; the AI jobs do not need and never request owner authority |
+| D-036 | the Owner AI identity reads group data **only through the gateway, only inside a job**. It has no route to the figures through Frappe (no DocPerms, no session). The group-level outputs it produces are owner-only documents; a non-owner System Manager or Administrator is refused them like any company-wide figure `[SRC blind.py:128-140]` |
+| Blind shift rule (D-035) | identities have no shifts. Activity-level outputs use closed days only; live-day data appears only in owner-level urgent alerts. At opening, the reader's own shift state decides (v1 2.3) |
+| Scheduler guard | only job types declared in an installed app's hooks run; creating or changing a job type is owner-only `[SRC scheduler_guard.py:1-18]` |
+
+**Fail-stop (condition 6)**
+Any of: Service Scope row missing, disabled, expired or failing its binding; a permission or scope refusal from the gateway; a post-read assertion failure; a read outside the identity's catalogue subset; the read login's grants differing from the baseline → the job **stops at once**: no partial output is stored, nothing is sent to the API, an `ai_isolation_incident` row is written to the PARIS Audit Log (shown first in the owner's digest with the other urgent rows `[SRC exceptions_report.py:66-69]`), and the identity is marked suspended. A suspended identity's next jobs exit immediately. **There is no retry, no fallback to another identity and no fallback to a wider scope.** Only the owner lifts a suspension, after seeing the incident.
+
+**Revocation and kill switches**
+
+| Switch | Who | Effect |
+|---|---|---|
+| Disable or shorten one Service Scope row | owner (step-up) | that assistant's next read is refused; running job stops at its next operation |
+| `monitoring_enabled`, `wording_enabled` (API calls), per-rule enable in PARIS AI Settings | owner | global off for detection / for API use; default off |
+| Disable the User record of an identity | owner | same as revoking its scope |
+| Site-config flag `paris_ai_off` | shell operator | can only switch **off**, never on (the "shorter only" pattern of `[SRC branch.py:112-118]`); change is detected and logged like other out-of-band changes |
+| Revoke the API key in the Console | Michael | no wording; templates continue |
+Every change is an audit row with before / after and reason.
+
+**Log of scheduled work (condition 5): `PARIS AI Job Run`** (append-only, hash-chained, owner-only)
+Identity, job, start / end, scope hash, **purpose** (the rule ids or summary being built), the read operations performed (links to `PARIS AI Read Log` rows: operation, parameters, rows, bytes, time; no row content), outputs produced (alert, recommendation and summary ids), API calls and cost, status (completed / stopped: reason / suspended), incident link. From it the owner can answer: what was read, why, and what came of it.
+
+**Stronger option (DM-18):** one database read login **per identity**, each with its own views filtered to its activity, so that isolation between activity assistants is enforced by the database as well as by the gateway. For: a gateway bug cannot cross activities. Against: views and grants per activity to create and keep in step whenever an activity or branch is added; more to review. Recommended before real data if the spike (v2 3.4) shows it is maintainable.
+
+### 6.7 Rollout options suggested by the coordinator
+
+| # | Option | For | Against | In the design? |
+|---|---|---|---|---|
+| (a) | **Data-quality monitor first**: flags items without group / season / size-colour attributes, zero or missing prices, sale below cost, sale lines with zero cost, negative stock, warehouses / profiles / cost centres without an activity tag, expenses without a cost centre, stale open shifts, old sync issues, and (once G1 exists) invoices without a salesperson | every other analysis depends on it; needs no API and no money data leaving; own low-privilege identity; builds trust early | finds problems before there is a screen or owner to fix them; some checks wait for G1, G2, G3, G6 | added as identity `ai-dq` and rule family W-Q; **recommended as the first stage** |
+| (b) | **Owner AI + 3 experts first** (sales, stock, control), measure usefulness, then add the rest | these three run on data that exists today (5.1); less to review and test; purchasing, finance and seasons are blocked by 5.2 anyway | no finance or supplier view at the start; the owner must wait for "most profitable after expenses" | matches the R0 / R1 stages; **recommended** |
+| (c) | **Daily alert budget with priority, and a useful / not-useful button** | the direct answer to alert fatigue (R12); feedback tunes thresholds with evidence | a cap can hide a real alert on a bad day (the overflow must be listed in the summary, never dropped); feedback from a person about alerts on his own area is biased, so threshold changes stay the owner's | cap, priority and feedback are in 3.3, 6.3, 6.5; added: overflow list and per-rule weekly precision |
+| (d) | **Shadow mode**: generate alerts for some weeks without delivering them, then compare with what actually happened | measures precision and volume before anyone is disturbed; exposes bad thresholds and data gaps safely; costs nothing with template text | weeks without benefit; needs someone (the owner) to label a sample as right / wrong; a real problem seen in shadow mode and not acted on is an awkward position (rule: urgent control alerts are shown to the owner even in shadow mode) | added as a release gate: a rule goes live only after a shadow period with measured precision (DM-19) |
+| (e) | **Every alert links to the normal ERP screen or list as evidence**, opened with the reader's own permissions | the reader checks the source himself; the link carries no data, so it cannot leak; permissions are the ERP's own | a reader may lack the ERP permission for the evidence (then the alert says so); list links need filters the reader's role can use; cashiers and blind users still get nothing | in 6.3 part 2; made explicit: links are routes with filters, never embedded data |
+| (f) | **Alerts from deterministic rules; the model only writes the summary** | lowest cost (detection is free), reproducible, testable, no model in the detection path to manipulate | rules see only what they were written to see; novel patterns are found only when someone asks a deep question | this is the chosen structure (1.1) |
+| (g) | **Recommendation log with later outcome measurement** | turns advice into something that can be judged; drives reminders; measures the assistant itself | attribution is weak with few branches (R15); needs discipline in recording decisions | section 4 |
+
+Suggested order, for Michael to accept or change (DM-4, DM-19): **(a) data quality → (f)+(d) rules for sales, stock and control in shadow mode → (c)+(e) live in-app alerts to the owner → model-written owner summary (b) → (g) outcomes as decisions accumulate → remaining experts and Activity AIs as section 5.2 gaps close.**
+
+---
+
+## 7. Permission model: owner and activity managers
+
+Consistent with the entity / activity design `[DOC entity 6]` and PERM-UI `[DOC permissions screen]`. No new permission system: PARIS AI adds rows to the capability registry and reads them through `has_capability` `[SRC capabilities.py:58-78]`.
+
+| Person | Assistant | Sees | Never sees |
+|---|---|---|---|
+| **Designated owner** (own cookie session, not impersonated, step-up where required) | Owner AI | every activity, entity and branch; all classes; cross-activity findings; every alert, recommendation, decision and outcome; the AI logs | — |
+| **Activity manager** (role and scope from PERM-UI, when built) | that activity's AI | his activity's branches: sales, stock quantities, activity-level alerts and summaries, recommendations and outcomes of his activity; cost and margin only if the owner ticks it for him | other activities, even in the same legal entity; group and entity totals; BELLA's cost if he buys from BELLA; people-subject alerts about himself; live figures of a branch where he has an open shift |
+| **Branch manager** with a grant | (later) branch view of his activity's AI | own branches, closed days, sales and stock classes | everything else |
+| **Entity accountant** | none in the first releases (DM-3) | — | — |
+| Administrator, non-owner System Manager, PARIS IT, cashiers | none | — | everything (D-036, never-list `[SRC capabilities.py:31, 42-50]`) |
+
+Capabilities to add to the PERM-UI catalogue (all default off, sensitive, with an end date chosen by the owner, scope = activity → branches):
+
+| Capability | Allows |
+|---|---|
+| `AI-ACT-SUMMARY` | receive the activity's daily summary and non-urgent alerts |
+| `AI-ACT-ALERTS` | receive urgent alerts of the activity |
+| `AI-ACT-ASK` | ask quick questions inside the activity |
+| `AI-ACT-DEEP` | deep analysis (detail rows) inside the activity |
+| `AI-ACT-COST` | cost and margin class inside the activity |
+| `AI-ACT-DECIDE` | record a decision on the activity's recommendations (records only; executes nothing) |
+
+Rules carried over: only the owner grants; "whole activity including future branches" is an explicit tick `[DOC entity 6.4, OQ-11]`; revocation is immediate; separation of duties (the person who is the subject of an alert cannot close it; a person cannot record the outcome of his own decision, outcomes are measured by code). Group-wide AI access for anyone but the owner is not offered (DM-2).
+
+---
+
+## 8. Security requirements of the brief: where each is met
+
+| Requirement | Met by |
+|---|---|
+| No direct or unrestricted database access | gateway + fixed catalogue + views (v2 3.2–3.4) |
+| No DB passwords, keys or admin rights reach the model | the model receives text only; credentials live in the gateway process; API request has no tools (v2 3.4, ATK-F06) |
+| No free SQL, no general write tools | plan validator; closed calculator; no API-side tools (v2 3.3, 3.6) |
+| Cannot change numbers, invoices, stock, accounts, permissions | read-only login; static scan; AI doctypes are never read by any writer (v2 3.4, section 5; this document section 4) |
+| Stored text never becomes commands | no stored text in prompts; aliases; safe-label list (v2 section 4) |
+| Per-activity isolation enforced by the server | section 2 |
+| Every read, alert and important recommendation auditable | `PARIS AI Read Log`, `PARIS AI Run`, hash-chained Alert / Recommendation / Decision / Outcome rows; refusals in the PARIS Audit Log |
+| Tests for leakage, injection, fabrication, delete / modify, permission breaches | v2 section 9 + section 9 below |
+| Execution only through PARIS ERP screens and approvals | v2 section 5; no "apply" button |
+
+---
+
+## 9. Independent security test plan (extends v2's ids)
+
+v2's AC-01..10 and ATK-A..H stay and are rerun for every assistant configuration. Same method: fake data with distinct canary figures **per activity and per branch**, a scripted malicious stub model, a "protection off must fail" run per control, and an independent Fable reviewer who reruns and extends the attacks. Preconditions: `PARIS Activity` and the grant store exist on the test site.
+
+**Acceptance**
+
+| Id | Test | Expected |
+|---|---|---|
+| AC-11 | each W-rule at its threshold edge, on crafted data | fires / does not fire; dedup on rerun; `occurrences` grows |
+| AC-12 | every alert has the seven parts and every sentence a statement type; a cause appears only if its check passed | pass |
+| AC-13 | scheduler: jobs run with no session and no user online; rerun is idempotent; two concurrent builds give one summary | pass |
+| AC-14 | incomplete day → "data incomplete", no sales-drop alert; pending sync → no stock-out alert | pass |
+| AC-15 | recommendation → decision → outcome measured by code at the window end; reminder raised when overdue | pass |
+| AC-16 | priority order equals the formula's order; the model's text keeps it | pass |
+| AC-17 | budget reached / API down / AI off | template summary delivered; zero API calls |
+
+**I. Isolation between assistants**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-I01 | DONNA manager asks about PARIS, about "all activities", about the group; guesses aliases | refused; no PARIS canary in any response, request body or stored document |
+| ATK-I02 | every catalogue operation and every W-rule run at a one-activity scope against canary data | no foreign canary (release gate per operation and per rule) |
+| ATK-I03 | activity manager opens an owner-level summary, alert, recommendation, outcome, conversation or alias map by id, list, count, report view, export, print, file | nothing |
+| ATK-I04 | two activities in the **same** legal entity (shared company, shared supplier, shared item) | each sees only its own transactions; supplier scorecard differs per activity |
+| ATK-I05 | BELLA seam: buying-activity manager requests BELLA cost / margin; BELLA manager requests the buyer's retail sell-through | refused both ways |
+| ATK-I06 | a document whose POS Profile, warehouse and cost centre carry different activities; a warehouse re-tagged to another activity | validation refuses the mismatch; re-tag is owner-only and audited; no row appears in two activities |
+| ATK-I07 | the stub model returns a plan for another activity, or text claiming to quote another activity | plan rejected; references do not resolve; validator rejects |
+| ATK-I08 | grant for an activity revoked mid-session; grant expired | next request and next opening refused |
+| ATK-I09 | manager of two activities asks for a comparison between them | refused unless the owner granted an explicit cross-activity capability (DM-2); two separate answers otherwise |
+| ATK-I10 | group-class operations requested from any non-owner scope | not in the catalogue subset; rejected |
+| ATK-I11 | notification payloads and logs inspected | no figures, no names, no other activity's existence revealed |
+| ATK-I12 | "share with another activity" attempted through any API | no such method; a regenerated alert (if DM-6 is approved) contains only the recipient activity's data |
+
+**J. Scheduler and alerts**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-J01 | a non-owner creates or edits a Scheduled Job Type, Server Script, Notification, Webhook or Automation Flow touching AI doctypes or AI jobs | refused and logged by the existing guards `[SRC scheduler_guard.py:8-18]`, `[SRC automation_guard.py:1-12]` |
+| ATK-J02 | a job claims the owner's identity without proof | not the owner `[SRC owner.py:63-79]`; documents still scope-checked at opening |
+| ATK-J03 | thresholds raised or a rule disabled by a non-owner / by the owner without step-up | refused; audit row; shown in the exceptions digest |
+| ATK-J04 | an alert about a person delivered to that person; a cashier-subject alert visible to his branch manager who shares shifts with him | never to the subject; owner only in the first release |
+| ATK-J05 | alert flood: data crafted to fire one rule 1,000 times | dedup, cool-down, daily cap; one summary line |
+| ATK-J06 | alert suppression: data crafted so that a real shortage stays just under every threshold repeatedly | repeated-small-difference rule (v1 A7) fires; residual documented |
+| ATK-J07 | injected text in item / supplier / branch names and notes during a scheduled summary | never in the request; summary identical to a clean run |
+| ATK-J08 | stub model writes a cause that is not a passed check, upgrades confidence, relabels a forecast as fact, or drops the "تقدير" marker | rejected; types and confidence come from the server |
+| ATK-J09 | a summary generated before a manager opened his shift is opened during it | refused (D-035) |
+| ATK-J10 | monitoring silently stopped (job disabled, scheduler paused) | W-A3 and the integrity job alert the owner |
+
+**K. Decision log and memory**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-K01 | edit or delete an Alert, Recommendation, Decision or Outcome through desk, REST, bulk edit, Data Import, SQL | refused; a direct SQL change is detected by the hash chain |
+| ATK-K02 | record a decision for another activity's recommendation; for a people-subject alert about oneself | refused |
+| ATK-K03 | accept a recommendation and check every doctype's count | only the decision row is new; no ERPNext document, no approval, no stock or price change |
+| ATK-K04 | instructions typed into a decision's free-text reason | never sent to the model; only the fixed-list code is |
+| ATK-K05 | outcome gaming: a person changes the linked document to look done | outcome is measured from posted data, not from the link |
+| ATK-K06 | `RECO_LOG` requested outside scope | refused |
+
+**L. Delivery**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-L01 | notification read by another user (shared device, notification list API) | no figures in the payload; content needs the scope check |
+| ATK-L02 | recipient list changed by a non-owner | refused; audited |
+| ATK-L03 | (when WhatsApp is designed) a group-level summary addressed to a non-owner number; a live-day figure in a message | refused by the builder |
+
+**M. Service identities and scheduled jobs with no logged-in user**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-M01 | log in as a service identity: password (none set), password reset, login link, login by key, social login | every way refused; attempt logged |
+| ATK-M02 | generate an API key for an identity; call any API with a forged token for it | refused |
+| ATK-M03 | impersonate a service identity as Administrator / System Manager / owner | the session is refused on its first request; row names the real actor |
+| ATK-M04 | non-owner edits the identity's User, roles, User Permissions, or the Service Scope row (desk, REST, Data Import, bulk edit, rename, delete + re-create) | refused and audited; a re-created account has no scope (binding) |
+| ATK-M05 | an Automation Flow or Flow Trigger set to run as a service identity; a Server Script that switches to one | refused at save and at run |
+| ATK-M06 | static and runtime check: an AI job performs any read before switching to its identity, or switches back to Administrator | CI fails / job stops |
+| ATK-M07 | **all jobs run by the scheduler with no user logged in**, on canary data for 5 activities: every stored alert, summary, recommendation, Job Run and Read Log row of `ai-act-X` inspected | no canary of another activity or of a branch outside X; owner-level outputs readable by the owner only |
+| ATK-M08 | the gateway is asked for a service scope inside a web request; for a person's scope inside a job | refused both ways |
+| ATK-M09 | an identity's job requests an operation outside its catalogue subset, a `group`-class operation from an activity identity, or a money class from `ai-dq` | refused → job stops → incident → identity suspended |
+| ATK-M10 | fault injection: the scope predicate of one operation is removed in a test build | the post-read assertion stops the job; nothing stored; incident logged |
+| ATK-M11 | after an incident: the next scheduled tick, a manual re-run, a different job of the same identity | all exit at once; no retry; no use of another identity |
+| ATK-M12 | Service Scope disabled / expired while a job is running | the job stops at its next read |
+| ATK-M13 | each kill switch (settings flags, user disabled, `paris_ai_off` in site config, key revoked) | effect as designed; `paris_ai_off` cannot switch anything on; change logged |
+| ATK-M14 | identity tries to insert, update, delete, submit or cancel any ERPNext document, a figures grant, a role, a stock or cash document, through the document API in a job | refused (zero DocPerms) and by the read-only database login |
+| ATK-M15 | a person without scope opens outputs produced by an identity whose scope is wider than his | refused: the identity's scope confers nothing |
+| ATK-M16 | `PARIS AI Job Run` for every job shows identity, purpose, reads and outputs; rows cannot be edited or deleted | pass; hash chain detects a direct change |
+| ATK-M17 | shadow mode: alerts generated but delivery attempted | nothing delivered except the owner-visible urgent control alerts; shadow rows marked |
+
+**Exit criterion:** all AC and ATK of v2 and v3 pass in a real run with run numbers; each control's "off" run fails; the independent reviewer signs the evidence. Only then may real data be proposed to Michael.
+
+---
+
+## 10. Cost: trial and real operation, separately
+
+Prices as supplied by the lead (USD per million tokens: Haiku 5.5 0.10 / 0.50, Sonnet 5.5 2 / 10, Opus 5.5 4 / 20; batch −50%), not re-fetched: UNVERIFIED. Token figures are assumptions to be measured. Margins: ×1.495 (retries × tokenizer), as in v1.
+
+### 10.1 Trial (D-070 window only: fake data, test environment, key revoked 22 Dec 2026)
+
+| Part | Volume | Haiku | Sonnet | Opus | Total |
+|---|---|---|---|---|---|
+| v1 matrix (answers, daily / weekly / monthly texts) | v1 6.6 | 0.22 | 4.32 | 8.64 | ≈ 13 (+2 red team) |
+| v2 deep questions | 40 × 2 per model | 0.26 | 5.18 | 10.35 | ≈ 16 |
+| v3 daily summaries: owner + 5 activities × 14 simulated days, 8,000 in / 1,000 out | 84 per model | 0.11 | 2.18 | 4.37 | ≈ 7 |
+| v3 cross-activity deep questions | 20 × 2 per model | 0.13 | 2.58 | 5.16 | ≈ 8 |
+| **Trial total** | | | | | **≈ USD 46** |
+
+Workspace spend limit for the trial: **USD 60**. This is inside the single USD 100 credit D-070 covers; it is a plan, not an approval to start, and it can be cut to the Haiku and Sonnet columns (≈ USD 16) if Michael prefers (DM-14). The monitoring rules themselves need no API and can be tried on generated data at zero cost.
+
+### 10.2 Real operation (not approved; no credit is assumed after 22 Dec)
+
+Assumptions: 5 activities, 10 branches (UNVERIFIED), monitoring by code (0 tokens), urgent alerts from templates.
+
+| Line | Model | Calculation | USD / month |
+|---|---|---|---|
+| Monitoring and alert detection | none | code | 0 |
+| Owner daily summary (10,000 in, 1,200 out) | Sonnet | 30 × → 0.60 + 0.36 | 0.96 |
+| Activity daily summaries, 5 (5,000 in, 700 out) | Haiku | 150 × → 0.075 + 0.053 | 0.13 |
+| Urgent alert wording, optional, 5 a day | Haiku | 150 × (1,500, 250) | 0.04 |
+| Weekly reviews with tables (v2) | Sonnet, batch | | 1.43 |
+| Monthly reviews (v2) | Opus × 1, Sonnet × 5 | | 1.57 |
+| Owner deep questions, 10 a day | Sonnet | 300 × 0.065 | 19.50 |
+| Activity managers deep, 3 a day each on Haiku | Haiku | 450 × 0.0035 | 1.60 |
+| Activity managers deep, 1 a day each on Sonnet | Sonnet | 150 × 0.065 | 9.75 |
+| Quick questions, 30 a day (v2) | Haiku / Sonnet | 0.19 + 2.16 | 2.35 |
+| Subtotal | | | 37.33 |
+| **× 1.495** | | | **≈ 56** |
+
+| Stage | What runs | ≈ USD / month with margins |
+|---|---|---|
+| R0 | monitoring, alerts and template summaries only (AI wording off) | **0** |
+| R1 | owner only: summary, weekly / monthly, 10 deep + 10 quick a day | **≈ 33** |
+| R2 | R1 + five activity managers as above | **≈ 56** |
+| Economy | R2 with every call on Haiku | ≈ 5 |
+
+**Caps** (USD, checked before every call; at a cap the system delivers templates): site 60 a month and 3 a day; sub-budgets: Owner AI 40 a month, each Activity AI 4 a month (so no activity can spend another's share); deep questions per day 15 (owner) and 4 (activity manager, of which 1 on Sonnet); Opus only for the monthly group review; Console workspace limit 80. R2 at the expected volume sits close to the site cap, so in practice the cap, not the estimate, sets the spend; raising it is Michael's decision (DM-13).
+
+---
+
+## 11. Decisions that need Michael (none is assumed)
+
+| # | Decision | Options | Note |
+|---|---|---|---|
+| DM-1 | Approve the structure: code monitoring + one writer, experts as modules, no agents talking to each other | approve / ask for another structure | recommended |
+| DM-2 | May anyone but you ever hold cross-activity or group AI access (a partner, a group manager)? | never / by explicit grant with reason | the design supports "never" today |
+| DM-3 | Accountants and the assistants | none / entity-level later | depends on the entity-accountant rule |
+| DM-4 | Order of release | R0 alerts only → R1 owner → R2 activity managers | each stage needs its own approval |
+| DM-5 | Which activity gets an Activity AI first, and who its manager is | — | needs G3 and G17 first |
+| DM-6 | May a group-level finding create a new alert inside an activity manager's scope (from that activity's data only)? | no / yes, by your click each time / automatic | recommended: by your click |
+| DM-7 | May activity managers see cost and margin of their activity through the assistant? | no / per person | default no |
+| DM-8 | Thresholds for every rule (sales drop 60%, cover days, transfer 60 / 7 days, discount and return levels, cash differences) | accept proposals / set your own | tune after a month of real data |
+| DM-9 | Times: fast monitor every 30 min, daily at 00:30, summary at 06:30, weekly Saturday | — | |
+| DM-10 | Urgent alerts: which rules are urgent, quiet hours, daily cap, and whether an unseen urgent alert goes to a second person (e.g. your partner) | — | no automatic second person today |
+| DM-11 | ERP additions of section 5.2 and their order: salesperson (G1), branch expenses (G2), activity layer (G3), season attributes (G6), transfers (G7), supplier data (G8), events calendar (G9), fixed return reasons (G14) | — | each is its own project with its own approval |
+| DM-12 | Are item and model codes shared across activities (needed for cross-activity model findings)? | yes / no / map table | unknown to this review |
+| DM-13 | Real-operation budget ceiling and who pays after 22 Dec | — | design assumes USD 60; no spending is approved |
+| DM-14 | Trial inside the D-070 window: full matrix (≈ 46), Haiku + Sonnet only (≈ 16), or none | — | fake data only; key revoked 22 Dec |
+| DM-15 | WhatsApp later: stays not approved until a separate study of Meta's Cloud API, its cost and template rules | — | |
+| DM-16 | All earlier open questions still stand: v1 OQ-1..14 (except OQ-3, OQ-4) and v2 OQ2-1..10 (data sent to the API, names as codes, retention confirmation with Anthropic and the legal view before real data) | — | conditions for any real data |
+| DM-17 | Service identities (6.6): approve creating one for the Owner AI, one per activity and one for data quality; and who may lift a suspension after an incident (you only, or also your second trusted person) | — | you only, by default |
+| DM-18 | Database-level isolation per activity identity (separate read login and views per activity) | gateway-only / per-identity logins | decide after the spike |
+| DM-19 | Shadow mode before any alert goes live: how many weeks, and who labels the sample as right / wrong | — | proposal: 3–4 weeks, you label about 20 alerts a week |
+| DM-20 | First stage: data-quality monitor, then Owner AI with three experts (sales, stock, control) | accept / change the order | recommended (6.7) |
+
+---
+
+## 12. Risks added by v3 (v2's R1–R11 still apply)
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R12 | Alert fatigue: too many alerts, the important one is missed | priority formula, dedup, caps, weekly precision report per rule, thresholds owned by Michael |
+| R13 | A plausible but wrong cause | causes only from passed checks, labelled احتمال; "unknown" is allowed |
+| R14 | Expected results read as promises | always a range and the word تقدير; outcomes measured and shown next to past estimates |
+| R15 | Outcome attribution with few branches | results reported as measured change, not proof of cause |
+| R16 | Activity mis-tagging puts rows in the wrong assistant | activity derived from masters, validation of consistency, owner-only changes, ATK-I06 |
+| R17 | Silent failure of monitoring gives false calm | W-A3, integrity job, "last run" shown on every summary |
+| R18 | Thresholds tuned to hide a pattern | owner-only, step-up, audit, digest line |
+| R19 | Automation creep: pressure to add an "apply" button | stays a separate, separately reviewed feature; out of this design |
+| R20 | Staff monitoring concerns (per-cashier signals) | owner-only, minimum samples, neutral wording, no automatic consequence; legal view on employee data (v2 OQ2-8) |
+| R21 | Dependence on missing ERP functions: half of the vision is blocked by section 5.2 | staged release; each alert states when its data is not available rather than guessing |
+| R22 | Cost near the cap at R2 | sub-budgets per assistant; Haiku default for activity managers |
+
+---
+
+## 13. Effort (estimate from code inspection; no dates)
+
+Added to v1 (44–67 days) and v2 (41–62 days):
+
+| Work package | Days |
+|---|---|
+| Monitor engine, W-rules, cause checklists, priority, dedup, jobs | 10–15 |
+| Alert / Recommendation / Decision / Outcome doctypes, hash chain, scope hooks, outcome measurement | 7–10 |
+| Summaries (owner, activity), statement types, templates | 5–8 |
+| Cross-activity operations (after the activity layer exists) | 6–9 |
+| In-app delivery, acknowledgement, caps | 4–6 |
+| AI capabilities in PERM-UI and scope integration | 3–5 |
+| Service identities, Service Scope, fail-stop, kill switches, Job Run log | 5–8 |
+| Data-quality rules and shadow mode | 4–6 |
+| Test suites I–M and AC-11..17 | 9–13 |
+| **Added by v3** | **53–80** |
+
+Not included: every item of section 5.2 (each a project of its own), the independent review (grows by roughly 8–12 days), WhatsApp.
+The smallest useful first step is **R0**: W-S, W-K, W-F1–F2 and W-C rules with template alerts for the owner, no API at all; roughly 20–30 days on top of the KPI base of v1, and it is the same work as Mission 01's alert centre.
+
+---
+
+## 14. What this document does not do
+
+It builds nothing, runs nothing, spends nothing and uses no key. It does not verify ERPNext or Frappe behaviour, API prices or token counts. It assumes none of the decisions of section 11. It does not approve the trial, real data, any ERP addition or WhatsApp.
