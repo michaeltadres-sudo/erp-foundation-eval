@@ -459,3 +459,27 @@ approved, so the check cannot run as written; listed individually, coordinator d
 
 Earlier expected FAILs that stay: WP6 review11 T01/T02, review13 X01; reviewB RB13a (code-only residual, now only under the approved binding_off; PASSes in the flag-ON
 run), RB_REC, RB6b (tag differences), RB13b / RB54 NOT TESTED; reviewC RC_B01 B5/B6 (WebCrypto protocol change).
+
+## 16. Review E (paris-reviewE 6ca3b06, NOT READY narrow): RE-1, RE-3, RE-4 fixed; RE-2 = option B (D-073); wp3 L01 port (D-072)
+
+Fixes (tests first, red at 65ad347, green at the head; evidence in the final report):
+
+| Finding | Fix | Tests |
+|---|---|---|
+| RE-1 deadlines followed System Settings.time_zone | `paris_erp/clock.py`: emergency active_until / expires_at and recovery not_before are kept and compared in epoch seconds (UTC) (`*_ts` fields, patch `re1_epoch_deadlines`); the dated deadlines (figures grant, branch authority, setup load mode) use the PARIS date computed from UTC (Africa/Cairo or the bench-only key `paris_time_zone`), never the System Settings value. `time_zone` is an enforced System Settings field (owner only in enforce). Follow-up found by the zone tests: the audit sealer could seal twice a row written while the zone was ahead (creation in the future) once its seal left the one-hour window (RD_E4 "double"); `audit_chain._sealed_earlier` looks such a row up in every seal | A2_RE1a (sm2 / Administrator refused, zone unchanged), RE1b (approved 60 s lowering restored on time with the zone 13 h back), RE1c (unapproved request expires on time), RE1d (11 h recovery delay not shortened by +12 h), RE1e (grant), RE1f (authority, section ra14), RE1g (chain verifiable before / after), RE1h (rows of the zone-ahead period sealed once) |
+| RE-3 approver replaced inside an approved audit window | AC-EMERGENCY-APPROVER refuses in EVERY guard mode (`access_control.EVERY_MODE`); `designated_by` / `designated_on` are the server's at every save; the removal is checked by the guard before it revokes the approver's passkeys | A2_RE3 (sm2 and Administrator: designate, rewrite designated_by, remove: all refused inside an approved audit window; the approver, his row and his passkey unchanged) |
+| RE-4 a refused disable signed the user out | a refused change of a User answers at before_validate, before Frappe's User.validate signs a disabled user out and commits | A2_RE4 (approver and ordinary user: disable, disable + new password, new password + logout_all_sessions: refused, still signed in, enabled) |
+| RE-2 desk lowering outside D-066 | D-073 (Michael, option B): the owner's desk lowering (code + passkey + lower_mode ticket) is an Active D-066 request at once: four hours at most (real time; a CI site may ask for less with `paris_desk_lowering_seconds`), alerts to the owner and the approver, sealed emergency_* rows (top of the digest), drift baseline, automatic restore; a desk raise ends it | A2_RE07B |
+
+Test-policy edits (D-072: old -> new -> reason -> proof):
+
+| File / check | Old | New | Reason | Proof |
+|---|---|---|---|---|
+| tests/paris/d041_suite_wp3.py L01 (LOCK-01) | typo owner id -> `set_mode audit` -> sm2 change -> bench repairs the id -> enforce | typo owner id -> (locked assertions unchanged) -> bench repairs the id FIRST -> `set_mode audit` through the real approval -> sm2 change -> enforce | D-066: while the owner id names nobody no lowering can be approved (fail closed, no bootstrap after a designation); review E RE08 / RE08b proved the application behaviour and the port | wp3 L01, N01, N02, Z01 run again (final run) |
+| reviewE_attacks.py RE07 (reviewer's file, untouched) | expects the desk lowering "refused" | not edited; expected FAIL: D-073 chose option B (the desk lowering stays, under D-066) | Michael's decision D-073 | A2_RE07B proves option B; RE07's own measurement shows the request, deadline and alerts |
+| .github/workflows/paris-audit.yml | - | prints `audit_chain.verify_day` before and after review D (diagnostic only, no expectation) | RD_E4 investigation | the "double" rows before the fix, none after |
+
+The Review E attack file runs unchanged on `paris-reviewE-on-audit` (the reviewer's three commits rebased onto the head; its workflow is adapted only to run on that branch and to compare the app with the new head instead of 65ad347; `reviewE_attacks.py` byte-identical to 6ca3b06 is checked).
+
+Status notes (kept for resumes):
+- 9 Dec 22:00 UTC: green at 5cac444 (run 48397599354, job 148638184638): A2 23/0 (RE1a..RE1h, RE3, RE4, RE07B and ra14 RE1f PASS); red at 65ad347 (run 48397593752, job 148638167011): RE1a..e, RE3, RE4, RE07B FAIL. Open: reviewD RD_E4 "chain ok" False in both red and green (so not caused by the app changes): the chain verification before review D reports 3-4 rows sealed twice ("double"), after the time zone tests of section re; the future-creation fix of 5cac444 did not remove it. Next: tests/paris/chain_diag.py prints, for each double row, its event, creation and the seals that list it (workflow step before review D); then fix the sealer or the test.
