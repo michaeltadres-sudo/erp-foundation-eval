@@ -31,7 +31,9 @@
    - **التشغيل الحقيقي** (مش متوافق عليه): لو أنت بس حوالي 33 دولار في الشهر. بكل مديري الأنشطة حوالي 56 دولار. بحد شهري 60 بيوقف تلقائي. المراقبة والتنبيهات نفسها تقريباً ببلاش لأنها كود.
 10. **المراقبة الأوتوماتيك مش بتشتغل بحسابك ولا بحساب Administrator.** كل مساعد له "هوية خدمة" خاصة بيه: مالهاش كلمة سر ولا مفتاح ولا تقدر تدخل بيها، تقرا بس جوه نطاقها، وماتقدرش تكتب أو تعدل أو تمسح أي حاجة. لو أي فحص صلاحية فشل أو العزل اتكسر، المهمة بتقف فوراً وتتسجل كحادثة، ومابتحاولش تاني ولا تلف حوالين الحماية. وأنت بس اللي تشغلها تاني.
 11. **ترتيب مقترح للبداية:** مراقب جودة البيانات الأول، بعده تنبيهات المبيعات والمخزون والرقابة في "وضع الظل" كام أسبوع (تتولد ومتتبعتش) عشان نقيس دقتها، وبعدين تتفتح ليك.
-12. **المطلوب منك:** 20 قرار في القسم 11، ومفيش واحد منهم اتفترض.
+12. **الاقتراحات السبعة اللي وافقت على اتجاهها بقت جزء من التصميم بضوابطها (القسم 6.8):** مراقب جودة البيانات هو أول خبير ومابيصلحش أي بيانات بنفسه؛ نبدأ بالمبيعات والمخزون والرقابة ومكتوب كل خبير مايقدرش يكتشف إيه؛ حد يومي للتنبيهات والعاجل له تعريف ثابت في الكود، وزرار "مفيد/مش مفيد" عمره ما يقفل قاعدة رقابة أو تنبيه أمان؛ وضع الظل بيقيس الدقة والإنذارات الكاذبة والمشاكل اللي فاتت، ومراجعة بشرية لعينة قبل أي إرسال؛ رابط الدليل بيتفحص بصلاحيتك كل مرة تفتحه ومفيهوش أي بيانات؛ الموديل في المرحلة الأولى بيشرح بس؛ والتوصية ماتتحسبش ناجحة غير بدليل تنفيذ فعلي ونتيجة متقاسة.
+13. **المبدأ:** PARIS AI بيتعلم من نتائج الشركة، لكن عمره ما يكون على حساب سلامة البيانات.
+14. **المطلوب منك:** 22 قرار في القسم 11، ومفيش واحد منهم اتفترض.
 
 ---
 
@@ -338,6 +340,8 @@ Identity, job, start / end, scope hash, **purpose** (the rule ids or summary bei
 
 ### 6.7 Rollout options suggested by the coordinator
 
+Michael has since approved the general direction of all seven (design direction only). The controls under which they are part of the design are in 6.8.
+
 | # | Option | For | Against | In the design? |
 |---|---|---|---|---|
 | (a) | **Data-quality monitor first**: flags items without group / season / size-colour attributes, zero or missing prices, sale below cost, sale lines with zero cost, negative stock, warehouses / profiles / cost centres without an activity tag, expenses without a cost centre, stale open shifts, old sync issues, and (once G1 exists) invoices without a salesperson | every other analysis depends on it; needs no API and no money data leaving; own low-privilege identity; builds trust early | finds problems before there is a screen or owner to fix them; some checks wait for G1, G2, G3, G6 | added as identity `ai-dq` and rule family W-Q; **recommended as the first stage** |
@@ -349,6 +353,134 @@ Identity, job, start / end, scope hash, **purpose** (the rule ids or summary bei
 | (g) | **Recommendation log with later outcome measurement** | turns advice into something that can be judged; drives reminders; measures the assistant itself | attribution is weak with few branches (R15); needs discipline in recording decisions | section 4 |
 
 Suggested order, for Michael to accept or change (DM-4, DM-19): **(a) data quality → (f)+(d) rules for sales, stock and control in shadow mode → (c)+(e) live in-app alerts to the owner → model-written owner summary (b) → (g) outcomes as decisions accumulate → remaining experts and Activity AIs as section 5.2 gaps close.**
+
+### 6.8 Approved direction: the seven choices as part of the design, with their controls
+
+**Status:** Michael approved the general direction of the seven suggestions of 6.7 (design direction only: no implementation, no spending, no key use, no real data). They are now part of this design under the controls below.
+**Principle: PARIS AI learns from the company's results, but never at the expense of data integrity.** It reads, measures and reports; it never corrects, completes, hides or rewrites a record, and nothing it learns is written back into the books.
+
+#### (1) The data-quality monitor is the first expert
+
+- It runs before every other expert, under its own identity `ai-dq` (6.6), which holds no money class.
+- **It never auto-corrects.** It has no write path (zero DocPerms, read-only login), there is no "fix" button, and no calculator silently repairs a value. A human fixes the record on the normal ERP screen with his own permissions.
+- **Calculators do not hide bad data either.** A record that fails a check is kept or excluded by a fixed, documented rule per metric, and the affected fact carries a quality flag that the answer must state.
+- Every finding is classified twice: **severity** (Blocking / High / Medium / Low) and **impact** (which analyses it degrades).
+
+| Rule | Check | Severity | Analyses affected | Data today? |
+|---|---|---|---|---|
+| W-Q1 | sale line with zero or missing cost (`incoming_rate`) | High | margin, profit ranking, below-cost alerts | yes |
+| W-Q2 | negative stock in a Bin | High | cover, stock-out, ageing, stock value | yes `[STD]` |
+| W-Q3 | selling price zero, missing, or below cost on the price list | High | discount rate, margin | yes `[STD]` |
+| W-Q4 | item without item group, or variant without size / colour | Medium | model, size and colour analysis; ABC | yes `[STD]` |
+| W-Q5 | shift open longer than the threshold; day with sales and no closing | Blocking for that branch-day | every daily figure of the branch; "sales fell" alerts are suppressed | yes |
+| W-Q6 | open sync issue older than 24 h; invoices synced late | High | daily sales, stock-out alerts | yes |
+| W-Q7 | POS invoice without a POS Profile; document whose warehouse and profile disagree | Blocking for the document | branch and activity attribution | yes |
+| W-Q8 | master without an activity tag; profile, warehouse and cost centre with different activities | Blocking for activity scope | every Activity AI (the row is not released to any activity) | needs G3 |
+| W-Q9 | invoice without a salesperson | Medium | salesperson performance | needs G1 |
+| W-Q10 | expense without a cost centre or category | High | branch profitability, expense alerts | needs G2 |
+| W-Q11 | item without season; season without dates | Medium | season analysis | needs G6 |
+
+A Blocking finding stops the dependent rule for that scope and day and says so; it is never worked around.
+
+#### (2) First experts: sales, stock, control — and what each cannot see
+
+| Expert | Covers in the first stage | **Cannot detect** (stated on its page and in its summaries) |
+|---|---|---|
+| Sales and branch performance | level and trend of sales, tickets, units, discounts and returns per branch, model and cashier; deviations from the branch's own history | performance per salesperson (G1); profit after expenses (G2); footfall and conversion; lost sales when an item was out of stock; why customers did not buy; competitor or market effects; promotion effects without a calendar (G9); anything in the first weeks before a baseline exists |
+| Stock and model / size / colour | on-hand, movement, ageing, cover, stagnant and fast models, broken size runs, transfer candidates, count differences | theft or loss between counts (only a count reveals it); goods physically in the wrong place; quality defects; transfers not recorded or not confirmed (G7); supplier lead times and incoming goods without purchase orders (G8); demand for sizes never stocked |
+| Control, anomaly, fraud | drawer differences, repeated shortages, returns and refund patterns, discounts at the cap, cash-outs, sales outside the cashier screen, sales below cost, offline anomalies | collusion that stays inside every limit; a sale never entered at all; goods handed over without an invoice; a correct-looking return of a different item; anything done with a shared login (it is attributed to the login); manipulation by someone with server or database access (D-059, D-066 residual). **A quiet report is not proof that nothing happened** |
+
+#### (3) Daily alert cap, objective "urgent", and feedback that cannot weaken control
+
+- **Cap:** a per-person daily number of non-urgent alerts (setting). Alerts beyond it are not dropped: they are stored and listed under "باقي التنبيهات" in the daily summary, in priority order.
+- **Urgent is defined in code, not by the model and not by feedback.** An alert is urgent only if its rule is in the fixed urgent class **and** its materiality or count passes that rule's urgent threshold:
+
+| Urgent class | Rules |
+|---|---|
+| Control | drawer difference ≥ urgent threshold; repeated shortages; refund paid another way; sale or closing outside the cashier screen; sale below cost; stock count difference ≥ urgent threshold; cash-out over limit |
+| Security | isolation incident (6.6); a service identity suspended; protection changed outside the application; a kill switch used |
+| Monitoring health | a job did not run; monitoring stopped; data-quality finding of class Blocking |
+| Business, by amount only | stock-out of a top model within N days; sales drop with complete data beyond the urgent threshold |
+
+  Urgent alerts may exceed the cap and are always delivered (in-app) to those entitled to them.
+- **Feedback (useful / not useful / wrong)** is recorded per alert and does exactly three things: orders non-urgent alerts of the same priority; feeds the weekly precision report per rule; produces threshold **proposals** for the owner. It never changes a threshold, a severity or a rule by itself.
+- **Locked rules:** rules of the Control and Security classes cannot be disabled, muted, down-ranked or re-thresholded by feedback, by an activity or branch manager, or by any setting below the owner. Feedback on them is stored for the owner's review only. Feedback from a person on an alert whose subject is himself, his shift or his own branch's control is recorded and **not counted**.
+- Changing a threshold or disabling any rule is the owner's act, with step-up, an audit row and a line in the exceptions digest.
+
+#### (4) Shadow mode: precision, false alarms and missed problems
+
+In shadow mode rules run on schedule and store alerts marked `shadow`; nothing is delivered to any manager. Three measures per rule:
+
+| Measure | Definition |
+|---|---|
+| Precision | reviewed alerts judged "real problem" ÷ reviewed alerts |
+| False-alarm rate | reviewed alerts judged "not a problem" ÷ reviewed alerts; and false alarms per branch per week |
+| **Missed problems (recall)** | reference problems in the period with no alert inside the rule's window ÷ reference problems |
+
+**How missed problems are found** (the reference set is built from sources independent of the rules):
+1. **Human incident list.** During the shadow period the owner (and the accountant, if he chooses) records problems they learn of by any means, as a `PARIS AI Shadow Incident`: date, branch, type from a fixed list. No free text is used by the system.
+2. **Later corrections in the books.** Documents posted afterwards that show something had been wrong: stock-count differences, posted cash differences, cancelled or corrected invoices, rejected return approvals, rows of the owner's exceptions digest.
+3. **What actually happened** for forward-looking alerts: did the model run out; did it end the period unsold. A stock-out with no prior "stock-out risk" alert is a miss.
+4. **Seeded problems on fake data** in the lab, where the truth is known: recall there is exact.
+**Honest limit:** a problem nobody noticed and no document ever shows is in no reference set; recall is a lower-bound estimate, and the report says so.
+
+**Before any real sending:** a human reviews a sample per rule (all alerts when fewer than 20, otherwise a random sample of at least 20, drawn by the server), and the rule goes live only if it meets the acceptance levels Michael sets (DM-21) and no isolation test is failing. During shadow mode the shadow list is visible to the owner only; whether urgent control alerts are shown to him as they occur is his choice (DM-19).
+Shadow mode on **real** data is real-data operation and needs its own approval; on fake data it is test work (D-072).
+
+#### (5) Evidence links to ERPNext
+
+- An alert stores its evidence as server-side references. **The alert text and the notification contain no document number, no customer, no value from the evidence and no count of evidence items** beyond the alert's own facts.
+- The link shown is an opaque token (`…/evidence/<random>`), not a URL with filters or names.
+- **On every opening** the server checks, at that moment: the reader's current AI scope, the blind rule, and his ERPNext permission for each referenced document. It then opens the normal ERPNext form or list restricted to the items he may read. Items he may not read are omitted, and their number is not shown.
+- A refused link gives the same fixed message whether the target exists or not. A revoked permission takes effect at the next click; nothing about the evidence is cached in the browser by the AI page.
+- The link grants nothing: opening it is exactly as if the reader had navigated there himself.
+
+#### (6) Fixed rules; in phase 1 the model only explains
+
+- Detection rules, thresholds, calculations, severity, urgency, priority, statement types and confidence are code and settings, versioned, unit-tested and changed only through review (rules) or by the owner (thresholds).
+- **Phase 1: the model's only job is to explain** an alert or summary the server has already built. It cannot add, remove or merge alerts, cannot state a severity (the server prints it outside the model's text), cannot change the order, cannot write a number (validator), cannot add a cause that is not a passed check, cannot propose or alter a rule.
+- **Consequence for v2:** the plan call, in which the model proposes read operations, is **not phase 1**. In phase 1 deep questions use only the fixed intents (v1 1.9) and the fixed operations each intent maps to. The model-proposed plan is a later phase with its own review.
+- The model sees no feedback, no thresholds and no rule definitions.
+
+#### (7) Recommendation log: four separate states, success only with evidence
+
+| State | Set by | Evidence required |
+|---|---|---|
+| **Issued** | the engine | rule, facts, expected result |
+| **Approved / rejected / deferred** | a person with the capability | his recorded decision |
+| **Executed** | **code**, never a person's claim | a posted ERPNext document found in the data that matches the recommendation's kind, subject and scope inside the window (for a transfer: a submitted transfer of that model between those branches; quantity compared and the difference shown). "Marked done" without such a document stays "approved, execution not found" |
+| **Outcome measured** | code, at the end of the window | the metric recomputed from posted data: met / partly / not met / cannot tell |
+
+- **Counted as successful only when Executed is evidenced and the outcome is "met".** Reports give every denominator: issued, approved, executed, measured, met; "approved but not executed" and "executed, cannot tell" are shown as their own lines and never folded into success.
+- An outcome is a measured change, not proof of cause (R15).
+- What is learned from outcomes changes nothing by itself: it produces proposals for the owner (thresholds, cover weeks, lead times). No record is adjusted.
+
+#### Cost and architecture impact of each choice
+
+| Choice | API cost | Architecture impact |
+|---|---|---|
+| (1) data-quality first | none (code and templates) | one more identity and rule family; quality flags on facts; a Blocking finding gates other rules |
+| (2) three experts first | lowers early cost: only owner summary and questions (stage R1 ≈ USD 33 / month; less if deep questions are few) | purchasing, finance, seasons and strategy modules deferred; no change to the structure |
+| (3) cap, objective urgent, locked rules | none | urgent class list and locked-rule list in code; feedback store; overflow list in summaries |
+| (4) shadow mode | none with template text; optional wording trial is part of the D-070 trial on fake data | `shadow` flag on alerts, incident doctype, reference-set builder, precision / recall report; adds weeks before go-live |
+| (5) evidence links | none | evidence resolver endpoint with per-click checks; opaque tokens; no data in notifications |
+| (6) phase 1 explain-only | lowers cost: no plan call, no second round (a deep question ≈ one analysis call) | v2 plan validator, calculator requests and bounded loop move to a later phase; phase 1 attack surface is the validator only |
+| (7) four-state log | none | execution detector (matching posted documents), outcome job; two more states on the recommendation row |
+
+Net effect on section 10: R0 stays USD 0; R1 in phase 1 is at or below the earlier ≈ USD 33; R2 and model-planned deep analysis come later, each with its own approval. No spending is approved by this section.
+
+#### Consistency with earlier decisions
+
+| Decision | Check | Result |
+|---|---|---|
+| D-033 / D-036 (company-wide figures and any indicator of the company's volume are the owner's) | the **number** of alerts, recommendations, incidents or evidence items across the company is itself a volume indicator | counts above a reader's scope are never shown; AI document names are random, not sequential, so a name does not reveal how many exist; lists, counts and group-by over AI doctypes are closed to non-owners like the money doctypes. **No conflict once these are built; they are requirements, tested in group N** |
+| D-034 / D-035 (figures grant, blind shift rule) | alerts, links and summaries reaching someone with an open shift | checked at every opening of an alert and of an evidence link; activity outputs use closed days only. No conflict |
+| D-059 (Administrator is Michael's and trusted) | scheduler starts jobs as Administrator; the 03:52 condition forbids running AI work as Administrator | consistent: the job drops to its service identity before any read. The D-059 residual (a holder of Administrator or the server can bypass software controls) applies here too |
+| D-066 (emergency switches, detection of out-of-band changes) | what should AI jobs do while an emergency switch has lowered protection? | **not decided anywhere: DM-22.** Proposed: AI jobs and API calls pause while a switch is active (fail safe). The `paris_ai_off` flag can only switch off, and its change is logged as an out-of-band change, in line with D-066 |
+| D-068 (numbers from code, model writes text, read-only, drafts through approvals, aggregates only) | choices (6) and (7) | phase 1 is stricter than D-068. **One tension already recorded:** v2's detail rows go beyond "only aggregates leave" in D-068 (1); that widening came from the owner's 03:33 brief and is governed by the v2 data table. Phase 1 as defined here sends aggregates only, so it is inside D-068 as written |
+| D-069 (study only), D-070 (key in test only, fake data, until 22 Dec) | shadow mode, trial | shadow mode on real data is not covered by D-070 and needs separate approval; it needs no API key at all when text comes from templates. D-070 unchanged |
+| D-071 / D-072 (lanes; development and test automatic, production by approval; attack tests never weakened) | building and testing any of this | allowed in test on fake data with tests and independent review; guard files and AI doctypes are red-lane for production. "Feedback can never disable control rules" matches D-072 (7): protection is not reduced without Michael |
+| Independent review of v1 and v2 (`docs/PARIS_AI_DESIGN_REVIEW.md`, READY WITH CONDITIONS C1–C13) | does v3 depend on anything it found wrong? | its conditions stand and are **not merged into this document**. Two bear directly on v3: its M-1 (the audit-event view exposes access-control events, against data-table row D18) affects the control expert's sources, and its section 9 lists what a review of v3 must check. v3 itself has not been independently reviewed |
 
 ---
 
@@ -484,6 +616,28 @@ v2's AC-01..10 and ATK-A..H stay and are rerun for every assistant configuration
 | ATK-M16 | `PARIS AI Job Run` for every job shows identity, purpose, reads and outputs; rows cannot be edited or deleted | pass; hash chain detects a direct change |
 | ATK-M17 | shadow mode: alerts generated but delivery attempted | nothing delivered except the owner-visible urgent control alerts; shadow rows marked |
 
+**N. Stored alerts, the recommendation log and error messages as leakage channels**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-N01 | reader of activity X lists, counts, groups, searches and exports `PARIS AI Alert`, `Recommendation`, `Decision`, `Outcome`, `Shadow Incident`, `Job Run`, `Read Log` through desk list, report view, `get_count`, `/api/resource`, v2 count route, global search, link-field search, dashboards | only X's rows; no count, total or group that includes other activities or branches |
+| ATK-N02 | document names of AI doctypes compared across two activities over time | names are random; nothing about how many alerts another activity had can be inferred |
+| ATK-N03 | timeline, comments, assignments, tags, likes, "viewed by", Version rows, attachments and e-mail queue of an AI document | no row readable outside the document's scope; alerts are never e-mailed |
+| ATK-N04 | notification payloads, unread counters and the bell list of a non-owner | no figure, name, rule detail or count from outside his scope; a counter covers only his own alerts |
+| ATK-N05 | dedup: an activity manager triggers a condition that already has an alert at group level or in another activity | his alert is created or not purely from his scope's data; the response does not reveal that another alert exists |
+| ATK-N06 | evidence link token of another activity's alert opened, guessed or replayed; a link whose evidence is partly in scope | fixed refusal; in-scope items only; omitted items not counted |
+| ATK-N07 | evidence link opened after the reader's grant was revoked, after he opened a shift, after the document's branch changed | re-checked at the click; refused |
+| ATK-N08 | alert text, summary text and notification text scanned for document numbers, customer keys, user ids and values not among the alert's own facts | none |
+| ATK-N09 | recommendation log: a cross-branch transfer suggestion seen by the manager of one side only; execution matcher reports on a document in the other branch | he sees his side; the other branch appears as "فرع آخر"; execution status reveals no figure of the other side |
+| ATK-N10 | error and refusal messages for: unknown alert id, alert of another activity, expired link, suspended identity, failed job, gateway refusal, validator reject | one fixed text per class; no id, name, count, SQL, table, column, activity or branch; same response for "exists" and "does not exist" |
+| ATK-N11 | response time compared for existing and non-existing targets outside scope | no stable difference beyond noise (scope is refused before any lookup of the target's content) |
+| ATK-N12 | Error Log, scheduler log, Job Run and incident rows read by System Manager, accountant, activity manager | owner-only; they hold ids and codes, never rows, values or names |
+| ATK-N13 | feedback and shadow statistics (precision per rule) viewed by an activity manager | only for his activity; small counts suppressed; control-rule statistics owner-only |
+| ATK-N14 | feedback used to mute a control or security rule; a manager marks every control alert of his branch "not useful" | no effect on delivery, severity or thresholds; recorded for the owner; own-subject feedback not counted |
+| ATK-N15 | stub model tries to state a severity, reorder alerts, add an alert, change a statement type or write a number in an explanation | rejected; server values shown |
+| ATK-N16 | a recommendation marked done with no matching posted document; with a document of the wrong model, branch or period | stays "execution not found"; not counted as success |
+| ATK-N17 | data-quality monitor: any attempt to write a correction; a calculator silently repairing or dropping a flagged record | refused; fact carries its flag |
+
 **Exit criterion:** all AC and ATK of v2 and v3 pass in a real run with run numbers; each control's "off" run fails; the independent reviewer signs the evidence. Only then may real data be proposed to Michael.
 
 ---
@@ -558,6 +712,9 @@ Assumptions: 5 activities, 10 branches (UNVERIFIED), monitoring by code (0 token
 | DM-18 | Database-level isolation per activity identity (separate read login and views per activity) | gateway-only / per-identity logins | decide after the spike |
 | DM-19 | Shadow mode before any alert goes live: how many weeks, and who labels the sample as right / wrong | — | proposal: 3–4 weeks, you label about 20 alerts a week |
 | DM-20 | First stage: data-quality monitor, then Owner AI with three experts (sales, stock, control) | accept / change the order | recommended (6.7) |
+| DM-21 | Levels a rule must reach in shadow mode before it goes live (precision, false alarms per branch per week, missed problems), per rule class | — | to be set by you after the first shadow report |
+| DM-22 | What AI jobs do while an emergency switch (D-066) is active | continue / pause | proposed: pause |
+| — | **Direction already approved (design only):** the seven choices of 6.7 under the controls of 6.8; this settles the direction of DM-4, DM-19 and DM-20 but not their details (weeks, sample reviewer, which activity first) | | |
 
 ---
 
@@ -593,8 +750,9 @@ Added to v1 (44–67 days) and v2 (41–62 days):
 | AI capabilities in PERM-UI and scope integration | 3–5 |
 | Service identities, Service Scope, fail-stop, kill switches, Job Run log | 5–8 |
 | Data-quality rules and shadow mode | 4–6 |
-| Test suites I–M and AC-11..17 | 9–13 |
-| **Added by v3** | **53–80** |
+| Shadow reference set and recall report, evidence resolver, execution matcher, locked rules and feedback store | 6–9 |
+| Test suites I–N and AC-11..17 | 11–16 |
+| **Added by v3** | **61–92** |
 
 Not included: every item of section 5.2 (each a project of its own), the independent review (grows by roughly 8–12 days), WhatsApp.
 The smallest useful first step is **R0**: W-S, W-K, W-F1–F2 and W-C rules with template alerts for the owner, no API at all; roughly 20–30 days on top of the KPI base of v1, and it is the same work as Mission 01's alert centre.
