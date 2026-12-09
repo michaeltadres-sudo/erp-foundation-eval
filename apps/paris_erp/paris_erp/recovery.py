@@ -21,9 +21,9 @@ import secrets
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr, get_datetime, now_datetime
+from frappe.utils import cint, cstr, now_datetime
 
-from paris_erp import audit_log
+from paris_erp import audit_log, clock
 from paris_erp.owner import owner_account
 
 DOCTYPE = "PARIS Owner Recovery"
@@ -114,9 +114,9 @@ def start(reason=None, reset_totp=0):
     waiting = frappe.db.sql("select name from `tabPARIS Owner Recovery` where status='Waiting' for update")
     if waiting:
         _refuse(waiting[0][0], "start refused: a recovery is already waiting", _("[RECOVERY] A recovery is already waiting: {0}.").format(waiting[0][0]))
-    now = now_datetime()
+    now, nb = now_datetime(), clock.ts() + delay_seconds()          # review E RE-1: the delay is real time (epoch, UTC); not_before is the value shown, in PARIS time
     doc = frappe.get_doc({"doctype": DOCTYPE, "status": "Waiting", "owner_account": owner, "reason": cstr(reason).strip()[:500], "reset_totp": 1 if cint(reset_totp) else 0,
-                          "requested_at": now, "not_before": add_to_date(now, seconds=delay_seconds()), "os_user": _os_user(), "failed_attempts": 0})
+                          "requested_at": now, "not_before": clock.from_ts(nb), "not_before_ts": nb, "os_user": _os_user(), "failed_attempts": 0})
     doc.flags.paris_recovery_write = True
     doc.flags.ignore_permissions = True
     doc.insert()
@@ -140,7 +140,7 @@ def _alert_owner(owner, name, subject):
 
 
 def _lock(name):
-    rows = frappe.db.sql("select name, status, not_before, failed_attempts, owner_account, reset_totp from `tabPARIS Owner Recovery` where name=%s for update", (name,), as_dict=True)
+    rows = frappe.db.sql("select name, status, not_before, not_before_ts, failed_attempts, owner_account, reset_totp from `tabPARIS Owner Recovery` where name=%s for update", (name,), as_dict=True)
     return rows[0] if rows else None
 
 
@@ -197,7 +197,7 @@ def complete(recovery=None, second_person_secret=None):
         frappe.throw(_("[RECOVERY] No such recovery."), frappe.ValidationError)
     if rec.status != "Waiting":
         _refuse(rec.name, f"complete refused: status {rec.status}", _("[RECOVERY] This recovery is {0}.").format(rec.status))
-    if now_datetime() < get_datetime(rec.not_before):
+    if clock.ts() < (clock.row_ts(rec, "not_before") or float("inf")):
         _refuse(rec.name, "complete refused: the delay is not over", _("[RECOVERY] Not before {0}.").format(rec.not_before), {"not_before": str(rec.not_before)})
     stored = _stored()
     if not stored or not _check(second_person_secret, stored):

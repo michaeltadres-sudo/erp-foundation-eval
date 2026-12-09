@@ -15,11 +15,13 @@
   "os_user",
   "requested_at",
   "expires_at",
+  "expires_at_ts",
   "duration_seconds",
   "approved_by",
   "approved_kid",
   "approved_at",
   "active_until",
+  "active_until_ts",
   "closed_at",
   "closed_by",
   "outcome"
@@ -67,6 +69,15 @@
    "read_only": 1
   },
   {
+   "fieldname": "expires_at_ts",
+   "fieldtype": "Float",
+   "label": "Expires At (epoch, UTC)",
+   "read_only": 1,
+   "hidden": 1,
+   "precision": "3",
+   "description": "review E RE-1: the deadline in real time (epoch seconds, UTC); the PARIS code compares this, never the site's time zone"
+  },
+  {
    "fieldname": "duration_seconds",
    "fieldtype": "Int",
    "label": "Duration (seconds, at most 4 hours)",
@@ -96,6 +107,15 @@
    "label": "Active until",
    "read_only": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "active_until_ts",
+   "fieldtype": "Float",
+   "label": "Active Until (epoch, UTC)",
+   "read_only": 1,
+   "hidden": 1,
+   "precision": "3",
+   "description": "review E RE-1: the deadline in real time (epoch seconds, UTC); the PARIS code compares this, never the site's time zone"
   },
   {
    "fieldname": "closed_at",

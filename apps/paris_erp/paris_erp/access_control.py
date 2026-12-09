@@ -278,6 +278,11 @@ def _doctype_screen_code_changed(doc):
     return False
 
 
+# review E RE-3 (D-072): rules that refuse in EVERY guard mode, an approved emergency audit window included (the emergency control itself stays the owner's, like the owner
+# designation): the designation of the PARIS Emergency Approver.
+EVERY_MODE = frozenset({"AC-EMERGENCY-APPROVER"})
+
+
 def enforced(rule, doc=None):
     """Whether the rule REFUSES (in enforce mode) for this document: the ENFORCED list, plus a Property Setter / Custom Field whose target doctype is protected (RA-1), plus a
     document that carries code run in a browser (D-057 NF-3)."""
@@ -290,7 +295,7 @@ def enforced(rule, doc=None):
     if rule.rule_id in ("AC-OAUTH-TOKEN", "AC-OAUTH-CODE") and doc is not None:
         return _token_is_sensitive(doc)             # RA-7: the rule follows the TARGET account, not the route
     if rule.rule_id == "AC-SYSTEM-SETTINGS" and doc is not None:
-        return _scheduler_switch_changed(doc)            # review D RD-1: switching the scheduler on / off is the owner's (the other settings stay audit-only)
+        return _enforced_setting_changed(doc)            # review D RD-1 / review E RE-1: the scheduler switch and the time zone are the owner's (the others stay audit-only)
     field = PROTECTED_CUSTOMISATION.get(rule.rule_id)
     if field and doc is not None:
         protected = {key(d) for d in PROTECTED_DOCTYPES}
@@ -299,9 +304,15 @@ def enforced(rule, doc=None):
     return False
 
 
-def _scheduler_switch_changed(doc):
-    stored = frappe.db.get_single_value("System Settings", "enable_scheduler")
-    return cstr(doc.get("enable_scheduler")) not in ("", cstr(stored)) and cint(doc.get("enable_scheduler")) != cint(stored)
+def _enforced_setting_changed(doc):
+    for f in REG.ENFORCED_SYSTEM_SETTINGS:
+        stored, new = frappe.db.get_single_value("System Settings", f), doc.get(f)
+        if f == "enable_scheduler":
+            if cstr(new) not in ("", cstr(stored)) and cint(new) != cint(stored):
+                return True
+        elif new not in (None, "") and cstr(new) != cstr(stored):
+            return True
+    return False
 
 
 def paris_protection(doc):
@@ -821,14 +832,17 @@ def _guard(doc, method, rule):
         event = _event_for(rule, op, fields, why)
         audit_log.log(event, *ref, reason=f"{rule.rule_id}: {op} by {why}", branch="(access control)", details=dict(details, via=why), outcome="allowed", **common)
         return
-    if not (mode() == "enforce" and enforced(rule, doc)):
+    if not ((mode() == "enforce" or rule.rule_id in EVERY_MODE) and enforced(rule, doc)):
         details = dict(details, would_refuse="the owner only (enforcement not active for this rule)", mode=mode(), context=_context())
         audit_log.defer("access_would_refuse", *ref, reason=f"{rule.rule_id}: {op} would be refused (owner only)", branch="(access control)", details=details,
                         extra=dict(common, outcome="would_refuse"))
         return
-    if method in REG.SAVE and method != "validate" and "validate" in rule.events and not doc.flags.get("ignore_validate"):
+    if (method in REG.SAVE and method != "validate" and "validate" in rule.events and not doc.flags.get("ignore_validate")
+            and not (rule.rule_id == "AC-USER" and method == "before_validate")):
         doc.flags["paris_ac_pending"] = (rule, op, fields, details, common, ref, why)     # refuse at validate, after the doctype's own (more specific) checks
         return
+    # review E RE-4 (D-072): a refused change of a User is refused HERE, at before_validate: Frappe's User.validate signs a user out (and commits that) when the saved
+    # document says disabled, before a refusal at validate could roll anything back
     _raise_pending(doc, (rule, op, fields, details, common, ref, why))
 
 

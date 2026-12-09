@@ -26,6 +26,7 @@ import frappe
 from frappe import _
 
 from paris_erp import branch as B
+from paris_erp import clock
 from paris_erp import child_guard
 from paris_erp import guarded_methods as G
 from paris_erp import owner_guard
@@ -241,7 +242,7 @@ def has_figures_grant(user):
 
     if not row or not owner.same_user(row.user, user) or not row.user_creation:       # R12-1: the id as the database matches it
         return False
-    if row.valid_until and frappe.utils.getdate(row.valid_until) < frappe.utils.getdate(frappe.utils.nowdate()):
+    if row.valid_until and frappe.utils.getdate(row.valid_until) < clock.today():     # review E RE-1: the PARIS date
         return False                                                                  # D-060 / D-062: the duration the owner chose has passed
     return str(row.user_creation) == str(frappe.db.get_value("User", user, "creation"))
 

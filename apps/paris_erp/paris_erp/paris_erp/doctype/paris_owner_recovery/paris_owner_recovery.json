@@ -8,19 +8,102 @@
  "description": "D-058 (OD-A2-1): an owner-account recovery after a lost device. Started from the bench only, completed from the bench only after the delay with the second person's recovery code, cancelled by the owner (code and device) or the bench. Written by paris_erp.recovery only; never deleted.",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["status", "owner_account", "reason", "reset_totp", "requested_at", "not_before", "os_user", "failed_attempts", "closed_at", "closed_by", "outcome"],
+ "field_order": [
+  "status",
+  "owner_account",
+  "reason",
+  "reset_totp",
+  "requested_at",
+  "not_before",
+  "not_before_ts",
+  "os_user",
+  "failed_attempts",
+  "closed_at",
+  "closed_by",
+  "outcome"
+ ],
  "fields": [
-  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Waiting\nCancelled\nCompleted\nLocked", "default": "Waiting", "read_only": 1, "in_list_view": 1},
-  {"fieldname": "owner_account", "fieldtype": "Data", "label": "Owner account", "read_only": 1, "in_list_view": 1},
-  {"fieldname": "reason", "fieldtype": "Small Text", "label": "Reason", "read_only": 1},
-  {"fieldname": "reset_totp", "fieldtype": "Check", "label": "Reset the authenticator app too", "read_only": 1},
-  {"fieldname": "requested_at", "fieldtype": "Datetime", "label": "Requested at", "read_only": 1},
-  {"fieldname": "not_before", "fieldtype": "Datetime", "label": "Not before", "read_only": 1, "in_list_view": 1},
-  {"fieldname": "os_user", "fieldtype": "Data", "label": "Server user", "read_only": 1},
-  {"fieldname": "failed_attempts", "fieldtype": "Int", "label": "Wrong codes", "default": "0", "read_only": 1},
-  {"fieldname": "closed_at", "fieldtype": "Datetime", "label": "Closed at", "read_only": 1},
-  {"fieldname": "closed_by", "fieldtype": "Data", "label": "Closed by", "read_only": 1},
-  {"fieldname": "outcome", "fieldtype": "Small Text", "label": "Outcome", "read_only": 1}
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Waiting\nCancelled\nCompleted\nLocked",
+   "default": "Waiting",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "owner_account",
+   "fieldtype": "Data",
+   "label": "Owner account",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reset_totp",
+   "fieldtype": "Check",
+   "label": "Reset the authenticator app too",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_at",
+   "fieldtype": "Datetime",
+   "label": "Requested at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "not_before",
+   "fieldtype": "Datetime",
+   "label": "Not before",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "not_before_ts",
+   "fieldtype": "Float",
+   "label": "Not Before (epoch, UTC)",
+   "read_only": 1,
+   "hidden": 1,
+   "precision": "3",
+   "description": "review E RE-1: the deadline in real time (epoch seconds, UTC); the PARIS code compares this, never the site's time zone"
+  },
+  {
+   "fieldname": "os_user",
+   "fieldtype": "Data",
+   "label": "Server user",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed_attempts",
+   "fieldtype": "Int",
+   "label": "Wrong codes",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_at",
+   "fieldtype": "Datetime",
+   "label": "Closed at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Data",
+   "label": "Closed by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Small Text",
+   "label": "Outcome",
+   "read_only": 1
+  }
  ],
  "is_submittable": 0,
  "links": [],

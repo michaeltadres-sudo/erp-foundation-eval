@@ -32,7 +32,9 @@ SYSTEM_SETTINGS_SECURITY_FIELDS = (
     "allow_login_after_fail", "enable_password_policy", "minimum_password_score", "password_reset_limit", "logout_on_password_reset",
     "force_user_to_reset_password", "enable_prepared_report_user", "document_share_key_expiry", "strip_exif_metadata_from_uploaded_images",
     "enable_scheduler",         # review D RD-1: the scheduler runs the PARIS sealer, digest and expiry jobs (a change of it is enforced: access_control.enforced)
+    "time_zone",                # review E RE-1: the site's clock (frappe now_datetime / nowdate); a change of it is enforced too (the PARIS deadlines use clock.py anyway)
 )
+ENFORCED_SYSTEM_SETTINGS = ("enable_scheduler", "time_zone")      # the System Settings fields whose change is the owner's in enforce (the others stay audit-only)
 
 SENSITIVE_ROLES = ("System Manager", "PARIS IT", "PARIS Owner", "Accounts User", "Accounts Manager", "Auditor", "Script Manager", "Workspace Manager")
 ADMIN_ROLES = ("System Manager", "PARIS IT", "Script Manager", "Workspace Manager", "Website Manager")

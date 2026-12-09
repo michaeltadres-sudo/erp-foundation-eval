@@ -8,8 +8,9 @@ One case needs no reason: the first configuration of a new POS Profile (its crea
 or the first change of a profile whose limits were never set). It is logged all the same (details.initial = 1)."""
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, cstr, flt, getdate, nowdate
+from frappe.utils import add_days, cint, cstr, flt, getdate
 
+from paris_erp import clock
 from paris_erp import reason as RQ
 from paris_erp.owner import is_owner, same_user
 
@@ -70,7 +71,7 @@ def setup_load_expired():
     """Review 8 R8-4: the mode has an end date (switch-on date + setup_load_mode_days); from that date it counts as off,
     whether or not the daily job has switched it off yet."""
     ends = frappe.db.get_single_value(SETTINGS, "setup_load_mode_expires")
-    return bool(ends) and getdate(nowdate()) >= getdate(ends)
+    return bool(ends) and clock.today() >= getdate(ends)
 
 
 def setup_load_mode():
@@ -84,7 +85,7 @@ def switch_on_at_install():
     Log, event limit_change, reason [SETUP_LOAD]) and carries its end date."""
     from paris_erp.audit_log import log
 
-    ends = add_days(nowdate(), setup_load_days())
+    ends = add_days(clock.today(), setup_load_days())
     frappe.db.set_single_value(SETTINGS, "setup_load_mode", 1)
     frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", ends)
     log(EVENT, SETTINGS, SETTINGS, reason="[SETUP_LOAD] switched on automatically when PARIS ERP was installed (D-032 (5))",
@@ -102,14 +103,14 @@ def expire_setup_load_mode():
 
     ends = frappe.db.get_single_value(SETTINGS, "setup_load_mode_expires")
     if not ends:
-        ends = add_days(nowdate(), setup_load_days())
+        ends = add_days(clock.today(), setup_load_days())
         frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", ends)
         log(EVENT, SETTINGS, SETTINGS, reason="[SETUP_LOAD] the setup load mode, on without an end date, got one (review 8 R8-4)",
             details={"initial": 0, "setup_load": 1, "fields": ["setup_load_mode_expires"], "before": {"setup_load_mode_expires": None},
                      "after": {"setup_load_mode_expires": str(ends)}})
         frappe.db.commit()  # nosemgrep: a scheduled job commits its own work
         return "armed"
-    if getdate(nowdate()) < getdate(ends):
+    if clock.today() < getdate(ends):
         return "on"
     frappe.db.set_single_value(SETTINGS, "setup_load_mode", 0)
     frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", None)
@@ -226,7 +227,7 @@ def validate_settings(doc, method=None):
             frappe.throw(_("[BAD_PAYLOAD] {0} must be at least 1 day.").format(f), frappe.ValidationError, title=_("PARIS limits"))
     # review 8 R8-4: the end date is the server's: set when the mode is switched on, cleared when it is switched off, else kept
     if cint(doc.get("setup_load_mode")) and not cint(before.get("setup_load_mode")):
-        doc.setup_load_mode_expires = add_days(nowdate(), cint(doc.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)
+        doc.setup_load_mode_expires = add_days(clock.today(), cint(doc.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)
     elif not cint(doc.get("setup_load_mode")):
         doc.setup_load_mode_expires = None
     else:
@@ -243,6 +244,11 @@ def validate_settings(doc, method=None):
         lowering = mode_change[0] == "enforce" and mode_change[1] != "enforce"
         used_ticket = False
         if lowering and AC.mode() == "enforce" and not _skip():
+            from paris_erp import emergency
+
+            if emergency.desk_option() == "A" and getattr(frappe.local, "request", None):
+                # review E RE-2 option A (prepared; Michael decides, the default keeps the desk path): every lowering is a D-066 emergency request
+                AC._refuse_direct("AC-MODE", "lowering the access guard mode from the desk", why="option A: every lowering is a D-066 emergency request (bench + passkey approval)")
             # D-047 WP3b: a written reason (checked above) AND a code entered for this action alone, single use, whatever the ten minutes say
             if not stepup.consume_ticket("lower_mode"):
                 AC._refuse_direct("AC-STEPUP", "lowering the access guard mode", why="step-up required (lower_mode)")
@@ -265,6 +271,8 @@ def on_update_settings(doc, method=None):
     if info:
         from paris_erp import emergency
 
+        if info.get("lowered") and emergency.desk_option() == "B" and getattr(frappe.local, "request", None):
+            emergency.desk_lowering(info.get("reason"))        # review E RE-2 option B (prepared; Michael decides): the D-066 four hours, alerts and rows
         emergency.expect_current()          # D-066: the owner's own change of the mode is a legitimate one
     if info:
         from paris_erp import audit_log

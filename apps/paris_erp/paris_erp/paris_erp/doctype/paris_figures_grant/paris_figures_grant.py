@@ -10,9 +10,9 @@ request, so a removal applies at once."""
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_months, getdate, now_datetime, nowdate
+from frappe.utils import add_days, add_months, getdate, now_datetime
 
-from paris_erp import audit_log
+from paris_erp import audit_log, clock
 from paris_erp import branch as B
 from paris_erp.owner import is_owner, same_user
 
@@ -77,7 +77,7 @@ class PARISFiguresGrant(Document):
         """D-060 / D-062: the owner chooses the duration; the server sets valid_until from it (a chosen date must be in the future)."""
         d = self.duration or "No end date"
         self.duration = d
-        today = getdate(nowdate())
+        today = clock.today()                  # review E RE-1: the PARIS date, from UTC (not the site's time zone setting)
         if d == "One week":
             self.valid_until = add_days(today, 7)
         elif d == "One month":

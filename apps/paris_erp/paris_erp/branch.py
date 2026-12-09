@@ -20,7 +20,9 @@ then make the approved cross-branch return (D-025 #2) impossible without changin
 grants that one read only inside the cashier API, for the original invoice of an approved return (grant_read)."""
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
+from frappe.utils import getdate
+
+from paris_erp import clock
 
 MANAGER_ROLE = "PARIS Branch Manager"
 CHAIN_WIDE_ROLES = ("System Manager", "Accounts Manager", "Accounts User")
@@ -130,7 +132,7 @@ def _authority_usable(a):
     if not (a.get("enabled_by") and is_owner(a.enabled_by) and a.get("enabled_at") and a.get("valid_until")):
         return False
     until, enabled_on = getdate(a.valid_until), getdate(get_datetime(a.enabled_at))
-    if until < getdate(today()) or until > getdate(add_days(enabled_on, max_authority_days())):
+    if until < clock.today() or until > getdate(add_days(enabled_on, max_authority_days())):     # review E RE-1: the PARIS date, from UTC
         return False
     last = frappe.db.sql("select user from `tabPARIS Audit Log` where event='authority_change' and reference_doctype='PARIS Branch Authority' and reference_name=%s "
                          "order by creation desc limit 1", [a.name])

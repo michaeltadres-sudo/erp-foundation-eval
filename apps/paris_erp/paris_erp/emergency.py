@@ -22,9 +22,9 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr, get_datetime, now_datetime
+from frappe.utils import cint, cstr, now_datetime
 
-from paris_erp import audit_log
+from paris_erp import audit_log, clock
 from paris_erp.owner import owner_account, same_user
 
 DOCTYPE = "PARIS Emergency Request"
@@ -107,19 +107,26 @@ def _alert(subject, name=None):
     return sent
 
 
+def _open_deadlines():
+    """(name, status, deadline in epoch seconds) of every open request: Active -> active_until, Waiting -> expires_at (review E RE-1: real time, never the site's zone)."""
+    out = []
+    for r in frappe.db.sql("select name, status, active_until, active_until_ts, expires_at, expires_at_ts from `tabPARIS Emergency Request` "
+                           "where status in ('Active', 'Waiting')", as_dict=True):
+        out.append((r.name, r.status, clock.row_ts(r, "active_until" if r.status == "Active" else "expires_at")))
+    return out
+
+
 def _set_deadline():
-    rows = frappe.db.sql("""select min(t) from (select min(active_until) t from `tabPARIS Emergency Request` where status='Active'
-                            union all select min(expires_at) t from `tabPARIS Emergency Request` where status='Waiting') x""")
-    t = rows[0][0] if rows and rows[0][0] else None
-    frappe.cache.set_value(DEADLINE_KEY, str(t) if t else "none")       # in the SITE's time (now_datetime), never an OS timestamp: the two time zones differ
+    ts = [t for _n, _s, t in _open_deadlines() if t is not None]
+    frappe.cache.set_value(DEADLINE_KEY, repr(min(ts)) if ts else "none")      # epoch seconds (UTC): a change of the site's time zone cannot move it
 
 
 def active(switch):
     """The Active request of this switch that is still within its time, or None. (Effect of binding_off is computed from this; the mode and step-up are written.)"""
-    rows = frappe.db.sql("select name, active_until from `tabPARIS Emergency Request` where status='Active' and switch=%s order by active_until desc limit 1", (switch,), as_dict=True)
-    if rows and get_datetime(rows[0].active_until) > now_datetime():
-        return rows[0].name
-    return None
+    rows = frappe.db.sql("select name, active_until, active_until_ts from `tabPARIS Emergency Request` where status='Active' and switch=%s", (switch,), as_dict=True)
+    live = [(clock.row_ts(r, "active_until") or 0, r.name) for r in rows]
+    live = [x for x in live if x[0] > clock.ts()]
+    return max(live)[1] if live else None
 
 
 # ---------------------------------------------------------------------------------------------------------------- the effect of each switch
@@ -179,9 +186,9 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
                       details=dict(common, request=already, lowered=True, already_active=True), sensitivity="owner", outcome="allowed", rule=rule, route="bench")
         frappe.db.commit()  # nosemgrep: a bench command commits its own work
         return {"switch": name, "status": "Active", "request": already, "os_user": osu}
-    now = now_datetime()
+    now, exp = now_datetime(), clock.ts() + wait
     doc = frappe.get_doc({"doctype": DOCTYPE, "switch": name, "status": "Waiting", "reason": cstr(reason).strip()[:500], "os_user": osu, "requested_at": now,
-                          "expires_at": add_to_date(now, seconds=wait), "duration_seconds": secs})
+                          "expires_at": clock.from_ts(exp), "expires_at_ts": exp, "duration_seconds": secs})
     doc.flags.paris_emergency_write = True
     doc.flags.ignore_permissions = True
     doc.insert()
@@ -205,14 +212,46 @@ def switch(name, lower, reason=None, duration_seconds=None, wait_seconds=None, r
 
 def _activate(name, by, kid):
     doc = frappe.get_doc(DOCTYPE, name)
-    until = add_to_date(now_datetime(), seconds=cint(doc.duration_seconds) or MAX_SECONDS)
-    frappe.db.sql("update `tabPARIS Emergency Request` set status='Active', approved_by=%s, approved_kid=%s, approved_at=%s, active_until=%s where name=%s and status='Waiting'",
-                  (by, kid, now_datetime(), until, name))
+    until_ts = clock.ts() + min(MAX_SECONDS, cint(doc.duration_seconds) or MAX_SECONDS)
+    until = clock.from_ts(until_ts)              # shown in PARIS time; the code compares until_ts (real time, review E RE-1)
+    frappe.db.sql("update `tabPARIS Emergency Request` set status='Active', approved_by=%s, approved_kid=%s, approved_at=%s, active_until=%s, active_until_ts=%s "
+                  "where name=%s and status='Waiting'", (by, kid, now_datetime(), until, until_ts, name))
     state = _apply(doc.switch, True)
     _row("emergency_approved", name, f"emergency request {name} approved by {by}: {SWITCHES[doc.switch]} until {until}",
          {"switch": doc.switch, "approved_by": by, "kid": kid, "active_until": str(until), "state": state, "before": {"status": "Waiting"}, "after": {"status": "Active"}})
     _alert(f"PARIS EMERGENCY {name} IS ACTIVE: {SWITCHES[doc.switch]} until {until} (approved by {by}). It restores itself at that time.", name)
     _set_deadline()
+
+
+def desk_option():
+    """Review E RE-2 (Michael decides; prepared, not active): the owner's own desk lowering of the guard mode (WP3b, a lower_mode ticket) is outside D-066 today.
+    Bench-only site config key paris_desk_lowering: absent = the current behaviour (kept); "A" = the desk lowering is removed (every lowering is a D-066 request);
+    "B" = the desk lowering becomes an Active D-066 request at once (four hours at most, alerts to the owner and the approver, sealed rows, automatic restore)."""
+    v = cstr((frappe.conf or {}).get("paris_desk_lowering") or "").strip().upper()
+    return v if v in ("A", "B") else None
+
+
+def desk_lowering(reason):
+    """RE-2 option B: the owner's desk lowering (already authorised by limits.validate_settings: owner himself, written reason, lower_mode ticket) is recorded as an
+    Active emergency request with the D-066 limit; tick() restores it when its time runs out."""
+    from paris_erp import stepup
+
+    secs = MAX_SECONDS
+    now, until_ts = now_datetime(), clock.ts() + secs
+    by = f"owner ({frappe.session.user}) from the desk"
+    doc = frappe.get_doc({"doctype": DOCTYPE, "switch": "mode_audit", "status": "Active", "reason": cstr(reason).strip()[:500] or "the owner lowered the mode from the desk",
+                          "os_user": "(desk)", "requested_at": now, "expires_at": clock.from_ts(clock.ts()), "expires_at_ts": clock.ts(), "duration_seconds": secs,
+                          "approved_by": by, "approved_kid": stepup.proof_kid(), "approved_at": now, "active_until": clock.from_ts(until_ts), "active_until_ts": until_ts})
+    doc.flags.paris_emergency_write = True
+    doc.flags.ignore_permissions = True
+    doc.insert()
+    _row("emergency_requested", doc.name, f"emergency request {doc.name}: {SWITCHES['mode_audit']} from the desk by the owner for {secs} s",
+         {"switch": "mode_audit", "duration_seconds": secs, "desk": True, "before": {"status": None}, "after": {"status": "Active"}})
+    _row("emergency_approved", doc.name, f"emergency request {doc.name} active at once (the owner, desk): until {doc.active_until}",
+         {"switch": "mode_audit", "approved_by": by, "kid": doc.approved_kid, "active_until": str(doc.active_until), "desk": True, "before": {"status": "Waiting"}, "after": {"status": "Active"}})
+    _alert(f"PARIS EMERGENCY {doc.name} IS ACTIVE: {SWITCHES['mode_audit']} lowered from the desk by the owner until {doc.active_until}. It restores itself at that time.", doc.name)
+    _set_deadline()
+    return doc.name
 
 
 def _close(name, status, by):
@@ -260,11 +299,11 @@ def _decider():
 def approve(request=None):
     has_permission()
     who, kid = _decider()
-    rows = frappe.db.sql("select name, status, expires_at, switch from `tabPARIS Emergency Request` where name=%s for update", (cstr(request),), as_dict=True)
+    rows = frappe.db.sql("select name, status, expires_at, expires_at_ts, switch from `tabPARIS Emergency Request` where name=%s for update", (cstr(request),), as_dict=True)
     if not rows:
         frappe.throw(_("[EMERGENCY] No such request."), frappe.ValidationError)
     rec = rows[0]
-    if rec.status != "Waiting" or get_datetime(rec.expires_at) < now_datetime():
+    if rec.status != "Waiting" or (clock.row_ts(rec, "expires_at") or 0) < clock.ts():
         frappe.throw(_("[EMERGENCY] This request is {0}.").format(rec.status if rec.status != "Waiting" else "expired"), frappe.ValidationError)
     _activate(rec.name, f"{who} ({frappe.session.user})", kid)
     frappe.db.commit()  # nosemgrep: the approval, its effect and its row are one decision
@@ -303,18 +342,20 @@ def tick(force=False):
         if deadline == "none":
             return []
         try:
-            if now_datetime() < get_datetime(deadline):
+            if clock.ts() < float(deadline):
                 return []
         except Exception:  # noqa: BLE001
             pass
     done = []
-    now = now_datetime()
-    for r in frappe.db.sql("select name from `tabPARIS Emergency Request` where status='Active' and active_until <= %s", (now,), as_dict=True):
-        _close(r.name, "Restored", "automatic restore (the time ran out)")
-        done.append(r.name)
-    for r in frappe.db.sql("select name from `tabPARIS Emergency Request` where status='Waiting' and expires_at <= %s", (now,), as_dict=True):
-        _close(r.name, "Expired", "nobody approved it in time")
-        done.append(r.name)
+    now = clock.ts()
+    for name, status, t in _open_deadlines():
+        if t is None or t > now:
+            continue
+        if status == "Active":
+            _close(name, "Restored", "automatic restore (the time ran out)")
+        else:
+            _close(name, "Expired", "nobody approved it in time")
+        done.append(name)
     _set_deadline()
     if done:
         frappe.db.commit()  # nosemgrep: the restore of a protection must survive whatever the request does next

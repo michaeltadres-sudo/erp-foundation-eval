@@ -34,7 +34,9 @@ class PARISBranchAuthority(Document):
     def _server_fields(self, before, changed):
         """D-057 RA-14: enabled_by / enabled_at / last_changed_by are written by the server only (a value sent by a client is replaced), so the form never shows the owner as
         the author of someone else's change; while enabled, valid_until is required and short."""
-        from frappe.utils import add_days, getdate, now_datetime, today
+        from frappe.utils import add_days, getdate, now_datetime
+
+        from paris_erp import clock
 
         from paris_erp.audit_log import impersonator
         from paris_erp.branch import max_authority_days
@@ -49,8 +51,8 @@ class PARISBranchAuthority(Document):
         if cint(self.enabled):
             if not self.valid_until:
                 frappe.throw(_("[BAD_PAYLOAD] Valid Until is required while the authority is enabled (at most {0} days).").format(max_authority_days()))
-            start = getdate(self.enabled_at) if self.enabled_at else getdate(today())
-            if getdate(self.valid_until) < getdate(today()):
+            start = getdate(self.enabled_at) if self.enabled_at else clock.today()
+            if getdate(self.valid_until) < clock.today():
                 frappe.throw(_("[BAD_PAYLOAD] Valid Until is in the past."))
             if getdate(self.valid_until) > getdate(add_days(start, max_authority_days())):
                 frappe.throw(_("[BAD_PAYLOAD] Valid Until may be at most {0} days after the authority is enabled.").format(max_authority_days()))
