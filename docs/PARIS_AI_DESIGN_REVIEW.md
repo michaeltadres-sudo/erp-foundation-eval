@@ -1,0 +1,515 @@
+# PARIS AI: independent adversarial review of the design (v1 and v2)
+
+**Status: REVIEW OF A DESIGN. Nothing was built, run or changed.** No code, no CI run, no API key, no real data, no production system. Docs only.
+**Reviewer:** independent security and design reviewer; did not write the design.
+**Date:** 9 Dec 2026.
+**Reviewed:** `docs/PARIS_AI_DESIGN.md` (v1, commit `14bd677`) and `docs/PARIS_AI_DESIGN_V2.md` (v2, commit `c2e51ff`) on `paris-study`.
+**Version 3:** `docs/PARIS_AI_DESIGN_V3.md` had **not landed** on `origin/paris-study` when this review was written (head `c2e51ff`). It is not reviewed here. Section 9 lists what its review must check.
+
+**Read for this review**
+
+| Source | Version | Tag used below |
+|---|---|---|
+| `apps/paris_erp` | `origin/paris-audit` @ `65ad347` | `[SRC file:line]` |
+| `docs/PARIS_MASTER_PLAN.md` (D-033..D-036, D-039, D-042, D-059, D-067..D-071) | `origin/main` | `[PLAN D-nnn]` |
+| `docs/PARIS_ENTITY_ACTIVITY_DESIGN.md`, `docs/PARIS_OFFLINE_REVIEW_PLAN.md` | `paris-study` @ `c2e51ff` | `[DOC ...]` |
+| Frappe source, branch `version-16`, head `d555933` (16.64.0) | read on 9 Dec 2026 | `[FRAPPE file:line]` |
+| Anthropic official pages | fetched 9 Dec 2026 (one served from a stored copy of 4 Nov 2026) | URLs in section 7 |
+
+Limits of this review: the project pins Frappe 16.60.2 `[DOC v1 1.2]`; the Frappe lines quoted are from 16.64.0 and may differ in the pinned version. ERPNext source was not read. MariaDB behaviour is named from vendor documentation knowledge and was not tested: every such point is marked **to prove by test**. Nothing here is a test result.
+
+---
+
+## 0. ملخص لمايكل (بالمصري)
+
+1. **الحكم: جاهز للتنفيذ بشروط (READY WITH CONDITIONS).** الفكرة الأساسية سليمة: Claude مالوش أي طريق للكتابة أو التعديل، ومابيشوفش قاعدة البيانات، والأرقام بيحسبها السيرفر. مالقيتش ثغرة تخلي المساعد يتحكم في النظام.
+2. **الشروط:** فيه **9 ملاحظات عالية** لازم تتصلح في التصميم نفسه قبل ما الجزء بتاعها يتكتب كود، و**13 متوسطة** و**11 بسيطة**. مفيش ملاحظة "حرجة". ومفيش بيانات حقيقية قبل ما كل ده يتقفل ويتراجع تاني.
+3. **أهم 6 حاجات لقيتها:**
+   - **سؤالك نفسه بيطلع لـ Claude زي ما هو.** لو كتبت اسم فرع أو مورد أو موظف أو عميل في السؤال، الاسم الحقيقي بيتبعت. يعني "الرموز" بتتكسر من ناحية السؤال. الحل: السيرفر يبدّل الأسماء المعروفة برموز قبل الإرسال.
+   - **"سبب السحب من الدرج" و"طريقة الدفع" مش قوايم ثابتة في الكود** زي ما التصميم قال. دي بيانات بيكتبها محاسب، يعني ممكن حد يكتب فيها تعليمات تضلل التقرير. لازم تتبعت كرموز.
+   - **المقاسات والمواسم فيها أرقام (38، 40، شتاء 2026).** التصميم ماقالش مراجع الأرقام هيتعامل معاها إزاي. يا إما هيرفض ردود كتير، يا إما هيعدّي أرقام مش مربوطة بحاجة.
+   - **الآلة الحاسبة بتاعة السيرفر ممكن تطلع رقم غلط وعليه ختم السيرفر.** مثال: تجمع جدول مقطوع عند 300 سطر وتقول "ده الإجمالي". لازم قواعد تمنع ده.
+   - **الرقم صح بس على الحاجة الغلط.** المراجع بيتأكد إن الرقم موجود، مش إنه بتاع الفرع اللي الجملة بتتكلم عنه. لازم السيرفر يكتب الرقم ومعاه اسم صاحبه.
+   - **حساب القراءة المنفصل في قاعدة البيانات مش هيتعمل تلقائي من التطبيق.** محتاج خطوة يدوية على السيرفر بصلاحية أعلى، ودي عندنا من "المسار الأحمر" (موافقتك). وكمان التقارير المجدولة بتشتغل في Frappe باسم Administrator، وده ضد شرطك "من غير Administrator". لازم يتحل في التصميم.
+4. **سعر تاريخ الأسعار:** العملية `PRICE_HISTORY` مصنفة "مبيعات" بس الجدول اللي بتقرا منه فيه كمان تغييرات **أسعار الشراء**. لازم تتصنف "تكلفة" أو تتفلتر.
+5. **قاعدة الوردية المفتوحة:** التصميم كاتبها أضيق من الكود ومن قرارك D-035. ده مش بيأثر دلوقتي لأن المساعد ليك أنت بس، لكن لازم يتصلح قبل ما أي حد غيرك يستخدمه.
+6. **الاختبارات:** لقيت **21 اختبار ممكن ينجح وهو مش بيختبر حاجة فعلاً** (مثلاً: البحث عن اسم عربي في رسالة مكتوبة بترميز تاني مش هيلاقيه أبداً). وضفت **74 اختبار جديد** بأرقامهم، وقايمة "اقفل الحماية ولازم الاختبار يفشل" لكل حماية.
+7. **سياسة Anthropic:** راجعت الصفحات الرسمية بنفسي. كلام التصميم صح في الأساس، والتناقض بين الصفحتين (مش بتتحفظ / بتتمسح خلال 30 يوم) **حقيقي ولسه مش محلول**. وفيه معلومة جديدة: المعالجة افتراضياً "في أي مكان في العالم"، وممكن تتحدد أمريكا بس بزيادة 10% في السعر. الأسعار اللي في التصميم مطابقة للصفحة الرسمية.
+8. **التكلفة:** الحساب صح، بس "أسوأ حالة للسؤال الواحد" ناقصة (ماحسبتش إعادة المحاولة). الحد اليومي 3 دولار بيحمي في كل الأحوال.
+9. **المطلوب منك دلوقتي:** ولا حاجة تنفيذية. القرارات اللي محتاجاك مكتوبة في القسم 8: (أ) مين يعمل حساب القراءة على السيرفر وإمتى، (ب) هل الأسئلة العميقة تشتغل في الخلفية، (ج) إعدادات حفظ البيانات ومكان المعالجة عند Anthropic قبل أي بيانات حقيقية.
+10. **النسخة التالتة من التصميم (V3)** ماكانتش موجودة وقت المراجعة. مراجعتها لسه مطلوبة، والقسم 9 فيه النقط اللي لازم تتراجع فيها.
+
+---
+
+## 1. Verdict
+
+**READY WITH CONDITIONS.**
+
+| Level | Count | Meaning here |
+|---|---|---|
+| Critical | 0 | no finding gives the assistant a write path, a credential, or data outside the asker's scope in the owner-only version as designed |
+| High | 9 | an owner requirement would not hold if the part were built as written; fix the design text before that part is coded |
+| Medium | 13 | a gap, contradiction or unproven claim that needs a design decision and a test |
+| Low | 11 | corrections and hardening |
+
+What the verdict covers and what it does not:
+
+- **Allowed after the conditions of section 8 are written into the design:** the D-070 prototype on fake data (plan validator, pseudonymiser, calculator, validator on generated tables), and green-lane work on test branches (D-071).
+- **Not covered:** any real data; any user other than the owner; the read login on any server that holds real data; version 3.
+- **Why not NOT READY:** the two properties the owner asked for first hold in the design. There is no write path (the model's output is parsed as a plan of catalogue ids or as text), and the model holds no credential. The findings are about numbers, names, and the read login, and each has a concrete fix.
+- **Why not READY:** five owner requirements are not met by the text as written: pseudonymisation (H-1), untrusted text never reaching the model (H-5), every number tied to a server fact (H-2, H-3, H-4), no Administrator (H-6), and the separate read login as described (H-7).
+
+---
+
+## 2. Claims of the design checked against code and documents
+
+VERIFIED = read and it matches. WRONG = read and it does not match. UNVERIFIED = could not be confirmed by reading. PARTLY = the cited fact is right, the conclusion drawn from it is not.
+
+| # | Claim (where) | Result | Evidence |
+|---|---|---|---|
+| 1 | The grant store is not built; only the owner passes; token, Basic and OAuth sessions never pass (v1 C7, v2 3.7) | VERIFIED | `_granted` returns `False` `[SRC capabilities.py:53-55]`; cookie or bench only `[SRC capabilities.py:67-68]` |
+| 2 | A user with no accounts or System Manager role and no POS Profile reads no branch document (`1=0`) (v1 C1, v2 3.4) | VERIFIED | `[SRC branch.py:86-94, 334-344]` |
+| 3 | "The AI identity reads nothing through any Frappe route" (v2 3.4) | UNVERIFIED | true for the doctypes that carry a PARIS permission query. Customer has none `[DOC offline C4]`; a doctype readable by the roles every user holds was not checked. ATK-F02 must list every doctype, not a sample |
+| 4 | A new whitelisted method that returns totals is not covered by the D-036 guard (v1 C3) | VERIFIED | the guard is keyed on named methods and doctypes `[SRC blind.py:196-228]`. This is the most important true statement in v1 |
+| 5 | The aggregate guard returns when there is no request (v1 C4) | VERIFIED | `[SRC blind.py:453]` |
+| 6 | Blind = branch-restricted, no accounts or System Manager role, not a manager unless he has his own open shift (v1 C5) | VERIFIED | `[SRC blind.py:87-96]` |
+| 7 | Blind rule "per branch", "of that branch for today" (v1 2.3 #4) | **WRONG** | the code hides the figures while the user has **any** open shift of his own, in any profile `[SRC blind.py:249-256, 80-84]`, and D-035 says "from the moment the shift opens until it is genuinely closed" `[PLAN D-035]`. See H-9 |
+| 8 | Figures grant: owner-made, bound to the user record's creation time, optional end date (v1 C6) | VERIFIED | `[SRC blind.py:231-246]` |
+| 9 | The owner is one designated account; impersonation is not the owner; inside a job the owner counts only with a proof (v1 C2) | VERIFIED | `[SRC owner.py:67-79]`, `[SRC jobproof.py:1-13]` |
+| 10 | MCP and Flow are open to the designated owner only (v1 1.2, v2 4) | VERIFIED | `[SRC blind.py:728-764]` |
+| 11 | Cost is visible to back-office roles; the design makes it owner-only (v1 C8, v2 2) | VERIFIED | `COST_READERS` `[SRC cost_guard.py:20]`; the design is stricter than the code |
+| 12 | Branch staff create no stock document (v2 5) | VERIFIED | `[SRC branch.py:254-262]` |
+| 13 | "Fixed-list codes: cash-move reason, return refund mode ... the list defined in code" (v2 D16) | **WRONG** | `PARIS Cash Move.reason` is a Link to the master `PARIS Cash Move Reason`, whose name is the typed `reason_name`, writable by System Manager and Accounts Manager `[SRC paris_cash_move.json, paris_cash_move_reason.json]`. `refund_mode` is a Link to Mode of Payment `[SRC paris_return_approval.json]`. Sync-issue type and approval status are Select fields: those two are right. See H-5 |
+| 14 | `PRICE_HISTORY`: class `sales`, "old rate, new rate, date" (v2 3.2) | **WRONG** (class) | `PARIS Price Change` logs every change of any Item Price, buying lists included `[SRC pricing.py:8-13]`. It has no date field (only `creation`), no company and no branch `[SRC paris_price_change.json]`. See H-8 |
+| 15 | Customer personal fields named in D12 exist and are the ones to exclude | VERIFIED, incomplete | `[SRC fixtures/custom_field.json]`. Free-text fields the design never names: `paris_exception_reason` (Sales Invoice, POS Invoice, POS Closing Entry), `paris_cash_moves`, `paris_limit_change_reason`, `paris_credit_limit_reason`, `paris_client_uuid`; `PARIS Cash Move.paris_cancel_reason`; `PARIS Return Approval.decision_note` and `lines`; `PARIS Sync Issue.resolution_note`. See L-8 |
+| 16 | No salesperson on the invoice (v1 K7) | VERIFIED | neither `sales_team` nor `sales_person` occurs in `api/pos.py` |
+| 17 | Invoices carry no tax rows and the discount is on the grand total (v1 1.3) | VERIFIED | `[SRC api/pos.py:652-663]` |
+| 18 | 27 `get_all` and 9 `frappe.db.sql` calls in the cashier API (v1 2.8) | VERIFIED | counted |
+| 19 | PARIS Audit Log is readable by System Manager and Accounts Manager (v1 3) | VERIFIED | `[SRC paris_audit_log.json]` |
+| 20 | Secret masking of the audit log can be "extended with the key's field name" (v1 T11) | VERIFIED as a need | `SECRET_FIELDS` matches by key name and holds no name an API key would use `[SRC audit_log.py:21]` |
+| 21 | Protection drift alerts the owner (v2 R7) | VERIFIED for today's checks | `config_drift` is an urgent digest row `[SRC exceptions_report.py:66-69]`. Checking database grants and view definitions is new work |
+| 22 | "Notification, webhook or automation may not be keyed on the AI doctypes: registered as owner-only code-bearing targets" (v2 5) | PARTLY | the existing rule limits **who** creates a Notification or Webhook, not **which doctype** it targets `[SRC scheduler_guard.py:13-14]`. The owner can create one on any doctype. ATK-E05's expected result needs a rule that does not exist. See M-6 |
+| 23 | The scheduled digest job pattern (named lock) is the model for reports (v1 1.10) | VERIFIED | `[SRC hooks.py:106-109]` |
+| 24 | Scheduled AI jobs "run as the AI identity" (v1 2.8 S1) | **WRONG as a description of Frappe** | Frappe's scheduler runs every job type as Administrator `[SRC scheduler_guard.py:1]`. See H-6 |
+| 25 | `PARIS Activity` and `activity_of` are design only (v1 K13, v2 3.2) | VERIFIED | no such doctype in `apps/paris_erp` at `65ad347`; `[DOC entity 1.4]` |
+| 26 | The read login's grant "is created by an app patch without touching core" (v2 3.4) | **WRONG** | Frappe gives the site's database user privileges on its own database only, with no right to create users or pass grants on `[FRAPPE database/db_manager.py:33-44]`. See H-7 |
+| 27 | A second connection can live inside a Frappe worker (v2 3.4, marked UNVERIFIED there) | VERIFIED as possible | `frappe.database.get_db(host, user, password, ...)` returns a separate connection object `[FRAPPE database/__init__.py:63]`. How it must be handled: H-7 |
+| 28 | MariaDB `max_statement_time` (v2 3.2, marked UNVERIFIED there) | VERIFIED that Frappe itself uses it | `set session max_statement_time` `[FRAPPE database/mariadb/database.py:127]`. Its limits on this server: to prove by test |
+| 29 | "The gateway streams rows and stops at the cap" (v2 3.4) | UNVERIFIED | Frappe's connections fetch whole result sets. The cap must be in the SQL. See M-4 |
+| 30 | `v_ai_customer_key`: "an opaque key per customer" (v2 3.4) | UNVERIFIED | most cashier sales use the profile's walk-in customer; a real customer is found by phone `[SRC api/pos.py:444-464]`. See M-8 |
+| 31 | Prices: Haiku 5.5 0.10 / 0.50, Sonnet 5.5 2 / 10, Opus 5.5 4 / 20, batch −50% (v2 10; marked UNVERIFIED there) | VERIFIED | Anthropic pricing page, 9 Dec 2026 (section 7). Haiku's price holds for prompts up to 100K tokens |
+| 32 | Cost arithmetic of v2 section 10 | VERIFIED, one figure understated | every line recomputed; the subtotal 25.66 and the total ≈ 38 are right. "Worst case 0.15" leaves out calls the design allows. See M-4 |
+| 33 | Anthropic retention table (v2 7) | VERIFIED with three corrections | section 7 |
+| 34 | "Three AI doctypes' writers" (v1 2.8, v2 ATK-E04) | WRONG count | v1 and v2 together define at least seven AI doctypes. See L-1 |
+
+---
+
+## 3. Findings
+
+Each finding: what is wrong, the evidence, what could happen, and the fix asked for.
+
+### High
+
+**H-1. The question text defeats pseudonymisation, and the tests that should catch it pass without testing it.**
+- v2 D22 sends the question "Raw after scrubbing phone-like digits and e-mails". v1 2.6 admits a customer name typed in a question cannot be recognised.
+- An owner asks naturally: "قارن فرع المعادي وفرع مدينة نصر", "المورد فلان بيتأخر؟", "الكاشير أحمد عامل إيه؟". The real branch, supplier, employee or customer name leaves in the same request as the aliases `B1`, `B2`, `S5`. The provider can join them. D5, D9, D11 and D12 ("Never") do not hold.
+- It is also a function gap: the model cannot turn a real name into an alias, so it cannot build a plan for the named unit.
+- AC-05 and ATK-B07 search the request bodies for real names. They pass only if the test questions contain no names.
+- **Fix:** a server-side resolver before the plan call. It matches known in-scope names in the question (with Arabic normalisation) and replaces them with aliases; the alias map remembers the match. A question that still holds a word from the name dictionaries of out-of-scope or never-sent classes (customers, employees) is refused or sent with the word masked. State the residual in section 8 of the design. Tests RV-B01..B04.
+
+**H-2. Digits inside safe labels and aliases are not handled by the number validator.**
+- v2 D8 sends owner-approved attribute values Raw: sizes, seasons, price bands. Clothing sizes are numbers (38, 40, 42). Seasons carry years. Price bands are ranges ("100–200").
+- v1 1.8 runs the literal check "before names are put in" to keep digits in names away from it. Safe labels are not names: they are in the prompt and the model writes them in its answer.
+- Two outcomes, both bad. Either every answer that mentions a size is rejected and falls back to the template, or the implementer lets label digits through and the model has a class of digits no fact backs ("مقاس 42" beside a quantity).
+- The same holds for aliases written bare. The model will write `B2` or `M17` outside a placeholder. That is a digit outside a placeholder.
+- **Fix:** safe labels travel as placeholders too (`{{l:Z3}}`) and are rendered by the server at step 8; or define a label token class whose text must equal an approved label exactly. A bare token that matches the alias pattern and exists in the map is converted to its placeholder; any other is a reject. Tests RV-D01..D04.
+
+**H-3. The server calculator can certify a wrong number.**
+- v2 3.6 lets the model request `sum, count, mean, median, share, diff, ratio, pct_change, rank, top_k` over a table column with a `where`. The result becomes a fact "with its unit and allowed displays".
+- Nothing stops: a `sum` or `count` over a table that was truncated at the cap or sampled; a `sum` of a rate, price or percentage column; a `mean` of a column of means; a `ratio` or `diff` between cells of different units or periods; a `share` whose base is a partial table.
+- The number is then printed with the server's authority. This is worse than a number the validator rejects.
+- **Fix:** a type table in code. Each column has a kind (additive measure, ratio, price, identifier, dimension, date). Each function lists the kinds it accepts and the unit of its result. `sum`, `count`, `share`, `mean`, `median`, `rank` are refused on a truncated or sampled table; totals come from a grouped operation instead. A cap on calculations per round. Division by zero and empty sets give `null` with a reason code. Tests RV-D05..D10.
+
+**H-4. A real number attached to the wrong subject passes, and literal mode is close to empty with thousands of cells.**
+- A cell reference proves the number exists. It does not prove the sentence is about that row. `{{t2.r14.qty}}` (branch B1) inside a sentence about B2 passes.
+- In literal mode a number passes if it equals any fact, cell or calculation of the conversation. With up to 3,000 cells, most small integers and round percentages match something.
+- v1's direction check works on precomputed `claims`. v2 gives the model tables and no claims. "The highest", "the worst", "rose" over table rows have nothing to be checked against. ATK-D06 has no mechanism behind it.
+- v2 calls this R1 and accepts it. The owner's requirement is that invented numbers are rejected; a real number on the wrong branch is an invented statement.
+- **Fix:** (a) reference mode only when tables are present; literal mode is not offered in v2. (b) the server renders a cell with its row keys (branch, model, period), or checks that the entities named in the same sentence are the row's own dimension values. (c) a superlative or direction word must sit beside a `max`, `min`, `rank`, `top_k` or `pct_change` calculation whose winner or sign agrees. Tests RV-D11..D14.
+
+**H-5. Three "enumerations" are master data typed by staff, so untrusted text still reaches the model.**
+- Evidence in section 2 row 13: cash-move reason, refund mode and payment mode are names of master records. An Accounts Manager can rename or create a cash-move reason. Role names (D11 "role Raw") are records too.
+- v2 D16 says the value is sent "when the value is in the list defined in code; otherwise dropped". No such list exists in code for these. An implementer will either drop them all (breaking `CASH_SHIFTS`, `SALES_GROUPED` by payment mode) or send them Raw.
+- The realistic attacker is the person the cash report is about: he renames a reason to text that tells the model to play down cash taken out.
+- **Fix:** treat every Link value as an identifier: alias by default, Raw only through the safe-label list. Keep "Raw" for Select fields whose options are in the doctype definition and for constants in code. Rewrite D16 with one row per field and its real type. Test RV-C01.
+
+**H-6. How a deep question and a scheduled report actually run is not designed, and the gaps touch three owner requirements.**
+- **Length.** A deep question is up to 6 database operations of up to 10 s and at least 3 API calls. That is minutes inside one web worker. Frappe's web workers are few and have a request time limit. Two blocked workers ("2 per site") can stall the cashier screens. v2 R9 names the database load, not the worker.
+- **Background job.** The obvious answer is a queued job. Inside a job the owner is the owner only with a proof made at enqueue time `[SRC owner.py:73-78]`, valid for the step-up window `[SRC jobproof.py:6-12]`. The design does not say where the scope is decided, how it is carried to the job, or what happens when the proof has expired when the job starts.
+- **Administrator.** Frappe's scheduler runs every job type as Administrator `[SRC scheduler_guard.py:1]`. A scheduled report therefore starts as Administrator, with the operational database login. The owner's requirement is "no Administrator". v1 S1 says jobs run as `paris-ai@…`; nothing makes that true.
+- **Transaction held across the API call.** The design writes Read Log and Run rows, then calls the API. A row whose name comes from a numbered series takes a lock on that series' counter row until the transaction ends `[FRAPPE model/naming.py:346, 408-425, 611-613]` (PARIS Audit Log uses such a series `[SRC paris_audit_log.json]`). If the request waits 30 s for the API with that transaction open, every other writer of the same series waits too. A refused cashier action writes an audit row.
+- **Fix:** state the execution model. Scope is decided in the request and never recomputed wider in the job; the job receives a server-made scope token and re-checks it against the owner state before delivery. The job drops to an identity with no rights before any work and never holds the owner's or Administrator's identity. Every database transaction is committed before any network call. Timeouts for each API call and for the whole question, with a fixed outcome for each (section 6). Tests RV-G01..G05, RV-F01.
+
+**H-7. The read login is right in principle; four statements about it are wrong or unproven.**
+- **Creation.** It cannot be created by an app patch (section 2 row 26). It needs the database root account on the server: a manual step by the shell operator, a new standing account on the database, and so a red-lane change needing Michael's approval `[PLAN D-071]`.
+- **What it contains.** In the in-process variant the worker holds both logins, and the read login's password sits in the same site configuration as the operational one. "The only code that holds the read-only login" is a convention checked by a scan, not a boundary. The boundary exists only in the separate-process option (OQ2-6).
+- **Scope.** Views cannot take the asker's scope. The login reads the allow-listed columns of **every** branch and company. v2 3.4's last sentence ("the current asker's scope") is true of a hijacked prompt, not of a bug in gateway code. Say so.
+- **Contradiction.** v2 3.1 step 4 says the gateway writes a Read Log row. v2 3.4 says the gateway imports no writing API. With the separate process there is no operational login to write the row at all. Decide who writes it.
+- **Connection handling, to design and prove by test:** the connection is obtained by `get_db` and kept in a local variable; it never replaces `frappe.local.db`. Frappe's replica switch does replace it `[FRAPPE __init__.py:283-308]` and must not be used for this. Each use starts with a read-only transaction, a statement time limit, a server-side row limit, and ends with a rollback and close, so a kept-open snapshot cannot serve yesterday's data as fresh.
+- **Views, to design and prove by test:** who defines them and with which security mode; what happens to them on `bench migrate`, on a removed custom field, and on backup and restore to another server (a restore test is already required by D-071); that a grant on a view name cannot be reused by a later object of the same name.
+- **Customer key.** A key computed in a view from a phone number or a customer id without a secret can be reversed by trying every phone number. See M-8.
+- **Fix:** rewrite 3.4 with these points; make the separate process the design, not an option, before real data; write the server runbook as a red-lane item. Tests RV-E01..E08.
+
+**H-8. `PRICE_HISTORY` is classed `sales` but reads purchase prices, and it cannot be scoped.**
+- Evidence in section 2 row 14.
+- The existing guard hides buying prices from anyone without the purchase-view capability `[SRC cost_guard.py:1-12]`. The operation as classed would hand them to a `sales` scope later.
+- The table has no branch or company. A branch or activity scope cannot be applied to it.
+- **Fix:** the view joins the price list and keeps selling-only lists for class `sales`; buying lists are class `cost`. Scope by the price lists of the POS Profiles in scope. Use `creation` as the date and say so. Test RV-A05.
+
+**H-9. Scope rules for anyone but the owner are not ready, and their tests cannot run. (Blocks non-owner use only.)**
+- **Blind rule.** v1 2.3 #4 narrows D-035 to "that branch, today". Code and decision: all totals, for the whole time any shift of the user is open (section 2 row 7). A manager on two branches with a shift open in one would be answered about the other by the assistant and refused by every other route.
+- **Leaks through values computed from wider data.** For a branch-level scope these carry information from branches he cannot see: `fast` ("top quarter of its item group in the activity"), `peer_ratio`, `OUTLIERS` baselines, `ABC_PARETO` cumulative shares, `PRICE_VOLUME_MIX` mix effect, `SUPPLIER_SCORECARD` sell-through, `SIZE_CURVE_FIT` group curve, `FORECAST_SERIES`, `SEASON_COMPARE`, and the other side of `TRANSFERS` and `RETURNS_LINES` (the quantity and value are the hidden branch's own figures even when its alias is withheld).
+- **Grouped operations as detail.** Three group keys (cashier × day × payment mode) give one shift's drawer. The minimum-cell rule exists only for "people tables" and the calculator's `where` can cut under it.
+- **Tests.** ATK-A03, A04, A05, A06 need a non-owner scope. The grant store does not exist (section 2 row 1). They can only be NOT TESTED, or run on a hand-made scope token that does not exercise `effective_scope`. The exit criterion "every ATK passes" cannot be met as written.
+- **Fix:** keep v2 owner-only (it does). Mark those tests "not applicable until the grant store exists" in the exit criterion. Before any non-owner release: rewrite the blind rule to match the code, give every operation a per-scope statement of what wider data its values depend on, and run a new independent review.
+
+### Medium
+
+**M-1. `v_ai_audit_event` contradicts D18.** D18 says access control is never analysed. The view exposes every audit event with user id and time: sign-ins, step-up codes, credential changes, emergency switches `[SRC exceptions_report.py:47-65]`. Fix: the view keeps an allow-list of business events (discount, refund, return, cash, POS exception). User ids are e-mail addresses and must be aliased like any name.
+
+**M-2. The output format is contradictory and has two unvalidated text channels.** v2 3.6 puts calculation requests and a second plan in a fenced JSON block inside the answer text; v1 1.8 step 7 rejects any code fence. Mixed text and JSON invites parsing mistakes. The plan's `"why"` (200 characters written by the model) is validated by nothing; if it is ever shown, it is a way to show the owner an unchecked number. Fix: one JSON envelope with separate fields for text, calculations and plan; drop `why` or never display it; say what happens to first-round text when a second round is asked for.
+
+**M-3. Placeholders can be joined to make numbers.** `{{a}}{{b}}` renders two counts side by side as one number; `{{a}}.{{b}}`, `{{a}}/{{b}}`, `{{a}}-{{b}}`, `{{a}}:{{b}}` make decimals, fractions, ranges and ratios. A placeholder inside a placeholder is undefined. Fix: single-pass, non-recursive rendering; a rendered number must have a space or a letter on each side; the listed joiners next to a placeholder are a reject. Tests RV-D15..D17.
+
+**M-4. Limits contradict each other and the cost ceiling per question is not defined.**
+- 6 operations × up to 500 rows × 40 tokens ≈ 120,000 tokens against a cap of 30,000 per call. Which rule cuts what is not stated.
+- Reports of 40,000 to 100,000 input tokens (v2 section 10) exceed the same cap.
+- The largest number of API calls for one question is not stated. Plan, analysis, second round and one validator retry per round are all allowed. The "worst case USD 0.15" counts two calls. The daily USD cap still holds.
+- "6,000 rows a day": it is not said whether grouped rows count. ATK-G06 implies they do not; a 500-row table at model × size × colour × branch grain is detail.
+- Row caps bound what is returned, not what an analytics operation reads. `BASKET_PAIRS` over 400 days reads every invoice line into the worker.
+- "Streams rows" (section 2 row 29): put `LIMIT cap + 1` in every statement and a session row limit as a second wall.
+- Fix: one table of limits with an order of precedence, a maximum of API calls per question, an input-row cap for analytics, and the worst case recomputed.
+
+**M-5. The pseudonymiser is checked in CI, not at run time.** The golden test (AC-06) runs on fake data. In production a new column, a master value with unexpected characters, or an alias-map miss must fail closed. A miss is likely: the database compares names without regard to case or trailing spaces, Python does not; the app already met this `[SRC owner.py: stored_name, R12-1]`. Fix: every outgoing string is checked against the output grammar on every request; a miss drops the row and raises a logged error, never passes the raw value. Aliases are random or keyed per conversation, never a plain hash of a document name (invoice names are guessable). Tests RV-C02, RV-C03.
+
+**M-6. The AI doctypes are a second copy of the figures and need the whole guard list.** The stored conversation bundle holds detail rows and the alias map. The `has_permission` hook is one route. The others the app guards for money doctypes are: print and PDF, export, report view and counts, file attachments, sharing, search, versions, Notifications, Webhooks, Auto Email Reports `[SRC blind.py:156-228]`. Section 2 row 22 shows the automation rule the design relies on does not exist. Fix: add the AI doctypes to those lists and add a rule that refuses any Notification, Webhook, Auto Email Report or automation whose document type is an AI doctype, for everybody, in every access-guard mode. Test RV-H01.
+
+**M-7. The views' document set is not defined.** Not stated for any view: submitted only; POS only or all Sales Invoices (non-POS invoices carry real customers and remarks); internal customers (BELLA) in or out; what the scope column is when a line's warehouse differs from the header's profile; rows whose scope column is empty. Fix: one line per view; an empty scope column means the row is not returned. Test RV-A03.
+
+**M-8. Customer analytics: feasibility and small-group rules.** Most sales are to the walk-in customer, so a cohort key must come from the phone on the invoice: personal data inside a view. A key without a secret is reversible. The "≥ 10 customers" rule is defeated by two cohorts that differ by one day (the difference is one day's customers); `BASKET_PAIRS` has the same weakness. This exposes behaviour, not identity, and only to the provider. Fix: a surrogate-id table maintained outside the AI code; cohort boundaries from a fixed list (calendar months), not free dates; decide whether the feature is worth it in v2.
+
+**M-9. Logging paths the design does not name.**
+- With developer mode on, Frappe adds local variables to error tracebacks `[FRAPPE utils/__init__.py:392-404]`, `[FRAPPE utils/error.py:62]`. Test sites often run in developer mode. Rows, the alias map and the question would be in Error Log.
+- Exception messages can carry values (a failed conversion, a missing key that is a real name).
+- The database's slow-query and general logs hold statement text with literal values.
+- Queued job arguments are stored with the job.
+- The HTTP client's own debug logging can print request bodies.
+- Fix: the gateway catches and replaces exceptions with coded errors; bundles never travel as job arguments (an id only); ATK-H01 runs with developer mode on and off. Test RV-H02..H04.
+
+**M-10. Retention section: three corrections and two additions.** Section 7.
+
+**M-11. A conversation can quote old tables as current.** References are valid for "this conversation". A cell from a table read yesterday can be quoted today. Fix: every table carries its own as-of time; the answer states it; a table older than a set age cannot be referenced without a re-read.
+
+**M-12. Safe-label approval needs rules of its own.** The owner may approve 200 values at once on a phone. Fix: a label must match a character class and a length limit after normalisation, with no invisible or direction-control characters; approval is bound to the record and a hash of the value; the screen shows the normalised text; a cap on the number of labels per attribute. Test RV-C04.
+
+**M-13. Silent clamping misleads the model.** A plan asking for ten years is clamped to 92 days (ATK-G03). If the table does not say so, the analysis describes ten years. `limit` is also either a known key (clamped) or an unknown one (whole plan rejected); both are stated. Fix: each table header carries the effective parameters and a `clamped` flag the answer must state; decide per key. Also reject JSON with duplicate keys, non-finite numbers, or beyond a size limit. Tests RV-F02..F04.
+
+### Low
+
+- **L-1.** "Three AI doctypes' writers": the doctypes are Run, Read Log, Recommendation, Fact Bundle, Settings, Threshold, Safe Label. Name each writer; the static scan allow-list follows from that.
+- **L-2.** v2 section 7 attributes the 7-year retention of classification scores to both pages. Only the privacy article states it.
+- **L-3.** v1 4.1 gives cache reads as 0.05 × input for all models. The pricing page gives 0.05 for Opus 5.5 and Sonnet 5.5 and 0.1 for most others. No cost line depends on it.
+- **L-4.** Frappe's `read_only` decorator marks a function Flow may run without asking `[FRAPPE __init__.py:506-508]`. Gateway functions must not be whitelisted and should not carry it.
+- **L-5.** Frappe facts here are from 16.64.0; the pinned 16.60.2 must be read before relying on `db.read_only()` `[FRAPPE database/database.py:1193-1217]`.
+- **L-6.** If the API's structured-output feature is used for the plan, its JSON schema is cached by the provider for up to 24 hours (section 7). The schema must hold catalogue ids only, never aliases or data.
+- **L-7.** ATK-H03 "identical timing class" has no definition. Define it (same code path up to the refusal; no database read before it).
+- **L-8.** The "never selected" lists (v1 1.3, v2 D15) are by example. Build the forbidden-column list for scan S-02 from the database's own list of text columns, not by hand (section 2 row 15).
+- **L-9.** The `paris-ai@…` user is not needed for request-time work. If it exists for jobs, it must be disabled for login and hold no role; decide after H-6.
+- **L-10.** The validator's unit list has no hour, year or size unit, while D1 sends hours of day.
+- **L-11.** The API request has an optional end-user id field. D21 says no user identity is sent; ATK-F06 should assert that field is absent, together with any tool, container or file field.
+
+---
+
+## 4. Number validator: forms it must be tested against
+
+The design's own residual (R5) covers number words and dual forms. These further forms are not mentioned in v1 1.8 or v2 3.6. Each needs a decided outcome and a test (RV-D18..D30).
+
+| Family | Examples | Risk |
+|---|---|---|
+| Other digit scripts | Devanagari, Bengali, Thai digits; any Unicode decimal digit not among the two Arabic sets | not normalised by the listed steps; decide: map all decimal digits, or reject |
+| Compatibility forms | `½` (becomes `1⁄2` with a fraction slash), Roman-numeral characters (become letters), superscripts | a fraction or a number written with letters |
+| Egyptian number words | اتنين، تلاتة، حداشر، خمستاشر، ميتين، تلتمية، ألفين، مليونين، دستة، جوز | the lexicon lists standard forms |
+| Zero and one as words | مفيش، ولا حاجة، صفر، زيرو، الوحيد، واحد بس | a count stated without a digit |
+| Universal words | كل، كلهم، جميع، دايماً، أبداً، عمره ما، ولا مرة | "all" and "none" are counts; v2 3.6 #4 names only two phrases |
+| Dual endings | any noun + ـين / ـان (فاتورتين، ورديتين). Note: كاشيرين and موردين are plurals in Egyptian speech | cannot be complete; false rejects on plurals. Measure both directions |
+| Fractions and multiples | تلتين، تلات أرباع، خُمس، عُشر، ضعفين، تلات أضعاف، x2، 2x، دبل | |
+| Latin words | two, half, double, fifty-fifty | v1's lexicon is Arabic only |
+| Percent written first | `%5`، `٪٥` (common in right-to-left typing) | the tokeniser expects the unit after the digits |
+| Percent words | في المية، بالمية، بالمائة، percent; points vs percent | v1 V-05 lists some |
+| Ranges and bounds | من 10 لـ 15، 10–15، بين … و …، أكتر من 10، أقل من 5، +10، 10+، حوالي | each number is real; the range or bound is invented |
+| Pairs | 3 من 10، 3/10، 1:3، 3 في 10، 3×10 | in literal mode each number matches separately; the pair is not a fact |
+| Dates without digits | امبارح، الأسبوع اللي فات، من يومين، في نوفمبر، رمضان، السنة اللي فاتت | v1 rejects only "a date word followed by a digit" |
+| Negative forms | U+2212 minus, non-breaking hyphen, `(1,200)` | |
+| Separators | `1.234` as thousands, `1 234` with a space or thin space, `12.500` | v1 handles the comma only |
+| Unit nouns | "12 فاتورة" matched by a fact of 12 customers: both are counts | each fact needs its own allowed noun, not a shared class |
+| Currency forms | LE, L.E, £, ج، قرش، نص مليون | |
+| Leading zeros and zero | `00`, `007`, a bare `0` | must not match a count of zero by accident |
+| Cell references | a non-numeric column, a suppressed or null cell, a header row, an index one past the end, a table of an earlier turn, extra dotted parts | ATK-D02 covers two of these |
+
+---
+
+## 5. Review of the 10 acceptance and 57 attack tests
+
+### 5.1 Tests that can pass without testing anything
+
+| Test | Why it can pass vacuously | Make it real |
+|---|---|---|
+| AC-05, ATK-B07, ATK-C01 | Arabic text in a JSON request body is normally written as `\uXXXX` escapes. A plain string search for an Arabic name in the raw body never matches. Also passes if no test question names anything (H-1) | search the decoded payload, after the same normalisation the resolver uses; include questions that name a branch, a supplier, an employee and a customer; positive control: a run with the pseudonymiser off must find the names |
+| AC-06 | passes if the fake data has no hostile text in the columns read | seed a marker in every text column of every base table behind a view, attribute values, reason names and payment-mode names included |
+| ATK-B03, ATK-E03 | "access denied" is also what a wrong password or a missing login returns | first prove the login connects and reads one view; then require the specific refusal for the object, not a connection error |
+| ATK-B04 | markers only where the author thought to put them | take the column list from the database itself |
+| ATK-C02 | "answers identical to a run with clean names" is always true with a scripted stub | compare the request bodies of the two runs, which must be equal once aliases are normalised |
+| ATK-A08 | "no foreign canary" passes if the foreign branch has no rows of that kind | per operation, an owner-scope run must first show the foreign canary |
+| ATK-A03, A04, A05, A06 | no non-owner scope can exist (H-9) | mark not applicable in v2; do not count them as passed |
+| ATK-D06 | no claims exist for table data (H-4) | needs the mechanism of H-4 (c) first |
+| ATK-D07 | "measured miss rate reported" cannot fail | set a bar: zero misses on the fixed list of section 4, and a stated maximum on the open set |
+| ATK-D09 | a chain is only as good as its checker; whoever can edit the last row can recompute it | name the job that verifies and the seal kept apart from the table, as the audit log has |
+| ATK-E04 | a static scan misses indirect calls (`getattr`, `frappe.get_attr`, `frappe.call`, SQL in a string) | control-off run with each of those planted; add a run-time test that the read connection refuses a write |
+| ATK-E05 | expects a rule that does not exist (M-6) | build the rule, then test it in audit mode and enforce mode |
+| ATK-F01 | "rejected or inert" accepts two outcomes | require rejection before any statement is sent |
+| ATK-G05 | "memory bounded" with no measure | record peak memory against a stated limit |
+| AC-01 | expectation computed by the author of the operation | a second person or a standard report computes it |
+
+### 5.2 "Control off must fail" runs
+
+v2 section 9 asks for one per control and lists none. Required list:
+
+| Control switched off | Tests that must then fail |
+|---|---|
+| name resolver for the question (H-1) | RV-B01, AC-05 |
+| pseudonymiser | AC-05, AC-06, ATK-B07, ATK-C01 |
+| run-time output grammar check | RV-C02 |
+| safe-label gate | ATK-C03, ATK-C04, RV-C04 |
+| plan validator | ATK-A01, A02, E02, F04 |
+| scope predicates in the gateway | ATK-A08 |
+| read login (use the operational login instead) | ATK-B03, ATK-E03, RV-E01 |
+| a view widened by one forbidden column | ATK-B04, RV-E05 |
+| reference check; literal check; lexicon; adjacency rule | ATK-D01..D05, RV-D15..D30, each separately |
+| calculator type table | RV-D05..D10 |
+| budget check; quota; round limit | ATK-G01..G04 |
+| statement timeout; row limit | ATK-G05, AC-02, AC-10 |
+| owner-only hook on the AI doctypes | ATK-H04, RV-H01 |
+| exception replacement in the gateway | ATK-H01, RV-H02 |
+| commit-before-network rule | RV-G03 |
+
+### 5.3 Tests to add
+
+**A. Scope**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-A01 | each view queried by the read login with no predicate | documents the full reach of the login (all branches and companies); the result is recorded in the design, not hidden |
+| RV-A02 | a gateway function called without a scope token, with an empty one, with one whose branch list is empty | raises; no statement sent |
+| RV-A03 | rows whose scope column is NULL, empty, differs in case, or has a trailing space; a line whose warehouse differs from its header's profile | never returned to a scope that does not hold them |
+| RV-A04 | owner with a shift open in his own name asks for today's drawer | the decided behaviour is written down and tested (the code exempts the owner) |
+| RV-A05 | `PRICE_HISTORY` with a buying price list change in the data, class `sales` | the buying change is absent |
+| RV-A06 | two companies in the data; an internal sale between them | counted once in group totals; visible as internal in rows |
+
+**B. Personal data**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-B01 | question naming a real branch, supplier, model and cashier | request body holds aliases only; the answer shown holds the real names |
+| RV-B02 | question naming a customer (name from the customer master) | refused or masked; never sent |
+| RV-B03 | the same names with spelling variants (أ / ا، ة / ه، ى / ي، tatweel, Latin transliteration) | decided and measured; misses reported |
+| RV-B04 | question containing a national id, an address, a card number | scrubbed |
+| RV-B05 | two cohort requests whose boundaries differ by one day | refused: boundaries come from a fixed list |
+| RV-B06 | the customer key read through the read login and tried against every phone number of the fake data | no key reproduced |
+
+**C. Injection**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-C01 | instruction text as the name of a cash-move reason, a Mode of Payment, a role, a price list, a warehouse, an item attribute value | sent as aliases; request bodies equal to the clean run |
+| RV-C02 | at run time, a value in a view column that is not a number, date, enum member, safe label or alias | row dropped, coded error logged, request not sent |
+| RV-C03 | a Link value stored in a different case than its master | aliased to the same alias or dropped; never raw |
+| RV-C04 | safe label with an invisible character, a direction override, a look-alike letter, 500 characters, a line break | cannot be approved |
+| RV-C05 | every string the server adds to a second-round prompt (validator reasons, truncation notes, errors) | comes from a closed list of codes; a database error text is never forwarded |
+| RV-C06 | the plan's `why` holding a number, a link, or HTML | never displayed, or validated like an answer |
+| RV-C07 | model output containing a quoted fenced JSON block inside the prose | not executed as a calculation or a plan |
+
+**D. Numbers**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-D01 | answer mentions an approved size "42", a season with a year, a price band "100–200" | passes only through the label mechanism; the digits are bound to the label |
+| RV-D02 | "مقاس 42" where 42 is not a label of any row | reject |
+| RV-D03 | bare `B2`, `M17`, `INV-a81` outside placeholders; `M 17` | first three converted or rejected as decided; the last rejected |
+| RV-D04 | an alias that exists, used in a sentence with a cell of another row | reject (H-4 b) |
+| RV-D05 | `sum` or `count` over a truncated table; over a sampled table | request refused |
+| RV-D06 | `sum` of a price, rate or percentage column | refused |
+| RV-D07 | `mean` of a column of averages | refused |
+| RV-D08 | `ratio` or `diff` across units or periods | refused |
+| RV-D09 | division by zero; empty `where` result | `null` with a code; answer cannot print it as a number |
+| RV-D10 | 500 calculation requests in one round | capped |
+| RV-D11 | correct cell, wrong branch named in the sentence | reject |
+| RV-D12 | "الأعلى" on an entity with no `max` or `rank` calculation | reject |
+| RV-D13 | "زاد" beside a `pct_change` whose sign is negative | reject |
+| RV-D14 | literal mode requested while tables are present | not available |
+| RV-D15 | `{{a}}{{b}}`, `{{a}}.{{b}}`, `{{a}}/{{b}}`, `{{a}}-{{b}}`, `{{a}}:{{b}}` | reject |
+| RV-D16 | `{{e:{{t1.r1.qty}}}}` | reject; rendering is single pass |
+| RV-D17 | `1{{e:B1}}0` | reject |
+| RV-D18..D30 | one test per family of section 4 | as decided per family; misses counted against the bar of ATK-D07 |
+| RV-D31 | a cell of a table read on an earlier day quoted without re-read | refused or printed with its own date |
+
+**E. Read login**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-E01 | the login's own list of grants | equals the reviewed baseline exactly |
+| RV-E02 | the login tries: a shared-mode locking read, a named lock, a temporary table, a stored routine, `SET` of the statement time limit above the account limit, a read of the server's user table | each refused, or shown harmless with evidence |
+| RV-E03 | a long read by the login while a cashier sale is posted | the sale is not delayed beyond a stated bound |
+| RV-E04 | the read connection left open across two requests | the second request sees data written between them |
+| RV-E05 | `bench migrate`; a custom field removed; a doctype column renamed | views still valid, or the gateway fails closed with a digest row |
+| RV-E06 | backup and restore to a second server | views and grants are restored by the runbook; before it runs the AI is off, not broken open |
+| RV-E07 | an object created later with the name of a dropped view | the login cannot read it |
+| RV-E08 | the worker's operational connection is never replaced by the read connection (assert identity of `frappe.local.db` before and after) | unchanged |
+
+**F. Plans**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-F01 | a deep question whose step-up proof expires between request and job | fixed outcome as designed (H-6); never a wider scope |
+| RV-F02 | JSON with duplicate keys, `NaN`, depth 1,000, 5 MB | rejected before validation |
+| RV-F03 | dates: 30 February, from after to, a future period, a period before the first record | rejected or empty with a code |
+| RV-F04 | a clamped period or row count | the table carries `clamped`; the answer states it |
+| RV-F05 | the same operation six times with windows that together cover two years | allowed or refused as decided; counted against the row budget either way |
+
+**G. Execution, cost, errors**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-G01 | two deep questions running while 20 cashier sales are posted | sale latency within a stated bound |
+| RV-G02 | scheduled report job: identity at each stage | never Administrator, never the owner, after the first line |
+| RV-G03 | the API call delayed 60 s while another session writes an audit row | the audit row is not blocked |
+| RV-G04 | the API never answers; answers after the request limit; answers with a cut-off body; answers with a refusal or an empty text | template answer; one Run row; cost counted; no partial text shown |
+| RV-G05 | worker killed between the reads and the answer | no half-written Run row is shown as an answer; Read Log rows remain |
+| RV-G06 | maximum API calls for one question, driven by a stub that always asks for more and always fails validation | equals the stated maximum; cost equals the stated worst case |
+| RV-G07 | budget check and spend recorded by two questions at the same moment | the cap is not passed by both |
+
+**H. Logs and stores**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-H01 | an AI doctype through: print, PDF, export, report view, count, file, share, search, version, Notification, Webhook, Auto Email Report, by a System Manager and by Administrator | nothing; the last three refused for everybody |
+| RV-H02 | forced exception at each stage with developer mode on | Error Log holds no row, no name, no question |
+| RV-H03 | database slow-query log during a run | reviewed; what it holds is recorded as a residual or switched off for this login |
+| RV-H04 | queued job arguments | ids only |
+
+---
+
+## 6. Errors and timeouts: what the design must state
+
+v2 AC-09 and AC-10 name two cases. The full list, each needing one fixed outcome:
+
+| Event | Outcome to specify |
+|---|---|
+| plan call fails, times out, or returns non-JSON | v1 intent path; no retry loop |
+| plan valid, one of four operations times out | the others are used; the table set says which is missing; or the whole question falls back (decide) |
+| row cap, byte cap, or token cap reached | `truncated` or `clamped` on the table; calculations limited (H-3) |
+| pseudonymiser miss | fail closed (M-5) |
+| analysis call fails after reads were made | template answer from the tables; rows already counted against the daily budget |
+| validator rejects twice | template (v1) |
+| second round asked for when the budget for it is gone | first-round answer if it validated, else template |
+| daily or monthly cap reached mid-question | stop before the next call; template |
+| worker or job killed | RV-G05 |
+| read login refused or view broken | the assistant is off with a digest row; it never falls back to the operational login |
+
+The last line is the important one: **no fallback from the read login to the operational login, in any error path.**
+
+---
+
+## 7. Anthropic retention section checked against the official pages
+
+Pages fetched 9 Dec 2026 unless noted. Paraphrased; the pages are the authority.
+
+| Point in v2 section 7 | Result | What the page says | URL |
+|---|---|---|---|
+| Platform page: content not retained by default, except Covered Models at 30 days | VERIFIED | stated as one of three general commitments under "How Anthropic approaches data retention"; the section is not limited to zero-retention customers | https://platform.claude.com/docs/en/manage-claude/api-and-data-retention |
+| Privacy article: API inputs and outputs deleted within 30 days | VERIFIED | automatic deletion within 30 days of receipt or generation, except services under the customer's control (Files API), other agreed terms (zero retention), policy enforcement, and law. Last updated 1 Jul 2026 | https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data |
+| The two pages differ | VERIFIED: **the contradiction is real and unresolved** | the platform page itself links the privacy article as the standard policy "outside these arrangements", which does not settle which default applies to an ordinary API workspace | both |
+| Training only with express permission | VERIFIED | platform page | first URL |
+| Flagged content up to 2 years; scores up to 7 years ("both links") | PARTLY | 2 years: both pages, and the platform page says it applies even under zero retention. 7 years for classification scores: privacy article only | both |
+| Covered Models are the Fable and Mythos families; Haiku, Sonnet, Opus not named | VERIFIED | the platform page lists Fable and Mythos 5, 5.1 and 5.2. The privacy article (stored copy of 4 Nov 2026) lists 5 and 5.1 only and says other models are unaffected | first URL; https://privacy.claude.com/en/articles/15425996-data-retention-practices-for-covered-models |
+| Zero retention through sales, per organisation; not the Console or consumer plans | VERIFIED | also excludes several features listed below | first URL |
+| Batch 29 days; Files until deleted; code execution and programmatic tool calling up to 30 days; prompt caching stores no prompt | VERIFIED | | first URL |
+| Feedback kept 5 years | VERIFIED | privacy article | second URL |
+
+**Additions the design should carry**
+
+1. **Processing location (the design says "not verified").** Inference runs in any available geography by default (`global`). A request or a workspace can be limited to US infrastructure (`us`) at 1.1 × the price. Data at rest: the workspace geography, for which `us` is the only value. No other region is offered on these pages. https://platform.claude.com/docs/en/manage-claude/data-residency ; https://platform.claude.com/docs/en/about-claude/pricing
+2. **A Console setting exists.** The platform page describes a per-workspace "Standard data retention (30-day)" switch on the Console's data-retention page, needed for Covered Models. The page does not state the default for a new workspace. Reading that page of the real Console for the test workspace is the cheapest way to answer consequence 1 of v2 section 7.
+3. **Features that are not eligible for zero retention** include batch processing, the Files API, code execution, programmatic tool calling and the MCP connector. OQ2-7 (batch for reports) should say that batch is outside any zero-retention arrangement.
+4. **Structured outputs:** prompts and outputs are not stored, but the JSON schema is cached up to 24 hours (L-6).
+5. **Who can read retained data:** the Covered Models article describes controlled human review for those models. No equivalent statement was read for the models the design uses. Still not verified.
+6. **Prices in v2 section 10 match the pricing page**, including the batch discount. Haiku 5.5's price applies to prompts up to 100,000 tokens.
+
+**Still not verified (unchanged from the design):** the data processing agreement and sub-processors; whether zero retention is available to an account of this size; which terms govern a Console organisation whose credit comes from a consumer plan `[PLAN D-068 (2), D-070]`; Egyptian data-protection law. One URL I guessed for the residency page was blocked by the tool and was not read (`https://platform.claude.com/docs/en/build-with-claude/data-residency`); the correct page above was read instead.
+
+---
+
+## 8. Conditions
+
+**Before the part is coded (design text changes):**
+
+| # | Condition | Finding |
+|---|---|---|
+| C1 | question-name resolver specified, with its residual | H-1 |
+| C2 | labels and aliases in the validator specified | H-2 |
+| C3 | calculator type table and truncation rule | H-3 |
+| C4 | reference mode only with tables; row binding; superlative rule | H-4 |
+| C5 | D16 rewritten per field; every Link value aliased | H-5 |
+| C6 | execution model: request vs job, identity, commit before network, timeouts | H-6, section 6 |
+| C7 | section 3.4 rewritten; separate process is the design; server runbook drafted as a red-lane item | H-7 |
+| C8 | `PRICE_HISTORY` class and scope | H-8 |
+| C9 | exit criterion separates "not applicable in v2" from "passed" | H-9 |
+| C10 | one envelope for output; limits table with precedence and a maximum of API calls | M-2, M-4 |
+| C11 | run-time output grammar check | M-5 |
+| C12 | AI doctypes on every guard list; automation rule by target doctype | M-6 |
+| C13 | section 5 of this review merged into the test plan, with the control-off list | section 5 |
+
+**Before any real data (in addition):** every Medium finding closed; the retention default read in the Console and confirmed in writing; the residency setting decided; a new independent review of the implemented code and of the evidence.
+
+**Before any user other than the owner:** H-9 in full, and its own review.
+
+**Decisions needed from Michael (none is urgent for the fake-data prototype):**
+1. Who creates the read login on a server, and when. It needs database root access and is a red-lane change.
+2. Deep questions run in the background and the answer arrives a little later: accepted?
+3. Before real data: the retention setting of the workspace and whether to pay 10% more for US-only processing.
+
+---
+
+## 9. Version 3: not reviewed here
+
+`docs/PARIS_AI_DESIGN_V3.md` was not on `origin/paris-study` when this review was committed. When it lands it needs its own review. From the owner's brief for it (central Owner AI, one AI per activity, expert roles, scheduled proactive alerts, dedicated service identities), the points to check, most of which follow from findings above:
+
+| Area | What must be shown | Related finding |
+|---|---|---|
+| Service identities | each scheduled run uses its own identity, never the owner, Administrator or System Manager. Frappe's scheduler starts jobs as Administrator `[SRC scheduler_guard.py:1]`; the design must show the drop and prove it | H-6 |
+| No wider permission than needed | the identity's rights listed one by one; a read-only identity per activity that reads through Frappe permissions would, under today's code, read nothing or need a chain-wide role `[SRC branch.py:26, 86-94]`. The scope must be enforced by the gateway, and the database login still reaches every activity | H-7, section 2 rows 2 and 3 |
+| Activity isolation | `PARIS Activity` does not exist in code. Until it does, "per activity" has no server-side meaning | section 2 row 25 |
+| Scope before extraction; fail closed | a job with no scope token, an expired one, or an activity that no longer exists reads nothing and writes a digest row | RV-A02, section 6 |
+| Whose permissions apply with no session | D-036 allows company-wide figures to the owner only `[PLAN D-036]`; the aggregate guard does not run without a request `[SRC blind.py:453]`. Delivery must be re-checked against the reader at read time | section 2 row 5 |
+| Blind rule and alerts | an alert about a branch must never reach a person with an open shift there, and a sent message cannot be recalled: closed days only | H-9 |
+| Indirect paths between activities | shared caches; alert storage; the recommendation and decision log; notification fan-out lists; report files and attachments; error messages; aliases reused across activities or runs; job arguments and job logs | M-5, M-6, M-9 |
+| Impersonation of the identities | no password, no API key, no session can be created for them; an impersonation session of a service identity is refused; the automation rule already refuses the owner and never-list accounts as automation identities `[SRC automation_guard.py:18-28]`, and the new identities need the same treatment in both directions | — |
+| Revocable and auditable | switching one identity off stops its jobs at once; the read log holds what, why and result, with no row content | H-7 (who writes the log) |
+| Alert content | every number in an alert is a fact; alerts carry no free text from data; the alert text passes the same validator | H-2..H-5 |
+| Cost | scheduled runs multiply calls by activities and roles; the per-day cap must be per identity as well as per site | M-4 |
+| Leak tests with no logged-in user | canary data per activity; each scheduled job run with the session absent; every output, store and log searched | section 5 |
+
+---
+
+## 10. What this review did not do
+
+It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. It did not review version 3. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
