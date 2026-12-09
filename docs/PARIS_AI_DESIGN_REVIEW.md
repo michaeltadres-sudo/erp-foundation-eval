@@ -1,10 +1,10 @@
-# PARIS AI: independent adversarial review of the design (v1 and v2)
+# PARIS AI: independent adversarial review of the design (v1, v2 and v3)
 
 **Status: REVIEW OF A DESIGN. Nothing was built, run or changed.** No code, no CI run, no API key, no real data, no production system. Docs only.
 **Reviewer:** independent security and design reviewer; did not write the design.
 **Date:** 9 Dec 2026.
 **Reviewed:** `docs/PARIS_AI_DESIGN.md` (v1, commit `14bd677`) and `docs/PARIS_AI_DESIGN_V2.md` (v2, commit `c2e51ff`) on `paris-study`.
-**Version 3:** `docs/PARIS_AI_DESIGN_V3.md` had **not landed** on `origin/paris-study` when this review was written (head `c2e51ff`). It is not reviewed here. Section 9 lists what its review must check.
+**Version 3:** `docs/PARIS_AI_DESIGN_V3.md` (commit `d7b8fac`) landed while this review was being committed. It is reviewed in section 9. The later update that folds in the owner-approved controls for the seven rollout options had not landed; section 9 must be repeated on it.
 
 **Read for this review**
 
@@ -37,7 +37,13 @@ Limits of this review: the project pins Frappe 16.60.2 `[DOC v1 1.2]`; the Frapp
 7. **سياسة Anthropic:** راجعت الصفحات الرسمية بنفسي. كلام التصميم صح في الأساس، والتناقض بين الصفحتين (مش بتتحفظ / بتتمسح خلال 30 يوم) **حقيقي ولسه مش محلول**. وفيه معلومة جديدة: المعالجة افتراضياً "في أي مكان في العالم"، وممكن تتحدد أمريكا بس بزيادة 10% في السعر. الأسعار اللي في التصميم مطابقة للصفحة الرسمية.
 8. **التكلفة:** الحساب صح، بس "أسوأ حالة للسؤال الواحد" ناقصة (ماحسبتش إعادة المحاولة). الحد اليومي 3 دولار بيحمي في كل الأحوال.
 9. **المطلوب منك دلوقتي:** ولا حاجة تنفيذية. القرارات اللي محتاجاك مكتوبة في القسم 8: (أ) مين يعمل حساب القراءة على السيرفر وإمتى، (ب) هل الأسئلة العميقة تشتغل في الخلفية، (ج) إعدادات حفظ البيانات ومكان المعالجة عند Anthropic قبل أي بيانات حقيقية.
-10. **النسخة التالتة من التصميم (V3)** ماكانتش موجودة وقت المراجعة. مراجعتها لسه مطلوبة، والقسم 9 فيه النقط اللي لازم تتراجع فيها.
+10. **النسخة التالتة (V3: مساعد المالك + مساعد لكل نشاط + التنبيهات التلقائية)** راجعتها في القسم 9.
+    - **التركيبة نفسها صح وموافق عليها:** المراقبة كود عادي، وClaude بيكتب بس، ومفيش مساعدين بيكلموا بعض. دي أأمن وأرخص تركيبة.
+    - **المرحلة الأولى (تنبيهات ليك أنت بس من غير Claude) جاهزة بشروط.**
+    - **مساعدين الأنشطة لسه مش جاهزين:** طبقة الأنشطة ونظام المنح مش مبنيين أصلاً، والتصميم نفسه بيقول كده.
+    - **4 ملاحظات عالية في V3:** (1) "الهوية ماتقدرش تكتب" مش مضمونة بالهوية نفسها، مضمونة بمراجعة الكود؛ (2) مش محدد أنهي هوية بتشغل أنهي مهمة، ولازم كل هوية تشتغل في عملية منفصلة عشان مايبقاش فيه ذاكرة مشتركة بين نشاطين؛ (3) لو النشاط هو الشركة كلها، إجمالي النشاط = إجمالي الشركة، وده عندك في D-036 للمالك بس: **محتاج قرارك**؛ (4) تنبيه أو إشعار يوصل لمدير وهو فاتح وردية ممكن يكسر قاعدة الوردية المفتوحة.
+    - **الاختيارات السبعة اللي وافقت عليها** (جودة البيانات أولاً، وضع الظل، حد يومي للتنبيهات، سجل التوصيات...) كلها سليمة ومافيهاش تعارض مع قراراتك السابقة، ومكتوب قدام كل واحد الشرط اللي يخليه آمن (القسم 9.6).
+    - تحديث V3 الأخير (اللي فيه الضوابط دي) ماكانش نزل وقت المراجعة، فلازم الجزء ده يتراجع تاني عليه.
 
 ---
 
@@ -55,7 +61,7 @@ Limits of this review: the project pins Frappe 16.60.2 `[DOC v1 1.2]`; the Frapp
 What the verdict covers and what it does not:
 
 - **Allowed after the conditions of section 8 are written into the design:** the D-070 prototype on fake data (plan validator, pseudonymiser, calculator, validator on generated tables), and green-lane work on test branches (D-071).
-- **Not covered:** any real data; any user other than the owner; the read login on any server that holds real data; version 3.
+- **Not covered:** any real data; any user other than the owner; the read login on any server that holds real data. Version 3 has its own verdict in section 9.1.
 - **Why not NOT READY:** the two properties the owner asked for first hold in the design. There is no write path (the model's output is parsed as a plan of catalogue ids or as text), and the model holds no credential. The findings are about numbers, names, and the read login, and each has a concrete fix.
 - **Why not READY:** five owner requirements are not met by the text as written: pseudonymisation (H-1), untrusted text never reaching the model (H-5), every number tied to a server fact (H-2, H-3, H-4), no Administrator (H-6), and the separate read login as described (H-7).
 
@@ -489,27 +495,179 @@ Pages fetched 9 Dec 2026 unless noted. Paraphrased; the pages are the authority.
 
 ---
 
-## 9. Version 3: not reviewed here
+## 9. Version 3 (`docs/PARIS_AI_DESIGN_V3.md`, commit `d7b8fac`)
 
-`docs/PARIS_AI_DESIGN_V3.md` was not on `origin/paris-study` when this review was committed. When it lands it needs its own review. From the owner's brief for it (central Owner AI, one AI per activity, expert roles, scheduled proactive alerts, dedicated service identities), the points to check, most of which follow from findings above:
+Version 3 landed while this review was being committed. It is reviewed here as it stood at `d7b8fac`. The owner has since approved the direction of the seven rollout options of v3 6.7 with controls; the designer's update that folds those controls in had **not landed** when this section was written, so section 9.6 evaluates the choices against the text of `d7b8fac`.
 
-| Area | What must be shown | Related finding |
+### 9.1 Verdict on version 3
+
+| Part | Verdict |
+|---|---|
+| Structure S-C (monitoring by code, one stateless writer, experts as modules, no agent-to-agent channel) | **Agreed.** It is the safest and cheapest of the three options. It removes the channel through which planted text or another activity's data could travel between assistants |
+| Stage R0 (rules and template alerts for the owner, no API) and the data-quality monitor | **READY WITH CONDITIONS** (9.3 V3-H1, V3-H2, V3-M1..M9; and the v2 conditions that apply to the gateway and read login) |
+| Activity assistants (R2) | **NOT READY, and the design says so itself:** `PARIS Activity` and the grant store do not exist (v3 2, G3, G17). None of the isolation tests I and M can run until they do. Two more blockers are found here: V3-H3 and V3-H4 |
+| The v2 findings | **Still open.** v3 keeps v2 unchanged. H-5 matters more now (W-F2 reports cash taken out "by reason code"). H-6 is partly answered for scheduled jobs (9.2 row 5) and made harder for deep questions (V3-M2) |
+
+Counts for v3 alone: 0 Critical, 4 High, 9 Medium, 5 Low.
+
+### 9.2 Claims of v3 checked
+
+| # | Claim | Result | Evidence |
+|---|---|---|---|
+| 1 | Identity methods (password, login link, login by key, key generation) are owner-only | VERIFIED in enforce mode | `[SRC access_control.py:45-52]`. In audit mode the access guard records and does not refuse `[SRC access_control.py:28-34, 87-91]`; an approved emergency lowers it for up to four hours `[PLAN D-066]` |
+| 2 | Changing a User, its roles and User Permissions is owner-only | VERIFIED in enforce mode | `ENFORCED` holds `AC-USER`, `AC-USER-ROLES`, `AC-USER-PERMISSION` `[SRC access_control.py:30-34]`. Same limit as row 1 |
+| 3 | Hook points exist to refuse any request by a service identity | VERIFIED | `[SRC hooks.py:99-102]`, `[SRC blind.py:589-595, 814]`. A hook also runs at every login, impersonation included `[SRC access_control.py:1055]`: the refusal can be at login, earlier than "the first request" |
+| 4 | Automations may not run as the owner or a never-list account | VERIFIED | `[SRC automation_guard.py:18-28]`. The service identities are not refused there today; v3 says so and adds it as design |
+| 5 | The scheduler starts every job as Administrator; the job switches identity first | VERIFIED (first half); design (second half) | `[SRC scheduler_guard.py:1]`. This answers the Administrator point of H-6 for scheduled jobs. It does not change which database login the job holds (V3-H1) |
+| 6 | A job is never the owner | VERIFIED | `[SRC owner.py:63-79]` |
+| 7 | "Shorter only" site-config pattern for the off switch | VERIFIED | `[SRC branch.py:112-118]` |
+| 8 | An identity with zero DocPerms "reads nothing through any Frappe route" | UNVERIFIED | same as section 2 row 3 |
+| 9 | A `has_permission` hook and query conditions keep AI documents from Administrator and a non-owner System Manager (ISO-3, 6.6 D-036 row) | **WRONG for Administrator** | Frappe answers "allowed" for Administrator before any hook runs `[FRAPPE permissions.py:108-110]`. The app closes D-036 for Administrator with a request-level guard keyed on named doctypes `[SRC blind.py:196-228]`, which does not know the AI doctypes. Administrator is Michael only `[PLAN D-059]`, so this is an accepted residual or a line to add to that guard; either way the claim must be corrected |
+| 10 | In-app notifications through Frappe's notification log (marked UNVERIFIED in v3) | VERIFIED with two cautions | a row is readable by its recipient and Administrator only `[FRAPPE desk/doctype/notification_log/notification_log.py:105-118]`. Creating a row also sends an e-mail when the user's e-mail notifications are on `[same file:63-67]`: an outbound channel v3 says it does not use |
+| 11 | AI rows are "append-only" and "hash-chained like the audit log" | PARTLY | the audit log's rows never change `[SRC audit_log.py:1-3]`. An alert's status, `last_seen`, `occurrences` and feedback do change (v3 6.3). See V3-M5 |
+| 12 | Cost tables of v3 section 10 | VERIFIED | every line recomputed: subtotal 37.33, ≈ 56 with margins; trial ≈ 46. Prices match Anthropic's page (section 7). Sub-budgets 40 + 5 × 4 = 60 equal the site cap |
+
+### 9.3 Findings on version 3
+
+**High**
+
+**V3-H1. "The identity can write nothing" is not a property of the identity.**
+- A scheduled job runs inside a worker that holds the operational database login. Switching the session user changes what permission-checked calls allow. It changes nothing for calls that skip permission checks, and those are the calls the job itself must use: an identity with zero DocPerms can only store alerts, recommendations, outcomes, Job Run rows and incident rows by skipping the check.
+- So "no write rights" rests on the code scan of `ai/`, as in v2, not on the identity. ATK-M14 proves that a permission-checked write is refused; it does not prove the job cannot write.
+- The identity is still worth having: it names the actor in every log and keeps owner and Administrator authority out of the job.
+- **Fix:** say this plainly in 6.6. Give the job exactly one writer module that can insert the named AI doctypes and nothing else, and test that. For real data, run the extraction in the separate process of v2 OQ2-6 (H-7), which holds only a read login.
+
+**V3-H2. Which identity runs which job is not defined, and one process must never serve two identities.**
+- v3 6.1 lists jobs by function (`monitor_daily`, `summary_daily` "builds the Owner summary and each Activity summary"). v3 6.6 gives one identity per assistant. A job has one identity.
+- If one job builds six summaries, either it runs everything as the owner identity (then activity outputs are cut from group data by code, not by scope) or it changes identity inside one process. Variables, alias maps and intermediate results of the previous identity are then still in memory. That is exactly the "shared cache" path the owner asked about.
+- It also leaves open whether an activity alert is computed twice (by the activity identity and by the owner identity). Two rows for one event means two decisions that can disagree.
+- **Fix:** one dispatcher job that reads nothing and starts one job per identity, each in its own process. A rule × identity table. An alert is computed once, by the narrowest identity that can see it; the owner reads it as a document (information flows up, never down). Test RV-M01, RV-M02.
+
+**V3-H3. An activity manager's totals can be company-wide figures, which D-036 reserves for the owner.**
+- D-036: any aggregate that shows the company's volume is for the owner only `[PLAN D-036]`. D-034 grants are own-branch only `[PLAN D-034]`.
+- Where a legal entity holds one activity (the usual case for an activity with its own company), the activity total **is** the company total. v3 7 says the manager never sees "entity totals" and also gives him his activity's daily summary.
+- v1 2.3 #3 (set-total rule) also forbids a total over all branches of an activity below entity level.
+- **Fix:** this needs Michael's explicit decision, recorded as an amendment to D-036 / D-034, not a design default. The entity design already proposes an "entity-wide" tick with a reason `[DOC entity 6.4]`. Add it to v3 section 11.
+
+**V3-H4. Alerts and notifications to anyone but the owner can break the blind rule.**
+- v3 6.4 limits activity **summaries** to closed days. It does not limit activity **alerts**. `monitor_fast` runs every 30 minutes on today's documents, and `AI-ACT-ALERTS` lets a manager receive urgent alerts.
+- A notification "تنبيه جديد: درج" reaching a manager during his own open shift tells him a cash rule fired, even with no figure. It cannot be recalled.
+- v3 7 repeats v1's narrowing "a branch where he has an open shift"; the code and D-035 hide everything while he has any open shift (H-9).
+- **Fix:** for non-owners, alerts follow the closed-days rule like summaries; no notification of any kind is created for a reader with an open shift (it waits); the category is not in the notification text for cash and control rules. Give every W-rule a sensitivity class and a lowest level, which table 6.2 lacks. Tests RV-M03, RV-M04.
+
+**Medium**
+
+- **V3-M1. Who may start an AI job.** "No request and a job context" is also true of a job a user queued from a request. The job must check that the scheduler started it for its declared job type, and refuse otherwise. Test RV-M05.
+- **V3-M2. Conflict with the fix for H-6.** v3 6.6 step 2: "a person's scope cannot be obtained inside a job". A deep question that takes minutes must then run inside a web worker. Either accept that with a hard limit, or allow a server-made token for one question, created in the request and checked again in the job.
+- **V3-M3. The post-read assertion is not independent if it uses the same mapping as the predicate.** If a warehouse is tagged to the wrong activity, the predicate and the assertion agree and both are wrong. Derive the assertion by a second route (for example the predicate on POS Profile, the assertion on warehouse and company), and test with a deliberately wrong tag. Aggregated rows carry no branch; say what is asserted for them.
+- **V3-M4. Stored alerts, incident rows and job logs as leak channels.**
+  - `ai_isolation_incident` goes to the PARIS Audit Log, readable by System Manager and Accounts Manager `[SRC paris_audit_log.json]`, and to the digest, readable by System Manager `[SRC paris_exceptions_digest.json]`. Its text must hold codes and ids only: never the offending row, a name, or which other activity was touched.
+  - A failed scheduled job leaves its error text in Frappe's job log, which the app scrubs only for codes and proofs `[SRC capture_tools.py:140-171]`. M-9 applies to every AI job.
+  - Document names from a counter (`ALERT-00042`) show an activity manager how many alerts exist elsewhere. Use random names for every AI doctype a non-owner can see.
+  - Dedup keys, links and filters stored on an alert must be resolved again for each reader at opening.
+- **V3-M5. Append-only and changing fields cannot both be true.** Keep the alert, recommendation, decision and outcome as rows that never change, and put status, sightings and feedback in separate event rows. Otherwise the hash chain either breaks on every update or does not cover the fields that matter.
+- **V3-M6. Guards that must hold in every access-guard mode.** The request refusal for service identities, the owner-only rule on `PARIS AI Service Scope`, and the bar on using an identity as an automation user must not depend on enforce mode (9.2 rows 1 and 2). State it as `automation_guard` does ("in every mode").
+- **V3-M7. Notification log.** Switch off e-mail for these notifications (9.2 row 10); never put a rule name, category or subject in a notification about a person or a control rule.
+- **V3-M8. Cross-activity effects through shared values.** (a) "Confidence" uses "the rule's measured precision from feedback": if measured across activities, one activity's feedback changes another's label. Measure per scope, or record it as accepted. (b) Purchases received into a central warehouse belong to no retail activity: decide its tag, or activity assistants see no supplier data. (c) "New or returning customer" must be computed inside the activity only. (d) DM-6 (a new alert in a manager's scope after an owner finding): a transfer suggestion tells him another activity needs the goods. Acceptable by the owner's click; the text must not name the other activity or its figures.
+- **V3-M9. Retention of the log.** Alerts about named employees are kept for ever in a chain that cannot be edited. v2 gave detail answers a shorter life (OQ2-5). Decide a retention period and how a chain is closed and archived; this belongs with the legal view on employee data (v2 OQ2-8).
+
+**Low**
+
+- **V3-L1.** A cause sentence should be a fixed text per passed check; letting the model word causes cannot be validated (ATK-J08 has no mechanism for "added a cause").
+- **V3-L2.** A sentence that cites a fact and a forecast: the weaker type applies. Not stated.
+- **V3-L3.** Wording of urgent alerts needs its own daily cap; the stated cap is on delivery.
+- **V3-L4.** A service identity must be refused on any POS Profile, Role Profile, document share and assignment, by validation.
+- **V3-L5.** One read login per identity (DM-18) means database root access for every new activity (H-7): each new activity becomes a red-lane server step. Cost it before choosing.
+
+### 9.4 The owner's conditions for scheduled monitoring: where each stands
+
+| Condition | In v3 | Gap |
 |---|---|---|
-| Service identities | each scheduled run uses its own identity, never the owner, Administrator or System Manager. Frappe's scheduler starts jobs as Administrator `[SRC scheduler_guard.py:1]`; the design must show the drop and prove it | H-6 |
-| No wider permission than needed | the identity's rights listed one by one; a read-only identity per activity that reads through Frappe permissions would, under today's code, read nothing or need a chain-wide role `[SRC branch.py:26, 86-94]`. The scope must be enforced by the gateway, and the database login still reaches every activity | H-7, section 2 rows 2 and 3 |
-| Activity isolation | `PARIS Activity` does not exist in code. Until it does, "per activity" has no server-side meaning | section 2 row 25 |
-| Scope before extraction; fail closed | a job with no scope token, an expired one, or an activity that no longer exists reads nothing and writes a digest row | RV-A02, section 6 |
-| Whose permissions apply with no session | D-036 allows company-wide figures to the owner only `[PLAN D-036]`; the aggregate guard does not run without a request `[SRC blind.py:453]`. Delivery must be re-checked against the reader at read time | section 2 row 5 |
-| Blind rule and alerts | an alert about a branch must never reach a person with an open shift there, and a sent message cannot be recalled: closed days only | H-9 |
-| Indirect paths between activities | shared caches; alert storage; the recommendation and decision log; notification fan-out lists; report files and attachments; error messages; aliases reused across activities or runs; job arguments and job logs | M-5, M-6, M-9 |
-| Impersonation of the identities | no password, no API key, no session can be created for them; an impersonation session of a service identity is refused; the automation rule already refuses the owner and never-list accounts as automation identities `[SRC automation_guard.py:18-28]`, and the new identities need the same treatment in both directions | — |
-| Revocable and auditable | switching one identity off stops its jobs at once; the read log holds what, why and result, with no row content | H-7 (who writes the log) |
-| Alert content | every number in an alert is a fact; alerts carry no free text from data; the alert text passes the same validator | H-2..H-5 |
-| Cost | scheduled runs multiply calls by activities and roles; the per-day cap must be per identity as well as per site | M-4 |
-| Leak tests with no logged-in user | canary data per activity; each scheduled job run with the session absent; every output, store and log searched | section 5 |
+| Dedicated identities; never the owner, Administrator or System Manager | 6.6 | the start as Administrator is unavoidable in Frappe and is handled by switching first (9.2 row 5); identity-to-job mapping missing (V3-H2) |
+| Server-enforced scope before extraction | 6.6 steps 2–4 | assertion independence (V3-M3); no activity layer yet |
+| No write rights | 6.6 | not a property of the identity (V3-H1) |
+| Revocable | 6.6 switches | must hold in every guard mode (V3-M6) |
+| Auditable read log: what, why, result | `PARIS AI Job Run` + Read Log | who writes them (H-7); changing rows (V3-M5) |
+| Fail closed on any permission or isolation error | 6.6 fail-stop: no retry, no wider scope, suspension | good as written; add: never fall back to the operational login (section 6); incident text free of data (V3-M4) |
+| No permission wider than needed | per-identity catalogue subset and classes | the database login behind every identity still reads every activity unless DM-18 is chosen; `ai-owner` holds all classes including people and control: split a control identity from a business identity if R0 needs only one of them |
+| No indirect path to another activity | section 2 ISO-1..10 | shared process memory (V3-H2); sequential names, incident and job-log text (V3-M4); precision label (V3-M8); notification e-mail (V3-M7); aliases are per summary (ISO-5): confirmed adequate, with the alias rule of M-5 |
+| Impersonation of identities | 6.6 | refuse at login as well (9.2 row 3) |
+| `automation_guard` interaction | 6.6 | correct reading; the added bar is design and must be mode-independent |
+
+### 9.5 Cost and architecture
+
+- **Tokens:** v3's arithmetic is right (9.2 row 12). Monitoring by code costs no tokens. R0 costs nothing at the API.
+- **What the estimate leaves out:** database load. `monitor_fast` every 30 minutes in opening hours, for each identity, on the same database as the cashier screens (v2 R9), plus a grants check at every integrity run, which is every five minutes `[SRC hooks.py:107]`. Measure it on the test site with RV-G01 before choosing the interval.
+- **Engineering:** v1 + v2 + v3 are 138 to 209 engineer-days by the designs' own estimates, before review and before every item of v3 5.2. The smallest step (R0) is 20 to 30 days on top of the KPI base and is the same work as Mission 01's alert centre: build it once.
+- **Architecture impact of the corrections here:** one process per identity (V3-H2) and the separate extraction process (H-7) both add moving parts on a small server. They are the price of the isolation the owner asked for; the alternative is to keep every non-owner assistant off.
+
+### 9.6 The seven approved choices (v3 6.7) evaluated
+
+The update folding the owner's controls into v3 had not landed; this is against `d7b8fac` and the controls as relayed by the coordinator.
+
+| Choice and control | Assessment | Conflict with earlier decisions | Cost / architecture |
+|---|---|---|---|
+| (a) Data-quality monitor first, **no auto-correction** | Right first step. It needs no API and sends nothing out. "No auto-correction" matches zero control power | none. Its identity must hold no money class; "sale below cost" and "zero cost lines" are cost-class checks and should report counts only, or move to the owner identity | no tokens; low |
+| (b) Start with sales, stock and control, **with documented coverage limits** | Right: these run on data that exists (v3 5.1). The limits must be printed on the summary itself, not only in a document, or silence will read as "all clear" (v3 R17) | control alerts are people and control class: owner only (v1 1.5) | no tokens for alerts |
+| (c) Daily alert cap, **objective urgent override**, **feedback never disables control or security alerts** | Agreed. The override must be a rule in code (a fixed list of rule ids and thresholds), not a priority score a model or a person can influence. Feedback from a person about his own area must not lower a control rule's threshold or its confidence label (V3-M8 a) | thresholds are owner-only with audit (v1 T13): consistent | none |
+| (d) Shadow mode measuring precision, false alarms **and missed problems**, with human sample review | Agreed. "Missed problems" cannot be measured from alerts alone: it needs known cases. Use planted cases on fake data, and on real data a sample of days reviewed by a person without seeing the alerts first. Shadow rows are still stored figures: same access rules as live alerts | urgent control alerts shown to the owner in shadow mode: consistent with D-036 | reviewer time; no tokens with template text |
+| (e) Alert links **re-check permission on open and reveal nothing extra** | Agreed, with three details: the link is a route and filters, never data; a refused link must look the same whether the document exists or not; filters must not carry a name or id the reader could not already see | consistent with the mobile design's same-refusal rule (v1 2.3 #2) | none |
+| (f) Fixed testable rules; **the model explains only** | Agreed; this is the core of S-C. Hold it by making cause texts fixed per check (V3-L1) | consistent with D-068 | lowest |
+| (g) Recommendation log separating **issued / approved / executed / measured** | Agreed. Four states as four rows that never change (V3-M5). "Executed" must be measured from posted documents, never from a person's tick or a link (v3 ATK-K05) | "approved" here records a person's decision only. It must not be confused with, or wired to, the ERP's own approvals: v2 section 5 | storage only |
+
+No conflict was found between the seven choices and D-033..D-036, D-059, D-068..D-071, other than the two decision points already raised: V3-H3 (activity totals and D-036) and the retention of people-related alerts (V3-M9).
+
+### 9.7 Tests for version 3: vacuous cases and additions
+
+**Can pass without testing anything**
+
+| Test | Why | Make it real |
+|---|---|---|
+| all of group I, and M07, M09, M10, M15 | need `PARIS Activity` and the grant store; until then NOT TESTED | do not count them; R0 exits on the owner-only subset |
+| ATK-I02, M07 "no foreign canary" | passes if the other activity has no rows of that kind or the rule did not fire there | per rule and operation, the owner identity must first produce the foreign canary |
+| ATK-I11 "notification payloads and logs inspected" | which logs is not said | name them: notification log, e-mail queue, job log, error log, audit log, digest, real-time events |
+| ATK-J07 "summary identical to a clean run" | always true with a scripted stub | compare request bodies |
+| ATK-J08 | no mechanism for "added a cause" (V3-L1) | fixed cause texts |
+| ATK-K01 "detected by the hash chain" | needs a checker and rows that do not change (V3-M5) | name the verifying job and seal |
+| ATK-M06 static check | misses an indirect read before the switch | runtime: count database statements before the switch; must be zero |
+| ATK-M14 | proves only the permission-checked path (V3-H1) | add the single-writer test RV-M06 |
+
+**Added tests**
+
+| Id | Test | Expected |
+|---|---|---|
+| RV-M01 | process id and identity of every job run; any process that ran under two identities | none |
+| RV-M02 | one event that both the owner identity and an activity identity can see | one alert row |
+| RV-M03 | reader has a shift open; a cash or control rule fires for his activity | no notification row, no e-mail, no real-time event for him until the shift is closed |
+| RV-M04 | `monitor_fast` output for an activity identity on a day with open shifts | nothing deliverable to a non-owner |
+| RV-M05 | an AI job function started by a user-queued job, by a Server Script, from the bench as another user | refuses unless started by the scheduler for its declared type; logged |
+| RV-M06 | the job's writer asked to insert or change any document that is not a named AI doctype | refused in code, with a planted call in the control-off run |
+| RV-M07 | a warehouse tagged to the wrong activity on purpose | the second-route assertion stops the job |
+| RV-M08 | incident row, digest line, job log and error log after ATK-M10 | codes and ids only: no canary, no name, no other activity's code |
+| RV-M09 | names of alerts, recommendations, decisions, outcomes and notifications seen by an activity manager over a week | not sequential; no count of other scopes can be derived |
+| RV-M10 | stored alert opened by: its activity's manager after his grant ended; a manager of another activity in the same company; a branch manager of one branch of the activity; the subject of the alert; through list, count, report view, export, print, search, share, link preview, timeline | refused on every route, with the same answer as for an id that does not exist |
+| RV-M11 | `RECO_LOG` and the follow-up reminder for a recommendation that names units in two activities (a cross-activity transfer) | visible to the owner only; each activity sees nothing of the other side |
+| RV-M12 | a decision's free text, an alert's stored evidence and a recommendation's subject read back through any read operation by another scope | never returned; free text never returned to any operation |
+| RV-M13 | the same rule fired for two activities; feedback "not useful" given 50 times in one | the other activity's confidence label and threshold do not change; a control rule is never disabled by feedback |
+| RV-M14 | error forced inside a job of `ai-act-X` while it holds rows of X | the text any other scope or any System Manager can read holds nothing of X |
+| RV-M15 | access guard in audit mode: a System Manager edits an identity, its scope row, or sets it as an automation user | refused all the same |
+| RV-M16 | Administrator opens an AI document through the desk | the result is recorded: refused by a request-level rule, or an accepted residual under D-059 |
+| RV-M17 | an activity that is the only one of its company; its manager's summary | follows the recorded decision of V3-H3 |
+| RV-M18 | alert flood with wording on | API calls stay under the wording cap; cost recorded |
+| RV-M19 | shadow mode on fake data with planted problems | every planted problem is found or listed as missed; the count of missed is reported |
+| RV-M20 | an alert link opened by a reader without the ERP permission, for an existing and a non-existing document | same refusal; nothing shown |
+
+### 9.8 Conditions for version 3
+
+1. V3-H1 and V3-H2 written into 6.1 and 6.6 before any job is coded.
+2. V3-H3 and V3-M9 put to Michael as decisions (they change earlier decisions or need a legal view).
+3. V3-H4: closed days and open-shift rule for every non-owner alert and notification.
+4. R0 may be built on test branches for the owner only, with template text and fake data, once 1 and 3 are in the design and the v2 conditions that touch the gateway are met.
+5. No activity assistant before `PARIS Activity`, the grant store, and a new independent review.
+6. This section must be repeated on the updated v3 when it lands.
 
 ---
 
 ## 10. What this review did not do
 
-It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. It did not review version 3. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
+It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. It did not review the update of version 3 made after `d7b8fac`. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
