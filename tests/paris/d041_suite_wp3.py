@@ -362,9 +362,11 @@ def run():
     bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", "nobody.typo@test.paris"])
     lock = {"owner": own.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code >= 400,
             "Administrator": S.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code >= 400}
+    # D-066 / review E RE08b (policy edit, docs/PARIS_REPAIR_ROUND_A2.md section 16): while the owner id names nobody, no emergency lowering can be approved (fail closed, no
+    # bootstrap after a designation); the bench repairs the owner id FIRST, then the lowering goes through the real approval path. The "locked" assertions are unchanged.
+    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
     set_mode("audit", "lock-out repair, mode down")
     unlocked = sm2.put(f"{URL}/api/resource/User/{VICTIM}", json={"enabled": 1}, timeout=120).status_code < 400
-    bench("frappe.db.set_single_value", args=["PARIS Settings", "owner_account", OWNER])
     set_mode("enforce", "lock-out repair, mode up again")
     R.check("L01_a_typo_in_the_owner_id_locks_the_enforced_changes_and_the_bench_repairs_it",
             {"locked": lock, "after the bench lowered the mode a change goes through": unlocked, "owner back": designated_owner(), "mode": mode_now()},
