@@ -28,6 +28,7 @@ LOG_COLS = ", ".join(f"`{f}`" for f in HASHED[LOG] + ("row_hash", "creation"))
 ACCESS_COLS = ", ".join(f"`{f}`" for f in HASHED[ACCESS] + ("row_hash", "creation"))
 EARLIEST, LATEST = "1900-01-01 00:00:00", "9999-12-31 23:59:59"
 WINDOW_HOURS, FULL_HOURS = 1, 48
+ZONE_SPREAD_HOURS = 27          # the widest gap between two time zones (26 h) and one hour more
 UNSEALED_GRACE_MINUTES = 10      # a row younger than this and in no seal yet is pending, not a failure
 
 
@@ -92,19 +93,6 @@ def _sealed_names(since):
     return seen
 
 
-def _sealed_earlier(r):
-    """A row whose creation time lies in the future (written while the site's time zone was set ahead, then put back: review E RE-1) stays inside the sealing window
-    after its seal has left it; such a row is looked up in every seal, so it is never sealed twice. Rows of normal time cost nothing here."""
-    try:
-        if get_datetime(r["creation"]) <= add_to_date(now_datetime(), hours=-WINDOW_HOURS):
-            return False
-    except Exception:  # noqa: BLE001
-        return False
-    if get_datetime(r["creation"]) <= now_datetime():
-        return False
-    return bool(frappe.db.sql("select seq from `tabPARIS Audit Seal` where `rows` like %s limit 1", (f'%"{r["name"]}"%',)))
-
-
 def seal_pending(response=None, request=None, full=False):
     """Seal every committed audit row that no seal lists yet. Never waits for the lock; returns {"status": sealed|nothing|busy, ...}.
     Hooked to after_request (a request that logged something), to the five-minute cron, and to the nightly sweep (full=True)."""
@@ -126,8 +114,10 @@ def seal_pending(response=None, request=None, full=False):
         if last:
             hours = FULL_HOURS if full else WINDOW_HOURS
             cutoff = add_to_date(now_datetime(), hours=-hours)
-            sealed = _sealed_names(cutoff)
-            rows = [r for r in rows_between(cutoff, None) if (r["doctype"], r["name"]) not in sealed and not _sealed_earlier(r)]
+            # review E RE-1 follow-up: a row's creation time is the site time of the process that wrote it; while a time zone change spreads over the workers, rows
+            # and seals can be stamped up to 26 hours apart (UTC-12 .. UTC+14). The seals looked at reach that far back, so no row is ever sealed twice.
+            sealed = _sealed_names(add_to_date(cutoff, hours=-ZONE_SPREAD_HOURS))
+            rows = [r for r in rows_between(cutoff, None) if (r["doctype"], r["name"]) not in sealed]
             seq, prev = last[0]["seq"] + 1, last[0]["seal_hash"]
         else:
             rows, seq, prev = rows_between(None, None), 0, GENESIS_PREV
