@@ -259,3 +259,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 9 Dec 2026 | D-067 strategic directive and D-068 technical choices recorded; P-05 (OFF-1 open finding) and P-06 (D-067 study projects) added; roadmap study delivered |
 
 | 9 Dec 2026 | D-069 recorded (legal structure, BELLA, study approvals and limits); P-07 added |
+| 9 Dec 2026 | D-070 recorded: API-key exception for the test environment until 22 Dec (credit expiry / Max renewal); Fable-dependent work front-loaded |
