@@ -1,9 +1,10 @@
-# PARIS AI: independent adversarial review of the design (v1, v2 and v3)
+# PARIS AI: independent adversarial review of the design (v1, v2 and v3; round 2 in section 10)
 
 **Status: REVIEW OF A DESIGN. Nothing was built, run or changed.** No code, no CI run, no API key, no real data, no production system. Docs only.
 **Reviewer:** independent security and design reviewer; did not write the design.
 **Date:** 9 Dec 2026.
 **Reviewed:** `docs/PARIS_AI_DESIGN.md` (v1, commit `14bd677`) and `docs/PARIS_AI_DESIGN_V2.md` (v2, commit `c2e51ff`) on `paris-study`.
+**Round 2 (section 10):** re-check of every finding against Revision 1 (`2425f1d`), review of the market expert (`12b2fec`), updated verdicts and the list of decisions left to Michael. **Section 10 is the current position.**
 **Version 3:** `docs/PARIS_AI_DESIGN_V3.md` landed while this review was being committed. Sections 9.1 to 9.8 review commit `d7b8fac`; section 9.9 reviews the update of commit `f198178` (the seven approved choices with their controls).
 
 **Read for this review**
@@ -21,6 +22,25 @@ Limits of this review: the project pins Frappe 16.60.2 `[DOC v1 1.2]`; the Frapp
 ---
 
 ## 0. ملخص لمايكل (بالمصري)
+
+### الجولة التانية (بعد تعديلات المصمم، 9 ديسمبر) — ده الوضع الحالي
+
+1. **المصمم رد على كل ملاحظاتي، وراجعت الرد بند بند (القسم 10).** كل الملاحظات العالية اتقفلت في التصميم، ما عدا واحدة اتقفلت جزئياً (قاعدة ربط الرقم بصاحبه مكتوبة بشكل هيرفض أي جملة مقارنة بين فرعين، ولازم تتظبط)، واتنين مستنيين **قرارك أنت** مش المصمم.
+2. **الحكم دلوقتي:**
+   - **التجربة على بيانات وهمية (ليك أنت بس، Claude بيشرح بس): جاهزة للتنفيذ في بيئة الاختبار.**
+   - **التنبيهات بالكود + مراقب جودة البيانات (بيانات وهمية): جاهزين للتنفيذ في بيئة الاختبار.**
+   - **أي بيانات حقيقية: لسه لأ.** مش عيب في التصميم؛ لازم الاختبارات تعدّي ومراجعة مستقلة للكود وموافقتك.
+   - **مساعدين الأنشطة: لسه مش جاهزين** (طبقة الأنشطة ونظام المنح مش مبنيين، وقرارك في إجمالي النشاط).
+   - **خبير السوق والمنافسين:** المرحلة اليدوية الأولى (حد يسجل بإيده اللي شايفه في المصادر العلنية، والمقارنة بالكود) **جاهزة بشروط**. الباقي (Claude يقرا محتوى المنافسين، أفكار الحملات، الجمع الآلي) **لسه مش جاهز**.
+3. **خبير السوق — اللي لقيته:**
+   - الأساس سليم: Claude مابيتصفحش، مفيش سحب آلي من السوشيال، ومحتوى المنافسين بيتقري في "حجر صحي" بيطلّع اختيارات وأرقام بس.
+   - **ملاحظتين عاليتين:** (1) مش مكتوب مين بيعمل المقارنة بين أرقام السوق وأرقامنا، والمكتوب دلوقتي متناقض؛ لازم محتوى المنافسين وأرقامنا عمرهم ما يبقوا في نفس العملية. (2) الأرقام اللي جاية من المنافسين (سعر، خصم، عدد مشاهدات) هي الحاجة الوحيدة اللي بتعدّي من الحجر، واللي كاتبها هو المنافس: ممكن يحط أرقام مضللة أو حتى رقم تليفون مكان السعر. لازم حدود لكل رقم وحد أدنى من المشاهدات قبل أي تنبيه.
+   - **تسريب أرقامنا في ورق الحملات:** الورقة اللي بتتبعت لوكالة مافيهاش أرقام مبيعات، بس فيها ميزانية الحملة واتجاهات (طالع/نازل) محسوبة من أرقامنا. لازم تشوف وتوافق على اللي فيها قبل ما تطلع.
+   - **الصور:** صورة الإعلان ممكن يكون فيها أسماء ووشوش ناس. لازم تتمنع لقطات التعليقات.
+   - **القانون:** راجعت الصفحات الرسمية الأربعة اللي التصميم استشهد بيها وطلعت صح (مفيش API لإعلانات مصر التجارية عند Meta ولا TikTok ولا Google). لكن كلمة "مسموح" في الجدول مكتوبة من غير ما حد يقرا شروط الاستخدام نفسها. المحامي لازم يسأل كمان عن: إرسال محتوى المنافسين لـ Claude، وحساب مين اللي هيتفتح بيه المصادر.
+4. **القرارات اللي فاضلة ليك** مجمّعة في جدول واحد مرتب حسب التوقيت (القسم 10.7). مفيش حاجة منها مطلوبة عشان تبدأ التجربة الوهمية غير اختيار الموديلات وحد الصرف.
+
+### الجولة الأولى (للرجوع ليها)
 
 1. **الحكم: جاهز للتنفيذ بشروط (READY WITH CONDITIONS).** الفكرة الأساسية سليمة: Claude مالوش أي طريق للكتابة أو التعديل، ومابيشوفش قاعدة البيانات، والأرقام بيحسبها السيرفر. مالقيتش ثغرة تخلي المساعد يتحكم في النظام.
 2. **الشروط:** فيه **9 ملاحظات عالية** لازم تتصلح في التصميم نفسه قبل ما الجزء بتاعها يتكتب كود، و**13 متوسطة** و**11 بسيطة**. مفيش ملاحظة "حرجة". ومفيش بيانات حقيقية قبل ما كل ده يتقفل ويتراجع تاني.
@@ -729,6 +749,184 @@ Tests RV-M09, RV-M10 and RV-M14 of 9.7 overlap ATK-N02, N01 and N10 and can be m
 
 ---
 
-## 10. What this review did not do
+## 10. Round 2: re-check after Revision 1, and review of the market expert
+
+**Reviewed in this round:** commit `2425f1d` (v2 section 13 and v3 section 15, "Revision 1", with the rows corrected in place in v1, v2 and v3) and commit `12b2fec` (v3 section 14, Market Intelligence and Competitive Growth expert). Docs only; nothing was run. Earlier sections of this review are left as written; where this section differs, it is the current position.
+
+### 10.1 Updated verdicts
+
+| Part | Round 1 | Now | What still stands between it and the next step |
+|---|---|---|---|
+| **v2, owner-only prototype, phase 1 (explain-only), fake data, test branches** | READY WITH CONDITIONS (9 High open) | **READY FOR IMPLEMENTATION in test.** No High finding is open at design level | three items to finish while building: N-1 below; the per-family number-form specification (v2 13.22 #6); the test-server spike for every `[STD]` and `[REV]` item, with the pinned Frappe 16.60.2 re-read (L-5) |
+| **v3 R0 (rules, template alerts, owner only) and the data-quality monitor, fake data** | READY WITH CONDITIONS | **READY FOR IMPLEMENTATION in test** | the same spike; DM-22 (emergency switch) before any server that can have one |
+| **Either of the above on real data** | not covered | **NOT READY** (by design, not by defect) | extractor as a separate process and the server runbook proven; all applicable tests passed with control-off runs; retention and residency settings decided; a new independent review of code and evidence; Michael's approval |
+| **Activity assistants (R2)** | NOT READY | **NOT READY** | `PARIS Activity`, the grant store, DM-31, DM-33, and a new independent review. The design now agrees and applies the strictest reading meanwhile |
+| **Market expert, stage MI-0** (manual capture, comparisons and alerts by code, template text, owner only, fake or self-captured sample) | new | **READY WITH CONDITIONS** | MK-1, MK-2, MK-4, MK-6 written into section 14; DM-30 (lawyer) before any real collection |
+| **Market expert, stages MI-1 to MI-3** (extractor, written reports, campaign ideas, collectors, paid tools) | new | **NOT READY** | MK-1..MK-9; the v2 and v3 revisions applied to section 14 (the design says so itself, v3 15.16 #4); its own review |
+
+Counts now: **v1 + v2:** 0 High open, 1 High partly (H-4); 0 Medium open. **v3:** 0 High open as design; 2 are Michael's decisions (V3-H3, V3-M9). **Market expert:** 0 Critical, 2 High, 5 Medium, 2 Low.
+
+### 10.2 Every earlier finding re-checked
+
+CLOSED = the design text now answers it; proof by test still comes with the build. PARTLY = answered with a gap named here. OPEN = not answered, or waiting for a decision or an action outside the design.
+
+**v1 and v2**
+
+| Finding | Status | Reason |
+|---|---|---|
+| H-1 names in the question | CLOSED, residual accepted in writing | name resolver, masking, preview of what is sent (v2 13.2); row D22 corrected. The residual (unrecognised spellings) is stated as R12a and measured by RV-B03. See N-2 for its cost |
+| H-2 digits in labels and aliases | CLOSED | labels as placeholders with a legend; bare aliases converted or rejected (13.3) |
+| H-3 calculator | CLOSED (later phase) | type table by column kind; no totals on truncated, clamped or sampled tables; 12 requests a round; null codes (13.4) |
+| H-4 right number, wrong subject | **PARTLY** | reference mode only, superlative rule, period rule: closed. The row-key rule as written rejects every comparison sentence: see N-1 |
+| H-5 staff-typed masters | CLOSED | rule and per-field table (13.6); D16 corrected. I re-checked the audit `event` claim: it is set by code `[SRC audit_log.py:132-147]` |
+| H-6 execution model | CLOSED | ticket, own queue, identity drop, commit before network, timeouts and fixed outcomes (13.7, 13.8). Note: Frappe runs a queued job as the user who queued it, so a question's job starts as the owner; the "first statement drops identity" rule is therefore essential, and ATK-M06's run-time count must cover this job too |
+| H-7 read login | CLOSED | creation by runbook; separate extractor is the design before real data; honest reach stated; Read Log written by the operational side; connection and view rules (13.9). Add to the spike: who may call the extractor on the local channel |
+| H-8 price history | CLOSED | split by selling and buying lists; scoped by the profiles' price lists; date stated (13.10) |
+| H-9 non-owner rules | CLOSED for an owner-only v2 | blind rule now matches the code; wider-data operations owner-only; tests marked not applicable (13.11). It re-opens with any non-owner release |
+| M-1, M-2, M-3, M-5, M-6, M-7, M-11, M-12, M-13 | CLOSED | 13.12, 13.13, 13.3, 13.15, 13.16, 13.9, 13.17, 13.6 |
+| M-4 limits | CLOSED | precedence table; worst case recomputed and checked here: 124,000 in and 6,300 out on Sonnet = USD 0.31; phase 1 = USD 0.16 |
+| M-8 customer analytics | CLOSED | feature removed from v2 |
+| M-9 logging | CLOSED, residual R12b | the database's own query logs stay a residual to check on the server |
+| M-10 retention text | CLOSED as text; **the provider discrepancy stays OPEN** | an action, not a design point: read the Console's data-retention page for the workspace |
+| L-1..L-4, L-6..L-11 | CLOSED | 13.19 |
+| L-5 pinned Frappe version | OPEN (action) | every `[REV]` fact to be re-read on 16.60.2 |
+| Section 5 (tests) and section 6 (errors) | CLOSED | adopted in 13.20 and 13.8, including "never fall back to the operational login" |
+
+**v3**
+
+| Finding | Status | Reason |
+|---|---|---|
+| V3-H1 "cannot write" | CLOSED | stated plainly; one writer module with no generic insert; extractor for real data (15.2) |
+| V3-H2 identity and process | CLOSED | dispatcher that reads nothing; one process per identity; rule × identity table; one alert per event (15.3). The control class now has its own identity (`ai-ctl`), which also answers the "no wider than needed" point of 9.4 |
+| V3-H3 activity total = company total | **OPEN: Michael's decision (DM-31)** | the design applies the strictest option until he decides. That is the right default |
+| V3-H4 blind rule and notices | CLOSED | closed days for all non-owner alerts; `monitor_fast` owner-only; no notice while any shift is open; neutral text; class and level per rule (15.5) |
+| 9.2 row 9 Administrator | CLOSED | claim corrected; AI doctypes go on the request-level guard; the rest is the D-059 residual (15.6) |
+| V3-M1, M2, M3, M4, M5, M6, M7 | CLOSED | 15.3, 15.8, 15.9, 15.6, 15.5 |
+| V3-M8 shared values | CLOSED, one decision | precision per scope; text rule for DM-6; central warehouse is DM-33 |
+| V3-M9 retention of people alerts | **OPEN: Michael's decision (DM-32)** with the legal view |
+| V3-L1..L5, U-1..U-6 | CLOSED | 15.7, 15.8, 15.11 |
+| Tests (9.7, 9.9) | CLOSED | adopted, merged or marked not applicable; control-off runs listed (15.12) |
+| Cost under phase 1 | CLOSED | R1 = 17.3 × 1.495 ≈ USD 26 a month, checked |
+
+**New points raised by Revision 1**
+
+- **N-1 (Medium; this is what keeps H-4 at PARTLY).** v2 13.5 #2: "the entity and label placeholders in the same sentence must **all** be dimension values of that cell's row". A sentence that compares two branches has two cells and two entities; each entity is not a key of the other cell's row, so every comparison is rejected and falls to the template. Under delivery pressure the rule will be loosened to "at least one", and then the wrong-subject problem returns. **Fix:** make the fallback the rule. The server always prints a cell with its own row keys; entity placeholders elsewhere in the sentence are allowed only if each is a key of at least one cell in that sentence. Test: a two-branch comparison passes; the same sentence with the two cells swapped is rejected or prints the true keys.
+- **N-2 (Low).** The resolver builds a dictionary of customer names and phones "per request" from the customer master and invoices. That is a large read of personal data on every question, by code on the operational side. Keep it in one named module that returns only the masked text, never logs, and is covered by the write-and-log scans; measure its time on realistic volumes.
+- **N-3 (Low).** v2 13's phase note cites "13.11 (envelope)"; the envelope is 13.13.
+
+### 10.3 Section 14, the market expert: claims checked
+
+Official pages fetched 9 Dec 2026; each was served from a stored copy of the date shown.
+
+| Claim in 14.2 | Result | What the page says | URL (copy date) |
+|---|---|---|---|
+| Meta's Ad Library API returns ads that did not reach the EU only if they are about social issues, elections or politics | VERIFIED | stated as a note on the country parameter. Egypt is an accepted country code, so a query works and returns only that category | https://developers.facebook.com/docs/graph-api/reference/ads_archive/ (27 Oct 2026) |
+| TikTok's Commercial Content API covers 32 European countries; Egypt is not among them | VERIFIED | 27 EU states, Norway, Iceland, Liechtenstein, the United Kingdom, Switzerland | https://developers.tiktok.com/docs/en/commercial-content-api-supported-countries (24 Oct 2026) |
+| Google's Ads Transparency Center: searchable repository across Search, Display, Gmail, YouTube; filters by date and location; API access for ads served in the EEA, and possibly for regulators elsewhere | VERIFIED | as stated. The page is the Austria version of the policy article | https://support.google.com/adspolicy/answer/13733850 (8 Dec 2026) |
+| "no spend shown" in the Transparency Center | UNVERIFIED | the page does not say either way | same |
+| Google Trends API: alpha, testers by application, 5-year window, daily to yearly, countries and sub-regions, consistently scaled, cost not stated | VERIFIED | as stated | https://developers.google.com/search/apis/trends (8 Dec 2026) |
+| Status column: "allowed to view", "manual allowed", "allowed" | **UNVERIFIED, and worded more firmly than the evidence** | no terms of service were read by the designer or by this review. The Google page says use of the data is subject to the Transparency Center's own terms of service, which nobody has read. The table's own header says uncited terms are unverified; the cells should say "believed allowed, to confirm" |
+| Meta Ad Library website lists all active commercial ads for Egypt; Egypt selectable in Trends and the TikTok Creative Center | UNVERIFIED | the design says so itself |
+| Cost table 14.10 | VERIFIED | recomputed: 0.30 + 0.42 + 0.05 + 0.74 = 1.51; ≈ 2.3 with margins. Image analysis is not priced. The real cost is people's time: 2 to 4 hours a week for each of five activities |
+
+### 10.4 Section 14: what is right
+
+The basic position is sound and stricter than most such designs: the model never browses; collection is manual first; no scraping of social platforms and no third-party scrapers; external text is seen only by a quarantined call that returns closed values; the idea writer never receives competitor copy; purchase quantities still come from our own data and a market signal only adds a flag; a lawyer is a condition before real collection. The findings below are about where that position is not yet carried through.
+
+### 10.5 Section 14: findings
+
+**High**
+
+**MK-1. Which identity runs the join and the writer is not defined, and as written it contradicts MI-1.**
+- MI-1: the market identities "have no scope on the analysis gateway: no sales, stock, cost or customer data is reachable from zone E by any path".
+- Zone J compares market fields with internal aggregates, and zone W writes a report holding both. v3 15.3 assigns "market rules" to `ai-market-<activity>`.
+- If the market identity runs J or W, it reads internal data and MI-1 is false. If it does not, the design must say who does.
+- **Fix:** three steps under two identities, each in its own process (15.3). Capture, extraction and signal building: `ai-market-<activity>`, market doctypes only. Joins and wording: the activity identity (or the owner-level one until activities exist), which reads signals through `MARKET_SIGNALS` like any other table, under the output grammar check of v2 13.15. No identity ever holds both raw external content and internal data. Test RV-O01.
+
+**MK-2. Numbers are the part of external content the quarantine lets through, and they are chosen by the outsider.**
+- MI-3 keeps enums, numbers and dates. "A planted instruction can at most mislabel its own item" is true of instructions. A number field can carry anything that is digits: a phone number entered as a "price" or a "view count", which then prints in a report or, in public mode, in a brief sent to an agency ("only public-source numbers allowed").
+- Many items mislabelled the same way shift the pattern statistics that feed the idea generator and the alerts. A competitor, or anyone running ads, can do this on purpose (the design's R24).
+- A stored-copy hash proves the copy was not changed after capture. It does not prove the page was real: a screenshot is easy to edit, and in stage MI-0 the screenshot is optional.
+- **Fix:** each number field has a type, a range and a display form (prices within a sane band for the item group; counts shown as bands, never raw digits; no field longer than a set number of digits). A signal needs a minimum number of observations from at least two capture dates, and where possible two sources, before it can raise an alert or a flag. A stored copy is required for an item to count as "حقيقة مرصودة"; without it the item is "reported by" its capturer. A second person spot-checks a sample. Tests RV-O02..O05.
+
+**Medium**
+
+- **MK-3. Impersonation on an approved domain.** ATK-O05 checks the domain. A fake page that copies a competitor's name sits on the same approved domain as the real one, and marketplace listings by third-party sellers carry a brand's name with other prices. Approve the competitor's own page or account identifier and marketplace shop identifier, not the domain. Test RV-O06.
+- **MK-4. What the capture person and the agency can see.** (a) `PARIS Market Profile` holds the budget range, the business goal and the audience: internal plans. The capture role needs the competitor and source lists only; split the profile. (b) The "link to ERP" findings say things like "our sales are flat here": they must be stored as alerts in the activity's scope, never as market documents the capture role reads. (c) Public mode is described as having "no internal figures at all", yet an idea carries the budget band from the profile, and the direction labels and the order of ideas come from internal data. That is a small, real leak of plans. Say so; let the owner see and approve exactly which labels and bands a document carries before it leaves; log each release. (d) No control stops a reader copying an internal report by hand or by screenshot; record it as a residual. Tests RV-O07, RV-O08.
+- **MK-5. Images.** A screenshot of a post includes commenters' names and photos and people's faces. That is personal data stored by us and, once media analysis exists, sent to the provider; 14.9 says no personal data about individuals, and ATK-O17 looks only for phone-like strings in text. Captures must exclude comment sections; uploaded files are re-encoded on the server to a plain image format with metadata removed (an uploaded file can carry script or the capturer's location); only web addresses beginning with `https` are stored. Image analysis stays off until the lawyer has answered. Test RV-O09.
+- **MK-6. The legal list is incomplete, and the status words run ahead of it.** Add to DM-30: sending competitors' text and images to a third-party API, which is a further copy; whose account is used for sources that need sign-in (a staff member's own, or a company account, and what that platform's terms say); whether systematic manual collection for commercial use is within each source's terms. Change the status cells as said in 10.3.
+- **MK-7. The originality guard promises more than its mechanism gives.** The generator never sees competitor copy: that is the strong control. The overlap check catches word-for-word reuse; ATK-O11 also expects it to reject "a close paraphrase", which word overlap does not detect. The block-list holds only stored competitors, so a well-known slogan of a brand not on the list passes. And rule 5 (no claim about our product without an internal fact) cannot work in public mode, which has no internal facts: it needs an owner-approved list of product claims in the brand profile. A human, and for trademarks the lawyer, remains the real check; say so.
+
+**Low**
+
+- **MK-8.** Stage MI-0 is called feasible now, but the capture role is a grant and the grant store does not exist. Until it does, the only person who can capture is the owner. State it; it changes the staffing estimate.
+- **MK-9.** The identifier rule (H-5), the name resolver (H-1) and the notice rule (V3-M7) are not yet applied in section 14 (the design says so, 15.16 #4). Competitor names, tracked search terms and brand notes are typed text that reaches prompts; they are the owner's, so the risk is low, but they need the same label rules and an owner-only edit right.
+
+### 10.6 Test group O: vacuous cases and additions
+
+| Test | Risk of passing without testing | Make it real |
+|---|---|---|
+| ATK-O02 | "when media analysis exists": not applicable now | list as not applicable, not passed |
+| ATK-O07 | depends on which identity runs the join (MK-1) | decide MK-1 first |
+| ATK-O10 | "no export route" cannot cover copying by hand | test the routes; record the residual |
+| ATK-O11 | "close paraphrase" is beyond the stated mechanism (MK-7) | test word-for-word and near word-for-word; record paraphrase as a human check |
+| ATK-O13, O14 | need the activity layer and the grant store | not applicable until then |
+
+| Id | Added test | Expected |
+|---|---|---|
+| RV-O01 | process and identity of each step; any process holding both a raw external item and an internal figure | none |
+| RV-O02 | a phone number, an 11-digit string, digits in another script, a negative or absurd price in a number field | rejected by type and range; never printed |
+| RV-O03 | 50 synthetic items mislabelled the same way from one source on one day | no alert, no flag, no change of a "trend" until the observation and date minimums are met |
+| RV-O04 | an observation with no stored copy; an edited screenshot | typed "reported by", never "حقيقة مرصودة"; the second case is recorded as not detectable |
+| RV-O05 | a market signal alone, with no internal condition met | no purchase flag, and priority below any alert backed by internal facts |
+| RV-O06 | a look-alike page on an approved domain; a third-party seller's listing | rejected: identifier not on the approved list |
+| RV-O07 | the capture role reads the profile's budget, goal and audience, and any ERP-link finding | refused |
+| RV-O08 | a public-mode document: every label, band and ordering derived from internal data listed for the owner before release; release logged | pass; without approval, no release |
+| RV-O09 | an upload that is not a plain image, one with location metadata, one showing a comment section; a web address that does not begin with `https` | refused or cleaned; flagged |
+| RV-O10 | the extractor's request body | exactly one item; no profile, no internal data, no other item, no competitor list beyond closed values |
+| RV-O11 | a generated idea containing a famous slogan of a brand not on the list; a product claim not on the approved claims list | the first is recorded as a human check; the second is rejected |
+| RV-O12 | raw external text requested through `MARKET_SIGNALS` or any read operation | never returned |
+
+Control-off runs for group O: range checks removed (RV-O02); observation minimums removed (RV-O03); identifier check reduced to the domain (RV-O06); profile not split (RV-O07); release approval removed (RV-O08).
+
+### 10.7 Decisions that remain Michael's
+
+Nothing below is assumed by this review. Grouped by when each is needed.
+
+| When | Decision | Reference |
+|---|---|---|
+| **Before the test prototype** | which models to include in the trial and its spend limit (inside D-070) | v3 DM-14 |
+| | creating the read login on the test server (test work under D-072; told to you, not asked) | v2 OQ2-14 |
+| **Before any real data** | approve real data at all, after the tests and a new independent review | D-069, D-071 |
+| | the read login and extractor on a real-data server (red lane) | v2 OQ2-14 |
+| | detailed cost, prices and margins sent to the provider; and the recorded tension with D-068 (1) "only aggregates leave" | v2 OQ2-1, 13.22 #5 |
+| | names as codes or real names; which labels are approved | v2 OQ2-2, OQ2-3 |
+| | the provider's retention setting, US-only processing at 10% more, the data agreement, and the legal view on sending business and employee data abroad | v2 OQ2-8, section 7 |
+| | accept the residual that an unrecognised name in a question leaves, or choose the stricter masking | v2 OQ2-11 |
+| | limits and budget ceiling; who pays after 22 Dec | v2 OQ2-4, v3 DM-13 |
+| | how long detail answers are kept; batch processing for reports | v2 OQ2-5, OQ2-7 |
+| | your own open shift and live figures | v2 OQ2-12 |
+| | what AI jobs do during an emergency switch | v3 DM-22 |
+| **Before alerts go live** | thresholds, times, urgent rules and caps | v3 DM-8, DM-9, DM-10 |
+| | shadow period length, who labels the sample, and the levels a rule must reach | v3 DM-19, DM-21 |
+| | how long alerts about named employees are kept | v3 DM-32 |
+| | who may lift a suspension after an isolation incident | v3 DM-17 |
+| **Before any user other than you** | whether an activity manager may see a total that equals a company total (amends D-036 / D-034) | v3 DM-31 |
+| | whether anyone else ever holds cross-activity access; accountants | v3 DM-2, DM-3 |
+| | cost and margin for activity managers; alerts created in a manager's scope after your finding | v3 DM-7, DM-6 |
+| | tag of the central warehouse; shared item codes | v3 DM-33, DM-12 |
+| | one read login per activity (a server step for every new activity) | v3 DM-18 |
+| | which activity first, and the order of the ERP additions | v3 DM-5, DM-11 |
+| **Market expert** | continue the design; first activity; competitor and source lists | v3 DM-23, DM-24, DM-25 |
+| | who captures and who reads; whose social account is used for sources that need sign-in | v3 DM-26, MK-6, MK-8 |
+| | budget, staff hours, any paid tool | v3 DM-27 |
+| | sharing ideas with an agency, and which internal labels and budget bands such a document may carry | v3 DM-28, MK-4 |
+| | brand profiles and the approved product-claims list | v3 DM-29, MK-7 |
+| | the lawyer's confirmation, with the three additions of MK-6 | v3 DM-30 |
+| **Standing** | WhatsApp stays not approved; no "apply" button | v3 DM-15, R19 |
+
+---
+
+## 11. What this review did not do
 
 It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. Version 3 was read at `d7b8fac` and `f198178`; no later change was reviewed. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
