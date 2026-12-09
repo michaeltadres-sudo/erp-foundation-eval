@@ -2,6 +2,7 @@
 
 **Status: DESIGN READY, NOT IMPLEMENTED (D-067 rule 6).** Study only. No code, no migration, no CI run, no API key and no change to any system was made to write this document. Nothing here is approved for implementation; each part needs Michael's separate approval after the plan, tests and risks are presented (D-069 D).
 **Written:** 9 Dec 2026, by a separate read-only designer / security reviewer.
+**After the independent review:** v2 section 13 (Revision 1) corrects this document in three places: the blind rule of 2.3 #4 (a non-owner with any open shift gets nothing, as the code and D-035 say), the statement in 2.8 that jobs "run as" an AI user (Frappe's scheduler starts every job as Administrator; the job must switch first), and the raw question text of 2.6 (a name resolver runs first).
 **Version 2:** after the owner brief of 9 Dec 03:33 (deep analysis, zero control power), `docs/PARIS_AI_DESIGN_V2.md` replaces sections 1.2, 1.6, 1.7, 1.9, 2.5, 2.8 and 4 of this document and extends sections 3 and 6. Everything else here still applies.
 **Scope:** the PARIS AI assistant of PARIS ERP: KPI calculators, anomaly signals, reports, Arabic question answering, permissions, threat model, model choice and cost, forecasting limits, tests, a prototype plan for the D-070 window, effort and open questions.
 
