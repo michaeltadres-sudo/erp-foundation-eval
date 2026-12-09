@@ -177,7 +177,7 @@ def verify_day(day=None, record=False):
         prev, expect = s["seal_hash"], s["seq"] + 1
     listed = {}
     for s in seals:
-        if s["sealed_at"] and get_datetime(s["sealed_at"]) >= start:
+        if s["sealed_at"] and get_datetime(s["sealed_at"]) >= add_to_date(start, hours=-ZONE_SPREAD_HOURS):     # a seal stamped by a worker that still had the old zone counts
             for dt, name, h in json.loads(s["rows"] or "[]"):
                 listed.setdefault((dt, name), []).append((s["seq"], h))
     bad, missing, unsealed, double, pending = [], [], [], [], []
