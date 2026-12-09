@@ -1,6 +1,6 @@
 """D-057 repair round A2: the repairs' own tests (failing first on d4189bf, then green). Run with the mode `enforce` on a site where no owner is designated.
 
-Sections (env A2_SECTIONS, comma list; empty = all): smoke, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding, inert, cost2, enrol, rc3, rc3b, routes, figures, automation, redis, jobs.
+Sections (env A2_SECTIONS, comma list; empty = all): smoke, d065, d066, re, nf1, scan, proof, nf4, ra14, ra15, nf3, low, ra5, screen, recovery, passkey, binding, inert, cost2, enrol, rc3, rc3b, routes, figures, automation, redis, jobs.
 Actors: the TEST owner (code driven by hand, stepup_auto off), a copy of his cookie, a non-owner System Manager (sm2), Administrator (NOT the owner), an accountant, a cashier.
 Every refusal also checks that nothing changed. Secrets are never printed (only whether they were seen). Device proofs are made by a Python key in the v2 format
 (server nonce from paris_erp.stepup.nonce, signature over method, path with query, body hash and time)."""
@@ -583,6 +583,19 @@ def sec_ra14(secret):
     sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [(date.today() + timedelta(days=200)).isoformat(), auth])
     too_long = bench("paris_erp.branch.authority_for", args=[wh, MGR])
     sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [soon, auth])
+    # review E RE-1 (D-072): the expiry follows the server's PARIS date, not the site's time zone setting (a legitimate zone change, from the bench)
+    tz0 = zone_now()
+    z, site_day, paris_day = zone_case()
+    try:
+        until = paris_day - timedelta(days=1) if site_day < paris_day else paris_day
+        sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [until.isoformat(), auth])
+        zoned = bench_json("paris_erp.branch.authority_for", args=[wh, MGR])
+    finally:
+        set_zone(tz0)
+        sql("update `tabPARIS Branch Authority` set valid_until=%s where name=%s", [soon, auth])
+    info(f"A2_RE1f zone {z}: site day {site_day}, PARIS day {paris_day}, authority until {until}")
+    R.check("A2_RE1f_a_branch_authority_ends_by_the_paris_date_whatever_the_time_zone_does",
+            {"zone": z or "none found", "honoured": isinstance(zoned, dict) and zoned.get("name") == auth}, {"zone": z or "none found", "honoured": until >= paris_day})
     set_mode("audit", "RA14 audit mode")
     try:
         am = sm2.put(f"{url}/{auth}", json={"reason": f"TEST A2 changed by sm2 in audit mode {TAG}"}, timeout=60)
@@ -2541,6 +2554,199 @@ def sec_d066(secret):
     R.check("A2_EM08_a_mode_written_in_the_database_is_detected_and_alerted", {"drift row": len(rows) >= 1}, {"drift row": True})
 
 
+# ---------------------------------------------------------------------------------------------------------------- review E (D-072)
+def zone_now():
+    return bench("frappe.db.get_single_value", args=["System Settings", "time_zone"]).strip('"')
+
+
+def set_zone(z):
+    """A LEGITIMATE change of the site time zone (the bench, D-059): the PARIS deadlines must not move with it."""
+    bench("frappe.db.set_single_value", args=["System Settings", "time_zone", z])
+    bench("frappe.clear_cache")
+
+
+def zone_case():
+    """(zone, site date in it, the server's PARIS date): a time zone whose local date differs from the PARIS date right now (Pago Pago is 13 h behind Cairo,
+    Kiritimati 12 h ahead, so one of the two always gives another date). The caller puts the zone back."""
+    p = date.fromisoformat(bench("paris_erp.clock.today").strip('"')[:10])
+    for z in ("Pacific/Pago_Pago", "Pacific/Kiritimati"):
+        set_zone(z)
+        d = date.fromisoformat(bench("frappe.utils.nowdate").strip('"')[:10])
+        if d != p:
+            return z, d, p
+    return None, p, p
+
+
+def em_tick():
+    login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+    bench("paris_erp.emergency.scheduled")
+    time.sleep(2)
+
+
+def alive(sess):
+    try:
+        r = sess.get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
+        return r.status_code == 200 and (r.json().get("message") or "") not in ("", "Guest")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def sec_re(secret):
+    """Review E: RE-1 every PARIS deadline is real (UTC) time and the site time zone is the owner's; RE-3 the emergency approver is the owner's in every mode;
+    RE-4 a refused change of a non-owner signs nobody out; RE-2 the two options for the owner's desk lowering (Michael decides; the current behaviour stays)."""
+    sm2 = CTX["sm2"]
+    au = EH.approver_known()
+    tz0 = zone_now()
+    try:
+        _sec_re(secret, sm2, au, tz0)
+    finally:
+        if zone_now() != tz0:
+            set_zone(tz0)
+
+
+def _sec_re(secret, sm2, au, tz0):
+    # RE1a: the site time zone is the owner's (enforce): sm2 and Administrator refused, the zone unchanged
+    t = {}
+    for who, sess in (("sm2", sm2), ("Administrator", S)):
+        t[who] = tagof(sess.put(f"{URL}/api/resource/System Settings/System Settings", json={"time_zone": "Pacific/Pago_Pago"}, timeout=60))
+    after = zone_now()
+    if after != tz0:
+        set_zone(tz0)
+    R.check("A2_RE1a_a_non_owner_cannot_change_the_site_time_zone", {"refusals": t, "zone": after}, {"refusals": {k: "ACCESS_OWNER_ONLY" for k in t}, "zone": tz0})
+    # RE1b: an approved 60 s lowering ends after 60 s of real time even when the zone is moved 13 h back meanwhile (legitimately, from the bench)
+    out = em_bench("paris_erp.stepup.set_binding_required", {"value": 0, "reason": f"TEST A2 RE1b zone moved during a lowering {TAG}", "duration_seconds": 60})
+    rq = out.get("request")
+    ok = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": rq}, approver=True) if au else None
+    t0 = time.time()
+    active = {"approval": tagof(ok) if ok is not None else "no approver", "status": em_req(rq).get("status"), "binding": truth(bench("paris_erp.stepup.binding_required"))}
+    set_zone("Pacific/Pago_Pago")
+    try:
+        time.sleep(max(0, 72 - (time.time() - t0)))
+        em_tick()
+        late = {"status": em_req(rq).get("status"), "binding": truth(bench("paris_erp.stepup.binding_required"))}
+    finally:
+        set_zone(tz0)
+    R.check("A2_RE1b_an_approved_lowering_ends_on_time_whatever_the_time_zone_does",
+            {"while active": active, "after its 60 s, zone moved 13 h back": late},
+            {"while active": {"approval": "ok", "status": "Active", "binding": "false"}, "after its 60 s, zone moved 13 h back": {"status": "Restored", "binding": "true"}})
+    em_bench("paris_erp.stepup.set_binding_required", {"value": 1, "reason": f"TEST A2 RE1b end {TAG}"})
+    # RE1c: a request nobody approves expires on time with the zone moved back; a late approval is refused
+    r = em_bench("paris_erp.access_control.set_mode", {"mode": "audit", "reason": f"TEST A2 RE1c expiry under a zone change {TAG}", "wait_seconds": 60})
+    set_zone("Pacific/Pago_Pago")
+    try:
+        time.sleep(66)
+        em_tick()
+        exp = em_req(r.get("request")).get("status")
+        late = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": r.get("request")}, approver=True) if au else None
+    finally:
+        set_zone(tz0)
+    R.check("A2_RE1c_an_unapproved_request_expires_on_time_whatever_the_time_zone_does",
+            {"status": exp, "late approval": tagof(late) if late is not None else "no approver", "mode": mode_now()},
+            {"status": "Expired", "late approval": "HTTP 417", "mode": "enforce"})
+    # RE1d: the recovery delay is real time: an 11 h delay is not over one minute later, with the zone moved 12 h ahead
+    conf = {k: bench("frappe.conf.get", args=[k]) for k in ("paris_ci_site", "paris_recovery_delay_seconds")}
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 39600])
+    rec, before, after = None, None, None
+    try:
+        code1 = (em_bench("paris_erp.recovery.set_second_person_secret", {"reason": f"TEST A2 RE1d code {TAG}"}) or {}).get("code")
+        st = em_bench("paris_erp.recovery.start", {"reason": f"TEST A2 RE1d delay under a zone change {TAG}"})
+        rec = st.get("recovery")
+        bench_out("paris_erp.recovery.complete", {"recovery": rec, "second_person_secret": code1})
+        before = rstatus(rec).get("status")
+        set_zone("Pacific/Kiritimati")
+        try:
+            time.sleep(3)
+            bench_out("paris_erp.recovery.complete", {"recovery": rec, "second_person_secret": code1})
+            after = rstatus(rec).get("status")
+        finally:
+            set_zone(tz0)
+    finally:
+        for k, v in conf.items():
+            bench("frappe.installer.update_site_config", args=[k, v if v not in ("", "None", "null") else "None"])
+        if rec and rstatus(rec).get("status") == "Waiting":
+            bench_out("paris_erp.recovery.cancel_bench", {"recovery": rec, "reason": f"TEST A2 RE1d end {TAG}"})
+    R.check("A2_RE1d_the_recovery_delay_is_real_time_whatever_the_time_zone_does",
+            {"delay seconds": st.get("delay_seconds"), "before the delay": before, "one minute in, zone moved 12 h ahead": after},
+            {"delay seconds": 39600, "before the delay": "Waiting", "one minute in, zone moved 12 h ahead": "Waiting"})
+    # RE1e: a figures grant ends by the server's PARIS date, not by the site's time zone setting
+    cash = CASH
+    fg_drop(cash)
+    created = sql("select creation from tabUser where name=%s", [cash])[0]["creation"]
+    z, site_day, paris_day = zone_case()
+    try:
+        until = paris_day - timedelta(days=1) if site_day < paris_day else paris_day
+        sql("insert into `tabPARIS Figures Grant` (name, user, user_creation, duration, valid_until, reason, creation, modified, owner, modified_by, docstatus) "
+            "values (%s, %s, %s, 'Until a date', %s, %s, now(), now(), 'Administrator', 'Administrator', 0)",
+            [cash, cash, str(created), until.isoformat(), f"TEST A2 RE1e grant under a zone change {TAG}"])
+        seen = truth(bench("paris_erp.blind.has_figures_grant", args=[cash]))
+    finally:
+        set_zone(tz0)
+        fg_drop(cash)
+    R.check("A2_RE1e_a_figures_grant_ends_by_the_paris_date_whatever_the_time_zone_does",
+            {"zone": z or "none found", "grant valid": seen}, {"zone": z or "none found", "grant valid": "true" if until >= paris_day else "false"})
+    info(f"A2_RE1e zone {z}: site day {site_day}, PARIS day {paris_day}, grant until {until}")
+    # RE3: inside an approved audit window the emergency approver stays the owner's (sm2 and Administrator cannot add, forge, rewrite or remove one)
+    r = em_bench("paris_erp.access_control.set_mode", {"mode": "audit", "reason": f"TEST A2 RE3 approved audit window {TAG}", "duration_seconds": 120})
+    ok = EH.signed(au[1], au[2], "POST", f"{URL}{M}paris_erp.emergency.approve", data={"request": r.get("request")}, approver=True) if au else None
+    inside = {"approval": tagof(ok) if ok is not None else "no approver", "mode": mode_now()}
+    t = {}
+    try:
+        for who, sess in (("sm2", sm2), ("Administrator", S)):
+            t[f"{who} designates another approver"] = refused(sess.post(f"{URL}/api/resource/PARIS Emergency Approver",
+                                                                         json={"user": VICTIM, "reason": f"TEST A2 RE3 {who} designates in audit", "designated_by": OWNER}, timeout=60))
+            t[f"{who} rewrites designated_by"] = refused(sess.put(f"{URL}/api/resource/PARIS Emergency Approver/{au[0]}", json={"designated_by": SM2}, timeout=60)) if au else "no approver"
+            t[f"{who} removes the approver"] = refused(sess.delete(f"{URL}/api/resource/PARIS Emergency Approver/{au[0]}", timeout=60)) if au else "no approver"
+    finally:
+        set_mode("enforce", "RE3 end of the window")
+    rows = sorted((x.get("user"), x.get("designated_by")) for x in sql("select user, designated_by from `tabPARIS Emergency Approver`"))
+    devs = len(sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [au[0]])) if au else 0
+    R.check("A2_RE3_inside_an_approved_audit_window_the_emergency_approver_stays_the_owners",
+            {"inside": inside, "refused": t, "approver rows": rows, "the approver's passkeys": devs, "approver": bench("paris_erp.emergency.approver_user").strip('"')},
+            {"inside": {"approval": "ok", "mode": "audit"}, "refused": {k: True for k in t}, "approver rows": [(au[0] if au else None, OWNER)], "the approver's passkeys": 1,
+             "approver": au[0] if au else None})
+    # RE4: a refused disable (and other refused User changes) of a non-owner signs nobody out
+    res = {}
+    for label, user in (("the approver", au[0] if au else None), ("an ordinary user", VICTIM)):
+        if not user:
+            continue
+        for what, body in (("disable", {"enabled": 0}), ("disable and new password", {"enabled": 0, "new_password": "Kk-" + secrets.token_hex(8) + "-Qq9!"}),
+                           ("new password with logout_all_sessions", {"new_password": "Kk-" + secrets.token_hex(8) + "-Qq9!", "logout_all_sessions": 1})):
+            s_ = EH.owner_login(user)
+            b = alive(s_)
+            rr = sm2.put(f"{URL}/api/resource/User/{user}", json=body, timeout=60)
+            res[f"{label}: {what}"] = {"signed in before": b, "refused": refused(rr), "still signed in": alive(s_), "enabled": enabled_of(user)}
+    R.check("A2_RE4_a_refused_change_of_a_non_owner_signs_nobody_out", res,
+            {k: {"signed in before": True, "refused": True, "still signed in": True, "enabled": "1"} for k in res})
+    # RE2: the owner's desk lowering (WP3b) - the current behaviour is KEPT (Michael decides); the two prepared options are measured behind a bench-only site key
+    res = {}
+    for opt in ("current", "A", "B"):
+        bench("frappe.installer.update_site_config", args=["paris_desk_lowering", "None" if opt == "current" else opt])
+        try:
+            own = EH.owner_login(OWNER)
+            pk, own = EH.ensure_passkey(own, OWNER, f"A2 RE2 {opt} {TAG}")
+            n0 = len(sql("select name from `tabPARIS Emergency Request`"))
+            since = bench("frappe.utils.now").strip('"')
+            EH.signed(own, pk, "POST", VERIFY, data={"otp": EH._code(secret), "purpose": "lower_mode"})
+            d = EH.signed(own, pk, "PUT", SETTINGS, json={"access_guard_mode": "audit", "limit_change_reason": f"TEST A2 RE2 {opt} the owner lowers from the desk {TAG}"})
+            m = mode_now()
+            q = (sql("select name, status, duration_seconds, approved_by from `tabPARIS Emergency Request` order by creation desc limit 1") or [{}])[0]
+            made = len(sql("select name from `tabPARIS Emergency Request`")) - n0
+            alerted = bool(au) and bool(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s", [au[0], since]))
+            res[opt] = {"desk lowering": "refused" if refused(d) else "accepted", "mode": m, "request made": made,
+                        "request": (q.get("status"), q.get("duration_seconds")) if made else None, "approver alerted": alerted}
+        finally:
+            bench("frappe.installer.update_site_config", args=["paris_desk_lowering", "None"])
+            set_mode("enforce", f"RE2 {opt} end")
+            bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 RE2 {opt} end {TAG}"})
+    R.check("A2_RE2_0_current_behaviour_kept_the_owner_lowers_from_the_desk_with_no_deadline_michael_decides", res.get("current"),
+            {"desk lowering": "accepted", "mode": "audit", "request made": 0, "request": None, "approver alerted": False})
+    R.check("A2_RE2_A_option_A_the_desk_lowering_is_removed_every_lowering_is_a_d066_request", res.get("A"),
+            {"desk lowering": "refused", "mode": "enforce", "request made": 0, "request": None, "approver alerted": False})
+    R.check("A2_RE2_B_option_B_the_desk_lowering_carries_the_d066_four_hours_alerts_and_rows", res.get("B"),
+            {"desk lowering": "accepted", "mode": "audit", "request made": 1, "request": ("Active", 14400), "approver alerted": True})
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -2564,7 +2770,7 @@ def run():
         EH.prepare_approver(f"A2 suite {TAG}")
     except Exception as e:  # noqa: BLE001
         R.check("A2_02_the_test_emergency_approver_is_ready", f"error: {' '.join(str(e).split())[:400]}", "ready")
-    for name, fn in (("d065", sec_d065), ("d066", sec_d066)):
+    for name, fn in (("d065", sec_d065), ("d066", sec_d066), ("re", sec_re)):
         if not only or name in only:
             try:
                 fn(secret)
