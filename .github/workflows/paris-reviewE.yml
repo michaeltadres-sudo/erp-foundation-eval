@@ -1,0 +1,94 @@
+name: paris-reviewE
+# INDEPENDENT REVIEW E of repair round A2 (D-065 / D-066) on paris-audit @ 65ad347. Runs ONLY on the branch paris-reviewE (push).
+# Test files, this workflow and the report only; no app code is changed (the first step proves apps/, scripts/, data/ and the developer's tests are byte-identical to 65ad347).
+on:
+  push:
+    branches: [paris-reviewE]
+    paths:
+      - tests/paris/reviewE_attacks.py
+      - .github/workflows/paris-reviewE.yml
+permissions:
+  contents: read
+concurrency:
+  group: paris-reviewE-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FW: FAIL
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      COMPOSE: docker compose -f frappe_docker/pwd.yml
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The app code and the developer's tests are paris-audit @ 65ad347 (nothing of them is changed on this branch)
+        run: |
+          base=65ad3478d29ef6b0d1509c9a4edd8afced57188e
+          d=$(git diff --stat $base -- apps scripts data | tail -1)
+          [ -z "$(git rev-parse -q --verify $base^{commit})" ] && d="65ad347 not found"
+          ok=$FW; [ -z "$d" ] && ok=PASS
+          echo "CHECK paris_reviewE app_code_identical_to_65ad347=$ok expected=no diff actual=[$d]"
+          ch=$(git diff --name-only $base HEAD | tr '\n' ' ')
+          echo "INFO paris_reviewE tests from $(git rev-parse --short HEAD); files changed vs 65ad347: $ch"
+          t=$(git diff --name-only $base HEAD -- tests | grep -v '^tests/paris/reviewE_attacks.py$' | tr '\n' ' ')
+          r=$FW; [ -z "$t" ] && r=PASS
+          echo "CHECK paris_reviewE developer_tests_identical_to_65ad347=$r expected=only tests/paris/reviewE_attacks.py added actual=[$t]"
+          [ "$ok" = PASS ] && [ "$r" = PASS ]
+      - name: Generate dataset
+        run: python3 data/generate.py > /dev/null && mkdir -p evidence
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          df -h / | tail -1
+      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+        run: |
+          FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
+          echo "INFO paris frappe_docker commit: $FD_COMMIT"
+          git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
+          git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          docker pull -q frappe/erpnext:v16.60.0
+          $COMPOSE up -d 2>&1 | tail -3
+          body=""
+          for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
+          echo "$body" | grep -q pong
+          for i in $(seq 1 120); do st=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' frappe_docker-create-site-1 2>/dev/null || true); [ "${st%% *}" = "exited" ] && break; sleep 10; done
+          echo "CREATE_SITE_STATE=$st"
+          $COMPOSE exec -T backend bench version | sed 's/^/INFO paris bench version: /'
+          $COMPOSE exec -T backend bench --site frontend list-apps | grep -q "^erpnext"
+      - name: Complete setup for the test company
+        run: scripts/erpnext_setup.sh
+      - name: Install paris_erp at runtime and run the guard checks
+        run: bash scripts/app_runtime.sh apps/paris_erp paris_erp
+      - name: Allow the many TEST users the suites create
+        run: $COMPOSE exec -T backend bench --site frontend set-config --parse throttle_user_limit 2000 | tail -1
+      - name: "admin_login_ips = the Docker gateway (CI only)"
+        run: |
+          cid=$($COMPOSE ps -q backend | head -1)
+          net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
+          gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
+          $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+      - name: Load dataset through the API and verify
+        run: |
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
+          python3 tests/erpnext_load.py
+      - name: "Mode enforce (bench: the D-033 bootstrap, no owner was ever designated on this fresh site), everything raised; cryptography"
+        run: |
+          $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review E'}" | tail -1
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography || python3 -m pip install -q --user --break-system-packages cryptography || true
+          echo "INFO paris_reviewE binding: $($COMPOSE exec -T backend bench --site frontend execute paris_erp.stepup.binding_required | tr -d '\r' | tail -1)"
+          echo "INFO paris_reviewE scheduler: $($COMPOSE exec -T backend bench --site frontend execute frappe.utils.scheduler.is_scheduler_inactive | tr -d '\r' | tail -1) (inactive?)"
+      - name: "Review E attacks (tests/paris/reviewE_attacks.py)"
+        if: always()
+        run: |
+          export RE_SECTIONS="$(git log -1 --format=%B | sed -n 's/^RE_SECTIONS=//p' | head -1)"
+          echo "INFO paris_reviewE sections: [${RE_SECTIONS:-all}]"
+          python3 tests/paris/reviewE_attacks.py
+      - name: Backend log (tracebacks)
+        if: always()
+        run: $COMPOSE logs backend queue-short scheduler --tail 600 2>&1 | grep -E "Traceback|Error|emergency" -A6 | grep -v "GET /api\|POST /api" | tail -80 || true
