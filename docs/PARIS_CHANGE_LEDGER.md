@@ -195,6 +195,7 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | P-05 | **OFF-1 (open finding, from reading the code, NOT yet proven by a test):** `api/pos.py` bootstrap caches every enabled Customer (name, mobile, balance) on every cashier device, which D-029 did not approve without controls. To be proven or disproven by an actual test in the independent offline security review before any decision | D-029, D-067 | Open; test plan to be prepared |
 | P-06 | D-067 study projects: OWNER LAB, PARIS AI, website, HR (Frappe HR), manufacturing (BELLA), mobile for every role, offline A/B/C + off-server backup, WhatsApp Cloud API sender, activity layer, sellability | D-067, D-068 | Study delivered 9 Dec; nothing approved for implementation |
 | P-07 | D-069 approved studies: OWNER LAB (gated on A2 + review E), Frappe HR study + install in the test environment only, manufacturing study + one-model BELLA trial (fake data), PARIS AI study (no API key), per-activity mobile study, website study (no development), OFF-1 test + independent offline security review; legal-entity-aware activity design; BELLA internal/external sales and inter-entity accounting study | D-069 | Approved for study / test environment only; implementation needs separate approval |
+| P-08 | D-071 release policy: green lane active (test branches / environments); yellow inactive until first go-live approved by Michael; red = Michael's approval; production pull-release design and the review file (6 points) to be delivered; studies on branch paris-study: 40feb16 (OFF-1 plan), c3ec06c (entity / BELLA design) | D-071, D-069 | Green active; review file pending |
 
 ## Integration builds
 
@@ -260,3 +261,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 
 | 9 Dec 2026 | D-069 recorded (legal structure, BELLA, study approvals and limits); P-07 added |
 | 9 Dec 2026 | D-070 recorded: API-key exception for the test environment until 22 Dec (credit expiry / Max renewal); Fable-dependent work front-loaded |
+| 9 Dec 2026 | D-071 recorded (three-lane release policy; D-070 unchanged); P-08 added; paris-study holds the OFF-1 plan (40feb16) and the entity / BELLA design (c3ec06c) |
