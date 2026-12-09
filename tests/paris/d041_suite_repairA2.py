@@ -2580,6 +2580,12 @@ def zone_case():
     return None, p, p
 
 
+def conf_get(key):
+    """One site config value (None when absent); only that key is read and printed."""
+    out = bench(f"repr(frappe.conf.get({key!r}, '__absent__'))").strip().strip('"')
+    return None if out in ("'__absent__'", "") or out.startswith("rc=") else out.strip("'")
+
+
 def em_tick():
     login(SM2).get(f"{URL}{M}frappe.auth.get_logged_user", timeout=60)
     bench("paris_erp.emergency.scheduled")
@@ -2664,7 +2670,7 @@ def _sec_re_zone(secret, sm2, au, tz0):
             {"status": exp, "late approval": tagof(late) if late is not None else "no approver", "mode": mode_now()},
             {"status": "Expired", "late approval": "HTTP 417", "mode": "enforce"})
     # RE1d: the recovery delay is real time: an 11 h delay is not over one minute later, with the zone moved 12 h ahead
-    conf = {k: bench("frappe.conf.get", args=[k]) for k in ("paris_ci_site", "paris_recovery_delay_seconds")}
+    conf = {k: conf_get(k) for k in ("paris_ci_site", "paris_recovery_delay_seconds")}
     bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
     bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 39600])
     rec, before, after = None, None, None
@@ -2683,7 +2689,7 @@ def _sec_re_zone(secret, sm2, au, tz0):
             set_zone(tz0)
     finally:
         for k, v in conf.items():
-            bench("frappe.installer.update_site_config", args=[k, v if v not in ("", "None", "null") else "None"])
+            bench("frappe.installer.update_site_config", args=[k, v if v is not None else "None"])
         if rec and rstatus(rec).get("status") == "Waiting":
             bench_out("paris_erp.recovery.cancel_bench", {"recovery": rec, "reason": f"TEST A2 RE1d end {TAG}"})
     R.check("A2_RE1d_the_recovery_delay_is_real_time_whatever_the_time_zone_does",
@@ -2743,9 +2749,10 @@ def _sec_re_rest(secret, sm2, au, tz0):
             {k: {"signed in before": True, "refused": True, "still signed in": True, "enabled": "1"} for k in res})
     # RE07B (D-073, Michael: RE-2 option B): the owner's own desk lowering (code + passkey, lower_mode ticket) stays, under D-066: an Active emergency request at once,
     # four hours at most (60 s here: CI key), alerts to the owner and the approver, sealed emergency_* rows, automatic restore, the rows at the top of the digest
-    conf = {k: bench("frappe.conf.get", args=[k]) for k in ("paris_ci_site", "paris_desk_lowering_seconds")}
+    conf = {k: conf_get(k) for k in ("paris_ci_site", "paris_desk_lowering_seconds")}
     bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
     bench("frappe.installer.update_site_config", args=["paris_desk_lowering_seconds", 60])
+    time.sleep(62)          # the web workers keep the site config for 60 s (frappe.config site_cache ttl=60)
     try:
         own = EH.owner_login(OWNER)
         pk, own = EH.ensure_passkey(own, OWNER, f"A2 RE07B {TAG}")
@@ -2766,7 +2773,7 @@ def _sec_re_rest(secret, sm2, au, tz0):
         after = {"status": em_req(q.get("name")).get("status"), "mode": mode_now(), "restore row": bool(em_rows("emergency_restored", since))}
     finally:
         for k, v in conf.items():
-            bench("frappe.installer.update_site_config", args=[k, v if v not in ("", "None", "null") else "None"])
+            bench("frappe.installer.update_site_config", args=[k, v if v is not None else "None"])
         set_mode("enforce", "RE07B end")
         bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 RE07B end {TAG}"})
     R.check("A2_RE07B_the_owners_desk_lowering_is_a_d066_emergency_four_hours_at_most_alerts_rows_and_automatic_restore",

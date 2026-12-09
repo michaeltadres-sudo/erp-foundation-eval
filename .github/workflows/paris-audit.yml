@@ -415,7 +415,9 @@ jobs:
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review D'}" | tail -1
           # D-065: review D runs in the shipped state - binding ON (an emergency binding_off approved for an earlier file is ended here)
           python3 tests/paris/emergency_harness.py raise "CI: review D runs with every protection on" || true
+          echo "INFO paris_a2 audit chain before review D (diagnostic): $($COMPOSE exec -T backend bench --site frontend execute paris_erp.audit_chain.verify_day | tr -d '\r' | tail -1 | cut -c1-1500)"
           rc=0; RD_SECTIONS= python3 tests/paris/reviewD_attacks.py || rc=$?
+          echo "INFO paris_a2 audit chain after review D (diagnostic): $($COMPOSE exec -T backend bench --site frontend execute paris_erp.audit_chain.verify_day | tr -d '\r' | tail -1 | cut -c1-1500)"
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI review D race'}" | tail -1
           RD_SECTIONS=race python3 tests/paris/reviewD_attacks.py || rc=$?
           $COMPOSE exec -T backend bench --site frontend disable-scheduler | tail -1
