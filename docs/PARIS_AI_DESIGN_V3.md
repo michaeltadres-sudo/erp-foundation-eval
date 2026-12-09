@@ -47,7 +47,13 @@
     - **اللي مش متاح خالص:** صرف المنافسين ومبيعاتهم ومدى وصول إعلاناتهم. أي رقم من النوع ده تقدير ولازم يتكتب "تقدير".
     - **الأمان:** أي محتوى من برّه بيتعامل كمحتوى مش موثوق. بيتحول لخانات ثابتة في مسار معزول قبل ما يقرب من أي بيانات داخلية. Claude مابيتصفحش بنفسه. وأي فكرة حملة هتتبعت لحد برّه مابيبقاش فيها ولا رقم داخلي.
     - **حدود:** مفيش نسخ لمحتوى المنافسين ولا دخول على حساباتهم ولا بيانات أشخاص. والقانون المصري ما اتراجعش ولازم محامي يأكد قبل أي جمع حقيقي.
-16. **المطلوب منك:** 33 قرار (30 في القسم 11 و3 في القسم 15.15)، ومفيش واحد منهم اتفترض.
+16. **الست استخدامات اللي قلت إنها مهمة (القسم 16).** لكل واحد: هيدّيك إيه، وإزاي هنثبت قيمته بالجنيه، ومحتاج إيه. الترتيب: مراقب جودة البيانات الأول، وبعده:
+    - **الموجة الأولى (كود ثابت، من غير أي تكلفة ذكاء اصطناعي):** (1) صائد التسريب: عجز متكرر، أنماط خصم، مرتجعات مشبوهة، بيع تحت التكلفة، إلغاءات. (2) إعادة توزيع البضاعة بين الفروع بالمقاس واللون. (3) مقترح طلبية أسبوعي لكل مورد بدل طلبية الأربعاء اليدوي، وأنت اللي تعتمده.
+    - **الموجة التانية:** (4) قرارات تخفيضات آخر الموسم. (5) إشارات إعادة إنتاج لـ BELLA. (6) رسالة 9 الصبح: 5 أرقام و3 حاجات تتعمل النهارده.
+    - **القيمة بالجنيه بتتحسب من سجل التوصيات، و"المتقاس" منفصل عن "التقدير".** مفيش نتيجة تتحسب من غير دليل تنفيذ فعلي.
+    - **اللي واقف على إضافات في البرنامج:** متابعة التحويلات (4 و2)، بيانات الموردين (3)، خاصية الموسم (4)، وBELLA كلها (5). ومسح سطر من الفاتورة قبل ما تتسجل مالوش أثر في النظام دلوقتي، فمش هيبان في صائد التسريب.
+    - مقترح الطلبية وثيقة اقتراح مش أمر شراء في النظام. المساعد لسه مابيعملش أي مستند.
+17. **المطلوب منك:** 38 قرار (30 في القسم 11، و3 في 15.15، و5 في 16.9)، ومفيش واحد منهم اتفترض.
 
 ---
 
@@ -203,6 +209,7 @@ Rules:
 | G16 | **History** | at least 8 weeks for baselines, a year for seasons; or the aggregates-only import (v1 M1) | forecasts, season preparation | no real data yet |
 | G17 | **Grant store** | PERM-UI capabilities with activity scope | any user other than the owner | not built `[SRC capabilities.py:53-55]` |
 | G18 | **Read login and views** | v2 3.4 | all detail analysis on real data | design |
+| G19 | **Voids before submission** | a record when a line is removed or an invoice is abandoned in the cashier screen | the "voids" part of the leakage hunter (16.3) | not recorded today `[DOC audit 4.10]` |
 
 ---
 
@@ -1196,6 +1203,117 @@ v3 is 61–92 engineer-days; with v1 (44–67) and v2 (41–62) the total is 146
 
 ---
 
-## 16. What this document does not do
+## 16. Owner priority use cases (owner decision of 9 Dec 04:16)
+
+**Status:** design only. All six are important to the owner. Order of building: **data-quality monitor first** (6.8 (1)); then **wave 1 = use cases 1, 2, 3** (deterministic rules, no API cost); then **wave 2 = use cases 4, 5, 6**. Revisions of section 15 and v2 section 13 apply to all of them. Nothing here executes anything: each use case ends in an alert or a proposal that a person acts on in the normal ERP screens.
+
+### 16.1 How value in money is proved
+
+One rule for all six, from 6.8 (7): **a result counts only with evidence.** Each use case writes its recommendations to the log (section 4, rows as in 15.9), and a monthly **value statement** per use case is computed by code from that log:
+
+| Line | Meaning |
+|---|---|
+| issued / approved / executed / measured | counts, each with its denominator |
+| **Measured EGP** | from posted documents only, by the formula named in the use case; shown with the comparison it rests on |
+| **Estimated EGP** | formula output where no clean measurement exists; always labelled "تقدير" and never added to the measured line |
+| cannot tell | executed, but no usable comparison |
+
+A figure moves into "measured" only when execution was found in posted documents and the outcome window has closed. Saved-time claims are reported in hours, not converted to money. With few branches most comparisons are before / after, not controlled: the statement says so on every line (R15).
+
+### 16.2 Summary
+
+| # | Use case | Expert | Wave | API cost | Works on today's data? |
+|---|---|---|---|---|---|
+| 0 | Data-quality monitor | data quality | first | 0 | mostly |
+| 1 | Leakage hunter | control | 1 | 0 | yes, except voids before submit and salesperson |
+| 2 | Inter-branch rebalancing with size curves | stock | 1 | 0 | suggestions yes; follow-up needs the transfer flow (G7) |
+| 3 | Weekly purchase-order proposals per supplier | purchasing | 1 | 0 | partly: needs supplier data (G8) and recorded purchases |
+| 4 | End-of-season markdown decisions | stock + marketing and seasons | 2 | 0 for rules | no: needs season attributes (G6) |
+| 5 | BELLA reproduction signals | owner-level (cross-activity) + stock | 2 | 0 for rules | no: needs activity layer, internal supply, manufacturing (G3, G12, G13) |
+| 6 | 9 am morning message | Owner AI | 2 | ≈ USD 0.5 a month if worded by the model; 0 with the template | yes for the numbers that exist |
+
+### 16.3 Use case 1: leakage hunter (control)
+
+| | |
+|---|---|
+| **Delivers** | a ranked list for the owner of control signals with their evidence links: repeated drawer shortages per cashier; discount patterns by hour, weekday and cashier; suspicious returns; sales below cost; invoices cancelled after creation. Owner only; never shown to the subject; wording "إشارة تستاهل مراجعة", never an accusation (v1 1.5) |
+| **Rules and calculators** | K7, K8, K9. Shortages: A6, A7 (≥ 3 in 14 days; alternating small shortages and overages). Discounts: A4 (share of invoices at the cap vs branch peers), A5, plus a new **hour × cashier discount profile** (discount rate of a cashier in an hour band vs the branch's own profile for that band, minimum 30 invoices). Returns: A1, A2 (own same-day returns), A3 (refund paid another way), return against an invoice of another branch, return shortly before closing. Below cost: A13. Cancellations: A10 plus the rate of submitted invoices later cancelled per cashier, and time from creation to cancellation |
+| **Money measure** | **Measured:** value of cases the owner marks "confirmed" after his own review (status from a fixed list; amount = the documents' own values), and any posted recovery. **Estimated:** change in shortage value, below-cost value and cancelled value per month against the average of the previous three months, labelled as a before / after estimate |
+| **Data today** | drawer differences, shifts, cash moves by reason alias, audit events for exceptional discounts, refund overrides and sales or closings made outside the cashier screen, sale-line cost `[SRC cost_guard.py:21]`, cancelled invoices (document status) |
+| **Gaps** | **G19 (new): lines removed or an invoice abandoned before it is submitted leave no record** in the cashier screen `[DOC audit 4.10]`, so "voids" are visible only after submission; salesperson (G1); shared logins make any per-person signal a per-login signal; fixed return reasons (G14) |
+| **Limits** | cannot see a sale never entered, collusion inside every limit, or loss between stock counts (6.8 (2)) |
+| **Tests** | v1 K7-01..07, K8-01..07, K9-01..14; AC-11, AC-12; ATK-J03, J04, J06; ATK-N14; new UC1-T01 hour × cashier profile at its edges and below minimum sample; UC1-T02 a signal about a person is absent from everything that person can open; UC1-T03 "confirmed" can be set only by the owner and only from the fixed list; UC1-T04 cancellation-after-creation rate on crafted data |
+
+### 16.4 Use case 2: inter-branch rebalancing with size curves
+
+| | |
+|---|---|
+| **Delivers** | weekly transfer proposals inside one activity, at variant level: "انقل 12 قطعة L أسود من {{e:B1}} لـ {{e:B3}}", each with why (cover in both branches, rate of sale, days on floor) and the expected result as an estimate |
+| **Rules and calculators** | K4, K5, W-K3, W-K4. **Branch size curve** = share of the branch's own net units by size for the item group (minimum sample; the activity's curve when the branch sold too little). Per variant and branch: target stock = rate of sale × target cover; surplus = stock above the sender's own target; shortfall = target minus stock in the receiver. Proposal quantity = min(surplus, shortfall), rounded. Never strips the sender below its own target; skips a model that is stagnant everywhere (that is use case 4); ignores quantities below a minimum lot and proposals whose estimated margin is below the transfer cost the owner sets; blocked for a branch-day with a Blocking data-quality finding (negative stock, pending sync) |
+| **Money measure** | **Measured:** units of the moved variants sold in the receiving branch within the window, at their posted margin, for transfers found in posted documents. **Estimated:** the part of those sales the receiver could not have made from its previous stock (sales above its opening stock of that variant). Also reported: aged stock value moved out of the sender |
+| **Data today** | stock by variant and branch, sales by variant and branch `[STD]`; size and colour as variant attributes `[SRC api/pos.py:204-211]` |
+| **Gaps** | **G7 transfer with receipt confirmation** (without it execution cannot be found reliably, and branch staff cannot create stock documents at all `[SRC branch.py:254-262]`); transfer cost and minimum lot are owner inputs; a transfer between activities is a cross-activity finding (owner only, section 2) and between legal entities is a sale, not a transfer `[DOC entity 2]` |
+| **Tests** | v1 K4-01..12, K5-01..06; AC-08, AC-11, AC-15; ATK-N09, N16; new UC2-T01 quantities by hand for three variants; UC2-T02 sender never left below its target; UC2-T03 fallback to the activity curve below minimum sample; UC2-T04 no proposal across activities or companies from an activity scope; UC2-T05 a proposal changes no stock (document counts before and after) |
+
+### 16.5 Use case 3: weekly purchase-order proposals per supplier
+
+| | |
+|---|---|
+| **Delivers** | every week (day and time chosen by the owner; replaces the manual Wednesday orders): one **proposal per supplier** listing model, size, colour and quantity, with the reason for each line and what was left out and why. The owner edits and approves. An approved proposal can be opened as a plain list per supplier (quantities only) for sending by the owner |
+| **What it is not** | it is **not an ERPNext Purchase Order**. It is a `PARIS AI Order Proposal` document. v1 2.7 stands: PARIS AI creates no ERPNext document. Whether approval may later pre-fill a draft Purchase Order on the normal screen is a separate, separately reviewed feature (DM-34) |
+| **Rules and calculators** | K6 formula per model (`need = adjusted rate of sale × (lead time + cover)`, capped by the remaining season, minus stock, open orders and goods in transit), split by the size curve and by colour share, rounded to pack; W-P1, W-K2; supplier of a model = the supplier of its last receipt or the item's default supplier `[STD]`; a line is dropped when the model is not `fast`, the season is ending, or data is incomplete |
+| **Money measure** | **Measured:** stock-out days of proposed models after the order arrives compared with the weeks before (in days and in units sold); end-of-season leftover value of models ordered through proposals. **Estimated:** margin of sales that the measured stock-out days would have cost (rate of sale × margin × days), labelled as an estimate. Owner's time saved in hours |
+| **Data today** | rate of sale, stock, size and colour split from sales `[STD]` |
+| **Gaps** | **G8** lead time, pack size, minimum order per supplier; purchases and purchase orders recorded consistently in the new system (the purchasing flow itself is a roadmap item); season end dates (G6) for the cap; manufacturing orders for BELLA-made models (G13). Without G8 the proposal is produced with a default lead time and says so on every line |
+| **Tests** | v1 K6-01..08; AC-08, AC-15; ATK-D08, N16; new UC3-T01 one proposal per supplier, no model under two suppliers; UC3-T02 size and colour split sums to the line after pack rounding; UC3-T03 approval creates no ERPNext document; UC3-T04 the exported list holds quantities only (no cost, no internal figures) and is owner-only; UC3-T05 incomplete data drops the line and states the reason |
+
+### 16.6 Use case 4: end-of-season markdown decisions
+
+| | |
+|---|---|
+| **Delivers** | from a set number of weeks before a season's end, a weekly list: which models to mark down, from when, and to which step of the owner's markdown ladder, before the stock goes stale; and which models need no markdown |
+| **Rules and calculators** | W-M2, K4. For each model: weeks left in its season; sell-through against the season's plan curve; weeks of cover at the current rate. Candidate when cover exceeds the weeks left. **How much** is not predicted: the step comes from a fixed ladder set by the owner (for example 20 / 30 / 50%), chosen by the ratio of cover to weeks left, never below the owner's margin floor. The expected effect is shown only as an estimate, and only from the owner's own past markdowns once they exist |
+| **Money measure** | **Measured:** units sold after the markdown and their posted margin; leftover stock value at season end. **Estimated:** leftover value avoided against the same item group in the previous season, labelled; no claim of uplift without a comparison |
+| **Data today** | sales, stock, price changes |
+| **Gaps** | **G6 season attributes and season calendar** (blocking); history of at least one season for the plan curve (v1 section 5, or the aggregates import); events calendar (G9); the price change itself is made by a person under the existing price rules |
+| **Tests** | AC-11, AC-15; new UC4-T01 candidate rule at its edges; UC4-T02 the step always comes from the ladder and respects the margin floor; UC4-T03 no percentage of expected uplift appears without a measured basis; UC4-T04 a proposal changes no price (price-change rows before and after) |
+
+### 16.7 Use case 5: BELLA reproduction signals
+
+| | |
+|---|---|
+| **Delivers** | for BELLA-made models: which to reproduce, in which sizes and colours and how many, from how they actually sell in the retail activities; and which to stop |
+| **Rules and calculators** | `BELLA_PIPELINE` (3.2), K4 `fast`, K6 with BELLA's production lead time. Demand = retail sell-through by model and size across the buying activities; supply = their stock, BELLA's finished stock, open production |
+| **Isolation** | this joins BELLA with other activities, so the finding is **class `group`: owner only**. BELLA's own assistant sees only what BELLA sold to each activity, not their retail sell-through (ISO-7). Whether a reproduction signal may be shown to BELLA's manager as quantities without the retail figures behind them is a decision (DM-36); a quantity is itself information about the other side |
+| **Money measure** | **Measured:** margin on reproduced units sold to end customers within the window (BELLA's and the retail activity's sides shown separately, internal profit still in stock excluded `[DOC entity 7.2]`). **Estimated:** stock-out days avoided |
+| **Data today** | none in the new system: BELLA is not modelled |
+| **Gaps** | **G3 activity layer, G12 internal supply and eliminations, G13 manufacturing** (all blocking); common model coding between BELLA and retail (DM-12) |
+| **Tests** | group I (not applicable until the activity layer exists); ATK-I05, I10; RV-M11; new UC5-T01 a signal for a model sold by two activities counts external sales once; UC5-T02 BELLA's scope receives no retail figure |
+
+### 16.8 Use case 6: the 9 am morning message
+
+| | |
+|---|---|
+| **Delivers** | one short message to the owner at 09:00 Cairo: **5 numbers** and **3 actions for today, ranked by money at stake**. In-app (a notice and the owner page). WhatsApp is not approved; when it is, the same text goes through Meta's official API only |
+| **Content** | numbers proposed (the owner chooses, DM-37): yesterday's net sales against the same weekday; gross margin; cash differences of closed shifts; stock value at risk (stagnant + stock-out risk); open urgent alerts. Actions = the top three open recommendations by the priority formula (3.3), each with its amount and a link. A line states when data is incomplete |
+| **Rules and calculators** | K1, K2, K8, K4, K12, priority formula; built by the Owner identity from stored alerts and recommendations (information flows up, 15.3). Template text always; model wording optional |
+| **Money measure** | the measured outcomes of recommendations that were approved from the message, from the log; plus how many of the three actions were acted on within the day |
+| **Data today** | yes for sales, margin, cash and stock; actions depend on use cases 1–4 producing recommendations |
+| **Gaps** | none of its own; profit after expenses waits for G2 |
+| **Tests** | AC-13, AC-14, AC-16, AC-17; RV-M03; new UC6-T01 exactly five numbers and three actions, each number a fact; UC6-T02 order equals the priority formula; UC6-T03 built and stored with no user online; delivered once; UC6-T04 incomplete data is stated, not hidden; UC6-T05 nothing is sent to anyone but the owner |
+
+### 16.9 Decisions added
+
+| # | Decision | Note |
+|---|---|---|
+| DM-34 | Purchase proposals: stay as proposal documents the owner approves and sends himself, or later pre-fill a draft Purchase Order on the normal screen (a separate feature with its own review) | proposal documents first |
+| DM-35 | Rebalancing: minimum lot, transfer cost per shipment, target cover weeks; markdown: the ladder of steps and the margin floor | owner inputs |
+| DM-36 | May BELLA's manager see reproduction quantities derived from other activities' sales? | owner only until decided |
+| DM-37 | The five morning numbers, the day and time of the weekly purchase proposal, and who besides you may see use cases 2–4 for their own activity | — |
+| DM-38 | Leakage hunter: the fixed list of outcomes you can record for a signal (confirmed / explained / not a problem), and whether confirmed amounts are shown to anyone else | owner only |
+
+---
+
+## 17. What this document does not do
 
 It builds nothing, runs nothing, spends nothing and uses no key. It does not verify ERPNext or Frappe behaviour, API prices or token counts. It assumes none of the decisions of section 11. It does not approve the trial, real data, any ERP addition or WhatsApp.
