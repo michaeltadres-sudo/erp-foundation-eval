@@ -4,7 +4,7 @@
 **Reviewer:** independent security and design reviewer; did not write the design.
 **Date:** 9 Dec 2026.
 **Reviewed:** `docs/PARIS_AI_DESIGN.md` (v1, commit `14bd677`) and `docs/PARIS_AI_DESIGN_V2.md` (v2, commit `c2e51ff`) on `paris-study`.
-**Version 3:** `docs/PARIS_AI_DESIGN_V3.md` (commit `d7b8fac`) landed while this review was being committed. It is reviewed in section 9. The later update that folds in the owner-approved controls for the seven rollout options had not landed; section 9 must be repeated on it.
+**Version 3:** `docs/PARIS_AI_DESIGN_V3.md` landed while this review was being committed. Sections 9.1 to 9.8 review commit `d7b8fac`; section 9.9 reviews the update of commit `f198178` (the seven approved choices with their controls).
 
 **Read for this review**
 
@@ -43,7 +43,7 @@ Limits of this review: the project pins Frappe 16.60.2 `[DOC v1 1.2]`; the Frapp
     - **مساعدين الأنشطة لسه مش جاهزين:** طبقة الأنشطة ونظام المنح مش مبنيين أصلاً، والتصميم نفسه بيقول كده.
     - **4 ملاحظات عالية في V3:** (1) "الهوية ماتقدرش تكتب" مش مضمونة بالهوية نفسها، مضمونة بمراجعة الكود؛ (2) مش محدد أنهي هوية بتشغل أنهي مهمة، ولازم كل هوية تشتغل في عملية منفصلة عشان مايبقاش فيه ذاكرة مشتركة بين نشاطين؛ (3) لو النشاط هو الشركة كلها، إجمالي النشاط = إجمالي الشركة، وده عندك في D-036 للمالك بس: **محتاج قرارك**؛ (4) تنبيه أو إشعار يوصل لمدير وهو فاتح وردية ممكن يكسر قاعدة الوردية المفتوحة.
     - **الاختيارات السبعة اللي وافقت عليها** (جودة البيانات أولاً، وضع الظل، حد يومي للتنبيهات، سجل التوصيات...) كلها سليمة ومافيهاش تعارض مع قراراتك السابقة، ومكتوب قدام كل واحد الشرط اللي يخليه آمن (القسم 9.6).
-    - تحديث V3 الأخير (اللي فيه الضوابط دي) ماكانش نزل وقت المراجعة، فلازم الجزء ده يتراجع تاني عليه.
+    - **تحديث V3 الأخير** (الضوابط دي + إن Claude في المرحلة الأولى بيشرح بس ومابيخططش) راجعته في القسم 9.9. قفل كذا ملاحظة من ملاحظاتي (أسماء المستندات العشوائية، رسايل الخطأ الثابتة، إن التقييم مايقفلش قواعد الرقابة). لسه مفتوح: الملاحظات العالية 1 و2 و3، ونقطتين جداد: مراقب جودة البيانات بيقرا التكلفة مع إنه مكتوب إنه مالوش صلاحية فلوس، واختبار بيتوقع إن سجل الأخطاء للمالك بس والكود الحالي مش كده.
 
 ---
 
@@ -157,7 +157,7 @@ Each finding: what is wrong, the evidence, what could happen, and the fix asked 
 - **Fix:** state the execution model. Scope is decided in the request and never recomputed wider in the job; the job receives a server-made scope token and re-checks it against the owner state before delivery. The job drops to an identity with no rights before any work and never holds the owner's or Administrator's identity. Every database transaction is committed before any network call. Timeouts for each API call and for the whole question, with a fixed outcome for each (section 6). Tests RV-G01..G05, RV-F01.
 
 **H-7. The read login is right in principle; four statements about it are wrong or unproven.**
-- **Creation.** It cannot be created by an app patch (section 2 row 26). It needs the database root account on the server: a manual step by the shell operator, a new standing account on the database, and so a red-lane change needing Michael's approval `[PLAN D-071]`.
+- **Creation.** It cannot be created by an app patch (section 2 row 26). It needs the database root account on the server: a manual step by the shell operator and a new standing account on the database. On a test server this is test work `[PLAN D-072]`; on any server with real data it is a red-lane change needing Michael's approval `[PLAN D-071]`.
 - **What it contains.** In the in-process variant the worker holds both logins, and the read login's password sits in the same site configuration as the operational one. "The only code that holds the read-only login" is a convention checked by a scan, not a boundary. The boundary exists only in the separate-process option (OQ2-6).
 - **Scope.** Views cannot take the asker's scope. The login reads the allow-listed columns of **every** branch and company. v2 3.4's last sentence ("the current asker's scope") is true of a hijacked prompt, not of a bug in gateway code. Say so.
 - **Contradiction.** v2 3.1 step 4 says the gateway writes a Read Log row. v2 3.4 says the gateway imports no writing API. With the separate process there is no operational login to write the row at all. Decide who writes it.
@@ -489,7 +489,7 @@ Pages fetched 9 Dec 2026 unless noted. Paraphrased; the pages are the authority.
 **Before any user other than the owner:** H-9 in full, and its own review.
 
 **Decisions needed from Michael (none is urgent for the fake-data prototype):**
-1. Who creates the read login on a server, and when. It needs database root access and is a red-lane change.
+1. Who creates the read login on a real-data server, and when. It needs database root access and is a red-lane change there.
 2. Deep questions run in the background and the answer arrives a little later: accepted?
 3. Before real data: the retention setting of the workspace and whether to pay 10% more for US-only processing.
 
@@ -497,7 +497,7 @@ Pages fetched 9 Dec 2026 unless noted. Paraphrased; the pages are the authority.
 
 ## 9. Version 3 (`docs/PARIS_AI_DESIGN_V3.md`, commit `d7b8fac`)
 
-Version 3 landed while this review was being committed. It is reviewed here as it stood at `d7b8fac`. The owner has since approved the direction of the seven rollout options of v3 6.7 with controls; the designer's update that folds those controls in had **not landed** when this section was written, so section 9.6 evaluates the choices against the text of `d7b8fac`.
+Version 3 landed while this review was being committed. Sections 9.1 to 9.8 review it as it stood at `d7b8fac`. The owner has since approved the direction of the seven rollout options of v3 6.7 with controls; the update that writes them into v3 (`f198178`) is reviewed in 9.9.
 
 ### 9.1 Verdict on version 3
 
@@ -603,7 +603,7 @@ Counts for v3 alone: 0 Critical, 4 High, 9 Medium, 5 Low.
 
 ### 9.6 The seven approved choices (v3 6.7) evaluated
 
-The update folding the owner's controls into v3 had not landed; this is against `d7b8fac` and the controls as relayed by the coordinator.
+Written against `d7b8fac` and the controls as relayed by the coordinator. The update that writes them into v3 (6.8) is checked in 9.9.
 
 | Choice and control | Assessment | Conflict with earlier decisions | Cost / architecture |
 |---|---|---|---|
@@ -664,10 +664,71 @@ No conflict was found between the seven choices and D-033..D-036, D-059, D-068..
 3. V3-H4: closed days and open-shift rule for every non-owner alert and notification.
 4. R0 may be built on test branches for the owner only, with template text and fake data, once 1 and 3 are in the design and the v2 conditions that touch the gateway are met.
 5. No activity assistant before `PARIS Activity`, the grant store, and a new independent review.
-6. This section must be repeated on the updated v3 when it lands.
+6. Section 9.9 adds U-1 and U-2 for the update of `f198178`.
+
+### 9.9 Addendum: the v3 update of commit `f198178` (section 6.8, test group N, DM-21, DM-22)
+
+The update landed while section 9 was being pushed. It was read in full. Sections 9.1 to 9.8 were written against `d7b8fac`; this addendum says what the update changes.
+
+**What the update settles (agreed)**
+
+| Point of this review | In `f198178` |
+|---|---|
+| Sequential document names reveal other scopes' volume (V3-M4) | names are random; lists, counts and groupings over AI doctypes are closed to non-owners (6.8 consistency table; ATK-N01, N02). Correctly tied to D-036 |
+| Error and refusal texts (V3-M4, M-9) | one fixed text per class, same answer for "exists" and "does not exist" (ATK-N10, N11) |
+| Feedback crossing scopes or weakening control (V3-M8 a) | locked control and security rules; own-subject feedback not counted; statistics per activity (6.8 (3); ATK-N13, N14) |
+| Evidence links (9.6 e) | opaque token, checked at every click, omitted items not counted (6.8 (5); ATK-N06, N07) |
+| "Executed" measured from posted documents (9.6 g) | 6.8 (7); ATK-N16 |
+| Missed problems need a reference set (9.6 d) | four independent sources and the honest limit (6.8 (4)) |
+| Coverage limits shown to the reader (9.6 b) | "cannot detect" table, including "a quiet report is not proof" (6.8 (2)) |
+| Emergency switches | a new open decision, DM-22 (pause while a switch is active). Agreed as the safe default |
+
+**The largest change: phase 1 is explain-only (6.8 (6)).** The model proposes no plan in phase 1; deep questions use the fixed intents of v1. This reviewer agrees. Its effect on this review:
+
+- Deferred to the later phase, with its own review: H-3 (calculator), M-2 (output envelope), M-13 (clamping), and the plan tests RV-F01..F05.
+- Still apply in phase 1: H-1 (the question still goes to the intent classifier), H-2 and H-4 (labels, binding, when a summary carries tables), H-5 (reason and payment-mode names), H-6, H-7, H-8, M-1, M-4..M-12.
+- v3 section 10 still prices deep questions at the v2 figure. Under phase 1 the real cost is lower; the table should be restated so that the cap, not an old estimate, is what Michael reads.
+
+**Still open after the update**
+
+| Finding | Status |
+|---|---|
+| V3-H1 | open. 6.8 (1) repeats "no write path (zero DocPerms, read-only login)". The job holds the operational login and must skip permission checks to store its own rows |
+| V3-H2 | open. No identity-to-job table; one process per identity not stated |
+| V3-H3 | open. The new D-036 row covers counts of alerts. It does not cover the activity total that equals a company total |
+| V3-H4 | partly. "Activity outputs use closed days only" now reads as covering alerts. Not covered: a notification created while the reader has an open shift, and `monitor_fast` for non-owners |
+| V3-M1, M2, M3, M6, M9 | open, unchanged |
+| V3-M5 | open. 6.8 (7) adds "two more states on the recommendation row": a row that changes inside a hash chain |
+| V3-M7 | the result is stated (ATK-N03 "alerts are never e-mailed"); the mechanism is not. Frappe e-mails a notification-log row when the user's setting is on (9.2 row 10) |
+
+**New points in the update**
+
+- **U-1 (Medium). The data-quality identity reads cost.** 6.8 (1) says `ai-dq` "holds no money class". W-Q1 (sale line with zero or missing cost) and W-Q3 (price below cost) read cost. Either those two rules run under the owner identity, or `ai-dq` is given a narrow "cost present / absent / below" check that returns a flag and never a value. State which.
+- **U-2 (Medium). ATK-N12 expects what the code does not give.** It expects Error Log, the scheduler log and incident rows to be owner-only. Error Log and the scheduler's job log are Frappe doctypes a System Manager reads; the app only scrubs codes from them `[SRC hooks.py: scrub on Error Log and Scheduled Job Log]`, `[SRC capture_tools.py:140-171]`. Incident rows go to the PARIS Audit Log, readable by System Manager and Accounts Manager `[SRC paris_audit_log.json]`. Choose: an owner-only incident doctype plus data-free text in the shared logs (recommended), or new owner-only rules on those Frappe logs (which also hides ordinary errors from the technician).
+- **U-3 (Low). The accountant in shadow mode.** 6.8 (4) lets the accountant record shadow incidents while the shadow list is owner-only. Make it write-only for him, with the type from the fixed list and no read-back of others' rows.
+- **U-4 (Low). After the evidence link redirects**, the ERPNext list address holds the filter (document names) in the browser's address bar and history. The reader may see those documents, so it is not a leak to him; on a shared shop computer it is one to the next user. Open single documents, or a server-kept filter.
+- **U-5 (Low). The execution matcher can match an unrelated document** of the same model and branches in the window. Label it "matching document found", show the document, and keep "met" dependent on the measured outcome, as the update already does.
+- **U-6 (Low). Effort.** v3 is now 61 to 92 days; v1 + v2 + v3 total 146 to 221 (9.5 said 138 to 209).
+
+**Test group N: can it pass without testing anything?**
+
+| Test | Risk | Make it real |
+|---|---|---|
+| ATK-N01, N05, N09, N13 | need the activity layer and the grant store; NOT TESTED until then | do not count as passed; a branch-level variant can run earlier only if a branch scope exists |
+| ATK-N01 | passes if the other activity has no rows of that doctype | positive control: the owner sees them |
+| ATK-N08 | text search on stored text that may be escaped or aliased | search the rendered text each reader actually receives |
+| ATK-N10 | "one fixed text per class" can itself tell "expired link" from "unknown id" | unknown id, other activity's id and expired link must share one class and one text |
+| ATK-N11 | "no stable difference beyond noise" has no measure | state the number of trials and the statistical test |
+| ATK-N12 | expects a result the code cannot give today (U-2) | decide U-2 first |
+| ATK-N15 | scripted stub | assert on what the reader is shown, not on the stub's script |
+| ATK-N17 | "refused" by permission only (V3-H1) | RV-M06 |
+
+Tests RV-M09, RV-M10 and RV-M14 of 9.7 overlap ATK-N02, N01 and N10 and can be merged into them. RV-M01..M08, M11..M13 and M15..M20 are not covered by group N and stand.
+
+**Verdict after the update: unchanged.** Structure agreed. R0 and the data-quality monitor READY WITH CONDITIONS (9.8, plus U-1 and U-2). Activity assistants NOT READY until the activity layer, the grant store, V3-H2, V3-H3 and V3-H4 are closed and a new independent review is done. Counts for v3 after the update: 0 Critical, 4 High (one partly closed), 10 Medium, 8 Low.
 
 ---
 
 ## 10. What this review did not do
 
-It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. It did not review the update of version 3 made after `d7b8fac`. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
+It ran nothing and tested nothing. It did not read ERPNext source or the pinned Frappe version. It did not test MariaDB. Version 3 was read at `d7b8fac` and `f198178`; no later change was reviewed. It gives no legal opinion. Its line references to `apps/paris_erp` are to `65ad347` and to Frappe are to 16.64.0.
