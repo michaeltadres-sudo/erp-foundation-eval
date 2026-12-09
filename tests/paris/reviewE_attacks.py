@@ -21,7 +21,7 @@ from common import Report  # noqa: E402
 import emergency_harness as EH  # noqa: E402
 import soft_passkey as SP  # noqa: E402
 import stepup_auto  # noqa: E402
-from d041_fixtures import bench, bench_json, designated_owner, sql  # noqa: E402
+from d041_fixtures import bench, designated_owner, sql  # noqa: E402
 from erp_api import S, URL  # noqa: E402
 
 stepup_auto.OFF = True
