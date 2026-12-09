@@ -2593,7 +2593,7 @@ def alive(sess):
 
 def sec_re(secret):
     """Review E: RE-1 every PARIS deadline is real (UTC) time and the site time zone is the owner's; RE-3 the emergency approver is the owner's in every mode;
-    RE-4 a refused change of a non-owner signs nobody out; RE-2 the two options for the owner's desk lowering (Michael decides; the current behaviour stays)."""
+    RE-4 a refused change of a non-owner signs nobody out; RE07B (D-073) the owner's desk lowering under D-066."""
     sm2 = CTX["sm2"]
     au = EH.approver_known()
     tz0 = zone_now()
@@ -2718,33 +2718,39 @@ def _sec_re(secret, sm2, au, tz0):
             res[f"{label}: {what}"] = {"signed in before": b, "refused": refused(rr), "still signed in": alive(s_), "enabled": enabled_of(user)}
     R.check("A2_RE4_a_refused_change_of_a_non_owner_signs_nobody_out", res,
             {k: {"signed in before": True, "refused": True, "still signed in": True, "enabled": "1"} for k in res})
-    # RE2: the owner's desk lowering (WP3b) - the current behaviour is KEPT (Michael decides); the two prepared options are measured behind a bench-only site key
-    res = {}
-    for opt in ("current", "A", "B"):
-        bench("frappe.installer.update_site_config", args=["paris_desk_lowering", "None" if opt == "current" else opt])
-        try:
-            own = EH.owner_login(OWNER)
-            pk, own = EH.ensure_passkey(own, OWNER, f"A2 RE2 {opt} {TAG}")
-            n0 = len(sql("select name from `tabPARIS Emergency Request`"))
-            since = bench("frappe.utils.now").strip('"')
-            EH.signed(own, pk, "POST", VERIFY, data={"otp": EH._code(secret), "purpose": "lower_mode"})
-            d = EH.signed(own, pk, "PUT", SETTINGS, json={"access_guard_mode": "audit", "limit_change_reason": f"TEST A2 RE2 {opt} the owner lowers from the desk {TAG}"})
-            m = mode_now()
-            q = (sql("select name, status, duration_seconds, approved_by from `tabPARIS Emergency Request` order by creation desc limit 1") or [{}])[0]
-            made = len(sql("select name from `tabPARIS Emergency Request`")) - n0
-            alerted = bool(au) and bool(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s", [au[0], since]))
-            res[opt] = {"desk lowering": "refused" if refused(d) else "accepted", "mode": m, "request made": made,
-                        "request": (q.get("status"), q.get("duration_seconds")) if made else None, "approver alerted": alerted}
-        finally:
-            bench("frappe.installer.update_site_config", args=["paris_desk_lowering", "None"])
-            set_mode("enforce", f"RE2 {opt} end")
-            bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 RE2 {opt} end {TAG}"})
-    R.check("A2_RE2_0_current_behaviour_kept_the_owner_lowers_from_the_desk_with_no_deadline_michael_decides", res.get("current"),
-            {"desk lowering": "accepted", "mode": "audit", "request made": 0, "request": None, "approver alerted": False})
-    R.check("A2_RE2_A_option_A_the_desk_lowering_is_removed_every_lowering_is_a_d066_request", res.get("A"),
-            {"desk lowering": "refused", "mode": "enforce", "request made": 0, "request": None, "approver alerted": False})
-    R.check("A2_RE2_B_option_B_the_desk_lowering_carries_the_d066_four_hours_alerts_and_rows", res.get("B"),
-            {"desk lowering": "accepted", "mode": "audit", "request made": 1, "request": ("Active", 14400), "approver alerted": True})
+    # RE07B (D-073, Michael: RE-2 option B): the owner's own desk lowering (code + passkey, lower_mode ticket) stays, under D-066: an Active emergency request at once,
+    # four hours at most (60 s here: CI key), alerts to the owner and the approver, sealed emergency_* rows, automatic restore, the rows at the top of the digest
+    conf = {k: bench("frappe.conf.get", args=[k]) for k in ("paris_ci_site", "paris_desk_lowering_seconds")}
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    bench("frappe.installer.update_site_config", args=["paris_desk_lowering_seconds", 60])
+    try:
+        own = EH.owner_login(OWNER)
+        pk, own = EH.ensure_passkey(own, OWNER, f"A2 RE07B {TAG}")
+        n0 = len(sql("select name from `tabPARIS Emergency Request`"))
+        since = bench("frappe.utils.now").strip('"')
+        unsigned = own.put(SETTINGS, json={"access_guard_mode": "audit", "limit_change_reason": f"TEST A2 RE07B the owner lowers without his passkey {TAG}"}, timeout=60)
+        EH.signed(own, pk, "POST", VERIFY, data={"otp": EH._code(secret), "purpose": "lower_mode"})
+        d = EH.signed(own, pk, "PUT", SETTINGS, json={"access_guard_mode": "audit", "limit_change_reason": f"TEST A2 RE07B the owner lowers from the desk {TAG}"})
+        t0 = time.time()
+        m = mode_now()
+        q = (sql("select name, status, duration_seconds, approved_by, active_until_ts from `tabPARIS Emergency Request` order by creation desc limit 1") or [{}])[0]
+        made = len(sql("select name from `tabPARIS Emergency Request`")) - n0
+        alerts = {u: bool(sql("select name from `tabNotification Log` where for_user=%s and creation >= %s and document_type='PARIS Emergency Request'", [u, since]))
+                  for u in ([OWNER, au[0]] if au else [OWNER])}
+        rows = sorted({x.get("event") for x in audit_rows() if (x.get("creation") or "") >= since and str(x.get("event")).startswith("emergency_")})
+        time.sleep(max(0, 70 - (time.time() - t0)))
+        em_tick()
+        after = {"status": em_req(q.get("name")).get("status"), "mode": mode_now(), "restore row": bool(em_rows("emergency_restored", since))}
+    finally:
+        for k, v in conf.items():
+            bench("frappe.installer.update_site_config", args=[k, v if v not in ("", "None", "null") else "None"])
+        set_mode("enforce", "RE07B end")
+        bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST A2 RE07B end {TAG}"})
+    R.check("A2_RE07B_the_owners_desk_lowering_is_a_d066_emergency_four_hours_at_most_alerts_rows_and_automatic_restore",
+            {"without his passkey": tagof(unsigned), "desk lowering": "refused" if refused(d) else "accepted", "mode": m, "requests made": made,
+             "request": (q.get("status"), q.get("duration_seconds"), bool(q.get("active_until_ts"))) if made else None, "alerts": alerts, "rows": rows, "after its time": after},
+            {"without his passkey": "DEVICE_PROOF_REQUIRED", "desk lowering": "accepted", "mode": "audit", "requests made": 1, "request": ("Active", 60, True),
+             "alerts": {u: True for u in alerts}, "rows": ["emergency_approved", "emergency_requested"], "after its time": {"status": "Restored", "mode": "enforce", "restore row": True}})
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
