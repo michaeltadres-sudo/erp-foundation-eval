@@ -92,6 +92,19 @@ def _sealed_names(since):
     return seen
 
 
+def _sealed_earlier(r):
+    """A row whose creation time lies in the future (written while the site's time zone was set ahead, then put back: review E RE-1) stays inside the sealing window
+    after its seal has left it; such a row is looked up in every seal, so it is never sealed twice. Rows of normal time cost nothing here."""
+    try:
+        if get_datetime(r["creation"]) <= add_to_date(now_datetime(), hours=-WINDOW_HOURS):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    if get_datetime(r["creation"]) <= now_datetime():
+        return False
+    return bool(frappe.db.sql("select seq from `tabPARIS Audit Seal` where `rows` like %s limit 1", (f'%"{r["name"]}"%',)))
+
+
 def seal_pending(response=None, request=None, full=False):
     """Seal every committed audit row that no seal lists yet. Never waits for the lock; returns {"status": sealed|nothing|busy, ...}.
     Hooked to after_request (a request that logged something), to the five-minute cron, and to the nightly sweep (full=True)."""
@@ -114,7 +127,7 @@ def seal_pending(response=None, request=None, full=False):
             hours = FULL_HOURS if full else WINDOW_HOURS
             cutoff = add_to_date(now_datetime(), hours=-hours)
             sealed = _sealed_names(cutoff)
-            rows = [r for r in rows_between(cutoff, None) if (r["doctype"], r["name"]) not in sealed]
+            rows = [r for r in rows_between(cutoff, None) if (r["doctype"], r["name"]) not in sealed and not _sealed_earlier(r)]
             seq, prev = last[0]["seq"] + 1, last[0]["seal_hash"]
         else:
             rows, seq, prev = rows_between(None, None), 0, GENESIS_PREV
