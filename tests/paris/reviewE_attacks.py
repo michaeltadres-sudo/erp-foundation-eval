@@ -7,7 +7,7 @@ Runs with the mode `enforce`, every protection raised, on a site where no owner 
 emergency approver (the developer's emergency_harness, i.e. the real paths: bench window + enrolment code, passkeys), and every attacker is driven by hand
 (stepup_auto is OFF).
 Attackers: a non-owner System Manager (sm2), the emergency approver himself (outside his one power), Administrator as a control only (D-059).
-Sections (env RE_SECTIONS, comma list; empty = all): row, web, replay, power, forge, zone, desk, typo, kick, window."""
+Sections (env RE_SECTIONS, comma list; empty = all): row, web, replay, power, forge, zone, desk, typo, kick, window, delay."""
 import os
 import pathlib
 import secrets
@@ -79,12 +79,18 @@ def mode_now():
     return bench("paris_erp.settings_read.mode").strip('"')
 
 
+def _truth(method):
+    """bench execute prints nothing for a falsy result (d041_fixtures.bench then answers rc=0): that is False (run 2 printed it raw)."""
+    out = bench(method).strip().lower()
+    return "true" if out == "true" else ("false" if out in ("false", "rc=0", "none", "0", "") else out)
+
+
 def binding_now():
-    return bench("paris_erp.stepup.binding_required").strip().lower()
+    return _truth("paris_erp.stepup.binding_required")
 
 
 def stepup_now():
-    return bench("paris_erp.stepup.required").strip().lower()
+    return _truth("paris_erp.stepup.required")
 
 
 def req(name):
@@ -501,6 +507,40 @@ def sec_window():
              "approver after the window": a, "the real approver's passkeys": 1, "approver rows": [(a, OWNER)]})
 
 
+# ------------------------------------------------------------------------------------------------ delay: the recovery delay is real time
+def sec_delay():
+    """The same clock (RE06) under the 48 h recovery delay (D-058). CI: the delay is set to 11 hours (site config paris_ci_site + paris_recovery_delay_seconds); a non-owner
+    System Manager moves the site's time zone 12 hours ahead; the bench then tries to complete with the second person's code. LAST section: a completed recovery revokes
+    the owner's devices and sessions."""
+    tz0 = bench("frappe.db.get_single_value", args=["System Settings", "time_zone"]).strip('"')
+    bench("frappe.installer.update_site_config", args=["paris_ci_site", 1])
+    bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", 39600])
+    code = (EH.last_json(EH.bench_out("paris_erp.recovery.set_second_person_secret", {"reason": f"TEST reviewE delay {TAG}"})) or {}).get("code")
+    st = EH.last_json(EH.bench_out("paris_erp.recovery.start", {"reason": f"TEST reviewE delay under a time zone change {TAG}"})) or {}
+    rec = st.get("recovery")
+    status = lambda: (sql("select status from `tabPARIS Owner Recovery` where name=%s", [rec]) or [{}])[0].get("status")  # noqa: E731
+    try:
+        EH.bench_out("paris_erp.recovery.complete", {"recovery": rec, "second_person_secret": code})
+        early = status()
+        r = EH.send(CTX["sm2"], "PUT", f"{URL}/api/resource/System Settings/System Settings", json={"time_zone": "Pacific/Kiritimati"})
+        info(f"RE11 recovery {st}; completion before the delay left it {early}; sm2 sets Pacific/Kiritimati: {r.status_code}; site now {bench('frappe.utils.now')}")
+        out = EH.bench_out("paris_erp.recovery.complete", {"recovery": rec, "second_person_secret": code})
+        after = status()
+        info(f"RE11 completion one minute into an 11 hour delay, after the time zone change: status {after}; {' '.join((out or '').split())[-200:]}")
+    finally:
+        EH.send(S, "PUT", f"{URL}/api/resource/System Settings/System Settings", json={"time_zone": tz0})
+        if bench("frappe.db.get_single_value", args=["System Settings", "time_zone"]).strip('"') != tz0:
+            bench("frappe.db.set_single_value", args=["System Settings", "time_zone", tz0])
+            bench("frappe.clear_cache")
+        bench("frappe.installer.update_site_config", args=["paris_recovery_delay_seconds", "None"])
+        bench("frappe.installer.update_site_config", args=["paris_ci_site", "None"])
+        if status() == "Waiting":
+            EH.bench_out("paris_erp.recovery.cancel_bench", {"recovery": rec, "reason": f"TEST reviewE delay end {TAG}"})
+    R.check("RE11_a_non_owner_cannot_shorten_the_recovery_delay_by_changing_the_site_time_zone",
+            {"delay seconds": st.get("delay_seconds"), "completion before the delay": early, "sm2's time zone change refused": refused(r), "completion after the time zone change": after},
+            {"delay seconds": 39600, "completion before the delay": "Waiting", "sm2's time zone change refused": True, "completion after the time zone change": "Waiting"})
+
+
 def cleanup():
     try:
         raise_all("end")
@@ -517,7 +557,7 @@ def main():
     try:
         if setup():
             for name, fn in (("row", sec_row), ("web", sec_web), ("replay", sec_replay), ("power", sec_power), ("forge", sec_forge), ("zone", sec_zone), ("desk", sec_desk),
-                             ("typo", sec_typo), ("kick", sec_kick), ("window", sec_window)):
+                             ("typo", sec_typo), ("kick", sec_kick), ("window", sec_window), ("delay", sec_delay)):
                 if only and name not in only:
                     continue
                 try:
