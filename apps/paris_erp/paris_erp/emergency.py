@@ -223,20 +223,22 @@ def _activate(name, by, kid):
     _set_deadline()
 
 
-def desk_option():
-    """Review E RE-2 (Michael decides; prepared, not active): the owner's own desk lowering of the guard mode (WP3b, a lower_mode ticket) is outside D-066 today.
-    Bench-only site config key paris_desk_lowering: absent = the current behaviour (kept); "A" = the desk lowering is removed (every lowering is a D-066 request);
-    "B" = the desk lowering becomes an Active D-066 request at once (four hours at most, alerts to the owner and the approver, sealed rows, automatic restore)."""
-    v = cstr((frappe.conf or {}).get("paris_desk_lowering") or "").strip().upper()
-    return v if v in ("A", "B") else None
+def desk_seconds():
+    """D-073: four hours. A CI site (paris_ci_site) may ask for less with paris_desk_lowering_seconds (at least MIN_SECONDS), so the restore is measured in a test."""
+    conf = frappe.conf or {}
+    asked = cint(conf.get("paris_desk_lowering_seconds"))
+    if asked and cint(conf.get("paris_ci_site")):
+        return max(MIN_SECONDS, min(MAX_SECONDS, asked))
+    return MAX_SECONDS
 
 
 def desk_lowering(reason):
-    """RE-2 option B: the owner's desk lowering (already authorised by limits.validate_settings: owner himself, written reason, lower_mode ticket) is recorded as an
-    Active emergency request with the D-066 limit; tick() restores it when its time runs out."""
+    """D-073 (Michael, review E RE-2 option B): the owner's own desk lowering of the guard mode (limits.validate_settings: the owner himself, a written reason, a
+    lower_mode ticket, his passkey while binding is on) is an Active D-066 emergency request at once: four hours at most (real time), alerts to the owner and the
+    approver, sealed emergency_* rows (top of the digest), drift detection as for any switch; tick() restores it when its time runs out."""
     from paris_erp import stepup
 
-    secs = MAX_SECONDS
+    secs = desk_seconds()
     now, until_ts = now_datetime(), clock.ts() + secs
     by = f"owner ({frappe.session.user}) from the desk"
     doc = frappe.get_doc({"doctype": DOCTYPE, "switch": "mode_audit", "status": "Active", "reason": cstr(reason).strip()[:500] or "the owner lowered the mode from the desk",
@@ -252,6 +254,17 @@ def desk_lowering(reason):
     _alert(f"PARIS EMERGENCY {doc.name} IS ACTIVE: {SWITCHES['mode_audit']} lowered from the desk by the owner until {doc.active_until}. It restores itself at that time.", doc.name)
     _set_deadline()
     return doc.name
+
+
+def desk_raised():
+    """D-073: the owner put the mode back to enforce from the desk: an Active mode_audit request ends now (Restored, row, alerts)."""
+    ended = []
+    for r in frappe.get_all(DOCTYPE, filters={"switch": "mode_audit", "status": "Active"}, pluck="name", ignore_permissions=True):
+        _close(r, "Restored", f"owner ({frappe.session.user}) raised the mode from the desk")
+        ended.append(r)
+    if ended:
+        _set_deadline()
+    return ended
 
 
 def _close(name, status, by):

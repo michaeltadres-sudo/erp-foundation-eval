@@ -244,11 +244,6 @@ def validate_settings(doc, method=None):
         lowering = mode_change[0] == "enforce" and mode_change[1] != "enforce"
         used_ticket = False
         if lowering and AC.mode() == "enforce" and not _skip():
-            from paris_erp import emergency
-
-            if emergency.desk_option() == "A" and getattr(frappe.local, "request", None):
-                # review E RE-2 option A (prepared; Michael decides, the default keeps the desk path): every lowering is a D-066 emergency request
-                AC._refuse_direct("AC-MODE", "lowering the access guard mode from the desk", why="option A: every lowering is a D-066 emergency request (bench + passkey approval)")
             # D-047 WP3b: a written reason (checked above) AND a code entered for this action alone, single use, whatever the ten minutes say
             if not stepup.consume_ticket("lower_mode"):
                 AC._refuse_direct("AC-STEPUP", "lowering the access guard mode", why="step-up required (lower_mode)")
@@ -271,8 +266,10 @@ def on_update_settings(doc, method=None):
     if info:
         from paris_erp import emergency
 
-        if info.get("lowered") and emergency.desk_option() == "B" and getattr(frappe.local, "request", None):
-            emergency.desk_lowering(info.get("reason"))        # review E RE-2 option B (prepared; Michael decides): the D-066 four hours, alerts and rows
+        if info.get("lowered") and getattr(frappe.local, "request", None):
+            emergency.desk_lowering(info.get("reason"))        # D-073 (review E RE-2 option B): the D-066 four hours, alerts, rows and automatic restore
+        elif info.get("after") == "enforce":
+            emergency.desk_raised()                            # the owner raises it again from the desk: the open lowering ends now
         emergency.expect_current()          # D-066: the owner's own change of the mode is a legitimate one
     if info:
         from paris_erp import audit_log
