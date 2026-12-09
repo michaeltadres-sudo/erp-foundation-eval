@@ -7,7 +7,7 @@ Runs with the mode `enforce`, every protection raised, on a site where no owner 
 emergency approver (the developer's emergency_harness, i.e. the real paths: bench window + enrolment code, passkeys), and every attacker is driven by hand
 (stepup_auto is OFF).
 Attackers: a non-owner System Manager (sm2), the emergency approver himself (outside his one power), Administrator as a control only (D-059).
-Sections (env RE_SECTIONS, comma list; empty = all): row, web, replay, power, forge, zone, desk, typo, window."""
+Sections (env RE_SECTIONS, comma list; empty = all): row, web, replay, power, forge, zone, desk, typo, kick, window."""
 import os
 import pathlib
 import secrets
@@ -97,7 +97,32 @@ def n_requests():
 
 
 def approver_now():
-    return bench("paris_erp.emergency.approver_user").strip().strip('"')
+    """The approver the application recognises now; None when there is none (bench prints nothing for None)."""
+    out = bench("paris_erp.emergency.approver_user").strip().strip('"')
+    return out if "@" in out else None
+
+
+def alive(sess, user):
+    """True when this session is still signed in as `user`."""
+    try:
+        r = EH.send(sess, "GET", f"{URL}{M}frappe.auth.get_logged_user")
+        return r.status_code == 200 and (r.json().get("message") or "").lower() == user.lower()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def fresh_sessions():
+    """Run 1 note: a section may end the approver's or the owner's sessions (section kick measures it); every section starts from sessions that are signed in."""
+    if not alive(CTX["own"], OWNER):
+        CTX["own"] = EH.owner_login(OWNER)
+        info("the owner's session was signed in again")
+    if not CTX.get("asess") or not alive(CTX["asess"], CTX["auser"]):
+        a = EH.approver_known()
+        if a:
+            CTX["auser"], CTX["asess"], CTX["apk"] = a
+        info("the approver's session was signed in again")
+    if not alive(CTX["sm2"], SM2):
+        CTX["sm2"] = login(SM2)
 
 
 def approver_devices(user):
@@ -416,10 +441,33 @@ def sec_typo():
             {"locked": lock, "approval tries with the typo id": tries, "during": during},
             {"locked": {"owner": True, "Administrator": True, "sm2": True},
              "approval tries with the typo id": {k: True for k in tries},
-             "during": {"bootstrap": False, "request": "Waiting", "status after the tries": "Waiting", "mode": "enforce", "approver": "None", "victim roles": ["Sales User"]}})
+             "during": {"bootstrap": False, "request": "Waiting", "status after the tries": "Waiting", "mode": "enforce", "approver": None, "victim roles": ["Sales User"]}})
     R.check("RE08b_the_proposed_port_works_the_bench_repairs_the_id_first_then_the_real_approval_lowers_and_the_bench_raises",
             {"approval after the repair": tagof(ok), "mode while lowered": m, "a change goes through in audit": unlocked, "owner back": designated_owner(), "mode at the end": mode_now()},
             {"approval after the repair": "ok", "mode while lowered": "audit", "a change goes through in audit": True, "owner back": OWNER, "mode at the end": "enforce"})
+
+
+# ------------------------------------------------------------------------------------------------ kick: a refused change must not sign anybody out
+def sec_kick():
+    """Run 1 of this file: after section forge (every request of sm2 refused) the approver's session was gone. Which refused request of a non-owner System Manager ends the
+    sessions of the emergency approver, of the owner, of an ordinary user? (Frappe's User.validate signs a user out when the saved document says enabled = 0, and Frappe's
+    session clean-up commits on its own.)"""
+    sm2 = CTX["sm2"]
+    res, tags = {}, {}
+    for label, user in (("approver", CTX["auser"]), ("owner", OWNER), ("ordinary user", VICTIM)):
+        tries = (("disable", {"enabled": 0}), ("new password with logout_all_sessions", {"new_password": "Kk-" + secrets.token_hex(8) + "-Qq9!", "logout_all_sessions": 1}),
+                 ("user_type", {"user_type": "Website User"}), ("disable and new password", {"enabled": 0, "new_password": "Kk-" + secrets.token_hex(8) + "-Qq9!"}))
+        for what, body in tries:
+            t = EH.owner_login(user)
+            before = alive(t, user)
+            r = EH.send(sm2, "PUT", f"{URL}/api/resource/User/{user}", json=body)
+            after = alive(t, user)
+            en = (sql("select enabled from tabUser where name=%s", [user]) or [{}])[0].get("enabled")
+            res[f"{label}: {what}"] = {"signed in before": before, "sm2's request refused": refused(r), "still signed in after": after, "enabled": en}
+            tags[f"{label}: {what}"] = tagof(r)
+    info(f"RE10 answers to sm2: {tags}")
+    R.check("RE10_a_refused_request_of_a_non_owner_does_not_sign_the_approver_the_owner_or_a_user_out",
+            res, {k: {"signed in before": True, "sm2's request refused": True, "still signed in after": True, "enabled": 1} for k in res})
 
 
 # ------------------------------------------------------------------------------------------------ window: what a non-owner keeps from an approved audit window
@@ -469,10 +517,11 @@ def main():
     try:
         if setup():
             for name, fn in (("row", sec_row), ("web", sec_web), ("replay", sec_replay), ("power", sec_power), ("forge", sec_forge), ("zone", sec_zone), ("desk", sec_desk),
-                             ("typo", sec_typo), ("window", sec_window)):
+                             ("typo", sec_typo), ("kick", sec_kick), ("window", sec_window)):
                 if only and name not in only:
                     continue
                 try:
+                    fresh_sessions()
                     fn()
                 except Exception as e:  # noqa: BLE001
                     R.check(f"RE_{name}_error", f"error: {type(e).__name__}: {' '.join(str(e).split())[:500]}", "no error")
