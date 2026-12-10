@@ -20,17 +20,83 @@ def may_read(doctype, warehouses, branch):
     return bool(branch) and doctype in KEEPER_DOCTYPES and branch in set(warehouses or ())
 
 
-def may_write(doctype, sources, targets, branch, transfer=False):
+def may_write(doctype, sources, targets, branch, transfer=False, purpose=None):
     """Create / change / submit. `sources` / `targets`: the warehouses the document takes stock from / puts stock into.
-    A transfer (Stock Entry, Material Transfer) may go to another branch, but every source must be his own branch. Everything else: every warehouse is his own branch."""
+    R1-M1: a Stock Entry is a Material Transfer and nothing else (no issue, receipt, repack: stock leaves or appears only through a sale, a return or a transfer the receiver confirms).
+    A transfer may go to another branch, but every source must be his own branch. A Material Request: every warehouse is his own branch (the requesting one)."""
     if not branch or doctype not in KEEPER_DOCTYPES:
         return False
     sources, targets = set(sources or ()), set(targets or ())
     if not sources and not targets:
         return False
-    if transfer and doctype == "Stock Entry":
+    if doctype == "Stock Entry":
+        if not transfer or (purpose is not None and purpose != "Material Transfer"):
+            return False
         return bool(sources) and sources == {branch} and bool(targets)
     return (sources | targets) == {branch}
+
+
+def may_change(doctype, old, new, branch):
+    """R1-M2: old / new = (sources, targets, transfer) of the stored and the incoming version (old None for a new document). Both must be his: a document that was another
+    branch's is never taken over by rewriting its warehouses."""
+    if new is None:
+        return False
+    if old is not None and not may_write(doctype, old[0], old[1], branch, old[2]):
+        return False
+    return may_write(doctype, new[0], new[1], branch, new[2])
+
+
+RECEIPT_FIELDS = ("paris_receipt_status", "paris_received_by", "paris_received_at", "paris_receipt_note")
+RECEIPT_ROW_FIELD = "paris_received_qty"
+
+
+def _empty(v):
+    return v in (None, "", 0, 0.0)
+
+
+def forged_receipt_fields(stored, incoming, rows, is_new):
+    """R1-B1: the receipt-confirmation fields are written by the server alone (stock_transfer.confirm_receipt, db.set_value). Any other value on insert / save is a forgery.
+    stored: {field: value} of the saved document (None for a new one); incoming: the same of the document being saved; rows: incoming child rows (dicts)."""
+    out = []
+    for f in RECEIPT_FIELDS:
+        if f not in incoming:
+            continue
+        new = incoming.get(f)
+        old = None if is_new or stored is None else stored.get(f)
+        if not (_empty(new) and _empty(old)) and str(new) != str(old):
+            out.append(f)
+    if any(not _empty(r.get(RECEIPT_ROW_FIELD)) for r in rows or ()):
+        out.append(RECEIPT_ROW_FIELD)
+    return out
+
+
+def receipt_status_on_submit(sources, targets):
+    """'Pending' for a transfer that leaves one branch for another (the receiving branch confirms it), else None."""
+    sources, targets = set(sources or ()), set(targets or ())
+    return "Pending" if sources and targets and not (targets <= sources) else None
+
+
+def count_received(items):
+    """Sum the received counts per item. Numbers only (a string, a list or a bool is refused, R1-m2: no 500 from a string)."""
+    got = {}
+    for r in items or ():
+        v = r.get("received") if isinstance(r, dict) else None
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError("received quantity is not a number")
+        got[r["item_code"]] = got.get(r["item_code"], 0) + v
+    return got
+
+
+_COST_KEYS = frozenset(k for fields in COST_FIELDS_ADDED.values() for k in fields) | {"incoming_rate", "last_purchase_rate", "total_value", "total_cost"}
+
+
+def strip_cost(obj):
+    """R1-M3: a copy of a JSON-like value without any cost / valuation key at any depth."""
+    if isinstance(obj, dict):
+        return {k: strip_cost(v) for k, v in obj.items() if k not in _COST_KEYS}
+    if isinstance(obj, list):
+        return [strip_cost(v) for v in obj]
+    return obj
 
 
 def may_confirm(sources, targets, branch, is_manager, is_keeper):

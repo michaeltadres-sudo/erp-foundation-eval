@@ -13,6 +13,7 @@ action itself (rows nobody can change or delete):
   cross_branch_approval  a manager acting for another branch with a PARIS Branch Authority
   authority_change       a PARIS Branch Authority granted, changed, enabled or disabled
   figures_grant          a user allowed (or no longer allowed) to see his branch's sales figures (D-034), by the owner only
+  stock_chain_grant      chain-wide stock (read of every branch's stock documents) granted / changed / revoked for a person, by the owner only (D-075 part 2)
   cash_limit_approval    a cash move above the limits approved or rejected
 Each row: employee, branch, transaction, action, value before and after, reason, timestamp.
 
@@ -40,6 +41,7 @@ LABELS = {
     "authority_change": "Branch authority granted / changed",
     "stock_receipt_difference": "Inter-branch transfer received with a quantity difference (D-075)",
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
+    "stock_chain_grant": "CHAIN-WIDE STOCK granted / revoked for a person (D-075)",
     "cash_limit_approval": "Cash move above the limit decided",
     "control_change_refused": "Refused attempt to change a limit or control",
     "gift_card_cancel": "Gift card issue / top-up cancelled",
@@ -67,7 +69,7 @@ LABELS = {
     "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
     "integrity_restored": "PARIS protection found changed and restored",
 }
-URGENT = ("config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
+URGENT = ("stock_chain_grant", "config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
 
 
 def is_reader(user=None):
@@ -165,6 +167,22 @@ def mutual_for(day, rows):
     return mutual_approvals(rows, collect_range(add_days(d, -(window - 1)), d), window), window
 
 
+def chain_stock_warning():
+    """D-075 part 2: every daily report names who holds chain-wide stock now (None when nobody does). Rows whose seal or user no longer holds are named too: they open nothing."""
+    from paris_erp.capabilities import has_capability
+
+    if not frappe.db.table_exists("PARIS Stock Chain Grant"):
+        return None
+    users = frappe.get_all("PARIS Stock Chain Grant", pluck="name", order_by="name", limit_page_length=200)
+    active = [u for u in users if has_capability(u, "STK-CHAIN")]
+    return ("CHAIN-WIDE STOCK is granted to: " + ", ".join(active) + ". It lets them read the stock documents of every branch; it never lets them write or see cost. Revoke it in PARIS Stock Chain Grant.") if active else None
+
+
+def _warnings(setup):
+    chain = chain_stock_warning()
+    return [w for w in (setup, chain) if w]
+
+
 def setup_mode_warning():
     """Review 8 R8-4: a warning for every day the setup load mode is on (None when it is off)."""
     from paris_erp.limits import setup_load_expired
@@ -190,7 +208,7 @@ def daily_exceptions(day: str | None = None):
     return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual, "mutual_window_days": window,
             "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
             "setup_load_mode_expires": str(frappe.db.get_single_value("PARIS Settings", "setup_load_mode_expires") or "") or None,
-            "warnings": [warning] if warning else []}
+            "warnings": _warnings(warning)}
 
 
 def _write_digest(d):
@@ -200,7 +218,7 @@ def _write_digest(d):
     values = {"rows": json.dumps(rows, default=str, ensure_ascii=False, indent=1), "row_count": len(rows),
               "mutual_approvals": json.dumps(mutual, default=str, ensure_ascii=False, indent=1), "mutual_count": len(mutual),
               "mutual_window_days": window, "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
-              "warnings": warning, "generated_on": now_datetime(), "generated_by": frappe.session.user}
+              "warnings": "\n".join(_warnings(warning)) or None, "generated_on": now_datetime(), "generated_by": frappe.session.user}
     name = frappe.db.get_value(DIGEST, {"day": d}, "name", for_update=True)
     doc = frappe.get_doc(DIGEST, name) if name else frappe.get_doc(dict(values, doctype=DIGEST, day=d))
     doc.update(values)

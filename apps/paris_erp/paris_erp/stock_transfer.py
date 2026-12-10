@@ -17,12 +17,13 @@ def _refuse(msg):
 
 @frappe.whitelist(methods=["POST"])
 def confirm_receipt(stock_entry, items=None, note=None):
-    """items: [{"item_code": .., "received": ..}] (omitted rows = the full quantity arrived). Returns the differences recorded."""
+    """items: [{"item_code": .., "received": ..}] (omitted rows = the full quantity arrived). Quantities are in the line's UOM (R1-m3: counted as `qty`, the unit the sender wrote). Returns the differences recorded."""
     import json
 
     from paris_erp.audit_log import log
 
     user = frappe.session.user
+    frappe.only_for((K.KEEPER_ROLE, "PARIS Branch Manager"))          # the role gate (the branch of the receiver is checked below)
     if isinstance(items, str):
         items = json.loads(items or "[]")
     se = frappe.get_doc("Stock Entry", stock_entry) if frappe.db.exists("Stock Entry", stock_entry) else None
@@ -33,13 +34,17 @@ def confirm_receipt(stock_entry, items=None, note=None):
     is_keeper = B.keeper_branch(user) == branch and bool(branch)
     if not K.may_confirm(src, tgt, branch if (is_keeper or B.manages_branch(branch, user)) else None, B.manages_branch(branch, user), is_keeper):
         _refuse(_("Receipt is confirmed only by the manager or the stock keeper of the receiving branch."))
-    if se.get("paris_receipt_status") in ("Received", "Received with difference"):
+    # R1-m1: lock the row, then look at the status: two concurrent confirmations cannot both pass
+    locked = frappe.db.sql("select paris_receipt_status from `tabStock Entry` where name = %s for update", (se.name,))
+    if (locked and locked[0][0]) in ("Received", "Received with difference"):
         _refuse(_("This transfer was already confirmed."))
-    got = {}
     for r in items or []:
         if not isinstance(r, dict) or not r.get("item_code"):
             _refuse(_("Each received row needs an item_code."))
-        got[r["item_code"]] = got.get(r["item_code"], 0) + (r.get("received") if r.get("received") is not None else 0)
+    try:
+        got = K.count_received(items)          # R1-m2: numbers only (a string is refused, not a 500)
+    except ValueError as e:
+        _refuse(str(e))
     rows = []
     for r in se.items:
         rows.append({"name": r.name, "item_code": r.item_code, "qty": r.qty, "received": got.get(r.item_code, r.qty) if items else r.qty})

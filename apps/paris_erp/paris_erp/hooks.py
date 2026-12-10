@@ -159,7 +159,7 @@ for _dt in ("Error Log", "Integration Request", "Webhook Request Log", "Schedule
     doc_events.setdefault(_dt, {})
     doc_events[_dt]["before_insert"] = "paris_erp.capture_tools.scrub"
     doc_events[_dt]["before_save"] = "paris_erp.capture_tools.scrub"
-after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
+after_request = ["paris_erp.branch.strip_keeper_response", "paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
 override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036
@@ -242,3 +242,7 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# R1-B1 (D-076): the receipt-confirmation fields of a Stock Entry are server-set only, for every user
+doc_events.setdefault("Stock Entry", {})
+doc_events["Stock Entry"]["validate"] = (["paris_erp.branch.guard_receipt_fields"] + ([doc_events["Stock Entry"]["validate"]] if isinstance(doc_events["Stock Entry"].get("validate"), str) else list(doc_events["Stock Entry"].get("validate") or [])))
+doc_events["Stock Entry"]["before_submit"] = ([doc_events["Stock Entry"]["before_submit"]] if isinstance(doc_events["Stock Entry"].get("before_submit"), str) else list(doc_events["Stock Entry"].get("before_submit") or [])) + ["paris_erp.branch.mark_receipt_pending"]

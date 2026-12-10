@@ -40,7 +40,10 @@ def test_SK_A5_ATTACK_stock_reconciliation_never():
 
 # ---- B. create / submit: only the keeper's own branch
 def test_SK_B1_receipt_into_own_branch():
-    assert L.may_write(SE, set(), {BR1}, BR1)
+    # R1-M1 (D-076): CHANGED. This asserted that a Material Receipt (stock created from nothing) in his own branch is allowed. R1 found that no D-075 text allows a keeper to
+    # create or write off stock with no sale, reason or log. Only a Material Transfer is allowed now; the receipt of stock into his branch is the transfer confirmation.
+    assert not L.may_write(SE, set(), {BR1}, BR1)
+    assert L.may_write(SE, {BR1}, {BR1}, BR1, transfer=True)       # a move between his own branch's warehouses stays allowed
 
 
 def test_SK_B2_ATTACK_receipt_into_other_branch():
@@ -139,3 +142,107 @@ def test_SK_D5_keeper_not_in_chain_wide_roles():
     src = (pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp" / "branch.py").read_text()
     line = [x for x in src.splitlines() if x.startswith("CHAIN_WIDE_ROLES")][0]
     assert "Stock" not in line and "Keeper" not in line
+
+
+# ================================================================ D-076 R1 fixes (tests first)
+RECEIPT_FIELDS = ("paris_receipt_status", "paris_received_by", "paris_received_at", "paris_receipt_note")
+ROW_FIELD = "paris_received_qty"
+
+
+def test_R1_B1_ATTACK_forged_receipt_fields_on_insert():
+    forged = {"paris_receipt_status": "Received", "paris_received_by": "bk2@example.test", "paris_received_at": "2026-12-10 10:00:00"}
+    assert set(L.forged_receipt_fields(None, forged, [{ROW_FIELD: 5}], is_new=True)) >= {"paris_receipt_status", "paris_received_by", "paris_received_at", ROW_FIELD}
+
+
+def test_R1_B1_ATTACK_forged_receipt_fields_on_save():
+    stored = {"paris_receipt_status": "Pending"}
+    assert L.forged_receipt_fields(stored, {"paris_receipt_status": "Received"}, [], is_new=False) == ["paris_receipt_status"]
+    assert L.forged_receipt_fields(stored, {"paris_receipt_status": "Pending", "paris_receipt_note": "x"}, [], is_new=False) == ["paris_receipt_note"]
+
+
+def test_R1_B1_untouched_values_are_not_forgery():
+    assert L.forged_receipt_fields(None, {}, [{ROW_FIELD: None}, {ROW_FIELD: 0}], is_new=True) == []
+    assert L.forged_receipt_fields({"paris_receipt_status": "Pending"}, {"paris_receipt_status": "Pending"}, [], is_new=False) == []
+    assert L.forged_receipt_fields({"paris_receipt_status": "Pending"}, {}, [], is_new=False) == []      # empty after copy
+
+
+def test_R1_B1_status_is_set_to_pending_for_an_inter_branch_transfer_only():
+    assert L.receipt_status_on_submit({BR1}, {BR2}) == "Pending"
+    assert L.receipt_status_on_submit({BR1}, {BR1}) is None
+
+
+def test_R1_B1_source_wired_in_hooks_and_server_only():
+    root = pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp"
+    assert "forged_receipt_fields" in (root / "branch.py").read_text()
+    assert "Pending" in (root / "branch.py").read_text() or "receipt_status_on_submit" in (root / "branch.py").read_text()
+
+
+@pytest.mark.parametrize("purpose", ["Material Issue", "Material Receipt", "Repack", "Manufacture", "Disassemble", "Send to Subcontractor", "Material Consumption for Manufacture"])
+def test_R1_M1_ATTACK_keeper_cannot_make_other_purposes(purpose):
+    # a non-transfer purpose never passes, whatever the warehouses
+    assert not L.may_write(SE, {BR1}, set(), BR1, transfer=False)
+    assert not L.may_write(SE, {BR1}, {BR1}, BR1, transfer=False)
+    assert not L.may_write(SE, set(), {BR1}, BR1, transfer=False)
+    assert not L.may_write(SE, {BR1}, {BR1}, BR1, transfer=False, purpose=purpose)
+
+
+def test_R1_M2_ATTACK_rewrite_of_another_branchs_draft():
+    # BR2's draft transfer BR2 -> BR1 (readable by SK1); SK1 flips it to BR1 -> BR2: the stored version was not his
+    assert not L.may_change(SE, ({BR2}, {BR1}, True), ({BR1}, {BR2}, True), BR1)
+    assert not L.may_change(MR, (set(), {BR2}, False), (set(), {BR1}, False), BR1)       # a BR2 Material Request rewritten to BR1
+    assert L.may_change(SE, ({BR1}, {BR2}, True), ({BR1}, {BR1}, True), BR1)             # his own draft, still his
+    assert L.may_change(SE, None, ({BR1}, {BR2}, True), BR1)                              # a new document: only the new state counts
+    assert not L.may_change(SE, ({BR1}, {BR2}, True), ({BR2}, {BR1}, True), BR1)          # moving his own draft's source to another branch
+
+
+def test_R1_M3_cost_keys_stripped_from_a_response():
+    doc = {"name": "X", "items": [{"item_code": "A", "qty": 2, "basic_rate": 9.5, "valuation_rate": 9, "amount": 19, "basic_amount": 19}], "total_outgoing_value": 19, "value_difference": 0,
+           "incoming_rate": 4}
+    out = L.strip_cost(doc)
+    assert out["items"][0] == {"item_code": "A", "qty": 2}
+    assert "total_outgoing_value" not in out and "value_difference" not in out and "incoming_rate" not in out
+    assert L.strip_cost({"message": {"docs": [doc]}})["message"]["docs"][0]["items"][0] == {"item_code": "A", "qty": 2}
+    assert L.strip_cost([1, "a", None]) == [1, "a", None]
+
+
+def test_R1_M3_after_request_hook_registered_and_print_closed():
+    root = pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp"
+    assert "paris_erp.branch.strip_keeper_response" in (root / "hooks.py").read_text()
+    perms = _keeper_perms(root)
+    assert "print" not in perms["Stock Entry"]            # a print view is not field-level filtered the same way: closed until a live test proves it
+
+
+def _keeper_perms(root):
+    import ast
+
+    for node in ast.parse((root / "install.py").read_text()).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "KEEPER_PERMS":
+            return ast.literal_eval(node.value)
+    raise AssertionError("KEEPER_PERMS not found")
+
+
+def test_R1_M4_ATTACK_keeper_reads_no_project_or_serial_no_or_bin():
+    perms = _keeper_perms(pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp")
+    for dt in ("Project", "Serial No", "Bin"):
+        assert "read" not in perms.get(dt, ()), dt
+    assert "select" in perms["Project"] and "select" in perms["Serial No"]
+
+
+def test_R1_M5_static_ruff_clean_import_and_ci_runs_this_file():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    lines = (root / "apps" / "paris_erp" / "paris_erp" / "cost_guard.py").read_text().splitlines()
+    first_code = [i for i, x in enumerate(lines) if x.startswith(("import ", "from "))]
+    # every module-level import sits before the first other statement
+    stmt = next(i for i, x in enumerate(lines) if x and not x.startswith(("#", '"""', "import ", "from ")) and not x.startswith(" ") and "COST_LEVEL" in x)
+    assert max(first_code) < stmt
+    # the CI wiring of this file needs the workflows permission the agent does not have: docs/reviews/T2_ci_workflow.patch (a human applies it)
+    assert (root / "docs" / "reviews" / "T2_ci_workflow.patch").exists() or all("test_stock_keeper_logic" in (root / ".github" / "workflows" / w).read_text()
+                                                                               for w in ("paris-erp.yml", "paris-pos-api.yml", "paris-audit.yml"))
+
+
+def test_R1_m2_receipt_quantities_are_numbers():
+    with pytest.raises(ValueError):
+        L.count_received([{"item_code": "A", "received": "3"}, {"item_code": "A", "received": [1]}])
+    assert L.count_received([{"item_code": "A", "received": 3}, {"item_code": "A", "received": 2.5}]) == {"A": 5.5}
+    with pytest.raises(ValueError):
+        L.count_received([{"item_code": "A", "received": True}])

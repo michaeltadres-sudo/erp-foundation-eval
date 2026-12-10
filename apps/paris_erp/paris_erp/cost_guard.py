@@ -16,12 +16,12 @@ import frappe
 from frappe import _
 from frappe.utils import cstr
 
+from paris_erp.stock_keeper_logic import COST_FIELDS_ADDED, KEEPER_ROLE      # D-075: the stock documents' cost fields too
+
 COST_LEVEL = 2
 COST_READERS = ("System Manager", "Accounts Manager", "Accounts User", "Purchase Manager", "Purchase User", "Stock Manager")
 COST_FIELDS = {"Item": ("last_purchase_rate", "valuation_rate"), "Sales Invoice Item": ("incoming_rate",), "POS Invoice Item": ("incoming_rate",),
                "Delivery Note Item": ("incoming_rate",), "Packed Item": ("incoming_rate",)}
-from paris_erp.stock_keeper_logic import COST_FIELDS_ADDED, KEEPER_ROLE      # D-075: the stock documents' cost fields too
-
 COST_FIELDS.update(COST_FIELDS_ADDED)
 COST_PARENTS = ("Item", "Sales Invoice", "POS Invoice", "Delivery Note", "Stock Entry", "Material Request", "Bin")         # the doctypes whose level-2 read decides who sees the fields above
 # Review C RC-2: the census (cost_census below) of every whitelisted Frappe / ERPNext function whose code touches a purchase cost or a stock value. Each one is

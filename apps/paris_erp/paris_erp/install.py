@@ -94,9 +94,9 @@ CASHIER_PERMS = {
 # D-075: the stock keeper works Stock Entry / Material Request of ONE branch (branch.py narrows every document and list to it). NO Stock Reconciliation, no ledger, no buying document,
 # no cost (cost_guard level 2). Reads the masters a stock document needs.
 KEEPER_PERMS = {
-    "Stock Entry": ("read", "write", "create", "submit", "print"), "Material Request": ("read", "write", "create", "submit", "print"),
+    "Stock Entry": ("read", "write", "create", "submit"), "Material Request": ("read", "write", "create", "submit"),     # R1-M3: no print until a live test shows a print view hides cost
     "Stock Entry Type": ("read", "select"), "Item": ("read", "select"), "Item Group": ("read", "select"), "UOM": ("read", "select"), "Warehouse": ("read", "select"),
-    "Company": ("read", "select"), "Bin": ("read",), "Batch": ("read", "select"), "Serial No": ("read", "select"), "Department": ("read", "select"), "Project": ("read", "select"),
+    "Company": ("read", "select"), "Batch": ("read", "select"), "Serial No": ("select",), "Department": ("read", "select"), "Project": ("select",),     # R1-M4 / m4: link pickers only; no Bin (a keeper is denied it anyway)
 }
 # A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
 MANAGER_PERMS = {"Customer": ("read", "write", "select")}
