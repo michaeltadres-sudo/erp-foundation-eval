@@ -38,3 +38,6 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
   `--verify`; CI adds a role by bench SQL and expects --verify to fail and a reset to repair it; (4) guide: sign in in Private tab, never Public,
   Request Desktop Website, iOS 18 Passwords app, 15 GB-month. Also: web starts only after apps.txt is fixed; pipefail for every CI step; owner
   buying-price positive control; admin exactly 401; refusal codes asserted. Next: owner-lab rerun.
+- 10 Dec: owner-lab 48466337585 on 91b5270: 95 PASS; the new restore order (backend first, web after apps.txt) failed: starting the web re-ran the
+  configurator and dropped paris_erp from apps.txt again -> reset FAILED (correctly: reset.sh refused to say OK). Reverted to the proven order
+  (start, configurator, apps_txt --restart) + an explicit apps.txt check. The tamper proof worked (verify failed naming has_role_sha); no secret in logs.
