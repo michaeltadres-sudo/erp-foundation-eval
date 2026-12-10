@@ -127,9 +127,15 @@ def test_SK_D3_non_keeper_unaffected():
     assert L.keeper_forbidden_roles({"PARIS Cashier", "PARIS Branch Manager"}) == set()
 
 
-def test_SK_D4_keeper_is_not_chain_wide_and_cost_fields_declared():
-    assert "PARIS Stock Keeper" not in L.CHAIN_WIDE_FORBIDDEN_NOTE_ROLES or True
+def test_SK_D4_cost_fields_declared():
     for dt in ("Stock Entry Detail", "Bin", "Stock Entry", "Material Request Item"):
         assert dt in L.COST_FIELDS_ADDED
     assert "basic_rate" in L.COST_FIELDS_ADDED["Stock Entry Detail"]
     assert "valuation_rate" in L.COST_FIELDS_ADDED["Bin"]
+
+
+def test_SK_D5_keeper_not_in_chain_wide_roles():
+    # static check of the source (branch.py imports Frappe): D-075 says do NOT add stock roles to CHAIN_WIDE_ROLES
+    src = (pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp" / "branch.py").read_text()
+    line = [x for x in src.splitlines() if x.startswith("CHAIN_WIDE_ROLES")][0]
+    assert "Stock" not in line and "Keeper" not in line
