@@ -51,14 +51,27 @@ jobs:
         run: |
           git config user.name "Claude (D-076 agent)"
           git config user.email "noreply@anthropic.com"
-      - uses: anthropics/claude-code-action@v1
+      - uses: actions/setup-python@v5
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          github_token: ${{ github.token }}
-          show_full_output: true
-          claude_args: '--model claude-sonnet-5-5 --max-turns ${{ inputs.max_turns }} --allowedTools "Bash,Read,Edit,Write,Glob,Grep"'
-          prompt: |
-            You are a PARIS ERP developer agent (decision D-076). Repository: this checkout, branch ${{ steps.guard.outputs.branch }}.
-            Hard rules: work and push ONLY on branch ${{ steps.guard.outputs.branch }}; never touch main or any non-paris-* branch; no ERPNext core changes (all work in apps/paris_erp or test/lab files); fake data only; never print, echo or write any secret or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>". Commit and push your work to ${{ steps.guard.outputs.branch }} in small steps, and finish with a short status note in the commit message or a status doc listing what is done, what CI must run, and what is left.
-            TASK:
-            ${{ inputs.task }}
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Agent SDK
+        run: pip install --quiet claude-agent-sdk
+      - name: Write task
+        env:
+          TASK: ${{ inputs.task }}
+          BR: ${{ steps.guard.outputs.branch }}
+        run: |
+          cat > /tmp/agent_prompt.txt <<PROMPT_EOF
+          You are a PARIS ERP developer agent (decision D-076). Repository: this checkout, branch $BR.
+          Hard rules: work and push ONLY on branch $BR; never touch main or any non-paris-* branch; no ERPNext core changes (all work in apps/paris_erp or test/lab files); fake data only; never print, echo or write any secret or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>". Commit and push your work to $BR in small steps, and finish with a short status note in the commit message or a status doc listing what is done, what CI must run, and what is left.
+          TASK:
+          $TASK
+          PROMPT_EOF
+      - name: Run agent (Agent SDK, API key)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+        run: python .github/scripts/sdk_agent.py /tmp/agent_prompt.txt
