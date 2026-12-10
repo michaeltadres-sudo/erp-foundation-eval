@@ -1070,6 +1070,13 @@ Michael: "all 13 are important". All are added as design (not built). Order of b
 **Decisions for Michael:** DM-34 who does store visits and how often (proposal: one person per activity, weekly, fixed competitor list); DM-35 lapsed-customer period N (proposal: 8 weeks, per activity); DM-36 whether U8 waits for the official WhatsApp API project.
 
 
+**Michael's answers (10 Dec 2026 02:41):**
+- **DM-34 → online first.** The "mystery shopper" becomes mainly an **online watcher**: shops now publish videos on Instagram, TikTok and Facebook, and that is where competitors' work, new items, trends, what works and what people ask about can be seen. Scope: competitors **and** non-competitor clothing accounts (trend setters). What is captured: new items shown, styles/colours, video format and hook type, offers, visible counts with date, and **the questions people ask in comments** (as closed themes: price, sizes, colours, availability, delivery, location; no names, no personal data). Collection stays as in 14.2/14.5: a person views public content, or official tools (TikTok Creative Center, Meta Ad Library website), or a collector only after the terms check; no scraping, no fake accounts. Shop visits remain optional, not the main source.
+- **DM-35 → 4 weeks** without a purchase = lapsed customer (per activity; adjustable later).
+- **DM-36 → do not wait.** Win-back campaigns are prepared now; until the official WhatsApp API project is ready, a human sends them manually from the approved business number, with the same rules (consent, opt-out, model never sees names or phones).
+- **Wave C (U11, U12, U13) is important**, not low priority. U12 (content and ads) and U13 (online selling, retail **and** wholesale) become separate detailed studies with Michael; U11 becomes a study of the best areas in Egypt for new branches (population density, purchasing power, rents, competition).
+
+
 ## 15. Revision 1: changes after the independent review
 
 **What this is.** The independent review (`docs/PARIS_AI_DESIGN_REVIEW.md`, section 9) found 4 High, 10 Medium and 8 Low points in v3. This section is the design's answer; where it differs from the text above, **it governs**, and statements that were wrong are corrected in place and marked "(rev. 1)". The v2 answers are in v2 section 13 and apply here too (name resolver, identifiers, execution model, read login and extractor, guards, logs). **No finding is marked closed: the reviewer re-checks.** `[REV]` = a Frappe fact taken from the review's code reading, not re-read by this author.
