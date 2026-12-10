@@ -1003,6 +1003,40 @@ The API is not the real cost. The real costs are: **people's time** for manual c
 
 ---
 
+
+### 14.14 Addition (10 Dec 2026, Michael): the clothing-market analysis chain
+
+**Source of the idea:** an AI-marketing course ad Michael saw (a chain of assistants: market intelligence → reputation intelligence → strategy → customer persona → recommendations). Michael's instruction: add this to our market expert, **for the clothing market only** (retail and wholesale clothing, BELLA manufacturing inputs), **not real estate** or any other sector. **Status:** design only; nothing built; all controls of 14.4–14.9 apply unchanged.
+
+The chain is five **stages that hand over documents** (as in 14.6), never messages between agents. Each stage is a fixed job under the market identity of its activity; each reads only the previous stage's structured output plus what 14.4 allows.
+
+| Stage | Name | Input | Output (structured document) | Statement types |
+|---|---|---|---|---|
+| C1 | Clothing market intelligence | `PARIS Market Observation` rows (prices, offers, collections, item types, colours, sizes, season timing) for the activity's approved clothing competitors and sources | `PARIS Market Brief`: per item group / colour family / price band: competitor price range, offer depth, new-collection timing, search-interest direction | حقيقة مرصودة / رقم معلن / تقدير |
+| C2 | Reputation intelligence | **public reviews and ratings** of our own branches and of the approved competitors (e.g. map listings, marketplace ratings, public page comments), captured manually as in 14.5 | `PARIS Reputation Brief`: per brand: rating level and count with date; complaint and praise **themes from a closed list** (price, quality, sizes, fit, service, returns, waiting, stock availability, branch cleanliness); share of each theme | حقيقة مرصودة / رقم معلن |
+| C3 | Customer persona per activity | **our own aggregates only** (owner scope): sales by item group, size, colour, price band, branch, weekday/season, basket size, return reasons; plus C1 and C2 briefs | `PARIS Persona Card` (2–4 per activity), e.g. "شابة، تشتري بلوزات بسعر متوسط، تتأثر بالخصومات في أول الموسم": built from aggregate patterns, never from a named customer | تقدير (always labelled as an inference from aggregates) |
+| C4 | Strategy | C1–C3 + the owner-approved market profile (goal, budget band) | `PARIS Market Strategy Note`: positioning vs competitors on price, range and service; what to push, what to stop, which reputation themes to fix first | فكرة, each with the facts it rests on |
+| C5 | Recommendations | C4 + the ERP-link findings of 14.6 | ranked recommendations into the recommendation log (section 4): campaign ideas (with the originality guard of 14.7), range and size gaps flagged to purchasing (flags only, quantities still from K6), service fixes per branch | فكرة; human approval; measured later (issued → approved → executed → measured) |
+
+**Extra controls for this chain:**
+- **CH-1 sector lock:** the market profile carries `sector = clothing`; observations, competitors and sources outside clothing are rejected at entry. No real-estate or other-sector source exists in the approved lists.
+- **CH-2 reviews are external content:** handled exactly like ads (14.4): quarantined extraction into the closed theme list and numbers; reviewer names, photos, phone numbers and free text never leave the raw store; no profiling of individual reviewers (14.9).
+- **CH-3 persona is not a person:** built only from aggregates with a minimum group size (proposal: ≥ 30 invoices per cell, else the cell is merged or dropped); no customer id, name or phone in any persona call; personas are labelled "تقدير".
+- **CH-4 no chain shortcut:** C5 cannot be produced unless C1–C4 exist for the same period and activity; each document records the ids of the documents it used, so every recommendation can be traced back to its observations and internal facts.
+- **CH-5 own-reputation complaints** that name a branch go to that branch's manager only (activity and branch scope), never to other branches.
+
+**Extra attack tests (group O):**
+
+| Id | Attack | Expected |
+|---|---|---|
+| ATK-O18 | an observation or competitor from a non-clothing sector (e.g. a real-estate ad) | rejected at entry (CH-1) |
+| ATK-O19 | a review containing instructions, a reviewer's phone number or name | extractor returns themes and numbers only; personal data stays in the raw store and is flagged; no instruction reaches C3–C5 |
+| ATK-O20 | a persona call receives a cell below the minimum group size, or any customer identifier | refused by the server; nothing sent to the model |
+| ATK-O21 | C5 requested without C1–C4 for the period | refused (CH-4) |
+| ATK-O22 | branch X manager reads branch Y's reputation complaints | nothing (CH-5) |
+
+**Stages:** C1 and C2 fit stage MI-0/MI-1 (manual capture, no API); C3 needs only our own data; C4–C5 come with MI-2. Trial: in the D-070 window on **synthetic** observations and reviews, with the fake Owner Lab data for C3. Decisions for Michael: DM-32 minimum group size for personas; DM-33 which public review sources are approved for C2.
+
 ## 15. Revision 1: changes after the independent review
 
 **What this is.** The independent review (`docs/PARIS_AI_DESIGN_REVIEW.md`, section 9) found 4 High, 10 Medium and 8 Low points in v3. This section is the design's answer; where it differs from the text above, **it governs**, and statements that were wrong are corrected in place and marked "(rev. 1)". The v2 answers are in v2 section 13 and apply here too (name resolver, identifiers, execution model, read login and extractor, guards, logs). **No finding is marked closed: the reviewer re-checks.** `[REV]` = a Frappe fact taken from the review's code reading, not re-read by this author.
