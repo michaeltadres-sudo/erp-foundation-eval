@@ -1037,6 +1037,39 @@ The chain is five **stages that hand over documents** (as in 14.6), never messag
 
 **Stages:** C1 and C2 fit stage MI-0/MI-1 (manual capture, no API); C3 needs only our own data; C4–C5 come with MI-2. Trial: in the D-070 window on **synthetic** observations and reviews, with the fake Owner Lab data for C3. Decisions for Michael: DM-32 minimum group size for personas; DM-33 which public review sources are approved for C2.
 
+### 14.15 Addition (10 Dec 2026, Michael): the 13 uses of the market analyst, all approved for design
+
+Michael: "all 13 are important". All are added as design (not built). Order of building = waves; nothing is dropped. Every use follows 14.4–14.9 and 14.14 (clothing only, external content quarantined, internal data as aggregates within scope, statement types, human approval, recommendation log with measured result).
+
+**New source, first in importance: the mystery-shopper form (`PARIS Store Visit`).** Most of the Egyptian clothing market sells in shops, not online. A capture-role employee visits a competitor shop as any member of the public and records on the phone: competitor and branch (approved list), date, item group, colour family, size range seen, shelf price, discount sign and depth, new-collection sign, crowd level band, service notes from the closed theme list, optional photo of a **public price tag or window** only (no people). No hidden recording, no pretending to negotiate, no personal data (14.9). Treated as external content (14.4, MI-3).
+
+| # | Use | Inputs | Output | Wave |
+|---|---|---|---|---|
+| U1 | Markdown timing | competitors' discount start dates and depth (visits, pages); our sell-through and stock age by item group | suggested start week and depth band for our clearance per item group; alert when competitors start | A |
+| U2 | Price position | observed competitor prices per item group / price band; our prices and sell-through | items priced above market **and** slow; items below market **and** fast (room to raise) | A |
+| U3 | Supplier negotiation | observed wholesale price levels (BELLA sources, wholesale pages, trade fairs); our purchase prices; SUP-PL report | per supplier: our price vs observed market band, with the loss/claim figures of SUP-PL, as a negotiation sheet (owner only) | B |
+| U4 | Fashion radar | search-interest and public trend observations (colours, cuts, prints) | rising / falling labels per colour and cut, flagged to purchasing and BELLA design (flags, no quantities) | B |
+| U5 | Size and range gaps | search interest, reputation themes (sizes, availability), competitor ranges; our zero/low stock and lost-sale signals | list of gaps (e.g. large sizes in item group X) with evidence | A |
+| U6 | BELLA models and fabric | models observed selling widely; fabric and input price news | candidate models to produce; costing alert when input prices move | B |
+| U7 | Season calendar | competitors' collection launch dates; Ramadan, Eid, school, winter dates; our first-receipt dates | per activity calendar: "competitors launched X weeks before us last season"; buy-early reminders | B |
+| U8 | Win-back of lapsed customers | our loyalty aggregates (customers with no purchase for N weeks, by branch and segment); competitor offers in the same weeks | segment-level win-back campaign proposals; sending only through the official WhatsApp route, with consent and opt-out; the model never sees names or phones (ids resolved by code at send time, after human approval) | A |
+| U9 | Branch reputation | C2 reputation brief per branch | branch KPI of complaint themes for its manager (CH-5); draft replies to public reviews for human approval, never auto-posted | B |
+| U10 | Competitor moves alert | observations: new branch near ours, big sale, new brand entering | alert to owner and the activity manager | B |
+| U11 | Where to open next | competitor branch locations (public), our branches' sales by area, public area information | area comparison sheet for the owner; no decision by the system | C |
+| U12 | Content and ads | C3 personas, C4 strategy, our own ad-account results | weekly content calendar and ad ideas (originality guard 14.7, public mode MI-10); measured from our own accounts | C |
+| U13 | Online marketplaces | observed prices, ranks and categories on Noon, Amazon.eg, Jumia | go / no-go sheet per item group: price level, what sells, fees (to be verified), risks | C |
+
+**Waves:** A = U1, U2, U5, U8 + the store-visit form (direct money effect); B = U3, U4, U6, U7, U9, U10; C = U11, U12, U13. Each wave starts with the trial on synthetic observations and the Owner Lab fake data, then an independent review.
+
+**Measurement (all 13):** each recommendation goes into the log (section 4) with an expected effect band; after execution the server measures the real effect from our own data (sell-through after a markdown, margin after a price change, returning customers after win-back). A use whose recommendations show no measured benefit over two seasons is reviewed or stopped (R32).
+
+**Extra controls:** U3 is owner-only. U8: aggregates to the model; sending is a separate human-approved step through the official WhatsApp API only, with consent and opt-out. U9 replies are drafts; nothing is published by the system. Store-visit photos: price tags and windows only; faces must not appear.
+
+**Extra attack tests:** ATK-O23 a store-visit entry with a photo of a person or a phone number → flagged and held; ATK-O24 U3 sheet requested by a non-owner → refused; ATK-O25 a win-back model call containing a customer name, phone or invoice id → refused by the server; ATK-O26 a win-back send without a human approval record → refused; ATK-O27 a review reply posted automatically → no route exists.
+
+**Decisions for Michael:** DM-34 who does store visits and how often (proposal: one person per activity, weekly, fixed competitor list); DM-35 lapsed-customer period N (proposal: 8 weeks, per activity); DM-36 whether U8 waits for the official WhatsApp API project.
+
+
 ## 15. Revision 1: changes after the independent review
 
 **What this is.** The independent review (`docs/PARIS_AI_DESIGN_REVIEW.md`, section 9) found 4 High, 10 Medium and 8 Low points in v3. This section is the design's answer; where it differs from the text above, **it governs**, and statements that were wrong are corrected in place and marked "(rev. 1)". The v2 answers are in v2 section 13 and apply here too (name resolver, identifiers, execution model, read login and extractor, guards, logs). **No finding is marked closed: the reviewer re-checks.** `[REV]` = a Frappe fact taken from the review's code reading, not re-read by this author.
