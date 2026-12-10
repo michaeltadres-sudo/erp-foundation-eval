@@ -126,7 +126,7 @@ def scope():
         check(f"{k}_sees_only_its_branch_sales", code == 200 and mine == {P[b]} and len(sales) >= 60, f"only {P[b]}", (code, len(sales or []), sorted(mine)))
         other = "BR2" if b != "BR2" else "BR3"
         _c, theirs = get_list(owner, "Sales Invoice", ["name"], {"pos_profile": P[other]}, limit=1)
-        code, doc = get_doc(s, "Sales Invoice", theirs[0]["name"])
+        code, doc = get_doc(s, "Sales Invoice", theirs[0]["name"]) if theirs else (None, None)
         check(f"{k}_cannot_open_another_branch_sale", code in (403, 404), "403", code)
         code, bins = get_list(s, "Bin", ["warehouse"])
         whs = {x["warehouse"] for x in bins or []}
@@ -166,7 +166,7 @@ def scope():
     code, gl = get_list(stock, "GL Entry", ["name"], limit=5)
     check("stock_keeper_no_accounts", denied(code, gl), "refused or empty", (code, len(gl or [])))
     _c, one = get_list(owner, "Item", ["name"], {"variant_of": "TEST-P01"}, limit=1)
-    code, item = get_doc(stock, "Item", one[0]["name"])
+    code, item = get_doc(stock, "Item", one[0]["name"]) if one else (None, None)
     check("stock_keeper_sees_no_purchase_cost", code == 200 and isinstance(item, dict) and "valuation_rate" not in item and "last_purchase_rate" not in item,
           "item without cost fields", (code, sorted(k for k in (item or {}) if "rate" in k) if isinstance(item, dict) else item))
     # the owner reads the stock report

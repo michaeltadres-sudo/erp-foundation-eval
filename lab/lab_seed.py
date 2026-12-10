@@ -221,6 +221,9 @@ def users(creds):
             frappe.get_doc({"doctype": "User", "email": email, "first_name": first, "last_name": last, "send_welcome_email": 0, "user_type": "System User",
                             "language": "en", "time_zone": "Africa/Cairo", "roles": [{"role": r} for r in roles]}).insert(ignore_permissions=True)
         update_password(email, creds[key]["password"], logout_all_sessions=True)
+    # the setup wizard's own account (scripts/erpnext_setup.sh, a random password nobody keeps) is not a lab user: disabled
+    for name in frappe.get_all("User", filters={"name": ["not in", ["Administrator", "Guest"] + [c["user"] for c in creds.values()]], "enabled": 1}, pluck="name"):
+        frappe.db.set_value("User", name, "enabled", 0)
     frappe.db.commit()
     say(f"users ready: {', '.join(ROLES)}")
 
@@ -237,7 +240,7 @@ def profiles(creds):
                                 "payments": [{"mode_of_payment": "Cash", "default": 1}, {"mode_of_payment": "TEST Card", "default": 0},
                                              {"mode_of_payment": "Gift Card", "default": 0}],
                                 "applicable_for_users": [{"user": creds[k]["user"], "default": 1} for k in PROFILE_USERS[code]]})
-            d.paris_limit_change_reason = "Owner Lab setup: the fake branch's discount limit is 15 percent"
+            d.paris_limit_change_reason = f"Owner Lab setup of the fake branch {code} ({act}): cashier discount limit 15 percent"
             d.insert(ignore_permissions=True, set_name=prof)
     frappe.db.commit()
     say("POS profiles ready: " + ", ".join(b[2] for b in BRANCHES))
