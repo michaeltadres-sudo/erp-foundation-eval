@@ -29,13 +29,13 @@ from paris_erp.owner import is_owner, owner_account, same_user, stored_name
 # sensitive shares). Every other registry rule stays in audit (would_refuse rows) until its own work package.
 ENFORCED = frozenset({"AC-USER", "AC-USER-ROLES", "AC-USER-ROLE-PROFILE", "AC-ROLE", "AC-ROLE-PROFILE", "AC-MODULE-PROFILE", "AC-USER-PERMISSION", "AC-CUSTOM-DOCPERM", "AC-DOCSHARE",
                       "AC-CUSTOM-CLIENT-SCRIPT", "AC-CUSTOM-SERVER-SCRIPT", "AC-POS-PROFILE-ACCESS",
-                      "AC-BRANCH-AUTHORITY", "AC-FIGURES-GRANT",
+                      "AC-BRANCH-AUTHORITY", "AC-FIGURES-GRANT", "AC-STOCK-KEEPER",
                       "AC-CUSTOM-SCHEDULED-JOB-TYPE", "AC-SCHEDULED-JOB-LOG", "AC-RQ-JOB",
                       "AC-EMERGENCY-APPROVER"})       # D-066: who may approve an emergency request is the owner's choice (step-up and passkey)       # review D RD-1 (D-064): the scheduler and its queue run code as Administrator       # D-051 RA-6: Client / Server Script (code in a signed-in user's session); D-057 RA-14: PARIS Branch Authority
 # D-051 RA-1: a Property Setter / Custom Field on one of these doctypes is enforced (the owner with a fresh step-up); on every other doctype it stays audit-only (WP6). Exactly these
 # and nothing more (the coordinator's principle d). Customize Form and the DocField edits of a standard doctype end in a Property Setter / Custom Field document.
 PROTECTED_DOCTYPES = ("PARIS Settings", "User", "Has Role", "Role", "Role Profile", "Module Profile", "User Permission", "Custom DocPerm", "DocShare", "PARIS Audit Log",
-                      "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "OAuth Bearer Token", "OAuth Authorization Code",
+                      "PARIS Audit Seal", "PARIS Figures Grant", "PARIS Branch Authority", "PARIS Stock Keeper", "OAuth Bearer Token", "OAuth Authorization Code",
                       "PARIS Owner Device", "PARIS Owner Recovery")          # D-057 NF-5 / D-058: their Property Setters / Custom Fields are the owner's too
 PROTECTED_CUSTOMISATION = {"AC-CUSTOM-PROPERTY-SETTER": "doc_type", "AC-CUSTOM-CUSTOM-FIELD": "dt"}
 HARD_DOCTYPES = ("PARIS Settings",)          # AC-SETTINGS-PROTECTED: never deleted or renamed through a request or a job, by anybody

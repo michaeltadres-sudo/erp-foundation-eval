@@ -66,7 +66,7 @@ APPROVER_ROLE = "PARIS Branch Manager"
 
 # Owner decision D-026: the owner may approve a cross-branch return (#3); a cashier role that may never be combined with
 # an Accounts role (#5, paris_erp.roles).
-OTHER_ROLES = ("PARIS Owner", "PARIS Cashier")
+OTHER_ROLES = ("PARIS Owner", "PARIS Cashier", "PARIS Stock Keeper")      # D-075: the per-branch stock keeper
 
 
 def ensure_roles():
@@ -91,6 +91,13 @@ CASHIER_PERMS = {
     "UOM": ("read", "select"), "Currency": ("read", "select"), "Loyalty Program": ("read", "select"),
     "Customer Group": ("read", "select"), "Territory": ("read", "select"),
 }
+# D-075: the stock keeper works Stock Entry / Material Request of ONE branch (branch.py narrows every document and list to it). NO Stock Reconciliation, no ledger, no buying document,
+# no cost (cost_guard level 2). Reads the masters a stock document needs.
+KEEPER_PERMS = {
+    "Stock Entry": ("read", "write", "create", "submit", "print"), "Material Request": ("read", "write", "create", "submit", "print"),
+    "Stock Entry Type": ("read", "select"), "Item": ("read", "select"), "Item Group": ("read", "select"), "UOM": ("read", "select"), "Warehouse": ("read", "select"),
+    "Company": ("read", "select"), "Bin": ("read",), "Batch": ("read", "select"), "Serial No": ("read", "select"), "Department": ("read", "select"), "Project": ("read", "select"),
+}
 # A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
 MANAGER_PERMS = {"Customer": ("read", "write", "select")}
 # Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
@@ -111,6 +118,8 @@ def _rules():
         out[(dt, CASHIER_ROLE, 0)] = ptypes
     for dt, ptypes in MANAGER_PERMS.items():
         out[(dt, APPROVER_ROLE, 0)] = ptypes
+    for dt, ptypes in KEEPER_PERMS.items():
+        out[(dt, "PARIS Stock Keeper", 0)] = ptypes
     out.update(LIMIT_LEVEL_PERMS)
     from paris_erp.cost_guard import cost_rules
 

@@ -1,0 +1,26 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-12-10 12:00:00.000000",
+ "description": "A stock keeper is linked to ONE branch warehouse (D-075): he reads, creates and submits only that branch's Stock Entry / Material Request. Created and changed by the designated owner only (access registry AC-STOCK-KEEPER).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["user", "warehouse"],
+ "fields": [
+  {"fieldname": "user", "fieldtype": "Link", "label": "Stock Keeper", "options": "User", "reqd": 1, "unique": 1, "in_list_view": 1},
+  {"fieldname": "warehouse", "fieldtype": "Link", "label": "Branch (warehouse)", "options": "Warehouse", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1}
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-10 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Stock Keeper",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1}],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

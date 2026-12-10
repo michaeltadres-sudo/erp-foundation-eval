@@ -38,6 +38,7 @@ LABELS = {
     "return_approval_used": "Approved return executed",
     "cross_branch_approval": "Action for another branch (branch authority)",
     "authority_change": "Branch authority granted / changed",
+    "stock_receipt_difference": "Inter-branch transfer received with a quantity difference (D-075)",
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
     "cash_limit_approval": "Cash move above the limit decided",
     "control_change_refused": "Refused attempt to change a limit or control",

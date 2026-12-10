@@ -214,7 +214,55 @@ WAREHOUSE_FIELDS = {  # doctype: (parent warehouse fields, child table doctype, 
     "Delivery Note": (("set_warehouse",), "Delivery Note Item", ("warehouse",)),
     "Sales Order": (("set_warehouse",), "Sales Order Item", ("warehouse",)),
     "Stock Reconciliation": (("set_warehouse",), "Stock Reconciliation Item", ("warehouse",)),
+    "Material Request": (("set_warehouse", "set_from_warehouse"), "Material Request Item", ("warehouse", "from_warehouse")),   # D-075
 }
+
+
+# ---------------------------------------------------------------- D-075: the per-branch stock keeper
+def keeper_branch(user=None):
+    """The ONE branch warehouse of a stock keeper (PARIS Stock Keeper row), or None: no role, no row, a disabled user, or a group warehouse."""
+    from paris_erp.stock_keeper_logic import KEEPER_ROLE
+
+    user = user or frappe.session.user
+    key = ("keeper", user)
+    c = _cache()
+    if key not in c:
+        c[key] = None
+        if user not in ("Guest", "Administrator") and KEEPER_ROLE in _roles(user) and frappe.db.table_exists("PARIS Stock Keeper"):
+            c[key] = frappe.db.get_value("PARIS Stock Keeper", {"user": user}, "warehouse") or None
+    return c[key]
+
+
+def _is_keeper(user):
+    from paris_erp.stock_keeper_logic import KEEPER_ROLE
+
+    return KEEPER_ROLE in _roles(user)
+
+
+def _doc_sources_targets(doc):
+    """(source warehouses, target warehouses, is a transfer) of a Stock Entry / Material Request."""
+    items = doc.get("items") or []
+    if doc.doctype == "Stock Entry":
+        src = {doc.get("from_warehouse")} | {r.get("s_warehouse") for r in items}
+        tgt = {doc.get("to_warehouse")} | {r.get("t_warehouse") for r in items}
+        kind = doc.get("purpose") or doc.get("stock_entry_type")
+        return {w for w in src if w}, {w for w in tgt if w}, kind == "Material Transfer"
+    # Material Request: the branch is the requesting one (the warehouse that asks); from_warehouse is only the branch asked
+    tgt = {doc.get("set_warehouse")} | {r.get("warehouse") for r in items}
+    return set(), {w for w in tgt if w}, False
+
+
+def keeper_may(doc, write):
+    from paris_erp import stock_keeper_logic as K
+
+    branch = keeper_branch()
+    if not branch or doc.doctype not in K.KEEPER_DOCTYPES:
+        return False
+    if write:
+        src, tgt, transfer = _doc_sources_targets(doc)
+        return K.may_write(doc.doctype, src, tgt, branch, transfer)
+    whs = warehouses_of_doc(doc)
+    return K.may_read(doc.doctype, whs, branch)
 
 
 def warehouses_of_doc(doc):
@@ -231,6 +279,11 @@ def has_permission_by_warehouse(doc, ptype=None, user=None, **kwargs):
     user = user or frappe.session.user
     if not is_restricted(user):
         return True
+    if _is_keeper(user):     # D-075: a keeper is judged by his branch only (never by POS Profiles); Stock Reconciliation / ledger: never
+        if user != frappe.session.user:
+            _cache().pop(("keeper", user), None)
+        write = ptype not in (None, "read", "select", "print", "email", "report", "export", "share")
+        return keeper_may(doc, write) if doc.doctype in ("Stock Entry", "Material Request") and not (write and ptype in ("cancel", "delete", "amend")) else False
     whs = warehouses_of_doc(doc)
     return bool(whs) and whs <= set(user_branches(user))
 
@@ -239,6 +292,15 @@ def q_by_warehouse(user=None, doctype=None):
     user = user or frappe.session.user
     if not doctype or not is_restricted(user):
         return ""
+    if _is_keeper(user):     # D-075: a keeper lists the Stock Entry / Material Request that touch his branch (a transfer into it too); nothing else
+        branch = keeper_branch(user)
+        if not branch or doctype not in ("Stock Entry", "Material Request"):
+            return "1=0"
+        pf, child, cf = WAREHOUSE_FIELDS[doctype]
+        w = frappe.db.escape(branch)
+        parent = " or ".join(f"`tab{doctype}`.`{f}` = {w}" for f in pf)
+        rows = " or ".join(f"c.`{f}` = {w}" for f in cf)
+        return f"({parent} or exists (select 1 from `tab{child}` c where c.parent = `tab{doctype}`.`name` and ({rows})))"
     allowed = _in_list(user_branches(user))
     if not allowed:
         return "1=0"
@@ -260,6 +322,11 @@ def guard_stock_document(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
     if is_restricted(frappe.session.user):
+        if _is_keeper(frappe.session.user) and doc.doctype in ("Stock Entry", "Material Request") and method in (None, "validate", "before_submit", "on_trash"):
+            if method == "on_trash" and doc.get("docstatus") != 0:
+                pass                                              # a submitted document is never deleted by the keeper (nor cancelled: before_cancel falls through)
+            elif keeper_may(doc, True):
+                return
         frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
                        "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
 
@@ -282,6 +349,10 @@ def q_delivery_note(user=None, doctype=None):
 
 def q_sales_order(user=None, doctype=None):
     return q_by_warehouse(user, "Sales Order")
+
+
+def q_material_request(user=None, doctype=None):
+    return q_by_warehouse(user, "Material Request")
 
 
 def q_stock_reconciliation(user=None, doctype=None):
