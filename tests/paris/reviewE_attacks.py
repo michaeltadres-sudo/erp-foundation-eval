@@ -408,11 +408,15 @@ def sec_desk():
     alerts = sql("select count(*) as n from `tabNotification Log` where for_user=%s and creation >= %s", [CTX["auser"], since])
     deadline = sql("select count(*) as n from `tabPARIS Emergency Request` where status in ('Active','Waiting')")
     raise_all("desk end")
-    R.check("RE07_the_owner_alone_cannot_lower_the_mode_from_the_desk_without_a_time_limit_and_the_alerts_of_D066",
-            {"desk lowering": "refused" if refused(r) else "accepted", "mode after": m1, "mode after a forced restore tick": m2, "emergency requests made": n_requests() - n0,
-             "open requests carrying a deadline": (deadline or [{}])[0].get("n"), "approver alerted": bool((alerts or [{}])[0].get("n"))},
-            {"desk lowering": "refused", "mode after": "enforce", "mode after a forced restore tick": "enforce", "emergency requests made": 0,
-             "open requests carrying a deadline": 0, "approver alerted": False})
+    # SUPERSEDED BY DECISION D-073 (Michael, 9 Dec 2026; marked by the developer at the coordinator's request, 10 Dec, D-072(6) - to be checked by the independent
+    # reviewer): RE07 tests option A of RE-2 (the desk lowering refused). Michael chose option B: the owner's desk lowering stays, under D-066 (an Active emergency
+    # request at once, four hours at most in real time, alerts to the owner and the approver, sealed emergency_* rows, automatic restore). The measurement below is
+    # unchanged and printed; the binding tests of option B are A2_RE07B and A2_RE07C (tests/paris/d041_suite_repairA2.py).
+    measured = {"desk lowering": "refused" if refused(r) else "accepted", "mode after": m1, "mode after a forced restore tick": m2, "emergency requests made": n_requests() - n0,
+                "open requests carrying a deadline": (deadline or [{}])[0].get("n"), "approver alerted": bool((alerts or [{}])[0].get("n"))}
+    info(f"RE07 measured (option A expected refused / enforce / 0 / 0 / False): {measured}")
+    R.not_tested("RE07_the_owner_alone_cannot_lower_the_mode_from_the_desk_without_a_time_limit_and_the_alerts_of_D066",
+                 f"SUPERSEDED by decision D-073 (option B replaced option A; binding tests A2_RE07B / A2_RE07C); measured {measured}")
     R.check("RE07z_mode_enforce_again", mode_now(), "enforce")
 
 
