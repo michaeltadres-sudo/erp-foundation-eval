@@ -49,10 +49,11 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
-   "task": "First read docs/reviews/R1_D075_part1.md and fix every BLOCKER/MAJOR it lists (tests first). Then D-075 part 2: CHAIN-WIDE STOCK as a capability only the owner can grant or revoke per person (owner-only writes, passkey step-up, logged, shown in the daily report, revocation immediate, never on by default). capabilities.py _granted() returns False today: build a minimal grant store (doctype) with owner-only write enforced server-side, fail-closed if missing. Do NOT add stock roles to CHAIN_WIDE_ROLES. Attack tests first: non-owner (System Manager included) grants; grant without step-up; revoked grant still works; grant via direct DB row or role combination; holder sees cost beyond existing rules."
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.0305,
+   "task": "First read docs/reviews/R1_D075_part1.md and fix every BLOCKER/MAJOR it lists (tests first). Then D-075 part 2: CHAIN-WIDE STOCK as a capability only the owner can grant or revoke per person (owner-only writes, passkey step-up, logged, shown in the daily report, revocation immediate, never on by default). capabilities.py _granted() returns False today: build a minimal grant store (doctype) with owner-only write enforced server-side, fail-closed if missing. Do NOT add stock roles to CHAIN_WIDE_ROLES. Attack tests first: non-owner (System Manager included) grants; grant without step-up; revoked grant still works; grant via direct DB row or role combination; holder sees cost beyond existing rules.",
+   "last_run": "2026-12-10T12:29:01Z"
   },
   {
    "id": "R2",
