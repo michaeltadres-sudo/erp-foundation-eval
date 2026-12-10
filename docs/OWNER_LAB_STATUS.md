@@ -22,3 +22,6 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
   memory +1.45 GB, only 8080 published, default admin refused, all role scopes, live sale, reset 51 s back to the identical fingerprint,
   first-device window, READY + scope after stop/start. Guide docs/OWNER_LAB.md updated. Waiting: paris-audit regression on paris-lab
   (run 48439600987) to compare with paris-audit's own run 48431296448 (same app commit). Not tested: a real Codespace from the iPhone, real Face ID.
+- 10 Dec ~04:30: owner-lab run 48454224515 GREEN on 66573a8: 96 CHECK PASS, 0 fail (adds the price log check and a live step that can no longer hide a
+  crash: run 48450099597 had passed with a hidden crash in its last check -> pipefail + RESULT line; run 48452181404 then showed the lab owner lacked
+  ERPNext's Sales/Purchase Master Manager for prices -> added). Waiting for paris-audit on paris-lab (48439600987). Next: compare with 48431296448, report.
