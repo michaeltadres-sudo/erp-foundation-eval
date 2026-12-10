@@ -338,7 +338,7 @@ def sale_return(si, posting, owner, qty_rows):
 
     ret = make_sales_return(si.name)
     ret.set_posting_time = 1
-    ret.posting_date, ret.posting_time = posting, "18:30:00"
+    ret.posting_date, ret.posting_time = posting, "23:15:00"
     ret.owner = owner
     ret.remarks = f"{LAB_TAG}: return of {si.name}"
     keep = []
