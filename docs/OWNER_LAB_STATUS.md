@@ -44,3 +44,5 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec: owner-lab 48468268548 on 0da37dd GREEN: 100 CHECK PASS, 0 FAIL, including reset_verify_fails_on_a_changed_role, reset_repairs_the_changed_role,
   no_secret_in_logs, admin exactly 401, owner buying-price positive control, refusal code PERMISSION on cross-branch / accountant screens.
   Waiting: regression 48458988672.
+- 10 Dec ~07:05 Cairo: regression 48458988672 still running (now in the D-041/D-042 suites); every step completed so far has the same conclusion as
+  the full run 48397666578 (all success). Next: the remaining suites, then compare the FAIL lines with the known ones.
