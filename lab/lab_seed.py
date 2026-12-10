@@ -42,7 +42,8 @@ CUSTOMERS = 20
 
 # role sets per lab user (the key is the role name used in lab_users.json)
 ROLES = {
-    "owner": ["System Manager", "Accounts Manager", "Sales Manager", "Stock Manager", "Purchase Manager", "Item Manager", "PARIS Owner"],
+    "owner": ["System Manager", "Accounts Manager", "Sales Manager", "Sales Master Manager", "Stock Manager", "Purchase Manager", "Purchase Master Manager",
+              "Item Manager", "PARIS Owner"],
     "manager_br1": ["PARIS Branch Manager", "PARIS Cashier"],
     "cashier_br1": ["PARIS Cashier"],
     "cashier_br2": ["PARIS Cashier"],
