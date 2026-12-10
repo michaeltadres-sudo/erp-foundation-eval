@@ -210,7 +210,12 @@ def live_sale():
                                                      "items": [{"item_code": bins[0]["item_code"], "qty": 1, "s_warehouse": W["BR1"], "t_warehouse": W["BR2"]}]}, timeout=120)
     check("owner_transfers_between_branches", r.status_code == 200, 200, f"{r.status_code} {' '.join(r.text.split())[:200]}")
     # the price log (paris_erp.pricing): a change of a selling price is recorded in PARIS Price Change
-    _c, ip = get_list(o, "Item Price", ["name", "item_code", "price_list_rate"], {"price_list": "TEST LAB Selling"}, limit=1)
+    r = o.get(f"{URL}/api/method/frappe.client.get_list", params={"doctype": "Item Price", "fields": json.dumps(["name", "item_code", "price_list_rate"]),
+                                                               "filters": json.dumps({"price_list": "TEST LAB Selling"}), "limit_page_length": 1}, timeout=120)
+    ip = r.json().get("message") if r.ok else None
+    if not ip:
+        check("owner_price_change_is_logged", False, "the owner lists a selling price", f"{r.status_code} {' '.join(r.text.split())[:300]}")
+        return
     _c, before = get_list(o, "PARIS Price Change", ["name"], {"item_price": ip[0]["name"]})
     r = o.put(f"{URL}/api/resource/Item Price/{ip[0]['name']}", json={"price_list_rate": ip[0]["price_list_rate"] + 10}, timeout=120)
     _c, after = get_list(o, "PARIS Price Change", ["name", "old_rate", "new_rate"], {"item_price": ip[0]["name"]})

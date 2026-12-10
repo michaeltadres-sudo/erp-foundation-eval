@@ -84,8 +84,11 @@ jobs:
       - name: A live sale through the cashier API, then lab/reset.sh returns to the clean fake state
         if: always()
         run: |
-          devcontainer exec --workspace-folder . python3 lab/lab_check.py live_sale | tee /tmp/live.log
+          set -o pipefail
+          r1=0; devcontainer exec --workspace-folder . python3 lab/lab_check.py live_sale 2>&1 | tee /tmp/live.log || r1=$?
           inv=$(grep "^LAB_LIVE_SALE " /tmp/live.log | awk '{print $2}')
+          ok0=$FW; [ "$r1" = 0 ] && grep -q "^RESULT owner_lab live_sale: PASS" /tmp/live.log && ok0=PASS
+          echo "CHECK owner_lab live_steps_all_pass=$ok0 exit=$r1"
           before=$(devcontainer exec --workspace-folder . bash lab/snapshot.sh fingerprint)
           clean=$(devcontainer exec --workspace-folder . cat lab_state/clean_fingerprint.json)
           echo "INFO owner_lab fingerprint clean:      $clean"
@@ -101,7 +104,7 @@ jobs:
           devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope2.log 2>&1; r4=$?
           grep -E "^RESULT|=$FW" /tmp/scope2.log | sed 's/^/INFO owner_lab after reset: /'
           ok3=$FW; [ "$r4" = 0 ] && ok3=PASS; echo "CHECK owner_lab scope_checks_pass_again_after_reset=$ok3"
-          [ "$ok" = PASS ] && [ "$ok2" = PASS ] && [ "$r3" = 0 ] && [ "$ok3" = PASS ]
+          [ "$ok0" = PASS ] && [ "$ok" = PASS ] && [ "$ok2" = PASS ] && [ "$r3" = 0 ] && [ "$ok3" = PASS ]
       - name: The first-device window for the owner's passkey opens (the production path, from the codespace terminal)
         if: always()
         run: |
