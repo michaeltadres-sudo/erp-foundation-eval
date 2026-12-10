@@ -32,3 +32,9 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
   paris-audit). The full regression on paris-lab 48458988672 (0538c6d, regression=yes) is still running (a full run took ~4h20m in 48397666578);
   expected ~07:10 UTC. Acceptance: its FAIL set must be a subset of the known FAILs of 48454785790 / 48397666578. Report sent to the coordinator
   with this item open. Independent review of the lab diff (D-072) not yet done.
+- 10 Dec: review of ab1e851 = PASS WITH FIXES. Done in this commit: (1) Administrator password replaced first in lab_up.sh; (2) the owner TOTP secret is
+  never printed (600 file in the container, moved to lab_state/owner_totp), seed output redacted, CI step no_secret_in_logs; (3) fingerprint has
+  hashes of Has Role / User Permission / POS Profile User / PARIS Owner Device rows + mode/owner/setup-load; reset.sh fails on any mismatch, new
+  `--verify`; CI adds a role by bench SQL and expects --verify to fail and a reset to repair it; (4) guide: sign in in Private tab, never Public,
+  Request Desktop Website, iOS 18 Passwords app, 15 GB-month. Also: web starts only after apps.txt is fixed; pipefail for every CI step; owner
+  buying-price positive control; admin exactly 401; refusal codes asserted. Next: owner-lab rerun.

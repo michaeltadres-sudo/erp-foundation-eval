@@ -56,13 +56,20 @@ def call(s, method, **data):
     return r.status_code, body
 
 
+def refusal(body):
+    """The PARIS refusal code of an answer ([NOT_YOUR_PROFILE] ...), or None."""
+    import re
+    m = re.search(r"\[([A-Z][A-Z_]+)\]", json.dumps(body) if not isinstance(body, str) else body)
+    return m.group(1) if m else None
+
+
 def denied(code, rows):
     return code in (401, 403) or (code == 200 and not rows)
 
 
 def scope():
     r = requests.post(f"{URL}/api/method/login", data={"usr": "Administrator", "pwd": "admin"}, timeout=60)
-    check("default_admin_password_refused", r.status_code != 200, "not 200", r.status_code)
+    check("default_admin_password_refused", r.status_code == 401, 401, r.status_code)
     S = {k: login(k) for k in USERS}
     for k, s in S.items():
         check(f"login_{k}", s.status == 200, 200, s.status)
@@ -117,6 +124,9 @@ def scope():
     roles = sorted(x["role"] for x in (udoc.get("roles") or [])) if isinstance(udoc, dict) else udoc
     check("cashier_br2_roles_unchanged", roles == ["PARIS Cashier"], ["PARIS Cashier"], (code, roles))
 
+    # positive control for the buying-price checks below: the owner does see the buying price list
+    code, ipo = get_list(owner, "Item Price", ["name"], {"price_list": "TEST LAB Buying"}, limit=5)
+    check("owner_sees_buying_prices", code == 200 and len(ipo or []) == 5, "5 rows", (code, len(ipo or [])))
     # cashiers and the branch manager: their branch only
     for k, b in (("cashier_br1", "BR1"), ("cashier_br2", "BR2"), ("cashier_br3", "BR3"), ("manager_br1", "BR1")):
         s = S[k]
@@ -128,7 +138,7 @@ def scope():
         other = "BR2" if b != "BR2" else "BR3"
         _c, theirs = get_list(owner, "Sales Invoice", ["name"], {"pos_profile": P[other]}, limit=1)
         code, doc = get_doc(s, "Sales Invoice", theirs[0]["name"]) if theirs else (None, None)
-        check(f"{k}_cannot_open_another_branch_sale", code in (403, 404), "403", code)
+        check(f"{k}_cannot_open_another_branch_sale", code == 403 and "PermissionError" in str(doc), "403 PermissionError", (code, str(doc)[:120]))
         code, bins = get_list(s, "Bin", ["warehouse"])
         whs = {x["warehouse"] for x in bins or []}
         check(f"{k}_stock_list_only_its_branch", denied(code, bins) or whs <= {W[b]}, f"only {W[b]} or refused", (code, sorted(whs)))
@@ -142,7 +152,7 @@ def scope():
         items = len(((boot or {}).get("message") or {}).get("items", []) or []) if code == 200 else 0
         check(f"{k}_cashier_screen_loads_its_branch", code == 200 and items > 0, "200 with items", (code, items))
         code, boot2 = call(s, "paris_erp.api.pos.bootstrap", pos_profile=P[other])
-        check(f"{k}_cashier_screen_refuses_another_branch", code != 200, "refused", code)
+        check(f"{k}_cashier_screen_refuses_another_branch", code in (403, 417) and refusal(boot2), "403/417 with a PARIS refusal code", (code, refusal(boot2)))
 
     # accountant: all branches, accounts; not the cashier screen
     code, sales = get_list(acc, "Sales Invoice", ["pos_profile"], {"docstatus": 1})
@@ -155,7 +165,7 @@ def scope():
     rows = ((rep or {}).get("message") or {}).get("result") or []
     check("accountant_report_sales_register_has_rows", code == 200 and len(rows) > 50, ">50 rows", (code, len(rows)))
     code, boot = call(acc, "paris_erp.api.pos.bootstrap", pos_profile=P["BR1"])
-    check("accountant_is_not_a_cashier", code != 200, "refused", code)
+    check("accountant_is_not_a_cashier", code in (403, 417) and refusal(boot), "403/417 with a PARIS refusal code", (code, refusal(boot)))
     code, us = get_list(acc, "Has Role", ["parent", "role"], {"parenttype": "User"}, limit=5)
     check("accountant_cannot_read_roles", denied(code, us), "refused or empty", (code, len(us or [])))
 

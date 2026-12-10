@@ -18,3 +18,4 @@ pa_install.log
 probe.sh
 NOT_FOUND_LOG.txt
 lab_state/
+ci_tamper.py

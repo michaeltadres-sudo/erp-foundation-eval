@@ -19,6 +19,10 @@ pw() { python3 -c 'import secrets
 lo, up, dg = "abcdefghijkmnpqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789"
 print(secrets.choice(up) + "".join(secrets.choice(lo) for _ in range(4)) + "-" + "".join(secrets.choice(dg) for _ in range(4)) + "-" + "".join(secrets.choice(lo + up) for _ in range(4)))'; }
 
+say "LAB 0 the default Administrator password is replaced first (a failed set-up never leaves it valid)"
+$B bench --site frontend set-admin-password "$ADMIN_PW" > /dev/null 2>&1 || die "could not replace the administrator password"
+redact() { sed -E 's/[A-Z2-7]{16,}/(redacted)/g'; }    # never let a base32 secret reach demo.log, even from a traceback
+
 say "LAB 1 users and random passwords"
 umask 077
 python3 - "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" > lab_state/users.json <<'PY'
@@ -37,10 +41,10 @@ $B bash -c 'cat > /tmp/lab_seed.py' < lab/lab_seed.py || die "could not copy the
 $B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/lab_seed.py /tmp/lab_users.json' > lab_state/seed.log 2>&1
 rc=$?
 $B rm -f /tmp/lab_users.json
-grep -E "^\[lab_seed\]" lab_state/seed.log | tail -20
-[ $rc = 0 ] && grep -q "^\[lab_seed\] DONE" lab_state/seed.log || { tail -30 lab_state/seed.log | cut -c1-400; die "the fake data seed failed (lab_state/seed.log)"; }
-grep "^LAB_OWNER_TOTP " lab_state/seed.log | awk '{print $2}' > lab_state/owner_totp && chmod 600 lab_state/owner_totp
-sed -i 's/^LAB_OWNER_TOTP .*/LAB_OWNER_TOTP (hidden)/' lab_state/seed.log
+umask 077; $B bash -c 'cat /tmp/lab_owner_totp 2>/dev/null; rm -f /tmp/lab_owner_totp' > lab_state/owner_totp; umask 022
+chmod 600 lab_state/owner_totp
+grep -E "^\[lab_seed\]" lab_state/seed.log | redact | tail -20
+[ $rc = 0 ] && grep -q "^\[lab_seed\] DONE" lab_state/seed.log && [ -s lab_state/owner_totp ] || { tail -30 lab_state/seed.log | redact | cut -c1-400; die "the fake data seed failed (lab_state/seed.log)"; }
 
 say "LAB 3 protections as in operation"
 if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" ]; then
@@ -50,11 +54,10 @@ if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOM
 else
   say "not in a Codespace: passkey origin left to the site's own URL"
 fi
-$B bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'Owner Lab: protections on, as in operation (fake data only)'}" 2>&1 | tail -1 | cut -c1-200
+$B bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'Owner Lab: protections on, as in operation (fake data only)'}" 2>&1 | tail -1 | redact | cut -c1-200
 mode=$($B bench --site frontend execute frappe.db.get_single_value --args "['PARIS Settings', 'access_guard_mode']" 2>/dev/null | tr -d '\r' | tail -1)
 [ "$mode" = "enforce" ] || die "access guard mode is '$mode', not enforce"
 say "access guard mode: $mode"
-$B bench --site frontend set-admin-password "$ADMIN_PW" > /dev/null 2>&1 || die "could not replace the administrator password"
 
 say "LAB 4 clean snapshot (lab/reset.sh returns to it)"
 bash lab/snapshot.sh take || die "snapshot failed"

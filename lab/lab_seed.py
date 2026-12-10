@@ -16,7 +16,9 @@ shape the cashier API's own review drafts use (is_pos 1, the branch's POS Profil
 paris_erp.pos_guard.cashier_api() - the marker the cashier API sets for its own code path. They are tagged in `remarks` with LAB_TAG. Every sale made in the lab
 from now on goes through the real cashier screen and all its checks."""
 import datetime
+import hashlib
 import json
+import os
 import random
 import sys
 
@@ -474,7 +476,20 @@ def fingerprint():
         "pos_opening_entries": q("select count(*) from `tabPOS Opening Entry`"),
         "owner_devices": q("select count(*) from `tabPARIS Owner Device`"),
         "sales_total": float(q("select coalesce(sum(grand_total),0) from `tabSales Invoice` where docstatus=1")),
+        # who may do what: a change to any of these after the snapshot makes the fingerprint differ (review of ab1e851, item 3)
+        "has_role_sha": rows_sha("select parent, role from `tabHas Role` where parenttype='User' order by parent, role"),
+        "user_permission_sha": rows_sha("select user, allow, for_value, applicable_for, is_default, apply_to_all_doctypes from `tabUser Permission` "
+                                        "order by user, allow, for_value, applicable_for"),
+        "owner_device_sha": rows_sha("select kid, user, status, key_type from `tabPARIS Owner Device` order by kid"),
+        "pos_profile_user_sha": rows_sha("select parent, user from `tabPOS Profile User` order by parent, user"),
+        "access_guard_mode": frappe.db.sql("select value from tabSingles where doctype='PARIS Settings' and field='access_guard_mode'")[0][0],
+        "owner_account": (frappe.db.sql("select value from tabSingles where doctype='PARIS Settings' and field='owner_account'") or [[None]])[0][0],
+        "setup_load_mode": int((frappe.db.sql("select value from tabSingles where doctype='PARIS Settings' and field='setup_load_mode'") or [[0]])[0][0] or 0),
     }
+
+
+def rows_sha(sql):
+    return hashlib.sha256(json.dumps([list(map(str, r)) for r in frappe.db.sql(sql)]).encode()).hexdigest()[:16]
 
 
 def main():
@@ -498,7 +513,13 @@ def main():
         opening_stock(ms)
         history(ms, creds)
         secret = settings(creds)
-        print("LAB_OWNER_TOTP " + secret, flush=True)
+        # the owner's TOTP secret is never printed (the output goes to logs): a 600 file in the container, which lab_up.sh moves to lab_state/
+        old = os.umask(0o077)
+        try:
+            with open("/tmp/lab_owner_totp", "w") as fh:
+                fh.write(secret)
+        finally:
+            os.umask(old)
         print("LAB_FINGERPRINT " + json.dumps(fingerprint(), sort_keys=True), flush=True)
         say("DONE")
     finally:

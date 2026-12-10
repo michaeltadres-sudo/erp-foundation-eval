@@ -1,22 +1,47 @@
 #!/usr/bin/env bash
 # OWNER LAB: ONE command returns the lab to its clean fake state (D-072).
-#     bash lab/reset.sh
-# Everything done in the lab since it was set up (sales, returns, users, settings, a registered passkey) is thrown away; the passwords in
-# DEMO_LOGIN.txt stay valid. The app code and the protections are checked again afterwards.
+#     bash lab/reset.sh            restore the clean snapshot, then verify
+#     bash lab/reset.sh --verify   verify only (no restore): is the lab exactly in its clean state?
+# Everything done in the lab since it was set up (sales, returns, users, roles, settings, a registered passkey) is thrown away; the passwords in
+# DEMO_LOGIN.txt stay valid. Verified afterwards, and RESET OK is printed only when ALL hold:
+#   - the paris_erp guards pass (app installed, importable in every container, listed once in apps.txt);
+#   - access guard mode = enforce, the lab owner is the designated owner, the setup load mode is off;
+#   - the fingerprint (counts of the fake data + hashes of every Has Role, User Permission, POS Profile User and PARIS Owner Device row)
+#     equals the one taken with the clean snapshot.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 say() { echo "[$(date +%H:%M:%S)] $*"; }
 exec 9>/tmp/erp_trial_setup.lock
 flock -n 9 || { say "The lab is being set up or reset right now; try again in a few minutes."; exit 1; }
 [ -f .demo_ready ] && grep -q '^lab@' .demo_ready || { say "The lab is not set up yet (wait for READY in demo.log)."; exit 1; }
-say "RESET: returning the Owner Lab to its clean fake state (about 2-4 minutes)"
-bash lab/snapshot.sh restore || { say "RESET FAILED (restore); see the lines above"; exit 1; }
+if [ "${1:-}" != "--verify" ]; then
+  say "RESET: returning the Owner Lab to its clean fake state (about 1-2 minutes)"
+  bash lab/snapshot.sh restore || { say "RESET FAILED (restore); see the lines above"; exit 1; }
+fi
 g=0; bash scripts/app_runtime.sh --guards paris_erp > lab_state/reset_guards.log 2>&1 || g=1
 now=$(bash lab/snapshot.sh fingerprint); clean=$(cat lab_state/clean_fingerprint.json 2>/dev/null)
-if [ "$g" = 0 ] && [ -n "$now" ] && [ "$now" = "$clean" ]; then
-  say "RESET OK: the lab is back to the clean fake state ($now)"
+owner=$(python3 -c 'import json; print(json.load(open("lab_state/users.json"))["owner"]["user"])')
+bad=$(python3 - "$now" "$clean" "$owner" <<'PY'
+import json, sys
+try:
+    now, clean = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+except ValueError:
+    print("fingerprint unreadable"); sys.exit()
+out = []
+if now.get("access_guard_mode") != "enforce":
+    out.append(f"access_guard_mode={now.get('access_guard_mode')}")
+if now.get("owner_account") != sys.argv[3]:
+    out.append(f"owner_account={now.get('owner_account')}")
+if now.get("setup_load_mode") != 0:
+    out.append(f"setup_load_mode={now.get('setup_load_mode')}")
+out += [f"{k}: {clean.get(k)} -> {now.get(k)}" for k in sorted(set(now) | set(clean)) if now.get(k) != clean.get(k)]
+print("; ".join(out))
+PY
+)
+if [ "$g" = 0 ] && [ -z "$bad" ]; then
+  say "RESET OK: the lab is in its clean fake state (guards pass, enforce, owner designated, setup load off, fingerprint identical)"
   exit 0
 fi
-say "RESET FAILED: guards_ok=$([ $g = 0 ] && echo yes || echo no) fingerprint now=$now clean=$clean"
+say "RESET FAILED: guards_ok=$([ $g = 0 ] && echo yes || echo no) differences: ${bad:-none}"
 grep "=FAIL" lab_state/reset_guards.log | cut -c1-200
 exit 1

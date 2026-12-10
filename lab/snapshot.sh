@@ -43,11 +43,14 @@ case "${1:-}" in
     gzip -dc lab_state/clean.sql.gz | dbq "$DBNAME" || { say "loading the snapshot failed"; exit 1; }
     say "emptying the caches and the job queues"
     for r in redis-cache redis-queue; do $COMPOSE exec -T "$r" redis-cli FLUSHALL > /dev/null 2>&1; done
-    $COMPOSE start $WEB > /dev/null 2>&1
-    # starting the stack runs frappe_docker's configurator again, which rewrites sites/apps.txt without the copied apps (paris_erp):
-    # put them back exactly as scripts/demo_up.sh does after a restart, before anybody uses the lab
+    # starting backend runs frappe_docker's configurator again, which rewrites sites/apps.txt without the copied apps (paris_erp). The web and
+    # the workers start only after paris_erp is listed again, so no request and no job ever runs without its hooks.
+    $COMPOSE start backend > /dev/null 2>&1
     for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
-    bash scripts/apps_txt.sh --restart | tail -2
+    bash scripts/apps_txt.sh | tail -1
+    $COMPOSE exec -T backend grep -qx paris_erp sites/apps.txt || { say "paris_erp is not in apps.txt after the restore"; exit 1; }
+    $COMPOSE restart backend > /dev/null 2>&1
+    $COMPOSE start $WEB > /dev/null 2>&1
     wait_erp 60 || { say "ERPNext does not answer after the restore"; exit 1; }
     $COMPOSE exec -T backend bench --site frontend clear-cache > /dev/null 2>&1
     say "database restored"

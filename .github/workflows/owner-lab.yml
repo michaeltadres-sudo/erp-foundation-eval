@@ -27,6 +27,9 @@ jobs:
   lab:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail {0}    # a failure anywhere in a pipeline fails the step (review of ab1e851)
     steps:
       - uses: actions/checkout@v4
       - name: Free disk (the runner image carries tools a Codespace does not)
@@ -43,7 +46,8 @@ jobs:
           awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo > /tmp/mem_start
           sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
           npm install -g @devcontainers/cli > /dev/null 2>&1
-          devcontainer up --workspace-folder . 2>&1 | tail -5
+          devcontainer up --workspace-folder . > /tmp/up.log 2>&1 || { tail -20 /tmp/up.log; exit 1; }
+          tail -5 /tmp/up.log
       - name: The lab set-up reaches READY
         run: |
           for i in $(seq 1 420); do
@@ -74,7 +78,7 @@ jobs:
         run: |
           p=$(devcontainer exec --workspace-folder . docker ps --format '{{.Ports}}' | grep -oE '(0\.0\.0\.0|\[::\]|:::)[^,]*' | sort -u | tr '\n' ' ')
           echo "INFO owner_lab published: $p"
-          other=$(echo "$p" | tr ' ' '\n' | grep -v -E ':8080->8080/tcp$' | grep -c . || true)
+          other=$(echo "$p" | tr ' ' '\n' | { grep -v -E ':8080->8080/tcp$' || true; } | { grep -c . || true; })
           ok=$FW; echo "$p" | grep -q ':8080->8080' && [ "$other" = 0 ] && ok=PASS
           echo "CHECK owner_lab only_web_port_published=$ok expected=8080 only actual=$p"
           [ "$ok" = PASS ]
@@ -94,21 +98,41 @@ jobs:
           echo "INFO owner_lab fingerprint clean:      $clean"
           echo "INFO owner_lab fingerprint after sale: $before"
           ok=$FW; [ "$before" != "$clean" ] && ok=PASS; echo "CHECK owner_lab the_live_sale_changed_the_lab=$ok"
-          t=$(date +%s); devcontainer exec --workspace-folder . bash lab/reset.sh | tee /tmp/reset.log; rc=${PIPESTATUS[0]}
+          t=$(date +%s); rc=0; devcontainer exec --workspace-folder . bash lab/reset.sh > /tmp/reset.log 2>&1 || rc=$?; cat /tmp/reset.log
           echo "INFO owner_lab reset took $(( $(date +%s) - t )) s"
           after=$(devcontainer exec --workspace-folder . bash lab/snapshot.sh fingerprint)
           echo "INFO owner_lab fingerprint after reset: $after"
           ok2=$FW; [ "$rc" = 0 ] && [ "$after" = "$clean" ] && grep -q "RESET OK" /tmp/reset.log && ok2=PASS
           echo "CHECK owner_lab reset_returns_to_clean_state=$ok2 expected=$clean actual=$after rc=$rc"
-          devcontainer exec --workspace-folder . python3 lab/lab_check.py after_reset "${inv:-none}"; r3=$?
-          devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope2.log 2>&1; r4=$?
+          r3=0; devcontainer exec --workspace-folder . python3 lab/lab_check.py after_reset "${inv:-none}" || r3=$?
+          r4=0; devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope2.log 2>&1 || r4=$?
           grep -E "^RESULT|=$FW" /tmp/scope2.log | sed 's/^/INFO owner_lab after reset: /'
           ok3=$FW; [ "$r4" = 0 ] && ok3=PASS; echo "CHECK owner_lab scope_checks_pass_again_after_reset=$ok3"
-          [ "$ok0" = PASS ] && [ "$ok" = PASS ] && [ "$ok2" = PASS ] && [ "$r3" = 0 ] && [ "$ok3" = PASS ]
+          # reset.sh must FAIL when the state differs from the clean one: one role is added behind the program's back (bench SQL), then verify-only
+          u=$(devcontainer exec --workspace-folder . python3 -c 'import json; print(json.load(open("lab_state/users.json"))["cashier_br2"]["user"])')
+          cat > ci_tamper.py <<'PY'
+          import json, subprocess
+          u = json.load(open("lab_state/users.json"))["cashier_br2"]["user"]
+          q = "insert into `tabHas Role` (name, creation, modified, modified_by, owner, docstatus, idx, parent, parentfield, parenttype, role) values (%s, now(), now(), 'Administrator', 'Administrator', 0, 99, %s, 'roles', 'User', 'Sales User')"
+          c = "docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute".split()
+          subprocess.run(c + ["frappe.db.sql", "--args", repr([q, ["labtamper1", u]])], check=False)
+          print(subprocess.run(c + ["frappe.db.count", "--args", repr(["Has Role", {"name": "labtamper1"}])], capture_output=True, text=True).stdout.strip().splitlines()[-1])
+          PY
+          n=$(devcontainer exec --workspace-folder . python3 ci_tamper.py 2>/tmp/tamper.log | tail -1 | tr -d '\r' || true)
+          echo "INFO owner_lab tamper row present: $n"
+          rv=0; devcontainer exec --workspace-folder . bash lab/reset.sh --verify > /tmp/verify.log 2>&1 || rv=$?
+          tail -2 /tmp/verify.log | cut -c1-300
+          ok4=$FW; [ "$n" = 1 ] && [ "$rv" != 0 ] && grep -q "has_role_sha" /tmp/verify.log && ! grep -q "RESET OK" /tmp/verify.log && ok4=PASS
+          echo "CHECK owner_lab reset_verify_fails_on_a_changed_role=$ok4 expected=exit non-zero naming has_role_sha actual=exit $rv"
+          rr=0; devcontainer exec --workspace-folder . bash lab/reset.sh > /tmp/reset2.log 2>&1 || rr=$?
+          tail -1 /tmp/reset2.log | cut -c1-200
+          ok5=$FW; [ "$rr" = 0 ] && grep -q "RESET OK" /tmp/reset2.log && ok5=PASS
+          echo "CHECK owner_lab reset_repairs_the_changed_role=$ok5"
+          [ "$ok0" = PASS ] && [ "$ok" = PASS ] && [ "$ok2" = PASS ] && [ "$r3" = 0 ] && [ "$ok3" = PASS ] && [ "$ok4" = PASS ] && [ "$ok5" = PASS ]
       - name: The first-device window for the owner's passkey opens (the production path, from the codespace terminal)
         if: always()
         run: |
-          devcontainer exec --workspace-folder . bash lab/owner_device.sh > /tmp/dev.log 2>&1; rc=$?
+          rc=0; devcontainer exec --workspace-folder . bash lab/owner_device.sh > /tmp/dev.log 2>&1 || rc=$?
           sed -E 's/(code[^:]*: *)[A-Za-z0-9-]+/\1(hidden)/; s/(لمرة واحدة: *)[A-Za-z0-9-]+/\1(hidden)/' /tmp/dev.log | head -8
           ok=$FW; [ "$rc" = 0 ] && grep -q "Enrolment code" /tmp/dev.log && ok=PASS
           echo "CHECK owner_lab first_device_window_opens=$ok"
@@ -118,10 +142,28 @@ jobs:
         if: always()
         run: |
           devcontainer exec --workspace-folder . bash -c 'docker stop $(docker ps -q) > /dev/null; sleep 3'
-          devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tee restart.log | tail -6 | cut -c1-240
+          devcontainer exec --workspace-folder . bash scripts/demo_up.sh > restart.log 2>&1 || true
+          tail -6 restart.log | cut -c1-240
           ok=$FW; grep -q "READY (lab)" restart.log && ok=PASS
           echo "CHECK owner_lab ready_after_restart=$ok"
-          devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope3.log 2>&1; r=$?
+          r=0; devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope3.log 2>&1 || r=$?
           grep -E "^RESULT" /tmp/scope3.log
           ok2=$FW; [ "$r" = 0 ] && ok2=PASS; echo "CHECK owner_lab scope_checks_pass_after_restart=$ok2"
           [ "$ok" = PASS ] && [ "$ok2" = PASS ]
+      - name: "No secret in the public logs: the owner's TOTP key and the lab passwords appear in no log this job printed or kept"
+        if: always()
+        run: |
+          k=$(devcontainer exec --workspace-folder . cat lab_state/owner_totp 2>/dev/null || true); [ -n "$k" ] && echo "::add-mask::$k"
+          pws=$(devcontainer exec --workspace-folder . python3 -c 'import json; print(" ".join(v["password"] for v in json.load(open("lab_state/users.json")).values()))' 2>/dev/null || true)
+          for p in $pws; do echo "::add-mask::$p"; done
+          files="demo.log restart.log lab_state/seed.log lab_state/reset_guards.log /tmp/up.log /tmp/live.log /tmp/reset.log /tmp/reset2.log /tmp/verify.log /tmp/scope2.log /tmp/scope3.log /tmp/dev.log /tmp/tamper.log"
+          hits=0
+          for f in $files; do
+            [ -f "$f" ] || continue
+            [ -n "$k" ] && grep -qF "$k" "$f" && { echo "INFO owner_lab TOTP key found in $f"; hits=$((hits+1)); }
+            grep -qE '(^|[^A-Z2-7])[A-Z2-7]{16}([^A-Z2-7]|$)' "$f" && grep -nE '(^|[^A-Z2-7])[A-Z2-7]{16}([^A-Z2-7]|$)' "$f" | head -3 | sed -E 's/[A-Z2-7]{16}/(base32-16)/g; s/^/INFO owner_lab base32-like text in '"${f//\//_}"': /' || true
+            for p in $pws; do grep -qF "$p" "$f" && { echo "INFO owner_lab a lab password found in $f"; hits=$((hits+1)); }; done
+          done
+          ok=$FW; [ -n "$k" ] && [ -n "$pws" ] && [ "$hits" = 0 ] && ok=PASS
+          echo "CHECK owner_lab no_secret_in_logs=$ok expected=0 hits actual=$hits (files checked: $(for f in $files; do [ -f $f ] && printf '%s ' $f; done))"
+          [ "$ok" = PASS ]
