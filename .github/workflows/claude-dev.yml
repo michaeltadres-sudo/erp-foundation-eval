@@ -51,6 +51,7 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
           claude_args: '--model claude-sonnet-5-5 --max-turns ${{ inputs.max_turns }} --allowedTools "Bash,Read,Edit,Write,Glob,Grep"'
           prompt: |
             You are a PARIS ERP developer agent (decision D-076). Repository: this checkout, branch ${{ inputs.branch }}.
