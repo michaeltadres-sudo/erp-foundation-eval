@@ -28,3 +28,7 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec ~04:50 Cairo: merged paris-audit bb4e25f (only tests/paris/d041_suite_repairA2.py + a doc changed; apps/paris_erp unchanged, so owner-lab
   48454224515 still covers this app code). paris-audit on paris-lab: 48439600987 (1081c01) was cancelled by the workflow's concurrency when
   48458988672 (0538c6d) was dispatched; compare 48458988672 with paris-audit's own 48454785790 on bb4e25f (same app + tests). Next: that comparison, report.
+- 10 Dec ~05:55 Cairo: paris-audit's own run 48454785790 (bb4e25f, regression=no) finished with the 9 known Review B/C/D FAILs (Review E work on
+  paris-audit). The full regression on paris-lab 48458988672 (0538c6d, regression=yes) is still running (a full run took ~4h20m in 48397666578);
+  expected ~07:10 UTC. Acceptance: its FAIL set must be a subset of the known FAILs of 48454785790 / 48397666578. Report sent to the coordinator
+  with this item open. Independent review of the lab diff (D-072) not yet done.
