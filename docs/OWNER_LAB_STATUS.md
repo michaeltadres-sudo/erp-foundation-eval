@@ -18,3 +18,7 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
   fixed (apps_txt.sh after restore, as demo_up.sh). (2) stock keeper (Stock User) sees no stock document: paris_erp deny-by-default
   (branch.is_restricted; a cross-branch stock role is an OWNER DECISION) -> kept, test now asserts the rule, transfers by the owner; decision for Michael.
   (3) my cost-field check was wrong (Frappe blanks level-2 fields, keeps the key) -> checks values. (4) Stock Balance query -> Stock Projected Qty.
+- 10 Dec ~03:40: owner-lab run 48448143561 GREEN: 94 CHECK lines PASS, 0 fail. READY in 7 min on the runner (seed ~3 min), disk peak 10 GB,
+  memory +1.45 GB, only 8080 published, default admin refused, all role scopes, live sale, reset 51 s back to the identical fingerprint,
+  first-device window, READY + scope after stop/start. Guide docs/OWNER_LAB.md updated. Waiting: paris-audit regression on paris-lab
+  (run 48439600987) to compare with paris-audit's own run 48431296448 (same app commit). Not tested: a real Codespace from the iPhone, real Face ID.
