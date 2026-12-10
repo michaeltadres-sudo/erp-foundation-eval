@@ -32,9 +32,12 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Guard - test branches only
+        id: guard
         env:
-          BR: ${{ inputs.branch }}
+          BR_RAW: ${{ inputs.branch }}
         run: |
+          BR="$(printf '%s' "$BR_RAW" | tr -d '[:space:]')"
+          echo "branch=$BR" >> "$GITHUB_OUTPUT"
           case "$BR" in
             paris-*) ;;
             *) echo "Refused: only paris-* test branches (got '$BR')"; exit 1 ;;
@@ -42,7 +45,7 @@ jobs:
           if [ "$(date -u +%Y%m%d)" -gt 20261222 ]; then echo "Refused: D-076 ended on 22 Dec 2026"; exit 1; fi
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ steps.guard.outputs.branch }}
           fetch-depth: 50
       - name: Git identity
         run: |
@@ -54,7 +57,7 @@ jobs:
           github_token: ${{ github.token }}
           claude_args: '--model claude-sonnet-5-5 --max-turns ${{ inputs.max_turns }} --allowedTools "Bash,Read,Edit,Write,Glob,Grep"'
           prompt: |
-            You are a PARIS ERP developer agent (decision D-076). Repository: this checkout, branch ${{ inputs.branch }}.
-            Hard rules: work and push ONLY on branch ${{ inputs.branch }}; never touch main or any non-paris-* branch; no ERPNext core changes (all work in apps/paris_erp or test/lab files); fake data only; never print, echo or write any secret or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>". Commit and push your work to ${{ inputs.branch }} in small steps, and finish with a short status note in the commit message or a status doc listing what is done, what CI must run, and what is left.
+            You are a PARIS ERP developer agent (decision D-076). Repository: this checkout, branch ${{ steps.guard.outputs.branch }}.
+            Hard rules: work and push ONLY on branch ${{ steps.guard.outputs.branch }}; never touch main or any non-paris-* branch; no ERPNext core changes (all work in apps/paris_erp or test/lab files); fake data only; never print, echo or write any secret or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>". Commit and push your work to ${{ steps.guard.outputs.branch }} in small steps, and finish with a short status note in the commit message or a status doc listing what is done, what CI must run, and what is left.
             TASK:
             ${{ inputs.task }}
