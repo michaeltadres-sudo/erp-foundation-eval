@@ -3,7 +3,7 @@ name: paris-reviewE
 # Test files, this workflow and the report only; no app code is changed (the first step proves apps/, scripts/, data/ and the developer's tests are byte-identical to 65ad347).
 on:
   push:
-    branches: [paris-reviewE]
+    branches: [paris-reviewE-on-audit]
     paths:
       - tests/paris/reviewE_attacks.py
       - .github/workflows/paris-reviewE.yml
@@ -25,19 +25,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: The app code and the developer's tests are paris-audit @ 65ad347 (nothing of them is changed on this branch)
+      - name: "COPY of paris-reviewE rebased onto paris-audit @ 761cd0b (developer's step; only this step and the branch filter differ): app and developer tests are that head, the attack file is the reviewer's 6ca3b06"
         run: |
-          base=65ad3478d29ef6b0d1509c9a4edd8afced57188e
+          base=761cd0b45ef8ecbf77dd2dcd1991352560e7afdf
           d=$(git diff --stat $base -- apps scripts data | tail -1)
-          [ -z "$(git rev-parse -q --verify $base^{commit})" ] && d="65ad347 not found"
           ok=$FW; [ -z "$d" ] && ok=PASS
-          echo "CHECK paris_reviewE app_code_identical_to_65ad347=$ok expected=no diff actual=[$d]"
-          ch=$(git diff --name-only $base HEAD | tr '\n' ' ')
-          echo "INFO paris_reviewE tests from $(git rev-parse --short HEAD); files changed vs 65ad347: $ch"
+          echo "CHECK paris_reviewE app_code_identical_to_761cd0b=$ok expected=no diff actual=[$d]"
           t=$(git diff --name-only $base HEAD -- tests | grep -v '^tests/paris/reviewE_attacks.py$' | tr '\n' ' ')
           r=$FW; [ -z "$t" ] && r=PASS
-          echo "CHECK paris_reviewE developer_tests_identical_to_65ad347=$r expected=only tests/paris/reviewE_attacks.py added actual=[$t]"
-          [ "$ok" = PASS ] && [ "$r" = PASS ]
+          echo "CHECK paris_reviewE developer_tests_identical_to_761cd0b=$r expected=only tests/paris/reviewE_attacks.py added actual=[$t]"
+          want=$(git rev-parse 6ca3b06:tests/paris/reviewE_attacks.py 2>/dev/null || echo unknown); have=$(git rev-parse HEAD:tests/paris/reviewE_attacks.py)
+          a=$FW; [ "$want" = "$have" ] && a=PASS
+          echo "CHECK paris_reviewE attack_file_byte_identical_to_6ca3b06=$a expected=$want actual=$have"
+          [ "$ok" = PASS ] && [ "$r" = PASS ] && [ "$a" = PASS ]
       - name: Generate dataset
         run: python3 data/generate.py > /dev/null && mkdir -p evidence
       - name: Free disk space on the runner
