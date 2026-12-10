@@ -44,6 +44,10 @@ case "${1:-}" in
     say "emptying the caches and the job queues"
     for r in redis-cache redis-queue; do $COMPOSE exec -T "$r" redis-cli FLUSHALL > /dev/null 2>&1; done
     $COMPOSE start $WEB > /dev/null 2>&1
+    # starting the stack runs frappe_docker's configurator again, which rewrites sites/apps.txt without the copied apps (paris_erp):
+    # put them back exactly as scripts/demo_up.sh does after a restart, before anybody uses the lab
+    for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
+    bash scripts/apps_txt.sh --restart | tail -2
     wait_erp 60 || { say "ERPNext does not answer after the restore"; exit 1; }
     $COMPOSE exec -T backend bench --site frontend clear-cache > /dev/null 2>&1
     say "database restored"

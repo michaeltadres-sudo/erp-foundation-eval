@@ -12,3 +12,9 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec ~03:00: owner-lab runs 48440600267 (REASON_REPEATED on the 2nd POS profile: each limit needs its own reason -> fixed) and 48442433167
   (history return before its sale's time -> returns at 23:15) failed in the seed; masters, 300 variants, users, profiles, 8 opening purchases work.
   Measured so far: disk peak 10 GB, memory +1.4 GB, only 8080 published. Run 48444305812 in progress. Next: scope checks, reset, guide times.
+- 10 Dec ~03:20: run 48444305812: READY in 9 min (seed 3 min: 707 sales, 40 returns, 3 transfers, 11 purchases), disk peak 10 GB, memory +1.4 GB,
+  only 8080, default admin refused, every cashier / manager / accountant scope check PASS, live sale through the cashier API PASS, reset 43 s,
+  first-device window opens, READY after stop/start. Failures and causes: (1) reset: the configurator rewrote apps.txt -> paris_erp hooks off;
+  fixed (apps_txt.sh after restore, as demo_up.sh). (2) stock keeper (Stock User) sees no stock document: paris_erp deny-by-default
+  (branch.is_restricted; a cross-branch stock role is an OWNER DECISION) -> kept, test now asserts the rule, transfers by the owner; decision for Michael.
+  (3) my cost-field check was wrong (Frappe blanks level-2 fields, keeps the key) -> checks values. (4) Stock Balance query -> Stock Projected Qty.

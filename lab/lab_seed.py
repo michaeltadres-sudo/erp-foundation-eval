@@ -387,7 +387,7 @@ def history(ms, creds):
             avail = [c for (w_, c), q in stock.items() if w_ == wh(src) and q >= 3]
             lines = [(c, 2) for c in RNG.sample(avail, min(6, len(avail)))]
             if lines:
-                transfer(src, dst, lines, posting, creds["stock"]["user"])
+                transfer(src, dst, lines, posting, creds["owner"]["user"])
                 for c, q in lines:
                     stock[(wh(src), c)] -= q
                     stock[(wh(dst), c)] = stock.get((wh(dst), c), 0) + q

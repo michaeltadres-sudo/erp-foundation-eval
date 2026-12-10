@@ -113,8 +113,9 @@ def scope():
     txt = r.text
     check("owner_sensitive_change_needs_passkey", r.status_code in (401, 403, 417) and any(t in txt for t in ("STEP_UP", "DEVICE", "PASSKEY", "FIRST_DEVICE")),
           "refused until his passkey is registered", f"{r.status_code} {' '.join(txt.split())[:160]}")
-    code, roles = get_list(owner, "Has Role", ["role"], {"parent": USERS["cashier_br2"]["user"], "parenttype": "User"})
-    check("cashier_br2_roles_unchanged", sorted(x["role"] for x in roles or []) == ["PARIS Cashier"], ["PARIS Cashier"], roles)
+    code, udoc = get_doc(owner, "User", USERS["cashier_br2"]["user"])
+    roles = sorted(x["role"] for x in (udoc.get("roles") or [])) if isinstance(udoc, dict) else udoc
+    check("cashier_br2_roles_unchanged", roles == ["PARIS Cashier"], ["PARIS Cashier"], (code, roles))
 
     # cashiers and the branch manager: their branch only
     for k, b in (("cashier_br1", "BR1"), ("cashier_br2", "BR2"), ("cashier_br3", "BR3"), ("manager_br1", "BR1")):
@@ -158,22 +159,26 @@ def scope():
     code, us = get_list(acc, "Has Role", ["parent", "role"], {"parenttype": "User"}, limit=5)
     check("accountant_cannot_read_roles", denied(code, us), "refused or empty", (code, len(us or [])))
 
-    # stock keeper: stock and transfers; no sales, no accounts, no purchase cost
+    # stock keeper (ERPNext Stock User): paris_erp's deny-by-default (branch.is_restricted, review 2 Q06) gives a user who is neither chain-wide nor on a
+    # POS Profile NO branch: he reads no stock document. A stock role across branches is an owner decision (CHAIN_WIDE_ROLES); the lab shows the rule as it is.
     code, se = get_list(stock, "Stock Entry", ["name"], {"purpose": "Material Transfer"})
-    check("stock_keeper_sees_transfers", code == 200 and len(se or []) >= 3, ">=3", (code, len(se or [])))
+    check("stock_keeper_deny_by_default_no_stock_documents", denied(code, se), "refused or empty (deny by default)", (code, len(se or [])))
+    code, se = get_list(owner, "Stock Entry", ["name"], {"purpose": "Material Transfer"})
+    check("owner_sees_the_transfers", code == 200 and len(se or []) >= 3, ">=3", (code, len(se or [])))
     code, sales = get_list(stock, "Sales Invoice", ["name"], limit=5)
     check("stock_keeper_no_sales", denied(code, sales), "refused or empty", (code, len(sales or [])))
     code, gl = get_list(stock, "GL Entry", ["name"], limit=5)
     check("stock_keeper_no_accounts", denied(code, gl), "refused or empty", (code, len(gl or [])))
     _c, one = get_list(owner, "Item", ["name"], {"variant_of": "TEST-P01"}, limit=1)
+    code0, item0 = get_doc(owner, "Item", one[0]["name"]) if one else (None, None)
     code, item = get_doc(stock, "Item", one[0]["name"]) if one else (None, None)
-    check("stock_keeper_sees_no_purchase_cost", code == 200 and isinstance(item, dict) and "valuation_rate" not in item and "last_purchase_rate" not in item,
-          "item without cost fields", (code, sorted(k for k in (item or {}) if "rate" in k) if isinstance(item, dict) else item))
+    cost = {f: (item or {}).get(f) for f in ("valuation_rate", "last_purchase_rate")} if isinstance(item, dict) else item
+    check("owner_sees_the_purchase_cost", isinstance(item0, dict) and (item0.get("valuation_rate") or 0) > 0, ">0", (code0, (item0 or {}).get("valuation_rate") if isinstance(item0, dict) else item0))
+    check("stock_keeper_sees_no_purchase_cost", code == 200 and isinstance(item, dict) and not any(cost.values()), "cost fields empty (permission level 2)", (code, cost))
     # the owner reads the stock report
-    code, rep = call(owner, "frappe.desk.query_report.run", report_name="Stock Balance",
-                     filters=json.dumps({"company": "TEST PARIS GROUP", "from_date": "2026-01-01", "to_date": "2026-12-31"}))
+    code, rep = call(owner, "frappe.desk.query_report.run", report_name="Stock Projected Qty", filters=json.dumps({"company": "TEST PARIS GROUP"}))
     rows = ((rep or {}).get("message") or {}).get("result") or []
-    check("owner_report_stock_balance_has_rows", code == 200 and len(rows) > 100, ">100 rows", (code, len(rows)))
+    check("owner_report_stock_projected_qty_has_rows", code == 200 and len(rows) > 100, ">100 rows", (code, len(rows), json.dumps(rep)[:200] if code != 200 else ""))
 
 
 def live_sale():
@@ -196,6 +201,13 @@ def live_sale():
     inv = ((res or {}).get("message") or {}).get("invoice") if code == 200 else None
     check("cashier_br1_sells_through_the_cashier_api", code == 200 and inv, "an invoice", (code, inv or json.dumps(res)[:300]))
     print(f"LAB_LIVE_SALE {inv}", flush=True)
+    # a transfer between branches, made by the owner (chain-wide; the stock keeper role has no branch, see scope())
+    o = login("owner")
+    _c, bins = get_list(o, "Bin", ["item_code", "actual_qty"], {"warehouse": W["BR1"], "actual_qty": [">", 1]}, limit=1)
+    r = o.post(f"{URL}/api/resource/Stock Entry", json={"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "purpose": "Material Transfer",
+                                                     "company": "TEST PARIS GROUP", "from_warehouse": W["BR1"], "to_warehouse": W["BR2"], "docstatus": 1,
+                                                     "items": [{"item_code": bins[0]["item_code"], "qty": 1, "s_warehouse": W["BR1"], "t_warehouse": W["BR2"]}]}, timeout=120)
+    check("owner_transfers_between_branches", r.status_code == 200, 200, f"{r.status_code} {' '.join(r.text.split())[:200]}")
 
 
 def after_reset(inv):
