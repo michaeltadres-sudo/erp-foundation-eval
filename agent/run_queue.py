@@ -26,7 +26,7 @@ rules = (f"You are a PARIS ERP agent (decision D-076), task {task['id']}. Reposi
          "'Co-Authored-By: Claude <noreply@anthropic.com>'. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage, AssistantMessage, TextBlock
 async def go():
-    opts = ClaudeAgentOptions(model=task["model"], max_turns=task["max_turns"], allowed_tools=["Bash","Read","Edit","Write","Glob","Grep"],
+    opts = ClaudeAgentOptions(model=task["model"], max_turns=task["max_turns"], allowed_tools=task.get("tools",["Bash","Read","Edit","Write","Glob","Grep"]),
                               permission_mode="bypassPermissions", cwd=os.path.abspath("work"))
     res = None
     async for m in query(prompt=rules + task["task"], options=opts):
