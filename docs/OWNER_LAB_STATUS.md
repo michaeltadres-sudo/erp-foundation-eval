@@ -9,3 +9,6 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec: first full draft pushed: lab/lab_seed.py, lab/lab_up.sh, lab/snapshot.sh, lab/reset.sh, lab/owner_device.sh, lab/lab_check.py,
   workflow owner-lab, demo_up.sh target `lab`, trial/TARGET = lab, devcontainer forwards 8080 only. paris-audit regression dispatched on paris-lab
   (run 48439600987; app code identical to paris-audit 48345e6). Next: read the owner-lab CI run, fix, then the Arabic guide docs/OWNER_LAB.md.
+- 10 Dec ~03:00: owner-lab runs 48440600267 (REASON_REPEATED on the 2nd POS profile: each limit needs its own reason -> fixed) and 48442433167
+  (history return before its sale's time -> returns at 23:15) failed in the seed; masters, 300 variants, users, profiles, 8 opening purchases work.
+  Measured so far: disk peak 10 GB, memory +1.4 GB, only 8080 published. Run 48444305812 in progress. Next: scope checks, reset, guide times.
