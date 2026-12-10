@@ -1,0 +1,55 @@
+# D-076 (amended 10 Dec 2026): automatic agent queue every 2 hours, API credit, test branches only, daily cap 10 USD.
+name: claude-queue
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: claude-dev
+  cancel-in-progress: false
+jobs:
+  run:
+    if: github.repository == 'michaeltadres-sudo/erp-foundation-eval' && (github.event_name == 'schedule' || github.actor == 'michaeltadres-sudo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install
+        run: pip install --quiet claude-agent-sdk
+      - name: Git identity
+        run: |
+          git config --global user.name "Claude (D-076 queue)"
+          git config --global user.email "noreply@anthropic.com"
+      - name: Run next task
+        id: q
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: python agent/run_queue.py
+      - name: Start CI on the branch
+        if: steps.q.outputs.ci != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI: ${{ steps.q.outputs.ci }}
+          BR: ${{ steps.q.outputs.branch }}
+        run: |
+          IFS=',' read -ra W <<< "$CI"
+          for w in "${W[@]}"; do gh workflow run "$w" --ref "$BR" || echo "could not start $w"; done
+      - name: Save queue state
+        if: always() && steps.q.outputs.ran == 'yes'
+        run: |
+          git add agent/queue.json agent/spend.json
+          git commit -m "agent queue: state after run ${{ github.run_id }}" || exit 0
+          git pull --rebase -q origin main && git push origin HEAD:main

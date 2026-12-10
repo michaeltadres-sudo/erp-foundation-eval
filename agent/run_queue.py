@@ -1,0 +1,47 @@
+"""D-076 queue runner (GitHub Actions). Picks the first pending task, runs it with the Claude Agent SDK on the API key."""
+import asyncio, datetime, json, os, subprocess, sys
+Q = "agent/queue.json"; S = "agent/spend.json"
+def sh(*a, cwd=None, check=True): return subprocess.run(a, cwd=cwd, check=check, text=True, capture_output=True)
+def out(k, v):
+    with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"{k}={v}\n")
+q = json.load(open(Q)); spend = json.load(open(S)) if os.path.exists(S) else {}
+today = datetime.datetime.utcnow().strftime("%Y-%m-%d")
+if datetime.datetime.utcnow().strftime("%Y%m%d") > "20261222" and not q.get("extended"):
+    print("STOP: D-076 window ended"); out("ran", "no"); sys.exit(0)
+if spend.get(today, 0) >= q["daily_cap_usd"]:
+    print(f"STOP: daily cap reached ({spend.get(today)} USD)"); out("ran", "no"); sys.exit(0)
+if any(t["status"] == "blocked" for t in q["tasks"]):
+    print("STOP: a task is blocked (failed twice); waiting for Michael/Claude"); out("ran", "no"); sys.exit(0)
+task = next((t for t in q["tasks"] if t["status"] == "pending"), None)
+if not task: print("Queue empty"); out("ran", "no"); sys.exit(0)
+br = task["branch"]
+assert br.startswith("paris-"), "test branches only"
+# prepare work tree
+if sh("git", "ls-remote", "--exit-code", "origin", br, check=False).returncode != 0:
+    sh("git", "fetch", "origin", task["base"]); sh("git", "push", "origin", f"origin/{task['base']}:refs/heads/{br}")
+sh("git", "fetch", "origin", br); sh("git", "worktree", "add", "work", f"origin/{br}"); sh("git", "checkout", "-B", br, cwd="work")
+rules = (f"You are a PARIS ERP agent (decision D-076), task {task['id']}. Repository: ./ (branch {br}). Hard rules: commit and push ONLY to branch {br} "
+         "(git push origin HEAD:" + br + "); never touch main or non-paris-* branches; no ERPNext core changes; fake data only; never print or write any secret "
+         "or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "
+         "'Co-Authored-By: Claude <noreply@anthropic.com>'. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
+from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage, AssistantMessage, TextBlock
+async def go():
+    opts = ClaudeAgentOptions(model=task["model"], max_turns=task["max_turns"], allowed_tools=["Bash","Read","Edit","Write","Glob","Grep"],
+                              permission_mode="bypassPermissions", cwd=os.path.abspath("work"))
+    res = None
+    async for m in query(prompt=rules + task["task"], options=opts):
+        if isinstance(m, AssistantMessage):
+            for b in m.content:
+                if isinstance(b, TextBlock): print("AGENT:", b.text[:1500], flush=True)
+        elif isinstance(m, ResultMessage): res = m
+    return res
+res = asyncio.run(go())
+cost = float(res.total_cost_usd or 0) if res else 0.0
+ok = bool(res) and not res.is_error
+print(f"RESULT task={task['id']} ok={ok} turns={getattr(res,'num_turns',None)} cost_usd={cost:.4f}")
+task["attempts"] += 1; task["cost_usd"] = round(task["cost_usd"] + cost, 4)
+task["status"] = "done" if ok else ("blocked" if task["attempts"] >= 2 else "pending")
+task["last_run"] = datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z"
+spend[today] = round(spend.get(today, 0) + cost, 4); spend["total"] = round(spend.get("total", 0) + cost, 4)
+json.dump(q, open(Q, "w"), ensure_ascii=False, indent=1); json.dump(spend, open(S, "w"), indent=1)
+out("ran", "yes"); out("branch", br); out("ci", ",".join(task["ci"]) if ok else "")
