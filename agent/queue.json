@@ -67,6 +67,174 @@
    "task": "INDEPENDENT REVIEW (D-072) of the T2 commits on this branch (fixes of R1 + D-075 part 2 chain-wide stock grant). Do not change code. Check CI results for this branch, owner-only grant enforcement server-side, step-up, logging, revocation, fail-closed, attack tests real. Write docs/reviews/R2_D075_part2.md with findings and a verdict. Commit and push."
   },
   {
+   "id": "F1",
+   "branch": "paris-f-seasons",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature: SEASONS on items and purchase lines (gap audit item 30, top-15 #2). Add a season field (e.g. 'Summer 2027', 'Winter 2027') on Item and on Purchase Invoice Item / Purchase Receipt Item via custom fields in paris_erp fixtures, a PARIS Season master (name, type summer/winter, year, start/end dates), validation (season required on purchase lines; default from the item; owner can change the rule), and reports: sales/stock/sell-through by season and item group. Read docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md section 6.2 first (season comes from the purchase invoice, P-09 rule 4). Tests first, including that branch staff cannot edit seasons and no cost leaks to users without PUR-VIEW."
+  },
+  {
+   "id": "RF1",
+   "branch": "paris-f-seasons",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the SEASONS feature (F1) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF1_seasons.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F2",
+   "branch": "paris-f-seasons",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 100,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "First fix every BLOCKER/MAJOR in docs/reviews/RF1_seasons.md (tests first). Then Feature: SUP-PL supplier profit/loss and claim report (top-15 #3), exactly per docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md and ledger P-09 rules: only sales to customers at a loss or at cost count; exclude internal branch transfers and internal wholesale; cost = FIFO actual lot cost (build the PARIS Lot Ledger the study describes, ERPNext FIFO queues have no lot identity); OWNER version shows lot cost and last purchase price; SUPPLIER version shows lot cost, purchase invoice number and date, sale price, and NO profit; season from the purchase invoice; price-drop compensation table. Owner-only access (PUR-VIEW for cost). Tests first with worked examples from the study (e.g. bought at 400 then at 200). List any FIFO decision (D-F1..F13) you had to assume in docs/AGENT_STATUS.md for the owner."
+  },
+  {
+   "id": "RF2",
+   "branch": "paris-f-seasons",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the SUP-PL supplier claim report (F2) and the RF1 fixes on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF2_suppl.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F3",
+   "branch": "paris-f-labels",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 60,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature: BULK BARCODE LABELS (top-15 #6). From a submitted Purchase Receipt / Purchase Invoice (update stock) or a stock transfer, print one label per piece for each variant (item name, colour, size, barcode Code128 or EAN-13 as stored, selling price from the branch price list, optional season). Label sizes configurable (default 38x25 mm and 50x30 mm), printable from a phone/desktop browser. Use native print formats plus a small paris_erp endpoint; branch scope respected (a branch prints only its own documents); never print buying price. Tests first."
+  },
+  {
+   "id": "RF3",
+   "branch": "paris-f-labels",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F4",
+   "branch": "paris-f-stocktake",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 100,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature: MONTHLY STOCKTAKE per branch (top-15 #7). A count session per branch: counters enter quantities BLIND (they never see system stock), by scanning barcodes or by item grid; a second count for big differences; the branch manager submits; the owner (or a role the owner grants) approves; on approval a stock adjustment is posted with a reason per line (theft, damage, error, unknown) and a shrinkage-by-reason and by-season report. Read the FIFO study O-8 / D-F6 first: do not use Stock Reconciliation in a way that breaks FIFO lot cost; follow the study's proposal and note any decision needed. Branch scope (D-075 stock keeper can count only his branch). Tests first, including attacks: counter sees system qty; one branch counts another; approving own count without the right role."
+  },
+  {
+   "id": "RF4",
+   "branch": "paris-f-stocktake",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the monthly stocktake feature (F4) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF4_stocktake.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F5",
+   "branch": "paris-f-salesteam",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 100,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first."
+  },
+  {
+   "id": "RF5",
+   "branch": "paris-f-salesteam",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the salesperson/targets/commissions feature (F5) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF5_salesteam.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F6",
+   "branch": "paris-f-import",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 100,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature: DATA IMPORT from Sahl or ANY other program (owner requirement, go-live blocker G11). Build an import wizard in paris_erp: upload Excel/CSV, map columns to targets (items with variants/barcodes/prices/season, customers with opening balances and credit limits, suppliers with balances, opening stock per branch as FIFO opening lots per the FIFO study D-F10), save the mapping as a reusable preset (include a 'Sahl' preset template based on typical columns, clearly marked to be confirmed against a real Sahl export), preview, validation report (duplicates, negative stock, missing barcodes), DRY RUN on a copy, then commit. Import allowed only in setup mode (D-032 (5)) and only by the owner; every import logged and reversible before go-live. Use ERPNext Data Import where it fits. FAKE sample files only; no real data. Tests first."
+  },
+  {
+   "id": "RF6",
+   "branch": "paris-f-import",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the data import wizard (F6) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF6_import.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
    "id": "T3",
    "branch": "paris-reports",
    "base": "paris-audit",
