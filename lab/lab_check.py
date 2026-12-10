@@ -173,7 +173,8 @@ def scope():
     code0, item0 = get_doc(owner, "Item", one[0]["name"]) if one else (None, None)
     code, item = get_doc(stock, "Item", one[0]["name"]) if one else (None, None)
     cost = {f: (item or {}).get(f) for f in ("valuation_rate", "last_purchase_rate")} if isinstance(item, dict) else item
-    check("owner_sees_the_purchase_cost", isinstance(item0, dict) and (item0.get("valuation_rate") or 0) > 0, ">0", (code0, (item0 or {}).get("valuation_rate") if isinstance(item0, dict) else item0))
+    check("owner_sees_the_purchase_cost", isinstance(item0, dict) and (item0.get("last_purchase_rate") or 0) > 0, "last purchase rate >0",
+          (code0, (item0 or {}).get("last_purchase_rate") if isinstance(item0, dict) else item0))
     check("stock_keeper_sees_no_purchase_cost", code == 200 and isinstance(item, dict) and not any(cost.values()), "cost fields empty (permission level 2)", (code, cost))
     # the owner reads the stock report
     code, rep = call(owner, "frappe.desk.query_report.run", report_name="Stock Projected Qty", filters=json.dumps({"company": "TEST PARIS GROUP"}))
