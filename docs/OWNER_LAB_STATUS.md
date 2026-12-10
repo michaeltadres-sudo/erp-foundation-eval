@@ -25,3 +25,6 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec ~04:30: owner-lab run 48454224515 GREEN on 66573a8: 96 CHECK PASS, 0 fail (adds the price log check and a live step that can no longer hide a
   crash: run 48450099597 had passed with a hidden crash in its last check -> pipefail + RESULT line; run 48452181404 then showed the lab owner lacked
   ERPNext's Sales/Purchase Master Manager for prices -> added). Waiting for paris-audit on paris-lab (48439600987). Next: compare with 48431296448, report.
+- 10 Dec ~04:50 Cairo: merged paris-audit bb4e25f (only tests/paris/d041_suite_repairA2.py + a doc changed; apps/paris_erp unchanged, so owner-lab
+  48454224515 still covers this app code). paris-audit on paris-lab: 48439600987 (1081c01) was cancelled by the workflow's concurrency when
+  48458988672 (0538c6d) was dispatched; compare 48458988672 with paris-audit's own 48454785790 on bb4e25f (same app + tests). Next: that comparison, report.
