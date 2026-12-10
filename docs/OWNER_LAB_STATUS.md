@@ -41,3 +41,6 @@ Branch `paris-lab`, created from `paris-audit` @ 48345e6. Newest note last. Each
 - 10 Dec: owner-lab 48466337585 on 91b5270: 95 PASS; the new restore order (backend first, web after apps.txt) failed: starting the web re-ran the
   configurator and dropped paris_erp from apps.txt again -> reset FAILED (correctly: reset.sh refused to say OK). Reverted to the proven order
   (start, configurator, apps_txt --restart) + an explicit apps.txt check. The tamper proof worked (verify failed naming has_role_sha); no secret in logs.
+- 10 Dec: owner-lab 48468268548 on 0da37dd GREEN: 100 CHECK PASS, 0 FAIL, including reset_verify_fails_on_a_changed_role, reset_repairs_the_changed_role,
+  no_secret_in_logs, admin exactly 401, owner buying-price positive control, refusal code PERMISSION on cross-branch / accountant screens.
+  Waiting: regression 48458988672.
