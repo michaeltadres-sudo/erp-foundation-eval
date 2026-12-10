@@ -1,14 +1,21 @@
 {
-  "name": "erp-foundation-eval trial",
+  "name": "PARIS Owner Lab (fake data)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
-  "hostRequirements": { "cpus": 2 },
-  "forwardPorts": [8080, 8069],
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb"
+  },
+  "forwardPorts": [
+    8080
+  ],
   "portsAttributes": {
-    "8080": { "label": "ERPNext cashier", "onAutoForward": "silent" },
-    "8069": { "label": "Odoo cashier", "onAutoForward": "silent" }
+    "8080": {
+      "label": "PARIS Owner Lab",
+      "onAutoForward": "silent"
+    }
   },
   "postStartCommand": "git pull -q --ff-only || true; nohup bash -c 'bash scripts/demo_up.sh >> demo.log 2>&1 &' > /dev/null 2>&1"
 }

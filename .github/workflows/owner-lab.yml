@@ -1,0 +1,124 @@
+name: owner-lab
+# OWNER LAB phase 1 (D-074): builds the SAME dev container a Codespace builds from this branch (.devcontainer/devcontainer.json, trial/TARGET = lab),
+# lets the set-up start by itself as it does in a Codespace, and proves: it reaches READY; disk and memory fit a free 2-core Codespace (8 GB RAM, 32 GB disk);
+# the default Administrator password is refused; only the web port is published; each lab user logs in and sees only its scope; a live sale goes through the
+# cashier API; lab/reset.sh returns the lab to the clean fake state; the first-device window for the owner's passkey opens; a stop and start reaches READY again.
+# Fake data only; no secret is used or printed (passwords live only in the dev container's DEMO_LOGIN.txt / lab_state, never in the log).
+on:
+  workflow_dispatch:
+  push:
+    branches: [paris-lab]
+    paths:
+      - lab/**
+      - scripts/demo_up.sh
+      - scripts/app_runtime.sh
+      - trial/**
+      - apps/paris_erp/**
+      - .devcontainer/**
+      - .github/workflows/owner-lab.yml
+permissions:
+  contents: read
+concurrency:
+  group: owner-lab-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  FW: FAIL
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk (the runner image carries tools a Codespace does not)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+      - name: Build and start the dev container the way a Codespace does (the lab set-up starts by itself)
+        run: |
+          echo "INFO owner_lab target: $(cat trial/TARGET)"
+          [ "$(cat trial/TARGET)" = lab ] || { echo "CHECK owner_lab target_is_lab=$FW"; exit 1; }
+          date +%s > /tmp/t0
+          start=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); echo "$start" > /tmp/disk_start
+          nohup bash -c 'min=999999999; while true; do f=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); [ "$f" -lt "$min" ] && { min=$f; echo $min > /tmp/disk_min; }; sleep 2; done' > /dev/null 2>&1 &
+          # memory: the lowest MemAvailable of the host while the lab is built and used (the dev container and everything in it run on this host)
+          nohup bash -c 'min=999999999; while true; do a=$(awk "/MemAvailable/{print int(\$2/1024)}" /proc/meminfo); [ "$a" -lt "$min" ] && { min=$a; echo $min > /tmp/mem_min; }; sleep 2; done' > /dev/null 2>&1 &
+          awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo > /tmp/mem_start
+          sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
+          npm install -g @devcontainers/cli > /dev/null 2>&1
+          devcontainer up --workspace-folder . 2>&1 | tail -5
+      - name: The lab set-up reaches READY
+        run: |
+          for i in $(seq 1 420); do
+            grep -q "READY (" demo.log 2>/dev/null && break
+            grep -q "STOP:" demo.log 2>/dev/null && break
+            sleep 10
+          done
+          grep -E "^\[|^CHECK|published|memory" demo.log | cut -c1-220 | tail -45
+          echo "INFO owner_lab minutes to READY: $(( ($(date +%s) - $(cat /tmp/t0)) / 60 ))"
+          grep -q "READY (lab)" demo.log || { echo "--- demo.log tail"; tail -40 demo.log | cut -c1-400; echo "--- seed log tail"; devcontainer exec --workspace-folder . tail -40 lab_state/seed.log 2>/dev/null | cut -c1-400; echo "CHECK owner_lab reaches_ready=$FW"; exit 1; }
+          echo "CHECK owner_lab reaches_ready=PASS"
+          devcontainer exec --workspace-folder . grep -E "^.lab_seed." lab_state/seed.log | tail -12
+          devcontainer exec --workspace-folder . grep "^LAB_FINGERPRINT" lab_state/seed.log | tail -1
+      - name: Disk and memory fit a free 2-core Codespace (8 GB RAM, 32 GB disk)
+        if: always()
+        run: |
+          s=$(cat /tmp/disk_start); m=$(cat /tmp/disk_min); e=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
+          peak=$(( (s - m) / 1024 )); held=$(( (s - e) / 1024 ))
+          echo "INFO owner_lab disk: needed at the peak ${peak} GB; held now ${held} GB (includes the dev container image)"
+          ms=$(cat /tmp/mem_start); mm=$(cat /tmp/mem_min); used=$(( (ms - mm) ))
+          echo "INFO owner_lab memory: the lab took at most ${used} MB of the host's available memory"
+          devcontainer exec --workspace-folder . bash -c 'free -m | sed -n 1,2p; docker stats --no-stream --format "{{.Name}} {{.MemUsage}}" | sed "s/^/INFO owner_lab container memory: /"; df -h / | tail -1'
+          ok=$FW; [ "$peak" -le 28 ] && ok=PASS; echo "CHECK owner_lab disk_peak_fits_32GB=$ok expected=<=28 GB actual=${peak} GB"
+          ok2=$FW; [ "$used" -le 7000 ] && ok2=PASS; echo "CHECK owner_lab memory_fits_8GB=$ok2 expected=<=7000 MB actual=${used} MB"
+          [ "$ok" = PASS ] && [ "$ok2" = PASS ]
+      - name: Only the web port is published; the default administrator password is refused
+        if: always()
+        run: |
+          p=$(devcontainer exec --workspace-folder . docker ps --format '{{.Ports}}' | grep -oE '(0\.0\.0\.0|\[::\]|:::)[^,]*' | sort -u | tr '\n' ' ')
+          echo "INFO owner_lab published: $p"
+          other=$(echo "$p" | tr ' ' '\n' | grep -v -E ':8080->8080/tcp$' | grep -c . || true)
+          ok=$FW; echo "$p" | grep -q ':8080->8080' && [ "$other" = 0 ] && ok=PASS
+          echo "CHECK owner_lab only_web_port_published=$ok expected=8080 only actual=$p"
+          [ "$ok" = PASS ]
+      - name: Each lab user logs in and sees only its scope; the fake data is complete; the protections are on
+        if: always()
+        run: devcontainer exec --workspace-folder . python3 lab/lab_check.py scope
+      - name: A live sale through the cashier API, then lab/reset.sh returns to the clean fake state
+        if: always()
+        run: |
+          devcontainer exec --workspace-folder . python3 lab/lab_check.py live_sale | tee /tmp/live.log
+          inv=$(grep "^LAB_LIVE_SALE " /tmp/live.log | awk '{print $2}')
+          before=$(devcontainer exec --workspace-folder . bash lab/snapshot.sh fingerprint)
+          clean=$(devcontainer exec --workspace-folder . cat lab_state/clean_fingerprint.json)
+          echo "INFO owner_lab fingerprint clean:      $clean"
+          echo "INFO owner_lab fingerprint after sale: $before"
+          ok=$FW; [ "$before" != "$clean" ] && ok=PASS; echo "CHECK owner_lab the_live_sale_changed_the_lab=$ok"
+          t=$(date +%s); devcontainer exec --workspace-folder . bash lab/reset.sh | tee /tmp/reset.log; rc=${PIPESTATUS[0]}
+          echo "INFO owner_lab reset took $(( $(date +%s) - t )) s"
+          after=$(devcontainer exec --workspace-folder . bash lab/snapshot.sh fingerprint)
+          echo "INFO owner_lab fingerprint after reset: $after"
+          ok2=$FW; [ "$rc" = 0 ] && [ "$after" = "$clean" ] && grep -q "RESET OK" /tmp/reset.log && ok2=PASS
+          echo "CHECK owner_lab reset_returns_to_clean_state=$ok2 expected=$clean actual=$after rc=$rc"
+          devcontainer exec --workspace-folder . python3 lab/lab_check.py after_reset "${inv:-none}"; r3=$?
+          devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope2.log 2>&1; r4=$?
+          grep -E "^RESULT|=$FW" /tmp/scope2.log | sed 's/^/INFO owner_lab after reset: /'
+          ok3=$FW; [ "$r4" = 0 ] && ok3=PASS; echo "CHECK owner_lab scope_checks_pass_again_after_reset=$ok3"
+          [ "$ok" = PASS ] && [ "$ok2" = PASS ] && [ "$r3" = 0 ] && [ "$ok3" = PASS ]
+      - name: The first-device window for the owner's passkey opens (the production path, from the codespace terminal)
+        if: always()
+        run: |
+          devcontainer exec --workspace-folder . bash lab/owner_device.sh > /tmp/dev.log 2>&1; rc=$?
+          sed -E 's/(code[^:]*: *)[A-Za-z0-9-]+/\1(hidden)/; s/(لمرة واحدة: *)[A-Za-z0-9-]+/\1(hidden)/' /tmp/dev.log | head -8
+          ok=$FW; [ "$rc" = 0 ] && grep -q "Enrolment code" /tmp/dev.log && ok=PASS
+          echo "CHECK owner_lab first_device_window_opens=$ok"
+          devcontainer exec --workspace-folder . bash -c 'docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute paris_erp.stepup.close_first_device_window --kwargs "{\"reason\": \"Owner Lab CI: window closed after the check\"}"' | tail -1
+          [ "$ok" = PASS ]
+      - name: After a stop and start (the Codespace reopened) the lab is READY again
+        if: always()
+        run: |
+          devcontainer exec --workspace-folder . bash -c 'docker stop $(docker ps -q) > /dev/null; sleep 3'
+          devcontainer exec --workspace-folder . bash scripts/demo_up.sh 2>&1 | tee restart.log | tail -6 | cut -c1-240
+          ok=$FW; grep -q "READY (lab)" restart.log && ok=PASS
+          echo "CHECK owner_lab ready_after_restart=$ok"
+          devcontainer exec --workspace-folder . python3 lab/lab_check.py scope > /tmp/scope3.log 2>&1; r=$?
+          grep -E "^RESULT" /tmp/scope3.log
+          ok2=$FW; [ "$r" = 0 ] && ok2=PASS; echo "CHECK owner_lab scope_checks_pass_after_restart=$ok2"
+          [ "$ok" = PASS ] && [ "$ok2" = PASS ]

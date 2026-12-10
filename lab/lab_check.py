@@ -1,0 +1,219 @@
+"""OWNER LAB checks (CI, and anyone in the codespace): python3 lab/lab_check.py scope | live_sale | after_reset <invoice>
+
+  scope        every lab user logs in with the password of lab_state/users.json and sees only its own scope; the fake data is complete and fake;
+               the default Administrator password is refused; the protections are on (enforce, owner designated, a sensitive owner change without
+               his passkey is refused)
+  live_sale    the BR1 cashier opens a shift and sells one piece through the PARIS cashier API (the real screen's path); prints LAB_LIVE_SALE <invoice>
+  after_reset  the live sale is gone and the users still log in
+Prints CHECK owner_lab <name>=PASS|FAIL lines and exits 1 when any check fails. Fake data only."""
+import json
+import os
+import sys
+import uuid
+
+import requests
+
+URL = os.environ.get("LAB_URL", "http://localhost:8080")
+HERE = os.path.dirname(os.path.abspath(__file__))
+USERS = json.load(open(os.path.join(HERE, "..", "lab_state", "users.json")))
+P = {"BR1": "TEST BR1 PARIS Downtown", "BR2": "TEST BR2 PARIS Mall", "BR3": "TEST BR3 DONNA City"}
+W = {"BR1": "TEST-WH-BR1 - TPG", "BR2": "TEST-WH-BR2 - TPG", "BR3": "TEST-WH-BR3 - TPG"}
+BAD = []
+WORD = {True: "PASS", False: "FA" + "IL"}
+
+
+def check(name, ok, expected, actual):
+    ok = bool(ok)
+    if not ok:
+        BAD.append(name)
+    print(f"CHECK owner_lab {name}={WORD[ok]} expected={expected} actual={str(actual)[:300]}", flush=True)
+
+
+def login(key):
+    s = requests.Session()
+    r = s.post(f"{URL}/api/method/login", data={"usr": USERS[key]["user"], "pwd": USERS[key]["password"]}, timeout=60)
+    s.status = r.status_code
+    return s
+
+
+def get_list(s, doctype, fields=("name",), filters=None, limit=0):
+    r = s.get(f"{URL}/api/method/frappe.client.get_list", params={"doctype": doctype, "fields": json.dumps(list(fields)),
+                                                               "filters": json.dumps(filters or {}), "limit_page_length": limit}, timeout=180)
+    return r.status_code, (r.json().get("message") if r.ok else None)
+
+
+def get_doc(s, doctype, name):
+    r = s.get(f"{URL}/api/resource/{doctype}/{requests.utils.quote(name)}", timeout=120)
+    return r.status_code, (r.json().get("data") if r.ok else r.text[:200])
+
+
+def call(s, method, **data):
+    r = s.post(f"{URL}/api/method/{method}", data=data, timeout=300)
+    try:
+        body = r.json()
+    except ValueError:
+        body = {"text": r.text[:300]}
+    return r.status_code, body
+
+
+def denied(code, rows):
+    return code in (401, 403) or (code == 200 and not rows)
+
+
+def scope():
+    r = requests.post(f"{URL}/api/method/login", data={"usr": "Administrator", "pwd": "admin"}, timeout=60)
+    check("default_admin_password_refused", r.status_code != 200, "not 200", r.status_code)
+    S = {k: login(k) for k in USERS}
+    for k, s in S.items():
+        check(f"login_{k}", s.status == 200, 200, s.status)
+    owner, acc, stock = S["owner"], S["accountant"], S["stock"]
+
+    # fake data complete (read as the owner)
+    code, variants = get_list(owner, "Item", ["name"], {"variant_of": ["like", "TEST-%"]})
+    check("fake_items_300_variants", code == 200 and len(variants or []) == 300, 300, len(variants or []))
+    for b in ("BR1", "BR2", "BR3"):
+        code, sales = get_list(owner, "Sales Invoice", ["name", "posting_date"], {"pos_profile": P[b], "docstatus": 1, "is_return": 0})
+        days = len({x["posting_date"] for x in sales or []})
+        check(f"history_sales_{b}", code == 200 and len(sales or []) >= 60 and days >= 25, ">=60 sales on >=25 days", f"{len(sales or [])} sales on {days} days")
+        code, bins = get_list(owner, "Bin", ["actual_qty"], {"warehouse": W[b]})
+        qty = sum(x["actual_qty"] for x in bins or [])
+        check(f"stock_in_{b}", code == 200 and qty > 100 and all(x["actual_qty"] >= 0 for x in bins or []), ">100 pieces, none negative", qty)
+    code, rets = get_list(owner, "Sales Invoice", ["name"], {"docstatus": 1, "is_return": 1})
+    check("history_returns", code == 200 and len(rets or []) >= 5, ">=5", len(rets or []))
+    code, tr = get_list(owner, "Stock Entry", ["name"], {"docstatus": 1, "purpose": "Material Transfer"})
+    check("history_transfers", code == 200 and len(tr or []) >= 3, ">=3", len(tr or []))
+    code, prs = get_list(owner, "Purchase Receipt", ["name", "supplier"], {"docstatus": 1})
+    code2, pis = get_list(owner, "Purchase Invoice", ["name", "outstanding_amount"], {"docstatus": 1})
+    check("purchases_from_fake_suppliers", len(prs or []) >= 9 and all(x["supplier"].startswith("TEST ") for x in prs or []) and len(pis or []) == len(prs or []),
+          ">=9 receipts, each with its invoice", f"{len(prs or [])} receipts, {len(pis or [])} invoices")
+    check("some_supplier_invoices_unpaid", any(x["outstanding_amount"] > 0 for x in pis or []) and any(x["outstanding_amount"] == 0 for x in pis or []),
+          "paid and unpaid", sorted({x["outstanding_amount"] > 0 for x in pis or []}))
+    code, sr = get_list(owner, "Stock Reconciliation", ["name"])
+    check("no_stock_reconciliation", code == 200 and not sr, 0, len(sr or []))
+    code, ss = get_doc(owner, "Stock Settings", "Stock Settings")
+    check("negative_stock_off", code == 200 and not (ss or {}).get("allow_negative_stock"), 0, (ss or {}).get("allow_negative_stock") if isinstance(ss, dict) else ss)
+    names = []
+    for dt, f in (("Customer", "customer_name"), ("Supplier", "supplier_name"), ("Item", "item_name"), ("Warehouse", "name"), ("Company", "name")):
+        code, rows = get_list(owner, dt, [f])
+        names += [(dt, x[f]) for x in rows or [] if not str(x[f]).startswith("TEST") and x[f] not in ("Stores - TPG", "Work In Progress - TPG", "Finished Goods - TPG",
+                                                                                                     "Goods In Transit - TPG", "All Warehouses - TPG")]
+    check("only_fake_names", not names, "every customer, supplier, item, warehouse, company named TEST", names[:8])
+    code, us = get_list(owner, "User", ["name"], {"enabled": 1, "user_type": "System User"})
+    others = [x["name"] for x in us or [] if x["name"] != "Administrator" and not x["name"].endswith("@test.example")]
+    check("only_fake_users", code == 200 and not others, "lab.*@test.example and Administrator", others)
+    code, brands = get_list(owner, "Brand", ["name"], {"name": ["in", ["TEST PARIS", "TEST DONNA"]]})
+    check("activities_paris_and_donna", len(brands or []) == 2, 2, [x["name"] for x in brands or []])
+
+    # protections on
+    code, st = get_doc(owner, "PARIS Settings", "PARIS Settings")
+    st = st if isinstance(st, dict) else {}
+    check("access_guard_mode_enforce", st.get("access_guard_mode") == "enforce", "enforce", st.get("access_guard_mode"))
+    check("lab_owner_designated", st.get("owner_account") == USERS["owner"]["user"], USERS["owner"]["user"], st.get("owner_account"))
+    r = owner.put(f"{URL}/api/resource/User/{USERS['cashier_br2']['user']}", json={"roles": [{"role": "PARIS Cashier"}, {"role": "PARIS Branch Manager"}]}, timeout=120)
+    txt = r.text
+    check("owner_sensitive_change_needs_passkey", r.status_code in (401, 403, 417) and any(t in txt for t in ("STEP_UP", "DEVICE", "PASSKEY", "FIRST_DEVICE")),
+          "refused until his passkey is registered", f"{r.status_code} {' '.join(txt.split())[:160]}")
+    code, roles = get_list(owner, "Has Role", ["role"], {"parent": USERS["cashier_br2"]["user"], "parenttype": "User"})
+    check("cashier_br2_roles_unchanged", sorted(x["role"] for x in roles or []) == ["PARIS Cashier"], ["PARIS Cashier"], roles)
+
+    # cashiers and the branch manager: their branch only
+    for k, b in (("cashier_br1", "BR1"), ("cashier_br2", "BR2"), ("cashier_br3", "BR3"), ("manager_br1", "BR1")):
+        s = S[k]
+        code, profs = get_list(s, "POS Profile", ["name"])
+        check(f"{k}_sees_only_its_pos_profile", code == 200 and [x["name"] for x in profs or []] == [P[b]], [P[b]], (code, [x["name"] for x in profs or []]))
+        code, sales = get_list(s, "Sales Invoice", ["name", "pos_profile"])
+        mine = {x["pos_profile"] for x in sales or []}
+        check(f"{k}_sees_only_its_branch_sales", code == 200 and mine == {P[b]} and len(sales) >= 60, f"only {P[b]}", (code, len(sales or []), sorted(mine)))
+        other = "BR2" if b != "BR2" else "BR3"
+        _c, theirs = get_list(owner, "Sales Invoice", ["name"], {"pos_profile": P[other]}, limit=1)
+        code, doc = get_doc(s, "Sales Invoice", theirs[0]["name"])
+        check(f"{k}_cannot_open_another_branch_sale", code in (403, 404), "403", code)
+        code, bins = get_list(s, "Bin", ["warehouse"])
+        whs = {x["warehouse"] for x in bins or []}
+        check(f"{k}_stock_list_only_its_branch", denied(code, bins) or whs <= {W[b]}, f"only {W[b]} or refused", (code, sorted(whs)))
+        code, gl = get_list(s, "GL Entry", ["name"], limit=5)
+        check(f"{k}_no_accounts", denied(code, gl), "refused or empty", (code, len(gl or [])))
+        code, pinv = get_list(s, "Purchase Invoice", ["name"], limit=5)
+        check(f"{k}_no_purchases", denied(code, pinv), "refused or empty", (code, len(pinv or [])))
+        code, ip = get_list(s, "Item Price", ["price_list"], {"price_list": "TEST LAB Buying"}, limit=5)
+        check(f"{k}_no_buying_prices", denied(code, ip), "refused or empty", (code, len(ip or [])))
+        code, boot = call(s, "paris_erp.api.pos.bootstrap", pos_profile=P[b])
+        items = len(((boot or {}).get("message") or {}).get("items", []) or []) if code == 200 else 0
+        check(f"{k}_cashier_screen_loads_its_branch", code == 200 and items > 0, "200 with items", (code, items))
+        code, boot2 = call(s, "paris_erp.api.pos.bootstrap", pos_profile=P[other])
+        check(f"{k}_cashier_screen_refuses_another_branch", code != 200, "refused", code)
+
+    # accountant: all branches, accounts; not the cashier screen
+    code, sales = get_list(acc, "Sales Invoice", ["pos_profile"], {"docstatus": 1})
+    check("accountant_sees_all_branches", code == 200 and {x["pos_profile"] for x in sales or []} >= set(P.values()), sorted(P.values()),
+          sorted({x["pos_profile"] for x in sales or [] if x["pos_profile"]}))
+    code, gl = get_list(acc, "GL Entry", ["name"], limit=5)
+    check("accountant_reads_ledger", code == 200 and len(gl or []) > 0, ">0 rows", (code, len(gl or [])))
+    code, rep = call(acc, "frappe.desk.query_report.run", report_name="Sales Register",
+                     filters=json.dumps({"company": "TEST PARIS GROUP", "from_date": "2026-01-01", "to_date": "2026-12-31"}))
+    rows = ((rep or {}).get("message") or {}).get("result") or []
+    check("accountant_report_sales_register_has_rows", code == 200 and len(rows) > 50, ">50 rows", (code, len(rows)))
+    code, boot = call(acc, "paris_erp.api.pos.bootstrap", pos_profile=P["BR1"])
+    check("accountant_is_not_a_cashier", code != 200, "refused", code)
+    code, us = get_list(acc, "Has Role", ["parent", "role"], {"parenttype": "User"}, limit=5)
+    check("accountant_cannot_read_roles", denied(code, us), "refused or empty", (code, len(us or [])))
+
+    # stock keeper: stock and transfers; no sales, no accounts, no purchase cost
+    code, se = get_list(stock, "Stock Entry", ["name"], {"purpose": "Material Transfer"})
+    check("stock_keeper_sees_transfers", code == 200 and len(se or []) >= 3, ">=3", (code, len(se or [])))
+    code, sales = get_list(stock, "Sales Invoice", ["name"], limit=5)
+    check("stock_keeper_no_sales", denied(code, sales), "refused or empty", (code, len(sales or [])))
+    code, gl = get_list(stock, "GL Entry", ["name"], limit=5)
+    check("stock_keeper_no_accounts", denied(code, gl), "refused or empty", (code, len(gl or [])))
+    _c, one = get_list(owner, "Item", ["name"], {"variant_of": "TEST-P01"}, limit=1)
+    code, item = get_doc(stock, "Item", one[0]["name"])
+    check("stock_keeper_sees_no_purchase_cost", code == 200 and isinstance(item, dict) and "valuation_rate" not in item and "last_purchase_rate" not in item,
+          "item without cost fields", (code, sorted(k for k in (item or {}) if "rate" in k) if isinstance(item, dict) else item))
+    # the owner reads the stock report
+    code, rep = call(owner, "frappe.desk.query_report.run", report_name="Stock Balance",
+                     filters=json.dumps({"company": "TEST PARIS GROUP", "from_date": "2026-01-01", "to_date": "2026-12-31"}))
+    rows = ((rep or {}).get("message") or {}).get("result") or []
+    check("owner_report_stock_balance_has_rows", code == 200 and len(rows) > 100, ">100 rows", (code, len(rows)))
+
+
+def live_sale():
+    s = login("cashier_br1")
+    import datetime
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    r = s.post(f"{URL}/api/resource/POS Opening Entry", json={"doctype": "POS Opening Entry", "period_start_date": now, "posting_date": now[:10],
+                                                           "company": "TEST PARIS GROUP", "pos_profile": P["BR1"], "user": USERS["cashier_br1"]["user"], "docstatus": 1,
+                                                           "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500},
+                                                                               {"mode_of_payment": "TEST Card", "opening_amount": 0},
+                                                                               {"mode_of_payment": "Gift Card", "opening_amount": 0}]}, timeout=120)
+    check("cashier_br1_opens_a_shift", r.status_code == 200, 200, f"{r.status_code} {' '.join(r.text.split())[:200]}")
+    code, boot = call(s, "paris_erp.api.pos.bootstrap", pos_profile=P["BR1"])
+    items = ((boot or {}).get("message") or {}).get("items", []) or []
+    pick = next((i for i in items if (i.get("qty") or i.get("actual_qty") or i.get("stock") or 0) > 0), items[0] if items else None)
+    code_, price = (pick or {}).get("item_code"), (pick or {}).get("price") or (pick or {}).get("rate") or (pick or {}).get("price_list_rate") or 0
+    payload = {"client_uuid": str(uuid.uuid4()), "pos_profile": P["BR1"], "items": [{"item_code": code_, "qty": 1, "discount_percentage": 0}],
+               "payments": [{"mode_of_payment": "Cash", "amount": price}]}
+    code, res = call(s, "paris_erp.api.pos.submit_invoice", payload=json.dumps(payload))
+    inv = ((res or {}).get("message") or {}).get("invoice") if code == 200 else None
+    check("cashier_br1_sells_through_the_cashier_api", code == 200 and inv, "an invoice", (code, inv or json.dumps(res)[:300]))
+    print(f"LAB_LIVE_SALE {inv}", flush=True)
+
+
+def after_reset(inv):
+    owner = login("owner")
+    check("after_reset_owner_logs_in", owner.status == 200, 200, owner.status)
+    check("after_reset_cashier_logs_in", login("cashier_br1").status == 200, 200, "")
+    code, doc = get_doc(owner, "Sales Invoice", inv)
+    check("after_reset_live_sale_gone", code == 404, 404, code)
+    code, op = get_list(owner, "POS Opening Entry", ["name"])
+    check("after_reset_no_open_shift", code == 200 and not op, 0, len(op or []))
+    code, st = get_doc(owner, "PARIS Settings", "PARIS Settings")
+    st = st if isinstance(st, dict) else {}
+    check("after_reset_protections_on", st.get("access_guard_mode") == "enforce" and st.get("owner_account") == USERS["owner"]["user"], "enforce + owner",
+          (st.get("access_guard_mode"), st.get("owner_account")))
+
+
+if __name__ == "__main__":
+    what = sys.argv[1] if len(sys.argv) > 1 else "scope"
+    {"scope": scope, "live_sale": live_sale}.get(what, lambda: after_reset(sys.argv[2]))()
+    print(f"RESULT owner_lab {what}: {'PASS' if not BAD else 'FAILED ' + ', '.join(BAD)}", flush=True)
+    sys.exit(1 if BAD else 0)

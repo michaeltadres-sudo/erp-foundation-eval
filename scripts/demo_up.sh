@@ -4,6 +4,7 @@
 #   posawesome  ERPNext 16.60.0 + POS Awesome 15.36.0
 #   odoo        Odoo Community 19 POS
 #   paris       ERPNext 16.60.0 + the paris_erp app: the PARIS cashier screen /desk/paris-pos (docs/PARIS_POS_UI.md)
+#   lab         OWNER LAB (D-074): ERPNext 16.60.0 + paris_erp, the whole program on fake data, one user per role, lab/reset.sh (docs/OWNER_LAB.md)
 # Synthetic TEST data only. Nothing here talks to any PARIS system, to ETA, or to any paid service.
 # Only the web port of the running system is published (8080 or 8069); databases stay inside Docker.
 set -uo pipefail
@@ -26,7 +27,7 @@ if ! flock -n 9; then say "Another setup is already running; this one stops and 
 # Raise SETUP_REV when a fix needs an already-built system to be set up again from scratch.
 SETUP_REV=2
 READY_TAG="$TARGET@$SETUP_REV"
-case "$TARGET" in native|posawesome|odoo|paris) ;; *) fail "trial/TARGET must be native, posawesome, odoo or paris";; esac
+case "$TARGET" in native|posawesome|odoo|paris|lab) ;; *) fail "trial/TARGET must be native, posawesome, odoo, paris or lab";; esac
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
 docker info >/dev/null 2>&1 || fail "Docker is not available here"
 
@@ -40,7 +41,7 @@ if [ -f .demo_ready ] && [ "$(cat .demo_ready)" = "$READY_TAG" ]; then
     ok=no; wait_odoo && ok=yes
   else
     $COMPOSE start 2>&1 | tail -1; ok=no; wait_erp 60 && ok=yes
-    if [ "$ok" = yes ]; then
+    if [ "$ok" = yes ] && [ "$TARGET" != lab ]; then
       $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.update_password \
         --kwargs "{'user': 'cashier@test.example', 'pwd': 'Test2026pos', 'logout_all_sessions': True}" > /dev/null 2>&1 \
         && sed -i -E 's#(cashier@test.example +password: )[^ ]+#\1Test2026pos#' DEMO_LOGIN.txt && say "Cashier password set to the fixed trial password"
@@ -150,7 +151,7 @@ else
     bash scripts/posawesome_runtime.sh || { disk; fail "adding POS Awesome failed"; }
     disk
   fi
-  if [ "$TARGET" = "native" ] || [ "$TARGET" = "paris" ]; then
+  if [ "$TARGET" = "native" ] || [ "$TARGET" = "paris" ] || [ "$TARGET" = "lab" ]; then
     for app in $(repo_apps); do
       say "STEP 4 add $app from this repository to the running ERPNext"
       bash scripts/app_runtime.sh "apps/$app" "$app" || { disk; fail "adding $app failed"; }
@@ -159,6 +160,10 @@ else
   $COMPOSE exec -T backend bench --site frontend execute frappe.utils.password.get_encryption_key > /dev/null 2>&1
   $COMPOSE restart backend frontend websocket queue-short queue-long scheduler 2>&1 | tail -1
   wait_erp 60 || fail "ERPNext did not come back after restart"
+  if [ "$TARGET" = "lab" ]; then
+    say "STEP 5 OWNER LAB: fake data, users, protections, clean snapshot (lab/lab_up.sh)"
+    bash lab/lab_up.sh || { disk; fail "Owner Lab set-up failed"; }
+  else
   say "STEP 5 load TEST data"; python3 tests/erpnext_load.py > load.log 2>&1; grep -E "^RESULT|^FAILED" load.log || { tail -6 load.log | cut -c1-400; fail "loading TEST data failed"; }
   say "STEP 6 POS profile and cashier account"; python3 tests/trial_erpnext.py "$TARGET" || fail "ERPNext trial setup failed"
   if repo_apps | grep -qx paris_erp && [ "$TARGET" = "native" ]; then
@@ -167,7 +172,10 @@ else
   fi
   say "STEP 7 replace the default administrator password"
   $COMPOSE exec -T backend bench --site frontend set-admin-password "$ADMIN_PW" > /dev/null 2>&1 || fail "could not replace the administrator password"
-  if [ "$TARGET" = "native" ]; then
+  fi
+  if [ "$TARGET" = "lab" ]; then
+    :   # lab/lab_up.sh wrote DEMO_LOGIN.txt
+  elif [ "$TARGET" = "native" ]; then
     cat > DEMO_LOGIN.txt <<TXT
 SYSTEM 1 of 3: ERPNext 16 - native POS   (TEST data only)
 
