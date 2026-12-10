@@ -2787,6 +2787,28 @@ def _sec_re_rest(secret, sm2, au, tz0):
         time.sleep(max(0, 70 - (time.time() - t0)))
         em_tick()
         after = {"status": em_req(q.get("name")).get("status"), "mode": mode_now(), "restore row": bool(em_rows("emergency_restored", since))}
+        # RE07C: the deadline is real time (epoch, UTC) from the desk lowering; the emergency rows are sealed and the chain verifies; the owner's own change is
+        # no out-of-band drift; without the CI key the limit is the D-066 four hours, and the owner's desk raise ends the lowering at once
+        span = (float(q.get("active_until_ts") or 0) - t0) if q.get("active_until_ts") else None
+        bench("paris_erp.audit_chain.seal_pending", kwargs={"full": True})
+        em_names = [x.get("name") for x in audit_rows() if (x.get("creation") or "") >= since and str(x.get("event")).startswith("emergency_")
+                    and q.get("name") in str(x.get("reference_name"))]
+        sealed = all(sql("select seq from `tabPARIS Audit Seal` where `rows` like %s limit 1", [f'%"{n}"%']) for n in em_names) if em_names else False
+        chain = bench_json("paris_erp.audit_chain.verify_day")
+        drift = [x for x in em_rows("config_drift", since) if "access_guard_mode" in (x.get("details") or "")]
+        for k, v in conf.items():
+            bench("frappe.installer.update_site_config", args=[k, v if v is not None else "None"])
+        time.sleep(62)
+        EH.signed(own, pk, "POST", VERIFY, data={"otp": EH._code(secret), "purpose": "lower_mode"})
+        EH.signed(own, pk, "PUT", SETTINGS, json={"access_guard_mode": "audit", "limit_change_reason": f"TEST A2 RE07C the owner lowers from the desk again {TAG}"})
+        q2 = (sql("select name, status, duration_seconds from `tabPARIS Emergency Request` order by creation desc limit 1") or [{}])[0]
+        m2 = mode_now()
+        EH.signed(own, pk, "POST", VERIFY, data={"otp": EH._code(secret)})
+        up = EH.signed(own, pk, "PUT", SETTINGS, json={"access_guard_mode": "enforce", "limit_change_reason": f"TEST A2 RE07C the owner raises from the desk {TAG}"})
+        info(f"A2_RE07C span {span}; emergency rows {em_names}; desk raise {up.status_code} {(up.text or '')[:160]!r}")
+        res_c = {"deadline is 60 s of real time": span is not None and 50 <= span <= 75, "emergency rows sealed": sealed, "chain ok": isinstance(chain, dict) and chain.get("ok"),
+                 "drift rows for the owner's own change": len(drift), "default limit (no CI key)": (q2.get("status"), q2.get("duration_seconds"), m2),
+                 "after the owner's desk raise": (em_req(q2.get("name")).get("status"), mode_now())}
     finally:
         for k, v in conf.items():
             bench("frappe.installer.update_site_config", args=[k, v if v is not None else "None"])
@@ -2797,6 +2819,9 @@ def _sec_re_rest(secret, sm2, au, tz0):
              "request": (q.get("status"), q.get("duration_seconds"), bool(q.get("active_until_ts"))) if made else None, "alerts": alerts, "rows": rows, "after its time": after},
             {"without his passkey": "DEVICE_PROOF_REQUIRED", "desk lowering": "accepted", "mode": "audit", "requests made": 1, "request": ("Active", 60, True),
              "alerts": {u: True for u in alerts}, "rows": ["emergency_approved", "emergency_requested"], "after its time": {"status": "Restored", "mode": "enforce", "restore row": True}})
+    R.check("A2_RE07C_the_desk_lowering_deadline_is_real_time_its_rows_are_sealed_no_false_drift_four_hours_by_default_and_a_desk_raise_ends_it", res_c,
+            {"deadline is 60 s of real time": True, "emergency rows sealed": True, "chain ok": True, "drift rows for the owner's own change": 0,
+             "default limit (no CI key)": ("Active", 14400, "audit"), "after the owner's desk raise": ("Restored", "enforce")})
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
