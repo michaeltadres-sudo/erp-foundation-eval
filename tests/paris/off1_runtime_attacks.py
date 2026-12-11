@@ -54,7 +54,7 @@ try:
         email = f"off1.{n}.{TAG}@test.example"
         u = frappe.get_doc({"doctype": "User", "email": email, "first_name": "OFF1", "last_name": n, "send_welcome_email": 0, "enabled": 1})
         u.insert(ignore_permissions=True)
-        for r in ("Sales User", "Stock User"):
+        for r in ("Desk User", "PARIS Cashier"):
             if frappe.db.exists("Role", r):
                 u.add_roles(r)
         return email
