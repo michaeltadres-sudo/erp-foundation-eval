@@ -62,11 +62,16 @@ try:
     CASHIERS = {n: user(n) for n in ("c1", "c2", "c3", "c4", "c5", "c6", "other")}
     walk = customer(f"OFF1 Walk-in {TAG}", mobile())
 
+    cash = frappe.get_doc("Mode of Payment", "Cash")
+    if not any(a.company == company for a in cash.accounts):
+        cash.append("accounts", {"company": company, "default_account": frappe.db.get_value("Account", {"account_type": "Cash", "is_group": 0, "company": company}, "name")})
+        cash.save(ignore_permissions=True)
+
     def profile(n, warehouse, users):
         name = f"OFF1 POS {n} {TAG}"
         frappe.get_doc({"doctype": "POS Profile", "__newname": name, "name": name, "company": company, "customer": walk, "warehouse": warehouse,
                         "currency": frappe.db.get_value("Company", company, "default_currency"),
-                        "applicable_for_users": [{"user": u, "default": 0} for u in users]}).insert(ignore_permissions=True, ignore_mandatory=True)
+                        "payments": [{"mode_of_payment": "Cash", "default": 1}], "applicable_for_users": [{"user": u, "default": 0} for u in users]}).insert(ignore_permissions=True, ignore_mandatory=True)
         return name
 
     P1 = profile("BR1", BR1, [CASHIERS[k] for k in ("c1", "c2", "c3", "c4", "c5", "c6")])
