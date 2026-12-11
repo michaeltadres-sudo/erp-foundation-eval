@@ -315,13 +315,14 @@
    "model": "claude-opus-5-5",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.9667,
    "phase": 1,
    "after": "XF2r1r2_3",
    "round": 2,
-   "task": "INDEPENDENT REVIEW (D-072) of the seasons + SUP-PL branch after fix XF2r1r2_3. Do not change code. Confirm the export_query fix against Frappe 16.60.2 source, and that the paris-features run on the branch head is green with the F1/F2 runtime attacks actually executed (count CHECK lines). Write docs/reviews/RF2_final.md with a verdict PASS / PASS WITH FIXES / FAIL. Severity rule (D-093) applies. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the seasons + SUP-PL branch after fix XF2r1r2_3. Do not change code. Confirm the export_query fix against Frappe 16.60.2 source, and that the paris-features run on the branch head is green with the F1/F2 runtime attacks actually executed (count CHECK lines). Write docs/reviews/RF2_final.md with a verdict PASS / PASS WITH FIXES / FAIL. Severity rule (D-093) applies. Commit and push.",
+   "last_run": "2026-12-11T15:02:51Z"
   },
   {
    "id": "B1",
