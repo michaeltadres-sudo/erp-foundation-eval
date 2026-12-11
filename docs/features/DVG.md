@@ -57,9 +57,9 @@ of who reads the documents, a separate decision; their history would then join `
   no version, no Version name and no marker in getdoc / get_docinfo / get_activity_timeline / every other whitelisted getter of
   frappe.desk.form.load / activity / utils that takes a doctype and a name (System Manager, accountant, Administrator); the route guard refuses
   11 route forms for the System Manager and for Administrator; Administrator's lists and count empty; the hook refuses and has no objection to a
-  Customer row; shares refused (Administrator, a DocShare insert, the owner too) with a Customer share as the positive control; the 11 other doctypes
+  Customer row; shares refused (Administrator and a DocShare insert by the guard `[VERSION_HISTORY]`; the owner's attempt by Frappe's own share permission on Version) with a Customer share as the positive control; the 11 other doctypes
   decided as above.
-  The first run (commit b1a46de, tests only) failed on every leak check; the run with the guard is green.
+  The first run (commit b1a46de, tests only) failed on every leak check; the run with the guard is green (run 48822383940: 79 checks, 0 failed).
 - `tests/paris/test_version_guard.py` (pure, no Frappe): the route guard's reading of 10 route forms for 3 users, the owner and Customer requests
   left alone, the bootstrap (Administrator before a designation), the query condition, the hook, the docinfo / timeline scrub.
 
