@@ -55,7 +55,7 @@ def decide(user, action, default_roles, branch=None):
     return "Grant" if set(frappe.get_roles(user)) & set(default_roles) else "Block"
 
 
-def require(action, default_roles, what, branch=None, reference=None, user=None):
+def require(action, default_roles, what, branch=None, reference=None, user=None, code="NOT_ALLOWED"):
     user = user or frappe.session.user
     d = decide(user, action, default_roles, branch)
     if d == "Grant":
@@ -72,7 +72,8 @@ def require(action, default_roles, what, branch=None, reference=None, user=None)
                      title=_("PARIS permissions"))
     audit_log.defer("permission_refused", reference[0] if reference else None, reference[1] if reference else None, reason=what,
                     details={"action": action, "branch": branch, "user": user})
-    frappe.throw(_("[NOT_ALLOWED] {0}: you do not have this permission (the owner can give it).").format(what), frappe.PermissionError,
+    # code: a feature that refused with its own code before D-097 keeps it, so its old attack tests stay as they were (D-072)
+    frappe.throw(_("[{0}] {1}: you do not have this permission (the owner can give it).").format(code, what), frappe.PermissionError,
                  title=_("PARIS permissions"))
 
 
