@@ -3,7 +3,7 @@ name: paris-features
 # token has no `workflows` permission), so this workflow DISCOVERS their tests by name and needs no edit per feature:
 #   unit     every tests/paris/test_*.py (pure Python, no Frappe)
 #   runtime  pinned ERPNext 16.60.0 + paris_erp installed at runtime (same setup as paris-erp.yml), then every
-#            tests/paris/*_runtime_attacks.py and tests/paris/f[0-9]*_runtime*.py piped into `bench console`; each prints
+#            tests/paris/*_runtime_attacks.py and tests/paris/f[0-9]*_runtime*.py executed as one module in `bench console`; each prints
 #            CHECK <suite> <name>=PASS|FAIL lines; any failed CHECK, a script error, or a script that prints no CHECK fails the job.
 # The full paris-audit regression (3 h+) is NOT run per feature; it runs before a feature is merged into paris-lab.
 # Synthetic TEST data only; nothing here talks to any PARIS system or to a paid service.
@@ -95,7 +95,10 @@ jobs:
           bad=0
           while read -r f; do
             echo "::group::$f"
-            rc=0; $COMPOSE exec -T backend bench --site frontend console < "$f" > /tmp/rt.log 2>&1 || rc=$?
+            # whole file executed as one module (piping it line by line into IPython breaks function scopes)
+            cid=$($COMPOSE ps -q backend | head -1); docker cp "$f" "$cid:/tmp/rt_script.py"
+            rc=0; echo "exec(compile(open('/tmp/rt_script.py').read(), '/tmp/rt_script.py', 'exec'), {'__name__': '__main__'})" \
+              | $COMPOSE exec -T backend bench --site frontend console > /tmp/rt.log 2>&1 || rc=$?
             grep -E "^CHECK |Traceback|Error" /tmp/rt.log | head -300
             echo "::endgroup::"
             n=$(grep -c "^CHECK " /tmp/rt.log || true); nf=$(grep -c "=${FW}" /tmp/rt.log || true); tb=$(grep -c "Traceback" /tmp/rt.log || true)
