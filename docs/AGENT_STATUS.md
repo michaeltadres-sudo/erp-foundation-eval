@@ -13,6 +13,7 @@ Done
 Left / not tested
 - F13 / F31 adapters (absent on this base) not run; only "غير متاح" is tested.
 - No other company in the runtime test; no desk page.
+- No Fable design/diff review was run on F30 (read-only feature; weekly usage was short). The queue's independent review R-F30 still runs.
 - Open for Michael: open balance and claims are behind the margin permission (money view); a person outside the chain-wide roles (e.g. a purchase manager) cannot be given the scorecard (deny-by-default branch rule).
 
 Merge notes
