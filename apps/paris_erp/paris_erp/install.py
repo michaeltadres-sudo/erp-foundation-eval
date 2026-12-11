@@ -29,6 +29,7 @@ def ensure_custom_fields():
 
 # Owner decisions D-025 #5 (1,500: a PROPOSED default) and #7.
 LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "setup_load_mode_days": 14, "mutual_approval_window_days": 7}
+LIMIT_DEFAULTS.update({"supplier_price_alert_percent": 5, "supplier_price_require_approval": 0, "supplier_credit_note_days": 14})     # F13 (D-083)
 
 
 def ensure_settings_default():

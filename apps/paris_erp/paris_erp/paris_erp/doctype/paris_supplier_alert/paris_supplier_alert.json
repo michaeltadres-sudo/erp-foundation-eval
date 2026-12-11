@@ -1,0 +1,400 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-11 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Supplier Alert",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "is_submittable": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "title_field": "supplier",
+ "description": "F13 (D-083) تنبيهات الموردين: a purchase line whose price changed against the last purchase from that supplier, and a return to a supplier still awaiting its credit note. Written by the server only; nobody writes, changes, deletes or shares a row. Prices for who sees purchase cost only; a branch manager (by the owner's rule) sees his branch's returns without value.",
+ "field_order": [
+  "kind",
+  "status",
+  "supplier",
+  "item_code",
+  "basis",
+  "compared_in",
+  "branch",
+  "document_type",
+  "document_name",
+  "document_row",
+  "last_document_type",
+  "last_document_name",
+  "stock_qty",
+  "posted",
+  "made_by",
+  "changed_by",
+  "approved_by",
+  "approved_on",
+  "approval_reason",
+  "return_receipt",
+  "return_date",
+  "age_days",
+  "credit_voucher_type",
+  "credit_voucher_name",
+  "resolved_by",
+  "resolution_reason",
+  "figures_section",
+  "old_rate",
+  "new_rate",
+  "difference",
+  "difference_percent",
+  "qty_impact",
+  "value",
+  "matched",
+  "remaining",
+  "keys_section",
+  "fingerprint",
+  "alert_key",
+  "claim_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind / النوع",
+   "read_only": 1,
+   "options": "Price Change\nLanded Cost\nAwaiting Credit Note",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "read_only": 1,
+   "options": "Open\nApproved\nSuperseded\nCleared\nCancelled\nResolved",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier / المورد",
+   "read_only": 1,
+   "options": "Supplier",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item / الصنف",
+   "read_only": 1,
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "basis",
+   "fieldtype": "Data",
+   "label": "Compared with / مقارنة بـ",
+   "read_only": 1
+  },
+  {
+   "fieldname": "compared_in",
+   "fieldtype": "Data",
+   "label": "Compared in / العملة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "read_only": 1,
+   "options": "Warehouse",
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "document_type",
+   "fieldtype": "Link",
+   "label": "Document type",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "document_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Document / المستند",
+   "read_only": 1,
+   "options": "document_type",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "document_row",
+   "fieldtype": "Data",
+   "label": "Document row",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_document_type",
+   "fieldtype": "Link",
+   "label": "Last purchase type",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "last_document_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Last purchase / آخر شراء",
+   "read_only": 1,
+   "options": "last_document_type"
+  },
+  {
+   "fieldname": "stock_qty",
+   "fieldtype": "Float",
+   "label": "Qty in stock unit / الكمية",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posted",
+   "fieldtype": "Check",
+   "label": "Posted / اترحل",
+   "read_only": 1
+  },
+  {
+   "fieldname": "made_by",
+   "fieldtype": "Link",
+   "label": "Made by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "changed_by",
+   "fieldtype": "Link",
+   "label": "Last changed by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by / وافق",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_reason",
+   "fieldtype": "Small Text",
+   "label": "Approval reason / سبب الموافقة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_receipt",
+   "fieldtype": "Link",
+   "label": "Return / المرتجع",
+   "read_only": 1,
+   "options": "Purchase Receipt",
+   "search_index": 1
+  },
+  {
+   "fieldname": "return_date",
+   "fieldtype": "Date",
+   "label": "Returned on / تاريخ المرتجع",
+   "read_only": 1
+  },
+  {
+   "fieldname": "age_days",
+   "fieldtype": "Int",
+   "label": "Days waiting / أيام الانتظار",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credit_voucher_type",
+   "fieldtype": "Link",
+   "label": "Credit note type",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "credit_voucher_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Credit note / الإشعار الدائن",
+   "read_only": 1,
+   "options": "credit_voucher_type"
+  },
+  {
+   "fieldname": "resolved_by",
+   "fieldtype": "Link",
+   "label": "Matched by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "resolution_reason",
+   "fieldtype": "Small Text",
+   "label": "Match reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "figures_section",
+   "fieldtype": "Section Break",
+   "label": "Figures / الأرقام",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "old_rate",
+   "fieldtype": "Currency",
+   "label": "Old rate / السعر القديم",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "new_rate",
+   "fieldtype": "Currency",
+   "label": "New rate / السعر الجديد",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "label": "Difference / الفرق",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "difference_percent",
+   "fieldtype": "Percent",
+   "label": "Difference % / نسبة الفرق",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "qty_impact",
+   "fieldtype": "Currency",
+   "label": "Qty impact / أثر الكمية",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Currency",
+   "label": "Return value / قيمة المرتجع",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "matched",
+   "fieldtype": "Currency",
+   "label": "Covered by debit notes",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "remaining",
+   "fieldtype": "Currency",
+   "label": "Awaiting / المتبقي",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "keys_section",
+   "fieldtype": "Section Break",
+   "label": "Keys"
+  },
+  {
+   "fieldname": "fingerprint",
+   "fieldtype": "Data",
+   "label": "Fingerprint",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alert_key",
+   "fieldtype": "Data",
+   "label": "Alert key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "claim_key",
+   "fieldtype": "Data",
+   "label": "Credit note claimed",
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1
+  },
+  {
+   "role": "Purchase User",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Purchase User",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "track_changes": 0,
+ "in_create": 1,
+ "read_only": 1
+}

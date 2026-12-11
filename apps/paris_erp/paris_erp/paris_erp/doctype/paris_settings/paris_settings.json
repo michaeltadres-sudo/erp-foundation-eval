@@ -15,6 +15,10 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "supplier_watch_section",
+  "supplier_price_alert_percent",
+  "supplier_price_require_approval",
+  "supplier_credit_note_days",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +103,35 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "supplier_watch_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier price alert and returns awaiting a credit note (F13)"
+  },
+  {
+   "fieldname": "supplier_price_alert_percent",
+   "fieldtype": "Float",
+   "label": "Supplier price change alert (%)",
+   "default": "5",
+   "permlevel": 1,
+   "description": "D-083 (F13): a purchase line whose price per stock unit (company currency, net of discounts) differs from the last purchase from the same supplier by more than this percent is flagged and listed for the owner. 0 to 100. Owner only; a new reason each change, logged."
+  },
+  {
+   "fieldname": "supplier_price_require_approval",
+   "fieldtype": "Check",
+   "label": "Supplier price change needs the owner's approval before posting",
+   "default": "0",
+   "permlevel": 1,
+   "description": "D-083 (F13): off (default): a price change never blocks posting, it is only flagged and listed. On: a purchase invoice / receipt (or a landed cost voucher) with an unapproved price change cannot be submitted by any route. Owner only; a new reason each change, logged."
+  },
+  {
+   "fieldname": "supplier_credit_note_days",
+   "fieldtype": "Int",
+   "label": "Days before a supplier return without a credit note is listed",
+   "default": "14",
+   "permlevel": 1,
+   "description": "D-083 (F13): goods returned to a supplier with no debit / credit note after this many days appear in the 'awaiting credit note' list and the owner's alerts. 1 to 365. Owner only; a new reason each change, logged."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +152,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

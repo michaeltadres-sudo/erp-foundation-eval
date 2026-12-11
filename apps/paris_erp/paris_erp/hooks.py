@@ -241,3 +241,23 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F13 (D-083) supplier price change alert and returns awaiting a credit note (paris_erp.supplier_watch): APPENDED to what is above, so the
+# existing guards (branch.guard_stock_document on a Purchase Receipt) still run first
+for _dt, _evs in (("Purchase Invoice", ("validate", "before_submit", "on_submit", "on_cancel", "on_trash")),
+                  ("Purchase Receipt", ("validate", "before_submit", "on_submit", "on_cancel", "on_trash")),
+                  ("Landed Cost Voucher", ("validate", "before_submit"))):
+    for _ev in _evs:
+        _fn = {"validate": "doc_validate", "before_submit": "doc_before_submit", "on_submit": "doc_on_submit"}.get(_ev, "doc_closed")
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [f"paris_erp.supplier_watch.{_fn}"]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_watch.guard_share"]
+permission_query_conditions["PARIS Supplier Alert"] = "paris_erp.supplier_watch.query_conditions"
+has_permission["PARIS Supplier Alert"] = "paris_erp.supplier_watch.has_permission"
+before_request.append("paris_erp.supplier_watch.before_request")
+auth_hooks.append("paris_erp.supplier_watch.after_auth")
+after_request.append("paris_erp.supplier_watch.flush_pending")
+if "paris_erp.permission_rules.flush_asks" not in after_request:          # D-097 (as in F9 / F10 / F15): the owner's alerts of [ASK_OWNER]
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+scheduler_events["cron"].setdefault("40 7 * * *", []).append("paris_erp.supplier_watch.scheduled")
+ignore_links_on_delete.append("PARIS Supplier Alert")       # its rows point at the purchase document; a draft is still deleted (its rows close)

@@ -8,6 +8,9 @@ from paris_erp import limits
 class PARISSettings(Document):
     def validate(self):
         limits.validate_settings(self)
+        from paris_erp import supplier_watch
+
+        supplier_watch.validate_settings(self)      # F13 (D-083): the supplier alert settings are the owner's
 
     def on_update(self):
         limits.on_update_settings(self)
