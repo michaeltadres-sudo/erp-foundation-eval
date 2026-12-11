@@ -1235,7 +1235,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-086 DAMAGED / DEFECTIVE GOODS. Record a damaged or defective piece with a mandatory photo, reason (factory defect, store damage, customer return defect, theft found), branch and supplier; it moves to a 'damaged' warehouse (no longer sellable). The owner decides per lot: claim from supplier (goes into supplier settlement F14 and returns-awaiting-credit F13 if present), sell as defective at a set price, or write off (step-up, logged, posted to a loss account). Monthly damaged report per branch, reason and supplier.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
