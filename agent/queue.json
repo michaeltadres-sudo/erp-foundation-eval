@@ -250,12 +250,44 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.2668,
+   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels_r1.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs). This is re-review round 1: also confirm each finding of docs/reviews/RF3_labels.md is fixed.",
+   "phase": 1,
+   "round": 1,
+   "last_run": "2026-12-11T13:28:57Z"
+  },
+  {
+   "id": "XF3r1_2",
+   "branch": "paris-f-labels",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "phase": 1,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels_r1.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs). This is re-review round 1: also confirm each finding of docs/reviews/RF3_labels.md is fixed.",
+   "round": 2,
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RF3_labels_r1.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RF3r1r2",
+   "branch": "paris-f-labels",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels_r1_r2.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs). This is re-review round 1: also confirm each finding of docs/reviews/RF3_labels.md is fixed. This is re-review round 2: also confirm each finding of docs/reviews/RF3_labels_r1.md is fixed.",
    "phase": 1,
-   "round": 1
+   "round": 2
   },
   {
    "id": "XF2r1r2_3",
