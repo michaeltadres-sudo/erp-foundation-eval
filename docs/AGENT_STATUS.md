@@ -65,3 +65,16 @@ Left (for the F1 fix task, then a new review)
 - `supplier_claim.py` SQL and `cost_census` with the new words are unverified: the census may list new unclassified ERPNext functions (A2_I09) that need classifying.
 - Not built: claim snapshots (owner-only record), compensation Agreed/Rejected doctype and screen, count-as-Stock-Entry screen, opening-lot reconstruction, tie-out check (FT-27), runtime FT tests, supplier-claim access tests by every route (FT-26), FIFO/negative-stock checks (FT-01, FT-02, FT-12).
 - RF1 m1 (season_required switch logged with reason), m4 (open POS Invoices not in the season report), m5 (trailing newline) not done. A fresh review (D-072) of F1 and F2 is needed.
+
+## RF2 (D-072): independent review of F2 SUP-PL + RF1 fixes — verdict FAIL (`docs/reviews/RF2_suppl.md`); no code changed
+Done
+- Reviewed `bc8aa1f..68545d0`. CI on 68545d0: paris-erp and paris-pos-api green (app installs; RF1 B1 proven fixed). paris-audit static job RED: `no_sql_built_from_variable_text=FAIL` on `paris_season_sell_through.py:23,27` (PASS on base; already red on F1, missed by RF1); its integration job was still running (more than 3 h) at review time.
+- RF1 B1, B2, M2, M3, M4, m2, m3 fixed. RF1 M1 (runtime tests in CI) is still open.
+- Local: the three new unit files give 76 passed (pure Python, none in CI).
+Left (for the F2 fix task, then a new review)
+- B1: rewrite the season report SQL as static text (no allow-list) and get the gate green.
+- B2: Stock Reconciliation SLEs (actual_qty 0, absolute qty_after_transaction) crash the claim report (`count: quantity must not be zero`).
+- M1: claim prices ignore conversion_factor (UOM ≠ stock UOM).
+- M2: loader mis-maps real SLE shapes: `is_opening` is a Select ("No" is truthy); branching on stock_entry_type, not purpose (custom transfer types dropped); internal DN target-warehouse leg read as a return (lots lost); returns with no detail link dropped.
+- M3: F2 access is tested only by text search; add unit files to the CI pytest line plus an F2 runtime attack set (needs `workflows` permission or Michael).
+- Minor m1–m9 in the review (record the reason for the edit to `test_events_from_ledger_rows`; a dead assertion; the price-drop season filter; no compensation record yet, which risks a double claim; PR number shown as the invoice; scale; item-season audit; quote the census output).
