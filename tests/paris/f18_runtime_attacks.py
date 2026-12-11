@@ -255,7 +255,7 @@ def _run(T, OW, clock, stock_transfer, rules):
     check("setup_stock_and_sales", lambda: (actual(I1, W1) == 60 and actual(I1, W2) == 1, f"{actual(I1, W1)} {actual(I1, W2)}"))
 
     # ---------------------------------------------------------------- run 1: the analysis on real data
-    check("cashier_cannot_run", lambda: as_user(U["cashier"], lambda: refused(lambda: T.run_now(), "NOT_ALLOWED")))
+    check("cashier_cannot_run", lambda: as_user(U["cashier"], lambda: refused(lambda: T.run_now())))       # refused by the role gate first
     check("branch_manager_cannot_run", lambda: as_user(U["mgr1"], lambda: refused(lambda: T.run_now(), "NOT_ALLOWED")))
     r1 = as_user(OWNER, lambda: T.run_now())
     R1 = r1["run_id"]
@@ -344,7 +344,7 @@ def _run(T, OW, clock, stock_transfer, rules):
     check("nobody_sets_a_rule_but_the_owner", lambda: refused(lambda: rule(U["sysmgr"], U["mgr1"], "TRS-VIEW", "Grant"), "OWNER_ONLY"))
 
     # ---------------------------------------------------------------- approval
-    check("cashier_cannot_approve", lambda: as_user(U["cashier"], lambda: refused(lambda: T.approve([L1]), "NOT_ALLOWED")))
+    check("cashier_cannot_approve", lambda: as_user(U["cashier"], lambda: refused(lambda: T.approve([L1]))))   # refused by the role gate first
     check("branch_manager_cannot_approve", lambda: as_user(U["mgr1"], lambda: refused(lambda: T.approve([L1]), "NOT_ALLOWED")))
     rules.append(rule(OWNER, U["mgr2"], "TRS-APPROVE", "Grant"))
     check("allowed_manager_cannot_approve_a_line_leaving_another_branch", lambda: as_user(U["mgr2"], lambda: refused(lambda: T.approve([L1]), "NOT_ALLOWED")))
@@ -371,7 +371,7 @@ def _run(T, OW, clock, stock_transfer, rules):
     check("edit_after_approval_refused_administrator", lambda: refused(lambda: frappe.client.set_value(DT, L1, "status", "Open"), "TRS_LOCKED"))
     check("status_unchanged_after_the_refused_edits", lambda: (frappe.db.get_value(DT, L1, "status") == "Approved" and frappe.db.get_value(DT, L1, "qty") == 11, ""))
     check("delete_refused", lambda: refused(lambda: frappe.delete_doc(DT, L1), "TRS_LOCKED"))
-    check("rename_refused", lambda: raises(lambda: frappe.rename_doc(DT, L1, f"F18-{TAG}")))
+    check("rename_refused", lambda: raises(lambda: frappe.rename_doc(DT, L1, f"F18-{TAG}"), "TRS_LOCKED"))
     check("client_insert_refused", lambda: as_user(OWNER, lambda: refused(lambda: frappe.client.insert(
         {"doctype": DT, "item_code": I3, "from_branch": W1, "to_branch": W2, "qty": 2, "status": "Open"}))))
     check("administrator_insert_refused", lambda: refused(lambda: frappe.get_doc({"doctype": DT, "item_code": I3, "from_branch": W1, "to_branch": W2,
