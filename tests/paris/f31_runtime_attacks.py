@@ -229,10 +229,13 @@ def via_hooks(user, path, method="GET", fd=None):
     from werkzeug.wrappers import Request
     old = (getattr(frappe.local, "request", None), frappe.local.form_dict, getattr(frappe.local, "request_ip", None))
     frappe.local.request = Request(EnvironBuilder(path=path, method=method).get_environ())
-    frappe.local.form_dict = frappe._dict(fd or {})
     frappe.local.request_ip = "127.0.0.1"
+
+    def go():
+        frappe.local.form_dict = frappe._dict(fd or {})        # after frappe.set_user, which empties form_dict
+        return [frappe.get_attr(h)() for h in frappe.get_hooks("before_request")]
     try:
-        return as_user(user, lambda: [frappe.get_attr(h)() for h in frappe.get_hooks("before_request")])
+        return as_user(user, go)
     finally:
         frappe.local.request, frappe.local.form_dict, frappe.local.request_ip = old
 
@@ -288,7 +291,8 @@ def _run(rules, raw_had):
     WA, WB, DA, DB, DX = (make_warehouse(k) for k in ("WA", "WB", "DA", "DB", "DX"))
     U = {"acc": make_user("acc", ["Accounts Manager"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"]), "plain": make_user("plain", []),
-         "owner_t": make_user("ownr", ["System Manager"]), "sm": make_user("sm", ["Stock Manager"])}
+         "owner_t": make_user("ownr", ["System Manager"]), "sm": make_user("sm", ["Stock Manager"]),
+         "seller": make_user("sell", ["Accounts Manager", "Accounts User", "Sales User"])}
     PA = make_profile("PA", WA, [U["cashier"], U["mgr_a"]], cust)
     PB = make_profile("PB", WB, [U["mgr_b"]], cust)
     group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
@@ -441,7 +445,8 @@ def _run(rules, raw_had):
             frappe.db.rollback()
         return (any(r.get("name") == L1 for r in rows) and not any(flt(r.get("value")) or r.get("seal") for r in rows), str(rows)[:240])
     check("scope_stock_manager_get_list_no_value_no_seal", sm_values)
-    check("scope_stock_manager_no_value_level", lambda: (1 not in frappe.get_meta(DT).get_permlevel_access("read", roles=["Stock Manager"]), ""))
+    check("scope_stock_manager_no_value_level", lambda: (not any(p.role == "Stock Manager" and p.permlevel == 1 and p.read
+                                                                for p in frappe.get_meta(DT).permissions), ""))
     check("scope_accountant_get_list_value_positive_control", lambda: (lambda rows: (any(r.name == L1 and abs(flt(r.value) - 150) < 0.01 for r in rows), ""))(
         as_user(U["acc"], lambda: frappe.get_list(DT, fields=["name", "value"], limit_page_length=0))))
     check("scope_cashier_refused", lambda: refused(lambda: lots_of(U["cashier"]), "NOT_ALLOWED"))
@@ -706,21 +711,22 @@ def _run(rules, raw_had):
     check("sale_more_than_the_lot_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, qty=3), "DMG_LOT_SALE")))
     frappe.db.rollback()
     i2_da = actual(I2, DA)
-    S_A = as_user(U["acc"], lambda: sale(DA, L2, qty=2))
-    S_B = as_user(U["acc"], lambda: sale(DA, L2, qty=2))         # two drafts for the same lot: each fits alone
+    # the positive sale by a chain-wide seller (Accounts User + Sales User): an Accounts Manager alone cannot read Item, which ERPNext's invoice needs
+    S_A = as_user(U["seller"], lambda: sale(DA, L2, qty=2))
+    S_B = as_user(U["seller"], lambda: sale(DA, L2, qty=2))         # two drafts for the same lot: each fits alone
     frappe.db.commit()
     def submit_si(name):
         d = frappe.get_doc("Sales Invoice", name)
         d.flags.ignore_permissions = True
         d.submit()
-    as_user(U["acc"], lambda: submit_si(S_A))
+    as_user(U["seller"], lambda: submit_si(S_A))
     frappe.db.commit()
     check("sale_of_lot_to_sell_positive", lambda: (frappe.db.get_value("Sales Invoice", S_A, "docstatus") == 1 and actual(I2, DA) == i2_da - 2,
                                                    f"{i2_da} -> {actual(I2, DA)}"))
     check("sale_linked_to_its_lot", lambda: (frappe.db.get_value("Sales Invoice Item", {"parent": S_A}, "paris_damaged_lot") == L2 and audit_has("damaged_sold", L2), ""))
-    check("sale_second_draft_refused_at_submit", lambda: as_user(U["acc"], lambda: refused(lambda: submit_si(S_B), "DMG_LOT_SALE")))
+    check("sale_second_draft_refused_at_submit", lambda: as_user(U["seller"], lambda: refused(lambda: submit_si(S_B), "DMG_LOT_SALE")))
     frappe.db.rollback()
-    check("sale_nothing_left_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, qty=1), "DMG_LOT_SALE")))
+    check("sale_nothing_left_refused", lambda: as_user(U["seller"], lambda: refused(lambda: sale(DA, L2, qty=1), "DMG_LOT_SALE")))
     frappe.db.rollback()
     check("sale_lot_left_sealed_and_unchanged", lambda: (get(L2, "status") == "To sell as defective" and D.verify(L2)["sealed"], ""))
 
