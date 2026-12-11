@@ -127,6 +127,41 @@ def transfer(src, tgt, lines, day):
     return se.name
 
 
+def deliver(wh, lines, customer, day):
+    dn = frappe.get_doc({"doctype": "Delivery Note", "customer": customer, "company": COMPANY, "set_warehouse": wh, "set_posting_time": 1,
+                         "posting_date": str(day), "posting_time": "13:00:00", "selling_price_list": "TEST RETAIL",
+                         "items": [{"item_code": i, "qty": q, "rate": 100, "warehouse": wh} for i, q in lines]})
+    dn.insert(ignore_permissions=True)
+    dn.submit()
+    return dn.name
+
+
+def sell_return(si_name, item, qty, day):
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+    ret = make_sales_return(si_name)
+    ret.set_posting_time, ret.posting_date, ret.posting_time, ret.due_date = 1, str(day), "15:00:00", str(day)
+    ret.items = [r for r in ret.items if r.item_code == item][:1]
+    ret.items[0].qty = -qty
+    ret.insert(ignore_permissions=True)
+    ret.submit()
+    return ret.name
+
+
+def reconcile(wh, item, qty, day):
+    sr = frappe.get_doc({"doctype": "Stock Reconciliation", "company": COMPANY, "purpose": "Stock Reconciliation", "set_posting_time": 1,
+                         "posting_date": str(day), "posting_time": "10:00:00",
+                         "items": [{"item_code": item, "warehouse": wh, "qty": qty, "valuation_rate": 50}]})
+    sr.insert(ignore_permissions=True)
+    sr.submit()
+    return sr.name
+
+
+def template(key, group, attribute):
+    return frappe.get_doc({"doctype": "Item", "item_code": f"TEST-F23-T{key}-{TAG}", "item_name": f"TEST F23 T{key} {TAG}", "item_group": group,
+                           "stock_uom": "Nos", "is_stock_item": 1, "has_variants": 1, "variant_based_on": "Item Attribute",
+                           "attributes": [{"attribute": attribute}]}).insert(ignore_permissions=True).name
+
+
 def sell(wh, lines, customer, day):
     si = frappe.get_doc({"doctype": "Sales Invoice", "customer": customer, "company": COMPANY, "update_stock": 1, "set_warehouse": wh,
                          "set_posting_time": 1, "posting_date": str(day), "posting_time": "12:00:00", "due_date": str(day),
@@ -250,7 +285,7 @@ def _run(Z, OW, rules):
          "acct": make_user("acct", ["Accounts Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
     make_profile("P1", W1, [U["cashier"], U["mgr1"]], cust)
     make_profile("P2", W2, [U["mgr2"]], cust)
-    make_profile("P3", W3, [], cust)
+    P3 = make_profile("P3", W3, [], cust)
     OWNER = OW.owner_account() or "Administrator"
     frappe.db.commit()
     # day 0: stock; day 1: M sells out in W1, W2 sells some of each; day 2: W1 sells S and L, 2 L go from W1 to W2
@@ -318,6 +353,8 @@ def _run(Z, OW, rules):
         return got == {I["SBLK"]: 9, I["MBLK"]: 7, I["LBLK"]: 3} and all(isinstance(v, int) for a in alloc.values() for v in a.values()), str(got)
     check("split_whole_pieces_never_more_than_received", never_more)
     check("split_transfers_leave_the_receipt_warehouse", lambda: (bool(sp["plan"]["transfers"]) and all(t["from"] == WC for t in sp["plan"]["transfers"]), ""))
+    check("split_flags_a_source_that_is_not_a_branch", lambda: (all(t.get("source_is_branch") is False for t in sp["plan"]["transfers"])
+                                                                and "SZC_SOURCE_NOT_BRANCH" in sp["plan"].get("notes", []), str(sp["plan"].get("notes"))))
     check("split_has_a_hash", lambda: (len(sp.get("plan_hash") or "") == 64, ""))
     check("no_cost_or_price_in_the_split", lambda: (not money_keys(sp), str(money_keys(sp))))
     check("split_unknown_receipt_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.get_split(f"NO-SUCH-PR-{TAG}")), "SZC_NOT_FOUND"))
@@ -339,6 +376,97 @@ def _run(Z, OW, rules):
         return list(methods or []) == ["POST"], str(methods)
     check("approve_is_post_only", post_only)
     check("plan_logic_marks_a_second_approval", lambda: (SL.approval_problem(sp["plan"], sp["plan_hash"], True, {}, True) == "SZC_DONE", ""))
+
+    # ---------------------------------------------------------------- Fable review (11 Dec): per model, same-day stock-out, return, cancel,
+    # delivery note, reconciliation, the Item Group tree, paging, disabled items, argument shapes, pending POS invoices (a separate group in W3)
+    E0, E1, E2, E3, E4 = (add_days(today, -n) for n in (10, 8, 7, 5, 3))
+    PG = frappe.get_doc({"doctype": "Item Group", "item_group_name": f"F23 PG {TAG}", "parent_item_group": "All Item Groups", "is_group": 1}).insert(ignore_permissions=True).name
+    G2 = frappe.get_doc({"doctype": "Item Group", "item_group_name": f"F23 G2 {TAG}", "parent_item_group": PG, "is_group": 0}).insert(ignore_permissions=True).name
+    TA, TB = template("A", G2, SA), template("B", G2, SA)
+    V = {}
+    for t, key, sizes in ((TA, "A", ("S", "M", "L")), (TB, "B", ("S", "M"))):
+        for sz in sizes:
+            code = f"TEST-F23-{key}{sz}-{TAG}"
+            frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "variant_of": t, "item_group": G2, "stock_uom": "Nos", "is_stock_item": 1,
+                            "valuation_rate": 50, "attributes": [{"attribute": SA, "attribute_value": sz}]}).insert(ignore_permissions=True)
+            V[key + sz] = code
+    receive(W3, [(V["AS"], 6), (V["AM"], 2), (V["BM"], 5)], E0)
+    si1 = sell(W3, [(V["AM"], 2), (V["AS"], 1)], cust, E1)
+    reconcile(W3, V["BS"], 4, E1)
+    sell(W3, [(V["AS"], 1), (V["BS"], 1)], cust, E2)
+    si_c = sell(W3, [(V["AS"], 1)], cust, E2)
+    frappe.get_doc("Sales Invoice", si_c).cancel()
+    receive(W3, [(V["AL"], 3)], E3)
+    sell(W3, [(V["AL"], 3)], cust, E3)
+    deliver(W3, [(V["AS"], 1)], cust, E4)
+    sell_return(si1, V["AS"], 1, E4)
+    frappe.db.commit()
+    ga = as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TA))["rows"]
+    gb = as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TB))["rows"]
+    g2 = as_user(OWNER, lambda: Z.get_curve(item_group=G2))["rows"]
+    a_s, a_m, a_l, b_s = row(ga, W3, "S"), row(ga, W3, "M"), row(ga, W3, "L"), row(gb, W3, "S")
+    _info(f"model A {[(x['key'], x['sales'], x['returned'], x['closing'], x['stockout_date'], x['others_sold_while_out']) for x in ga]}")
+    check("curve_customer_return_lowers_sold", lambda: (a_s and (a_s["sales"], a_s["returned"], a_s["sold"], a_s["closing"]) == (3, 1, 2, 4), str(a_s)[:300]))
+    check("cancelled_invoice_is_in_the_ledger_positive_control", lambda: (frappe.db.count("Stock Ledger Entry", {"voucher_no": si_c, "is_cancelled": 1}) > 0, si_c))
+    check("curve_cancelled_invoice_not_counted", lambda: (a_s and a_m and a_s["sales"] == 3 and a_m["others_sold_while_out"] == 5, str(a_m)[:300]))
+    e4 = as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TA, from_date=str(E4), to_date=str(E4)))["rows"]
+    check("curve_delivery_note_is_a_sale", lambda: (row(e4, W3, "S") and (row(e4, W3, "S")["sales"], row(e4, W3, "S")["returned"]) == (1, 1), str(row(e4, W3, "S"))[:300]))
+    check("curve_reconciliation_counts_as_available", lambda: (b_s and (b_s["adjust_in"], b_s["available"], b_s["sold"], b_s["closing"]) == (4, 4, 1, 3)
+                                                              and abs(b_s["sell_through"] - 0.25) < 1e-6, str(b_s)[:300]))
+    check("curve_stockout_per_model_and_size", lambda: (row(g2, W3, "M") and row(g2, W3, "M")["closing"] == 5 and row(g2, W3, "M")["stockout_date"] == str(E1)
+                                                        and row(g2, W3, "M")["flag"] == "early_out", str(row(g2, W3, "M"))[:300]))
+    check("curve_same_day_receipt_and_sell_out_is_a_stockout", lambda: (a_l and a_l["stockout_date"] == str(E3) and a_l["lost_estimate"] == 3
+                                                                        and a_l["flag"] == "early_out", str(a_l)[:300]))
+    check("curve_lost_estimate_capped_at_sold", lambda: (all(x["lost_estimate"] <= x["sold"] + 1e-9 for x in g2 + ga + gb + rows), ""))
+    tree = as_user(OWNER, lambda: Z.get_curve(item_group=PG))["rows"]
+    check("curve_item_group_tree", lambda: (bool(tree) and {x["group"] for x in tree} == {PG} and row(tree, W3, "M") is not None
+                                            and row(tree, W3, "M")["closing"] == 5, str(sorted({x["group"] for x in tree}))))
+    check("curve_leaf_group_positive_control", lambda: ({x["group"] for x in g2} == {G2}, ""))
+    page0 = Z.ITEM_PAGE
+    try:
+        Z.ITEM_PAGE = 1
+        paged = as_user(OWNER, lambda: Z.get_curve(item_group=G2))["rows"]
+    finally:
+        Z.ITEM_PAGE = page0
+    check("curve_pages_items_instead_of_refusing", lambda: (paged == g2 and len({x["key"] for x in paged}) == 3, f"{len(paged)} {len(g2)}"))
+    frappe.db.set_value("Item", V["AL"], "disabled", 1, update_modified=False)
+    try:
+        dis = as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TA))["rows"]
+    finally:
+        frappe.db.set_value("Item", V["AL"], "disabled", 0, update_modified=False)
+    check("curve_keeps_disabled_items_history", lambda: (row(dis, W3, "L") is not None and row(dis, W3, "L")["sold"] == 3, ""))
+    for arg in ("item_group", "season", "model", "branch"):
+        check(f"curve_{arg}_list_refused", lambda arg=arg: raises(lambda: as_user(OWNER, lambda: Z.get_curve(**{arg: ["like", "%"]})), "BAD_PAYLOAD"))
+    check("curve_dict_arg_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.get_curve(item_group={"name": ["like", "%"]})), "BAD_PAYLOAD"))
+    check("split_list_arg_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.get_split(["like", "%"])), "BAD_PAYLOAD"))
+    check("curve_string_arg_positive_control", lambda: (bool(as_user(OWNER, lambda: Z.get_curve(item_group=str(G2)))["rows"]), ""))
+    check("pending_pos_query_runs_on_this_schema", lambda: (Z._pending_pos(sorted(V.values()), [W3], today) == [], ""))
+    def pos_sale():
+        from paris_erp import pos_guard
+        from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+        cash = get_bank_cash_account("Cash", COMPANY).get("account")
+        x = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "customer": cust, "pos_profile": P3, "is_pos": 1, "set_posting_time": 1,
+                            "posting_date": str(today), "selling_price_list": "TEST RETAIL", "update_stock": 1,
+                            "items": [{"item_code": V["BM"], "qty": 1, "rate": 100, "price_list_rate": 100, "warehouse": W3}],
+                            "payments": [{"mode_of_payment": "Cash", "amount": 100, "account": cash, "default": 1}]})
+        with pos_guard.cashier_api():
+            x.insert(ignore_permissions=True)
+            x.submit()
+        return x.name
+    try:
+        pinv = pos_sale()
+        frappe.db.commit()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        pinv = None
+        _info(f"no POS Invoice could be made in the console on this site ({_err(e)[:200]}); the pending POS read is checked on the schema only")
+    if pinv:
+        b_m = row(as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TB))["rows"], W3, "M")
+        check("pending_pos_invoice_counts_as_a_sale", lambda: (b_m and b_m["sales"] == 1 and b_m["closing"] == 4, str(b_m)[:200]))
+        frappe.db.set_value("POS Invoice", pinv, "consolidated_invoice", si1, update_modified=False)      # simulated consolidation
+        b_m2 = row(as_user(OWNER, lambda: Z.get_curve(item_group=G2, model=TB))["rows"], W3, "M")
+        check("consolidated_pos_invoice_not_counted_twice", lambda: (b_m2 and b_m2["sales"] == 0, str(b_m2)[:200]))
+        frappe.db.rollback()
 
     # ---------------------------------------------------------------- the owner's settings
     check("system_manager_cannot_change_settings", lambda: refused(lambda: save_settings(U["sysmgr"], szc_weeks=9)))
@@ -376,8 +504,20 @@ def _run(Z, OW, rules):
     check("branch_manager_refused_another_branch", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.get_curve(item_group=G, branch=W2), "NOT_ALLOWED")))
     check("branch_manager_refused_the_chain", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.get_curve(item_group=G, chain=1), "NOT_ALLOWED")))
     check("branch_manager_refused_the_split", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.get_split(PR), "NOT_ALLOWED")))
-    check("other_branch_manager_sees_none_of_w1", lambda: as_user(U["mgr2"], lambda: (
-        not [x for x in Z.get_curve(item_group=G)["rows"] if x["branch"] != W2], "")))
+    def mgr2_scope():
+        got = as_user(U["mgr2"], lambda: Z.get_curve(item_group=G))["rows"]
+        # Fable review (D-072 record): the old check passed on an empty answer; it now needs mgr2's own W2 rows first
+        return bool(got) and row(got, W2, "S") is not None and not [x for x in got if x["branch"] != W2], str(sorted({x["branch"] for x in got}))
+    check("other_branch_manager_sees_none_of_w1", mgr2_scope)
+    rbw = rule(OWNER, U["mgr1"], "SZC-VIEW", "Grant", branch=W2)
+    rules.append(rbw)
+    def branch_grant_elsewhere():
+        got = as_user(U["mgr1"], lambda: Z.get_curve(item_group=G))
+        return {x["branch"] for x in got["rows"]} == {W1} and row(got["rows"], W1, "S") is not None, str(got.get("scope"))
+    check("grant_for_a_branch_not_his_gives_nothing", branch_grant_elsewhere)
+    check("grant_for_a_branch_not_his_branch_param_refused", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.get_curve(item_group=G, branch=W2), "NOT_ALLOWED")))
+    drop_rule(OWNER, rbw)
+    rules.remove(rbw)
     rb = rule(OWNER, U["mgr1"], "SZC-VIEW", "Block")
     rules.append(rb)
     check("owner_blocks_a_branch_manager", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.get_curve(item_group=G), "NOT_ALLOWED")))
@@ -414,6 +554,50 @@ def _run(Z, OW, rules):
         if not had_owner:
             check("d036_owner_positive_control", lambda: as_user(U["owner_t"], lambda: bool(Z.get_curve(item_group=G)["rows"])))
         check("d036_branch_manager_still_sees_his_branch", lambda: as_user(U["mgr1"], lambda: {x["branch"] for x in Z.get_curve(item_group=G)["rows"]} == {W1}))
+        OWN = OW.owner_account()
+        for who in ("Administrator", U["sysmgr"]):
+            try:
+                rg = rule(OWN, who, "SZC-VIEW", "Grant")
+            except Exception as e:  # noqa: BLE001
+                _info(f"a Grant rule for {who} could not be made ({_err(e)[:160]})")
+                rg = None
+            if rg:
+                rules.append(rg)
+            key = "administrator" if who == "Administrator" else "system_manager"
+            check(f"d036_grant_to_{key}_still_refused", lambda who=who: as_user(who, lambda: refused(lambda: Z.get_curve(item_group=G, chain=1), "COMPANY_FIGURES")))
+            check(f"d036_grant_to_{key}_split_still_refused", lambda who=who: as_user(who, lambda: refused(lambda: Z.get_split(PR), "COMPANY_FIGURES")))
+            if rg:
+                drop_rule(OWN, rg)
+                rules.remove(rg)
+        check("d036_owner_sees_the_chain_positive_control", lambda: as_user(OWN, lambda: bool(Z.get_curve(item_group=G, chain=1)["rows"])))
+        # settings: the designated owner, enforce mode, his own session and a step-up
+        from paris_erp import access_control as AC
+        from paris_erp import audit_log as ALOG
+        from paris_erp import stepup as STU
+        am0, need0 = ALOG.auth_method, STU.needed
+        _info(f"access mode {AC.mode()}")
+        def owner_validate(impersonated=False):
+            doc = frappe.get_doc("PARIS Settings")
+            doc.szc_weeks = 9
+            doc.limit_change_reason = f"TEST F23 step-up check for run {TAG}"
+            def go():
+                if impersonated:
+                    frappe.session.data = frappe._dict(frappe.session.data or {}, impersonated_by=f"impersonator.{TAG}@example.com")
+                return Z.validate_settings(doc)
+            return as_user(OWN, go)
+        try:
+            if AC.mode() == "enforce":
+                ALOG.auth_method, STU.needed = (lambda: "cookie"), (lambda: True)
+                check("settings_owner_without_stepup_refused", lambda: refused(owner_validate, "STEP_UP_REQUIRED"))
+                STU.needed = lambda: False
+                check("settings_impersonated_owner_refused", lambda: refused(lambda: owner_validate(True), "OWNER_ONLY"))
+            else:
+                _out("settings_stepup_needs_enforce_mode", False, f"mode {AC.mode()}")
+        finally:
+            ALOG.auth_method, STU.needed = am0, need0
+            frappe.db.rollback()
+        check("settings_owner_himself_positive_control", lambda: save_settings(OWN, szc_weeks=11))
+        frappe.db.commit()
     finally:
         if not had_owner:
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)

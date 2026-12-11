@@ -135,8 +135,9 @@ def test_size_that_ran_out_early_while_others_kept_selling():
     assert m["others_sold_while_out"] == 4         # S 3 and L 1 on day 10
     assert m["flag"] == "early_out"
     assert m["days_in_stock"] == 5                 # days 0..4
-    assert m["lost_estimate"] == pytest.approx(10 / 5 * 16)
-    assert m["demand"] == pytest.approx(10 + 32)
+    # Fable review finding 1 (D-072 record): the estimate was 10 / 5 x 16 = 32 (uncapped); it is now capped at the units sold
+    assert m["lost_estimate"] == pytest.approx(min(10 / 5 * 16, 10))
+    assert m["demand"] == pytest.approx(10 + 10)
 
 
 def test_no_early_flag_when_nothing_else_sold_after_the_stockout():
@@ -301,9 +302,10 @@ def test_weights_fall_back_from_size_to_category_to_equal():
     w, basis = L.weights_for({"group": "Shirts", "season": "Summer 2026", "size": "S"}, cur, ["W1", "W2", "W3"])
     assert basis == "size" and w["W1"] == pytest.approx(5) and w.get("W2", 0) == 0
     w, basis = L.weights_for({"group": "Shirts", "season": "Winter 2027", "size": "M"}, cur, ["W1", "W2", "W3"])
-    assert basis == "size_any_season" and w["W1"] == pytest.approx(42) and w["W2"] == pytest.approx(2)
+    # Fable review finding 1 (D-072 record): W1's M demand was 42 (10 sold + 32 uncapped); with the cap it is 10 + 10
+    assert basis == "size_any_season" and w["W1"] == pytest.approx(20) and w["W2"] == pytest.approx(2)
     w, basis = L.weights_for({"group": "Shirts", "season": "Summer 2026", "size": "4XL"}, cur, ["W1", "W2"])
-    assert basis == "category" and w["W1"] == pytest.approx(5 + 42 + 1)
+    assert basis == "category" and w["W1"] == pytest.approx(5 + 20 + 1)
     w, basis = L.weights_for({"group": "Coats", "season": "Summer 2026", "size": "M"}, cur, ["W1", "W2"])
     assert basis == "equal" and w == {"W1": 1, "W2": 1}
 
@@ -331,8 +333,10 @@ def test_plan_source_branch_keeps_its_share_without_a_transfer():
     cur = L.curve(scenario(), ITEMS, d(0), d(20))
     lines = [{"item_code": "M-BLK", "qty": 44, "warehouse": "W2", "group": "Shirts", "season": "Summer 2026", "size": "M"}]
     plan = L.plan_split("PR-2", lines, cur, ["W1", "W2"], excluded=[], min_per_branch=1)
-    assert plan["lines"][0]["alloc"] == {"W1": 42, "W2": 2}
-    assert plan["transfers"] == [{"from": "W2", "to": "W1", "items": [{"item_code": "M-BLK", "qty": 42}]}]
+    # Fable review findings 1 and 5 (D-072 record): the weights were 42 : 2 (uncapped lost sales), now 20 : 2, so 44 pieces split 40 / 4;
+    # each transfer now also says whether its source is a branch (D-075 makes drafts only between branches)
+    assert plan["lines"][0]["alloc"] == {"W1": 40, "W2": 4}
+    assert plan["transfers"] == [{"from": "W2", "to": "W1", "items": [{"item_code": "M-BLK", "qty": 40}], "source_is_branch": True}]
 
 
 def test_plan_hash_changes_with_the_plan():
@@ -431,3 +435,123 @@ def test_whitelisted_reads_only_and_no_price_fields():
     for word in ("valuation_rate", "incoming_rate", "stock_value", "base_net_rate", "price_list_rate"):
         assert word not in src, word
     assert "ignore_permissions" not in src.split("def approve_split")[0]     # the reads write nothing
+
+
+# ---------------------------------------------------------------- Fable review of F23 (11 Dec): findings 1-8
+MODEL_ITEMS = {
+    "A-S": {"group": "Shirts", "season": "Summer 2026", "size": "S", "colour": "BLK", "model": "A"},
+    "A-M": {"group": "Shirts", "season": "Summer 2026", "size": "M", "colour": "BLK", "model": "A"},
+    "A-L": {"group": "Shirts", "season": "Summer 2026", "size": "L", "colour": "BLK", "model": "A"},
+    "B-S": {"group": "Shirts", "season": "Summer 2026", "size": "S", "colour": "BLK", "model": "B"},
+    "B-M": {"group": "Shirts", "season": "Summer 2026", "size": "M", "colour": "BLK", "model": "B"},
+}
+
+
+def test_f1_lost_estimate_is_capped_at_the_units_sold():
+    """A branch that sold 10 in 2 days and then sat empty 82 days had demand 420 against a steady branch's 83."""
+    rows = [ev("S-BLK", "W1", 0, 10), sale("S-BLK", "W1", 1, 5), sale("S-BLK", "W1", 2, 5), ev("S-BLK", "W2", 0, 100)]
+    rows += [sale("S-BLK", "W2", n, 1) for n in range(1, 84)]
+    out = L.curve(rows, ITEMS, d(0), d(83))
+    a, b = rows_by(out, "W1", "S"), rows_by(out, "W2", "S")
+    assert (a["sold"], a["days_in_stock"], a["days_out"]) == (10, 2, 82)
+    assert a["lost_estimate"] == 10 and a["demand"] == 20            # uncapped: 10 / 2 x 82 = 410, demand 420
+    assert b["lost_estimate"] == 0 and b["demand"] == 83
+    for r in L.curve(scenario(), ITEMS, d(0), d(20)) + out:
+        assert r["lost_estimate"] <= r["sold"] + 1e-9 and r["demand"] <= 2 * r["sold"] + 1e-9
+    w, _basis = L.weights_for({"group": "Shirts", "season": "Summer 2026", "size": "S"}, out, ["W1", "W2"])
+    alloc = L.split_line(20, w, 2)
+    assert alloc["W2"] > alloc["W1"], alloc                         # the steady branch gets more
+
+
+def test_f2_received_and_sold_out_the_same_day_is_a_stockout():
+    rows = [ev("A-S", "W1", 0, 5), ev("A-L", "W1", 2, 3, seq=1), sale("A-L", "W1", 2, 3, seq=2), sale("A-S", "W1", 4, 1)]
+    out = L.curve(rows, MODEL_ITEMS, d(0), d(10))
+    lg = rows_by(out, "W1", "L")
+    assert lg["stockout_date"] == d(2).isoformat(), lg
+    assert lg["days_out"] == 9 and lg["others_sold_while_out"] == 1 and lg["flag"] == "early_out"
+    assert lg["lost_estimate"] == 3 and lg["demand"] == 6                # its rate (3 a day, one day) capped at the 3 sold
+    # positive control: a size received and NOT sold out that day is no stock-out
+    rows2 = [ev("A-S", "W1", 0, 5), ev("A-L", "W1", 2, 3, seq=1), sale("A-L", "W1", 2, 2, seq=2), sale("A-S", "W1", 4, 1)]
+    lg2 = rows_by(L.curve(rows2, MODEL_ITEMS, d(0), d(10)), "W1", "L")
+    assert lg2["stockout_date"] is None and lg2["flag"] != "early_out" and lg2["lost_estimate"] == 0
+
+
+def test_f3_stockout_tracked_per_model_and_size():
+    """Model A size M sold out while model B size M stayed unsold: the size row still shows A's stock-out."""
+    rows = [ev("A-S", "W1", 0, 5), ev("A-M", "W1", 0, 2), ev("B-M", "W1", 0, 5),
+            sale("A-M", "W1", 1, 2), sale("A-S", "W1", 3, 1), sale("B-M", "W1", 3, 1)]
+    out = L.curve(rows, MODEL_ITEMS, d(0), d(10))
+    m = rows_by(out, "W1", "M")
+    assert m["closing"] == 4 and m["sold"] == 3
+    assert m["stockout_date"] == d(1).isoformat() and m["flag"] == "early_out"
+    assert m["others_sold_while_out"] == 1          # A-S only: a sale of model B (same size) is not "another size of the model"
+    # A-M: 2 sold in 1 day in stock, out 10 days -> capped at 2; B-M never ran out
+    assert m["lost_estimate"] == 2 and m["demand"] == 5
+    w, basis = L.weights_for({"group": "Shirts", "season": "Summer 2026", "size": "M"}, out, ["W1"])
+    assert basis == "size" and w["W1"] == pytest.approx(5)          # the split's category curve counts model A's lost sales
+    # the chain rows track models too
+    c = rows_by(L.curve(rows, MODEL_ITEMS, d(0), d(10), chain=True), L.CHAIN, "M")
+    assert c["stockout_date"] == d(1).isoformat() and c["lost_estimate"] == 2
+
+
+def test_f3_one_model_out_in_one_branch_only():
+    rows = [ev("A-M", "W1", 0, 1), ev("A-M", "W2", 0, 5), sale("A-M", "W1", 1, 1), ev("A-S", "W1", 0, 3), sale("A-S", "W1", 2, 1)]
+    ch = rows_by(L.curve(rows, MODEL_ITEMS, d(0), d(5), chain=True), L.CHAIN, "M")
+    assert ch["stockout_date"] is None                                # chain-wide model A size M never ran out (W2 had 5)
+    assert rows_by(L.curve(rows, MODEL_ITEMS, d(0), d(5)), "W1", "M")["flag"] == "early_out"
+
+
+def test_f4_available_counts_reconciliation_and_adjustments():
+    rows = [ev("S-BLK", "W1", 1, 0, "Stock Reconciliation", None, after=6), sale("S-BLK", "W1", 2, 2),
+            ev("S-BLK", "W1", 3, -1, "Stock Entry", "Material Issue")]
+    s = rows_by(L.curve(rows, ITEMS, d(0), d(5)), "W1", "S")
+    assert (s["adjust_in"], s["adjust_out"], s["adjust"]) == (6, 1, 5)
+    assert s["available"] == 5 and s["closing"] == 3 and s["sell_through"] == pytest.approx(2 / 5)
+    assert s["share_available"] == 1
+    # a reconciliation before the period is the opening (unchanged)
+    s = rows_by(L.curve(rows, ITEMS, d(2), d(5)), "W1", "S")
+    assert s["opening"] == 6 and s["adjust_in"] == 0 and s["available"] == 5
+
+
+def test_f5_split_flags_a_source_that_is_not_a_branch():
+    cur = L.curve(scenario(), ITEMS, d(0), d(20))
+    lines = [{"item_code": "S-BLK", "qty": 9, "warehouse": "CENTRAL", "group": "Shirts", "season": "Summer 2026", "size": "S"}]
+    plan = L.plan_split("PR-1", lines, cur, ["W1", "W2"], excluded=[], min_per_branch=1)
+    assert plan["transfers"] and all(t["source_is_branch"] is False for t in plan["transfers"])
+    assert "SZC_SOURCE_NOT_BRANCH" in plan["notes"]
+    h, free = L.plan_hash(plan), {"S-BLK": 9}
+    assert L.approval_problem(plan, h, False, free, True, require_branch_source=True) == "SZC_SOURCE"
+    # positive control: a receipt into a branch (even an excluded one) is a branch source
+    lines = [dict(lines[0], warehouse="W2")]
+    plan = L.plan_split("PR-1", lines, cur, ["W1", "W2"], excluded=["W2"], min_per_branch=1)
+    assert plan["transfers"] and all(t["source_is_branch"] is True for t in plan["transfers"]) and plan["notes"] == []
+    assert L.approval_problem(plan, L.plan_hash(plan), False, {"S-BLK": 9}, True, require_branch_source=True) is None
+
+
+def test_f7_scalar_arguments_only():
+    assert L.scalar_arg(None) is None and L.scalar_arg("") is None and L.scalar_arg("  ") is None
+    assert L.scalar_arg(" Shirts ") == "Shirts" and L.scalar_arg(5) == "5"
+    for bad in (["like", "%"], ("in", ["a"]), {"a": 1}, {"x"}, True):
+        with pytest.raises(ValueError):
+            L.scalar_arg(bad)
+
+
+def test_f8_pending_pos_invoices_are_sales_until_consolidated():
+    pos = [{"item_code": "S-BLK", "branch": "W1", "date": d(2), "seq": 1, "stock_qty": 2, "consolidated_invoice": None, "update_stock": 1},
+           {"item_code": "S-BLK", "branch": "W1", "date": d(3), "seq": 1, "stock_qty": -1, "consolidated_invoice": "", "update_stock": 1},
+           {"item_code": "S-BLK", "branch": "W1", "date": d(2), "seq": 1, "stock_qty": 5, "consolidated_invoice": "SINV-1", "update_stock": 1},
+           {"item_code": "S-BLK", "branch": "W1", "date": d(2), "seq": 1, "stock_qty": 7, "consolidated_invoice": None, "update_stock": 0}]
+    mv = L.pending_pos_movements(pos)
+    assert [(m["voucher_type"], m["actual_qty"]) for m in mv] == [("POS Invoice", -2), ("POS Invoice", 1)]
+    s = rows_by(L.curve([ev("S-BLK", "W1", 0, 10)] + mv, ITEMS, d(0), d(5)), "W1", "S")
+    assert (s["sales"], s["returned"], s["sold"], s["closing"]) == (2, 1, 1, 9)
+
+
+def test_f6_f7_size_curve_wiring():
+    src = (PKG / "size_curve.py").read_text()
+    items_src = src.split("def _items")[1].split("\ndef ")[0]
+    assert '"disabled": 0' not in items_src                          # disabled old-season items keep their history
+    assert "lft" in items_src and "rgt" in items_src                  # the Item Group tree
+    assert "limit_start" in items_src                                  # paged, not refused at 5,000
+    assert "scalar_arg" in src.split("def get_curve")[1]
+    assert "tabPOS Invoice Item" in src and "consolidated_invoice" in src
