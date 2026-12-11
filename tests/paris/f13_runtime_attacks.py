@@ -664,10 +664,12 @@ def run():
             check(f"d036_system_manager_refused_route_{label}", lambda path=path, fd=fd: refused(lambda: SW.refuse_request(U["sysmgr"], path, fd),
                                                                                                  "PERMISSION"))
         def http_shaped(user, path, fd):
-            frappe.local.request = frappe._dict(method="GET", path=path, headers={})
-            frappe.local.form_dict = frappe._dict(fd)
+            def inner():
+                frappe.local.request = frappe._dict(method="GET", path=path, headers={})
+                frappe.local.form_dict = frappe._dict(fd)          # after set_user (it clears form_dict)
+                return refused(lambda: SW.before_request(), "PERMISSION")
             try:
-                return as_user(user, lambda: refused(lambda: SW.before_request(), "PERMISSION"))
+                return as_user(user, inner)
             finally:
                 frappe.local.request = None
                 frappe.local.form_dict = frappe._dict()
@@ -723,10 +725,12 @@ def review(c):
     U["acc3"] = make_user("acc3", ["Accounts Manager"])
     U["ed1"] = make_user("ed1", ["Accounts Manager", "Purchase User"])         # edits a purchase invoice (an Accounts Manager alone reads no Item)
     U["ed2"] = make_user("ed2", ["Accounts Manager", "Purchase User"])
-    U["pu"] = make_user("pu", ["Purchase User"])
+    U["pu"] = make_user("pu", ["Purchase User", "Accounts User"])     # a purchasing clerk (a Purchase User alone is branch staff: no stock document)
     U["stk"] = make_user("stk", ["Stock User"])
     rules = []
-    WHY = f"TEST F13 review run {TAG} with a reason long enough"
+
+    def why():
+        return f"TEST F13 review run {TAG} reason {secrets.token_hex(4)} for this one"          # a reason is never repeated (REASON_REPEATED)
 
     def rule(user, action, decision):
         def mk():
@@ -750,17 +754,17 @@ def review(c):
     try:
         # ------------------------------------------------ permission before BAD_PAYLOAD (no oracle on names)
         check("review_approve_unknown_alert_branch_manager_permission_first", lambda: as_user(U["mgr_a"], lambda: refused(
-            lambda: SW.approve_price(f"NO-SUCH-{TAG}", WHY))))
+            lambda: SW.approve_price(f"NO-SUCH-{TAG}", why()))))
         check("review_approve_unknown_alert_accountant_without_rule_permission_first", lambda: as_user(U["acc2"], lambda: refused(
-            lambda: SW.approve_price(f"NO-SUCH-{TAG}", WHY))))
+            lambda: SW.approve_price(f"NO-SUCH-{TAG}", why()))))
         check("review_match_unknown_return_branch_manager_permission_first", lambda: as_user(U["mgr_b"], lambda: refused(
-            lambda: SW.match_credit_note(f"NO-SUCH-{TAG}", JE, "X", WHY))))
+            lambda: SW.match_credit_note(f"NO-SUCH-{TAG}", JE, "X", why()))))
         check("review_owner_unknown_alert_bad_payload_positive_control", lambda: as_user(OWNER, lambda: raises(
-            lambda: SW.approve_price(f"NO-SUCH-{TAG}", WHY), "BAD_PAYLOAD")))
+            lambda: SW.approve_price(f"NO-SUCH-{TAG}", why()), "BAD_PAYLOAD")))
         frappe.db.rollback()
         # ------------------------------------------------ B1: a "return" with a positive quantity and no return_against
-        # first CI run (2b37361): ERPNext refuses it at validate ("quantity must be negative number") although return_against is empty:
-        # the finding is disproved for both doctypes; kept as tests (the code also checks +qty lines of a return, defence in depth)
+        # first CI run (2b37361): ERPNext refuses a Purchase INVOICE return with +qty at validate ("quantity must be negative number")
+        # although return_against is empty: disproved for invoices, kept as a test
         def ret_plus(dt):
             def make():
                 if dt == PI:
@@ -773,7 +777,27 @@ def review(c):
             left = frappe.get_all(dt, filters={"supplier": SR, "is_return": 1, "docstatus": ["<", 2]}, limit=1)
             return r[0] and not left, f"{r[1]} left={left}"
         check("review_b1_disproved_invoice_return_with_positive_qty_refused_by_erpnext", lambda: ret_plus(PI))
-        check("review_b1_disproved_receipt_return_with_positive_qty_refused_by_erpnext", lambda: ret_plus(PR))
+        # second CI run (251ee46): a Purchase RECEIPT return with +qty and no return_against IS accepted by ERPNext: B1 stands for receipts
+        def pr_plus():
+            return frappe.get_doc({"doctype": PR, "supplier": SR, "company": COMPANY, "is_return": 1, "set_warehouse": wa, "set_posting_time": 1,
+                                   "posting_date": str(TODAY), "items": [{"item_code": IR, "qty": 2, "rate": 140, "price_list_rate": 140,
+                                                                          "warehouse": wa}]}).insert(ignore_permissions=True)
+        def pr_plus_flagged():
+            d = pr_plus()
+            frappe.db.commit()
+            rows = alerts(d.name, "Open")
+            return bool(rows) and abs(flt(rows[0].new_rate) - 140) < 0.01, f"{d.name} rows={len(rows)}"
+        check("review_b1_receipt_return_with_positive_qty_flagged_on_save", pr_plus_flagged)
+        def pr_plus_route():
+            d = pr_plus()
+            frappe.db.commit()
+            try:
+                frappe.get_doc(PR, d.name).submit()
+                st = frappe.db.get_value(PR, d.name, "docstatus")
+                return st == 1, f"docstatus={st} while require approval is off (rolled back)"
+            finally:
+                frappe.db.rollback()
+        check("review_b1_receipt_return_with_positive_qty_submits_when_approval_off_route_exists", pr_plus_route)
         # ------------------------------------------------ the reference: per basis, same day, zero rate
         pi([(IA, 1, 100)], supplier=SR, submit=True, posting=add_days(TODAY, -3))
         for _k in range(3):
@@ -824,10 +848,10 @@ def review(c):
         check("review_four_eyes_setup_flagged_and_last_saved_by_a_colleague", lambda: (bool(fe_rows) and frappe.db.get_value(
             PI, fe.name, "modified_by") == U["ed2"], f"rows={len(fe_rows)} by={frappe.db.get_value(PI, fe.name, 'modified_by')}"))
         check("review_four_eyes_who_set_the_price_cannot_approve_after_a_colleague_resave", lambda: as_user(U["ed1"], lambda: refused(
-            lambda: SW.approve_price(FE, WHY))))
+            lambda: SW.approve_price(FE, why()))))
         frappe.db.rollback()
         check("review_four_eyes_untouched_colleague_approves_positive_control", lambda: as_user(U["acc3"], lambda: (
-            SW.approve_price(FE, WHY).get("status") == "Approved", "")))
+            SW.approve_price(FE, why()).get("status") == "Approved", "")))
         frappe.db.commit()
         # ------------------------------------------------ a background job gets the document's name, never its figures
         def job_args():
@@ -856,6 +880,14 @@ def review(c):
                 frappe.db.commit()
                 return r.docstatus == 1 and not alerts(r.name), r.name
             check("review_b1_real_return_negative_qty_posts_positive_control", real_return)
+            def pr_plus_refused():
+                d = pr_plus()
+                frappe.db.commit()
+                r = raises(lambda: frappe.get_doc(PR, d.name).submit(), "SUP_PRICE_APPROVAL")
+                flush()
+                rows = alerts(d.name, "Open")
+                return r[0] and bool(rows) and frappe.db.get_value(PR, d.name, "docstatus") == 0, f"{r[1]} rows={len(rows)}"
+            check("review_b1_receipt_return_with_positive_qty_needs_approval", pr_plus_refused)
             # a switch of currency at the same company price
             def currency_switch():
                 d = pi([(IR, 2, 2.0)], supplier=SR, currency="USD", conv=50)
@@ -953,7 +985,7 @@ def review(c):
                 made = maker(60)
                 j, how = made if isinstance(made, tuple) else (made, "")
                 frappe.db.commit()
-                r = as_user(U["acc"], lambda: raises(lambda: SW.match_credit_note(rd.name, JE, j, WHY), "BAD_VOUCHER"))
+                r = as_user(U["acc"], lambda: raises(lambda: SW.match_credit_note(rd.name, JE, j, why()), "BAD_VOUCHER"))
                 frappe.db.rollback()
                 return r[0], f"{how} {r[1]}"
             check(f"review_b3_{label}_journal_entry_refused", bad)
@@ -961,17 +993,17 @@ def review(c):
         small = je(S2, 10)
         frappe.db.commit()
         check("review_shortfall_message_carries_no_figures", lambda: as_user(U["acc"], lambda: no_digits(raises(
-            lambda: SW.match_credit_note(rd.name, JE, small, WHY), "BAD_VOUCHER"))))
+            lambda: SW.match_credit_note(rd.name, JE, small, why()), "BAD_VOUCHER"))))
         frappe.db.rollback()
         rule(U["mgr_a"], "SUP-MATCH-CREDIT", "Grant")
         frappe.db.commit()
         check("review_granted_branch_manager_never_matches_and_sees_no_figures", lambda: as_user(U["mgr_a"], lambda: no_digits(refused(
-            lambda: SW.match_credit_note(rd.name, JE, small, WHY)))))
+            lambda: SW.match_credit_note(rd.name, JE, small, why())))))
         frappe.db.rollback()
         jd = je(S2, 60)
         frappe.db.commit()
         def real_note():
-            as_user(U["acc"], lambda: SW.match_credit_note(rd.name, JE, jd, WHY))
+            as_user(U["acc"], lambda: SW.match_credit_note(rd.name, JE, jd, why()))
             frappe.db.commit()
             return rd.name not in live(), ""
         check("review_b3_real_debit_note_accepted_positive_control", real_note)
@@ -986,7 +1018,7 @@ def review(c):
         frappe.db.commit()
         je2 = je(S2, 60)
         frappe.db.commit()
-        as_user(U["acc"], lambda: SW.match_credit_note(re2.name, JE, je2, WHY))
+        as_user(U["acc"], lambda: SW.match_credit_note(re2.name, JE, je2, why()))
         frappe.db.commit()
         def silent_cancel_reopens():
             frappe.db.set_value(JE, je2, "docstatus", 2, update_modified=False)      # a voucher no longer posted, whatever the route
@@ -1000,7 +1032,7 @@ def review(c):
             r3 = give_back(receipt(c["C"], wa, 1, 60, 40), 20)
             dn = pi([(c["C"], -1, 60)], supplier=S2, is_return=1, submit=True)
             frappe.db.commit()
-            as_user(U["acc"], lambda: SW.match_credit_note(r3.name, PI, dn.name, WHY))
+            as_user(U["acc"], lambda: SW.match_credit_note(r3.name, PI, dn.name, why()))
             frappe.db.commit()
             before = r3.name in live()
             frappe.get_doc(PI, dn.name).cancel()
