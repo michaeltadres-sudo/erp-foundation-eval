@@ -79,7 +79,14 @@ frappe.ui.form.on("PARIS Bank Statement", {
 		}
 		if (s === "Matched") frm.add_custom_button("تمت المراجعة", () => frappe.confirm("بعد المراجعة الكشف مايتغيرش. تكمل؟", () => call(frm, "mark_reviewed")));
 		if (s === "Reviewed") {
-			frm.add_custom_button("تسجيل تاريخ التسوية", () => call(frm, "mark_cleared", {}, (m) => frappe.show_alert(__("اتسجل {0}", [m.cleared]))));
+			frm.add_custom_button("تسجيل تاريخ التسوية", () => call(frm, "mark_cleared", {}, (m) => {
+				frappe.show_alert(__("اتسجل {0}", [m.cleared]));
+				const why = {two_bank_accounts: "حركة بين حسابين بنك / خزنة", before_posting: "تاريخ البنك قبل تاريخ القيد", not_found: "القيد مش مُعتمد"};
+				if ((m.flagged || []).length) {
+					frappe.msgprint((m.flagged || []).map((f) => `${frappe.utils.escape_html(f.voucher_no)}: ${why[f.why] || frappe.utils.escape_html(f.why)}`).join("<br>"),
+						"ماتسجلش تاريخ تسوية لـ");
+				}
+			}));
 			frm.add_custom_button("إنشاء قيد للفرق", () => create_entry(frm));
 		}
 	},

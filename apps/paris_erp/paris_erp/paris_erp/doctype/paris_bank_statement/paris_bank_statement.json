@@ -19,9 +19,14 @@
   "source_file",
   "source_format",
   "extracted_by",
+  "hand_edited_lines",
+  "balances_hand_edited",
+  "undated_count",
   "raw_rows",
   "header_row",
   "column_map",
+  "extracted_fingerprint",
+  "skipped_rows",
   "section_bal",
   "their_opening",
   "opening_given",
@@ -43,6 +48,7 @@
   "only_statement_count",
   "fee_count",
   "only_erp_count",
+  "outside_period_count",
   "column_break_d",
   "date_window_days",
   "fee_tolerance",
@@ -151,6 +157,24 @@
    "read_only": 1
   },
   {
+   "fieldname": "hand_edited_lines",
+   "fieldtype": "Int",
+   "label": "Lines edited by hand (سطور اتعدلت يدويًا)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "balances_hand_edited",
+   "fieldtype": "Check",
+   "label": "Balances edited by hand (أرصدة اتعدلت يدويًا)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "undated_count",
+   "fieldtype": "Int",
+   "label": "Rows with an amount and no date (صفوف من غير تاريخ)",
+   "read_only": 1
+  },
+  {
    "fieldname": "raw_rows",
    "fieldtype": "Long Text",
    "label": "Raw rows",
@@ -168,6 +192,20 @@
    "fieldname": "column_map",
    "fieldtype": "Small Text",
    "label": "Column map",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "extracted_fingerprint",
+   "fieldtype": "Long Text",
+   "label": "Fingerprint of the read",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "skipped_rows",
+   "fieldtype": "Long Text",
+   "label": "Rows with an amount and no date",
    "hidden": 1,
    "read_only": 1
   },
@@ -292,6 +330,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "outside_period_count",
+   "fieldtype": "Int",
+   "label": "Statement lines outside the period (خارج الفترة)",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_d",
    "fieldtype": "Column Break",
    "label": ""
@@ -360,7 +404,7 @@
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-11 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Bank Statement",
@@ -419,6 +463,6 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "track_changes": 1,
+ "track_changes": 0,
  "title_field": "account"
 }

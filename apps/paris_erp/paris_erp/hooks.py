@@ -253,6 +253,13 @@ permission_query_conditions["File"] = "paris_erp.bank_rec.q_file"          # wra
 has_permission["File"] = "paris_erp.bank_rec.file_permission"
 before_request.append("paris_erp.bank_rec.before_request")
 auth_hooks.append("paris_erp.bank_rec.after_auth")
+# F9 review of 11 Dec: the statement lines by list (B3), the Version rows of the F9 records (B2; Administrator: the route guard), and the
+# record of the vouchers a reviewed statement reconciled (B1: the owner reads it; the server writes it)
+permission_query_conditions["PARIS Bank Statement Line"] = "paris_erp.bank_rec.q_line"
+permission_query_conditions["Version"] = "paris_erp.bank_rec.q_version"
+has_permission["Version"] = "paris_erp.bank_rec.version_permission"
+permission_query_conditions["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.q_claim"
+has_permission["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.claim_permission"
 _file_ev = doc_events.setdefault("File", {})
 for _ev in ("before_validate", "on_trash"):          # before_validate: ahead of File.validate, which moves a file whose privacy changed
     _cur = _file_ev.get(_ev)
