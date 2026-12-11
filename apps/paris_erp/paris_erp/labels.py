@@ -174,11 +174,19 @@ def paris_labels(doc, size=None):
     return L.page_html(res["labels"], w, h, fragment=True)
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def labels_fragment(doctype: str, name: str, size: str | None = None):
+    """The label HTML fragment of one document (what the native Print Formats embed; same checks as print_labels)."""
+    frappe.has_permission("Item", "read", throw=True)
+    nm, w, h = _size(size, None, None)
+    return L.page_html(collect(doctype, name)["labels"], w, h, fragment=True)
+
+
 def ensure_print_formats():
     """The three native Print Formats (idempotent). Choose the size in the print view with ?label_size=40x30 (or WxH)."""
     for dt, pf in PRINT_FORMATS.items():
         vals = {"doc_type": dt, "custom_format": 1, "print_format_type": "Jinja", "standard": "No", "disabled": 0, "default_print_language": "",
-                "html": '{% if paris_labels is defined %}{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}{% else %}{{ frappe.call("paris_erp.labels.paris_labels", doc=doc, size=frappe.form_dict.get("label_size")) }}{% endif %}', "module": "PARIS ERP"}
+                "html": '{% if paris_labels is defined %}{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}{% else %}{{ frappe.call("paris_erp.labels.labels_fragment", doctype=doc.doctype, name=doc.name, size=frappe.form_dict.get("label_size")) }}{% endif %}', "module": "PARIS ERP"}
         if frappe.db.exists("Print Format", pf):
             frappe.db.set_value("Print Format", pf, {k: v for k, v in vals.items() if k != "module"})
         else:
