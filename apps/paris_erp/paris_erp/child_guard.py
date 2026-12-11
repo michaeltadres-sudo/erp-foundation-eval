@@ -61,8 +61,19 @@ def _skip():
     return bool(frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall)
 
 
+DECISION_KEY_PREFIX = "paris_cap_"     # capabilities._decision_key: the owner's per-person decisions (D-097) live in user-default rows with this key
+
+
+def protected_decision_row(doc):
+    """RF3 r1 m4: a DefaultValue row that stores a capability decision (grant / ask / block). Nobody grants himself more than he has (D-097): only Administrator (the owner) or
+    install / migrate / bench code may write or delete one. Any other user, including the person it is about, is refused on every route (client insert / save / set_value / delete)."""
+    return doc.doctype == "DefaultValue" and str(doc.get("defkey") or "").startswith(DECISION_KEY_PREFIX)
+
+
 def refuse_alone(doc, method=None):
     """doc_events "*": a child document saved or deleted on its own."""
+    if protected_decision_row(doc) and frappe.session.user != "Administrator" and not _skip():
+        _refuse(f"{method or 'save'} capability decision")
     if doc.doctype in ALLOWED_ALONE or _skip():
         return
     if is_child(doc.doctype):

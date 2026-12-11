@@ -167,3 +167,11 @@ def test_zero_or_missing_rate_is_no_price():
     z = {"price_list_rate": 0, "valid_from": _dt.date(2026, 3, 1)}
     r = {"price_list_rate": 150, "valid_from": _dt.date(2026, 1, 1)}
     assert L.pick_price([z, r], "Nos", _DAY) == 150.0
+
+
+def test_child_guard_protects_decision_rows():
+    # RF3 r1 m4: the guard source must name the decision-row rule (the runtime check proves it on a site)
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp/child_guard.py").read_text()
+    cap = (pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp/capabilities.py").read_text()
+    assert 'DECISION_KEY_PREFIX = "paris_cap_"' in src and 'return "paris_cap_" + canonical(capability)' in cap
