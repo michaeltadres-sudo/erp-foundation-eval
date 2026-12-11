@@ -238,6 +238,62 @@
    "task": "INDEPENDENT REVIEW (D-072) of the data import wizard (F6) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF6_import.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
   },
   {
+   "id": "F7",
+   "branch": "paris-f-overdue",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-082): OVERDUE RECEIVABLES ALERTS. Each customer (retail credit and wholesale) has credit days (default from a company setting, e.g. 30, overridable per customer) so every credit invoice gets a due date. A scheduled job builds an overdue list (customer, invoices, amount, days overdue, aging buckets 1-30/31-60/61-90/90+, last payment date) and raises alerts on a schedule the owner chooses (weekly, monthly, or every N days; per-customer override). Alerts appear in the app for the owner (and the branch manager for his branch's customers only) and are queued as PARIS WhatsApp Message (pending; no sending, official WhatsApp is a separate decision). Optional: block new credit sales above a configurable overdue threshold (owner setting, default OFF). Use ERPNext Accounts Receivable/payment terms natively where possible. Tests first, incl. scope attacks (manager sees another branch's customers; cashier sees any)."
+  },
+  {
+   "id": "RF7",
+   "branch": "paris-f-overdue",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of the overdue receivables alerts (F7) on this branch. Do not change code. Check CI results, correctness of due dates/aging against source invoices and payments (partial payments, returns/credit notes), schedule settings, scope, no data leak, tests real. Write docs/reviews/RF7_overdue.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F8",
+   "branch": "paris-f-reconcile",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 100,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-082): STATEMENT RECONCILIATION for customers and suppliers. The owner uploads the counterparty's statement (Excel/CSV, PDF, or a photo). Step 1 EXTRACT: Excel/CSV parsed directly with a column-mapping screen; PDF text parsed; photos/scanned PDFs go through an extraction step that calls the Claude API (only if the site setting 'AI extraction' is enabled; the API key comes from site config, never in code; fake data only in test; the model only transcribes lines into a structured draft, it never decides matches) and the owner can correct the extracted lines before matching. Step 2 MATCH deterministically against PARIS ERP's own ledger for that party and period (invoices, returns/credit notes, payments, journal entries): match by document number, then date+amount with tolerances; output: matched lines, lines only in their statement, lines only in ours, amount differences, returns missing on one side, opening/closing balance difference explained. Step 3 REPORT: on screen + export Excel and PDF, saved as a PARIS Reconciliation record (who, when, file, result). Owner and accountant only (supplier side needs PUR-VIEW). Tests first with fake statements in all three formats (generate a fake image/PDF in tests; mock the API in CI)."
+  },
+  {
+   "id": "RF8",
+   "branch": "paris-f-reconcile",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of statement reconciliation (F8) on this branch. Do not change code. Check CI, matching correctness (duplicates, partial payments, same amount different dates, returns), that the AI step only transcribes and the owner can correct, API key handling (never logged/committed), access control, tests real. Write docs/reviews/RF8_reconcile.md with findings and a verdict. Commit and push."
+  },
+  {
    "id": "T3",
    "branch": "paris-reports",
    "base": "paris-audit",
