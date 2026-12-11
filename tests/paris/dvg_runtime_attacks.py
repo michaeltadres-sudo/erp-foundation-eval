@@ -188,6 +188,13 @@ def run():
                 _, resp = as_user(OWNER, lambda: route_call("frappe.desk.form.load.getdoc", doctype=SETTINGS, name=SETTINGS))
                 return R1 in dumped(resp.get("docinfo")), f"docinfo keys={sorted((resp.get('docinfo') or {}).keys())[:12]}"
             check("owner_sees_history_in_form_positive_control", owner_docinfo)
+
+            def owner_timeline():
+                res, resp = as_user(OWNER, lambda: route_call("frappe.desk.form.activity.get_activity_timeline", doctype=SETTINGS, name=SETTINGS))
+                text = dumped(res, resp)
+                return any(n in text for n in V_PS), f"names={sum(n in text for n in V_PS)}"
+            if frappe.get_hooks("override_whitelisted_methods", {}).get("frappe.desk.form.activity.get_activity_timeline") or _has("frappe.desk.form.activity", "get_activity_timeline"):
+                check("owner_sees_history_in_timeline_positive_control", owner_timeline)
         check("customer_history_readable_to_sysmgr_positive_control", lambda: set(V_CU) <= {x.name for x in lst(U["sysmgr"], {"ref_doctype": "Customer"})})
         check("customer_history_by_name_to_sysmgr_positive_control", lambda: as_user(U["sysmgr"], lambda: frappe.client.get("Version", V_CU[0])["ref_doctype"] == "Customer"))
         check("customer_history_count_to_sysmgr_positive_control", lambda: (lambda n: (cint(n) >= 1, str(n)))(
@@ -266,7 +273,10 @@ def run():
                 res, resp = route_call(cmd, **kw)
                 text = dumped(res, resp)
                 vs = (resp.get("docinfo") or {}).get("versions")
-                return R1 not in text and not vs and not any(n in text for n in V_PS), f"versions={len(vs or [])} marker={'yes' if R1 in text else 'no'}"
+                hit = [n for n in V_PS if n in text]
+                at = text.find(hit[0]) if hit else -1
+                return (R1 not in text and not vs and not hit,
+                        f"versions={len(vs or [])} marker={'yes' if R1 in text else 'no'} names={len(hit)} near={text[max(0, at - 160):at + 40] if hit else ''}")
             try:
                 return as_user(user, go)
             except frappe.PermissionError as e:
@@ -295,8 +305,9 @@ def run():
                 if "doctype" not in params or not ({"name", "docname"} & set(params)):
                     continue
                 kw = {"doctype": SETTINGS, ("name" if "name" in params else "docname"): SETTINGS}
+                kw.update({p: v for p, v in (("start", 0), ("limit", 20), ("page_length", 20)) if p in params})
                 seen.append(f"{mod}.{fname}")
-                check(f"sysmgr_{fname}_shows_no_history", lambda c=f"{mod}.{fname}", kw=kw: docinfo_clean(sm, c, **kw))
+                check(f"sysmgr_{mod.rsplit('.', 1)[1]}_{fname}_shows_no_history", lambda c=f"{mod}.{fname}", kw=kw: docinfo_clean(sm, c, **kw))
         _info(f"other form getters with doctype and name: {seen}")
         # ------------------------------------------------------------ the route guard (Administrator skips the has_permission hook: D-036)
         routes = (("rest_name", f"/api/resource/Version/{V_PS[0]}", {}),
@@ -363,6 +374,13 @@ def owner_change_back(days0):
     s.mutual_approval_window_days = days0
     s.limit_change_reason = f"TEST DVG run {TAG} puts the window back {secrets.token_hex(3)}"
     s.save(ignore_permissions=True)
+
+
+def _has(mod, fname):
+    try:
+        return callable(getattr(frappe.get_module(mod), fname, None))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _safe(fn):

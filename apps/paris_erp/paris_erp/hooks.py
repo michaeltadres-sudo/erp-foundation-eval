@@ -241,3 +241,15 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# D-098 (Michael, 11 Dec): the change history (Version rows) of PARIS Settings is the owner's alone (paris_erp.version_guard): the query condition
+# (lists, counts, group-by; Administrator too), the has_permission hook (by name; it only refuses), the route guard (Administrator skips the hook:
+# D-036) and the form's docinfo. APPENDED to whatever Version / form hooks another feature set before (none is replaced).
+for _hk, _fn in ((permission_query_conditions, "paris_erp.version_guard.q_version"), (has_permission, "paris_erp.version_guard.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+before_request.append("paris_erp.version_guard.before_request")
+auth_hooks.append("paris_erp.version_guard.after_auth")
+override_whitelisted_methods.setdefault("frappe.desk.form.load.getdoc", "paris_erp.version_guard.getdoc")
+override_whitelisted_methods.setdefault("frappe.desk.form.load.get_docinfo", "paris_erp.version_guard.get_docinfo")
+override_whitelisted_methods.setdefault("frappe.desk.form.activity.get_activity_timeline", "paris_erp.version_guard.get_activity_timeline")
