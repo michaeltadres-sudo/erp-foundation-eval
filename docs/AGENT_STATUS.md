@@ -1,5 +1,25 @@
 # Agent status (branch paris-f-transfer-suggest, from paris-d075)
 
+## F18 fixes after the Fable review (static, D-072), Claude Duet, 11 Dec 2026
+**Done** (tests first: commit 05210e2 "failing tests first", CI run 48860958760 failed on them as expected: approval of a line of a branch excluded
+after the run was NOT refused, settings change did not supersede, SQL reset to Open was approved, season-only ran open, accountant granted
+TRS-VIEW refused by the doctype roles, one-sided viewers got run_by / decided_by / decision_note / the other side's reason code or benefit)
+- BLOCKER 1: approve re-reads the settings and the branches: excluded or no-longer-a-branch -> [TRS_EXCLUDED]; a TRS settings change supersedes open lines.
+- SHOULD-FIX 1: `ignore_links_on_delete` + Stock Entry on_trash: a deleted F18 draft marks its lines Draft Deleted (sealed, logged). The finding
+  is partly disproved: the sending keeper cannot delete ANY draft (D-075 gives him no delete right on Stock Entry; tested); the LinkExistsError hit
+  whoever has the delete right (owner / Administrator). Keeper rejection is Michael's decision #2.
+- SHOULD-FIX 2: Bin row locked for update, locking reads of drafts / open transfers; stock changed tested in one call and in two calls.
+- SHOULD-FIX 3: run() and a settings change take a row lock first; two lines of the same item and pair in one call -> [TRS_DUPLICATE].
+- SHOULD-FIX 4: make_draft_transfer requires two enabled POS-profile branches of one company (non-branch and other-company tested).
+- SHOULD-FIX 5: season-only without Item.paris_season -> [TRS_SETUP] (run and settings).
+- SHOULD-FIX 6: role gate `frappe.only_for(GATE_ROLES)` = doctype roles + Accounts Manager / Accounts User (like supplier_watch); fixed guards unchanged.
+- SHOULD-FIX 7: one-sided view is a keep-list (own side only; no reason text, run_by, decided_by, decision_note).
+- SHOULD-FIX 8: seal covers name, status, stock_entry, decided_by; every server change re-seals; reset with the old seal refused via the audit log.
+- exceptions_report chain-grant text made true (holders approve F18 drafts by default) = Michael's decision #1.
+- Test gaps closed (see F18.md "Tests"); the three cashier checks now also assert the fixed guard (D-072, reason in commit 05210e2).
+
+**Left / not tested**: real concurrency of two sessions (the lock query is proven, not two live sessions); season filter with the field present (pure tests only).
+
 ## F18: D-084 smart branch transfer suggestions, Claude Duet, 11 Dec 2026
 **Done** (tests first: commit "F18 failing tests", then the code; doc `docs/features/F18.md`)
 - Pure logic `transfer_suggest_logic.py` (43 unit tests): velocity, min / target / max cover, season, minimum quantity, excluded branches, no

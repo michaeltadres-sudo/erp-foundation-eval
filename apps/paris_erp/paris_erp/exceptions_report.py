@@ -41,6 +41,7 @@ LABELS = {
     "authority_change": "Branch authority granted / changed",
     "stock_receipt_difference": "Inter-branch transfer received with a quantity difference (D-075)",
     "transfer_suggestion_approved": "Transfer suggestion approved: draft transfer made (F18, D-084)",
+    "transfer_suggestion_draft_deleted": "Draft transfer of an approved suggestion deleted (F18, D-084)",
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
     "stock_chain_grant": "CHAIN-WIDE STOCK granted / revoked for a person (D-075)",
     "cash_limit_approval": "Cash move above the limit decided",
@@ -176,7 +177,7 @@ def chain_stock_warning():
         return None
     users = frappe.get_all("PARIS Stock Chain Grant", pluck="name", order_by="name", limit_page_length=200)
     active = [u for u in users if has_capability(u, "STK-CHAIN")]
-    return ("CHAIN-WIDE STOCK is granted to: " + ", ".join(active) + ". It lets them read the stock documents of every branch; it never lets them write or see cost. Revoke it in PARIS Stock Chain Grant.") if active else None
+    return ("CHAIN-WIDE STOCK is granted to: " + ", ".join(active) + ". It lets them read the stock documents of every branch and, by default (D-084, F18), approve transfer suggestions into DRAFT transfers; the sending branch's keeper still submits and the receiving branch confirms (D-075). It never lets them submit stock or see cost. Revoke it in PARIS Stock Chain Grant, or block TRS-APPROVE for a person (PARIS Permission Rule).") if active else None
 
 
 def _warnings(setup):

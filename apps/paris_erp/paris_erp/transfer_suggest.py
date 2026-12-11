@@ -34,6 +34,10 @@ KEEPER_ROLE = "PARIS Stock Keeper"
 # default, see _defaults); the owner changes them per person (PARIS Permission Rule). TRS-SETTINGS is the owner's alone and is not listed here.
 ACTIONS = {"TRS-VIEW": (), "TRS-APPROVE": (), "TRS-RUN": ()}
 READ_PTYPES = ("read", "select", "report", "print", "export")
+# The API's role gate (audit_static: every whitelisted method has a gate). Fable review (D-097): the doctype's roles PLUS the accountants, so a
+# person the owner grants by a PARIS Permission Rule is not refused by the doctype's role list; the fixed guards (_fixed_out: cashier, Guest,
+# Administrator, D-036) and the owner's rule (viewer / _require) decide inside. Accountants are chain-wide people (branch.CHAIN_WIDE_ROLES).
+GATE_ROLES = ("System Manager", "PARIS Owner", KEEPER_ROLE, B.MANAGER_ROLE, "Accounts Manager", "Accounts User")
 FIELDS = ["name", "run_id", "status", "item_code", "item_name", "from_branch", "to_branch", "qty", "expected_extra_units", "reason_code", "reason",
           "src_free", "src_velocity", "src_cover_before", "src_cover_after", "tgt_free", "tgt_velocity", "tgt_cover_before", "tgt_cover_after",
           "stock_entry", "decided_by", "decided_on", "decision_note", "run_on", "run_by", "seal"]
@@ -200,9 +204,70 @@ def after_auth():
     before_request()
 
 
+# ---------------------------------------------------------------- the line: written and re-sealed by the server only
+def _reseal(name, key=None):
+    """The seal of the line as it is stored NOW (name, status and decision included): every server-side change of a line ends here."""
+    row = frappe.db.sql("select * from `tabPARIS Transfer Suggestion` where name = %s", (name,), as_dict=True)
+    if row:
+        frappe.db.set_value(DT, name, "seal", L.compute_seal(key or seal_key(), row[0]), update_modified=False)
+
+
+def _set_line(name, values, key=None):
+    frappe.db.set_value(DT, name, values, update_modified=False)
+    _reseal(name, key)
+
+
+def _supersede_open(why):
+    """Every Open line becomes Superseded (re-sealed: a SQL reset to Open breaks the seal). Returns how many."""
+    key = seal_key()
+    names = frappe.get_all(DT, filters={"status": "Open"}, pluck="name", limit_page_length=0)
+    for n in names:
+        _set_line(n, {"status": "Superseded"}, key)
+    if names:
+        from paris_erp import audit_log
+
+        audit_log.log("transfer_suggestion_superseded", DT, None, reason=why, details={"lines": len(names), "why": why})
+    return len(names)
+
+
+def _lock_run():
+    """Fable review: one analysis at a time. A row lock on the settings row (held to the end of the transaction): a second run, or a change of
+    the settings, waits for this one to commit. The row is written first when a fresh site has none."""
+    if not frappe.db.sql("select value from `tabSingles` where doctype = 'PARIS Settings' and field = 'trs_enabled' for update"):
+        frappe.db.set_single_value("PARIS Settings", "trs_enabled", L.DEFAULTS["trs_enabled"])
+        frappe.db.sql("select value from `tabSingles` where doctype = 'PARIS Settings' and field = 'trs_enabled' for update")
+
+
+def on_stock_entry_trash(doc, method=None):
+    """Fable review: an F18 draft deleted (by somebody with the delete right; never the keeper under D-075) marks its approved lines Draft Deleted,
+    re-sealed and logged; the line is never Open again. hooks: ignore_links_on_delete lets the draft be deleted although a line links it."""
+    if _skip() or doc.get("docstatus") != 0:
+        return
+    names = frappe.get_all(DT, filters={"stock_entry": doc.name, "status": "Approved"}, pluck="name", limit_page_length=0)
+    if not names:
+        return
+    from paris_erp import audit_log
+
+    key = seal_key()
+    for n in names:
+        _set_line(n, {"status": "Draft Deleted"}, key)
+        audit_log.log("transfer_suggestion_draft_deleted", DT, n, reason=f"draft {doc.name} deleted", details={"stock_entry": doc.name,
+                      "by": frappe.session.user})
+
+
 # ---------------------------------------------------------------- the owner's settings
 def _raw_settings():
     return {f: settings_read.raw(f) for f in L.NUMERIC_FIELDS + L.TEXT_FIELDS}
+
+
+def _has_season_field():
+    return bool(frappe.get_meta("Item").has_field("paris_season"))
+
+
+def _season_setup(cfg):
+    if L.season_problem(cfg, _has_season_field()):
+        frappe.throw(_("[TRS_SETUP] \"This season only\" is on but the items carry no season on this site (Item.paris_season): switch it off, "
+                       "or add the seasons first."), frappe.ValidationError, title=_("PARIS"))
 
 
 def settings():
@@ -260,6 +325,7 @@ def validate_settings(doc, method=None):
     for wh in cfg["trs_excluded_branches"]:
         if not frappe.db.exists("Warehouse", wh):
             frappe.throw(_("[BAD_PAYLOAD] Excluded branch {0} is not a warehouse.").format(wh), frappe.ValidationError, title=_("PARIS"))
+    _season_setup(cfg)
     if text_changed:
         # the numeric fields are in limits.SETTINGS_FIELDS (reason checked there); the text fields join the same logged change
         info = doc.flags.get("paris_limit_change")
@@ -268,6 +334,9 @@ def validate_settings(doc, method=None):
         else:
             before = doc.get_doc_before_save() or frappe._dict({limits.SETTINGS_REASON: settings_read.raw(limits.SETTINGS_REASON)})
             limits._require(doc, limits.SETTINGS_REASON, text_changed, before, False, "PARIS Settings")
+    # Fable review: lines made under other settings are no longer offered (an excluded branch, other thresholds): the next run makes new ones
+    _lock_run()                       # the same lock as a run: a change of the settings and an analysis never interleave
+    _supersede_open(f"settings changed: {what}")
 
 
 # ---------------------------------------------------------------- the data
@@ -336,7 +405,8 @@ def gather(cfg):
         r["draft_out"] = draft_out.get(key, 0.0)
         r["draft_in"] = draft_in.get(key, 0.0)
     seasons = {}
-    if cfg.get("trs_season_only") and frappe.get_meta("Item").has_field("paris_season"):
+    _season_setup(cfg)
+    if cfg.get("trs_season_only"):
         codes = sorted({k[0] for k in rows})
         for i in range(0, len(codes), 500):
             for it in frappe.get_all("Item", filters={"name": ["in", codes[i:i + 500]]}, fields=["name", "paris_season"]):
@@ -353,22 +423,25 @@ def compute(cfg=None):
 # ---------------------------------------------------------------- the run
 def run(by=None):
     """One analysis: the previous run's Open lines become Superseded, the new lines are written (sealed). Returns {"run_id", "lines"}."""
+    _lock_run()
     cfg = settings()
+    _season_setup(cfg)
     lines = compute(cfg)
     now = now_datetime()
     run_id = f"TRS-{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
-    frappe.db.sql("update `tabPARIS Transfer Suggestion` set status = 'Superseded' where status = 'Open'")
+    _supersede_open(f"new analysis {run_id}")
     key = seal_key()
     names = {it.name: it.item_name for it in frappe.get_all("Item", filters={"name": ["in", sorted({ln["item_code"] for ln in lines})]},
                                                              fields=["name", "item_name"])} if lines else {}
     for ln in lines:
         ln["run_id"] = run_id
         doc = frappe.get_doc(dict({k: v for k, v in ln.items()}, doctype=DT, status="Open", item_name=names.get(ln["item_code"]),
-                                  run_on=now, run_by=by or frappe.session.user, seal=L.compute_seal(key, ln)))
+                                  run_on=now, run_by=by or frappe.session.user))
         doc.flags.paris_trs = True
         doc.flags.ignore_permissions = True
         doc.flags.ignore_links = True
         doc.insert()
+        _reseal(doc.name, key)          # the seal covers the name, known once inserted
     from paris_erp import audit_log
 
     audit_log.log("transfer_suggestion_run", DT, run_id, reason=f"{len(lines)} lines",
@@ -432,7 +505,7 @@ def _names(names):
 @frappe.whitelist()
 def list_suggestions(status="Open", limit=500):
     """The list on the owner's phone: the lines this person may see (a branch-scoped person: his branches only, without the other branch's figures)."""
-    frappe.has_permission(DT, "read", throw=True)
+    frappe.only_for(GATE_ROLES)
     v = _require("TRS-VIEW", _("Seeing the transfer suggestions"))
     if status not in L.STATUSES + ("All",):
         frappe.throw(_("[BAD_PAYLOAD] Unknown status."), frappe.ValidationError)
@@ -452,18 +525,26 @@ def list_suggestions(status="Open", limit=500):
 @frappe.whitelist(methods=["POST"])
 def run_now():
     """The analysis now (the owner, or a chain-wide stock grant holder he did not block)."""
-    frappe.has_permission(DT, "read", throw=True)
+    frappe.only_for(GATE_ROLES)
     _require("TRS-RUN", _("Running the transfer analysis"), chain_only=True)
     return run(by=frappe.session.user)
 
 
 def _free_now(item, wh):
-    b = _bins([wh], [item])
+    """Fable review: LOCKING reads. The Bin row is locked for update (a sale or a submit of the same item in the same branch waits for this
+    approval to commit), and the draft transfers leaving the branch are read with a locking read (the newest committed rows, and this
+    transaction's own drafts: a second line of the same item and branch sees the first one's draft)."""
+    b = frappe.db.sql("select actual_qty, reserved_qty from `tabBin` where item_code = %s and warehouse = %s for update", (item, wh), as_dict=True)
+    reserved_stock = 0
+    if frappe.get_meta("Bin").has_field("reserved_stock"):
+        reserved_stock = sum(flt(r[0]) for r in frappe.db.sql("select reserved_stock from `tabBin` where item_code = %s and warehouse = %s for update",
+                                                              (item, wh)))
     actual = sum(flt(r.actual_qty) for r in b)
-    reserved = sum(flt(r.reserved_qty) + flt(r.get("reserved_stock")) for r in b)
+    reserved = sum(flt(r.reserved_qty) for r in b) + reserved_stock
     out = frappe.db.sql(
         """select sum(coalesce(nullif(d.transfer_qty, 0), d.qty)) from `tabStock Entry Detail` d join `tabStock Entry` se on se.name = d.parent
-           where se.purpose = 'Material Transfer' and se.docstatus = 0 and d.item_code = %(i)s and d.s_warehouse = %(w)s""", {"i": item, "w": wh})
+           where se.purpose = 'Material Transfer' and se.docstatus = 0 and d.item_code = %(i)s and d.s_warehouse = %(w)s
+           for update""", {"i": item, "w": wh})
     return L.free_stock(actual, reserved, flt(out[0][0]) if out and out[0][0] else 0)
 
 
@@ -471,7 +552,13 @@ def _open_transfer(item, src, tgt):
     return bool(frappe.db.sql(
         """select 1 from `tabStock Entry Detail` d join `tabStock Entry` se on se.name = d.parent
            where se.purpose = 'Material Transfer' and (se.docstatus = 0 or (se.docstatus = 1 and se.paris_receipt_status = 'Pending'))
-             and d.item_code = %(i)s and d.s_warehouse = %(s)s and d.t_warehouse = %(t)s limit 1""", {"i": item, "s": src, "t": tgt}))
+             and d.item_code = %(i)s and d.s_warehouse = %(s)s and d.t_warehouse = %(t)s limit 1 for update""", {"i": item, "s": src, "t": tgt}))
+
+
+def _decided_before(name):
+    """Fable review: an approval or a dismissal already in the sealed PARIS Audit Log: the line is never Open again, whatever its row says."""
+    return bool(frappe.db.exists("PARIS Audit Log", {"reference_doctype": DT, "reference_name": name,
+                                                     "event": ["in", ["transfer_suggestion_approved", "transfer_suggestion_dismissed"]]}))
 
 
 def _locked(names, v, what):
@@ -490,16 +577,26 @@ def _locked(names, v, what):
 def approve(names, note=None):
     """The selected lines become D-075 DRAFT transfers (one per pair of branches). Nothing moves: the sending branch submits, the receiving
     branch confirms. All or nothing: one line that cannot be approved refuses the whole call."""
-    frappe.has_permission(DT, "read", throw=True)
+    frappe.only_for(GATE_ROLES)
     names = _names(names)
     v = _require("TRS-APPROVE", _("Approving transfer suggestions"))
     lines = _locked(names, v, _("Approving transfer suggestions"))
+    dups = L.duplicate_lines([dict(ln) for ln in lines])
+    if dups:
+        frappe.throw(_("[TRS_DUPLICATE] {0}: two suggestions of the same item between the same branches cannot be approved together. Run the "
+                       "analysis again.").format(", ".join(dups)), frappe.ValidationError, title=_("PARIS"))
+    cfg = settings()                  # Fable BLOCKER 1: the settings and branches in force NOW, not those of the run
+    now_branches = set(branches())
     key = seal_key()
     taken = {}
     for ln in lines:
         k = (ln.item_code, ln.from_branch)
-        problem = L.approval_problem(dict(ln, approved_by=ln.decided_by), L.seal_ok(key, ln),
-                                     _open_transfer(ln.item_code, ln.from_branch, ln.to_branch), _free_now(*k) - taken.get(k, 0))
+        seal_ok = L.seal_ok(key, ln)
+        row = dict(ln, approved_by=ln.decided_by)
+        if seal_ok and ln.status == "Open" and _decided_before(ln.name):
+            row["status"] = "Decided"          # reset to Open with an old seal: the audit log already holds its decision
+        problem = L.approval_problem(row, seal_ok, _open_transfer(ln.item_code, ln.from_branch, ln.to_branch), _free_now(*k) - taken.get(k, 0),
+                                     excluded=bool(L.branch_problem(ln, now_branches, cfg["trs_excluded_branches"])))
         if problem:
             if problem == "TRS_TAMPERED":
                 from paris_erp import audit_log
@@ -509,6 +606,7 @@ def approve(names, note=None):
             frappe.throw(_("[{0}] {1}: this suggestion cannot be approved now ({2}). Run the analysis again.").format(problem, ln.name, {
                 "TRS_NOT_OPEN": _("it is no longer open: approved, dismissed or replaced by a newer run"),
                 "TRS_TAMPERED": _("its values were changed after the analysis"),
+                "TRS_EXCLUDED": _("one of its branches is excluded by the owner or is no longer a branch"),
                 "TRS_OPEN_TRANSFER": _("an open transfer of this item between these branches already exists"),
                 "TRS_STOCK_CHANGED": _("the sending branch no longer has this quantity free")}[problem]),
                 frappe.ValidationError if problem != "TRS_TAMPERED" else frappe.PermissionError, title=_("PARIS"))
@@ -522,8 +620,8 @@ def approve(names, note=None):
         made.append({"stock_entry": se, "from_branch": src, "to_branch": tgt, "items": items})
         for ln in lines:
             if ln.from_branch == src and ln.to_branch == tgt:
-                frappe.db.set_value(DT, ln.name, {"status": "Approved", "stock_entry": se, "decided_by": user, "decided_on": now,
-                                                  "decision_note": cstr(note or "")[:500] or None}, update_modified=False)
+                _set_line(ln.name, {"status": "Approved", "stock_entry": se, "decided_by": user, "decided_on": now,
+                                    "decision_note": cstr(note or "")[:500] or None}, key)
                 audit_log.log("transfer_suggestion_approved", DT, ln.name, reason=cstr(note or "")[:500] or None, branch=src,
                               details={"item_code": ln.item_code, "from_branch": src, "to_branch": tgt, "qty": ln.qty, "stock_entry": se,
                                        "run_id": ln.run_id, "scope": "chain" if v["chain"] else sorted(v["branches"])})
@@ -546,19 +644,21 @@ def _tell_sender(src, se):
 @frappe.whitelist(methods=["POST"])
 def dismiss(names, note=None):
     """The selected Open lines are dismissed (kept, with who and why)."""
-    frappe.has_permission(DT, "read", throw=True)
+    frappe.only_for(GATE_ROLES)
     names = _names(names)
     v = _require("TRS-APPROVE", _("Dismissing transfer suggestions"))
     lines = _locked(names, v, _("Dismissing transfer suggestions"))
+    key = seal_key()
     for ln in lines:
-        if ln.status != "Open":
+        if ln.status != "Open" or ln.stock_entry or _decided_before(ln.name):
             frappe.throw(_("[TRS_NOT_OPEN] {0}: this suggestion is no longer open.").format(ln.name), frappe.ValidationError, title=_("PARIS"))
+        if not L.seal_ok(key, ln):
+            frappe.throw(_("[TRS_TAMPERED] {0}: its values were changed after the analysis.").format(ln.name), frappe.PermissionError, title=_("PARIS"))
     from paris_erp import audit_log
 
     user, now = frappe.session.user, now_datetime()
     for ln in lines:
-        frappe.db.set_value(DT, ln.name, {"status": "Dismissed", "decided_by": user, "decided_on": now, "decision_note": cstr(note or "")[:500] or None},
-                            update_modified=False)
+        _set_line(ln.name, {"status": "Dismissed", "decided_by": user, "decided_on": now, "decision_note": cstr(note or "")[:500] or None}, key)
         audit_log.log("transfer_suggestion_dismissed", DT, ln.name, reason=cstr(note or "")[:500] or None, branch=ln.from_branch,
                       details={"item_code": ln.item_code, "from_branch": ln.from_branch, "to_branch": ln.to_branch, "qty": ln.qty})
     return {"dismissed": names}

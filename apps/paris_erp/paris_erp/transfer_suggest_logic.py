@@ -21,7 +21,7 @@ import hmac
 import math
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-STATUSES = ("Open", "Approved", "Dismissed", "Superseded")
+STATUSES = ("Open", "Approved", "Dismissed", "Superseded", "Draft Deleted")     # Draft Deleted: approved, then its draft transfer was deleted
 
 # the owner's settings (PARIS Settings, permission level 1) and their defaults; a missing row is the default
 DEFAULTS = {
@@ -40,8 +40,10 @@ NUMERIC_FIELDS = tuple(DEFAULTS)
 MAX_WEEKS = 26
 MAX_COVER = 52.0
 MAX_LINES = 2000          # one run never writes more lines than this (the biggest shortages first)
-SEAL_FIELDS = ("run_id", "item_code", "from_branch", "to_branch", "qty", "src_free", "src_velocity", "tgt_free", "tgt_velocity",
-               "expected_extra_units", "reason_code")
+# Fable review: the seal also covers the line's name (a SQL copy under another name), its status (a reset to Open) and the decision (the draft
+# and who decided), so every status change is re-sealed by the server
+SEAL_FIELDS = ("name", "status", "run_id", "item_code", "from_branch", "to_branch", "qty", "src_free", "src_velocity", "tgt_free", "tgt_velocity",
+               "expected_extra_units", "reason_code", "stock_entry", "decided_by")
 
 
 def _num(v, name):
@@ -107,6 +109,13 @@ def velocity(sold, weeks):
 
 def free_stock(actual, reserved=0, draft_out=0):
     return max(0.0, float(actual or 0) - max(0.0, float(reserved or 0)) - max(0.0, float(draft_out or 0)))
+
+
+def season_problem(cfg, has_season_field):
+    """Fable review: "this season only" with no season on the items would silently suggest every item: a setup error instead."""
+    if cfg.get("trs_season_only") and not has_season_field:
+        return "TRS_SETUP"
+    return None
 
 
 def season_ok(item_season, current, season_only):
@@ -218,23 +227,28 @@ BRANCH_SIDE_FIELDS = {"from": ("src_free", "src_velocity", "src_cover_before", "
                       "to": ("tgt_free", "tgt_velocity", "tgt_cover_before", "tgt_cover_after")}
 
 
+# what a viewer of ONE side only gets (a keep-list: a future column is never shown to him by default): the line itself, plus his own side
+ONE_SIDED_KEEP = ("name", "run_id", "status", "item_code", "item_name", "from_branch", "to_branch", "qty", "stock_entry", "decided_on", "run_on")
+OWN_SIDE_EXTRA = {"from": ("reason_code",), "to": ("expected_extra_units",)}     # slow / overstock describes the sender; the benefit the receiver
+
+
 def view_of(line, viewer):
-    """The line as this viewer sees it: a branch-scoped viewer never sees the OTHER branch's stock, sales speed or cover, nor the reason text
-    (which names them). None when he may not see the line at all."""
+    """The line as this viewer sees it: a branch-scoped viewer of one side never sees the OTHER branch's stock, sales speed, cover, reason code
+    or expected benefit, nor the reason text, who ran or decided, or the decision note. None when he may not see the line at all."""
     if not may_see(line, viewer):
         return None
     out = dict(line)
+    out.pop("seal", None)
     if viewer.get("chain"):
         return out
     br = set(viewer.get("branches") or ())
+    if line.get("from_branch") in br and line.get("to_branch") in br:
+        return out
+    keep = set(ONE_SIDED_KEEP)
     for side, fields in BRANCH_SIDE_FIELDS.items():
-        if line.get(f"{side}_branch") not in br:
-            for f in fields:
-                out.pop(f, None)
-    if not (line.get("from_branch") in br and line.get("to_branch") in br):
-        out.pop("reason", None)
-    out.pop("seal", None)
-    return out
+        if line.get(f"{side}_branch") in br:
+            keep |= set(fields) | set(OWN_SIDE_EXTRA[side])
+    return {k: v for k, v in out.items() if k in keep}
 
 
 def may_approve(line, viewer):
@@ -248,7 +262,24 @@ def may_approve(line, viewer):
     return line.get("from_branch") in br and line.get("to_branch") in br
 
 
-def approval_problem(line, seal_ok, open_transfer, free_now):
+def branch_problem(line, branches, excluded):
+    """Fable review: at approval both warehouses must still be branches and neither excluded by the owner (the settings in force NOW)."""
+    branches, excluded = set(branches or ()), set(excluded or ())
+    for side in ("from_branch", "to_branch"):
+        if line.get(side) not in branches or line.get(side) in excluded:
+            return "TRS_EXCLUDED"
+    return None
+
+
+def duplicate_lines(lines):
+    """Fable review: the names of lines of one call that share item and pair (never summed into one draft). Sorted; [] when none."""
+    seen = {}
+    for ln in lines:
+        seen.setdefault((ln.get("item_code"), ln.get("from_branch"), ln.get("to_branch")), []).append(ln.get("name"))
+    return sorted(n for names in seen.values() if len(names) > 1 for n in names)
+
+
+def approval_problem(line, seal_ok, open_transfer, free_now, excluded=False):
     """Why this line cannot be approved now (None: it can). Checked under a row lock, in this order."""
     if line.get("status") != "Open":
         return "TRS_NOT_OPEN"
@@ -264,6 +295,8 @@ def approval_problem(line, seal_ok, open_transfer, free_now):
         return "TRS_TAMPERED"
     if q <= 0 or q != int(q):
         return "TRS_TAMPERED"
+    if excluded:
+        return "TRS_EXCLUDED"
     if open_transfer:
         return "TRS_OPEN_TRANSFER"
     if float(free_now or 0) < q:

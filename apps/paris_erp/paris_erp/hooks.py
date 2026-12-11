@@ -252,9 +252,12 @@ _TRS_DT = "PARIS Transfer Suggestion"
 
 doc_events[_TRS_DT] = {ev: "paris_erp.transfer_suggest.guard_doc" for ev in ("before_insert", "validate", "on_trash", "before_update_after_submit", "before_rename")}
 for _dt, _ev, _fn in (("DocShare", "validate", "guard_share"), ("DocShare", "before_insert", "guard_share"), ("File", "before_insert", "guard_file"),
-                      ("File", "validate", "guard_file"), ("File", "on_trash", "guard_file"), ("PARIS Settings", "validate", "validate_settings")):
+                      ("File", "validate", "guard_file"), ("File", "on_trash", "guard_file"), ("PARIS Settings", "validate", "validate_settings"),
+                      ("Stock Entry", "on_trash", "on_stock_entry_trash")):
     _cur = doc_events.setdefault(_dt, {}).get(_ev)
     doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [f"paris_erp.transfer_suggest.{_fn}"]
+# Fable review: an F18 draft can be deleted by whoever has the delete right although a line links it; the line is marked Draft Deleted
+ignore_links_on_delete.append(_TRS_DT)
 permission_query_conditions[_TRS_DT] = "paris_erp.transfer_suggest.query_conditions"
 has_permission[_TRS_DT] = "paris_erp.transfer_suggest.has_permission"
 before_request.insert(1, "paris_erp.transfer_suggest.before_request")

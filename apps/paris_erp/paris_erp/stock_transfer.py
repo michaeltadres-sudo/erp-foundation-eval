@@ -102,6 +102,13 @@ def make_draft_transfer(source, target, lines, remarks=None):
     whs = {w.name: w for w in frappe.get_all("Warehouse", filters={"name": ["in", [source, target]]}, fields=["name", "company", "is_group", "disabled"])}
     if set(whs) != {source, target} or any(w.is_group or w.disabled for w in whs.values()) or whs[source].company != whs[target].company:
         bad(_("Both branches must be active stock warehouses of the same company."))
+    # Fable review: K.may_write above is given the source as the branch and so cannot fail on its own; this function itself requires both
+    # warehouses to be BRANCHES (the warehouse of an enabled POS Profile, branch.py's definition) of that same company
+    profiles = frappe.get_all("POS Profile", filters={"disabled": 0, "warehouse": ["in", [source, target]]}, fields=["warehouse", "company"])
+    if {p.warehouse for p in profiles} != {source, target}:
+        bad(_("Both warehouses must be branches (the warehouse of an active POS Profile)."))
+    if any(p.company != whs[source].company for p in profiles):
+        bad(_("Both branches must belong to the same company."))
     items = []
     for r in lines or ():
         q = r.get("qty") if isinstance(r, dict) else None
