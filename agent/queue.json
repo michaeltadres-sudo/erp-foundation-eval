@@ -363,7 +363,7 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first. OWNER DECISIONS (D-080): PARIS store salespeople get commission like BELLA (fixed salary + per-person commission). Default commission = number of pieces sold x a fixed amount per piece; a percentage of sales must also be selectable per person. Monthly target is counted in PIECES (allow a value target as an optional extra). A customer return DEDUCTS the commission from the salesperson who made the original sale. OWNER DECISION D-090: an invoice normally has ONE salesperson (preselected, required by owner setting), but up to TWO salespeople can share a sale: the commission (and target pieces) is split 50/50 by default, the cashier may instead assign each line to one of them; a return deducts from the same people in the same split."
+   "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first. OWNER DECISIONS (D-080): PARIS store salespeople get commission like BELLA (fixed salary + per-person commission). Default commission = number of pieces sold x a fixed amount per piece; a percentage of sales must also be selectable per person. Monthly target is counted in PIECES (allow a value target as an optional extra). A customer return DEDUCTS the commission from the salesperson who made the original sale. OWNER DECISION D-090: (revised 03:49) the salesperson is set PER LINE: the invoice's salesperson is preselected on every line and the cashier can change any line to another salesperson (so two or more can share one invoice); commission and target pieces follow each line; a return deducts from the salesperson of the original line it returns (net of that line's discount)."
   },
   {
    "id": "RF5",
@@ -376,6 +376,34 @@
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of the salesperson/targets/commissions feature (F5) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF5_salesteam.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F37",
+   "branch": "paris-f-discounts",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-091 POS DISCOUNTS). At the cashier screen and in sales invoices: a discount on a single line OR on the invoice total, each as a fixed amount or a percentage. Invoice-total discounts are distributed over lines proportionally so FIFO margin, commission (per-line salesperson, F5) and returns stay correct; a returned piece refunds its net price after discount. Owner settings: maximum discount per role (cashier, branch manager) as % and as amount, per line and per invoice; above the limit the discount needs approval from the branch manager or owner (in the approvals inbox when present, or a manager PIN at the till), with a reason chosen from an owner list. Discounts can never make a line negative or below an owner-set floor (e.g. cost) without owner approval. Every discount records who, why, approved by whom; daily discount report per branch/cashier/salesperson; feeds anomaly detection (F15). Use ERPNext pricing rules / additional discount natively where possible. Work only in apps/paris_erp, fake data only, tests first, attack tests (cashier exceeds limit by splitting lines, by editing after approval, via API directly, approval by himself, discount on a return). Write docs/features/F37.md (Arabic phone steps). Commit and push."
+  },
+  {
+   "id": "RF37",
+   "branch": "paris-f-discounts",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of F37 POS discounts on this branch. Do not change code. Check CI, arithmetic of line vs invoice discounts (fixed and %), distribution over lines, returns refund net price, limits and approvals cannot be bypassed (split lines, API, self-approval, edits after approval), records and report, tests real. Write docs/reviews/RF37.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
   },
   {
    "id": "F19",
