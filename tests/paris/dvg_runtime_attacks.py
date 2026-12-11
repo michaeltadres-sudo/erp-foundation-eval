@@ -332,6 +332,22 @@ def run():
         # the has_permission hook as such (Administrator skips it in Frappe; the route guard is his)
         check("hook_refuses_sysmgr", lambda: VG.version_permission(frappe.get_doc("Version", V_PS[0]), "read", user=sm) is False)
         check("hook_no_objection_customer_positive_control", lambda: VG.version_permission(frappe.get_doc("Version", V_CU[0]), "read", user=sm) is True)
+        # ------------------------------------------------------------ shares: a DocShare opens a document past the hook (F9 / F11 lesson); none of this history
+        import frappe.share
+
+        def share_customer_version():
+            frappe.share.add("Version", V_CU[0], sm, read=1, notify=0)
+            ok = bool(frappe.db.exists("DocShare", {"share_doctype": "Version", "share_name": V_CU[0], "user": sm}))
+            frappe.share.remove("Version", V_CU[0], sm)
+            return ok, "shared then removed"
+        check("share_of_customer_version_works_positive_control", share_customer_version)
+        check("share_of_settings_version_refused_administrator", lambda: refused(lambda: frappe.share.add("Version", V_PS[0], sm, read=1, notify=0), "VERSION_HISTORY"))
+        check("docshare_insert_of_settings_version_refused", lambda: refused(lambda: frappe.get_doc({"doctype": "DocShare", "share_doctype": "Version", "share_name": V_PS[0],
+                                                                                                         "user": sm, "read": 1}).insert(ignore_permissions=True), "VERSION_HISTORY"))
+        if OWNER == U["owner_t"]:
+            check("share_of_settings_version_refused_owner_too", lambda: as_user(OWNER, lambda: refused(lambda: frappe.share.add("Version", V_PS[0], sm, read=1, notify=0))))
+        check("no_share_of_settings_history_stored", lambda: (not frappe.db.exists("DocShare", {"share_doctype": "Version", "share_name": ["in", V_PS]}), "none"))
+        check("sysmgr_unfiltered_list_after_share_attempts_has_no_settings_row", lambda: empty_or_refused(lambda: lst(sm, {}, fields=("name",)), all_ps))
         # ------------------------------------------------------------ the other PARIS doctypes that keep a history: decided by test
         for dt in sorted(frappe.get_all("DocType", filters={"module": "PARIS ERP", "track_changes": 1, "istable": 0}, pluck="name")):
             if dt == SETTINGS:

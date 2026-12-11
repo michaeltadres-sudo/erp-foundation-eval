@@ -248,6 +248,8 @@ doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos
 for _hk, _fn in ((permission_query_conditions, "paris_erp.version_guard.q_version"), (has_permission, "paris_erp.version_guard.version_permission")):
     _cur = _hk.get("Version")
     _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.version_guard.guard_share"]
 before_request.append("paris_erp.version_guard.before_request")
 auth_hooks.append("paris_erp.version_guard.after_auth")
 override_whitelisted_methods.setdefault("frappe.desk.form.load.getdoc", "paris_erp.version_guard.getdoc")

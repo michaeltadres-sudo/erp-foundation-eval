@@ -7,6 +7,7 @@ get_all, so without any permission check on Version). The history of PARIS Setti
 reason, so it is closed to everybody but the designated owner (before an owner is designated: Administrator, D-033), on every route:
 - list / value / count / group-by queries: permission_query_conditions on Version (Frappe applies it to Administrator too);
 - one row by name: has_permission on Version (Frappe skips it for Administrator: the route guard below covers him, D-036);
+- no share of such a row (DocShare validate), by anybody: a share would open it past both of the above;
 - the route guard (before_request, and after_auth for API key / token requests): a request about Version that names a guarded doctype in any
   parameter or the path, or names a Version row of one;
 - the form: getdoc / get_docinfo / the activity timeline of a guarded document answer without versions (override_whitelisted_methods), for
@@ -55,6 +56,15 @@ def version_permission(doc, ptype=None, user=None, **kwargs):
     if doc.get("ref_doctype") in GUARDED and not _owner_view(user or frappe.session.user):
         return False
     return True
+
+
+def guard_share(doc, method=None):
+    """DocShare validate: a Version row of a guarded doctype is never shared, by anybody (a share opens a document even when the has_permission
+    hook refuses, and adds the row to lists past the query condition: proven in F9 / F11 CI). The owner reads his history without a share."""
+    if cstr(doc.get("share_doctype")) != "Version" or not doc.get("share_name"):
+        return
+    if frappe.db.get_value("Version", doc.get("share_name"), "ref_doctype") in GUARDED:
+        _refuse()
 
 
 # ================================================================ the form (docinfo and the activity timeline read Version with get_all)
