@@ -152,6 +152,15 @@ class FakeRequest:
     # the console has no HTTP request; frappe.call from a Jinja template checks the request method of a whitelisted function (a real print view is a GET / POST request)
     method = "GET"
     headers = {}
+    args = {}
+    form = {}
+    cookies = {}
+    url = "http://localhost/"
+    base_url = "http://localhost/"
+    host = "localhost"
+    path = "/"
+    def __getattr__(self, k):
+        return ""
 def with_request(fn):
     old = getattr(frappe.local, "request", None)
     frappe.local.request = FakeRequest()
