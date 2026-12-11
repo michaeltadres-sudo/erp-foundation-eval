@@ -11,9 +11,13 @@ Done
   branch rules; opening stock only in setup mode; flat discounts; closings bounded; run count for Michael only).
 - `docs/features/F15.md`.
 
+CI
+- paris-features run 48782883705 on 450d273: green, 110 checks.
+
 Left
 - Phone screen for the list (server method `anomaly_list` only today).
 - The merge with F7 / F8 / F10 must keep one copy of `permission_rules.py` and the before_request list.
 
 Not tested
+- A stock receipt listed as a cost row outside setup mode: the CI site runs in setup mode, so only the setup-mode path (receipt not listed) ran; the outside-setup path is covered by the pure test only.
 - Shifts (POS Opening Entry) on the CI site; time-zone edges around midnight beyond the pure test; a stocktake (no doctype yet).
