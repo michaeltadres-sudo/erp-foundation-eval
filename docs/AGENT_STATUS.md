@@ -28,3 +28,7 @@ Done (tests first in tests/paris/test_labels_logic.py and f3_labels_checks.src; 
 * F4: role gate first, missing document gives the same refusal as a foreign one for restricted users. F5: default = listed roles or chain-wide roles (read permission alone no longer enough; documented here). F6: `pick_barcode` prefers a piece barcode. F7: print formats edited by someone else than Administrator are no longer overwritten.
 Result: `paris-features` run 48789161507 on paris-f-labels = success (pytest + 33 CHECK paris_f3 all PASS with the strict checks). Also: the redundant Item-read gate was removed from the endpoints (it refused branch managers before the labels rules ran). Found: a branch manager has no native print right on a Purchase Receipt (D-032 role mix), so the native Print Format works for chain-wide users and branch users use the print_labels page; the own-branch positive control is the endpoint.
 Left: re-review by RF3; Purchase Invoice runtime check; jenv dead-path (not removed); real Xprinter scan test.
+
+## RF3 r1 re-review of F3 (paris-f-labels)
+Done: docs/reviews/RF3_labels_r1.md. Verdict PASS WITH FIXES: all RF3 findings F1-F6 fixed with real, strict tests (paris-features 33/33 CHECK paris_f3 PASS); F7 partly. No security / money defect.
+Left (author): M1 ruff F401 unused `flt` import in labels.py:14 (paris-erp and paris-pos-api static jobs fail on the branch head); minor: Purchase Invoice runtime check, jenv dead path, self-grant attack check for the decision store, zero-rate price, real printer scan.
