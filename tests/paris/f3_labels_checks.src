@@ -286,24 +286,26 @@ step("print_format_has_no_dead_jenv_branch", no_dead_branch)
 def self_grant():
     u = S["userA"]
     key = CAP._decision_key("STK-LABELS")
-    def attempt(fn):
+    def attempt(fn, label="?"):
+        err = "no error"
         try:
             fn()
-        except Exception:
-            pass
+        except Exception as e:
+            err = type(e).__name__ + ":" + str(e)[:80].replace("\n", " ")
         frappe.set_user("Administrator")   # no rollback: a successful attack must stay visible to the check
+        print(f"DIAG f3_self_grant {label} -> decision={CAP.decision(u, 'STK-LABELS')} {err}", flush=True)
     def try_all(value):
         def go():
             frappe.set_user(u)
             from frappe.client import insert, set_value, delete, save
             row = {"doctype": "DefaultValue", "parent": u, "parenttype": "User", "parentfield": "defaults", "defkey": key, "defvalue": value}
-            attempt(lambda: (frappe.set_user(u), insert(dict(row))))
-            attempt(lambda: (frappe.set_user(u), save(dict(row))))
+            attempt(lambda: (frappe.set_user(u), insert(dict(row))), 'client.insert')
+            attempt(lambda: (frappe.set_user(u), save(dict(row))), 'client.save')
             names = frappe.get_all("DefaultValue", filters={"parent": u, "defkey": key}, pluck="name")
             for n in names:
-                attempt(lambda n=n: (frappe.set_user(u), set_value("DefaultValue", n, "defvalue", value)))
-                attempt(lambda n=n: (frappe.set_user(u), delete("DefaultValue", n)))
-            attempt(lambda: (frappe.set_user(u), set_value("User", u, "defaults", [dict(row)])))
+                attempt(lambda n=n: (frappe.set_user(u), set_value("DefaultValue", n, "defvalue", value)), "set_value DefaultValue")
+                attempt(lambda n=n: (frappe.set_user(u), delete("DefaultValue", n)), "client.delete")
+            attempt(lambda: (frappe.set_user(u), set_value("User", u, "defaults", [dict(row)])), "set_value User")
         go()
     # (1) blocked user cannot clear or flip his own block; (2) a user with no decision cannot create a grant for himself
     decide(u, "block")
