@@ -133,3 +133,18 @@ Left
 - M3: still not run in CI. Michael (or a token with `workflows` permission) must add the F1/F2 unit files to the pytest line and run both runtime scripts, then quote the `CHECK paris_f1` / `CHECK paris_f2` lines. F2 must not go to the Owner Lab until then.
 - R2-2 (MINOR, existed before this round): Price drops "sold later" counts internal deliveries, even ones that were returned (`lot_ledger.py:334`). R2-3: the Supplier-view warning counts chain-wide problems. R2-4: the N2 test only checks the script text.
 - n4, n5, m5 (compensation record before any real supplier version), m6, m7, m9 (census line: 48709789858 was cancelled; quote it from 48733416744 or a later run).
+
+## XF2r1r2_3: Seasons / SUP-PL fixes after review RF2r1r2 (paris-f-seasons)
+
+Done (tests first; commit cf93d82):
+- R2-1: checked in Frappe 16.60.2 `frappe/desk/query_report.py`: `export_query()` takes no arguments and reads `frappe.local.form_dict`. `f2_runtime_attacks.py` now sets `form_dict` and calls it with no arguments. Any unexpected exception (also a leak assertion) now prints `INFO unexpected <Class>` and counts as not refused (a FAIL line), so it no longer crashes the script and hides the other checks.
+- First real run, F1 FAILs fixed in the code (no check changed):
+  - `manager_*_season_refused`: Frappe does not run `has_permission` hooks for a check without a document, so System Manager's write/create/delete in the doctype JSON let a branch manager holding System Manager through. Write/create/delete moved to `PARIS Owner` (Administrator always bypasses); System Manager only reads. The staff-refusal hook stays.
+  - `PARIS_Season_Sell-Through_refused_for_branch_user`: the report now refuses anyone holding a staff role (PARIS Cashier / PARIS Branch Manager) even if he also holds Accounts User.
+- Old test changed with its reason: `test_season_logic.py::test_season_doctype_permissions_branch_staff_cannot_edit` used to assert `"System Manager" in writers`; it now asserts write sits on PARIS Owner and not on System Manager (reason above; it is stricter, nothing weakened). New tests in `test_season_fixes_rf1.py` (R2_*). 199 pure tests pass.
+- Proof: paris-features run 48805594082 (workflow_dispatch on paris-f-seasons at cf93d82): `f1_runtime_attacks` 13/13 PASS, `f2_runtime_attacks` 32/32 PASS, 0 tracebacks, unit PASS. Note: pushes made with the agent token do not start paris-features by themselves, so I started it with `gh workflow run paris-features --ref paris-f-seasons`.
+
+Left / for the owner:
+- Decision flag (D-097): season write now needs the PARIS Owner role (or Administrator). If the designated owner account is not Administrator, he must hold PARIS Owner; the per-person configurable grant (capabilities.py) comes with the permissions screen.
+- F2 positive control still checks only `columns`, not rows (no fake PI->SI data is seeded yet). R2-2 (internal deliveries counted as sold in Price drops), R2-3 (Supplier-view warning counts chain-wide problems), n4, n5, m5-m7, m9 stay open.
+- The first F2 line (`system_manager_Owner_run_refused`) does not show in the run log (the console prints its banner over it); the other 31 do. Worth a look by whoever owns paris-features.yml.
