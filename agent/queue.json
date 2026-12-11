@@ -956,7 +956,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 TREASURY vs BANK / INSTAPAY RECONCILIATION. Owner uploads a bank or InstaPay/wallet statement (Excel/CSV natively; PDF or photo through the same owner-gated AI-extraction setting as D-082, AI only transcribes, owner can correct). Deterministic matching against PARIS ERP payment entries / mode-of-payment ledger for that account and period (amount + date window + reference), result: matched, in statement not in ERP, in ERP not in statement, amount differences, opening/closing balance check. Owner can create the missing entry from a difference only after review. Use ERPNext Bank Reconciliation natively where possible.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
