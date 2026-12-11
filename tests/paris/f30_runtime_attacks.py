@@ -308,7 +308,8 @@ def _run(SS, OW, rules):
     W1, W2 = make_warehouse("W1"), make_warehouse("W2")
     U = {"mgr1": make_user("mgr1", ["PARIS Branch Manager"]), "cashier": make_user("cash", ["PARIS Cashier"]),
          "sysmgr": make_user("sys", ["System Manager"]), "plain": make_user("plain", []), "plain2": make_user("plain2", []),
-         "acct": make_user("acct", ["Accounts Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
+         "acct": make_user("acct", ["Accounts Manager"]), "acct2": make_user("acct2", ["Accounts User"]),
+         "acct3": make_user("acct3", ["Accounts User"]), "owner_t": make_user("ownr", ["System Manager"])}
     make_profile("P1", W1, [U["cashier"], U["mgr1"]], cust)
     frappe.db.commit()
     check("setup_season_made", lambda: (bool(season), str(season)))
@@ -392,34 +393,39 @@ def _run(SS, OW, rules):
         check("system_manager_refused_by_default", lambda: as_user(U["sysmgr"], lambda: refused(sc, "NOT_ALLOWED")))
 
     # ---------------------------------------------------------------- the owner's rules (D-097, D-099)
-    for who in ("acct", "plain", "cashier", "mgr1"):
+    for who in ("acct", "acct2", "plain", "cashier", "mgr1"):
         rules.append(rule(OWNER, U[who], "SSC-VIEW", "Grant"))
     def acct_view():
         r = as_user(U["acct"], sc)
         x = row_of(r, SA, season)
         return r["with_cost"] and x is not None and flt(x["metrics"]["margin"]["num"]) == 500 and flt(x["balance"]) == 700, str(r["basis"])
     check("granted_accountant_sees_margin_by_default_cost_reader", acct_view)
-    def plain_view():
-        r = as_user(U["plain"], sc)
+    # D-072 record (CI 48895276540): a Grant does not open the chain-wide scorecard to a plain user: the base's deny-by-default branch rule
+    # (branch.is_restricted, review 2 Q06) makes every user outside the chain-wide roles branch-scoped. The non-cost view is tested below on
+    # an accounts user whose margin the owner blocked (acct2), and the per-person margin choice (D-099) on two accounts users.
+    check("granted_plain_user_still_refused_branch_scoped", lambda: as_user(U["plain"], lambda: refused(sc, "NOT_ALLOWED")))
+    check("granted_plain_user_asks_cost_refused", lambda: as_user(U["plain"], lambda: refused(lambda: sc(with_cost="1"), "NOT_ALLOWED")))
+    rb2 = rule(OWNER, U["acct2"], "SSC-MARGIN", "Block")
+    rules.append(rb2)
+    def acct2_view():
+        r = as_user(U["acct2"], sc)
         x = row_of(r, SA, season)
         ok, hits = money_free(r)
         return ok and not r["with_cost"] and x is not None and x["score"]["basis"] == "without_margin" and x["metrics"]["sell_through"]["num"] == 14, hits
-    check("granted_plain_user_sees_no_money", plain_view)
-    check("granted_plain_user_asks_cost_refused", lambda: as_user(U["plain"], lambda: refused(lambda: sc(with_cost="1"), "NOT_ALLOWED")))
+    check("d099_margin_blocked_for_one_person_sees_no_money", acct2_view)
     def no_margin_in_score():
-        x = row_of(as_user(U["plain"], sc), SA, season)
+        x = row_of(as_user(U["acct2"], sc), SA, season)
         return "margin" not in [u["metric"] for u in x["score"]["used"]], str(x["score"])
     check("score_of_non_cost_viewer_leaves_margin_out", no_margin_in_score)
+    check("d099_same_role_other_person_keeps_margin", acct_view)
     check("cashier_with_grant_still_refused", lambda: as_user(U["cashier"], lambda: refused(sc, "NOT_ALLOWED")))
     check("branch_manager_with_grant_still_refused", lambda: as_user(U["mgr1"], lambda: refused(sc, "NOT_ALLOWED")))
     rules.append(rule(OWNER, U["cashier"], "SSC-MARGIN", "Grant"))
     check("cashier_with_margin_grant_still_refused", lambda: as_user(U["cashier"], lambda: refused(lambda: sc(with_cost="1"), "NOT_ALLOWED")))
-    rm = rule(OWNER, U["plain"], "SSC-MARGIN", "Grant")
-    rules.append(rm)
-    check("d099_owner_gives_margin_to_one_person", lambda: as_user(U["plain"], lambda: (lambda r: (r["with_cost"] and flt(row_of(r, SA, season)["metrics"]["margin"]["num"]) == 500, r["basis"]))(sc())))
+    drop_rule(OWNER, rb2)
+    rules.remove(rb2)
+    check("d099_owner_gives_margin_back", lambda: as_user(U["acct2"], lambda: (lambda r: (r["with_cost"] and flt(row_of(r, SA, season)["metrics"]["margin"]["num"]) == 500, r["basis"]))(sc())))
     check("d099_other_plain_user_still_refused", lambda: as_user(U["plain2"], lambda: refused(sc, "NOT_ALLOWED")))
-    drop_rule(OWNER, rm)
-    rules.remove(rm)
     rb = rule(OWNER, U["acct"], "SSC-MARGIN", "Block")
     rules.append(rb)
     check("owner_blocks_margin_for_a_cost_reader", lambda: as_user(U["acct"], lambda: money_free(sc())))
@@ -432,9 +438,9 @@ def _run(SS, OW, rules):
     check("ask_margin_default_view_has_no_money", lambda: as_user(U["acct"], lambda: money_free(sc())))
     drop_rule(OWNER, ra)
     rules.remove(ra)
-    rv = rule(OWNER, U["plain2"], "SSC-VIEW", "Ask")
+    rv = rule(OWNER, U["acct3"], "SSC-VIEW", "Ask")
     rules.append(rv)
-    check("ask_view_sends_the_request_to_the_owner", lambda: as_user(U["plain2"], lambda: refused(sc, "ASK_OWNER")))
+    check("ask_view_sends_the_request_to_the_owner", lambda: as_user(U["acct3"], lambda: refused(sc, "ASK_OWNER")))
     check("nobody_sets_a_rule_but_the_owner", lambda: refused(lambda: rule(U["sysmgr"], U["plain2"], "SSC-VIEW", "Grant"), "OWNER_ONLY"))
     check("nobody_gives_himself_a_rule", lambda: raises(lambda: rule(OWNER, OWNER, "SSC-VIEW", "Grant"), "BAD_PAYLOAD"))
     frappe.db.commit()
