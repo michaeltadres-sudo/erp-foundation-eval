@@ -549,6 +549,37 @@
    "task": "INDEPENDENT REVIEW (D-072) of backup B1 after round-3 fix XB1_3. Do not change code. Confirm paris-features is green at head with the N1 drill check executed and passing, and every item of docs/reviews/RB1_r1_r2.md closed. Write docs/reviews/RB1_final.md with a verdict PASS / PASS WITH FIXES / FAIL. Severity rule (D-093) applies. Commit and push."
   },
   {
+   "id": "X4_3",
+   "branch": "paris-off1",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 90,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "task": "OFF-1 round 3 fix. Read docs/reviews/R4_off1_r1_r2.md on this branch (FAIL: cashier lists customers' mobiles and ids through branch Sales Invoices: list, REST, document, partial-phone search, find_invoice_for_return by date; I1–I4, I_H1, I_H2; C6 red; N4 TypeError; ruff red on paris-pos-api and paris-erp). Implement OWNER DECISION D-098 (12 Dec 01:29): the cashier does NOT browse the Sales Invoice list (list view, REST list, report views, global search) beyond what his own open shift needs; returns start from scanning the invoice barcode or typing the full invoice number (find_invoice_for_return by date/partial criteria refused for the cashier); the customer's mobile is shown MASKED to the cashier everywhere (e.g. 0102****567) except right after his own exact, logged, rate-limited lookup of that one customer (D-090); partial-phone search (like '0102%') is refused for the cashier; a lost-receipt return needs the branch manager or an exact full-number lookup. Branch manager and owner unchanged. Keep every runtime attack from the review as a permanent check (tests/paris/t4_runtime_attacks.py or the existing file) and make them pass by fixing CODE; fix C6, N4 and ruff. paris-features, paris-erp and paris-pos-api green at head. Update docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RX4_3",
+   "branch": "paris-off1",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 50,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "X4_3",
+   "round": 2,
+   "task": "INDEPENDENT REVIEW (D-072) of OFF-1 after X4_3 against owner decision D-098 (see the task text of X4_3 in agent/queue.json on main). Do not change code. Re-run your own HTTP attacks from R4_off1_r1_r2.md (I1–I4, I_H1, I_H2) plus new tries (export, print formats, report builder, linked Payment Entries, Contact/Address, Dynamic Link) as a cashier; confirm CI green. Write docs/reviews/R4_final.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
+  },
+  {
    "id": "F6",
    "branch": "paris-f-import",
    "base": "paris-audit",
