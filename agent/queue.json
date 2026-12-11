@@ -348,11 +348,43 @@
    "model": "claude-opus-5-5",
    "max_turns": 45,
    "ci": [],
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.488,
+   "task": "INDEPENDENT REVIEW (D-072) of B1 daily encrypted backup on this branch. Do not change code. Check CI results, that a backup really restores (drill evidence), encryption and key handling (key never in repo/backup/logs), tamper detection, retention, alerts on failure, owner-only settings/download with step-up, no secret leakage, tests real. Write docs/reviews/RB1.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1,
+   "last_run": "2026-12-11T15:40:14Z"
+  },
+  {
+   "id": "XB1_1",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "phase": 1,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of B1 daily encrypted backup on this branch. Do not change code. Check CI results, that a backup really restores (drill evidence), encryption and key handling (key never in repo/backup/logs), tamper detection, retention, alerts on failure, owner-only settings/download with step-up, no secret leakage, tests real. Write docs/reviews/RB1.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
-   "phase": 1
+   "round": 1,
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RB1.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RB1r1",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of B1 daily encrypted backup on this branch. Do not change code. Check CI results, that a backup really restores (drill evidence), encryption and key handling (key never in repo/backup/logs), tamper detection, retention, alerts on failure, owner-only settings/download with step-up, no secret leakage, tests real. Write docs/reviews/RB1_r1.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs). This is re-review round 1: also confirm each finding of docs/reviews/RB1.md is fixed.",
+   "phase": 1,
+   "round": 1
   },
   {
    "id": "T4",
