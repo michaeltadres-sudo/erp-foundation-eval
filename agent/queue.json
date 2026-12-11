@@ -109,10 +109,11 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
-   "task": "First fix every BLOCKER/MAJOR in docs/reviews/RF1_seasons.md (tests first). Then Feature: SUP-PL supplier profit/loss and claim report (top-15 #3), exactly per docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md and ledger P-09 rules: only sales to customers at a loss or at cost count; exclude internal branch transfers and internal wholesale; cost = FIFO actual lot cost (build the PARIS Lot Ledger the study describes, ERPNext FIFO queues have no lot identity); OWNER version shows lot cost and last purchase price; SUPPLIER version shows lot cost, purchase invoice number and date, sale price, and NO profit; season from the purchase invoice; price-drop compensation table. Owner-only access (PUR-VIEW for cost). Tests first with worked examples from the study (e.g. bought at 400 then at 200). List any FIFO decision (D-F1..F13) you had to assume in docs/AGENT_STATUS.md for the owner. OWNER DECISION (D-079): stock valuation is FIFO from day one (company setting before the first real stock move)."
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.013,
+   "task": "First fix every BLOCKER/MAJOR in docs/reviews/RF1_seasons.md (tests first). Then Feature: SUP-PL supplier profit/loss and claim report (top-15 #3), exactly per docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md and ledger P-09 rules: only sales to customers at a loss or at cost count; exclude internal branch transfers and internal wholesale; cost = FIFO actual lot cost (build the PARIS Lot Ledger the study describes, ERPNext FIFO queues have no lot identity); OWNER version shows lot cost and last purchase price; SUPPLIER version shows lot cost, purchase invoice number and date, sale price, and NO profit; season from the purchase invoice; price-drop compensation table. Owner-only access (PUR-VIEW for cost). Tests first with worked examples from the study (e.g. bought at 400 then at 200). List any FIFO decision (D-F1..F13) you had to assume in docs/AGENT_STATUS.md for the owner. OWNER DECISION (D-079): stock valuation is FIFO from day one (company setting before the first real stock move).",
+   "last_run": "2026-12-11T00:47:33Z"
   },
   {
    "id": "RF2",
