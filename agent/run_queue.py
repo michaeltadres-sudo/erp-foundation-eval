@@ -49,5 +49,24 @@ task["attempts"] += 1; task["cost_usd"] = round(task["cost_usd"] + cost, 4)
 task["status"] = "done" if ok else ("blocked" if task["attempts"] >= 2 else "pending")
 task["last_run"] = datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z"
 spend[today] = round(spend.get(today, 0) + cost, 4); spend["total"] = round(spend.get("total", 0) + cost, 4)
+# auto fix loop: a review that is not a clean PASS gets a fix task + a re-review (max 2 rounds)
+if ok and task["id"].startswith("R"):
+    import glob, re
+    files = sorted(glob.glob("work/docs/reviews/*.md"), key=os.path.getmtime)
+    verdict = ""
+    if files:
+        m = re.findall(r"(?i)verdict[^\n]*?(PASS WITH FIXES|FAIL|PASS)", open(files[-1], encoding="utf-8").read())
+        verdict = m[-1].upper() if m else ""
+    rounds = task.get("round", 0)
+    if verdict in ("FAIL", "PASS WITH FIXES") and rounds < 2:
+        rel = files[-1].replace("work/", "")
+        fix = {"id": f"X{task['id'][1:]}_{rounds+1}", "branch": br, "base": task["base"], "model": "claude-sonnet-5-5", "max_turns": 80,
+               "ci": ["paris-audit.yml", "paris-erp.yml", "paris-pos-api.yml"], "status": "pending", "attempts": 0, "cost_usd": 0, "round": rounds + 1,
+               "task": f"Fix every BLOCKER and MAJOR (and MINOR where cheap) in {rel} on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."}
+        rev = dict(task, id=f"{task['id']}r{rounds+1}", status="pending", attempts=0, cost_usd=0, round=rounds + 1,
+                   task=task["task"].replace(".md", f"_r{rounds+1}.md") + f" This is re-review round {rounds+1}: also confirm each finding of {rel} is fixed.")
+        rev.pop("last_run", None)
+        i = q["tasks"].index(task); q["tasks"][i+1:i+1] = [fix, rev]
+        print(f"review verdict {verdict}: added {fix['id']} and {rev['id']}")
 json.dump(q, open(Q, "w"), ensure_ascii=False, indent=1); json.dump(spend, open(S, "w"), indent=1)
 out("ran", "yes"); out("branch", br); out("ci", ",".join(task["ci"]) if ok else "")
