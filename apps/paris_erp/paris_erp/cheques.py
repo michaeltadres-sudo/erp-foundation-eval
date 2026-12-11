@@ -212,13 +212,23 @@ def cheque_permission(doc, ptype=None, user=None, **kwargs):
 
 # ---------------------------------------------------------------- the ledger
 def _party_account(doc):
-    from erpnext.accounts.party import get_party_account
-
-    return get_party_account(doc.party_type, doc.party, doc.company)
+    """ERPNext's get_party_account (the party's own account for the company, else its group's, else the company default), read without its
+    check that the session user may read the Account: a person the owner granted a cheque action (D-097) holds no Account permission, and the
+    PARIS rules already decided he may move this cheque."""
+    acc = frappe.db.get_value("Party Account", {"parenttype": doc.party_type, "parent": doc.party, "company": doc.company}, "account")
+    if not acc:
+        group_dt = "Customer Group" if doc.party_type == "Customer" else "Supplier Group"
+        group = frappe.db.get_value(doc.party_type, doc.party, "customer_group" if doc.party_type == "Customer" else "supplier_group")
+        acc = frappe.db.get_value("Party Account", {"parenttype": group_dt, "parent": group, "company": doc.company}, "account") if group else None
+    if not acc:
+        acc = frappe.get_cached_value("Company", doc.company, "default_receivable_account" if doc.party_type == "Customer" else "default_payable_account")
+    if not acc:
+        frappe.throw(_("[CHEQUE_SETUP] No receivable or payable account for {0} {1}.").format(doc.party_type, doc.party), frappe.ValidationError)
+    return acc
 
 
 def _post_payment(doc, today):
-    # the PARIS rules (D-097) decided who may confirm: ERPNext's own account read check (get_balance_on) must not undo a Grant
+    # the PARIS rules (D-097) decided who may confirm: ERPNext's own account read checks must not undo a Grant
     had = frappe.flags.ignore_account_permission
     frappe.flags.ignore_account_permission = True
     try:
@@ -245,6 +255,9 @@ def _post_payment_now(doc, today):
     pe.reference_no, pe.reference_date = doc.cheque_no, doc.cheque_date
     pe.remarks = cstr(f"PARIS cheque {doc.name}: {doc.cheque_no} {doc.bank_name}")[:500]
     pe.setup_party_account_field()
+    currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    pe.party_account = party_acc                     # set, so ERPNext does not look it up again with its per-user Account check
+    pe.party_account_currency = pe.paid_from_account_currency = pe.paid_to_account_currency = currency
     pe.set_missing_values()
     pe.paid_amount = pe.received_amount = flt(doc.amount)
     pe.base_paid_amount = pe.base_received_amount = flt(doc.amount)
