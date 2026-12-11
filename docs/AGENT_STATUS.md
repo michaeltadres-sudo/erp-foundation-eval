@@ -176,9 +176,22 @@ Done
   (owner only). Owner settings `szc_*` in PARIS Settings (permlevel 1, reason, logged, step-up when enforced).
 - Tests first (red commit d1e68ab): 40 pure tests + `tests/paris/f23_runtime_attacks.py` (scope, permission, settings and D-036 attacks).
 
+Fable review fixes (11 Dec; independent review found no blocker) — tests first (red 67efb15, fixes 3922946)
+- Fixed: lost-sales estimate capped at the pieces sold; same-day receipt + sell-out is a stock-out; stock-outs per model + size; stock
+  counts / adjustments part of "available"; the D-075 claim corrected (make_draft_transfer drafts only branch -> branch): the split flags a
+  non-branch source and approval refuses it [SZC_SOURCE] (merge note); disabled items keep history; items paged (no [SZC_TOO_BIG] at 5,000);
+  Item Group tree (lft / rgt); list / dict filter arguments refused; unconsolidated POS Invoices read as sales (no double count).
+- Runtime test gaps closed: customer return, cancelled invoice, Delivery Note, Stock Reconciliation, Grant to Administrator / non-accountant
+  System Manager still [COMPANY_FIGURES], a branch Grant for a branch not his gives nothing, settings step-up and impersonated owner,
+  `other_branch_manager_sees_none_of_w1` fails on empty data. Pure tests: 49. Open questions for Michael: docs/features/F23.md.
+- CI: see the report of this round (paris-features on the fix commit).
+
 Left / not tested
 - Approval is refused with [NOT_AVAILABLE] on this base (no `stock_transfer.make_draft_transfer`); the real approval path is tested only with a
-  simulated maker (pure tests). Must be run for real after the merge with `paris-d075`.
+  simulated maker (pure tests). Must be run for real after the merge with `paris-d075`; a receipt into a central warehouse needs a D-075
+  change ([SZC_SOURCE] until then).
+- A real POS Invoice may not be makeable in the console (ERPNext needs an open POS session and POS Settings allowing POS Invoices); the
+  pending POS read is then checked on the real schema only, the counting rule by pure tests.
 - STK-CHAIN (chain-wide stock grant) is absent here; `_holder()` uses `branch.chain_stock_reader` only when it exists.
 - No desk page / phone screen; F22 is absent (`demand_for_purchase` is ready for it).
 

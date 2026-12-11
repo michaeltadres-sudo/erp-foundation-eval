@@ -288,7 +288,8 @@ def _run(Z, OW, rules):
          "acct": make_user("acct", ["Accounts Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
     make_profile("P1", W1, [U["cashier"], U["mgr1"]], cust)
     make_profile("P2", W2, [U["mgr2"]], cust)
-    P3 = make_profile("P3", W3, [], cust)
+    U["posu"] = make_user("posu", ["PARIS Cashier"])
+    P3 = make_profile("P3", W3, [U["posu"]], cust)
     OWNER = OW.owner_account() or "Administrator"
     frappe.db.commit()
     # day 0: stock; day 1: M sells out in W1, W2 sells some of each; day 2: W1 sells S and L, 2 L go from W1 to W2
@@ -448,6 +449,13 @@ def _run(Z, OW, rules):
         from paris_erp import pos_guard
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
         cash = get_bank_cash_account("Cash", COMPANY).get("account")
+        # ERPNext 16 needs an open POS session for the profile, and POS Settings allowing POS Invoices (restored below)
+        op = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": f"{today} 00:00:01", "posting_date": str(today), "company": COMPANY,
+                             "pos_profile": P3, "user": U["posu"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]})
+        op.insert(ignore_permissions=True)
+        op.submit()
+        if frappe.db.get_single_value("POS Settings", "invoice_type") == "Sales Invoice":
+            frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
         x = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "customer": cust, "pos_profile": P3, "is_pos": 1, "set_posting_time": 1,
                             "posting_date": str(today), "selling_price_list": "TEST RETAIL", "update_stock": 1,
                             "items": [{"item_code": V["BM"], "qty": 1, "rate": 100, "price_list_rate": 100, "warehouse": W3}],
@@ -456,8 +464,10 @@ def _run(Z, OW, rules):
             x.insert(ignore_permissions=True)
             x.submit()
         return x.name
+    inv_type0 = frappe.db.get_single_value("POS Settings", "invoice_type")
     try:
         pinv = pos_sale()
+        frappe.db.set_single_value("POS Settings", "invoice_type", inv_type0)
         frappe.db.commit()
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
