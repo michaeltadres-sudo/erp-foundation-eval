@@ -139,11 +139,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.5931,
    "round": 1,
-   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RF2_suppl.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RF2_suppl.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md.",
+   "last_run": "2026-12-11T03:58:51Z"
   },
   {
    "id": "RF2r1",
