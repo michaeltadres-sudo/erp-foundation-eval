@@ -1,6 +1,6 @@
 {
- "rules": "D-076 queue. Test branches (paris-*) and fake data only. Edited only by Michael or Claude on main. Daily cap 10 USD. A task that fails twice stops the queue.",
- "daily_cap_usd": 10,
+ "rules": "D-076 queue. Test branches (paris-*) and fake data only. Edited only by Michael or Claude on main. Daily cap 20 USD. A task that fails twice stops the queue.",
+ "daily_cap_usd": 20,
  "tasks": [
   {
    "id": "G1",
