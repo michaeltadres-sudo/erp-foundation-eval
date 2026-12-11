@@ -102,3 +102,20 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - I ran nothing locally (no pytest/ruff/site): read paris-features and paris-pos-api with `gh run list -b paris-off1`. The r4r1 K1/K2/K_H1 result must be confirmed from CI.
 - Online, submit_invoice by phone still tells "exists" (refused) from "new" (created, when a name is given); only existence of a mobile, as the lookup itself shows it, but unlogged. Not changed.
 - Owner (D-097): F8 per-person lookup capability, and the fixed till-user rule in `customer_guard` as a capability (default block for cashiers); also the Contact guard uses the same rule. Put to Michael.
+
+---
+# R4r1r2: independent re-review round 2 of OFF-1 (11 Dec 2026), verdict FAIL → escalate to Michael (D-093, last round)
+
+## Done
+- Review written: `docs/reviews/R4_off1_r1_r2.md`. No product code changed. Test-only probe added: `tests/paris/r4r2_runtime_attacks.py` (paris-features 48885888157).
+- Confirmed fixed: R4r1 N1 (Contact: r4r1 K1/K2/K_H1 PASS, files unchanged), N2 (sync gives one answer, nothing sold without a lookup), N3 (P49 PASS, reason recorded); R4 F1–F5 and F7 hold.
+- K5 accepted as in-process only (HTTP 403).
+
+## Left (for the fix agent / Michael)
+- N5 FAIL: any cashier of a branch lists, searches by partial phone, and reads the customer id + mobile of every branch sale (Sales Invoice list/REST/document,
+  `find_invoice_for_return` by date). Proven over HTTP (r4r2 I1–I4, I_H1, I_H2). How returns find a sale may need Michael's decision.
+- N6: `customer_lookup` does not call `customer_guard.grant`, so the looked-up customer's contact stays unreadable (x4r12 C6 FAIL).
+- N4 still open: x4_1 HTTP section raises TypeError (`save(ignore_mandatory=...)`; use `prof.flags.ignore_mandatory`).
+- N7: ruff F401 in `x4r1_2_runtime_attacks.py` (static red on paris-pos-api / paris-erp).
+- Probe T1/T2 lines are the reviewer's own keyword error (`parent=` not `parent_doctype=`), not a finding; HTTP T_H1 passes.
+- Owner (D-097): F8 lookup capability and the till-user rule as a capability.
