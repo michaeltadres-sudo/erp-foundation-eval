@@ -176,6 +176,7 @@ def run():
     from paris_erp import owner as OW
     from paris_erp import permission_rules as PR
     TODAY = clock.today()
+    STARTED = frappe.utils.now_datetime()
     frappe.set_user("Administrator")
     CASH = get_bank_cash_account("Cash", COMPANY).get("account")
     # ---------------------------------------------------------------- setup
@@ -263,7 +264,8 @@ def run():
         leak = [x for x in mine + [CA, CB, item, item2, str(RATE)] if m and x and x in (m.message or "")]
         return bool(m) and m.status == "Pending" and not m.sales_invoice and not leak, f"name={name} leak={leak}"
     check("owner_whatsapp_pending_count_only", wa_ok)
-    check("owner_alert_in_the_app", lambda: bool(frappe.get_all("Notification Log", filters={"document_type": DT, "subject": ["like", "PARIS:%"]}, limit=1)))
+    check("owner_alert_in_the_app", lambda: bool(frappe.get_all("Notification Log", filters={"document_type": DT, "subject": ["like", "PARIS:%"],
+                                                                                         "creation": [">=", STARTED]}, limit=1)))
     # ---------------------------------------------------------------- who sees what (no owner designated: Administrator is the owner)
     ids = [v for v in R.values() if v]
     vis = {k: seen(U[k], ids) for k in ("mgr_a", "mgr_b", "acc", "cashier_a")}
@@ -294,6 +296,18 @@ def run():
             return True, _err(e)
         return not got, str(got)
     check("manager_a_child_rows_of_hidden_rows_empty", lambda: as_user(U["mgr_a"], person_rows))
+    def acc_person_rows():
+        got = frappe.get_list(PERSON, filters={"parent": R["m1"]}, fields=["user"], parent_doctype=DT, limit_page_length=0)
+        return U["mgr_a"] in {g.user for g in got}, str(got)
+    check("accountant_reads_child_rows_positive_control", lambda: as_user(U["acc"], acc_person_rows))
+    # review F15 #4: a lookup by conditions would tell a manager whether a row about him exists ('hidden' against 'missing')
+    q = {"doctype": DT, "filters": json.dumps({"rule": "high_discount", "actor": U["mgr_a"]})}
+    check("manager_a_refused_lookup_by_filters_rest", lambda: as_user(U["mgr_a"], lambda: refused(
+        lambda: anomaly.refuse_request(U["mgr_a"], "/api/method/frappe.client.get_value", dict(q, fieldname="name")), "PERMISSION")))
+    check("manager_a_refused_lookup_by_filters_cmd", lambda: as_user(U["mgr_a"], lambda: refused(
+        lambda: anomaly.refuse_request(U["mgr_a"], "/", dict(q, cmd="frappe.client.get")), "PERMISSION")))
+    check("manager_a_lookup_by_name_passes_the_guard_positive_control", lambda: as_user(U["mgr_a"], lambda: anomaly.refuse_request(
+        U["mgr_a"], "/api/method/frappe.client.get", {"doctype": DT, "name": R["dup"]}) is None))
     check("cashier_refused_anomaly_list", lambda: as_user(U["cashier_a"], lambda: refused(lambda: anomaly.anomaly_list())))
     check("cashier_refused_row_by_name", lambda: as_user(U["cashier_a"], lambda: refused(lambda: frappe.client.get(DT, R["p1"]))))
     def mgr_list():
@@ -318,7 +332,10 @@ def run():
     # ---------------------------------------------------------------- run_now
     check("run_now_refused_to_branch_manager", lambda: as_user(U["mgr_a"], lambda: refused(lambda: anomaly.run_now(str(TODAY)))))
     check("run_now_refuses_a_future_day", lambda: raises(lambda: anomaly.run_now(str(frappe.utils.add_days(TODAY, 3))), "BAD_PAYLOAD"))
-    check("run_now_by_accountant_positive_control", lambda: as_user(U["acc"], lambda: anomaly.run_now(str(TODAY))["new"] == 0))
+    check("run_now_by_accountant_positive_control", lambda: as_user(U["acc"], lambda: (lambda r: (r.get("done") is True and "new" not in r, str(r)))(
+        anomaly.run_now(str(TODAY)))))
+    check("run_now_by_owner_gets_the_count", lambda: as_user(OW.owner_account() or "Administrator", lambda: (lambda r: (r.get("new") == 0, str(r)))(
+        anomaly.run_now(str(TODAY)))))
     frappe.db.commit()
     # ---------------------------------------------------------------- the owner's settings
     def change(field, value, reason=True):
@@ -329,10 +346,16 @@ def run():
         s.save(ignore_permissions=True)
     check("non_owner_system_manager_cannot_change_anomaly_rules", lambda: as_user(U["sysmgr"], lambda: refused(lambda: change("anomaly_high_discount_threshold", 90))))
     check("accountant_cannot_change_anomaly_rules", lambda: as_user(U["acc"], lambda: refused(lambda: change("anomaly_dup_invoice_on", 0))))
-    check("anomaly_rules_unchanged_after_refusals", lambda: (lambda t, on: (flt(t) in (0, 20) and on in (None, "", 1, "1"), f"threshold={t} on={on}"))(
+    # review F15 #1: a blank is stored as 0 and switches a rule off, so it is a change like any other
+    check("accountant_cannot_blank_a_rule", lambda: as_user(U["acc"], lambda: refused(lambda: change("anomaly_dup_invoice_on", None))))
+    check("accountant_cannot_blank_a_threshold", lambda: as_user(U["acc"], lambda: refused(lambda: change("anomaly_high_discount_threshold", ""))))
+    check("anomaly_rules_unchanged_after_refusals", lambda: (lambda t, on: (flt(t) == 20 and on in (1, "1"), f"threshold={t} on={on}"))(
         frappe.db.get_single_value("PARIS Settings", "anomaly_high_discount_threshold"), frappe.db.get_single_value("PARIS Settings", "anomaly_dup_invoice_on")))
-    check("owner_change_needs_a_fresh_reason", lambda: raises(lambda: change("anomaly_high_discount_threshold", 30, reason=False), "REASON"))
+    check("owner_change_needs_a_fresh_reason", lambda: raises(lambda: as_user(OWNER, lambda: change(
+        "anomaly_high_discount_threshold", 30, reason=False)), "REASON"))
     frappe.db.rollback()
+    OWNER = OW.owner_account() or "Administrator"
+
     def owner_change():
         change("anomaly_high_discount_threshold", 30)
         logged = frappe.get_all("PARIS Audit Log", filters={"event": "limit_change", "reference_doctype": "PARIS Settings"}, fields=["details"],
@@ -341,12 +364,11 @@ def run():
             and "anomaly_high_discount_threshold" in (logged[0].details or "")
         change("anomaly_high_discount_threshold", 20)
         return ok, f"logged={bool(logged)}"
-    check("owner_changes_threshold_with_reason_logged", owner_change)
-    check("work_hours_out_of_range_refused", lambda: raises(lambda: change("anomaly_work_end", 5000), "BAD_PAYLOAD"))
+    check("owner_changes_threshold_with_reason_logged", lambda: as_user(OWNER, owner_change))
+    check("work_hours_out_of_range_refused", lambda: raises(lambda: as_user(OWNER, lambda: change("anomaly_work_end", 5000)), "BAD_PAYLOAD"))
     frappe.db.rollback()
     frappe.db.commit()
     # ---------------------------------------------------------------- D-097: the owner's per-person rules over the defaults
-    OWNER = OW.owner_account() or "Administrator"
 
     def owner_rule(user, action, decision):
         def mk():
@@ -361,12 +383,25 @@ def run():
         rules.append(owner_rule(U["acc"], "ANM-RUN", "Block"))
         rules.append(owner_rule(U["acc2"], "ANM-VIEW", "Ask"))
         rules.append(owner_rule(U["cashier_a"], "ANM-VIEW", "Grant"))
+        try:
+            cash_acc = make_user("cashacc", ["PARIS Cashier", "Accounts User"])
+            frappe.db.commit()
+        except Exception as e:  # noqa: BLE001  the role guard may refuse the combination itself: then nobody holds it
+            frappe.db.rollback()
+            cash_acc, why = None, _err(e)
+        if cash_acc:
+            rules.append(owner_rule(cash_acc, "ANM-VIEW", "Grant"))
         frappe.db.commit()
         check("d097_block_closes_the_list_screen", lambda: as_user(U["acc"], lambda: refused(lambda: anomaly.anomaly_list(), "PERMISSION")))
         check("d097_block_closes_the_rows", lambda: (seen(U["acc"], ids) in ("refused", set()), str(seen(U["acc"], ids))))
         check("d097_block_stops_run_now", lambda: as_user(U["acc"], lambda: refused(lambda: anomaly.run_now(str(TODAY)), "PERMISSION")))
         check("d097_grant_cannot_open_the_fixed_cashier_guard", lambda: as_user(U["cashier_a"], lambda: refused(lambda: anomaly.anomaly_list())))
         check("d097_grant_cashier_still_sees_no_row", lambda: (seen(U["cashier_a"], ids) in ("refused", set()), str(seen(U["cashier_a"], ids))))
+        if cash_acc:
+            check("d097_grant_cashier_with_viewer_role_refused_list", lambda: as_user(cash_acc, lambda: refused(lambda: anomaly.anomaly_list())))
+            check("d097_grant_cashier_with_viewer_role_sees_no_row", lambda: (seen(cash_acc, ids) in ("refused", set()), str(seen(cash_acc, ids))))
+        else:
+            check("d097_cashier_with_viewer_role_cannot_exist", lambda: (True, why))
         frappe.flags.in_test = True          # the owner's alert is written at the end of a request; flushed by hand here
         try:
             check("d097_ask_refuses_and_says_so", lambda: as_user(U["acc2"], lambda: refused(lambda: anomaly.anomaly_list(), "ASK_OWNER")))
@@ -396,6 +431,19 @@ def run():
         check("d036_system_manager_sees_no_row", lambda: (seen(U["sysmgr"], ids) in ("refused", set()), str(seen(U["sysmgr"], ids))))
         check("d036_system_manager_refused_row_by_name", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.client.get(DT, R["dup"]))))
         check("d036_administrator_is_no_owner_now", lambda: refused(lambda: anomaly.anomaly_list(), "PERMISSION"))
+        # review F15 #3: Frappe skips has_permission hooks for Administrator, so every route that names the doctypes is refused before it runs
+        for label, path, fd in (("rest", f"/api/resource/{DT}/{R['dup']}", {}),
+                                ("client_get", "/api/method/frappe.client.get", {"doctype": DT, "name": R["dup"]}),
+                                ("form_load", "/api/method/frappe.desk.form.load.getdoc", {"doctype": DT, "name": R["dup"]}),
+                                ("printview", "/printview", {"doctype": DT, "name": R["dup"]}),
+                                ("child_rows", "/api/method/frappe.client.get_list", {"doctype": PERSON, "parent": DT})):
+            check(f"d036_administrator_refused_route_{label}", lambda path=path, fd=fd: refused(lambda: anomaly.refuse_request("Administrator", path, fd),
+                                                                                                "PERMISSION"))
+            check(f"d036_system_manager_refused_route_{label}", lambda path=path, fd=fd: refused(lambda: anomaly.refuse_request(U["sysmgr"], path, fd),
+                                                                                                 "PERMISSION"))
+        if owner_now == U["owner_t"]:
+            check("d036_owner_passes_the_route_guard_positive_control", lambda: anomaly.refuse_request(
+                U["owner_t"], f"/api/resource/{DT}/{R['dup']}", {}) is None)
         if owner_now == U["owner_t"]:
             check("d036_owner_sees_every_row_with_figures", lambda: as_user(U["owner_t"], lambda: (lambda got: (
                 set(ids) <= {r["name"] for r in got} and all("figures" in r for r in got), f"rows={len(got)}"))(anomaly.anomaly_list(days=2))))

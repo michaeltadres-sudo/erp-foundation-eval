@@ -39,6 +39,14 @@ def settings_fields():
     return tuple(out + ["anomaly_work_start", "anomaly_work_end"])
 
 
+def defaults():
+    out = {}
+    for r in RULES:
+        out[f"anomaly_{r['id']}_on"], out[f"anomaly_{r['id']}_threshold"] = 1, r["threshold"]
+    out["anomaly_work_start"], out["anomaly_work_end"] = WORK_START, WORK_END
+    return out
+
+
 def _num(v, default):
     try:
         return float(v)
@@ -113,6 +121,9 @@ def high_discount(invoices, pct):
             continue
         line = max([float(d or 0) for d in i.get("line_discounts") or []] or [0])
         eff = 100 * (1 - (1 - float(i.get("additional_discount_percentage") or 0) / 100) * (1 - line / 100))
+        lt = float(i.get("list_total") or 0)
+        if lt > 0 and i.get("after_discount") is not None:     # a flat discount (an amount on the invoice, a lower rate on a line) counts too
+            eff = max(eff, 100 * (1 - float(i.get("after_discount") or 0) / lt))
         if eff > pct + 1e-9:
             out.append(_finding("high_discount", _key("high_discount", i["name"], facts=round(eff, 2)), i.get("branch"), i.get("owner"),
                                 [i.get("owner"), i.get("modified_by")], [("Sales Invoice", i["name"])], "Discount above the owner's limit.",

@@ -96,7 +96,7 @@ doc_events = {
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
-before_request = ["paris_erp.blind.before_request", "paris_erp.integrity.request_tick", "paris_erp.emergency.request_tick"]      # D-066: restore / expiry and out-of-band check at every request      # review D RD-1: the integrity check, queued at most every five minutes
+before_request = ["paris_erp.blind.before_request", "paris_erp.anomaly.before_request", "paris_erp.integrity.request_tick", "paris_erp.emergency.request_tick"]      # D-066: restore / expiry and out-of-band check at every request      # review D RD-1: the integrity check, queued at most every five minutes
 before_job = ["paris_erp.capture_tools.neutralise"]           # D-057 NF-1: Frappe's recorder never keeps a job either
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]

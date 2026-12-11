@@ -76,6 +76,22 @@ def test_high_discount_compounds_invoice_and_line():
     assert A.high_discount([inv("S1", line_discounts=[50], docstatus=2)], 20)        # a cancel later does not erase it
 
 
+def test_high_discount_counts_a_flat_amount():
+    # review F15 #8: 400 off a 1000 invoice is 40 % although no percentage field is set
+    assert A.high_discount([inv("S1", line_discounts=[0], list_total=1000, after_discount=600)], 20)
+    assert A.high_discount([inv("S1", line_discounts=[0], list_total=1000, after_discount=900)], 20) == []
+    assert A.high_discount([inv("S1", line_discounts=[0], list_total=0, after_discount=0)], 20) == []      # no list price: nothing to compare
+
+
+def test_defaults_cover_every_setting():
+    # review F15 #2: a fresh site stores every rule on, at its documented threshold
+    d = A.defaults()
+    assert set(d) == set(A.settings_fields())
+    assert all(d[f"anomaly_{r['id']}_on"] == 1 for r in A.RULES)
+    s = A.read_settings(d)
+    assert all(s["rules"][r["id"]]["on"] for r in A.RULES)
+
+
 def test_many_cancels_per_user_and_day():
     ev = [{"kind": "cancel", "doctype": "Sales Invoice", "name": f"S{i}", "user": "acc@x", "branch": "WA", "day": "2026-12-10", "shift": None}
           for i in range(3)]

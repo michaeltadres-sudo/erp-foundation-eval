@@ -49,11 +49,23 @@ def viewer(user=None):
     roles = set(frappe.get_roles(user))
     fixed_out = (user in ("Guest", "Administrator") or blind.owner_only_figures(user)
                  or (CASHIER_ROLE in roles and B.MANAGER_ROLE not in roles))
-    may = not fixed_out and PR.decide(user, "ANM-VIEW", VIEW_ROLES) == "Grant"
+    may = not fixed_out and _view_decision(user)[0] == "Grant"
     chain = not B.is_restricted(user)
     branches = set(B.user_branches(user)) if (not chain and B.MANAGER_ROLE in roles) else set()
     return {"user": user, "owner": False, "may_view": may, "fixed_out": fixed_out, "chain": chain, "branches": branches,
             "sees_cost": cost_guard.sees_cost(user)}
+
+
+def _view_decision(user, action="ANM-VIEW", roles=VIEW_ROLES):
+    """The strictest of the owner's rules for this person: the general one and one per branch of his (a Block or Ask on any branch applies,
+    because a row list is not read for one branch). Returns (decision, branch)."""
+    order = ("Grant", "Ask", "Block")
+    best = (PR.decide(user, action, roles), None)
+    for b in sorted(B.user_branches(user) or []) if B.is_restricted(user) else []:
+        d = PR.decide(user, action, roles, b)
+        if order.index(d) > order.index(best[0]):
+            best = (d, b)
+    return best
 
 
 def _conditions(v, table):
@@ -126,7 +138,7 @@ def _posted(r):
 def _invoices(start, end):
     rows = frappe.db.sql(
         """select `name`, `customer`, `pos_profile`, `grand_total`, `creation`, `modified`, `owner`, `modified_by`, `docstatus`, `is_return`,
-                  `return_against`, `additional_discount_percentage`, `posting_date`, `posting_time`, `set_posting_time`
+                  `return_against`, `additional_discount_percentage`, `discount_amount`, `total`, `posting_date`, `posting_time`, `set_posting_time`
            from `tabSales Invoice`
            where `is_pos` = 1 and `docstatus` in (1, 2) and (`creation` between %(s)s and %(e)s or `modified` between %(s)s and %(e)s)""",
         {"s": start, "e": end}, as_dict=True)
@@ -148,10 +160,20 @@ def _cash_modes():
     return set(frappe.get_all("Mode of Payment", filters={"type": "Cash"}, pluck="name"))
 
 
+def _raw_settings():
+    """The stored values, missing = None (read_settings then uses the default): get_single_value would read a missing row as 0 (rule off)."""
+    rows = frappe.db.sql("select `field`, `value` from `tabSingles` where `doctype` = 'PARIS Settings' and `field` in %(f)s",
+                         {"f": tuple(L.settings_fields())}, as_dict=True)
+    stored = {r.field: r.value for r in rows}
+    return {f: stored.get(f) for f in L.settings_fields()}
+
+
 def collect(day):
     start, end = _window(day)
-    s_values = {f: frappe.db.get_single_value("PARIS Settings", f) for f in L.settings_fields()}
-    setup_on = cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode"))
+    s_values = _raw_settings()
+    from paris_erp import limits
+
+    setup_on = 1 if limits.setup_load_mode() else 0
     inv, walk_in = _invoices(start, end)
     created = [r for r in inv if start <= get_datetime(r.creation) <= end]
     data = {"invoices": [], "lines": [], "returns": [], "cancel_events": [], "change_events": [], "acts": []}
@@ -160,7 +182,9 @@ def collect(day):
                                  "branch": r.branch, "grand_total": flt(r.grand_total), "items": [(i.item_code, flt(i.qty)) for i in r.lines],
                                  "created": get_datetime(r.creation), "owner": r.owner, "modified_by": r.modified_by, "docstatus": r.docstatus,
                                  "is_return": r.is_return, "additional_discount_percentage": flt(r.additional_discount_percentage),
-                                 "line_discounts": [flt(i.discount_percentage) for i in r.lines]})
+                                 "line_discounts": [flt(i.discount_percentage) for i in r.lines],
+                                 "list_total": sum(flt(i.price_list_rate or i.rate) * flt(i.qty) for i in r.lines),
+                                 "after_discount": flt(r.total) - flt(r.discount_amount)})      # both at the rates as sold (tax included or not, alike)
         for i in r.lines:
             data["lines"].append({"invoice": r.name, "branch": r.branch, "owner": r.owner, "modified_by": r.modified_by, "item_code": i.item_code,
                                   "net_rate": flt(i.base_net_rate) / (flt(i.conversion_factor) or 1), "incoming_rate": flt(i.incoming_rate),
@@ -197,7 +221,7 @@ def collect(day):
     # shift closings with a cash difference (the difference is on the detail rows, cash modes only)
     cash = _cash_modes()
     data["closings"] = []
-    for c in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": [">=", add_days(getdate(day), -(L.REPEAT_DAYS - 1))]},
+    for c in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": ["between", [add_days(getdate(day), -(L.REPEAT_DAYS - 1)), getdate(day)]]},
                             fields=["name", "user", "pos_profile", "posting_date"], limit_page_length=0):
         diff = sum(flt(d.difference) for d in frappe.get_all("POS Closing Entry Detail", filters={"parent": c.name, "parenttype": "POS Closing Entry"},
                                                                fields=["mode_of_payment", "difference"]) if d.mode_of_payment in cash)
@@ -208,11 +232,11 @@ def collect(day):
                             fields=["name", "owner", "modified_by", "purpose", "difference_amount", "creation"], limit_page_length=0):
         whs = set(frappe.get_all("Stock Reconciliation Item", filters={"parent": r.name, "parenttype": "Stock Reconciliation"}, pluck="warehouse"))
         data["stock_docs"].append({"doctype": "Stock Reconciliation", "name": r.name, "branch": whs.pop() if len(whs) == 1 else None, "owner": r.owner,
-                                   "modified_by": r.modified_by, "value": flt(r.difference_amount), "is_opening": r.purpose == "Opening Stock",
+                                   "modified_by": r.modified_by, "value": flt(r.difference_amount), "is_opening": r.purpose == "Opening Stock" and setup_on,
                                    "during_setup": setup_on})
         data["acts"].append({"doctype": "Stock Reconciliation", "name": r.name, "user": r.owner, "branch": None, "at": get_datetime(r.creation)})
     for r in frappe.get_all("Stock Entry", filters={"docstatus": 1, "creation": ["between", [start, end]],
-                                                    "stock_entry_type": ["in", ["Material Issue", "Material Receipt"]]},
+                                                    "purpose": ["in", ["Material Issue", "Material Receipt"]]},
                             fields=["name", "owner", "modified_by", "is_opening", "total_incoming_value", "total_outgoing_value", "creation"],
                             limit_page_length=0):
         whs = set()
@@ -220,7 +244,7 @@ def collect(day):
             whs |= {w for w in (it.s_warehouse, it.t_warehouse) if w}
         data["stock_docs"].append({"doctype": "Stock Entry", "name": r.name, "branch": whs.pop() if len(whs) == 1 else None, "owner": r.owner,
                                    "modified_by": r.modified_by, "value": max(flt(r.total_incoming_value), flt(r.total_outgoing_value)),
-                                   "is_opening": r.is_opening == "Yes", "during_setup": setup_on})
+                                   "is_opening": r.is_opening == "Yes" and setup_on, "during_setup": setup_on})
         data["acts"].append({"doctype": "Stock Entry", "name": r.name, "user": r.owner, "branch": None, "at": get_datetime(r.creation)})
     for r in frappe.get_all("Payment Entry", filters={"docstatus": ["in", [0, 1]], "creation": ["between", [start, end]]},
                             fields=["name", "owner", "creation"], limit_page_length=0):
@@ -317,7 +341,8 @@ def anomaly_list(days: int = 7):
     if not v["owner"] and not v["may_view"]:
         if v["fixed_out"]:          # D-036, a cashier: fixed, no rule opens it
             frappe.throw(_("[PERMISSION] The anomalies list is not open to you."), frappe.PermissionError)
-        PR.require("ANM-VIEW", VIEW_ROLES, _("Viewing the anomalies list"), code="PERMISSION")       # Ask: [ASK_OWNER] and the owner's alert
+        PR.require("ANM-VIEW", VIEW_ROLES, _("Viewing the anomalies list"), branch=_view_decision(v["user"])[1], code="PERMISSION")  # Ask: [ASK_OWNER]
+        frappe.throw(_("[PERMISSION] The anomalies list is not open to you."), frappe.PermissionError)
     try:
         days = min(max(int(days), 1), 90)
     except (TypeError, ValueError):
@@ -336,15 +361,18 @@ def anomaly_list(days: int = 7):
 @frappe.whitelist(methods=["POST"])
 def run_now(day: str | None = None):
     frappe.only_for(("System Manager", "PARIS Owner") + RUN_ROLES)
-    if not _owner_view(frappe.session.user):
-        PR.require("ANM-RUN", RUN_ROLES, _("Running the anomaly check"), code="PERMISSION")
+    owner = _owner_view(frappe.session.user)
+    if not owner:
+        PR.require("ANM-RUN", RUN_ROLES, _("Running the anomaly check"), branch=_view_decision(frappe.session.user, "ANM-RUN", RUN_ROLES)[1],
+                   code="PERMISSION")
     try:
         d = getdate(day) if day else clock.today()
     except Exception:  # noqa: BLE001
         frappe.throw(_("[BAD_PAYLOAD] Bad day."), frappe.ValidationError)
     if d > clock.today() or d < add_days(clock.today(), -90):
         frappe.throw(_("[BAD_PAYLOAD] The day must be within the last 90 days and not in the future."), frappe.ValidationError)
-    return {"day": str(d), "new": len(run(d))}
+    new = len(run(d))
+    return {"day": str(d), "new": new} if owner else {"day": str(d), "done": True}      # the count would tell a person whether his own act was found
 
 
 def owner_counts(day):
@@ -358,15 +386,62 @@ def owner_counts(day):
     return {"count": len(rows), "by_rule": out}
 
 
+# ---------------------------------------------------------------- every route (before_request)
+NAME_ONLY_METHODS = ("frappe.client.get", "frappe.client.get_value", "frappe.client.get_single_value", "frappe.desk.form.load.getdoc")
+
+
+def refuse_request(user, path, fd):
+    """D-036 and the people guard on every route: Frappe skips has_permission hooks for Administrator, so once an owner is designated a
+    request that names these doctypes is refused to him and to a non-owner System Manager (form, REST, print, export, frappe.client).
+    For everybody but the owner, a single row is read by name only: a lookup by filters would answer 'hidden' or 'missing' and so tell
+    whether a row about him exists."""
+    from paris_erp import blind
+
+    if not user or user == "Guest" or _owner_view(user):
+        return
+    named = blind._doctypes_named(fd) | {blind._doctype_of(path, fd)}
+    if fd.get("parent") in (DT, PERSON):
+        named.add(fd.get("parent"))
+    if not named & {DT, PERSON}:
+        return
+    if blind.owner_only_figures(user):
+        frappe.throw(_("[PERMISSION] The anomalies are not open to you."), frappe.PermissionError)
+    if blind.method_of(path, fd) in NAME_ONLY_METHODS and _by_filters(fd.get("filters")):
+        frappe.throw(_("[PERMISSION] An anomaly row is read by its name only."), frappe.PermissionError)
+
+
+def _by_filters(f):
+    """A lookup by conditions (a dict or a list, as such or as JSON); a plain string is a name."""
+    if isinstance(f, (dict, list, tuple)):
+        return bool(f)
+    return isinstance(f, str) and f.strip()[:1] in ("{", "[") and f.strip() not in ("{}", "[]")
+
+
+def before_request():
+    request = getattr(frappe.local, "request", None)
+    if request is None:
+        return
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    path = getattr(request, "path", "") or ""
+    fd = frappe.local.form_dict or {}
+    if path.startswith(("/api/", "/printview", "/app/")) or fd.get("cmd"):
+        refuse_request(user, path, fd)
+
+
 # ---------------------------------------------------------------- the settings: the owner's alone
-def _effective(field, value):
-    """An empty field is its default (a save that only fills the defaults is no change)."""
-    if value not in (None, ""):
-        return value
+def _default(field):
     if field in ("anomaly_work_start", "anomaly_work_end"):
         return L.WORK_START if field == "anomaly_work_start" else L.WORK_END
     rid = field[len("anomaly_"):].rsplit("_", 1)[0]
     return 1 if field.endswith("_on") else L.RULE[rid]["threshold"]
+
+
+def _stored(field, value):
+    """What the save will store: a blank Check, Int or Float is stored as 0 (a blank is a change: it switches a rule off)."""
+    return flt(value)
 
 
 def validate_settings(doc, method=None):
@@ -376,10 +451,9 @@ def validate_settings(doc, method=None):
 
     if limits._skip():
         return
-    before = doc.get_doc_before_save()
-    get = (lambda f: before.get(f)) if before is not None else (lambda f: frappe.db.get_single_value("PARIS Settings", f))
-    eff = _effective
-    changed = [f for f in L.settings_fields() if limits._differs(eff(f, get(f)), eff(f, doc.get(f)))]
+    raw = _raw_settings()                       # what is in force now: a missing row is the default
+    now = {f: _default(f) if raw.get(f) in (None, "") else flt(raw.get(f)) for f in L.settings_fields()}
+    changed = [f for f in L.settings_fields() if abs(now[f] - _stored(f, doc.get(f))) > 1e-9]
     if not changed:
         return
     if not _owner_view(frappe.session.user):          # the owner; Administrator only while no owner is designated (D-033)
