@@ -16,13 +16,16 @@ Done
   DMG-DECIDE, DMG-WRITEOFF, DMG-SETTINGS, DMG-NOTIFY. A Grant for write-off / settings does not replace the owner's step-up.
 - `docs/features/F31.md`.
 - CI paris-features green on d6cc870 (run 48881492681): f31_runtime_attacks 230 checks, 0 failed; unit PASS.
+- After the review: CI paris-features green on d23e72e (run 48892555472): f31_runtime_attacks 302 checks, 0 failed; unit PASS.
 
 Independent review (Fable, 11 Dec): no blocker; six findings and four test gaps fixed, tests first (red commit df99a75), see F31.md
 "Stock never leaves..." and Tests. Fixed: stock leaving the damaged warehouse with no lot (DMG_STOCK_HELD / DMG_LOT_SALE); Stock Manager
 level-1 read removed; File / Version / PARIS Settings hooks appended; per-branch DMG-VIEW rules in q_lot; POS guard at validate and
 before_submit; loss account validated (company, disabled, type) and one per company (PARIS Damaged Loss Account). Test gaps: concurrent
 write-off, _SANCTIONED after a failed insert, request-shaped route call, run_doc_method delete (disproved at Frappe level: delete is not
-whitelisted; the route guard now covers it as well). No existing check changed.
+whitelisted; the route guard now covers it as well). No existing check changed. Three of the new checks needed a test-side fix before
+going green (form_dict set after set_user, Frappe 16 meta API, the positive sale by a seller with Accounts User + Sales User because an
+Accounts Manager alone cannot read Item); reasons in the commits.
 
 Left
 - Open questions for Michael (F31.md): cashier recording; supplier always mandatory; write-off fixed to the owner; a second decision on
@@ -45,5 +48,6 @@ Merge notes (conflicts expected, all additive)
 
 Not tested
 - The desk page by hand on a phone (JS syntax checked with node only).
-- The accountant's normal Sales Invoice from the damaged warehouse end to end (the guard is proven not to refuse it).
+- A Sales Invoice of a defective lot by an Accounts Manager alone: ERPNext refuses it (no Item read); the end-to-end sale is proven with
+  Accounts User + Sales User.
 - A real supplier phone number in the queued notice (the test supplier has none).
