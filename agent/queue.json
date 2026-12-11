@@ -462,6 +462,62 @@
    "task": "INDEPENDENT REVIEW (D-072) of feature F29 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF29.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
   },
   {
+   "id": "F35",
+   "branch": "paris-f-owner-home",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-089 OWNER HOME SCREEN ON THE PHONE. One Arabic RTL page (installable as a home-screen web app) that opens on login for the owner: today's sales per branch vs same day last week, cash position and cash differences, approvals waiting (count + top items, from F29 when present), alerts (overdue, cheques due, anomalies, dead stock, backup status, from the features when present; skipped cleanly when absent), quick actions. Large cards, readable in 10 seconds, loads fast on mobile data, no data for other users. Follow the approved mockup docs/design/owner_home.md if present on main.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push."
+  },
+  {
+   "id": "RF35",
+   "branch": "paris-f-owner-home",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F35 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF35.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F36",
+   "branch": "paris-f-role-screens",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-089 SIMPLE SCREENS PER ROLE. Cashier, branch manager, stock keeper, accountant and salesperson each get a small Arabic workspace with only their daily tasks (big buttons, their branch preselected), and the ERPNext desk sidebar/menus/search show nothing outside their role. Owner keeps the full desk plus the owner home. Server-side refusal must back every hidden item (attack tests by direct URL, REST, global search, reports). Include a short 'first day' guide per role in Arabic.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push."
+  },
+  {
+   "id": "RF36",
+   "branch": "paris-f-role-screens",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F36 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF36.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
    "id": "F7",
    "branch": "paris-f-overdue",
    "base": "paris-audit",
