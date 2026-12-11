@@ -316,9 +316,9 @@ def run():
     check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", fdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
     check("file_still_private_and_in_place", lambda: (lambda f: (cint(f.is_private) == 1 and f.attached_to_name == A, str(f.attached_to_doctype)))(
         frappe.get_doc("File", fdoc.name)))
-    import frappe.share
-    frappe.share.add(DT, A, U["cashier"], read=1, flags={"ignore_share_permission": True})
-    frappe.share.add("File", fdoc.name, U["cashier"], read=1, flags={"ignore_share_permission": True})
+    from frappe.share import add as share_add
+    share_add(DT, A, U["cashier"], read=1, flags={"ignore_share_permission": True})
+    share_add("File", fdoc.name, U["cashier"], read=1, flags={"ignore_share_permission": True})
     frappe.db.commit()
     check("docshare_does_not_open_the_statement", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, A))))
     check("docshare_does_not_open_the_file", lambda: (not frappe.has_permission("File", "read", doc=fdoc, user=U["cashier"]), "file readable through a share"))
