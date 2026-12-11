@@ -165,3 +165,33 @@ Left (MINOR; one fix task, then a Sonnet re-check at the end of the phase, per D
 - F-3: no fake PI->SI data is seeded, so the owner controls check only `columns`.
 - F-4: D-097 capability ids for season edit and SUP-PL view/export once `capabilities.py` exists.
 - Still open from before: R2-2, R2-3, R2-4, n4, n5, m5 (before any real supplier version), m6, m7, m9.
+
+## F14: Season-end settlement pack per supplier (D-083) (paris-f-season-pack, from paris-f-seasons 381f0a4)
+
+Done
+- `season_pack_logic.py` (pure: every figure and the formula) + `season_pack.py` (ledger readers, permissions, files) + doctype PARIS Season Pack:
+  for one supplier / season / company an Arabic PDF + Excel pack and a read-only record: purchases, returns, credit notes, returns awaiting a
+  credit note, sold qty / value / FIFO cost and remaining stock at FIFO cost (PARIS Lot Ledger), SUP-PL claims (F2 logic reused), payments in a
+  window (GL), open balance (GL party balance) and a proposed settlement P = B + U - A - K (proposal only, nothing posted). Approval locks a
+  pack after a hash + recompute check. Details: docs/features/F14.md.
+- D-097: SPK-VIEW / SPK-GENERATE / SPK-APPROVE owner only by default (an accountant can be granted), SPK-SETTINGS owner only; branch-scoped
+  users refused even with a Grant; D-036 COMPANY_FIGURES for Administrator / System Manager once an owner is designated. Settings `spk_*`
+  permlevel 1, owner only, reason + log + step-up (limits.py path).
+- Files private with a 32-hex token, DocShare refused, delete refused on every route, Version hidden, track_changes 0.
+- Tests first (red commit 273cf30): 42 pure tests + `tests/paris/f14_runtime_attacks.py`; paris-features run 48867922136 green (f14 144 checks,
+  0 failed; F1 / F2 still green). No existing test changed.
+
+Left / not tested
+- No phone screen / desk page (API + read-only record only). No WhatsApp to the supplier (optional in the spec, not built).
+- Arabic shaping of the PDF depends on the server's fonts (wkhtmltopdf rendered it in CI; the visual result was not inspected).
+- Not tested: multi-currency suppliers, suppliers with purchase taxes (B includes tax, the other terms are net), very large seasons (no size cap
+  besides the 2-year payments window), debit notes made by hand (listed as unlinked credit, by design).
+- Open for Michael: whether remaining stock should enter the proposal (now shown, not counted); whether B should be the whole supplier balance
+  (now) or only this season's; whether the pack should be offered to a Purchase Manager (now refused: branch-scoped, not chain-wide).
+
+Merge notes
+- `hooks.py`: appends to File / Version permission hooks and File doc_events, DocShare before_insert / validate, PARIS Settings validate,
+  before_request and auth_hooks (lists); `after_request.insert(0, flush_asks)` only if absent. F9 / F11 / F23 add similar File / Version /
+  route guards: keep all of them (they only deny) and one `flush_asks`.
+- `permission_rules.py` and the PARIS Permission Rule doctype are byte-identical to the F10 (w10) / F23 copies.
+- `install.ensure_settings_default` now merges `LIMIT_DEFAULTS` and `season_pack_logic.DEFAULTS`; merge with F23's `szc_*` defaults by adding both.
