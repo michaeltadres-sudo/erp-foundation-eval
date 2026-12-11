@@ -95,3 +95,14 @@ Fixed
 Left
 - M3: runtime proof. `tests/paris/f2_runtime_attacks.py` written (non-owner System Manager / Accounts Manager / Accounts User / Branch Manager+Accounts Manager / cashier refused on run, export and execute; owner views; Supplier view has exactly the 12 keys) but NOT RUN and not called from a workflow; `f1_runtime_attacks.py` also not run. The pytest-line edit of `.github/workflows/paris-erp.yml` was REFUSED by the push (token has no `workflows` permission): Michael must add `tests/paris/test_season_logic.py test_season_fixes_rf1.py test_supplier_claim_logic.py test_supplier_claim_rf2.py` to the pytest line and call the two runtime attack scripts. Still needed: seed fake PI -> SI -> return -> transfer -> reconciliation docs on a bench and compare with hand figures.
 - m5 (agreed/rejected compensation has no doctype: double recovery possible before a supplier version is sent), m6 (PR vs PI number), m7 (scale), m9 (census run) unchanged. The return-without-any-link and the internal-delivery paths are proven on SLE-shaped rows only, not against Frappe.
+
+## RF2r1: independent re-review (D-072) of the RF2 fixes — verdict PASS WITH FIXES (docs/reviews/RF2_suppl_r1.md); no code changed
+
+Done (verified)
+- B1 static SQL gate: PASS in CI (paris-audit 48709789858 static, `no_sql_built_from_variable_text=PASS`). B2 Stock Reconciliation as counted balance, M1 UOM, and M2 (is_opening Select, purpose mapping, internal sale target leg, unlinked returns, unsupported movements listed): fixed, with real tests. Those tests were red at `fac32a9` (14 of 15) and pass now (112 pure tests pass locally). paris-erp and paris-pos-api are green on `c23185b`.
+- m1, m3, m4, m8 fixed. m2 of RF2 was a wrong finding (withdrawn). Nothing was weakened and ERPNext core is untouched.
+
+Left
+- N1 (MAJOR, new): an internal DN/SI return puts phantom lots in the target warehouse and leaves Main short (`lot_ledger.py:385-386`, `abs(q)`). Map the negative target leg of a return as a transfer back, and add a two-leg test.
+- M3 + N2 (MAJOR): `f2_runtime_attacks.py` has a wrong import (`paris_erp.report…` must be `paris_erp.paris_erp.report…`). Its `_refused` and export checks cannot fail: "no rows" counts as refused, and `export_query` returns None. Make the checks strict, seed fake data, and add an owner positive control. Then Michael (workflows permission) adds the unit files and both runtime scripts to CI.
+- n1–n5 minors (problem-count wording, batch SR legs, no owner warning in the Supplier view, text-only m4 test). m5 compensation record is needed before any real supplier version; m6, m7 and m9 (quote the census once the paris-audit integration job ends) are also still open.
