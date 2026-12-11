@@ -236,7 +236,7 @@ def run():
     check("other_doctypes_file_refused", lambda: as_user(U["acc"], lambda: swap(url_b)))
     check("public_file_refused", lambda: as_user(U["acc"], lambda: swap(url_pub)))
     loose = as_user(U["cashier"], lambda: frappe.get_doc({"doctype": "File", "file_name": f"loose-{TAG}.csv", "is_private": 1,
-                                                          "content": csv.encode("utf-8")}).insert(ignore_permissions=True).file_url)
+                                                          "content": (csv + "\n" * 4).encode("utf-8")}).insert(ignore_permissions=True).file_url)   # own bytes: see AGENT_STATUS
     check("branch_staff_loose_file_refused", lambda: as_user(U["acc"], lambda: swap(loose)))
     as_user(U["acc"], lambda: set_field(A, source_file=url))
     as_user(U["acc"], lambda: (reconcile.extract(A), reconcile.run_match(A)))

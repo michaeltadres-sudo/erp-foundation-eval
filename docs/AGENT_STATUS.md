@@ -68,3 +68,9 @@ Not tested
 - A real call to the Claude API (only mocked) and real statements (fake data only).
 - PDF statements on the runtime site (unit-tested with generated PDFs; pypdf is tried first when the site has it).
 - Multi-currency parties (all TEST data is EGP).
+
+### CI note after the Fable fixes (11 Dec)
+- The test's loose cashier file had the same bytes as the accountant's statement. Frappe keeps one path for identical content, so the cashier's File row
+  joined the statement's path and the reader refused the statement itself. That refusal is the safe side (a file someone without the right uploaded
+  is never read), so the code stays; the test now gives the cashier's file its own bytes. Known limit: if branch staff upload a byte-identical copy of a
+  statement, the accountant must re-upload it (any change to the bytes, e.g. re-export) before it reads.
