@@ -15,6 +15,12 @@ if any(t["status"] == "blocked" for t in q["tasks"]):
 task = next((t for t in q["tasks"] if t["status"] == "pending"), None)
 if not task: print("Queue empty"); out("ran", "no"); sys.exit(0)
 br = task["branch"]
+if task["id"].startswith("R"):
+    import time
+    for _ in range(36):  # wait up to 3 h for this branch's CI to finish before reviewing
+        r = sh("gh", "run", "list", "-b", br, "-L", "20", "--json", "status", "--jq", '[.[]|select(.status!="completed")]|length', check=False)
+        if r.stdout.strip() in ("0", ""): break
+        print("waiting for CI on", br, flush=True); time.sleep(300)
 assert br.startswith("paris-"), "test branches only"
 # prepare work tree
 if sh("git", "ls-remote", "--exit-code", "origin", br, check=False).returncode != 0:
