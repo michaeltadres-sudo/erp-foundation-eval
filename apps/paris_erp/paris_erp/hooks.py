@@ -241,3 +241,17 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F10 (D-083): post-dated cheques. The Payment Entry and Journal Entries of a cheque change only through the cheque (cancel, delete, change after
+# submit: refused); a customer's bounced-cheque record is kept by the cheques; a branch manager reads his own branches' cheques only; daily due alerts.
+for _dt in ("Payment Entry", "Journal Entry"):
+    for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cheques.guard_ledger"]
+_cur = doc_events.setdefault("Customer", {}).get("validate")
+doc_events["Customer"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cheques.validate_customer"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cheques.validate_settings"]
+permission_query_conditions["PARIS Cheque"] = "paris_erp.cheques.q_cheque"
+has_permission["PARIS Cheque"] = "paris_erp.cheques.cheque_permission"
+scheduler_events["cron"].setdefault("0 8 * * *", []).append("paris_erp.cheques.scheduled")
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

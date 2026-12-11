@@ -1,0 +1,269 @@
+{
+ "actions": [],
+ "autoname": "format:CHQ-{#####}",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "F10 (D-083): a post-dated cheque, received from a customer or issued to a supplier. Its status and ledger entries change only through the cheque actions (paris_erp.cheques).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "direction",
+  "party_type",
+  "party",
+  "party_name",
+  "company",
+  "branch",
+  "column_break_a",
+  "amount",
+  "cheque_no",
+  "bank_name",
+  "cheque_date",
+  "received_on",
+  "notes",
+  "section_status",
+  "status",
+  "registered_by",
+  "confirmed_by",
+  "confirmed_on",
+  "payment_entry",
+  "column_break_b",
+  "deposited_on",
+  "bank_account",
+  "cleared_on",
+  "clear_journal",
+  "closed_on",
+  "closed_reason",
+  "reverse_journal",
+  "alerted_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "direction",
+   "fieldtype": "Select",
+   "label": "Direction / الاتجاه",
+   "options": "Received\nIssued",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Received: a customer's cheque to us (شيك وارد). Issued: our cheque to a supplier (شيك صادر)."
+  },
+  {
+   "fieldname": "party_type",
+   "fieldtype": "Select",
+   "label": "Party type",
+   "options": "Customer\nSupplier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "party",
+   "fieldtype": "Dynamic Link",
+   "label": "Customer or supplier / العميل أو المورد",
+   "options": "party_type",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "party_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount / المبلغ",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cheque_no",
+   "fieldtype": "Data",
+   "label": "Cheque number / رقم الشيك",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "bank_name",
+   "fieldtype": "Data",
+   "label": "Drawee bank / البنك المسحوب عليه",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cheque_date",
+   "fieldtype": "Date",
+   "label": "Cheque date / تاريخ الاستحقاق",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "received_on",
+   "fieldtype": "Date",
+   "label": "Received or written on / تاريخ الاستلام"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes / ملاحظات"
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Status / الحالة"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Pending Confirmation\nIn Hand\nDeposited\nCleared\nBounced\nReturned\nCancelled",
+   "default": "Pending Confirmation",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Changed only by the cheque actions (confirm, deposit, clear, bounce, return, cancel), each with its ledger entry."
+  },
+  {
+   "fieldname": "registered_by",
+   "fieldtype": "Link",
+   "label": "Registered by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_by",
+   "fieldtype": "Link",
+   "label": "Confirmed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_on",
+   "fieldtype": "Datetime",
+   "label": "Confirmed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Link",
+   "label": "Payment Entry",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "deposited_on",
+   "fieldtype": "Date",
+   "label": "Deposited on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bank_account",
+   "fieldtype": "Link",
+   "label": "Bank account",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cleared_on",
+   "fieldtype": "Date",
+   "label": "Cleared on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "clear_journal",
+   "fieldtype": "Link",
+   "label": "Clearing entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Date",
+   "label": "Closed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason (bounce, return, cancel)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverse_journal",
+   "fieldtype": "Link",
+   "label": "Reversing entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alerted_on",
+   "fieldtype": "Date",
+   "label": "Due alert sent on",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Cheque",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "create": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "cheque_date",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "party_name",
+ "track_changes": 1
+}

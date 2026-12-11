@@ -212,7 +212,35 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F10 (D-083): the cheque alert days and the two cheque accounts are the owner's settings (Fable design check of 11 Dec); a System Manager or an
+    # accountant may not change them. A safety guard of D-097: not a per-person permission.
+    for f, a, b in _cheque_changes(doc, before):
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the cheque settings"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the cheque settings with an API key or another kind of session"))
+        out[f] = [a, b]
     return out
+
+
+CHEQUE_OWNER_FIELDS = ("cheque_alert_days_ahead", "cheque_collection_account", "cheque_issued_account")
+
+
+def _cheque_changes(doc, before):
+    out = []
+    for f in CHEQUE_OWNER_FIELDS:
+        a, b = before.get(f), doc.get(f)
+        a, b = (None if a in (None, "") else cstr(a).strip()), (None if b in (None, "") else cstr(b).strip())
+        if a != b and not (a is not None and b is not None and _value_or_none(a) is not None and _value_or_none(a) == _value_or_none(b)):
+            out.append((f, a, b))
+    return out
+
+
+def _value_or_none(v):
+    try:
+        return round(float(v), 6)
+    except (TypeError, ValueError):
+        return None
 
 
 def validate_settings(doc, method=None):
@@ -220,7 +248,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + CHEQUE_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:

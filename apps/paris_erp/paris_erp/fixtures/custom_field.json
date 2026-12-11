@@ -332,5 +332,35 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "unique": 0,
+  "name": "Customer-paris_bounced_cheques",
+  "fieldname": "paris_bounced_cheques",
+  "fieldtype": "Int",
+  "label": "Bounced cheques (PARIS) / شيكات مرتجعة",
+  "insert_after": "paris_credit_limit_reason",
+  "description": "F10 (D-083): how many of this customer's cheques bounced. Kept by the cheque actions; never typed."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "unique": 0,
+  "name": "Customer-paris_last_bounced_on",
+  "fieldname": "paris_last_bounced_on",
+  "fieldtype": "Date",
+  "label": "Last bounced cheque on (PARIS)",
+  "insert_after": "paris_bounced_cheques",
+  "description": "F10 (D-083): the day the customer's last cheque bounced. Kept by the cheque actions."
  }
 ]

@@ -1,0 +1,61 @@
+"""PARIS Permission Rule (D-097): the owner's per-person choice for one action (Grant / Ask / Block), read by paris_erp.permission_rules.
+
+ONLY the designated owner account creates, changes or deletes a rule (the check sits on the document, so every route is covered); nobody makes a
+rule for himself or for the owner; every change and every refused attempt is a PARIS Audit Log row. A rule is bound to the User record it was
+made for (a renamed or re-created user id never inherits it)."""
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import now_datetime
+
+from paris_erp import audit_log
+from paris_erp.owner import is_owner, same_user
+
+
+def _only_owner(doc, what):
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall:
+        return
+    if is_owner(frappe.session.user):
+        return
+    audit_log.defer("control_change_refused", doc.doctype, doc.name, reason=what,
+                    details={"control": "PARIS Permission Rule", "attempt": what, "user": doc.get("user"), "action": doc.get("action"),
+                             "decision": doc.get("decision")})
+    frappe.throw(_("[OWNER_ONLY] Only the designated owner account sets who may do what ({0}).").format(what), frappe.PermissionError)
+
+
+class PARISPermissionRule(Document):
+    def validate(self):
+        before = None if self.is_new() else self.get_doc_before_save()
+        _only_owner(self, "rule" if before is None else "change")
+        if same_user(frappe.session.user, self.user) or is_owner(self.user):
+            frappe.throw(_("[BAD_PAYLOAD] The owner needs no rule, and nobody sets a rule for himself."), frappe.PermissionError)
+        if before is not None and (not same_user(before.user, self.user) or before.action != self.action or (before.branch or "") != (self.branch or "")):
+            frappe.throw(_("[BAD_PAYLOAD] The person, action and branch of a rule cannot be changed: delete it and make a new one."))
+        if len((self.reason or "").strip()) < 10:
+            frappe.throw(_("[BAD_PAYLOAD] Give the reason for this rule (at least 10 characters)."))
+        self.action = (self.action or "").strip().upper()
+        if not self.action or len(self.action) > 40:
+            frappe.throw(_("[BAD_PAYLOAD] The action id is missing or too long."))
+        if before is None:
+            self.user_creation = frappe.db.get_value("User", self.user, "creation")
+            self.set_by, self.set_on = frappe.session.user, now_datetime()
+        else:
+            self.user_creation, self.set_by, self.set_on = before.user_creation, before.set_by, before.set_on
+        dup = frappe.db.get_value(self.doctype, {"user": self.user, "action": self.action, "branch": self.branch or ["is", "not set"],
+                                                 "name": ["!=", self.name or ""]}, "name")
+        if dup:
+            frappe.throw(_("[DUPLICATE] {0} already has a rule for this action and branch ({1}): change that one.").format(self.user, dup))
+
+    def on_update(self):
+        before = self.get_doc_before_save()
+        audit_log.log("permission_rule", self.doctype, self.name, reason=self.reason, target_user=self.user,
+                      details={"action": self.action, "branch": self.branch, "before": before.decision if before else None, "after": self.decision,
+                               "valid_until": str(self.valid_until or "")})
+
+    def on_trash(self):
+        _only_owner(self, "removal")
+        audit_log.log("permission_rule", self.doctype, self.name, reason="removed", target_user=self.user,
+                      details={"action": self.action, "branch": self.branch, "before": self.decision, "after": None})
+
+    def before_rename(self, old, new, merge=False):
+        frappe.throw(_("[BAD_PAYLOAD] A permission rule is not renamed."), frappe.PermissionError)
