@@ -103,6 +103,7 @@ def setup_docs():
     return True
 from paris_erp import labels as LB
 from paris_erp import labels_logic as LL
+print()
 check("diag_jenv_hook_loaded", True, str(frappe.get_hooks("jenv")) + " global=" + str("paris_labels" in frappe.get_jenv().globals) + " request=" + str(getattr(frappe.local, "request", "ABSENT")))
 step("setup_fixtures", setup)
 step("setup_documents", setup_docs)
