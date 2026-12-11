@@ -11,7 +11,8 @@ Done
   WhatsApp text (at most 10 customers listed, 1000 characters).
 - `overdue.py` (Frappe side):
   - Sales Invoice before_submit fixes `paris_due_date` (read-only, no copy, never editable after submit). Amounts come from ERPNext's own
-    `outstanding_amount`, so payments, partial payments and credit notes are already counted.
+    `outstanding_amount`, so payments and partial payments are already counted. A credit note keeps its open amount on itself in ERPNext 16
+    ('Update Outstanding for Self', ticked by default), so its open credit is taken off the invoice it returns (found by the runtime run).
   - Customer `paris_credit_days` / `paris_overdue_alert_days`: changed only by PARIS Branch Manager / Accounts Manager / System Manager (or
     Administrator), with a fresh reason in the credit-limit reason field, range-checked, logged `credit_terms_change` (sensitive). Same people and
     reason rule as a credit limit (credit_guard).
@@ -44,3 +45,5 @@ Not tested
 - The scheduled 08:00 run itself (the script calls the same function `run_alerts` directly); the alert schedule's Monthly / Every N days over
   several days is unit-tested only.
 - Multi-currency customers (all TEST data is EGP).
+- An unallocated advance payment or a credit note without a returned invoice is not netted against the customer's overdue invoices (it shows in
+  ERPNext's own receivable report); the overdue list counts invoices only.

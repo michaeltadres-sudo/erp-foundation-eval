@@ -5,7 +5,8 @@
   logged.
 - Customer validate: a change of the customer's credit days or alert interval is a manager's act with a fresh reason, logged (as credit limits,
   credit_guard.py: every cashier holds Sales User / Sales Manager, which may write Customer).
-- Daily job: the overdue list from ERPNext's own outstanding amounts (payments, partial payments and credit notes already counted), alerts on the
+- Daily job: the overdue list from ERPNext's own outstanding amounts (payments and partial payments counted; an open credit note is taken off the
+  invoice it returns, _open_credit_notes), alerts on the
   owner's schedule (weekly, monthly or every N days; per-customer override): PARIS Overdue Alert rows (read-only, scoped by branch), desk
   notifications to the owner (all) and to each branch manager (his branches only), and ONE WhatsApp message to the owner QUEUED as PARIS WhatsApp
   Message (status Pending; nothing is sent here, the official WhatsApp channel is a separate owner decision).
@@ -161,6 +162,18 @@ def _open_invoices(customers=None, profiles=None):
                                                         "paris_due_date", "outstanding_amount", "pos_profile"], order_by="posting_date asc, name asc")
 
 
+def _open_credit_notes(names):
+    """ERPNext 15+ keeps a credit note's open amount on the credit note itself when 'Update Outstanding for Self' is ticked (the default): the
+    original invoice then still shows its full outstanding. The open credit of each credit note is taken off the invoice it returns."""
+    if not names:
+        return {}
+    out = {}
+    for r in frappe.get_all(SI, filters={"docstatus": 1, "is_return": 1, "return_against": ["in", list(names)], "outstanding_amount": ["<", -O.TOL]},
+                            fields=["return_against", "outstanding_amount"]):
+        out[r.return_against] = out.get(r.return_against, 0.0) - flt(r.outstanding_amount)
+    return out
+
+
 def _last_payments(customers):
     if not customers:
         return {}
@@ -175,6 +188,10 @@ def overdue_rows(today=None, customers=None, branches=None):
     s = settings()
     profiles = B.profiles_of_branches(branches) if branches is not None else None
     invs = _open_invoices(customers, profiles)
+    credit = _open_credit_notes([i.name for i in invs])
+    for i in invs:
+        i.outstanding_amount = flt(i.outstanding_amount) - credit.get(i.name, 0.0)
+    invs = [i for i in invs if i.outstanding_amount > O.TOL]
     names = sorted({i.customer for i in invs})
     days = dict(frappe.get_all("Customer", filters={"name": ["in", names]}, fields=["name", "paris_credit_days"], as_list=True)) if names else {}
     rows = [{"name": i.name, "customer": i.customer, "customer_name": i.customer_name, "branch": B.branch_of_profile(i.pos_profile),
