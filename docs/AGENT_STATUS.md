@@ -19,10 +19,26 @@
   reason, logged, step-up in enforce mode, ranges checked, defaults stored on install / migrate.
 - Docs: `docs/features/F13.md`.
 
+### Fable review (11 Dec, static review; every finding tested on the site, then fixed)
+- Tests first: 2b37361 / 251ee46 / 21234a8 (12 pure + review_* runtime checks), fixes in 5cf3fd9. Pre-fix CI run 48827754611 proved:
+  payment / self-cancelling / other-company journal entries accepted as credit notes (B3), a cancelled credit note left the return
+  Resolved (B2), BAD_PAYLOAD answered
+  before the permission, four eyes passed after a colleague's re-save, job arguments carried the rates, currency switch and non-valuation
+  charge rises not flagged, figures in an error message, a branch manager given SUP-MATCH-CREDIT reached the voucher check.
+- Disproved: B1 (a "return" with +qty and no return_against): ERPNext refuses the invoice at validate and the receipt at submit
+  ("quantity must be negative number"); kept as tests; the alert now also checks +qty lines of a return (a receipt draft is flagged).
+- Not failing before the fix (tests added as gaps): reference per basis (the hard limit of 500 could not be injected; now one query per
+  basis), same-day order, zero-rate last purchase, bulk submit, HTTP-shaped D-036 requests, partial / two debit notes.
+
 ### Left / for Michael
 - Should Accounts User or Purchase Manager see the list by default (today Accounts Manager only)?
 - Should a price **decrease** also alert and need approval (today: up or down)?
 - No phone screen yet: the whitelisted methods are ready for one.
+- Creeping rises (several small rises under the percent): compare also with the 90-day lowest / average?
+- Approval for a line with no reference (first purchase of an item / code / style from that supplier)?
+- A Purchase Manager chain-wide view; closing a return "no credit note due" with a reason (owner only)?
+- The price note on the purchase document is readable by everyone who reads the document (proven for a Stock User): a higher permission
+  level? (not changed)
 
 ### Not tested
 - A Purchase Invoice with update_stock in a foreign currency on a landed cost voucher; a background-job submit (the refused attempt's record

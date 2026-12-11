@@ -788,16 +788,16 @@ def review(c):
             rows = alerts(d.name, "Open")
             return bool(rows) and abs(flt(rows[0].new_rate) - 140) < 0.01, f"{d.name} rows={len(rows)}"
         check("review_b1_receipt_return_with_positive_qty_flagged_on_save", pr_plus_flagged)
+        # third CI run (5cf3fd9): ERPNext refuses to SUBMIT that receipt ("quantity must be negative number"): only a draft is possible,
+        # so B1 is disproved for posting on both doctypes; the draft is now flagged and the approval gate runs before ERPNext's refusal
         def pr_plus_route():
             d = pr_plus()
             frappe.db.commit()
-            try:
-                frappe.get_doc(PR, d.name).submit()
-                st = frappe.db.get_value(PR, d.name, "docstatus")
-                return st == 1, f"docstatus={st} while require approval is off (rolled back)"
-            finally:
-                frappe.db.rollback()
-        check("review_b1_receipt_return_with_positive_qty_submits_when_approval_off_route_exists", pr_plus_route)
+            r = raises(lambda: frappe.get_doc(PR, d.name).submit(), "must be negative")
+            frappe.db.rollback()
+            st = frappe.db.get_value(PR, d.name, "docstatus")
+            return r[0] and st == 0, f"{r[1]} docstatus={st} (require approval off)"
+        check("review_b1_disproved_receipt_return_with_positive_qty_refused_at_submit_by_erpnext", pr_plus_route)
         # ------------------------------------------------ the reference: per basis, same day, zero rate
         pi([(IA, 1, 100)], supplier=SR, submit=True, posting=add_days(TODAY, -3))
         for _k in range(3):
