@@ -18,6 +18,8 @@ TRS-VIEW refused by the doctype roles, one-sided viewers got run_by / decided_by
 - exceptions_report chain-grant text made true (holders approve F18 drafts by default) = Michael's decision #1.
 - Test gaps closed (see F18.md "Tests"); the three cashier checks now also assert the fixed guard (D-072, reason in commit 05210e2).
 
+- CI paris-features run 48862021726 at 5cbb12b: green, 151 F18 runtime CHECKs PASS, 0 FAIL; unit 237 passed.
+
 **Left / not tested**: real concurrency of two sessions (the lock query is proven, not two live sessions); season filter with the field present (pure tests only).
 
 ## F18: D-084 smart branch transfer suggestions, Claude Duet, 11 Dec 2026
