@@ -63,6 +63,12 @@ def _reader(user=None):
         return False
 
 
+def _require_reader():
+    """Second check after the capability: the same reader rule the doctype hooks use (Frappe's role check has nothing to say: the doctype has no role permissions)."""
+    if not _reader():
+        frappe.throw(_("[ACCESS_OWNER_ONLY] Not permitted."), frappe.PermissionError)
+
+
 def query_conditions(user=None, doctype=None):
     return "" if _reader(user) else "1=0"
 
@@ -172,7 +178,7 @@ def guard_settings(doc):
 def save_settings(**values):
     """The owner (capability BKP-SETTINGS, step-up) changes the backup settings. Every change is a logged row; switching the job off or shortening the retention also alerts."""
     _need("BKP-SETTINGS", "Change of the backup settings")          # first: a refused attempt is logged and alerted before the plain permission error
-    frappe.has_permission(SETTINGS, "read", throw=True)
+    _require_reader()
     return apply_settings(values, frappe.session.user)
 
 
@@ -649,7 +655,7 @@ def scheduled():
 def status_card():
     """The owner's card: last success, size, last restore drill, what is late. Owner (BKP-VIEW) only."""
     _need("BKP-VIEW", "Reading the backup status")          # first: a refused attempt is logged and alerted before the plain permission error
-    frappe.has_permission(SETTINGS, "read", throw=True)
+    _require_reader()
     s = settings()
     b = frappe.db.sql("select name, finished_at, size, backup_name, sha256 from `tabPARIS Backup Run` where kind='Backup' and status='Success' order by finished_at desc limit 1", as_dict=True)
     d = frappe.db.sql("select finished_at, status, error, backup_name from `tabPARIS Backup Run` where kind='Drill' and status in ('Success','Failed') order by finished_at desc limit 1", as_dict=True)
@@ -665,7 +671,7 @@ def status_card():
 def download_backup(name=None):
     """Owner only (BKP-DOWNLOAD, step-up): sends the ENCRYPTED file (never a plain one). The owner opens it with his key (docs/features/B1.md)."""
     _need("BKP-DOWNLOAD", "Download of a backup")          # first: a refused attempt is logged and alerted before the plain permission error
-    frappe.has_permission(SETTINGS, "read", throw=True)
+    _require_reader()
     name = cstr(name)
     if not NAME_RE.match(name):
         frappe.throw(_("[BACKUP_NAME] Unknown backup."), frappe.ValidationError)

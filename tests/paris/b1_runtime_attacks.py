@@ -309,6 +309,7 @@ try:
     check("M1_owner_cookie_session_without_step_up_is_refused_for_settings_card_and_download", all(no_step))
     check("M1_owner_cookie_session_with_step_up_is_allowed", stepped)
     B.apply_settings({"enabled": 1}, OWNER)
+    frappe.set_user(OWNER)
 
     # ---- 8. the owner: card, download (encrypted), disabling the job is logged and alerted
     card = B.status_card()
