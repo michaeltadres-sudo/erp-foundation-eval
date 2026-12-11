@@ -117,7 +117,7 @@ def make_invoice(customer, days_ago, item, profile=None, submit=True, offline=Fa
     posting = add_days(TODAY, -days_ago)
     d = frappe.get_doc({"doctype": SI, "company": COMPANY, "customer": customer, "set_posting_time": 1, "posting_date": posting, "due_date": posting,
                         "selling_price_list": "TEST RETAIL", "pos_profile": profile, "is_pos": 0, "update_stock": 0,
-                        "items": [{"item_code": item, "qty": 1}]})
+                        "items": [{"item_code": item, "qty": 1, "rate": RATE, "price_list_rate": RATE}]})
     with pos_guard.cashier_api():
         d.insert(ignore_permissions=True)
         if offline:
@@ -152,7 +152,7 @@ def my_alerts(customers):
 
 
 def run():
-    global TODAY
+    global TODAY, RATE
     from paris_erp import clock
     from paris_erp import overdue
     from paris_erp import owner as OW
@@ -166,9 +166,12 @@ def run():
     base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
     items = frappe.get_all("Item Price", filters={"price_list": "TEST RETAIL", "price_list_rate": [">", 0]}, pluck="item_code", order_by="item_code asc", limit=20)
     item = [i for i in items if frappe.db.get_value("Item", i, "has_variants") == 0 and not frappe.db.get_value("Item", i, "disabled")][0]
+    # the dataset's Item Prices are valid from the day they were loaded (today in CI), so a backdated invoice would get rate 0: give the rate
+    RATE = flt(frappe.db.get_value("Item Price", {"price_list": "TEST RETAIL", "item_code": item}, "price_list_rate"))
     U = {"cashier_a": make_user("cashier", ["PARIS Cashier"]), "manager_a": make_user("mgra", ["PARIS Branch Manager"]),
          "manager_b": make_user("mgrb", ["PARIS Branch Manager"]), "accounts": make_user("acc", ["Accounts Manager"]),
-         "sysmgr": make_user("sys", ["System Manager"]), "sales_mgr": make_user("salesmgr", ["Sales Manager"])}
+         "sysmgr": make_user("sys", ["System Manager"]), "sales_mgr": make_user("salesmgr", ["Sales Master Manager"]),
+         "acc_writer": make_user("accw", ["Accounts Manager", "Sales Master Manager"])}
     C = {k: make_customer(k, base) for k in ("A", "B", "V", "W", "Z")}
     PA = make_profile("A", wa, [U["cashier_a"], U["manager_a"]], C["A"])
     PB = make_profile("B", wb, [U["manager_b"]], C["B"])
@@ -318,6 +321,9 @@ def run():
                                                                                                   "overdue_amount": 1}).insert(ignore_permissions=True), "OVERDUE_ALERT_READ_ONLY"))
     check("alert_amount_unchanged", lambda: abs(flt(frappe.db.get_value(ALERT, alert_a.name, "overdue_amount")) - flt(alert_a.overdue_amount)) < 0.01)
     # ---------------------------------------------------------------- the customer's credit days
+    # ERPNext gives Accounts Manager and Sales Manager only READ on Customer, so a save by them is refused before the PARIS guard runs.
+    # The guard is tested on users who MAY write a Customer: Sales Master Manager alone (not a manager role: the PARIS refusal) and an
+    # Accounts Manager who also holds Sales Master Manager (a manager role: reason required, range checked, logged).
     def change_days(days, reason=None):
         c = frappe.get_doc("Customer", C["Z"])
         c.paris_credit_days = days
@@ -325,14 +331,14 @@ def run():
             c.paris_credit_limit_reason = reason
         c.save()
     check("sales_manager_refused_credit_days_change", lambda: as_user(U["sales_mgr"], lambda: refused(lambda: change_days(90, f"TEST F7 sales manager tries ninety days {TAG}"), "[PERMISSION]")))
-    check("credit_days_change_without_new_reason_refused", lambda: as_user(U["accounts"], lambda: raises(lambda: change_days(60), "REASON_REQUIRED")))
-    check("credit_days_out_of_range_refused", lambda: as_user(U["accounts"], lambda: raises(lambda: change_days(400, f"TEST F7 four hundred days is too long {TAG}"), "BAD_PAYLOAD")))
+    check("credit_days_change_without_new_reason_refused", lambda: as_user(U["acc_writer"], lambda: raises(lambda: change_days(60), "REASON_REQUIRED")))
+    check("credit_days_out_of_range_refused", lambda: as_user(U["acc_writer"], lambda: raises(lambda: change_days(400, f"TEST F7 four hundred days is too long {TAG}"), "BAD_PAYLOAD")))
     check("credit_days_unchanged_after_refusals", lambda: frappe.db.get_value("Customer", C["Z"], "paris_credit_days") == DAYS)
     def accounts_change():
         change_days(10, f"TEST F7 accountant gives ten days after review {TAG}")
-        log = frappe.get_all("PARIS Audit Log", filters={"event": "credit_terms_change", "reference_name": C["Z"], "user": U["accounts"]}, pluck="name")
+        log = frappe.get_all("PARIS Audit Log", filters={"event": "credit_terms_change", "reference_name": C["Z"], "user": U["acc_writer"]}, pluck="name")
         return frappe.db.get_value("Customer", C["Z"], "paris_credit_days") == 10 and bool(log), f"logged={len(log)}"
-    check("accounts_manager_changes_credit_days_with_reason_logged", lambda: as_user(U["accounts"], accounts_change))
+    check("accounts_manager_changes_credit_days_with_reason_logged", lambda: as_user(U["acc_writer"], accounts_change))
     frappe.db.commit()
     # ---------------------------------------------------------------- the optional block of new credit sales
     check("block_off_by_default_credit_sale_allowed", lambda: (make_invoice(C["A"], 0, item, PA).docstatus == 1, "credit sale to an overdue customer with the block off"))
@@ -355,6 +361,7 @@ def run():
 
 
 TODAY = None
+RATE = 0.0
 try:
     run()
 except Exception as _e:  # noqa: BLE001
