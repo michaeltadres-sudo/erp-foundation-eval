@@ -165,3 +165,26 @@ Left (MINOR; one fix task, then a Sonnet re-check at the end of the phase, per D
 - F-3: no fake PI->SI data is seeded, so the owner controls check only `columns`.
 - F-4: D-097 capability ids for season edit and SUP-PL view/export once `capabilities.py` exists.
 - Still open from before: R2-2, R2-3, R2-4, n4, n5, m5 (before any real supplier version), m6, m7, m9.
+
+## F23: Size curve per branch (D-085) (paris-f-size-curve, from paris-f-seasons 381f0a4)
+
+Done
+- `size_curve_logic.py` (pure) + `size_curve.py`: the curve per branch / category / season / size (or colour), early stock-outs (نفد مبكرا),
+  sizes left over (زيادة), the chain row, the suggested split of a Purchase Receipt by branch demand, and the approval that turns it into D-075
+  draft transfers. Read-only; quantities only (no cost / price / margin). Details: docs/features/F23.md.
+- D-097: actions SZC-VIEW (default: owner, branch managers for their own branches), SZC-SPLIT and SZC-APPROVE (chain only), SZC-SETTINGS
+  (owner only). Owner settings `szc_*` in PARIS Settings (permlevel 1, reason, logged, step-up when enforced).
+- Tests first (red commit d1e68ab): 40 pure tests + `tests/paris/f23_runtime_attacks.py` (scope, permission, settings and D-036 attacks).
+
+Left / not tested
+- Approval is refused with [NOT_AVAILABLE] on this base (no `stock_transfer.make_draft_transfer`); the real approval path is tested only with a
+  simulated maker (pure tests). Must be run for real after the merge with `paris-d075`.
+- STK-CHAIN (chain-wide stock grant) is absent here; `_holder()` uses `branch.chain_stock_reader` only when it exists.
+- No desk page / phone screen; F22 is absent (`demand_for_purchase` is ready for it).
+
+Merge notes
+- `permission_rules.py` and the PARIS Permission Rule doctype were copied byte-identical from the F10 branch (w10); on merge they must stay
+  identical (no conflict if unchanged).
+- `hooks.py`: `after_request.insert(0, "paris_erp.permission_rules.flush_asks")` and the PARIS Settings validate hook list may be added by
+  F10 / F18 too: keep one `flush_asks` entry.
+- `install.ensure_settings_default` imports the `szc_*` defaults from `size_curve_logic.DEFAULTS`.
