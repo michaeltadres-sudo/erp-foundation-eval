@@ -668,7 +668,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-082): OVERDUE RECEIVABLES ALERTS. Each customer (retail credit and wholesale) has credit days (default from a company setting, e.g. 30, overridable per customer) so every credit invoice gets a due date. A scheduled job builds an overdue list (customer, invoices, amount, days overdue, aging buckets 1-30/31-60/61-90/90+, last payment date) and raises alerts on a schedule the owner chooses (weekly, monthly, or every N days; per-customer override). Alerts appear in the app for the owner (and the branch manager for his branch's customers only) and are queued as PARIS WhatsApp Message (pending; no sending, official WhatsApp is a separate decision). Optional: block new credit sales above a configurable overdue threshold (owner setting, default OFF). Use ERPNext Accounts Receivable/payment terms natively where possible. Tests first, incl. scope attacks (manager sees another branch's customers; cashier sees any).",
@@ -698,7 +698,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-082): STATEMENT RECONCILIATION for customers and suppliers. The owner uploads the counterparty's statement (Excel/CSV, PDF, or a photo). Step 1 EXTRACT: Excel/CSV parsed directly with a column-mapping screen; PDF text parsed; photos/scanned PDFs go through an extraction step that calls the Claude API (only if the site setting 'AI extraction' is enabled; the API key comes from site config, never in code; fake data only in test; the model only transcribes lines into a structured draft, it never decides matches) and the owner can correct the extracted lines before matching. Step 2 MATCH deterministically against PARIS ERP's own ledger for that party and period (invoices, returns/credit notes, payments, journal entries): match by document number, then date+amount with tolerances; output: matched lines, lines only in their statement, lines only in ours, amount differences, returns missing on one side, opening/closing balance difference explained. Step 3 REPORT: on screen + export Excel and PDF, saved as a PARIS Reconciliation record (who, when, file, result). Owner and accountant only (supplier side needs PUR-VIEW). Tests first with fake statements in all three formats (generate a fake image/PDF in tests; mock the API in CI).",
