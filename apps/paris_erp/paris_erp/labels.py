@@ -11,7 +11,7 @@ Ways in: the whitelisted print_labels (a printable page, for a phone or desktop 
 method paris_labels). Printing is the browser's print dialog; the page sets @page to the label size and holds no driver-specific code."""
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, today
+from frappe.utils import cint, getdate, today
 
 from paris_erp import branch as B
 from paris_erp import capabilities as C
@@ -195,7 +195,7 @@ def ensure_print_formats():
     """The three native Print Formats (idempotent). Choose the size in the print view with ?label_size=40x30 (or WxH)."""
     for dt, pf in PRINT_FORMATS.items():
         vals = {"doc_type": dt, "custom_format": 1, "print_format_type": "Jinja", "standard": "No", "disabled": 0, "default_print_language": "",
-                "html": '{% if paris_labels is defined %}{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}{% else %}{{ frappe.call("paris_erp.labels.labels_fragment", doctype=doc.doctype, name=doc.name, size=frappe.form_dict.get("label_size")) }}{% endif %}', "module": "PARIS ERP"}
+                "html": '{{ frappe.call("paris_erp.labels.labels_fragment", doctype=doc.doctype, name=doc.name, size=frappe.form_dict.get("label_size")) }}', "module": "PARIS ERP"}
         if frappe.db.exists("Print Format", pf):
             if frappe.db.get_value("Print Format", pf, "modified_by") not in (None, "", "Administrator"):
                 continue        # the owner edited it: keep his edit

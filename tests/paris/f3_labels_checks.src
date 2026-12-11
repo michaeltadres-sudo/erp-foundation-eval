@@ -260,3 +260,59 @@ def box_transfer():
     n = len(LB.collect("Stock Entry", se.name)["labels"])
     return n == 12 or f"labels={n} (want 12 pieces for 1 Box)"
 step("stock_entry_in_box_uom_prints_pieces_not_boxes", box_transfer)
+# ---- RF3 r1: m2 Purchase Invoice, m3 template, m4 self-grant ----
+def pinv(update_stock):
+    d = frappe.get_doc({"doctype": "Purchase Invoice", "supplier": S["supplier"], "company": S["company"], "posting_date": today(), "bill_no": f"F3-{TAG}-{update_stock}", "update_stock": update_stock,
+        "set_warehouse": S["wa"] if update_stock else None, "items": [{"item_code": S["item"], "qty": 2, "rate": 11.11, "warehouse": S["wa"]}]})
+    d.insert(ignore_permissions=True)
+    d.submit()
+    return d.name
+def pi_with_stock():
+    S["pi1"] = pinv(1)
+    frappe.db.commit()
+    labs = LB.collect("Purchase Invoice", S["pi1"])["labels"]
+    return (len(labs) == 2 and {x["price"] for x in labs} == {150.0}) or str(labs)[:200]
+step("purchase_invoice_update_stock_prints", pi_with_stock)
+def pi_without_stock():
+    S["pi0"] = pinv(0)
+    frappe.db.commit()
+    return raises(lambda: LB.collect("Purchase Invoice", S["pi0"]), frappe.ValidationError, "does not update stock")
+step("attack_purchase_invoice_without_stock_refused", pi_without_stock)
+step("attack_purchase_invoice_branch_scope", lambda: as_user(S["userB"], lambda: raises(lambda: LB.collect("Purchase Invoice", S["pi1"]), frappe.PermissionError, "own branch")))
+def no_dead_branch():
+    html = frappe.db.get_value("Print Format", "PARIS Labels PR", "html") or ""
+    return ("paris_labels is defined" not in html and "labels_fragment" in html) or html[:200]
+step("print_format_has_no_dead_jenv_branch", no_dead_branch)
+def self_grant():
+    u = S["userA"]
+    key = CAP._decision_key("STK-LABELS")
+    def attempt(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+        frappe.set_user("Administrator")   # no rollback: a successful attack must stay visible to the check
+    def try_all(value):
+        def go():
+            frappe.set_user(u)
+            from frappe.client import insert, set_value, delete, save
+            row = {"doctype": "DefaultValue", "parent": u, "parenttype": "User", "parentfield": "defaults", "defkey": key, "defvalue": value}
+            attempt(lambda: (frappe.set_user(u), insert(dict(row))))
+            attempt(lambda: (frappe.set_user(u), save(dict(row))))
+            names = frappe.get_all("DefaultValue", filters={"parent": u, "defkey": key}, pluck="name")
+            for n in names:
+                attempt(lambda n=n: (frappe.set_user(u), set_value("DefaultValue", n, "defvalue", value)))
+                attempt(lambda n=n: (frappe.set_user(u), delete("DefaultValue", n)))
+            attempt(lambda: (frappe.set_user(u), set_value("User", u, "defaults", [dict(row)])))
+        go()
+    # (1) blocked user cannot clear or flip his own block; (2) a user with no decision cannot create a grant for himself
+    decide(u, "block")
+    try_all("grant")
+    try_all(None)
+    still_blocked = CAP.decision(u, "STK-LABELS")
+    decide(u, None)
+    try_all("grant")
+    no_grant = CAP.decision(u, "STK-LABELS")
+    decide(u, None)
+    return (still_blocked == "block" and no_grant is None) or f"after_attempts block={still_blocked} none={no_grant}"
+step("attack_user_cannot_set_or_clear_own_stk_labels_decision", self_grant)

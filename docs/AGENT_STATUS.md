@@ -32,3 +32,13 @@ Left: re-review by RF3; Purchase Invoice runtime check; jenv dead-path (not remo
 ## RF3 r1 re-review of F3 (paris-f-labels)
 Done: docs/reviews/RF3_labels_r1.md. Verdict PASS WITH FIXES: all RF3 findings F1-F6 fixed with real, strict tests (paris-features 33/33 CHECK paris_f3 PASS); F7 partly. No security / money defect.
 Left (author): M1 ruff F401 unused `flt` import in labels.py:14 (paris-erp and paris-pos-api static jobs fail on the branch head); minor: Purchase Invoice runtime check, jenv dead path, self-grant attack check for the decision store, zero-rate price, real printer scan.
+
+## F3 fixes after RF3 r1 (paris-f-labels, round 2)
+Done (tests first; no old test changed or weakened):
+* M1: removed unused `flt` import (CI ruff command run locally: pass).
+* m5: `pick_price` skips rows with an empty / zero rate, so a missing rate is "no price" (note shown), never a printed 0; unit test `test_zero_or_missing_rate_is_no_price`.
+* m2: runtime checks `purchase_invoice_update_stock_prints`, `attack_purchase_invoice_without_stock_refused`, `attack_purchase_invoice_branch_scope`.
+* m3: dead jenv branch removed from the Print Format template (it always uses `labels_fragment`); the jenv method stays, covered by its direct check; check `print_format_has_no_dead_jenv_branch`.
+* m4: `attack_user_cannot_set_or_clear_own_stk_labels_decision` (REST/client insert, save, set_value, delete as the branch user: a block stays, no self-grant appears; no rollback so a successful attack would be seen).
+* Runtime source f3_labels_checks.src and its base64 stub f3_runtime_attacks.py regenerated together (test_labels_stub passes).
+Left: read the paris-features result for this push (runtime checks not run locally: no site here); m6 real Xprinter scan test; move the decision store to the real grant store when the owner permissions screen lands.

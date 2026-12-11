@@ -157,3 +157,13 @@ def test_barcode_prefers_piece_barcode():
     assert L.pick_barcode(rows, "Nos") == "PIECE"
     assert L.pick_barcode([{"barcode": "PACK", "uom": "Box"}], "Nos") is None
     assert L.pick_barcode([{"barcode": "X", "uom": "Nos"}], "Nos") == "X"
+
+
+def test_zero_or_missing_rate_is_no_price():
+    # RF3 r1 m5: an Item Price row with an empty / zero rate is "no price", never a printed 0
+    assert L.pick_price([{"price_list_rate": 0}], "Nos", _DAY) is None
+    assert L.pick_price([{"price_list_rate": None}], "Nos", _DAY) is None
+    # a zero row does not hide a real price, whichever is newer
+    z = {"price_list_rate": 0, "valid_from": _dt.date(2026, 3, 1)}
+    r = {"price_list_rate": 150, "valid_from": _dt.date(2026, 1, 1)}
+    assert L.pick_price([z, r], "Nos", _DAY) == 150.0

@@ -192,6 +192,8 @@ def pick_price(rows, stock_uom, day):
             continue
         if p.get("uom") not in (None, "", stock_uom):
             continue
+        if not float(p.get("price_list_rate") or 0) > 0:
+            continue        # empty / zero rate = no price (never printed as 0)
         vf, vu = p.get("valid_from"), p.get("valid_upto")
         if (vu and vu < day) or (vf and vf > day):
             continue
