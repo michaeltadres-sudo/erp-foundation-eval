@@ -523,8 +523,15 @@ def run():
         finally:
             if plock:
                 d0 = frappe.get_doc(AP, plock)
-                d0.disabled = 1
-                MC._save_period(d0)
+                try:
+                    d0.flags.paris_month_close = True          # the test lock is removed (an overlapping period, even disabled, blocks ERPNext)
+                    d0.delete(ignore_permissions=True)
+                except Exception as e:  # noqa: BLE001
+                    frappe.db.rollback()
+                    _info(f"test lock kept disabled: {_err(e)}")
+                    d0 = frappe.get_doc(AP, plock)
+                    d0.disabled = 1
+                    MC._save_period(d0)
                 frappe.db.commit()
                 check("paris_test_lock_disabled", lambda: not MC.is_locked(COMPANY, TODAY))
         check("explain_own_branch_positive", lambda: as_user(U["mgr_a"], lambda: MC.explain_cash_difference(closing, f"TEST F17 counted short by seven {TAG}")["explained"]))
@@ -646,10 +653,6 @@ def run():
             frappe.delete_doc(AP, X, force=1, ignore_permissions=True)
         frappe.db.commit()
     check("foreign_period_removed_before_close_positive", lambda: not X or not frappe.db.exists(AP, X))
-    # a disabled period of the accountant's inside the month, made while the month is open (the guard acts on closed months only)
-    OP = as_user(U["acc"], lambda: other_period(add_days(PS, 1), add_days(PS, 2)).name)
-    frappe.db.commit()
-    check("accountant_period_in_open_month_positive", lambda: bool(frappe.db.exists(AP, OP)))
     res = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, waivers))
     frappe.db.commit()
     PER = res.get("period")
@@ -746,27 +749,29 @@ def run():
     frappe.db.rollback()
     check("accountant_overlapping_enabled_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: other_period(add_days(PS, 3), add_days(PS, 4), disabled=0), "MONTH_LOCK")))
     frappe.db.rollback()
+    # ERPNext 16.60 refuses any period overlapping another one itself (a disabled one too, proven by this run's first try), so no other period
+    # can sit inside the closed month: the changes are tried on a period of an older month moved INTO the closed month
     older = add_days(PS, -40)
-    check("accountant_period_elsewhere_positive", lambda: as_user(U["acc"], lambda: bool(other_period(older, add_days(older, 5)).name)))
-    frappe.db.rollback()
+    OP = as_user(U["acc"], lambda: other_period(older, add_days(older, 5)).name)
+    frappe.db.commit()
+    check("accountant_period_elsewhere_positive", lambda: bool(frappe.db.exists(AP, OP)))
     check("exempted_role_over_closed_month_refused_owner_too", lambda: as_user(OWNER, lambda: refused(lambda: other_period(PS, add_days(PS, 9), role="Accounts Manager"), "MONTH_LOCK")))
     frappe.db.rollback()
 
-    def rename_op():
+    def move_op(role=None):
         d = frappe.get_doc(AP, OP)
-        d.period_name = d.period_name + " B"
+        d.end_date = add_days(PS, 2)
+        if role:
+            d.exempted_role = role
         d.save()
-    check("owner_changes_overlapping_period_not_refused_by_lock", lambda: as_user(OWNER, lambda: not_month_lock(rename_op)))
-
-    def set_role():
-        d = frappe.get_doc(AP, OP)
-        d.exempted_role = "Accounts Manager"
-        d.save()
-    check("exempted_role_on_existing_overlapping_period_refused", lambda: as_user(OWNER, lambda: refused(set_role, "MONTH_LOCK")))
+    check("accountant_moves_period_into_closed_month_refused", lambda: as_user(U["acc"], lambda: refused(move_op, "MONTH_LOCK")))
     frappe.db.rollback()
-    check("accountant_changes_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, OP, "end_date", str(add_days(PS, 5))), "MONTH_LOCK")))
+    check("accountant_set_value_into_closed_month_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, OP, "end_date", str(add_days(PS, 5))), "MONTH_LOCK")))
     frappe.db.rollback()
-    check("accountant_enables_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, OP, "disabled", 0), "MONTH_LOCK")))
+    check("owner_moves_period_with_exempted_role_refused", lambda: as_user(OWNER, lambda: refused(lambda: move_op("Accounts Manager"), "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("owner_moves_period_not_refused_by_paris_guard", lambda: as_user(OWNER, lambda: not_month_lock(move_op)))
+    check("accountant_sets_role_elsewhere_positive", lambda: as_user(U["acc"], lambda: (bool(FC.set_value(AP, OP, "exempted_role", "Accounts Manager")), "an older month: not PARIS's")))
     frappe.db.rollback()
     frappe.delete_doc(AP, OP, force=1, ignore_permissions=True)
     frappe.db.commit()
