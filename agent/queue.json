@@ -334,11 +334,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.0778,
    "task": "Feature (D-087 DAILY ENCRYPTED BACKUP IN THE OWNER'S HANDS). Must be ready before any real go-live. A scheduled daily job (owner-set time) creates a full backup of the site (database + private and public files + site config without secrets in clear), encrypts it with a key held by the owner (never stored in the repo or next to the backup; document recovery of the key with the owner + the second trusted person per the existing owner-recovery design), and uploads it to a storage target behind a small adapter: Google Drive of the owner (service account or OAuth set up by the owner at go-live; connecting a real Drive needs Michael's approval) and, for tests, a local/fake target. Retention: last 14 daily, 8 weekly, 12 monthly (owner settings). Integrity: checksum stored with each backup. A monthly automated RESTORE DRILL restores the latest backup into a throwaway site and runs a short check (doc counts, a GL balance, a stock balance, login works) and records PASS/FAIL. Owner sees a backup status card (last success, size, last restore drill result) and a queued WhatsApp alert (pending) if a backup or a drill fails or is late. Only the owner can change backup settings or download a backup (step-up); backups never contain the encryption key; a non-owner System Manager/Administrator cannot disable the job silently (change logged + alert). Work only in apps/paris_erp (no core changes), fake data only, tests first: backup created and encrypted, cannot be read without the key, tampered file detected, retention prunes correctly, restore drill restores and verifies, failure raises the alert, scope/attack tests for settings and download. No new paid service. Write docs/features/B1.md (Arabic phone steps for Michael, including how to restore) and commit and push.",
-   "phase": 1
+   "phase": 1,
+   "last_run": "2026-12-11T15:20:29Z"
   },
   {
    "id": "RB1",
