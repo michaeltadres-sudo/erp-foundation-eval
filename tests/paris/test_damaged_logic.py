@@ -384,3 +384,165 @@ def test_no_item_price_written():
     src = (PKG / "damaged.py").read_text()
     assert '"Item Price"' not in src and "'Item Price'" not in src       # nothing changes prices automatically
     assert "frappe.sendmail" not in src and "requests." not in src          # nothing is sent
+
+
+# ---------------------------------------------------------------- review fixes (independent review of 11 Dec): stock never leaves the damaged
+# warehouse without a lot, values never at level 1 for a Stock Manager, hooks appended (not assigned), one loss account per company
+def test_stock_sides_stock_entry():
+    doc = {"from_warehouse": "DA", "to_warehouse": None, "items": [{"s_warehouse": None, "t_warehouse": "WA"}, {"s_warehouse": "DB", "t_warehouse": None}]}
+    src, tgt = L.stock_sides("Stock Entry", doc)
+    assert src == {"DA", "DB"} and tgt == {"WA"}
+
+
+def test_stock_sides_reconciliation_is_both():
+    src, tgt = L.stock_sides("Stock Reconciliation", {"items": [{"warehouse": "DA"}, {"warehouse": ""}]})
+    assert src == tgt == {"DA"}
+
+
+@pytest.mark.parametrize("dt", ["Delivery Note", "Sales Invoice", "POS Invoice"])
+def test_stock_sides_sale_and_return(dt):
+    base = {"update_stock": 1, "set_warehouse": "S", "items": [{"warehouse": "DA", "target_warehouse": "T"}]}
+    src, tgt = L.stock_sides(dt, dict(base))
+    assert src == {"S", "DA"} and tgt == {"T"}
+    src, tgt = L.stock_sides(dt, dict(base, is_return=1))
+    assert src == {"T"} and tgt == {"S", "DA"}
+
+
+def test_stock_sides_invoice_without_stock_moves_nothing():
+    assert L.stock_sides("Sales Invoice", {"update_stock": 0, "items": [{"warehouse": "DA"}]}) == (set(), set())
+    assert L.stock_sides("Purchase Invoice", {"update_stock": 0, "items": [{"warehouse": "DA"}]}) == (set(), set())
+
+
+@pytest.mark.parametrize("dt", ["Purchase Receipt", "Purchase Invoice"])
+def test_stock_sides_purchase_return_is_a_source(dt):
+    doc = {"update_stock": 1, "is_return": 1, "items": [{"warehouse": "DA", "rejected_warehouse": "R"}]}
+    src, tgt = L.stock_sides(dt, doc)
+    assert src == {"DA", "R"} and not tgt
+    src, tgt = L.stock_sides(dt, dict(doc, is_return=0))
+    assert tgt == {"DA", "R"} and not src
+
+
+def test_stock_sides_unknown_doctype():
+    assert L.stock_sides("Material Request", {"items": [{"warehouse": "DA"}]}) == (set(), set())
+
+
+ACC = {"company": "C", "is_group": 0, "root_type": "Expense", "disabled": 0, "account_type": ""}
+
+
+@pytest.mark.parametrize("acc", [ACC, dict(ACC, account_type="Expense Account"), dict(ACC, account_type="Indirect Expense"),
+                                 dict(ACC, account_type="Stock Adjustment")])
+def test_loss_account_accepted(acc):
+    assert L.loss_account_problem(acc, "C") is None
+    assert L.loss_account_problem(acc) is None
+
+
+@pytest.mark.parametrize("acc", [None, dict(ACC, company="Other"), dict(ACC, is_group=1), dict(ACC, disabled=1), dict(ACC, root_type="Asset"),
+                                 dict(ACC, account_type="Bank"), dict(ACC, account_type="Cash"), dict(ACC, account_type="Payable"),
+                                 dict(ACC, account_type="Receivable"), dict(ACC, account_type="Stock"), dict(ACC, account_type="Tax")])
+def test_loss_account_refused(acc):
+    assert L.loss_account_problem(acc, "C")
+
+
+def test_loss_account_without_company_still_checks_the_rest():
+    assert L.loss_account_problem(dict(ACC, account_type="Bank"))
+    assert L.loss_account_problem(dict(ACC, company="Other")) is None
+
+
+SELL = {"name": "DMG-1", "status": "To sell as defective", "item_code": "I", "damaged_warehouse": "DA", "company": "C", "qty": 3}
+
+
+def test_lot_sale_within_the_lot():
+    assert L.lot_sale_problem(SELL, 3, 0, {"I"}, {"DA"}, "C", True) is None
+    assert L.lot_sale_problem(SELL, 1, 2, {"I"}, {"DA"}, "C", True) is None
+
+
+@pytest.mark.parametrize("lot,want,sold,items,whs,company,sealed", [
+    (None, 1, 0, {"I"}, {"DA"}, "C", True),                                 # no such lot
+    (dict(SELL, status="Recorded"), 1, 0, {"I"}, {"DA"}, "C", True),        # not decided "sell as defective"
+    (dict(SELL, status="Claimed from supplier"), 1, 0, {"I"}, {"DA"}, "C", True),
+    (dict(SELL, status="Written off"), 1, 0, {"I"}, {"DA"}, "C", True),
+    (SELL, 4, 0, {"I"}, {"DA"}, "C", True),                                  # more than the lot
+    (SELL, 2, 2, {"I"}, {"DA"}, "C", True),                                  # more than what is left
+    (SELL, 1, 3, {"I"}, {"DA"}, "C", True),                                  # nothing left
+    (SELL, 0, 0, {"I"}, {"DA"}, "C", True),                                  # nothing to sell
+    (SELL, 1, 0, {"J"}, {"DA"}, "C", True),                                  # another item
+    (SELL, 1, 0, {"I", "J"}, {"DA"}, "C", True),
+    (SELL, 1, 0, {"I"}, {"WA"}, "C", True),                                  # not from the lot's damaged warehouse
+    (SELL, 1, 0, {"I"}, {"DA", "DB"}, "C", True),
+    (SELL, 1, 0, {"I"}, {"DA"}, "Other", True),                              # another company
+    (SELL, 1, 0, {"I"}, {"DA"}, "C", False),                                 # seal broken
+])
+def test_lot_sale_refused(lot, want, sold, items, whs, company, sealed):
+    assert L.lot_sale_problem(lot, want, sold, items, whs, company, sealed)
+
+
+def test_stock_manager_reads_no_value_level():
+    d = _json("paris_damaged_lot")
+    level1 = {p["role"] for p in d["permissions"] if p.get("permlevel") == 1 and p.get("read")}
+    assert "Stock Manager" not in level1          # every Stock Manager is branch-restricted (branch.is_restricted): no values
+    assert {"Accounts Manager", "Accounts User"} <= level1
+
+
+def test_hooks_append_shared_guards():
+    import re
+
+    h = _hooks()
+    # a plain assignment of a shared key would silently drop another feature's guard at merge (F9 / F11 / DVG touch the same keys)
+    for key in ('has_permission["File"]', 'has_permission["Version"]', 'permission_query_conditions["File"]', 'permission_query_conditions["Version"]'):
+        assert not re.search(re.escape(key) + r'\s*=\s*"', h), key
+    assert not re.search(r'doc_events\.setdefault\("PARIS Settings", \{\}\)\["validate"\]\s*=\s*"', h)
+    for s in ("paris_erp.damaged.guard_stock_source", "paris_erp.damaged.loss_permission", "paris_erp.damaged.q_loss"):
+        assert s in h, s
+
+
+def test_hooks_runtime_shape():
+    """hooks.py executed as Frappe imports it (frappe stubbed): the shared keys hold lists that keep every earlier guard."""
+    import types
+
+    fake = types.ModuleType("frappe")
+    fake._ = lambda s: s
+    saved = sys.modules.get("frappe")
+    sys.modules["frappe"] = fake
+    try:
+        ns = {"__name__": "paris_erp.hooks", "__file__": str(PKG / "hooks.py")}
+        try:
+            exec(compile((PKG / "hooks.py").read_text(), str(PKG / "hooks.py"), "exec"), ns)
+        except ImportError as e:
+            pytest.skip(f"hooks.py imports {e}")
+    finally:
+        if saved is not None:
+            sys.modules["frappe"] = saved
+        else:
+            sys.modules.pop("frappe", None)
+    pqc, hp, de = ns["permission_query_conditions"], ns["has_permission"], ns["doc_events"]
+    assert isinstance(pqc["File"], list) and "paris_erp.branch.q_file" in pqc["File"] and "paris_erp.damaged.q_file" in pqc["File"]
+    assert isinstance(hp["File"], list) and "paris_erp.damaged.file_permission" in hp["File"]
+    assert isinstance(pqc["Version"], list) and "paris_erp.damaged.q_version" in pqc["Version"]
+    assert isinstance(hp["Version"], list) and "paris_erp.damaged.version_permission" in hp["Version"]
+    assert isinstance(de["PARIS Settings"]["validate"], list) and "paris_erp.damaged.validate_settings" in de["PARIS Settings"]["validate"]
+    for doctype in ("Sales Invoice", "POS Invoice"):
+        for ev in ("before_validate", "validate", "before_submit"):
+            assert de[doctype][ev][0] == "paris_erp.damaged.guard_sale", (doctype, ev)
+    for doctype in ("Stock Entry", "Stock Reconciliation", "Delivery Note", "Purchase Receipt", "Purchase Invoice"):
+        for ev in ("before_validate", "validate", "before_submit", "before_cancel"):
+            assert "paris_erp.damaged.guard_stock_source" in de[doctype][ev], (doctype, ev)
+    # the ledger guard answers a cancel of a lot's own entry first (its code DMG_LEDGER is what the older checks expect)
+    ce = de["Stock Entry"]["before_cancel"]
+    assert ce.index("paris_erp.damaged.guard_ledger") < ce.index("paris_erp.damaged.guard_stock_source")
+    assert "paris_erp.damaged.guard_sale" in de["Sales Invoice"]["before_cancel"]
+
+
+def test_sale_row_names_its_lot():
+    rows = json.loads((PKG / "fixtures" / "custom_field.json").read_text())
+    f = [r for r in rows if r.get("dt") == "Sales Invoice Item" and r.get("fieldname") == "paris_damaged_lot"]
+    assert len(f) == 1 and f[0]["fieldtype"] == "Link" and f[0]["options"] == "PARIS Damaged Lot" and f[0].get("no_copy") == 1
+
+
+def test_loss_account_doctype():
+    d = _json("paris_damaged_loss_account")
+    assert d["name"] == "PARIS Damaged Loss Account" and d.get("track_changes", 0) == 0 and d["autoname"] == "field:company"
+    f = {x["fieldname"]: x for x in d["fields"]}
+    assert f["company"]["options"] == "Company" and f["company"].get("unique") and f["loss_account"]["options"] == "Account"
+    assert "reason" in f
+    src = (PKG / "damaged.py").read_text()
+    assert "LOSS_DT" in src and "def set_loss_account" in src

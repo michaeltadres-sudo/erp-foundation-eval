@@ -215,6 +215,31 @@ def in_cond(cond, name):
 FIELDS = ("damaged_loss_account", "damaged_supplier_notice", "owner_account")
 
 
+def other_conn():
+    """A second database session (another request running at the same time)."""
+    import pymysql
+    c = frappe.conf
+    return pymysql.connect(host=c.db_host or "127.0.0.1", port=int(c.db_port or 3306), user=c.db_user or c.db_name, password=c.db_password,
+                           database=c.db_name, autocommit=False)
+
+
+def via_hooks(user, path, method="GET", fd=None):
+    """A request-shaped call: every before_request hook Frappe runs for this path, in Frappe's order (frappe.app.init_request)."""
+    from werkzeug.test import EnvironBuilder
+    from werkzeug.wrappers import Request
+    old_req, old_fd = getattr(frappe.local, "request", None), frappe.local.form_dict
+    frappe.local.request = Request(EnvironBuilder(path=path, method=method).get_environ())
+    frappe.local.form_dict = frappe._dict(fd or {})
+    try:
+        return as_user(user, lambda: [frappe.get_attr(h)() for h in frappe.get_hooks("before_request")])
+    finally:
+        frappe.local.request, frappe.local.form_dict = old_req, old_fd
+
+
+def hooked(dt, ev, fn):
+    return fn in (frappe.get_hooks("doc_events").get(dt, {}).get(ev) or [])
+
+
 def run():
     from paris_erp import owner as OW
     frappe.set_user("Administrator")
@@ -262,7 +287,7 @@ def _run(rules, raw_had):
     WA, WB, DA, DB, DX = (make_warehouse(k) for k in ("WA", "WB", "DA", "DB", "DX"))
     U = {"acc": make_user("acc", ["Accounts Manager"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"]), "plain": make_user("plain", []),
-         "owner_t": make_user("ownr", ["System Manager"])}
+         "owner_t": make_user("ownr", ["System Manager"]), "sm": make_user("sm", ["Stock Manager"])}
     PA = make_profile("PA", WA, [U["cashier"], U["mgr_a"]], cust)
     PB = make_profile("PB", WB, [U["mgr_b"]], cust)
     group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
@@ -275,6 +300,10 @@ def _run(rules, raw_had):
     asset_parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Asset"}, pluck="name", order_by="lft desc", limit=1)
     NOT_LOSS = frappe.get_doc({"doctype": "Account", "account_name": f"TEST F31 Not An Expense {TAG}", "parent_account": asset_parent[0], "company": COMPANY,
                                "is_group": 0}).insert(ignore_permissions=True).name
+    LOSS2, BANKISH, LOSS_OFF = (frappe.get_doc({"doctype": "Account", "account_name": f"TEST F31 {k} {TAG}", "parent_account": exp_parent[0], "company": COMPANY,
+                                                "is_group": 0}).insert(ignore_permissions=True).name for k in ("Loss Two", "Bankish", "Loss Off"))
+    frappe.db.set_value("Account", BANKISH, "account_type", "Bank", update_modified=False)     # an Expense account typed Bank (set in the database)
+    frappe.db.set_value("Account", LOSS_OFF, "disabled", 1, update_modified=False)
     frappe.db.commit()
     OWNER = OW.owner_account() or "Administrator"
     _info(f"branches A={WA} B={WB} damaged {DA} {DB} owner={'designated' if OW.owner_account() else 'Administrator'}")
@@ -315,7 +344,8 @@ def _run(rules, raw_had):
         p.save(ignore_permissions=True)
     check("pos_profile_moved_to_damaged_warehouse_refused", lambda: raises(move_profile, "DMG_NOT_SELLABLE"))
     frappe.db.rollback()
-    check("pos_profile_on_ordinary_warehouse_positive_control", lambda: (bool(make_profile("PX", DX, [], cust)), "made"))
+    PX_PROFILE = []
+    check("pos_profile_on_ordinary_warehouse_positive_control", lambda: (bool(PX_PROFILE.append(make_profile("PX", DX, [], cust)) or PX_PROFILE), "made"))
     frappe.db.commit()
 
     # ---------------------------------------------------------------- recording (the branch manager, his branch, a photo)
@@ -361,6 +391,16 @@ def _run(rules, raw_had):
                              "from_warehouse": WA, "to_warehouse": DA, "items": [{"item_code": I1, "qty": 1, "s_warehouse": WA, "t_warehouse": DA}]})
         se.insert(ignore_permissions=True)
     check("branch_manager_cannot_make_the_transfer_himself", lambda: as_user(U["mgr_a"], lambda: refused(own_transfer, "BRANCH_STOCK_GUARD")))
+    def failed_post():
+        bad = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "purpose": "Material Transfer", "company": COMPANY,
+                              "from_warehouse": WA, "to_warehouse": DA, "items": [{"item_code": I1, "qty": 100000, "s_warehouse": WA, "t_warehouse": DA}]})
+        try:
+            D._post_stock(bad, sanction=True)
+        except Exception as e:  # noqa: BLE001
+            return len(D._SANCTIONED) == 0, "raised " + _err(e)[:120]
+        return False, "the oversized transfer went through"
+    check("sanctioned_set_empty_after_a_failed_transfer", failed_post)
+    frappe.db.rollback()
     check("sanctioned_only_for_the_object_being_recorded", lambda: (not D.sanctioned(frappe.get_doc({"doctype": "Stock Entry", "purpose": "Material Transfer",
                                                                                                          "stock_entry_type": "Material Transfer"}), "validate"), ""))
     lot_dict = {"doctype": DT, "status": L.OPEN, "item_code": I1, "qty": 1, "branch": WA, "damaged_warehouse": DA, "supplier": S1, "reason": "Store damage"}
@@ -386,6 +426,23 @@ def _run(rules, raw_had):
         frappe.client.get(DT, L1))))
     rows_acc = {x["name"]: x for x in lots_of(U["acc"])["lots"]}
     check("scope_accountant_reads_values", lambda: (abs(flt(rows_acc.get(L1, {}).get("value")) - 150) < 0.01 and L4 in rows_acc, ""))
+    # review fix 2: a branch-restricted Stock Manager reads no value through get_list fields (every Stock Manager is branch-restricted: he
+    # cannot be listed on a POS Profile, so the listing is written here by SQL to give him branch A, as the review assumed; rolled back)
+    def sm_values():
+        frappe.db.sql("insert into `tabPOS Profile User` (name, parent, parenttype, parentfield, user, idx, `default`, creation, modified, owner, "
+                      "modified_by) values (%s, %s, 'POS Profile', 'applicable_for_users', %s, 99, 0, now(), now(), 'Administrator', 'Administrator')",
+                      (f"f31sm{TAG}", PA, U["sm"]))
+        try:
+            rows = as_user(U["sm"], lambda: frappe.get_list(DT, fields=["name", "value", "seal"], limit_page_length=0))
+        except frappe.PermissionError as e:
+            return True, "refused: " + _err(e)
+        finally:
+            frappe.db.rollback()
+        return (any(r.get("name") == L1 for r in rows) and not any(flt(r.get("value")) or r.get("seal") for r in rows), str(rows)[:240])
+    check("scope_stock_manager_get_list_no_value_no_seal", sm_values)
+    check("scope_stock_manager_no_value_level", lambda: (1 not in frappe.get_meta(DT).get_permlevel_access("read", roles=["Stock Manager"]), ""))
+    check("scope_accountant_get_list_value_positive_control", lambda: (lambda rows: (any(r.name == L1 and abs(flt(r.value) - 150) < 0.01 for r in rows), ""))(
+        as_user(U["acc"], lambda: frappe.get_list(DT, fields=["name", "value"], limit_page_length=0))))
     check("scope_cashier_refused", lambda: refused(lambda: lots_of(U["cashier"]), "NOT_ALLOWED"))
     check("scope_plain_user_refused", lambda: refused(lambda: lots_of(U["plain"]), "NOT_ALLOWED"))
     check("scope_cashier_get_list_empty", lambda: (lambda r: (r[0] or not as_user(U["cashier"], lambda: frappe.get_list(DT, pluck="name")), r[1]))(
@@ -420,6 +477,31 @@ def _run(rules, raw_had):
                 lambda: D.refuse_request(user, path, fd, method=method), "DMG_LOCKED"))
     check("lot_delete_route_refused_owner", lambda: refused(lambda: D.refuse_request(OWNER, f"/api/resource/{DT}/{L1}", {}, method="DELETE"), "DMG_LOCKED"))
     check("delete_route_other_file_positive_control", lambda: (D.refuse_request(OWNER, f"/api/resource/File/{other}", {}, method="DELETE") is None, ""))
+    # test gap: run_doc_method (v1 and v2) with method delete on the photo, Administrator included
+    check("photo_delete_route_run_doc_method_refused_administrator", lambda: refused(lambda: D.refuse_request(
+        "Administrator", "/api/method/run_doc_method", {"method": "delete", "dt": "File", "dn": F1.name}, method="POST"), "DMG_LOCKED"))
+    check("photo_delete_route_run_doc_method_docs_refused_administrator", lambda: refused(lambda: D.refuse_request(
+        "Administrator", "/api/method/run_doc_method", {"method": "delete", "docs": json.dumps({"doctype": "File", "name": F1.name})}, method="POST"), "DMG_LOCKED"))
+    check("photo_delete_route_v2_doc_method_refused_administrator", lambda: refused(lambda: D.refuse_request(
+        "Administrator", f"/api/v2/document/File/{F1.name}/method/delete", {}, method="POST"), "DMG_LOCKED"))
+    check("photo_run_doc_method_other_method_positive_control", lambda: (D.refuse_request(
+        "Administrator", "/api/method/run_doc_method", {"method": "get_content", "dt": "File", "dn": other}, method="POST") is None, ""))
+
+    def frappe_run_doc_method():
+        import frappe.handler
+        frappe.handler.run_doc_method(method="delete", dt="File", dn=F1.name)
+    check("photo_run_doc_method_delete_refused_by_frappe_administrator", lambda: (lambda r: (r[0] and bool(frappe.db.exists("File", F1.name)), r[1]))(
+        refused(frappe_run_doc_method)))
+    frappe.db.rollback()
+    # test gap: the hook registration proven through a request-shaped call (every before_request hook, Frappe's order)
+    check("route_hook_registered", lambda: ("paris_erp.damaged.before_request" in frappe.get_hooks("before_request")
+                                            and "paris_erp.damaged.after_auth" in frappe.get_hooks("auth_hooks"), ""))
+    check("route_request_rest_delete_photo_refused_administrator", lambda: refused(lambda: via_hooks("Administrator", f"/api/resource/File/{F1.name}", "DELETE"), "DMG_LOCKED"))
+    check("route_request_run_doc_method_delete_refused_administrator", lambda: refused(lambda: via_hooks(
+        "Administrator", "/api/method/run_doc_method", "POST", {"cmd": "run_doc_method", "method": "delete", "dt": "File", "dn": F1.name}), "DMG_LOCKED"))
+    check("route_request_photo_path_refused_manager_b", lambda: refused(lambda: via_hooks(U["mgr_b"], F1.file_url), "PERMISSION"))
+    check("route_request_other_file_delete_positive_control", lambda: not_code(lambda: via_hooks("Administrator", f"/api/resource/File/{other}", "DELETE"), "DMG_LOCKED"))
+    frappe.db.rollback()
     check("photo_delete_hook_refused", lambda: refused(lambda: D.guard_file(Fdoc, "on_trash"), "DMG_LOCKED"))
     check("photo_delete_permission_false_system_manager", lambda: (not frappe.has_permission("File", "delete", doc=Fdoc, user=U["sysmgr"]), ""))
     check("photo_delete_permission_false_accountant", lambda: (not frappe.has_permission("File", "delete", doc=Fdoc, user=U["acc"]), ""))
@@ -487,6 +569,30 @@ def _run(rules, raw_had):
     check("pos_sale_from_branch_positive_control", lambda: not_code(lambda: pos_sale("Sales Invoice", WA), "DMG_NOT_SELLABLE"))
     check("sale_as_defective_normal_invoice_not_refused_by_the_guard", lambda: not_code(lambda: pos_sale("Sales Invoice", DA, is_pos=0), "DMG_NOT_SELLABLE"))
     frappe.db.rollback()
+    # review fix 5: the POS guard answers at validate and before_submit too (a warehouse set after before_validate)
+    for dt in ("Sales Invoice", "POS Invoice"):
+        for ev in ("before_validate", "validate", "before_submit"):
+            check(f"pos_guard_registered_{dt.replace(' ', '_').lower()}_{ev}", lambda dt=dt, ev=ev: (hooked(dt, ev, "paris_erp.damaged.guard_sale"), ""))
+
+    def late(ev):
+        d = frappe.get_doc({"doctype": "Sales Invoice", "is_pos": 1, "customer": cust, "company": COMPANY, "pos_profile": PA, "update_stock": 1,
+                            "selling_price_list": "TEST RETAIL", "items": [{"item_code": I1, "qty": 1, "rate": 100, "warehouse": WA}],
+                            "payments": [{"mode_of_payment": "Cash", "amount": 100}]})
+        D.guard_sale(d, "before_validate")             # passes: the branch's own warehouse
+        d.items[0].warehouse = DA                      # what a later step could set
+        return D.guard_sale(d, ev)
+    check("pos_warehouse_set_after_before_validate_refused_at_validate", lambda: refused(lambda: late("validate"), "DMG_NOT_SELLABLE"))
+    check("pos_warehouse_set_after_before_validate_refused_at_submit", lambda: refused(lambda: late("before_submit"), "DMG_NOT_SELLABLE"))
+
+    def blank_row():
+        # a POS Profile moved to the damaged warehouse in the database (its own guard skipped); the sale's row names no warehouse: ERPNext
+        # fills it from the profile after before_validate (the cashier API always writes the profile's warehouse on each row the same way)
+        frappe.db.set_value("POS Profile", PX_PROFILE[0], "warehouse", DA, update_modified=False)
+        frappe.get_doc({"doctype": "Sales Invoice", "is_pos": 1, "customer": cust, "company": COMPANY, "pos_profile": PX_PROFILE[0], "update_stock": 1,
+                        "selling_price_list": "TEST RETAIL", "items": [{"item_code": I1, "qty": 1, "rate": 100}],
+                        "payments": [{"mode_of_payment": "Cash", "amount": 100}]}).insert(ignore_permissions=True)
+    check("pos_blank_row_filled_from_profile_refused", lambda: refused(blank_row, "DMG_NOT_SELLABLE"))
+    frappe.db.rollback()
 
     # ---------------------------------------------------------------- the owner's decisions
     prices0 = frappe.db.count("Item Price", {"item_code": ["in", [I1, I2]]})
@@ -533,6 +639,86 @@ def _run(rules, raw_had):
     frappe.db.rollback()
     check("lot_restored_after_rollback", lambda: (get(L1, "status") == "Claimed from supplier" and D.verify(L1)["sealed"] and D.verify(L2)["sealed"], ""))
 
+    # ---------------------------------------------------------------- review fix 1: stock leaves the damaged warehouse only through a lot decision
+    def se(purpose, src, tgt, item=I1, qty=1):
+        row = {"item_code": item, "qty": qty, "s_warehouse": src, "t_warehouse": tgt}
+        if purpose == "Material Receipt":
+            row["basic_rate"] = 50
+        d = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": purpose, "purpose": purpose, "company": COMPANY, "from_warehouse": src,
+                            "to_warehouse": tgt, "items": [row]})
+        d.insert(ignore_permissions=True)
+        return d
+    for dt in ("Stock Entry", "Stock Reconciliation", "Delivery Note", "Purchase Receipt", "Purchase Invoice"):
+        check(f"held_guard_registered_{dt.replace(' ', '_').lower()}", lambda dt=dt: (all(hooked(dt, ev, "paris_erp.damaged.guard_stock_source") for ev in
+                                                                                          ("before_validate", "validate", "before_submit", "before_cancel")), ""))
+    da0 = actual(I1, DA)
+    check("held_transfer_back_to_branch_refused_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: se("Material Transfer", DA, WA), "DMG_STOCK_HELD")))
+    check("held_transfer_to_other_warehouse_refused_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: se("Material Transfer", DA, DX), "DMG_STOCK_HELD")))
+    check("held_transfer_refused_administrator", lambda: refused(lambda: se("Material Transfer", DA, WA), "DMG_STOCK_HELD"))
+    check("held_material_issue_refused_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: se("Material Issue", DA, None), "DMG_STOCK_HELD")))
+
+    def moved_at_submit():
+        d = se("Material Transfer", DX, WA, item=I2)      # nothing from the damaged warehouse when saved
+        d.items[0].s_warehouse = DA
+        d.from_warehouse = DA
+        d.submit()
+    check("held_source_changed_before_submit_refused", lambda: refused(moved_at_submit, "DMG_STOCK_HELD"))
+    frappe.db.rollback()
+    check("held_transfer_into_damaged_positive_control", lambda: as_user(U["acc"], lambda: not_code(lambda: se("Material Transfer", WA, DA), "DMG_STOCK_HELD")))
+    frappe.db.rollback()
+
+    def recon(wh, qty):
+        frappe.get_doc({"doctype": "Stock Reconciliation", "company": COMPANY, "purpose": "Stock Reconciliation",
+                        "items": [{"item_code": I1, "warehouse": wh, "qty": qty, "valuation_rate": 50}]}).insert(ignore_permissions=True)
+    check("held_reconciliation_reducing_damaged_refused_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: recon(DA, 0), "DMG_STOCK_HELD")))
+    check("held_reconciliation_other_warehouse_positive_control", lambda: not_code(lambda: recon(DX, 1), "DMG_STOCK_HELD"))
+    frappe.db.rollback()
+
+    def dn(wh):
+        frappe.get_doc({"doctype": "Delivery Note", "customer": cust, "company": COMPANY, "selling_price_list": "TEST RETAIL", "set_warehouse": wh,
+                        "items": [{"item_code": I1, "qty": 1, "rate": 100, "warehouse": wh}]}).insert(ignore_permissions=True)
+    check("held_delivery_note_refused_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: dn(DA), "DMG_STOCK_HELD")))
+    check("held_delivery_note_branch_positive_control", lambda: not_code(lambda: dn(WA), "DMG_STOCK_HELD"))
+    frappe.db.rollback()
+
+    def purchase_return():
+        frappe.get_doc({"doctype": "Purchase Receipt", "company": COMPANY, "supplier": S1, "is_return": 1, "set_warehouse": DA,
+                        "items": [{"item_code": I1, "qty": -1, "received_qty": -1, "rate": 50, "warehouse": DA}]}).insert(ignore_permissions=True)
+    check("held_purchase_return_refused", lambda: refused(purchase_return, "DMG_STOCK_HELD"))
+    frappe.db.rollback()
+    check("held_nothing_moved", lambda: (actual(I1, DA) == da0, f"{da0} -> {actual(I1, DA)}"))
+    rcpt = receive(DA, [(I2, 1)])
+    frappe.db.commit()
+    check("held_cancel_of_a_receipt_into_damaged_refused", lambda: refused(lambda: frappe.get_doc("Stock Entry", rcpt).cancel(), "DMG_STOCK_HELD"))
+    frappe.db.rollback()
+
+    def sale(wh, lot=None, qty=1, item=I2):
+        d = frappe.get_doc({"doctype": "Sales Invoice", "customer": cust, "company": COMPANY, "update_stock": 1, "set_warehouse": wh,
+                            "selling_price_list": "TEST RETAIL", "items": [{"item_code": item, "qty": qty, "rate": 80, "warehouse": wh, "paris_damaged_lot": lot}]})
+        d.insert(ignore_permissions=True)
+        return d.name
+    check("sale_from_damaged_without_lot_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA), "DMG_LOT_SALE")))
+    check("sale_of_undecided_lot_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L3, item=I1), "DMG_LOT_SALE")))
+    check("sale_of_claimed_lot_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L1, item=I1), "DMG_LOT_SALE")))
+    check("sale_of_lot_other_item_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, item=I1), "DMG_LOT_SALE")))
+    check("sale_naming_a_lot_from_the_branch_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(WA, L2), "DMG_LOT_SALE")))
+    check("sale_more_than_the_lot_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, qty=3), "DMG_LOT_SALE")))
+    frappe.db.rollback()
+    i2_da = actual(I2, DA)
+    S_A = as_user(U["acc"], lambda: sale(DA, L2, qty=2))
+    S_B = as_user(U["acc"], lambda: sale(DA, L2, qty=2))         # two drafts for the same lot: each fits alone
+    frappe.db.commit()
+    as_user(U["acc"], lambda: frappe.get_doc("Sales Invoice", S_A).submit())
+    frappe.db.commit()
+    check("sale_of_lot_to_sell_positive", lambda: (frappe.db.get_value("Sales Invoice", S_A, "docstatus") == 1 and actual(I2, DA) == i2_da - 2,
+                                                   f"{i2_da} -> {actual(I2, DA)}"))
+    check("sale_linked_to_its_lot", lambda: (frappe.db.get_value("Sales Invoice Item", {"parent": S_A}, "paris_damaged_lot") == L2 and audit_has("damaged_sold", L2), ""))
+    check("sale_second_draft_refused_at_submit", lambda: as_user(U["acc"], lambda: refused(lambda: frappe.get_doc("Sales Invoice", S_B).submit(), "DMG_LOT_SALE")))
+    frappe.db.rollback()
+    check("sale_nothing_left_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, qty=1), "DMG_LOT_SALE")))
+    frappe.db.rollback()
+    check("sale_lot_left_sealed_and_unchanged", lambda: (get(L2, "status") == "To sell as defective" and D.verify(L2)["sealed"], ""))
+
     # ---------------------------------------------------------------- the loss account setting and the write-off
     WHY_W = f"TEST F31 write-off of a damaged lot, run {TAG}"
     check("writeoff_refused_branch_manager", lambda: as_user(U["mgr_a"], lambda: refused(lambda: D.write_off(L3, WHY_W), "NOT_ALLOWED")))
@@ -552,6 +738,12 @@ def _run(rules, raw_had):
     check("supplier_notice_setting_refused_system_manager", lambda: refused(lambda: save_settings(U["sysmgr"], damaged_supplier_notice=1), "OWNER_ONLY"))
     frappe.db.rollback()
     check("loss_account_must_be_an_expense", lambda: raises(lambda: save_settings(OWNER, damaged_loss_account=NOT_LOSS), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    check("loss_account_bank_type_refused", lambda: raises(lambda: save_settings(OWNER, damaged_loss_account=BANKISH), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    check("loss_account_disabled_refused", lambda: raises(lambda: save_settings(OWNER, damaged_loss_account=LOSS_OFF), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    check("loss_account_group_refused", lambda: raises(lambda: save_settings(OWNER, damaged_loss_account=exp_parent[0]), "BAD_PAYLOAD"))
     frappe.db.rollback()
     check("loss_account_owner_positive", lambda: save_settings(OWNER, damaged_loss_account=LOSS))
     frappe.db.commit()
@@ -574,7 +766,37 @@ def _run(rules, raw_had):
     check("writeoff_still_open_after_refusals", lambda: (get(L3, "status") == L.OPEN and actual(I1, DA) == 5, f"{get(L3, 'status')} {actual(I1, DA)}"))
     da_before = actual(I1, DA)
     rw = as_user(OWNER, lambda: D.write_off(L3, WHY_W))
+
+    def second_waits():
+        # test gap: a second write-off of the same lot in another session while the first is not committed: it waits on the lot's row lock
+        con = other_conn()
+        try:
+            cur = con.cursor()
+            cur.execute("set session innodb_lock_wait_timeout = 1")
+            try:
+                cur.execute("select name from `tabPARIS Damaged Lot` where name=%s for update", (L3,))
+            except Exception as e:  # noqa: BLE001
+                return ("1205" in str(e) or "lock wait" in str(e).lower()), str(e)[:120]
+            return False, "the second session was not held back"
+        finally:
+            con.rollback()
+            con.close()
+    check("concurrent_writeoff_second_waits_for_the_lot_lock", second_waits)
     frappe.db.commit()
+
+    def second_sees_decided():
+        con = other_conn()
+        try:
+            cur = con.cursor()
+            cur.execute("select status, writeoff_entry from `tabPARIS Damaged Lot` where name=%s for update", (L3,))
+            st = cur.fetchone()
+        finally:
+            con.rollback()
+            con.close()
+        return (st[0] == "Written off" and bool(st[1])), str(st)
+    check("concurrent_writeoff_second_reads_the_decision", second_sees_decided)
+    check("concurrent_writeoff_second_refused", lambda: refused(lambda: as_user(OWNER, lambda: D.write_off(L3, WHY_W)), "DMG_DECIDED"))
+    frappe.db.rollback()
     SEW = get(L3, "writeoff_entry")
     check("writeoff_owner_positive", lambda: (get(L3, "status") == "Written off" and frappe.db.get_value("Stock Entry", SEW, "purpose") == "Material Issue"
                                               and frappe.db.get_value("Stock Entry", SEW, "docstatus") == 1, str(rw)[:200]))
@@ -588,6 +810,22 @@ def _run(rules, raw_had):
         return (expense == LOSS and (abs(v - 100) < 0.01 if perpetual else True)), f"perpetual={perpetual} gl={v} expense={expense}"
     check("writeoff_posted_to_the_loss_account", gl_loss)
     check("writeoff_logged", lambda: audit_has("damaged_written_off", L3))
+    # review fix 6: one loss account per company (PARIS Damaged Loss Account), the owner's setting, ahead of the PARIS Settings field
+    WHY_L = f"TEST F31 loss account of the company, run {TAG}"
+
+    def set_loss(user, acc, why=WHY_L, company=COMPANY):
+        return as_user(user, lambda: D.set_loss_account(company, acc, why))
+    check("loss_per_company_refused_accountant", lambda: refused(lambda: set_loss(U["acc"], LOSS2), "NOT_ALLOWED"))
+    check("loss_per_company_refused_system_manager", lambda: refused(lambda: set_loss(U["sysmgr"], LOSS2), "NOT_ALLOWED"))
+    check("loss_per_company_bank_type_refused", lambda: raises(lambda: set_loss(OWNER, BANKISH), "DMG_SETUP"))
+    check("loss_per_company_disabled_refused", lambda: raises(lambda: set_loss(OWNER, LOSS_OFF), "DMG_SETUP"))
+    check("loss_per_company_not_expense_refused", lambda: raises(lambda: set_loss(OWNER, NOT_LOSS), "DMG_SETUP"))
+    check("loss_per_company_short_reason_refused", lambda: raises(lambda: set_loss(OWNER, LOSS2, "short"), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    check("loss_per_company_owner_positive", lambda: (set_loss(OWNER, LOSS2)["loss_account"] == LOSS2 and audit_has("damaged_setting", COMPANY), ""))
+    frappe.db.commit()
+    check("loss_per_company_docshare_refused", lambda: refused(lambda: frappe.share.add("PARIS Damaged Loss Account", COMPANY, U["mgr_b"]), "DMG_NO_SHARE"))
+    frappe.db.rollback()
     check("writeoff_twice_refused", lambda: refused(lambda: as_user(OWNER, lambda: D.write_off(L3, WHY_W)), "DMG_DECIDED"))
     frappe.db.rollback()
 
@@ -642,6 +880,22 @@ def _run(rules, raw_had):
     r4 = as_user(U["acc"], lambda: D.decide(L4, "Claim from supplier"))
     frappe.db.commit()
     check("rule_grant_accountant_claims_positive", lambda: (get(L4, "status") == "Claimed from supplier" and get(L4, "decided_by") == U["acc"], str(r4)[:120]))
+    # review fix 4: a per-branch Block / Ask on viewing is applied to lists too (q_lot), not only to one document
+    rv = [rule(OWNER, U["acc"], "DMG-VIEW", "Block", branch=WA), rule(OWNER, U["mgr_a"], "DMG-VIEW", "Ask", branch=WA)]
+    rules.extend(rv)
+    frappe.db.commit()
+
+    def names(user):
+        return set(as_user(user, lambda: frappe.get_list(DT, pluck="name", limit_page_length=0)))
+    check("rule_block_view_branch_hides_its_lots_in_lists", lambda: (lambda n: (L1 not in n and L4 in n, f"{len(n)}"))(names(U["acc"])))
+    check("rule_block_view_branch_condition", lambda: (L1 not in frappe.db.sql_list(f"select name from `tabPARIS Damaged Lot` where {D.q_lot(U['acc']) or '1=1'}"), D.q_lot(U["acc"])[:160]))
+    check("rule_block_view_branch_document_refused", lambda: (not frappe.has_permission(DT, "read", doc=L1, user=U["acc"]), ""))
+    check("rule_ask_view_branch_hides_managers_lots", lambda: (L1 not in names(U["mgr_a"]), ""))
+    for n in rv:
+        drop_rule(OWNER, n)
+        rules.remove(n)
+    frappe.db.commit()
+    check("rule_view_removed_lists_again_positive_control", lambda: (L1 in names(U["acc"]) and L1 in names(U["mgr_a"]), ""))
 
     # ---------------------------------------------------------------- the supplier notice: the owner's explicit request, the setting on, Pending only
     pwa1 = frappe.db.count("PARIS WhatsApp Message")
@@ -710,6 +964,7 @@ def _run(rules, raw_had):
         rw8 = as_user(OWN, lambda: D.write_off(L8, WHY_W))
         frappe.db.commit()
         check("owner_with_stepup_writes_off_positive", lambda: (get(L8, "status") == "Written off", str(rw8)[:120]))
+    check("writeoff_uses_the_company_loss_account", lambda: (frappe.db.get_value("Stock Entry Detail", {"parent": get(L8, "writeoff_entry")}, "expense_account") == LOSS2, ""))
         check("administrator_not_the_owner_cannot_write_off", lambda: refused(lambda: D.write_off(L7, WHY_W)))
         frappe.db.rollback()
     finally:
