@@ -119,3 +119,17 @@ Fixed
 Left
 - M3: still NOT run. The runtime script still does not seed fake PI -> SI documents, so the positive control checks only that the owner's run returns columns, not rows. Michael (token with `workflows` permission) must add the four unit files to the pytest line of paris-erp.yml and call `f1_runtime_attacks.py` and `f2_runtime_attacks.py`, then quote the `CHECK paris_f1` / `CHECK paris_f2` lines. F2 must not go to the Owner Lab until then.
 - n4 (bench confirmation of SLE order), n5 (m4 test is a text search; a behavioural test needs Frappe), m5 (compensation record before any real supplier version), m6, m7, m9 (quote the census line from paris-audit 48709789858 or later) unchanged.
+
+## RF2r1r2: independent re-review round 2 (D-072) of F2 SUP-PL + RF2r1 fixes — verdict PASS WITH FIXES (docs/reviews/RF2_suppl_r1_r2.md)
+
+No code changed by this review. CI on `ecdab51`: paris-erp 48733421143 success, paris-pos-api 48733424882 success, paris-audit 48733416744 static success (`no_sql_built_from_variable_text=PASS`), integration still running. Local: 119 passed; red commit `e2949ce` had 6 failed for the right reasons.
+
+Done (confirmed fixed)
+- Round 1: N1 internal return (paired legs to a transfer, both orders, lone leg listed), n1 problem note split, n2 batch SR legs (last balance only), n3 Supplier-view on-screen warning. N2: import path and strict `_refused` fixed.
+- Round 0: B1 (CI-proven), B2, M1, M2, m1, m3, m4, m8 still fixed; m2 withdrawn.
+
+Left
+- R2-1 (MAJOR, part of M3): `f2_runtime_attacks.py:46` calls `export_query(filters=..., report_name=...)`, but Frappe v15/v16 `export_query()` takes no arguments (reads `frappe.local.form_dict`). The script would stop with a TypeError at the first user. Set `form_dict` and call with no arguments; turn unexpected exceptions into FAIL lines; seed fake PI -> SI data so the owner positive control asserts rows.
+- M3: still not run in CI. Michael (or a token with `workflows` permission) must add the F1/F2 unit files to the pytest line and run both runtime scripts, then quote the `CHECK paris_f1` / `CHECK paris_f2` lines. F2 must not go to the Owner Lab until then.
+- R2-2 (MINOR, existed before this round): Price drops "sold later" counts internal deliveries, even ones that were returned (`lot_ledger.py:334`). R2-3: the Supplier-view warning counts chain-wide problems. R2-4: the N2 test only checks the script text.
+- n4, n5, m5 (compensation record before any real supplier version), m6, m7, m9 (census line: 48709789858 was cancelled; quote it from 48733416744 or a later run).
