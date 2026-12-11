@@ -70,9 +70,20 @@ def protected_decision_row(doc):
     return doc.doctype == "DefaultValue" and str(doc.get("defkey") or "").startswith(DECISION_KEY_PREFIX)
 
 
+def decision_rows_changed(doc):
+    """A User document whose `defaults` rows carry a different set of capability-decision rows than the database has (frappe.client.insert / save of a DefaultValue with a parent
+    appends the row to the User and saves the USER, so no child hook runs: the parent is where it is caught)."""
+    rows = doc.get("defaults") or []
+    mine = {(r.get("defkey"), r.get("defvalue")) for r in rows if str(r.get("defkey") or "").startswith(DECISION_KEY_PREFIX)}
+    if not doc.get("name") or doc.is_new():
+        return bool(mine)
+    stored = {(r.defkey, r.defvalue) for r in frappe.get_all("DefaultValue", filters={"parent": doc.name, "defkey": ["like", DECISION_KEY_PREFIX + "%"]}, fields=["defkey", "defvalue"])}
+    return mine != stored
+
+
 def refuse_alone(doc, method=None):
     """doc_events "*": a child document saved or deleted on its own."""
-    if protected_decision_row(doc) and frappe.session.user != "Administrator" and not _skip():
+    if frappe.session.user != "Administrator" and not _skip() and (protected_decision_row(doc) or (doc.doctype == "User" and method != "on_trash" and decision_rows_changed(doc))):
         _refuse(f"{method or 'save'} capability decision")
     if doc.doctype in ALLOWED_ALONE or _skip():
         return
