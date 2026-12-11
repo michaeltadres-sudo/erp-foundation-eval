@@ -86,7 +86,7 @@ try:
     pl = frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name")
     frappe.db.set_value("POS Profile", P1, "selling_price_list", pl)
     frappe.get_doc({"doctype": "Item Price", "item_code": item.name, "price_list": pl, "price_list_rate": 100}).insert(ignore_permissions=True)
-    for who in (A, B2):
+    for who in (B2,):      # ERPNext allows one open shift per POS Profile; A only reads (no sale)
         frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": now_datetime(), "posting_date": nowdate(), "company": company, "pos_profile": P1,
                         "user": who, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]}).insert(ignore_permissions=True).submit()
     frappe.db.commit()
