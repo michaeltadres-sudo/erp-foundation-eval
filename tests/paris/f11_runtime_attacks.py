@@ -392,8 +392,9 @@ def run():
         check(f"message_x_phone_change_refused_{who}", lambda u=u: as_user(u, lambda: refused(lambda: frappe.client.set_value(PWA, MX, "phone", "01009999999"), "STATEMENT_LOCKED")))
         check(f"message_x_marked_sent_refused_{who}", lambda u=u: as_user(u, lambda: refused(lambda: frappe.client.set_value(PWA, MX, "status", "Sent"), "STATEMENT_LOCKED")))
     def attach_to_x_message():
-        f = frappe.get_doc({"doctype": "File", "file_name": f"f11-extra-{TAG}.pdf", "content": b"%PDF-1.4 fake", "is_private": 1, "attached_to_doctype": PWA,
-                            "attached_to_name": MX})
+        # a real PDF (Y's own statement): Frappe parses a PDF before any hook, so a fake one is refused by Frappe and proves nothing about the guard
+        f = frappe.get_doc({"doctype": "File", "file_name": f"f11-extra-{TAG}.pdf", "content": frappe.get_doc("File", frappe.db.get_value(STM, S2Y, "pdf_file")).get_content(),
+                            "is_private": 1, "attached_to_doctype": PWA, "attached_to_name": MX})
         return refused(lambda: f.insert(ignore_permissions=True), "STATEMENT_LOCKED")
     check("new_file_on_x_message_refused", attach_to_x_message)
     def y_file_to_x_message():
@@ -411,6 +412,7 @@ def run():
     check("forged_statement_message_refused", fake_statement_message)
     def ordinary_message():
         m = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": "01000000000", "customer_name": "TEST", "message": f"TEST F11 {TAG}"})
+        m.flags.ignore_mandatory = True          # as the server's own non-invoice messages (owner alerts) are queued: sales_invoice is mandatory on the form
         m.insert(ignore_permissions=True)
         return bool(m.name)
     check("ordinary_message_still_allowed_positive_control", ordinary_message)
