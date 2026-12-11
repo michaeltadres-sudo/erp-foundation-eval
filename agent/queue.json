@@ -1173,7 +1173,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 SEASON-END SETTLEMENT PACK PER SUPPLIER. Builds on the seasons + SUP-PL (FIFO supplier claim) work on this branch's base. For a chosen supplier and season: one pack (Arabic PDF + Excel) with purchases, returns to supplier, sold qty/value, remaining stock at FIFO cost, SUP-PL claim lines, payments made, open balance and a proposed settlement figure, plus the list of returns still awaiting a credit note. Read-only report; nothing posts automatically. Owner-only by default.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
