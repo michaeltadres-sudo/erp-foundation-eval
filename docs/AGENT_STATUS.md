@@ -209,6 +209,8 @@ Done (tests first: red commit e9355fc, then the fixes; D-072 reasons in the comm
   item's (fixed: it was its own line season, which the F1 hook refills from the item when blank).
 - Two existing checks changed with reasons (D-072): the worked example's `check_needed` is now True (DN-2 + JE-1 + K); the runtime
   "documents match the ledger" check reads the four controls of kind "ledger".
+- CI: red run 48877329602 on e9355fc (29 new f14 checks failing, as expected); green run paris-features 48878524459 on 86278f8
+  (f14 187 checks, 0 failed; F1 13 and F2 32 still pass; unit: all 265 pure tests pass).
 
 Left / not tested after the review
 - Whether a credited SUP-PL claim should be recorded (a "claim settled" record) so K can be netted instead of flagged: Michael.
