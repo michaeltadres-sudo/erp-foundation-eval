@@ -189,7 +189,8 @@
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of the SUP-PL supplier claim report (F2) and the RF1 fixes on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF2_suppl_r1_r2.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. This is re-review round 1: also confirm each finding of docs/reviews/RF2_suppl.md is fixed. This is re-review round 2: also confirm each finding of docs/reviews/RF2_suppl_r1.md is fixed.",
-   "round": 2
+   "round": 2,
+   "phase": 1
   },
   {
    "id": "F3",
@@ -204,19 +205,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature: BULK BARCODE LABELS (top-15 #6). From a submitted Purchase Receipt / Purchase Invoice (update stock) or a stock transfer, print one label per piece for each variant (item name, colour, size, barcode Code128 or EAN-13 as stored, selling price from the branch price list, optional season). Label sizes configurable (default 38x25 mm and 50x30 mm), printable from a phone/desktop browser. Use native print formats plus a small paris_erp endpoint; branch scope respected (a branch prints only its own documents); never print buying price. Tests first. OWNER INFO (D-079): the label printer is an Xprinter (model and label size not known yet): provide presets 40x25 mm and 40x30 mm plus custom size, print through the browser print dialog (no driver-specific code), and document how to set the label size on an Xprinter."
+   "task": "Feature: BULK BARCODE LABELS (top-15 #6). From a submitted Purchase Receipt / Purchase Invoice (update stock) or a stock transfer, print one label per piece for each variant (item name, colour, size, barcode Code128 or EAN-13 as stored, selling price from the branch price list, optional season). Label sizes configurable (default 38x25 mm and 50x30 mm), printable from a phone/desktop browser. Use native print formats plus a small paris_erp endpoint; branch scope respected (a branch prints only its own documents); never print buying price. Tests first. OWNER INFO (D-079): the label printer is an Xprinter (model and label size not known yet): provide presets 40x25 mm and 40x30 mm plus custom size, print through the browser print dialog (no driver-specific code), and document how to set the label size on an Xprinter.",
+   "phase": 1
   },
   {
    "id": "RF3",
    "branch": "paris-f-labels",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the barcode labels feature (F3) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF3_labels.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "B1",
@@ -231,7 +234,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-087 DAILY ENCRYPTED BACKUP IN THE OWNER'S HANDS). Must be ready before any real go-live. A scheduled daily job (owner-set time) creates a full backup of the site (database + private and public files + site config without secrets in clear), encrypts it with a key held by the owner (never stored in the repo or next to the backup; document recovery of the key with the owner + the second trusted person per the existing owner-recovery design), and uploads it to a storage target behind a small adapter: Google Drive of the owner (service account or OAuth set up by the owner at go-live; connecting a real Drive needs Michael's approval) and, for tests, a local/fake target. Retention: last 14 daily, 8 weekly, 12 monthly (owner settings). Integrity: checksum stored with each backup. A monthly automated RESTORE DRILL restores the latest backup into a throwaway site and runs a short check (doc counts, a GL balance, a stock balance, login works) and records PASS/FAIL. Owner sees a backup status card (last success, size, last restore drill result) and a queued WhatsApp alert (pending) if a backup or a drill fails or is late. Only the owner can change backup settings or download a backup (step-up); backups never contain the encryption key; a non-owner System Manager/Administrator cannot disable the job silently (change logged + alert). Work only in apps/paris_erp (no core changes), fake data only, tests first: backup created and encrypted, cannot be read without the key, tampered file detected, retention prunes correctly, restore drill restores and verifies, failure raises the alert, scope/attack tests for settings and download. No new paid service. Write docs/features/B1.md (Arabic phone steps for Michael, including how to restore) and commit and push."
+   "task": "Feature (D-087 DAILY ENCRYPTED BACKUP IN THE OWNER'S HANDS). Must be ready before any real go-live. A scheduled daily job (owner-set time) creates a full backup of the site (database + private and public files + site config without secrets in clear), encrypts it with a key held by the owner (never stored in the repo or next to the backup; document recovery of the key with the owner + the second trusted person per the existing owner-recovery design), and uploads it to a storage target behind a small adapter: Google Drive of the owner (service account or OAuth set up by the owner at go-live; connecting a real Drive needs Michael's approval) and, for tests, a local/fake target. Retention: last 14 daily, 8 weekly, 12 monthly (owner settings). Integrity: checksum stored with each backup. A monthly automated RESTORE DRILL restores the latest backup into a throwaway site and runs a short check (doc counts, a GL balance, a stock balance, login works) and records PASS/FAIL. Owner sees a backup status card (last success, size, last restore drill result) and a queued WhatsApp alert (pending) if a backup or a drill fails or is late. Only the owner can change backup settings or download a backup (step-up); backups never contain the encryption key; a non-owner System Manager/Administrator cannot disable the job silently (change logged + alert). Work only in apps/paris_erp (no core changes), fake data only, tests first: backup created and encrypted, cannot be read without the key, tampered file detected, retention prunes correctly, restore drill restores and verifies, failure raises the alert, scope/attack tests for settings and download. No new paid service. Write docs/features/B1.md (Arabic phone steps for Michael, including how to restore) and commit and push.",
+   "phase": 1
   },
   {
    "id": "RB1",
@@ -243,7 +247,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of B1 daily encrypted backup on this branch. Do not change code. Check CI results, that a backup really restores (drill evidence), encryption and key handling (key never in repo/backup/logs), tamper detection, retention, alerts on failure, owner-only settings/download with step-up, no secret leakage, tests real. Write docs/reviews/RB1.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of B1 daily encrypted backup on this branch. Do not change code. Check CI results, that a backup really restores (drill evidence), encryption and key handling (key never in repo/backup/logs), tamper detection, retention, alerts on failure, owner-only settings/download with step-up, no secret leakage, tests real. Write docs/reviews/RB1.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "T4",
@@ -257,7 +262,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "OFF-1: apps/paris_erp/paris_erp/api/pos.py bootstrap() returns ALL enabled customers (name, mobile, loyalty, outstanding, credit limit) with no limit, scope or permission check. Prove or disprove by an actual test first (a cashier of BR1 calls bootstrap and receives customers/financial data he should not see). Write the test, show its result in a status doc, then propose and implement the smallest fix that keeps the cashier screen working (e.g. search-on-demand with minimal fields), tests first. Do not decide anything that weakens an approved security decision. OWNER DECISION D-090 (keep in the fix): after the cashier finds ONE customer by an exact mobile number (no browsing or listing of customers), the POS shows for that customer only: name, mobile, outstanding balance with the age of the oldest unpaid invoice (warning colour when overdue), and loyalty points balance with its value; points can be redeemed on the invoice. Each lookup is logged (user, branch, customer, time) and rate-limited; the bulk bootstrap of all customers' financial data stays removed. Attack tests: listing/partial search, enumerating numbers fast, another branch's credit details beyond the selected customer."
+   "task": "OFF-1: apps/paris_erp/paris_erp/api/pos.py bootstrap() returns ALL enabled customers (name, mobile, loyalty, outstanding, credit limit) with no limit, scope or permission check. Prove or disprove by an actual test first (a cashier of BR1 calls bootstrap and receives customers/financial data he should not see). Write the test, show its result in a status doc, then propose and implement the smallest fix that keeps the cashier screen working (e.g. search-on-demand with minimal fields), tests first. Do not decide anything that weakens an approved security decision. OWNER DECISION D-090 (keep in the fix): after the cashier finds ONE customer by an exact mobile number (no browsing or listing of customers), the POS shows for that customer only: name, mobile, outstanding balance with the age of the oldest unpaid invoice (warning colour when overdue), and loyalty points balance with its value; points can be redeemed on the invoice. Each lookup is logged (user, branch, customer, time) and rate-limited; the bulk bootstrap of all customers' financial data stays removed. Attack tests: listing/partial search, enumerating numbers fast, another branch's credit details beyond the selected customer.",
+   "phase": 1
   },
   {
    "id": "R4",
@@ -269,7 +275,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of OFF-1 on this branch. Do not change code. Was the leak proven by a real test? Is the fix complete (no other path returns the data), cashier screen still works, tests real? Write docs/reviews/R4_off1.md with findings and a verdict. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of OFF-1 on this branch. Do not change code. Was the leak proven by a real test? Is the fix complete (no other path returns the data), cashier screen still works, tests real? Write docs/reviews/R4_off1.md with findings and a verdict. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F6",
@@ -284,7 +291,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature: DATA IMPORT from Sahl or ANY other program (owner requirement, go-live blocker G11). Build an import wizard in paris_erp: upload Excel/CSV, map columns to targets (items with variants/barcodes/prices/season, customers with opening balances and credit limits, suppliers with balances, opening stock per branch as FIFO opening lots per the FIFO study D-F10), save the mapping as a reusable preset (include a 'Sahl' preset template based on typical columns, clearly marked to be confirmed against a real Sahl export), preview, validation report (duplicates, negative stock, missing barcodes), DRY RUN on a copy, then commit. Import allowed only in setup mode (D-032 (5)) and only by the owner; every import logged and reversible before go-live. Use ERPNext Data Import where it fits. FAKE sample files only; no real data. Tests first. OWNER INFO (D-080): Sahl exports to Excel (.xlsx); support .xlsx natively (and .csv)."
+   "task": "Feature: DATA IMPORT from Sahl or ANY other program (owner requirement, go-live blocker G11). Build an import wizard in paris_erp: upload Excel/CSV, map columns to targets (items with variants/barcodes/prices/season, customers with opening balances and credit limits, suppliers with balances, opening stock per branch as FIFO opening lots per the FIFO study D-F10), save the mapping as a reusable preset (include a 'Sahl' preset template based on typical columns, clearly marked to be confirmed against a real Sahl export), preview, validation report (duplicates, negative stock, missing barcodes), DRY RUN on a copy, then commit. Import allowed only in setup mode (D-032 (5)) and only by the owner; every import logged and reversible before go-live. Use ERPNext Data Import where it fits. FAKE sample files only; no real data. Tests first. OWNER INFO (D-080): Sahl exports to Excel (.xlsx); support .xlsx natively (and .csv).",
+   "phase": 1
   },
   {
    "id": "RF6",
@@ -296,7 +304,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the data import wizard (F6) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF6_import.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the data import wizard (F6) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF6_import.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F4",
@@ -311,7 +320,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature: MONTHLY STOCKTAKE per branch (top-15 #7). A count session per branch: counters enter quantities BLIND (they never see system stock), by scanning barcodes or by item grid; a second count for big differences; the branch manager submits; the owner (or a role the owner grants) approves; on approval a stock adjustment is posted with a reason per line (theft, damage, error, unknown) and a shrinkage-by-reason and by-season report. Read the FIFO study O-8 / D-F6 first: do not use Stock Reconciliation in a way that breaks FIFO lot cost; follow the study's proposal and note any decision needed. Branch scope (D-075 stock keeper can count only his branch). Tests first, including attacks: counter sees system qty; one branch counts another; approving own count without the right role. OWNER DECISION (D-079): approval is tiered: the branch manager may approve a count whose difference is SMALL; a LARGE difference needs the owner. 'Small' is an owner setting (default: total difference at most 3 pieces per item and at most 1% of pieces counted; managers never see cost); anything above goes to the owner."
+   "task": "Feature: MONTHLY STOCKTAKE per branch (top-15 #7). A count session per branch: counters enter quantities BLIND (they never see system stock), by scanning barcodes or by item grid; a second count for big differences; the branch manager submits; the owner (or a role the owner grants) approves; on approval a stock adjustment is posted with a reason per line (theft, damage, error, unknown) and a shrinkage-by-reason and by-season report. Read the FIFO study O-8 / D-F6 first: do not use Stock Reconciliation in a way that breaks FIFO lot cost; follow the study's proposal and note any decision needed. Branch scope (D-075 stock keeper can count only his branch). Tests first, including attacks: counter sees system qty; one branch counts another; approving own count without the right role. OWNER DECISION (D-079): approval is tiered: the branch manager may approve a count whose difference is SMALL; a LARGE difference needs the owner. 'Small' is an owner setting (default: total difference at most 3 pieces per item and at most 1% of pieces counted; managers never see cost); anything above goes to the owner.",
+   "phase": 1
   },
   {
    "id": "RF4",
@@ -323,7 +333,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the monthly stocktake feature (F4) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF4_stocktake.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the monthly stocktake feature (F4) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF4_stocktake.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "T3",
@@ -337,19 +348,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Daily branch report inside PARIS ERP (no WhatsApp sending yet; official WhatsApp API is a separate decision). A server-side report per branch and per day: sales total and count, returns, discounts, payment methods, cash drawer expected vs counted, top items, items out of stock, alerts. Strict branch scope: a branch manager sees only his branch, the owner sees all; cashiers see nothing. Tests first, including scope attack tests (manager reads another branch, cashier reads any). Put the report where the owner can open it from the desk on a phone."
+   "task": "Daily branch report inside PARIS ERP (no WhatsApp sending yet; official WhatsApp API is a separate decision). A server-side report per branch and per day: sales total and count, returns, discounts, payment methods, cash drawer expected vs counted, top items, items out of stock, alerts. Strict branch scope: a branch manager sees only his branch, the owner sees all; cashiers see nothing. Tests first, including scope attack tests (manager reads another branch, cashier reads any). Put the report where the owner can open it from the desk on a phone.",
+   "phase": 1
   },
   {
    "id": "R3",
    "branch": "paris-reports",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 40,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the daily branch report on this branch. Do not change code. Check CI, branch scope, no cost/margin leak to managers unless already allowed, numbers computed server-side and correct against the source documents, tests real. Write docs/reviews/R3_reports.md with findings and a verdict. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the daily branch report on this branch. Do not change code. Check CI, branch scope, no cost/margin leak to managers unless already allowed, numbers computed server-side and correct against the source documents, tests real. Write docs/reviews/R3_reports.md with findings and a verdict. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F25",
@@ -364,7 +377,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 CASH HANDOVER FROM BRANCHES TO THE MAIN TREASURY. Every cash movement out of a branch (to the owner, the main treasury, a bank deposit, a courier) is a handover document: amount, from (branch cash, person), to (person/treasury), time; it is pending until the receiver confirms on his phone; differences are flagged and logged; a branch's cash balance only decreases on a confirmed handover. Daily list of unconfirmed handovers and their age. Attack tests: sender confirms on behalf of receiver, edit after confirmation, handover from another branch's cash.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 CASH HANDOVER FROM BRANCHES TO THE MAIN TREASURY. Every cash movement out of a branch (to the owner, the main treasury, a bank deposit, a courier) is a handover document: amount, from (branch cash, person), to (person/treasury), time; it is pending until the receiver confirms on his phone; differences are flagged and logged; a branch's cash balance only decreases on a confirmed handover. Daily list of unconfirmed handovers and their age. Attack tests: sender confirms on behalf of receiver, edit after confirmation, handover from another branch's cash.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF25",
@@ -376,7 +390,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F25 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF25.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F25 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF25.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F12",
@@ -391,7 +406,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 BRANCH EXPENSES WITH RECEIPT PHOTO. Branch manager records an expense (category list owned by the owner, amount, paid from the branch cash/treasury, mandatory receipt photo from the phone camera, note). Status draft -> approved by owner (or auto-approved below an owner-set limit per category) -> posted as a journal/payment against the branch cash account. Monthly expenses report per branch and category vs previous month. Attack tests: manager approves his own expense above limit, edits after approval, posts to another branch's cash, deletes a receipt.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 BRANCH EXPENSES WITH RECEIPT PHOTO. Branch manager records an expense (category list owned by the owner, amount, paid from the branch cash/treasury, mandatory receipt photo from the phone camera, note). Status draft -> approved by owner (or auto-approved below an owner-set limit per category) -> posted as a journal/payment against the branch cash account. Monthly expenses report per branch and category vs previous month. Attack tests: manager approves his own expense above limit, edits after approval, posts to another branch's cash, deletes a receipt.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF12",
@@ -403,7 +419,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F12 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF12.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F12 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF12.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F5",
@@ -418,7 +435,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first. OWNER DECISIONS (D-080): PARIS store salespeople get commission like BELLA (fixed salary + per-person commission). Default commission = number of pieces sold x a fixed amount per piece; a percentage of sales must also be selectable per person. Monthly target is counted in PIECES (allow a value target as an optional extra). A customer return DEDUCTS the commission from the salesperson who made the original sale. OWNER DECISION D-090: (revised 03:49) the salesperson is set PER LINE: the invoice's salesperson is preselected on every line and the cashier can change any line to another salesperson (so two or more can share one invoice); commission and target pieces follow each line; a return deducts from the salesperson of the original line it returns (net of that line's discount)."
+   "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first. OWNER DECISIONS (D-080): PARIS store salespeople get commission like BELLA (fixed salary + per-person commission). Default commission = number of pieces sold x a fixed amount per piece; a percentage of sales must also be selectable per person. Monthly target is counted in PIECES (allow a value target as an optional extra). A customer return DEDUCTS the commission from the salesperson who made the original sale. OWNER DECISION D-090: (revised 03:49) the salesperson is set PER LINE: the invoice's salesperson is preselected on every line and the cashier can change any line to another salesperson (so two or more can share one invoice); commission and target pieces follow each line; a return deducts from the salesperson of the original line it returns (net of that line's discount).",
+   "phase": 1
   },
   {
    "id": "RF5",
@@ -430,7 +448,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the salesperson/targets/commissions feature (F5) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF5_salesteam.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the salesperson/targets/commissions feature (F5) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF5_salesteam.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F37",
@@ -445,7 +464,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-091 POS DISCOUNTS). EXTEND what already exists on paris-audit, do not rebuild it: api/pos.py already accepts line discount_percentage and an invoice discount_percentage checked by limits/discount caps (paris_max_discount_percent, paris_max_discount_percent_manager on POS Profile, owner-only changes with reason per D-027 B). Missing and to add: fixed-amount discounts (line and invoice), approval above the cap instead of only refusal, reasons list, report. At the cashier screen and in sales invoices: a discount on a single line OR on the invoice total, each as a fixed amount or a percentage. Invoice-total discounts are distributed over lines proportionally so FIFO margin, commission (per-line salesperson, F5) and returns stay correct; a returned piece refunds its net price after discount. Owner settings: maximum discount per role (cashier, branch manager) as % and as amount, per line and per invoice; above the limit the discount needs approval from the branch manager or owner (in the approvals inbox when present, or a manager PIN at the till), with a reason chosen from an owner list. Discounts can never make a line negative or below an owner-set floor (e.g. cost) without owner approval. Every discount records who, why, approved by whom; daily discount report per branch/cashier/salesperson; feeds anomaly detection (F15). Use ERPNext pricing rules / additional discount natively where possible. Work only in apps/paris_erp, fake data only, tests first, attack tests (cashier exceeds limit by splitting lines, by editing after approval, via API directly, approval by himself, discount on a return). Write docs/features/F37.md (Arabic phone steps). Commit and push."
+   "task": "Feature (D-091 POS DISCOUNTS). EXTEND what already exists on paris-audit, do not rebuild it: api/pos.py already accepts line discount_percentage and an invoice discount_percentage checked by limits/discount caps (paris_max_discount_percent, paris_max_discount_percent_manager on POS Profile, owner-only changes with reason per D-027 B). Missing and to add: fixed-amount discounts (line and invoice), approval above the cap instead of only refusal, reasons list, report. At the cashier screen and in sales invoices: a discount on a single line OR on the invoice total, each as a fixed amount or a percentage. Invoice-total discounts are distributed over lines proportionally so FIFO margin, commission (per-line salesperson, F5) and returns stay correct; a returned piece refunds its net price after discount. Owner settings: maximum discount per role (cashier, branch manager) as % and as amount, per line and per invoice; above the limit the discount needs approval from the branch manager or owner (in the approvals inbox when present, or a manager PIN at the till), with a reason chosen from an owner list. Discounts can never make a line negative or below an owner-set floor (e.g. cost) without owner approval. Every discount records who, why, approved by whom; daily discount report per branch/cashier/salesperson; feeds anomaly detection (F15). Use ERPNext pricing rules / additional discount natively where possible. Work only in apps/paris_erp, fake data only, tests first, attack tests (cashier exceeds limit by splitting lines, by editing after approval, via API directly, approval by himself, discount on a return). Write docs/features/F37.md (Arabic phone steps). Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF37",
@@ -457,7 +477,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of F37 POS discounts on this branch. Do not change code. Check CI, arithmetic of line vs invoice discounts (fixed and %), distribution over lines, returns refund net price, limits and approvals cannot be bypassed (split lines, API, self-approval, edits after approval), records and report, tests real. Write docs/reviews/RF37.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of F37 POS discounts on this branch. Do not change code. Check CI, arithmetic of line vs invoice discounts (fixed and %), distribution over lines, returns refund net price, limits and approvals cannot be bypassed (split lines, API, self-approval, edits after approval), records and report, tests real. Write docs/reviews/RF37.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F19",
@@ -472,19 +493,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-084 DEAD / SLOW STOCK ALERT. Uses seasons on this base. Weekly list of items (and sizes/colours) with no sale for N days (owner setting, default 60) or sell-through below X% of received qty in the season, per branch and chain-wide: qty, FIFO cost value, days since last sale, season, supplier, and a suggested action (transfer to a branch where it sells using sales history, markdown %, return to supplier if allowed, bundle). Owner can mark an action; markdowns go through the normal price change path (no automatic price change). Included in the alerts and queued WhatsApp summary (pending).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-084 DEAD / SLOW STOCK ALERT. Uses seasons on this base. Weekly list of items (and sizes/colours) with no sale for N days (owner setting, default 60) or sell-through below X% of received qty in the season, per branch and chain-wide: qty, FIFO cost value, days since last sale, season, supplier, and a suggested action (transfer to a branch where it sells using sales history, markdown %, return to supplier if allowed, bundle). Owner can mark an action; markdowns go through the normal price change path (no automatic price change). Included in the alerts and queued WhatsApp summary (pending).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF19",
    "branch": "paris-f-dead-stock",
    "base": "paris-f-seasons",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F19 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF19.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F19 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF19.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F22",
@@ -499,19 +522,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 AUTOMATIC PURCHASE ORDER SUGGESTIONS. Weekly (owner day, default Wednesday) per supplier: suggested qty per item/size/colour from sales velocity over N weeks, current stock across branches, open POs and in-transit transfers, season, min/max and supplier lead time; dead stock (if F19 exists) is excluded. Output: draft Purchase Orders per supplier plus an Excel per supplier like Michael's current weekly order; the owner edits and approves; nothing is sent to suppliers automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 AUTOMATIC PURCHASE ORDER SUGGESTIONS. Weekly (owner day, default Wednesday) per supplier: suggested qty per item/size/colour from sales velocity over N weeks, current stock across branches, open POs and in-transit transfers, season, min/max and supplier lead time; dead stock (if F19 exists) is excluded. Output: draft Purchase Orders per supplier plus an Excel per supplier like Michael's current weekly order; the owner edits and approves; nothing is sent to suppliers automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF22",
    "branch": "paris-f-auto-po",
    "base": "paris-f-seasons",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F22 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF22.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F22 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF22.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F29",
@@ -526,7 +551,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 OWNER APPROVALS INBOX. One phone-first page listing everything waiting for the owner across the app (expenses, cheques, discounts above limit, transfers/transfer suggestions, stocktake differences, purchase order suggestions, advances, refunds, month close, grants), each with amount, branch, who asked, age and the evidence link; approve/reject with a reason in one tap, using each document's own approval rules (step-up where those rules require it; approval through the inbox can never be weaker than on the document itself). Feature detection: sources that do not exist yet are skipped cleanly. Badge count and a queued daily reminder of items older than N hours.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 OWNER APPROVALS INBOX. One phone-first page listing everything waiting for the owner across the app (expenses, cheques, discounts above limit, transfers/transfer suggestions, stocktake differences, purchase order suggestions, advances, refunds, month close, grants), each with amount, branch, who asked, age and the evidence link; approve/reject with a reason in one tap, using each document's own approval rules (step-up where those rules require it; approval through the inbox can never be weaker than on the document itself). Feature detection: sources that do not exist yet are skipped cleanly. Badge count and a queued daily reminder of items older than N hours.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF29",
@@ -538,7 +564,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F29 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF29.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F29 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF29.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F35",
@@ -553,7 +580,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-089 OWNER HOME SCREEN ON THE PHONE. One Arabic RTL page (installable as a home-screen web app) that opens on login for the owner: today's sales per branch vs same day last week, cash position and cash differences, approvals waiting (count + top items, from F29 when present), alerts (overdue, cheques due, anomalies, dead stock, backup status, from the features when present; skipped cleanly when absent), quick actions. Large cards, readable in 10 seconds, loads fast on mobile data, no data for other users. Follow the approved mockup docs/design/owner_home.md if present on main.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push."
+   "task": "Feature (D-089 OWNER HOME SCREEN ON THE PHONE. One Arabic RTL page (installable as a home-screen web app) that opens on login for the owner: today's sales per branch vs same day last week, cash position and cash differences, approvals waiting (count + top items, from F29 when present), alerts (overdue, cheques due, anomalies, dead stock, backup status, from the features when present; skipped cleanly when absent), quick actions. Large cards, readable in 10 seconds, loads fast on mobile data, no data for other users. Follow the approved mockup docs/design/owner_home.md if present on main.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF35",
@@ -565,7 +593,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F35 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF35.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F35 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF35.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F36",
@@ -580,7 +609,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-089 SIMPLE SCREENS PER ROLE. Cashier, branch manager, stock keeper, accountant and salesperson each get a small Arabic workspace with only their daily tasks (big buttons, their branch preselected), and the ERPNext desk sidebar/menus/search show nothing outside their role. Owner keeps the full desk plus the owner home. Server-side refusal must back every hidden item (attack tests by direct URL, REST, global search, reports). Include a short 'first day' guide per role in Arabic.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push."
+   "task": "Feature (D-089 SIMPLE SCREENS PER ROLE. Cashier, branch manager, stock keeper, accountant and salesperson each get a small Arabic workspace with only their daily tasks (big buttons, their branch preselected), and the ERPNext desk sidebar/menus/search show nothing outside their role. Owner keeps the full desk plus the owner home. Server-side refusal must back every hidden item (attack tests by direct URL, REST, global search, reports). Include a short 'first day' guide per role in Arabic.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push.",
+   "phase": 1
   },
   {
    "id": "RF36",
@@ -592,7 +622,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F36 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF36.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F36 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF36.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 1
   },
   {
    "id": "F7",
@@ -607,19 +638,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-082): OVERDUE RECEIVABLES ALERTS. Each customer (retail credit and wholesale) has credit days (default from a company setting, e.g. 30, overridable per customer) so every credit invoice gets a due date. A scheduled job builds an overdue list (customer, invoices, amount, days overdue, aging buckets 1-30/31-60/61-90/90+, last payment date) and raises alerts on a schedule the owner chooses (weekly, monthly, or every N days; per-customer override). Alerts appear in the app for the owner (and the branch manager for his branch's customers only) and are queued as PARIS WhatsApp Message (pending; no sending, official WhatsApp is a separate decision). Optional: block new credit sales above a configurable overdue threshold (owner setting, default OFF). Use ERPNext Accounts Receivable/payment terms natively where possible. Tests first, incl. scope attacks (manager sees another branch's customers; cashier sees any)."
+   "task": "Feature (D-082): OVERDUE RECEIVABLES ALERTS. Each customer (retail credit and wholesale) has credit days (default from a company setting, e.g. 30, overridable per customer) so every credit invoice gets a due date. A scheduled job builds an overdue list (customer, invoices, amount, days overdue, aging buckets 1-30/31-60/61-90/90+, last payment date) and raises alerts on a schedule the owner chooses (weekly, monthly, or every N days; per-customer override). Alerts appear in the app for the owner (and the branch manager for his branch's customers only) and are queued as PARIS WhatsApp Message (pending; no sending, official WhatsApp is a separate decision). Optional: block new credit sales above a configurable overdue threshold (owner setting, default OFF). Use ERPNext Accounts Receivable/payment terms natively where possible. Tests first, incl. scope attacks (manager sees another branch's customers; cashier sees any).",
+   "phase": 2
   },
   {
    "id": "RF7",
    "branch": "paris-f-overdue",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the overdue receivables alerts (F7) on this branch. Do not change code. Check CI results, correctness of due dates/aging against source invoices and payments (partial payments, returns/credit notes), schedule settings, scope, no data leak, tests real. Write docs/reviews/RF7_overdue.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of the overdue receivables alerts (F7) on this branch. Do not change code. Check CI results, correctness of due dates/aging against source invoices and payments (partial payments, returns/credit notes), schedule settings, scope, no data leak, tests real. Write docs/reviews/RF7_overdue.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F8",
@@ -634,7 +667,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-082): STATEMENT RECONCILIATION for customers and suppliers. The owner uploads the counterparty's statement (Excel/CSV, PDF, or a photo). Step 1 EXTRACT: Excel/CSV parsed directly with a column-mapping screen; PDF text parsed; photos/scanned PDFs go through an extraction step that calls the Claude API (only if the site setting 'AI extraction' is enabled; the API key comes from site config, never in code; fake data only in test; the model only transcribes lines into a structured draft, it never decides matches) and the owner can correct the extracted lines before matching. Step 2 MATCH deterministically against PARIS ERP's own ledger for that party and period (invoices, returns/credit notes, payments, journal entries): match by document number, then date+amount with tolerances; output: matched lines, lines only in their statement, lines only in ours, amount differences, returns missing on one side, opening/closing balance difference explained. Step 3 REPORT: on screen + export Excel and PDF, saved as a PARIS Reconciliation record (who, when, file, result). Owner and accountant only (supplier side needs PUR-VIEW). Tests first with fake statements in all three formats (generate a fake image/PDF in tests; mock the API in CI)."
+   "task": "Feature (D-082): STATEMENT RECONCILIATION for customers and suppliers. The owner uploads the counterparty's statement (Excel/CSV, PDF, or a photo). Step 1 EXTRACT: Excel/CSV parsed directly with a column-mapping screen; PDF text parsed; photos/scanned PDFs go through an extraction step that calls the Claude API (only if the site setting 'AI extraction' is enabled; the API key comes from site config, never in code; fake data only in test; the model only transcribes lines into a structured draft, it never decides matches) and the owner can correct the extracted lines before matching. Step 2 MATCH deterministically against PARIS ERP's own ledger for that party and period (invoices, returns/credit notes, payments, journal entries): match by document number, then date+amount with tolerances; output: matched lines, lines only in their statement, lines only in ours, amount differences, returns missing on one side, opening/closing balance difference explained. Step 3 REPORT: on screen + export Excel and PDF, saved as a PARIS Reconciliation record (who, when, file, result). Owner and accountant only (supplier side needs PUR-VIEW). Tests first with fake statements in all three formats (generate a fake image/PDF in tests; mock the API in CI).",
+   "phase": 2
   },
   {
    "id": "RF8",
@@ -646,7 +680,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of statement reconciliation (F8) on this branch. Do not change code. Check CI, matching correctness (duplicates, partial payments, same amount different dates, returns), that the AI step only transcribes and the owner can correct, API key handling (never logged/committed), access control, tests real. Write docs/reviews/RF8_reconcile.md with findings and a verdict. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of statement reconciliation (F8) on this branch. Do not change code. Check CI, matching correctness (duplicates, partial payments, same amount different dates, returns), that the AI step only transcribes and the owner can correct, API key handling (never logged/committed), access control, tests real. Write docs/reviews/RF8_reconcile.md with findings and a verdict. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F10",
@@ -661,7 +696,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 POST-DATED CHEQUES. Register cheques received from customers and issued to suppliers (number, bank, amount, due date, party, status: in hand / deposited / cleared / bounced / returned / cancelled), linked to the party ledger (use ERPNext Payment Entry with reference no/date and clearance date natively where possible). Calendar/list of cheques due in the next N days (owner setting) with alerts on the same schedule mechanism as F7, queued as PARIS WhatsApp Message (pending, no sending). A bounced cheque reverses its effect and flags the customer. Branch scope: managers see only their branch's cheques if any.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 POST-DATED CHEQUES. Register cheques received from customers and issued to suppliers (number, bank, amount, due date, party, status: in hand / deposited / cleared / bounced / returned / cancelled), linked to the party ledger (use ERPNext Payment Entry with reference no/date and clearance date natively where possible). Calendar/list of cheques due in the next N days (owner setting) with alerts on the same schedule mechanism as F7, queued as PARIS WhatsApp Message (pending, no sending). A bounced cheque reverses its effect and flags the customer. Branch scope: managers see only their branch's cheques if any.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF10",
@@ -673,7 +709,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F10 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF10.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F10 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF10.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F15",
@@ -688,19 +725,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 ANOMALY DETECTION ('الحاجات الغريبة'). Deterministic rules (no AI decisions) run daily and on demand, each with an owner-set threshold and on/off: duplicate invoices (same customer/amount/items within minutes), unusual discount by cashier, many cancellations/returns by one cashier or one shift, return with no original invoice or to a different branch, sale below cost, price edited at the till, cash difference repeated, stock adjustment outside stocktake, documents edited/cancelled after day close, activity outside working hours. Output: an owner list with the evidence documents and who did it, included in the daily report hook if present, queued WhatsApp summary (pending). Branch managers see only their branch's items, never items about themselves.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 ANOMALY DETECTION ('الحاجات الغريبة'). Deterministic rules (no AI decisions) run daily and on demand, each with an owner-set threshold and on/off: duplicate invoices (same customer/amount/items within minutes), unusual discount by cashier, many cancellations/returns by one cashier or one shift, return with no original invoice or to a different branch, sale below cost, price edited at the till, cash difference repeated, stock adjustment outside stocktake, documents edited/cancelled after day close, activity outside working hours. Output: an owner list with the evidence documents and who did it, included in the daily report hook if present, queued WhatsApp summary (pending). Branch managers see only their branch's items, never items about themselves.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF15",
    "branch": "paris-f-anomaly",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F15 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF15.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F15 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF15.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F11",
@@ -715,7 +754,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 MONTHLY STATEMENT FOR WHOLESALE CUSTOMERS. On the 1st of each month (owner can change the day/period and choose which customers), generate an Arabic PDF statement of account per wholesale customer (opening balance, invoices, returns, payments, closing balance, overdue part) using ERPNext's Process Statement Of Accounts natively where possible, and queue it as a PARIS WhatsApp Message with the PDF attached (status pending; no sending until the official WhatsApp decision). Owner previews and approves the batch before it is marked ready. No customer can ever receive another customer's statement (attack test).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 MONTHLY STATEMENT FOR WHOLESALE CUSTOMERS. On the 1st of each month (owner can change the day/period and choose which customers), generate an Arabic PDF statement of account per wholesale customer (opening balance, invoices, returns, payments, closing balance, overdue part) using ERPNext's Process Statement Of Accounts natively where possible, and queue it as a PARIS WhatsApp Message with the PDF attached (status pending; no sending until the official WhatsApp decision). Owner previews and approves the batch before it is marked ready. No customer can ever receive another customer's statement (attack test).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF11",
@@ -727,7 +767,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F11 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF11.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F11 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF11.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F9",
@@ -742,7 +783,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 TREASURY vs BANK / INSTAPAY RECONCILIATION. Owner uploads a bank or InstaPay/wallet statement (Excel/CSV natively; PDF or photo through the same owner-gated AI-extraction setting as D-082, AI only transcribes, owner can correct). Deterministic matching against PARIS ERP payment entries / mode-of-payment ledger for that account and period (amount + date window + reference), result: matched, in statement not in ERP, in ERP not in statement, amount differences, opening/closing balance check. Owner can create the missing entry from a difference only after review. Use ERPNext Bank Reconciliation natively where possible.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 TREASURY vs BANK / INSTAPAY RECONCILIATION. Owner uploads a bank or InstaPay/wallet statement (Excel/CSV natively; PDF or photo through the same owner-gated AI-extraction setting as D-082, AI only transcribes, owner can correct). Deterministic matching against PARIS ERP payment entries / mode-of-payment ledger for that account and period (amount + date window + reference), result: matched, in statement not in ERP, in ERP not in statement, amount differences, opening/closing balance check. Owner can create the missing entry from a difference only after review. Use ERPNext Bank Reconciliation natively where possible.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF9",
@@ -754,7 +796,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F9 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF9.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F9 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF9.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F13",
@@ -769,19 +812,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 SUPPLIER PRICE CHANGE ALERT + SUPPLIER RETURNS AWAITING CREDIT NOTE. (a) When a purchase invoice/receipt line's rate for an item (or same supplier style/code) differs from the last purchase rate from that supplier by more than an owner threshold (default 5%), flag it on the document and in an owner alert list (old rate, new rate, difference, qty impact); never blocks posting unless the owner turns on 'require approval'. (b) Goods returned to a supplier (purchase return / stock out to supplier) without a matching debit/credit note in the supplier ledger after N days (owner setting, default 14) appear in an 'awaiting credit note' list with value and age, and in the alerts.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 SUPPLIER PRICE CHANGE ALERT + SUPPLIER RETURNS AWAITING CREDIT NOTE. (a) When a purchase invoice/receipt line's rate for an item (or same supplier style/code) differs from the last purchase rate from that supplier by more than an owner threshold (default 5%), flag it on the document and in an owner alert list (old rate, new rate, difference, qty impact); never blocks posting unless the owner turns on 'require approval'. (b) Goods returned to a supplier (purchase return / stock out to supplier) without a matching debit/credit note in the supplier ledger after N days (owner setting, default 14) appear in an 'awaiting credit note' list with value and age, and in the alerts.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF13",
    "branch": "paris-f-supplier-watch",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F13 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF13.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F13 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF13.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F17",
@@ -796,7 +841,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 PRE-MONTH-CLOSE CHECKLIST. A page for the owner listing, per company and branch, everything not settled before closing a month, each line with a count and a link: unsubmitted drafts, open POS shifts, cash differences not explained, unreconciled bank/InstaPay lines (if F9 exists), cheques due/bounced (F10), expenses awaiting approval (F12), returns awaiting credit note (F13), stocktake differences awaiting approval, negative stock, invoices without season, overdue customers (F7). Missing features are skipped cleanly (feature detection, no crash). 'Close month' sets an accounting period lock (ERPNext Accounting Period / frozen date natively) only after the owner confirms with step-up and only when blocking items are zero or explicitly waived with a written reason (logged).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 PRE-MONTH-CLOSE CHECKLIST. A page for the owner listing, per company and branch, everything not settled before closing a month, each line with a count and a link: unsubmitted drafts, open POS shifts, cash differences not explained, unreconciled bank/InstaPay lines (if F9 exists), cheques due/bounced (F10), expenses awaiting approval (F12), returns awaiting credit note (F13), stocktake differences awaiting approval, negative stock, invoices without season, overdue customers (F7). Missing features are skipped cleanly (feature detection, no crash). 'Close month' sets an accounting period lock (ERPNext Accounting Period / frozen date natively) only after the owner confirms with step-up and only when blocking items are zero or explicitly waived with a written reason (logged).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 2
   },
   {
    "id": "RF17",
@@ -808,7 +854,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F17 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF17.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F17 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF17.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 2
   },
   {
    "id": "F18",
@@ -823,7 +870,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-084 SMART BRANCH TRANSFER SUGGESTIONS. Builds on the existing D-075 branch transfer (stock_transfer.py, receiving-branch confirmation) on this base; do not change its approval/confirmation rules. Weekly (owner can change) the system compares, per item/size/colour, stock and sales velocity per branch over the last N weeks and proposes transfers: from a branch where the item is slow/overstocked to a branch where it sells and is short (min/max thresholds, respect season, minimum qty per transfer, owner-set excluded branches). Output: an owner list with reasons and expected benefit; the owner (or a holder of the chain-wide stock grant) approves selected lines, which become ordinary D-075 draft transfers that still need the receiving branch's confirmation. Nothing moves automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-084 SMART BRANCH TRANSFER SUGGESTIONS. Builds on the existing D-075 branch transfer (stock_transfer.py, receiving-branch confirmation) on this base; do not change its approval/confirmation rules. Weekly (owner can change) the system compares, per item/size/colour, stock and sales velocity per branch over the last N weeks and proposes transfers: from a branch where the item is slow/overstocked to a branch where it sells and is short (min/max thresholds, respect season, minimum qty per transfer, owner-set excluded branches). Output: an owner list with reasons and expected benefit; the owner (or a holder of the chain-wide stock grant) approves selected lines, which become ordinary D-075 draft transfers that still need the receiving branch's confirmation. Nothing moves automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 3
   },
   {
    "id": "RF18",
@@ -835,7 +883,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F18 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF18.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F18 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF18.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 3
   },
   {
    "id": "F23",
@@ -850,19 +899,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 SIZE CURVE PER BRANCH. For each category/season, the share of sales per size (and colour) per branch vs what was received, showing sizes that run out early and sizes left over. Used as an input for purchase suggestions (F22 if present) and for distributing new goods between branches (suggested split of a new purchase receipt by branch). Read-only report + suggestion; owner approves any distribution as normal D-075 transfers.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 SIZE CURVE PER BRANCH. For each category/season, the share of sales per size (and colour) per branch vs what was received, showing sizes that run out early and sizes left over. Used as an input for purchase suggestions (F22 if present) and for distributing new goods between branches (suggested split of a new purchase receipt by branch). Read-only report + suggestion; owner approves any distribution as normal D-075 transfers.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 3
   },
   {
    "id": "RF23",
    "branch": "paris-f-size-curve",
    "base": "paris-f-seasons",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F23 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF23.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F23 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF23.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 3
   },
   {
    "id": "F14",
@@ -877,19 +928,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 SEASON-END SETTLEMENT PACK PER SUPPLIER. Builds on the seasons + SUP-PL (FIFO supplier claim) work on this branch's base. For a chosen supplier and season: one pack (Arabic PDF + Excel) with purchases, returns to supplier, sold qty/value, remaining stock at FIFO cost, SUP-PL claim lines, payments made, open balance and a proposed settlement figure, plus the list of returns still awaiting a credit note. Read-only report; nothing posts automatically. Owner-only by default.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 SEASON-END SETTLEMENT PACK PER SUPPLIER. Builds on the seasons + SUP-PL (FIFO supplier claim) work on this branch's base. For a chosen supplier and season: one pack (Arabic PDF + Excel) with purchases, returns to supplier, sold qty/value, remaining stock at FIFO cost, SUP-PL claim lines, payments made, open balance and a proposed settlement figure, plus the list of returns still awaiting a credit note. Read-only report; nothing posts automatically. Owner-only by default.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 3
   },
   {
    "id": "RF14",
    "branch": "paris-f-season-pack",
    "base": "paris-f-seasons",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F14 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF14.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F14 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF14.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 3
   },
   {
    "id": "F31",
@@ -904,7 +957,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 DAMAGED / DEFECTIVE GOODS. Record a damaged or defective piece with a mandatory photo, reason (factory defect, store damage, customer return defect, theft found), branch and supplier; it moves to a 'damaged' warehouse (no longer sellable). The owner decides per lot: claim from supplier (goes into supplier settlement F14 and returns-awaiting-credit F13 if present), sell as defective at a set price, or write off (step-up, logged, posted to a loss account). Monthly damaged report per branch, reason and supplier.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 DAMAGED / DEFECTIVE GOODS. Record a damaged or defective piece with a mandatory photo, reason (factory defect, store damage, customer return defect, theft found), branch and supplier; it moves to a 'damaged' warehouse (no longer sellable). The owner decides per lot: claim from supplier (goes into supplier settlement F14 and returns-awaiting-credit F13 if present), sell as defective at a set price, or write off (step-up, logged, posted to a loss account). Monthly damaged report per branch, reason and supplier.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 3
   },
   {
    "id": "RF31",
@@ -916,7 +970,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F31 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF31.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F31 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF31.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 3
   },
   {
    "id": "F30",
@@ -931,19 +986,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 SUPPLIER SCORECARD. Per supplier and season: sell-through %, gross margin (owner-only cost rules), return-to-supplier and defect rate, price changes (F13 if present), on-time delivery vs PO date, open balance and claims; a simple score and ranking with the underlying numbers. Read-only, owner-only by default.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 SUPPLIER SCORECARD. Per supplier and season: sell-through %, gross margin (owner-only cost rules), return-to-supplier and defect rate, price changes (F13 if present), on-time delivery vs PO date, open balance and claims; a simple score and ranking with the underlying numbers. Read-only, owner-only by default.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 3
   },
   {
    "id": "RF30",
    "branch": "paris-f-supplier-score",
    "base": "paris-f-seasons",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F30 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF30.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F30 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF30.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 3
   },
   {
    "id": "F24",
@@ -958,7 +1015,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 WEEKLY GROSS MARGIN. Gross margin (sales net of returns and discounts minus FIFO cost) per item, category, supplier, season, branch and salesperson, weekly and month-to-date vs last period; flags items sold at a loss or below an owner-set margin. Owner-only by default (purchase cost is sensitive: respect the RA-15 cost side-channel decisions; managers never see cost unless granted).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 WEEKLY GROSS MARGIN. Gross margin (sales net of returns and discounts minus FIFO cost) per item, category, supplier, season, branch and salesperson, weekly and month-to-date vs last period; flags items sold at a loss or below an owner-set margin. Owner-only by default (purchase cost is sensitive: respect the RA-15 cost side-channel decisions; managers never see cost unless granted).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF24",
@@ -970,7 +1028,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F24 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF24.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F24 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF24.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F26",
@@ -985,19 +1044,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 30-DAY CASH FLOW FORECAST. Per company: expected outflows (supplier dues by payment terms, issued cheques F10 if present, payroll and advances, recurring expenses) vs expected inflows (customer dues and overdue collection rate F7, received cheques, average daily branch sales by weekday) for the next 30 days, day by day, with the lowest projected balance and a warning when it goes below an owner threshold. Owner-only. Read-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 30-DAY CASH FLOW FORECAST. Per company: expected outflows (supplier dues by payment terms, issued cheques F10 if present, payroll and advances, recurring expenses) vs expected inflows (customer dues and overdue collection rate F7, received cheques, average daily branch sales by weekday) for the next 30 days, day by day, with the lowest projected balance and a warning when it goes below an owner threshold. Owner-only. Read-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF26",
    "branch": "paris-f-cashflow",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F26 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF26.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F26 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF26.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F33",
@@ -1012,19 +1073,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 MONTHLY BRANCH RANKING. Per branch: sales and growth vs last month and same month last year, gross margin, average ticket and pieces per invoice, returns %, stocktake differences, cash differences, expenses % of sales, dead stock value (F19 if present), staff attendance (F32 if present); a ranking with each figure shown and a short Arabic summary of what improved or worsened. Owner sees all; each branch manager sees only his branch's card and rank position, not other branches' figures.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 MONTHLY BRANCH RANKING. Per branch: sales and growth vs last month and same month last year, gross margin, average ticket and pieces per invoice, returns %, stocktake differences, cash differences, expenses % of sales, dead stock value (F19 if present), staff attendance (F32 if present); a ranking with each figure shown and a short Arabic summary of what improved or worsened. Owner sees all; each branch manager sees only his branch's card and rank position, not other branches' figures.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF33",
    "branch": "paris-f-branch-rank",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F33 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF33.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F33 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF33.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F27",
@@ -1039,7 +1102,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 ONLINE ORDERS (Instagram / Facebook / TikTok). Register an online order manually or from a simple order form (customer, phone, address/governorate, items/size/colour, channel, ad/campaign tag), reserve stock in a chosen branch, statuses new -> confirmed -> packed -> shipped (courier, tracking no.) -> delivered / returned / refused; cash-on-delivery collection per courier reconciled against the courier's settlement sheet (Excel upload, deterministic matching). Reports: orders and return rate by channel and campaign, unpaid COD by courier. No direct integration with Meta/TikTok APIs in this task.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 ONLINE ORDERS (Instagram / Facebook / TikTok). Register an online order manually or from a simple order form (customer, phone, address/governorate, items/size/colour, channel, ad/campaign tag), reserve stock in a chosen branch, statuses new -> confirmed -> packed -> shipped (courier, tracking no.) -> delivered / returned / refused; cash-on-delivery collection per courier reconciled against the courier's settlement sheet (Excel upload, deterministic matching). Reports: orders and return rate by channel and campaign, unpaid COD by courier. No direct integration with Meta/TikTok APIs in this task.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF27",
@@ -1051,7 +1115,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F27 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF27.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F27 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF27.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F28",
@@ -1066,19 +1131,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-085 SEASONAL CUSTOMER CAMPAIGNS. Prepare (not send) occasion campaigns: Eid, Christmas, Easter, back-to-school, season launch, end-of-season sale, plus win-back for customers lapsed 4 weeks (DM-35) and birthdays if recorded. Segment customers by purchase history (categories, sizes, branch, spend), Arabic message templates the owner edits, optional discount code with limits; queue messages as pending only, respecting an opt-out flag per customer. Report after the occasion: customers reached vs bought.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-085 SEASONAL CUSTOMER CAMPAIGNS. Prepare (not send) occasion campaigns: Eid, Christmas, Easter, back-to-school, season launch, end-of-season sale, plus win-back for customers lapsed 4 weeks (DM-35) and birthdays if recorded. Segment customers by purchase history (categories, sizes, branch, spend), Arabic message templates the owner edits, optional discount code with limits; queue messages as pending only, respecting an opt-out flag per customer. Report after the occasion: customers reached vs bought.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF28",
    "branch": "paris-f-occasions",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F28 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF28.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F28 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF28.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F21",
@@ -1093,7 +1160,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-084 CUSTOMER DEPOSITS AND RESERVATIONS (العربون والحجوزات). At the POS or desk, record a deposit against a reserved item/size (customer, branch, item, qty, deposit amount, promised pickup date), reserving that stock so it is not sold to someone else. List of open reservations with age; alerts when pickup date passes (same schedule mechanism as F7) and queued WhatsApp reminder to the customer (pending, no sending). On pickup the deposit is applied to the sales invoice; cancellation follows an owner-set refund rule and is logged. Uses ERPNext advance payment / Sales Order reservation natively where possible. Attack tests: deposit applied twice, reservation released by another branch, refund above deposit.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-084 CUSTOMER DEPOSITS AND RESERVATIONS (العربون والحجوزات). At the POS or desk, record a deposit against a reserved item/size (customer, branch, item, qty, deposit amount, promised pickup date), reserving that stock so it is not sold to someone else. List of open reservations with age; alerts when pickup date passes (same schedule mechanism as F7) and queued WhatsApp reminder to the customer (pending, no sending). On pickup the deposit is applied to the sales invoice; cancellation follows an owner-set refund rule and is logged. Uses ERPNext advance payment / Sales Order reservation natively where possible. Attack tests: deposit applied twice, reservation released by another branch, refund above deposit.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF21",
@@ -1105,7 +1173,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F21 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF21.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F21 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF21.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F20",
@@ -1120,19 +1189,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-084 MORNING OWNER SUMMARY ON WHATSAPP. Builds on the daily branch report (T3) on this branch. Every morning at an owner-set time, one short Arabic message (max ~10 lines) with the 5 numbers the owner picks from a list (yesterday's sales per branch vs same day last week, cash differences, top anomaly items from F15 if present, overdue receivables total, cheques due today, dead-stock value, stocktake differences, expenses awaiting approval). Missing features are skipped cleanly. Queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Owner-only; no customer personal data in the message.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-084 MORNING OWNER SUMMARY ON WHATSAPP. Builds on the daily branch report (T3) on this branch. Every morning at an owner-set time, one short Arabic message (max ~10 lines) with the 5 numbers the owner picks from a list (yesterday's sales per branch vs same day last week, cash differences, top anomaly items from F15 if present, overdue receivables total, cheques due today, dead-stock value, stocktake differences, expenses awaiting approval). Missing features are skipped cleanly. Queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Owner-only; no customer personal data in the message.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF20",
    "branch": "paris-reports",
    "base": "paris-reports",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F20 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF20.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F20 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF20.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F16",
@@ -1147,7 +1218,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-083 EMPLOYEE ADVANCES DEDUCTED FROM PAY. First check whether HRMS (Employee Advance / Salary Slip) is installed in this repo's test site; prove it in the status doc. If yes use it natively; if not, build a small PARIS Employee Advance (employee, branch, amount, date, paid from treasury, repayment plan: one-time or N monthly instalments) linked to the monthly payroll sheet: each month shows the instalment due, amount deducted, remaining balance. Owner approves advances above a limit; nobody can delete an advance with deductions. Report: open advances per employee and branch. Payroll here is the existing monthly payroll sheet approach (office payroll), not a full payroll engine.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-083 EMPLOYEE ADVANCES DEDUCTED FROM PAY. First check whether HRMS (Employee Advance / Salary Slip) is installed in this repo's test site; prove it in the status doc. If yes use it natively; if not, build a small PARIS Employee Advance (employee, branch, amount, date, paid from treasury, repayment plan: one-time or N monthly instalments) linked to the monthly payroll sheet: each month shows the instalment due, amount deducted, remaining balance. Owner approves advances above a limit; nobody can delete an advance with deductions. Report: open advances per employee and branch. Payroll here is the existing monthly payroll sheet approach (office payroll), not a full payroll engine.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF16",
@@ -1159,7 +1231,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F16 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF16.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F16 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF16.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F32",
@@ -1174,7 +1247,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 STAFF ATTENDANCE FROM THE PHONE. Check-in / check-out at the branch from the employee's phone with branch verification (branch Wi-Fi/IP or location within a radius, owner chooses; no continuous tracking), shift schedule per branch, late/absent/overtime calculation, manager can correct with a reason (logged). Monthly sheet feeding the payroll sheet, advances (F16) and commissions (F5) where present. Attack tests: check-in for another employee, check-in from outside the branch, editing past days without reason. Check whether HRMS attendance exists and reuse it if so.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 STAFF ATTENDANCE FROM THE PHONE. Check-in / check-out at the branch from the employee's phone with branch verification (branch Wi-Fi/IP or location within a radius, owner chooses; no continuous tracking), shift schedule per branch, late/absent/overtime calculation, manager can correct with a reason (logged). Monthly sheet feeding the payroll sheet, advances (F16) and commissions (F5) where present. Attack tests: check-in for another employee, check-in from outside the branch, editing past days without reason. Check whether HRMS attendance exists and reuse it if so.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF32",
@@ -1186,7 +1260,8 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F32 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF32.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F32 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF32.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   },
   {
    "id": "F34",
@@ -1201,19 +1276,21 @@
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "Feature (D-086 FIXED OBLIGATIONS REMINDERS. Register recurring obligations and documents with due/expiry dates: shop rents, electricity/water, social insurance, taxes paid via the accountant (reminder only), lease contracts, licences, commercial registry, insurance policies, subscriptions. Reminders N days before (owner setting) in the alerts and queued WhatsApp to the owner; mark paid/renewed with the payment link; feeds the cash flow forecast (F26) if present. Owner-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+   "task": "Feature (D-086 FIXED OBLIGATIONS REMINDERS. Register recurring obligations and documents with due/expiry dates: shop rents, electricity/water, social insurance, taxes paid via the accountant (reminder only), lease contracts, licences, commercial registry, insurance policies, subscriptions. Reminders N days before (owner setting) in the alerts and queued WhatsApp to the owner; mark paid/renewed with the payment link; feeds the cash flow forecast (F26) if present. Owner-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
+   "phase": 4
   },
   {
    "id": "RF34",
    "branch": "paris-f-obligations",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
    "status": "pending",
    "attempts": 0,
    "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of feature F34 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF34.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of feature F34 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF34.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
+   "phase": 4
   }
  ]
 }

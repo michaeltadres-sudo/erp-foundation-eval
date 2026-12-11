@@ -58,15 +58,23 @@ if ok and task["id"].startswith("R"):
         m = re.findall(r"(?i)verdict[^\n]*?(PASS WITH FIXES|FAIL|PASS)", open(files[-1], encoding="utf-8").read())
         verdict = m[-1].upper() if m else ""
     rounds = task.get("round", 0)
+    # D-093: FAIL (any security, permission, data-leak or money/stock correctness defect) is fixed and re-reviewed at once (max 2 rounds);
+    # PASS WITH FIXES (minor only) gets ONE fix task + a cheap re-check, queued at the end of the current phase instead of at once.
+    deferred = verdict == "PASS WITH FIXES" and rounds == 0
     if verdict in ("FAIL", "PASS WITH FIXES") and rounds < 2:
         rel = files[-1].replace("work/", "")
-        fix = {"id": f"X{task['id'][1:]}_{rounds+1}", "branch": br, "base": task["base"], "model": "claude-sonnet-5-5", "max_turns": 80,
+        fix = {"id": f"X{task['id'][1:]}_{rounds+1}", "branch": br, "base": task["base"], "model": "claude-sonnet-5-5", "max_turns": 80, "phase": task.get("phase", 0),
                "ci": ["paris-erp.yml", "paris-pos-api.yml"], "status": "pending", "attempts": 0, "cost_usd": 0, "round": rounds + 1,
                "task": f"Fix every BLOCKER and MAJOR (and MINOR where cheap) in {rel} on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."}
         rev = dict(task, id=f"{task['id']}r{rounds+1}", status="pending", attempts=0, cost_usd=0, round=rounds + 1,
                    task=task["task"].replace(os.path.basename(rel), os.path.basename(rel).replace(".md", f"_r{rounds+1}.md")) + f" This is re-review round {rounds+1}: also confirm each finding of {rel} is fixed.")
         rev.pop("last_run", None)
-        i = q["tasks"].index(task); q["tasks"][i+1:i+1] = [fix, rev]
+        i = q["tasks"].index(task) + 1
+        if deferred:
+            ph = task.get("phase", 0)
+            rev["model"] = "claude-sonnet-5-5"; fix["phase"] = rev["phase"] = ph
+            i = next((k for k, t in enumerate(q["tasks"]) if k >= i and t.get("phase", 0) > ph and t["status"] == "pending"), len(q["tasks"]))
+        q["tasks"][i:i] = [fix, rev]
         print(f"review verdict {verdict}: added {fix['id']} and {rev['id']}")
 json.dump(q, open(Q, "w"), ensure_ascii=False, indent=1); json.dump(spend, open(S, "w"), indent=1)
 out("ran", "yes"); out("branch", br); out("ci", ",".join(task["ci"]) if ok else "")
