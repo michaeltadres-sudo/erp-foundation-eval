@@ -189,6 +189,32 @@ Left / not tested
 - Open for Michael: whether remaining stock should enter the proposal (now shown, not counted); whether B should be the whole supplier balance
   (now) or only this season's; whether the pack should be offered to a Purchase Manager (now refused: branch-scoped, not chain-wide).
 
+### F14 review fixes (independent review "Fable", 11 Dec): 1 blocker + 5 should-fix + test gaps
+Done (tests first: red commit e9355fc, then the fixes; D-072 reasons in the commit messages)
+- BLOCKER fixed: a debit note made from the Purchase Invoice (ERPNext `make_debit_note` -> `make_return_doc` copies the invoice line's
+  `pr_detail` = the ORIGINAL receipt line, verified in erpnext/controllers/sales_and_purchase_return.py) now credits the returns of that
+  receipt line, oldest first (partial debit notes leave the remainder awaiting; the part beyond the returns is an unlinked credit). The
+  repro (receipt 100 @10, invoice 1000, return 20, debit note 200 from the invoice) gives P = 800 (was 600). Runtime: full and partial
+  debit notes made with ERPNext's own mapper.
+- Should-fix 1 (K possibly credited already) and 2 (invoice without receipt link while U > 0): new "settlement" controls that FAIL and mark
+  P "needs review" (`settlement.needs_review`, shown next to the figure). Nothing records a SUP-PL claim as settled: Michael's question 1.
+- Should-fix 3: approval refused ([SPK_STALE]) when the pack is not of today (site date) or any GL / Payment Entry of the supplier in that
+  company was made / changed after the pack was generated (a payment dated tomorrow is invisible to the recompute: tested).
+- Should-fix 4: company scope for a granted non-owner on get_pack, approve_pack, the list (q_pack), the record (has_permission), its files
+  (file_permission, q_file) and the route ([NOT_YOUR_COMPANY]); tested with a pack of another company.
+- Should-fix 5: next to the bold figure (PDF and Excel) "تقدير — الرصيد شامل الضريبة وكل المواسم"; U and A with tax shown (the document's
+  gross / net ratio); control `no_tax_mixing` FAILs when a season document has tax and U, A or K is counted.
+- Test gaps closed: Administrator via query_report.run / prepared report / reportview get / export over the packs (route guard; a query or
+  script report over the packs is the owner's only, even for a granted accountant); a return line's season is the receipt line's, never the
+  item's (fixed: it was its own line season, which the F1 hook refills from the item when blank).
+- Two existing checks changed with reasons (D-072): the worked example's `check_needed` is now True (DN-2 + JE-1 + K); the runtime
+  "documents match the ledger" check reads the four controls of kind "ledger".
+
+Left / not tested after the review
+- Whether a credited SUP-PL claim should be recorded (a "claim settled" record) so K can be netted instead of flagged: Michael.
+- VAT: U / A with tax are an estimate (gross / net ratio of the document); K's tax treatment is open (flagged, not computed).
+- Not tested: multi-currency; a debit note made from an invoice that billed several receipts of the same item (allocated per receipt line).
+
 Merge notes
 - `hooks.py`: appends to File / Version permission hooks and File doc_events, DocShare before_insert / validate, PARIS Settings validate,
   before_request and auth_hooks (lists); `after_request.insert(0, flush_asks)` only if absent. F9 / F11 / F23 add similar File / Version /
