@@ -45,6 +45,7 @@ BASE_FIELDS = ("name", "kind", "status", "supplier", "item_code", "basis", "comp
                "last_document_type", "last_document_name", "stock_qty", "posted", "approved_by", "approved_on", "return_receipt", "return_date",
                "age_days", "credit_voucher_type", "credit_voucher_name", "creation")
 HISTORY_DAYS = 730
+HISTORY_LIMIT = 1           # Fable review: the newest row PER BASIS (a shared limit across bases could hide the item's own last purchase)
 
 
 # ================================================================ who sees what
@@ -229,9 +230,9 @@ def validate_settings(doc, method=None):
 
 
 # ================================================================ (a) the price alert
-def _history(doc, codes, exclude):
+def _history(doc, codes, exclude, limit=None):
     """Submitted, non-return purchase lines from this supplier for these items, newest first (whatever their date: a backdated document
-    cannot hide behind an older price)."""
+    cannot hide behind an older price). Asked once per basis (item, supplier code, style)."""
     if not codes:
         return []
     return frappe.db.sql(
@@ -247,8 +248,68 @@ def _history(doc, codes, exclude):
              from `tabPurchase Receipt Item` i join `tabPurchase Receipt` p on p.`name` = i.`parent`
              where p.`docstatus` = 1 and p.`is_return` = 0 and p.`supplier` = %(s)s and p.`company` = %(c)s and i.`item_code` in %(items)s
                and p.`name` not in %(ex)s and i.`stock_qty` > 0
-           ) h order by `posting_date` desc, `posting_time` desc, `creation` desc limit 500""",
-        {"s": doc.supplier, "c": doc.company, "items": tuple(sorted(codes)), "ex": tuple(exclude) or ("",)}, as_dict=True)
+           ) h order by `posting_date` desc, `posting_time` desc, `creation` desc limit %(lim)s""",
+        {"s": doc.supplier, "c": doc.company, "items": tuple(sorted(codes)), "ex": tuple(exclude) or ("",), "lim": cint(limit or HISTORY_LIMIT)},
+        as_dict=True)
+
+
+def _reference(doc, bases, exclude, cache):
+    """(basis, row) of the last purchase: the item's own first, then the same supplier code, then the same style; one query per basis."""
+    for basis in L.BASES:
+        codes = bases.get(basis) or set()
+        if not codes:
+            continue
+        key = (basis, tuple(sorted(codes)))
+        if key not in cache:
+            cache[key] = _history(doc, codes, exclude)
+        if cache[key]:
+            return basis, cache[key][0]
+    return None, None
+
+
+def _last_document(doc):
+    """The newest submitted, non-return purchase document from this supplier with goods on it (for the extras on the document), with its
+    (extras, goods); None when there is none."""
+    rows = frappe.db.sql(
+        """select * from (
+             select 'Purchase Invoice' as `dt`, `name`, `posting_date`, `posting_time`, `creation` from `tabPurchase Invoice`
+             where `docstatus` = 1 and `is_return` = 0 and `supplier` = %(s)s and `company` = %(c)s and `name` != %(ex)s
+             union all
+             select 'Purchase Receipt' as `dt`, `name`, `posting_date`, `posting_time`, `creation` from `tabPurchase Receipt`
+             where `docstatus` = 1 and `is_return` = 0 and `supplier` = %(s)s and `company` = %(c)s and `name` != %(ex)s
+           ) h order by `posting_date` desc, `posting_time` desc, `creation` desc limit 5""",
+        {"s": doc.supplier, "c": doc.company, "ex": doc.name or ""}, as_dict=True)
+    for r in rows:
+        extras, goods = _stored_extras(r.dt, r.name)
+        if goods > 0:
+            return frappe._dict(r, extras=extras, goods=goods)
+    return None
+
+
+def _extras_of(taxes, lines):
+    """(extras, goods) in the company currency: extras = charges of category Total (added, less deducted) + lines of non-stock items or
+    without an item; goods = the other lines (valuation charges are already in each line's cost)."""
+    charges = 0.0
+    for t in taxes or []:
+        if t.get("category") == "Total":
+            amt = flt(t.get("base_tax_amount_after_discount_amount"))
+            charges += -amt if t.get("add_deduct_tax") == "Deduct" else amt
+    codes = {ln.get("item_code") for ln in lines or [] if ln.get("item_code")}
+    stock = set(frappe.get_all("Item", filters={"name": ["in", list(codes)], "is_stock_item": 1}, pluck="name")) if codes else set()
+    goods = extra_lines = 0.0
+    for ln in lines or []:
+        if ln.get("item_code") in stock:
+            goods += flt(ln.get("base_net_amount"))
+        else:
+            extra_lines += flt(ln.get("base_net_amount"))
+    return charges + extra_lines, goods
+
+
+def _stored_extras(dt, name):
+    taxes = frappe.get_all("Purchase Taxes and Charges", filters={"parent": name, "parenttype": dt},
+                           fields=["category", "add_deduct_tax", "base_tax_amount_after_discount_amount"])
+    lines = frappe.get_all(f"{dt} Item", filters={"parent": name, "parenttype": dt}, fields=["item_code", "base_net_amount"])
+    return _extras_of(taxes, lines)
 
 
 def _same_code(item, supplier):
@@ -275,33 +336,58 @@ def _created(doc):
     return cstr(get_datetime(doc.creation) if doc.get("creation") else "")[:19]
 
 
+def _charges_payload(doc, s, extras, goods):
+    last = _last_document(doc)
+    if not last:
+        return None
+    f = L.charges_finding(extras, goods, last.extras, last.goods, s["percent"])
+    if not f:
+        return None
+    lines = doc.get("items") or []
+    fp = L.fingerprint({"doctype": doc.doctype, "name": doc.name, "creation": _created(doc), "row": "charges", "supplier": doc.supplier,
+                        "company": doc.company, "extras": extras, "goods": goods, "old": f["old_rate"], "last": last.name})
+    return {"kind": "Price Change", "supplier": doc.supplier, "item_code": None, "basis": "charges", "compared_in": f["compared_in"],
+            "branch": doc.get("set_warehouse") or (lines[0].get("warehouse") if lines else None), "document_type": doc.doctype,
+            "document_name": doc.name, "document_row": "charges", "last_document_type": last.dt, "last_document_name": last.name, "stock_qty": 0,
+            "made_by": doc.owner or frappe.session.user, "changed_by": frappe.session.user, "old_rate": f["old_rate"], "new_rate": f["new_rate"],
+            "difference": f["difference"], "difference_percent": f["percent"], "qty_impact": f["qty_impact"], "fingerprint": fp,
+            "alert_key": _key(doc.doctype, doc.name, "charges", fp)}
+
+
 def _line_payloads(doc, s):
-    if doc.docstatus == 2 or cint(doc.get("is_return")) or not doc.get("supplier"):
+    """Fable review: a document marked is_return is checked too (only lines going back, with a negative quantity, are skipped);
+    one reference query per basis; a currency switch is flagged; the extras on the document (charges of category Total, non-stock lines)
+    are compared with the last purchase document and are part of every line's approval fingerprint."""
+    if doc.docstatus == 2 or not doc.get("supplier"):
         return []
-    lines = [ln for ln in doc.get("items") or [] if ln.item_code and flt(ln.stock_qty) > 0]
+    lines = L.lines_to_check(doc.get("items") or [])
+    extras, goods = _extras_of(doc.get("taxes"), doc.get("items"))
+    out = []
+    charges = _charges_payload(doc, s, extras, goods) if doc.get("items") else None
+    if charges:
+        out.append(charges)
     if not lines:
-        return []
+        return out
     bases = {}
     for ln in lines:
         if ln.item_code not in bases:
             bases[ln.item_code] = {"item": {ln.item_code}, "supplier code": _same_code(ln.item_code, doc.supplier), "style": _same_style(ln.item_code)}
-    codes = set().union(*[c for b in bases.values() for c in b.values()])
-    history = _history(doc, codes, [doc.name] if doc.name else [])
-    out = []
+    cache = {}
+    exclude = [doc.name] if doc.name else []
     for ln in lines:
         new = L.unit_costs({"base_net_amount": ln.base_net_amount, "item_tax_amount": ln.item_tax_amount, "stock_qty": ln.stock_qty,
                             "net_rate": ln.net_rate, "conversion_factor": ln.conversion_factor, "currency": doc.currency})
-        basis, row = L.pick_last(history, bases[ln.item_code])
+        basis, row = _reference(doc, bases[ln.item_code], exclude, cache)
         if not row:
             continue
         old = L.unit_costs(row)
-        f = L.compare(new, old, s["percent"], ln.stock_qty)
+        f = L.finding(new, old, s["percent"], ln.stock_qty)
         if not f:
             continue
         fp = L.fingerprint({"doctype": doc.doctype, "name": doc.name, "creation": _created(doc), "row": ln.idx, "item": ln.item_code,
                             "supplier": doc.supplier, "company": doc.company, "currency": doc.currency, "conversion_rate": flt(doc.conversion_rate),
                             "base": new["base"], "txn": new["txn"], "stock_qty": flt(ln.stock_qty), "uom": ln.uom, "cf": flt(ln.conversion_factor),
-                            "old": f["old_rate"], "basis": basis, "last": row["parent"]})
+                            "old": f["old_rate"], "basis": basis, "last": row["parent"], "extras": round(extras, 2), "goods": round(goods, 2)})
         out.append({"kind": "Price Change", "supplier": doc.supplier, "item_code": ln.item_code, "basis": basis, "compared_in": f["compared_in"],
                     "branch": ln.get("warehouse") or doc.get("set_warehouse"), "document_type": doc.doctype, "document_name": doc.name,
                     "document_row": cstr(ln.idx), "last_document_type": row["dt"], "last_document_name": row["parent"], "stock_qty": flt(ln.stock_qty),
@@ -422,7 +508,9 @@ def doc_closed(doc, method=None):
 def _defer(item):
     if not getattr(frappe.local, "request", None) and not frappe.flags.in_test:
         try:
-            frappe.enqueue("paris_erp.supplier_watch.write_pending", queue="short", enqueue_after_commit=False, items=[item])
+            # Fable review: a job gets the document's name only (its arguments are stored in the queue): it recomputes the figures
+            frappe.enqueue("paris_erp.supplier_watch.write_pending", queue="short", enqueue_after_commit=False,
+                           items=[{"doctype": item.get("doctype"), "name": item.get("name"), "count": cint(item.get("count"))}])
         except Exception as exc:  # noqa: BLE001
             frappe.log_error(title="paris_erp supplier watch: blocked submit not recorded", message=str(exc)[:300])
         return
@@ -434,7 +522,10 @@ def _defer(item):
 
 def write_pending(items):
     for it in items or []:
-        for p in it.get("payloads") or []:
+        payloads = it.get("payloads")
+        if payloads is None and it.get("doctype") in (PI, PR_DT, LCV) and it.get("name") and frappe.db.exists(it["doctype"], it["name"]):
+            payloads = _payloads(frappe.get_doc(it["doctype"], it["name"]))
+        for p in payloads or []:
             _upsert(p)
         _alert_owner(L.price_message(it.get("name"), it.get("count"), blocked=True), it.get("doctype"), it.get("name"))
 
@@ -454,6 +545,29 @@ def flush_pending(response=None, request=None):
 
 
 # ---------------------------------------------------------------- the owner's approval
+def _pre_gate(v, action, what):
+    """Before any lookup: refused unless the owner's rules grant this action somewhere (chain-wide or on one of his branches); the exact
+    branch is checked again once the row is known."""
+    roles = ACTIONS[action]
+    if PR.decide(v["user"], action, roles) == "Grant":
+        return
+    for b in sorted(B.user_branches(v["user"]) or []) if B.is_restricted(v["user"]) else []:
+        if PR.decide(v["user"], action, roles, b) == "Grant":
+            return
+    PR.require(action, roles, what, code="PERMISSION")
+
+
+def _touched(row, user):
+    """Four eyes (Fable review): the document's maker or last editor, whoever wrote the figures of this alert (made_by / changed_by), or
+    anyone with a saved change on the document (its Version history) never approves it; an unchanged re-save by a colleague hides nothing."""
+    from paris_erp.owner import same_user
+
+    made = frappe.db.get_value(row.document_type, row.document_name, ["owner", "modified_by"], as_dict=True) or frappe._dict()
+    if any(same_user(u, user) for u in (made.owner, made.modified_by, row.get("made_by"), row.get("changed_by")) if u):
+        return True
+    return bool(frappe.db.exists("Version", {"ref_doctype": row.document_type, "docname": row.document_name, "owner": user}))
+
+
 @frappe.whitelist(methods=["POST"])
 def approve_price(alert: str, reason: str):
     from paris_erp import audit_log
@@ -461,19 +575,21 @@ def approve_price(alert: str, reason: str):
 
     frappe.only_for(VIEW_ROLES)
     v = viewer()
-    row = frappe.db.get_value(DT, alert, ["name", "kind", "status", "branch", "document_type", "document_name", "alert_key"], as_dict=True)
+    what = _("Approving a supplier price change")
+    if not v["owner"]:                      # Fable review: the permission before any lookup (no answer tells whether a name exists)
+        if v["fixed_out"] or not v["sees_cost"]:
+            frappe.throw(_("[PERMISSION] Approving a supplier price: not open to you."), frappe.PermissionError)
+        _pre_gate(v, "SUP-APPROVE-PRICE", what)
+    row = frappe.db.get_value(DT, alert, ["name", "kind", "status", "branch", "document_type", "document_name", "alert_key", "made_by",
+                                          "changed_by"], as_dict=True) if isinstance(alert, str) else None
     if not row or row.kind not in L.COST_KINDS:
         frappe.throw(_("[BAD_PAYLOAD] No such price alert."), frappe.ValidationError)
     if not v["owner"]:
-        if v["fixed_out"] or not v["sees_cost"] or not _in_scope(v, row.branch):
+        if not _in_scope(v, row.branch):
             frappe.throw(_("[PERMISSION] Approving a supplier price: not open to you."), frappe.PermissionError)
-        PR.require("SUP-APPROVE-PRICE", DEFAULT_APPROVE, _("Approving a supplier price change"), branch=row.branch, reference=(DT, row.name),
-                   code="PERMISSION")
-        made = frappe.db.get_value(row.document_type, row.document_name, ["owner", "modified_by"], as_dict=True) or frappe._dict()
-        from paris_erp.owner import same_user
-
-        if same_user(made.owner, v["user"]) or same_user(made.modified_by, v["user"]):
-            frappe.throw(_("[PERMISSION] Nobody approves a price on a document he made or last changed."), frappe.PermissionError)
+        PR.require("SUP-APPROVE-PRICE", DEFAULT_APPROVE, what, branch=row.branch, reference=(DT, row.name), code="PERMISSION")
+        if _touched(row, v["user"]):
+            frappe.throw(_("[PERMISSION] Nobody approves a price on a document he made or changed."), frappe.PermissionError)
     RQ.check(reason, 10, _("Approving a supplier price change"), DT, row.name)
     if row.status != "Open":
         frappe.throw(_("[STALE] This alert is {0}: approve the current one.").format(row.status), frappe.ValidationError)
@@ -512,11 +628,36 @@ def _credit_data(today):
     return rows, linked, claimed
 
 
+def _reopen_claim(name, why):
+    from paris_erp import audit_log
+
+    frappe.db.set_value(DT, name, {"status": "Open", "claim_key": None, "credit_voucher_type": None, "credit_voucher_name": None, "matched": 0,
+                                   "resolved_by": None, "resolution_reason": None}, update_modified=False)
+    audit_log.log("supplier_credit_unmatched", DT, name, reason=why, details={"why": why})
+
+
+def _drop_dead_claims():
+    """Fable review B2: a return matched by hand to a voucher that is no longer posted (cancelled, deleted, never submitted) awaits again."""
+    for r in frappe.get_all(DT, filters={"kind": L.RETURN_KIND, "claim_key": ["is", "set"]}, fields=["name", "credit_voucher_type", "credit_voucher_name"],
+                            limit_page_length=0):
+        ok = r.credit_voucher_type in (PI, JE) and r.credit_voucher_name and frappe.db.get_value(
+            r.credit_voucher_type, r.credit_voucher_name, "docstatus") == 1
+        if not ok:
+            _reopen_claim(r.name, f"credit note {r.credit_voucher_type} {r.credit_voucher_name} is no longer posted")
+
+
+def voucher_cancelled(doc, method=None):
+    """Journal Entry / Purchase Invoice on_cancel: a return this voucher cleared by hand awaits its credit note again."""
+    for name in frappe.get_all(DT, filters={"kind": L.RETURN_KIND, "claim_key": f"{doc.doctype}|{doc.name}"}, pluck="name"):
+        _reopen_claim(name, f"credit note {doc.doctype} {doc.name} cancelled")
+
+
 def check_credit_notes(day=None):
     """The daily check: a row for each return newly due, the rows of returns now covered resolved; the owner alerted with a count.
     Returns the names of the new rows."""
     today = getdate(day or clock.today())
     s = settings()
+    _drop_dead_claims()
     rows, linked, claimed = _credit_data(today)
     due = L.awaiting(rows, linked, claimed, s["days"], today)
     have = {r.return_receipt: r for r in frappe.get_all(DT, filters={"kind": L.RETURN_KIND}, fields=["name", "return_receipt", "status", "claim_key"],
@@ -540,10 +681,13 @@ def check_credit_notes(day=None):
         if h.status != "Open":
             continue
         r = left.get(ret)
-        covered = (r is None or ret in claimed or round(abs(r["value"]) - abs(flt(linked.get(ret))), 2) <= L.ROUND_TOLERANCE)
-        if covered:
-            frappe.db.set_value(DT, h.name, {"status": "Resolved", "resolution_reason": "debit note made from the return" if r else "return cancelled",
-                                             "matched": flt(linked.get(ret)), "remaining": 0}, update_modified=False)
+        in_window = r is not None
+        submitted = in_window or frappe.db.get_value(PR_DT, ret, "docstatus") == 1
+        covered = in_window and (ret in claimed or round(abs(r["value"]) - abs(flt(linked.get(ret))), 2) <= L.ROUND_TOLERANCE)
+        why = L.close_reason(in_window, submitted, covered)      # a return older than the window stays awaiting (Fable review)
+        if why:
+            frappe.db.set_value(DT, h.name, {"status": "Resolved", "resolution_reason": why, "matched": flt(linked.get(ret)), "remaining": 0},
+                                update_modified=False)
     if new:
         _alert_owner(L.credit_message(len(new), s["days"]), DT, None)
     return new
@@ -587,21 +731,29 @@ def awaiting_credit_notes():
     return {"rows": rows, "days": s["days"]}
 
 
-def _voucher_amount(voucher_type, voucher_name, supplier):
-    """The amount a submitted debit note / credit note gives back from this supplier, or None."""
+def _voucher_amount(voucher_type, voucher_name, supplier, company):
+    """(amount, None) a submitted debit note / credit note gives back from this supplier in this company, or (None, why). Fable review B3:
+    a journal entry counts by its NET debit to the supplier, never with a Bank / Cash leg (a payment) or a row allocated against an
+    invoice or order."""
     if voucher_type == PI:
-        d = frappe.db.get_value(PI, voucher_name, ["docstatus", "is_return", "supplier", "base_net_total"], as_dict=True)
+        d = frappe.db.get_value(PI, voucher_name, ["docstatus", "is_return", "supplier", "company", "base_net_total"], as_dict=True)
         if not d or d.docstatus != 1 or not cint(d.is_return) or d.supplier != supplier:
-            return None
-        return abs(flt(d.base_net_total))
+            return None, "not a submitted debit note from this supplier"
+        if d.company != company:
+            return None, "another company"
+        return abs(flt(d.base_net_total)), None
     if voucher_type == JE:
-        if frappe.db.get_value(JE, voucher_name, "docstatus") != 1:
-            return None
-        rows = frappe.db.sql("""select sum(`debit`) from `tabJournal Entry Account` where `parent` = %(p)s and `parenttype` = 'Journal Entry'
-                                and `party_type` = 'Supplier' and `party` = %(s)s""", {"p": voucher_name, "s": supplier})
-        amt = flt(rows[0][0]) if rows else 0
-        return amt if amt > 0 else None
-    return None
+        d = frappe.db.get_value(JE, voucher_name, ["docstatus", "company"], as_dict=True)
+        if not d or d.docstatus != 1:
+            return None, "not a submitted journal entry"
+        if d.company != company:
+            return None, "another company"
+        rows = frappe.db.sql("""select a.`account`, ac.`account_type`, a.`party_type`, a.`party`, a.`debit`, a.`credit`, a.`reference_type`,
+                                       a.`reference_name`
+                                from `tabJournal Entry Account` a left join `tabAccount` ac on ac.`name` = a.`account`
+                                where a.`parent` = %(p)s and a.`parenttype` = 'Journal Entry'""", {"p": voucher_name}, as_dict=True)
+        return L.journal_credit(rows, supplier)
+    return None, "not a credit note"
 
 
 @frappe.whitelist(methods=["POST"])
@@ -613,22 +765,26 @@ def match_credit_note(return_receipt: str, voucher_type: str, voucher_name: str,
 
     frappe.only_for(VIEW_ROLES)
     v = viewer()
-    ret = frappe.db.get_value(PR_DT, return_receipt, ["name", "supplier", "is_return", "docstatus", "posting_date", "base_net_total", "set_warehouse"],
-                              as_dict=True) if isinstance(return_receipt, str) else None
+    what = _("Matching a supplier credit note to a return")
+    if not v["owner"]:                      # Fable review: fixed guards (sees_cost: D-095 (2)) and the rule before any lookup
+        if v["fixed_out"] or not v["sees_cost"]:
+            frappe.throw(_("[PERMISSION] Matching a credit note: not open to you."), frappe.PermissionError)
+        _pre_gate(v, "SUP-MATCH-CREDIT", what)
+    ret = frappe.db.get_value(PR_DT, return_receipt, ["name", "supplier", "company", "is_return", "docstatus", "posting_date", "base_net_total",
+                                                      "set_warehouse"], as_dict=True) if isinstance(return_receipt, str) else None
     if not ret or not cint(ret.is_return) or ret.docstatus != 1:
         frappe.throw(_("[BAD_PAYLOAD] Not a submitted return to a supplier."), frappe.ValidationError)
     branch = frappe.db.get_value("Purchase Receipt Item", {"parent": ret.name, "parenttype": PR_DT}, "warehouse", order_by="idx asc") or ret.set_warehouse
     if not v["owner"]:
         if v["fixed_out"] or not _in_scope(v, branch):
             frappe.throw(_("[PERMISSION] Matching a credit note: not open to you."), frappe.PermissionError)
-        PR.require("SUP-MATCH-CREDIT", DEFAULT_MATCH, _("Matching a supplier credit note to a return"), branch=branch, reference=(PR_DT, ret.name),
-                   code="PERMISSION")
+        PR.require("SUP-MATCH-CREDIT", DEFAULT_MATCH, what, branch=branch, reference=(PR_DT, ret.name), code="PERMISSION")
     RQ.check(reason, 10, _("Matching a supplier credit note"), PR_DT, ret.name)
     if voucher_type not in (PI, JE) or not isinstance(voucher_name, str) or not voucher_name:
         frappe.throw(_("[BAD_VOUCHER] A credit note is a submitted debit note (Purchase Invoice return) or Journal Entry."), frappe.ValidationError)
-    amount = _voucher_amount(voucher_type, voucher_name, ret.supplier)
+    amount, why = _voucher_amount(voucher_type, voucher_name, ret.supplier, ret.company)
     if amount is None:
-        frappe.throw(_("[BAD_VOUCHER] {0} {1} is not a submitted credit note from this supplier.").format(voucher_type, voucher_name),
+        frappe.throw(_("[BAD_VOUCHER] This voucher is not a submitted credit note from this supplier in this company ({0}).").format(why),
                      frappe.ValidationError)
     claim = f"{voucher_type}|{voucher_name}"
     used_by_link = voucher_type == PI and frappe.db.exists("Purchase Invoice Item", {"parent": voucher_name, "parenttype": PI,
@@ -641,8 +797,7 @@ def match_credit_note(return_receipt: str, voucher_type: str, voucher_name: str,
     value = abs(flt(ret.base_net_total))
     remaining = round(value - flt(linked.get(ret.name)), 2)
     if amount < remaining - L.ROUND_TOLERANCE:
-        frappe.throw(_("[BAD_VOUCHER] The credit note ({0}) is less than what the return still awaits ({1}).").format(amount, remaining),
-                     frappe.ValidationError)
+        frappe.throw(_("[BAD_VOUCHER] The credit note is less than what the return still awaits."), frappe.ValidationError)
     name = _upsert({"kind": L.RETURN_KIND, "supplier": ret.supplier, "return_receipt": ret.name, "return_date": ret.posting_date, "branch": branch,
                     "document_type": PR_DT, "document_name": ret.name, "alert_key": _key("return", ret.name), "value": value,
                     "age_days": (clock.today() - getdate(ret.posting_date)).days})

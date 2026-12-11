@@ -6,7 +6,11 @@ What is compared (the same on both sides, so like is compared with like):
   conversion factor, a discount on the line, a margin, a "valuation" tax, or a foreign currency cannot hide a change.
 - txn: when the new line and the last purchase are in the SAME foreign currency, also the price per stock unit in that currency
   (net_rate / conversion_factor): a lowered exchange rate typed on the invoice cannot hide a rise in the supplier's own price.
-A line is flagged when either differs from the last purchase by MORE than the owner's percent (default 5), up or down."""
+A line is flagged when either differs from the last purchase by MORE than the owner's percent (default 5), up or down.
+Fable review (11 Dec): a line is also flagged when the currency changed since the last purchase (compared in the company currency); a
+document whose non-valuation extras (charges of category Total, non-stock and item-less lines) rose by more than the percent of the goods
+value against the last purchase document from that supplier is flagged too; a return line with a positive quantity is checked like a
+purchase (ERPNext checks a return's lines only when return_against is set)."""
 import datetime
 import hashlib
 import json
@@ -15,7 +19,10 @@ FIELDS = ("supplier_price_alert_percent", "supplier_price_require_approval", "su
 DEFAULTS = {"supplier_price_alert_percent": 5, "supplier_price_require_approval": 0, "supplier_credit_note_days": 14}
 BOUNDS = {"supplier_price_alert_percent": (0.0, 100.0), "supplier_price_require_approval": (0, 1), "supplier_credit_note_days": (1, 365)}
 BASES = ("item", "supplier code", "style")
-BASIS_AR = {"item": "نفس الصنف", "supplier code": "نفس كود المورد", "style": "نفس الموديل"}
+BASIS_AR = {"item": "نفس الصنف", "supplier code": "نفس كود المورد", "style": "نفس الموديل", "charges": "مصاريف مش داخلة في تكلفة الصنف"}
+CURRENCY_CHANGED = "currency changed"
+CHARGES = "non-valuation charges"
+CHARGES_LABEL = "مصاريف إضافية على الفاتورة"
 COST_KINDS = ("Price Change", "Landed Cost")
 RETURN_KIND = "Awaiting Credit Note"
 KINDS = COST_KINDS + (RETURN_KIND,)
@@ -101,6 +108,74 @@ def compare(new, old, percent, stock_qty):
         where, pct, n, o = hits[1]
     return {"old_rate": round(o, 6), "new_rate": round(n, 6), "difference": round(n - o, 6), "percent": None if pct is None else round(pct, 4),
             "qty_impact": round((new["base"] - old["base"]) * float(stock_qty or 0), 4), "compared_in": where}
+
+
+def finding(new, old, percent, stock_qty):
+    """compare(), plus a switch of currency since the last purchase: flagged even at the same company-currency price (the figures are then
+    in the company currency); reason price_changed / currency_changed."""
+    if not new or not old:
+        return None
+    switched = bool(new.get("currency") and old.get("currency") and new["currency"] != old["currency"])
+    f = compare(new, old, percent, stock_qty)
+    if f:
+        if switched:
+            f.update(compared_in=CURRENCY_CHANGED, reason="currency_changed")
+        else:
+            f["reason"] = "price_changed"
+        return f
+    if not switched:
+        return None
+    pb = _pct(new["base"], old["base"])
+    return {"old_rate": round(old["base"], 6), "new_rate": round(new["base"], 6), "difference": round(new["base"] - old["base"], 6),
+            "percent": None if pb is None else round(pb, 4), "qty_impact": round((new["base"] - old["base"]) * float(stock_qty or 0), 4),
+            "compared_in": CURRENCY_CHANGED, "reason": "currency_changed"}
+
+
+def lines_to_check(lines):
+    """Every line with an item and a positive stock quantity, whatever the document's is_return says (only lines going back, with a
+    negative quantity, are a return)."""
+    return [ln for ln in lines or [] if ln.get("item_code") and float(ln.get("stock_qty") or 0) > 0]
+
+
+def charges_finding(new_charges, new_net, old_charges, old_net, percent):
+    """The non-valuation extras per 100 of goods against the last purchase document: flagged when they rose by MORE than the percent
+    (points of the goods value). A fall is not flagged (it cannot hide a rise)."""
+    new_net, old_net = float(new_net or 0), float(old_net or 0)
+    if new_net <= 0 or old_net <= 0:
+        return None
+    n = float(new_charges or 0) / new_net * 100.0
+    o = float(old_charges or 0) / old_net * 100.0
+    if n - o <= percent + 1e-9:
+        return None
+    return {"old_rate": round(o, 4), "new_rate": round(n, 4), "difference": round(n - o, 4), "percent": round(n - o, 4),
+            "qty_impact": round((n - o) / 100.0 * new_net, 4), "compared_in": CHARGES, "reason": "charges_rose"}
+
+
+BANK_CASH = ("Bank", "Cash")
+ALLOCATED = ("Purchase Invoice", "Purchase Order")
+
+
+def journal_credit(rows, supplier):
+    """(amount, None) when a journal entry is a credit note from this supplier: no Bank / Cash leg (that is a payment), no row allocated
+    against an invoice or order, and a net debit (debit - credit) to the supplier above zero; else (None, why)."""
+    if any((r.get("account_type") or "") in BANK_CASH for r in rows):
+        return None, "bank or cash leg"
+    if any(r.get("reference_name") and r.get("reference_type") in ALLOCATED for r in rows):
+        return None, "allocated against an invoice or order"
+    mine = [r for r in rows if r.get("party_type") == "Supplier" and r.get("party") == supplier]
+    net = round(sum(float(r.get("debit") or 0) - float(r.get("credit") or 0) for r in mine), 2)
+    if net <= 0:
+        return None, "nothing given back"
+    return net, None
+
+
+def close_reason(in_window, submitted, covered):
+    """Why an open return row is closed, or None to keep it awaiting. A return older than the window is never 'cancelled': it stays."""
+    if not submitted:
+        return "return cancelled"
+    if not in_window:
+        return None
+    return "debit note made from the return" if covered else None
 
 
 def pick_last(history, items_by_basis):
@@ -189,5 +264,5 @@ def document_note(findings, require_approval):
     for f in findings:
         pct = "?" if f.get("percent") is None else f"{f['percent']:+.1f}%"
         state = "متوافق عليه" if f.get("approved") else ("محتاج موافقة المالك" if require_approval else "تنبيه للمالك")
-        lines.append(f"{f['item_code']}: {_fmt(f['old_rate'])} -> {_fmt(f['new_rate'])} ({pct}, {BASIS_AR.get(f.get('basis'), f.get('basis'))}) - {state}")
+        lines.append(f"{f.get('item_code') or CHARGES_LABEL}: {_fmt(f['old_rate'])} -> {_fmt(f['new_rate'])} ({pct}, {BASIS_AR.get(f.get('basis'), f.get('basis'))}) - {state}")
     return "\n".join(lines)[:2000]

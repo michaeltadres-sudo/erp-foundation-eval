@@ -252,6 +252,10 @@ for _dt, _evs in (("Purchase Invoice", ("validate", "before_submit", "on_submit"
         doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [f"paris_erp.supplier_watch.{_fn}"]
 _cur = doc_events.setdefault("DocShare", {}).get("validate")
 doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_watch.guard_share"]
+# Fable review B2: a credit note matched by hand and then cancelled reopens its return (APPENDED, existing handlers kept)
+for _dt in ("Journal Entry", "Purchase Invoice"):
+    _cur = doc_events.setdefault(_dt, {}).get("on_cancel")
+    doc_events[_dt]["on_cancel"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_watch.voucher_cancelled"]
 permission_query_conditions["PARIS Supplier Alert"] = "paris_erp.supplier_watch.query_conditions"
 has_permission["PARIS Supplier Alert"] = "paris_erp.supplier_watch.has_permission"
 before_request.append("paris_erp.supplier_watch.before_request")
