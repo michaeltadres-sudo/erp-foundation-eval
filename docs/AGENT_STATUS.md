@@ -10,3 +10,12 @@ Left / open:
 - No desk page / button for the status card yet (API `paris_erp.backup.status_card`, `save_settings`, `download_backup` exist); the owner screen belongs to the owner-home-screen feature (F35).
 - Decision for Michael: the drill key lives on the server so the monthly drill can run without him (see docs/features/B1.md).
 - Download sends the whole file in memory (fine for small shops; stream it if a backup grows beyond a few hundred MB).
+
+## RB1 — independent review of B1 (D-072 / D-093), 11 Dec 2026
+Done: review written in `docs/reviews/RB1.md`. **Verdict: FAIL.** No code changed. paris-features was run by hand (run 48814648653, success: unit pass, b1 runtime 32/32); paris-erp / paris-pos-api static red (3 ruff F401 from B1).
+Left for the B1 fix round (then RB1 round 2):
+- F1 security: tamper detection only covers accidental damage. A renamed older backup or a forged one sealed to the public keys passes the drill and the restore. Check the name and SHA-256 against the PARIS Backup Run row, and bind the name/time in the MAC-covered header.
+- F2: no real restore ever ran (stand-in drill runner only). Run BenchDrillRunner once in CI (the test stack's DB root login is known) and do one owner-key restore.
+- F3: encryption_key is not in the backup, so every encrypted secret is lost on restore, including the 2FA OTP secrets (owner locked out of step-up). Seal it into the backup or keep it offline, and add a drill decrypt check.
+- F4: fix the 3 ruff errors.
+- Minor M1–M9: step-up HTTP test, root password in argv, scheduler on the throwaway site, D-097 grants have no effect, value-embedded secrets, prune across sites, docs wording, Drive get on a missing file, prefer library crypto.
