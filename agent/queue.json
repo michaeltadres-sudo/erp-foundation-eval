@@ -79,10 +79,11 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
-   "task": "Feature: SEASONS on items and purchase lines (gap audit item 30, top-15 #2). Add a season field (e.g. 'Summer 2027', 'Winter 2027') on Item and on Purchase Invoice Item / Purchase Receipt Item via custom fields in paris_erp fixtures, a PARIS Season master (name, type summer/winter, year, start/end dates), validation (season required on purchase lines; default from the item; owner can change the rule), and reports: sales/stock/sell-through by season and item group. Read docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md section 6.2 first (season comes from the purchase invoice, P-09 rule 4). Tests first, including that branch staff cannot edit seasons and no cost leaks to users without PUR-VIEW. OWNER DECISIONS (D-079): season names are 'Summer YYYY' / 'Winter YYYY' (Arabic labels صيفي/شتوي + year); the season is MANDATORY on every purchase line (a purchase invoice/receipt cannot be submitted without it)."
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.3818,
+   "task": "Feature: SEASONS on items and purchase lines (gap audit item 30, top-15 #2). Add a season field (e.g. 'Summer 2027', 'Winter 2027') on Item and on Purchase Invoice Item / Purchase Receipt Item via custom fields in paris_erp fixtures, a PARIS Season master (name, type summer/winter, year, start/end dates), validation (season required on purchase lines; default from the item; owner can change the rule), and reports: sales/stock/sell-through by season and item group. Read docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md section 6.2 first (season comes from the purchase invoice, P-09 rule 4). Tests first, including that branch staff cannot edit seasons and no cost leaks to users without PUR-VIEW. OWNER DECISIONS (D-079): season names are 'Summer YYYY' / 'Winter YYYY' (Arabic labels صيفي/شتوي + year); the season is MANDATORY on every purchase line (a purchase invoice/receipt cannot be submitted without it).",
+   "last_run": "2026-12-11T00:10:59Z"
   },
   {
    "id": "RF1",
