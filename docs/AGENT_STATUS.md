@@ -20,7 +20,8 @@
 - Docs: `docs/features/F13.md`.
 
 ### Fable review (11 Dec, static review; every finding tested on the site, then fixed)
-- Tests first: 2b37361 / 251ee46 / 21234a8 (12 pure + review_* runtime checks), fixes in 5cf3fd9. Pre-fix CI run 48827754611 proved:
+- Tests first: 2b37361 / 251ee46 / 21234a8 (12 pure + review_* runtime checks), fixes in 5cf3fd9. CI paris-features green on 0e0b860
+  (run 48830636258): unit PASS (42 F13 pure tests), `f13_runtime_attacks` 162 checks, 0 failed. Pre-fix CI run 48827754611 proved:
   payment / self-cancelling / other-company journal entries accepted as credit notes (B3), a cancelled credit note left the return
   Resolved (B2), BAD_PAYLOAD answered
   before the permission, four eyes passed after a colleague's re-save, job arguments carried the rates, currency switch and non-valuation
