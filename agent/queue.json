@@ -236,11 +236,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.3889,
    "round": 1,
-   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RF3_labels.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RF3_labels.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md.",
+   "last_run": "2026-12-11T13:15:57Z"
   },
   {
    "id": "RF3r1",
