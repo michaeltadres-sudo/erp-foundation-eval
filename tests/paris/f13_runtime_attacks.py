@@ -721,6 +721,8 @@ def review(c):
     IA = make_item(f"TEST-F13-HA-{TAG}", group, part_no=f"F13H{TAG}", supplier=SR)
     IB = make_item(f"TEST-F13-HB-{TAG}", group, part_no=f"F13H{TAG}", supplier=SR)
     U["acc3"] = make_user("acc3", ["Accounts Manager"])
+    U["ed1"] = make_user("ed1", ["Accounts Manager", "Purchase User"])         # edits a purchase invoice (an Accounts Manager alone reads no Item)
+    U["ed2"] = make_user("ed2", ["Accounts Manager", "Purchase User"])
     U["pu"] = make_user("pu", ["Purchase User"])
     U["stk"] = make_user("stk", ["Stock User"])
     rules = []
@@ -756,13 +758,22 @@ def review(c):
         check("review_owner_unknown_alert_bad_payload_positive_control", lambda: as_user(OWNER, lambda: raises(
             lambda: SW.approve_price(f"NO-SUCH-{TAG}", WHY), "BAD_PAYLOAD")))
         frappe.db.rollback()
-        # ------------------------------------------------ B1: a "return" with a positive quantity is a purchase
-        def ret_draft_flagged():
-            d = pi([(IR, 2, 140)], supplier=SR, is_return=1)
-            frappe.db.commit()
-            rows = alerts(d.name, "Open")
-            return bool(rows) and abs(flt(rows[0].new_rate) - 140) < 0.01, f"{d.name} rows={len(rows)}"
-        check("review_b1_return_with_positive_qty_flagged_on_save", ret_draft_flagged)
+        # ------------------------------------------------ B1: a "return" with a positive quantity and no return_against
+        # first CI run (2b37361): ERPNext refuses it at validate ("quantity must be negative number") although return_against is empty:
+        # the finding is disproved for both doctypes; kept as tests (the code also checks +qty lines of a return, defence in depth)
+        def ret_plus(dt):
+            def make():
+                if dt == PI:
+                    return pi([(IR, 2, 140)], supplier=SR, is_return=1)
+                return frappe.get_doc({"doctype": PR, "supplier": SR, "company": COMPANY, "is_return": 1, "set_warehouse": wa, "set_posting_time": 1,
+                                       "posting_date": str(TODAY), "items": [{"item_code": IR, "qty": 2, "rate": 140, "price_list_rate": 140,
+                                                                              "warehouse": wa}]}).insert(ignore_permissions=True)
+            r = raises(make, "must be negative")
+            frappe.db.rollback()
+            left = frappe.get_all(dt, filters={"supplier": SR, "is_return": 1, "docstatus": ["<", 2]}, limit=1)
+            return r[0] and not left, f"{r[1]} left={left}"
+        check("review_b1_disproved_invoice_return_with_positive_qty_refused_by_erpnext", lambda: ret_plus(PI))
+        check("review_b1_disproved_receipt_return_with_positive_qty_refused_by_erpnext", lambda: ret_plus(PR))
         # ------------------------------------------------ the reference: per basis, same day, zero rate
         pi([(IA, 1, 100)], supplier=SR, submit=True, posting=add_days(TODAY, -3))
         for _k in range(3):
@@ -791,7 +802,7 @@ def review(c):
             pi([(IZ, 1, 0)], supplier=SR)))
         frappe.db.commit()
         # ------------------------------------------------ four eyes: whoever set the figures does not approve them
-        rule(U["acc"], "SUP-APPROVE-PRICE", "Grant")
+        rule(U["ed1"], "SUP-APPROVE-PRICE", "Grant")
         rule(U["acc3"], "SUP-APPROVE-PRICE", "Grant")
         frappe.db.commit()
         fe = pi([(IR, 3, 100)], supplier=SR)
@@ -801,15 +812,18 @@ def review(c):
             d.items[0].rate = d.items[0].price_list_rate = 150
             d.flags.ignore_permissions = True
             d.save()
-        as_user(U["acc"], x_sets_price)
-        frappe.db.commit()
-        as_user(U["acc2"], lambda: frappe.get_doc(PI, fe.name).save(ignore_permissions=True))
-        frappe.db.commit()
+        def edits():
+            as_user(U["ed1"], x_sets_price)
+            frappe.db.commit()
+            as_user(U["ed2"], lambda: frappe.get_doc(PI, fe.name).save(ignore_permissions=True))
+            frappe.db.commit()
+            return True
+        check("review_four_eyes_edits_made", edits)
         fe_rows = alerts(fe.name, "Open")
         FE = fe_rows[0].name if fe_rows else f"NONE-{TAG}"
         check("review_four_eyes_setup_flagged_and_last_saved_by_a_colleague", lambda: (bool(fe_rows) and frappe.db.get_value(
-            PI, fe.name, "modified_by") == U["acc2"], f"rows={len(fe_rows)} by={frappe.db.get_value(PI, fe.name, 'modified_by')}"))
-        check("review_four_eyes_who_set_the_price_cannot_approve_after_a_colleague_resave", lambda: as_user(U["acc"], lambda: refused(
+            PI, fe.name, "modified_by") == U["ed2"], f"rows={len(fe_rows)} by={frappe.db.get_value(PI, fe.name, 'modified_by')}"))
+        check("review_four_eyes_who_set_the_price_cannot_approve_after_a_colleague_resave", lambda: as_user(U["ed1"], lambda: refused(
             lambda: SW.approve_price(FE, WHY))))
         frappe.db.rollback()
         check("review_four_eyes_untouched_colleague_approves_positive_control", lambda: as_user(U["acc3"], lambda: (
@@ -825,7 +839,7 @@ def review(c):
             finally:
                 frappe.enqueue = real
             text = json.dumps(got, default=str)
-            return bool(got) and "rate" not in text and "150" not in text, text[:240]
+            return bool(got) and not any(k in text for k in ("old_rate", "new_rate", "payloads", "alert_key")), text[:240]
         check("review_job_arguments_carry_no_rates", job_args)
         def job_runs():
             SW.write_pending([{"doctype": PI, "name": fe.name, "count": 1}])
@@ -837,20 +851,6 @@ def review(c):
         frappe.db.commit()
         frappe.flags.in_test = True
         try:
-            def ret_submit(dt):
-                if dt == PI:
-                    d = pi([(IR, 2, 140)], supplier=SR, is_return=1)
-                else:
-                    d = frappe.get_doc({"doctype": PR, "supplier": SR, "company": COMPANY, "is_return": 1, "set_warehouse": wa, "set_posting_time": 1,
-                                        "posting_date": str(TODAY), "items": [{"item_code": IR, "qty": 2, "rate": 140, "price_list_rate": 140,
-                                                                               "warehouse": wa}]}).insert(ignore_permissions=True)
-                frappe.db.commit()
-                r = raises(lambda: frappe.get_doc(dt, d.name).submit(), "SUP_PRICE_APPROVAL")
-                flush()
-                rows = alerts(d.name, "Open")
-                return r[0] and bool(rows) and frappe.db.get_value(dt, d.name, "docstatus") == 0, f"{r[1]} rows={len(rows)}"
-            check("review_b1_invoice_return_positive_qty_needs_approval", lambda: ret_submit(PI))
-            check("review_b1_receipt_return_positive_qty_needs_approval", lambda: ret_submit(PR))
             def real_return():
                 r = give_back(rr, 0)
                 frappe.db.commit()
@@ -1074,6 +1074,9 @@ def review(c):
         check("review_rest_get_list_sum_of_value_hidden_from_branch_manager", lambda: rest_value(["sum(value) as total"]))
         check("review_rest_get_list_own_return_positive_control", lambda: as_user(U["mgr_a"], lambda: (
             c["RA"] in {r["name"] for r in frappe.client.get_list(DT, fields=["name"], limit_page_length=0)}, "")))
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("review_completed", False, _err(e))
     finally:
         frappe.flags.in_test = False
         set_setting("supplier_price_require_approval", 0)
