@@ -8,10 +8,12 @@ Done
   branch-scoped persons, Guest, D-036.
 - PARIS Settings fields `ssc_*` (permission level 1, defaults in install.ensure_settings_default, owner-only validate with reason / log / step-up).
 - Tests first: pure 41 tests (red commit b8829f9), runtime `tests/paris/f30_runtime_attacks.py`.
+- CI paris-features 48896578538 on 2a90c4e: green (f30 62/62, f1 13/13, f2 32/32, unit 240). Earlier red run 48895276540: 4 test assumptions (plain user is branch-scoped), fixed in the tests with a D-072 record.
 
 Left / not tested
 - F13 / F31 adapters (absent on this base) not run; only "غير متاح" is tested.
 - No other company in the runtime test; no desk page.
+- Open for Michael: open balance and claims are behind the margin permission (money view); a person outside the chain-wide roles (e.g. a purchase manager) cannot be given the scorecard (deny-by-default branch rule).
 
 Merge notes
 - `permission_rules.py` and `PARIS Permission Rule` are byte-identical copies from paris-f-cheques (also on F14 / F23): keep one copy at merge.
