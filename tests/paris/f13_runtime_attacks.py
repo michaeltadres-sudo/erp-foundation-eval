@@ -209,9 +209,12 @@ def run():
               and abs(flt(r.difference) - 10) < 0.01 and abs(flt(r.difference_percent) - 10) < 0.01 and abs(flt(r.qty_impact) - 70) < 0.01)
         return ok, str(rows)
     check("price_change_flagged_with_old_new_difference_qty_impact", flagged_p3)
-    check("flag_and_note_on_the_document", lambda: (lambda d: (d.paris_price_alert == 1 and "100" in (d.paris_price_alert_note or "")
-                                                               and "110" in (d.paris_price_alert_note or ""), d.paris_price_alert_note))(
-        frappe.get_doc(PI, p3.name)))
+    # D-072: was "the old and new price in the note on the document"; Michael's decision D-099 keeps the figures off the document (the note there
+    # carries no figure) and shows them through SW.price_note to the people the owner allows (SUP-PRICE-NOTE). Same figures checked, read there.
+    check("flag_and_note_on_the_document", lambda: (lambda d, n: (d.paris_price_alert == 1 and bool(d.paris_price_alert_note)
+                                                                  and not any(ch.isdigit() for ch in d.paris_price_alert_note)
+                                                                  and "100" in n and "110" in n, f"{d.paris_price_alert_note} / {n}"))(
+        frappe.get_doc(PI, p3.name), SW.price_note(PI, p3.name)["note"]))
     frappe.db.commit()
     def never_blocks():
         p3.reload()
@@ -947,11 +950,62 @@ def review(c):
             flush()
             check("review_bulk_submit_clean_invoice_positive_control", lambda: (lambda f: (frappe.db.get_value(PI, bk_clean.name, "docstatus") == 1,
                                                                                             f"failed={f}"))(bulk(bk_clean.name)))
-            # open question for Michael: the note on the document is readable by whoever reads the document (proven, not changed)
-            def stock_user_reads_note():
-                d = as_user(U["stk"], lambda: frappe.client.get(PR, pu_flagged.name))
-                return bool(d.get("paris_price_alert_note")), "readable" if d.get("paris_price_alert_note") else "not readable"
-            check("review_open_question_stock_user_reads_the_price_note_today", stock_user_reads_note)
+            # D-072: this check proved the old open question (a Stock User read the old price in the note on the document). Michael decided (D-099):
+            # the old / new price is shown only to people allowed to see cost, by the owner's D-097 rule SUP-PRICE-NOTE. It now proves the refusal.
+            PFN = pu_flagged.name
+            def has_figure(v):
+                return any(ch.isdigit() for ch in str(v or ""))
+            def stock_user_refused_note():
+                d = as_user(U["stk"], lambda: frappe.client.get(PR, PFN))
+                r = as_user(U["stk"], lambda: refused(lambda: SW.price_note(PR, PFN), "PRICE_NOTE"))
+                return (d.get("paris_price_alert") == 1 and bool(d.get("paris_price_alert_note")) and not has_figure(d.get("paris_price_alert_note")) and r[0],
+                        f"field={d.get('paris_price_alert_note')} {r[1]}")
+            check("review_open_question_stock_user_reads_the_price_note_today", stock_user_refused_note)
+            def note_of(user):
+                return as_user(user, lambda: SW.price_note(PR, PFN)["note"])
+            check("d099_owner_sees_the_price_note", lambda: (lambda n: ("100" in n and "160" in n, n))(note_of(OWNER)))
+            check("d099_cost_reader_sees_the_price_note_by_default", lambda: (lambda n: ("100" in n and "160" in n, n))(note_of(U["pu"])))
+            # the stored values: the document field, its Version rows and its list / report routes hold no figure (so no route can show one)
+            check("d099_stored_field_holds_no_figure", lambda: (lambda v: (bool(v) and not any(ch.isdigit() for ch in v), v))(
+                frappe.db.get_value(PR, PFN, "paris_price_alert_note")))
+            def version_notes():
+                vals = []
+                for x in frappe.get_all("Version", filters={"ref_doctype": PR, "docname": PFN}, fields=["data"]):
+                    for ch in (json.loads(x.data or "{}").get("changed") or []):
+                        if ch and ch[0] == "paris_price_alert_note":
+                            vals += [ch[1], ch[2]]
+                return not any(has_figure(v) for v in vals), f"{len(vals)} note values in versions"
+            check("d099_version_rows_hold_no_figure", version_notes)
+            def stock_user_routes():
+                from frappe.desk.form.load import getdoc
+                from frappe.desk.reportview import get as rv_get
+                def run():
+                    getdoc(PR, PFN)
+                    a = frappe.response.docs
+                    b = frappe.get_list(PR, filters={"name": PFN}, fields=["name", "paris_price_alert_note"])
+                    frappe.local.form_dict = frappe._dict(doctype=PR, fields=json.dumps(["paris_price_alert_note"]),
+                                                          filters=json.dumps({"name": PFN}))
+                    try:
+                        c = rv_get()
+                    finally:
+                        frappe.local.form_dict = frappe._dict()
+                    return a, b, c
+                a, b, c = as_user(U["stk"], run)
+                notes = ([x.get("paris_price_alert_note") for x in a if x.get("name") == PFN] + [x.get("paris_price_alert_note") for x in b]
+                         + [r[list((c or {}).get("keys") or []).index("paris_price_alert_note")] for r in ((c or {}).get("values") or [])])
+                return len(notes) >= 3 and all(n and not has_figure(n) for n in notes), f"{len(notes)} notes"
+            check("d099_stock_user_routes_show_no_figure", stock_user_routes)
+            rule(U["pu"], "SUP-PRICE-NOTE", "Block")
+            check("d099_block_rule_hides_the_note_from_a_cost_reader", lambda: as_user(U["pu"], lambda: refused(lambda: SW.price_note(PR, PFN), "PRICE_NOTE")))
+            rule(U["stk"], "SUP-PRICE-NOTE", "Grant")
+            check("d099_grant_rule_shows_the_note_to_a_named_stock_user", lambda: (lambda n: ("100" in n and "160" in n, n))(note_of(U["stk"])))
+            rule(U["cashier"], "SUP-PRICE-NOTE", "Grant")
+            rule(U["mgr_a"], "SUP-PRICE-NOTE", "Grant")
+            check("d099_grant_to_a_cashier_still_refused", lambda: as_user(U["cashier"], lambda: refused(lambda: SW.price_note(PR, PFN), "PRICE_NOTE")))
+            check("d099_grant_to_a_branch_manager_still_refused", lambda: as_user(U["mgr_a"], lambda: refused(lambda: SW.price_note(PR, PFN), "PRICE_NOTE")))
+            check("d099_viewer_flag_follows_the_rules", lambda: (SW.sees_price_note(U["stk"]) and not SW.sees_price_note(U["pu"])
+                                                                and not SW.sees_price_note(U["cashier"]) and SW.sees_price_note(U["accu"]), ""))
+            check("d099_only_purchase_documents", lambda: raises(lambda: SW.price_note("Sales Invoice", PFN), "BAD_DOCTYPE"))
         finally:
             frappe.flags.in_test = False
             set_setting("supplier_price_require_approval", 0)
