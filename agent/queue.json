@@ -198,7 +198,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 60,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -226,7 +225,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -254,8 +252,7 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 60,
    "ci": [
-    "paris-pos-api.yml",
-    "paris-audit.yml"
+    "paris-pos-api.yml"
    ],
    "status": "pending",
    "attempts": 0,
@@ -281,7 +278,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 100,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -309,7 +305,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 100,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -337,7 +332,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml"
    ],
    "status": "pending",
@@ -364,7 +358,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -392,7 +385,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -420,7 +412,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 100,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -448,7 +439,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -476,7 +466,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -504,7 +493,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -532,7 +520,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -560,7 +547,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -588,7 +574,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -616,7 +601,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -644,7 +628,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 100,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -672,7 +655,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -700,7 +682,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -728,7 +709,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -756,7 +736,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -784,7 +763,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -812,7 +790,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -840,7 +817,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -868,7 +844,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -896,7 +871,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -924,7 +898,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -952,7 +925,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -980,7 +952,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1008,7 +979,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1036,7 +1006,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1064,7 +1033,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1092,7 +1060,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1120,7 +1087,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1148,7 +1114,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1176,7 +1141,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1204,7 +1168,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
@@ -1232,7 +1195,6 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 80,
    "ci": [
-    "paris-audit.yml",
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],

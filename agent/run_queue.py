@@ -17,8 +17,8 @@ if not task: print("Queue empty"); out("ran", "no"); sys.exit(0)
 br = task["branch"]
 if task["id"].startswith("R"):
     import time
-    for _ in range(36):  # wait up to 3 h for this branch's CI to finish before reviewing
-        r = sh("gh", "run", "list", "-b", br, "-L", "20", "--json", "status", "--jq", '[.[]|select(.status!="completed")]|length', check=False)
+    for _ in range(15):  # D-092: wait up to 75 min for this branch's fast CI (paris-features, paris-erp, paris-pos-api); the 3 h paris-audit regression is not awaited (it runs before merge into paris-lab)
+        r = sh("gh", "run", "list", "-b", br, "-L", "20", "--json", "status,workflowName", "--jq", '[.[]|select(.status!="completed" and .workflowName!="paris-audit")]|length', check=False)
         if r.stdout.strip() in ("0", ""): break
         print("waiting for CI on", br, flush=True); time.sleep(300)
 assert br.startswith("paris-"), "test branches only"
@@ -29,7 +29,7 @@ sh("git", "fetch", "origin", br); sh("git", "worktree", "add", "work", f"origin/
 rules = (f"You are a PARIS ERP agent (decision D-076), task {task['id']}. Repository: ./ (branch {br}). Hard rules: commit and push ONLY to branch {br} "
          "(git push origin HEAD:" + br + "); never touch main or non-paris-* branches; no ERPNext core changes; fake data only; never print or write any secret "
          "or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "
-         "'Co-Authored-By: Claude <noreply@anthropic.com>'. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
+         "'Co-Authored-By: Claude <noreply@anthropic.com>'. You cannot edit .github/workflows (no permission): CI finds your tests by name instead (D-092): pure-Python tests in tests/paris/test_*.py run with pytest; tests that need a real site go in tests/paris/<taskid lower case>_runtime_attacks.py, are piped into `bench --site frontend console` (module level runs them), and print one line per check: CHECK <suite> <name>=PASS or =FAIL. The workflow paris-features runs both on every push; read its result with gh run list -b <branch>. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage, AssistantMessage, TextBlock
 async def go():
     opts = ClaudeAgentOptions(model=task["model"], max_turns=task["max_turns"], allowed_tools=task.get("tools",["Bash","Read","Edit","Write","Glob","Grep"]),
@@ -61,7 +61,7 @@ if ok and task["id"].startswith("R"):
     if verdict in ("FAIL", "PASS WITH FIXES") and rounds < 2:
         rel = files[-1].replace("work/", "")
         fix = {"id": f"X{task['id'][1:]}_{rounds+1}", "branch": br, "base": task["base"], "model": "claude-sonnet-5-5", "max_turns": 80,
-               "ci": ["paris-audit.yml", "paris-erp.yml", "paris-pos-api.yml"], "status": "pending", "attempts": 0, "cost_usd": 0, "round": rounds + 1,
+               "ci": ["paris-erp.yml", "paris-pos-api.yml"], "status": "pending", "attempts": 0, "cost_usd": 0, "round": rounds + 1,
                "task": f"Fix every BLOCKER and MAJOR (and MINOR where cheap) in {rel} on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."}
         rev = dict(task, id=f"{task['id']}r{rounds+1}", status="pending", attempts=0, cost_usd=0, round=rounds + 1,
                    task=task["task"].replace(os.path.basename(rel), os.path.basename(rel).replace(".md", f"_r{rounds+1}.md")) + f" This is re-review round {rounds+1}: also confirm each finding of {rel} is fixed.")
