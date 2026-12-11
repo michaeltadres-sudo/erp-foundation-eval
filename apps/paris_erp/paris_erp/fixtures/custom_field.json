@@ -348,5 +348,19 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "F11: Default = by the owner's wholesale group (PARIS Settings); Always / Never = this customer whatever his group. Only the owner changes it."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_statement_flag_reason",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_statement_flag_reason",
+  "fieldtype": "Small Text",
+  "label": "Reason for the monthly statement change (سبب تغيير كشف الحساب)",
+  "insert_after": "paris_monthly_statement",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "F11: the owner writes a new reason each time he changes Monthly statement (Default / Always / Never); it is logged."
  }
 ]

@@ -129,9 +129,9 @@
    "fieldname": "statements_enabled",
    "fieldtype": "Check",
    "label": "Monthly statements on (تشغيل كشوف الحساب)",
-   "default": "1",
+   "default": "0",
    "permlevel": 1,
-   "description": "F11 (D-083): on the chosen day a Draft batch of statements is made and the owner is alerted. Nothing is sent: the owner approves, then the WhatsApp messages wait (Pending)."
+   "description": "F11 (D-083): off until the owner switches it on. On the chosen day (or the first day after it, if the job missed it) a Draft batch of statements is made and the owner is alerted. Nothing is sent: the owner approves, then the WhatsApp messages wait (Pending)."
   },
   {
    "fieldname": "statement_day",
@@ -162,7 +162,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 18:00:00.000000",
+ "modified": "2026-12-11 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

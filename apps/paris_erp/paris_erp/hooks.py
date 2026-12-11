@@ -250,7 +250,8 @@ has_permission["PARIS Customer Statement"] = "paris_erp.statements.statement_per
 permission_query_conditions["PARIS Statement Batch"] = "paris_erp.statements.q_batch"
 has_permission["PARIS Statement Batch"] = "paris_erp.statements.batch_permission"
 permission_query_conditions["PARIS WhatsApp Message"] = ["paris_erp.branch.q_whatsapp", "paris_erp.statements.q_whatsapp"]
-has_permission["PARIS WhatsApp Message"] = ["paris_erp.branch.has_permission", "paris_erp.statements.whatsapp_permission"]
+# one hook (the branch rule first, then the statement rule): Frappe 16.60 runs every hook and refuses at the first falsy answer (None refuses too)
+has_permission["PARIS WhatsApp Message"] = "paris_erp.statements.whatsapp_permission"
 permission_query_conditions["File"] = ["paris_erp.branch.q_file", "paris_erp.statements.q_file"]
 has_permission["File"] = "paris_erp.statements.file_permission"
 for _ev in ("before_insert", "validate", "on_trash"):
@@ -259,6 +260,10 @@ for _ev in ("before_insert", "validate", "on_trash"):
 for _ev in ("before_insert", "validate", "on_trash", "before_rename"):
     _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
     doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_whatsapp"]
+# a DocShare opens a document past every has_permission hook: never on a statement, a batch, a statement message or their PDF files
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_share"]
 for _dt, _ev, _fn in (("PARIS Settings", "validate", "paris_erp.statements.validate_settings"), ("PARIS Settings", "on_update", "paris_erp.statements.on_update_settings"),
                       ("Customer", "validate", "paris_erp.statements.validate_customer")):
     _cur = doc_events.setdefault(_dt, {}).get(_ev)

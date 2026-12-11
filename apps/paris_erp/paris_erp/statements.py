@@ -17,6 +17,7 @@ owner is designated) see no statement, batch, PDF or statement message, at any r
 import hashlib
 import io
 from contextlib import contextmanager
+from urllib.parse import unquote
 
 import frappe
 from frappe import _
@@ -32,6 +33,7 @@ REASON_FIELD = "limit_change_reason"
 READ_TYPES = (None, "read", "select", "print", "email", "report", "export")
 SYNC_LIMIT = 25                    # more customers than this: the batch is made by a background job
 MAX_DAYS = 400                     # the longest period a statement covers
+FLAG_REASON = "paris_statement_flag_reason"
 LOCKED_MESSAGE_FIELDS = ("paris_statement", "paris_customer", "paris_attachment", "phone", "message", "status", "customer_name", "sales_invoice")
 
 
@@ -131,32 +133,50 @@ def batch_permission(doc, ptype=None, user=None, **kwargs):
     return ptype in READ_TYPES and _chain_viewer(user)
 
 
+# Frappe 16.60 (frappe.permissions.has_controller_permissions) runs EVERY has_permission hook of a doctype and refuses at the first falsy answer:
+# True means "no objection" (the next hook still runs), False refuses, and None REFUSES too. So each hook here answers an explicit True or False
+# (review Fable F11, B1: checked against Frappe's code and by the runtime tests b1_*).
 def q_whatsapp(user=None, doctype=None):
     """Statement messages only for the chain-wide statement readers (the other messages keep branch.q_whatsapp)."""
     return "" if _chain_viewer(user) else "ifnull(`tabPARIS WhatsApp Message`.`paris_statement`, '') = ''"
 
 
 def whatsapp_permission(doc, ptype=None, user=None, **kwargs):
-    if not doc.get("paris_statement"):
-        return True
-    return _chain_viewer(user)
+    """The one has_permission hook of PARIS WhatsApp Message: the branch rule first (paris_erp.branch.has_permission), then the statement rule
+    (a statement message is for the chain-wide statement readers only)."""
+    from paris_erp import branch as B
+
+    user = user or frappe.session.user
+    if not B.has_permission(doc, ptype=ptype, user=user):
+        return False
+    if doc.get("paris_statement") and not _chain_viewer(user):
+        return False
+    return True
 
 
 def _url_protected(url):
-    url = cstr(url)
-    if not url.startswith("/private/files/"):
+    """Whether a file address or a file name points at a statement PDF (or a statement message's copy of it), however it is written: double
+    slashes, "./" and "../", a query, %-encoding and upper case are resolved first and the file NAME is compared (review Fable F11, B2). Every
+    statement PDF is stored as statement-STM-<n>-<random>.pdf; a name of that shape is protected whether or not it exists."""
+    base = L.file_basename(url)
+    if not base.endswith(".pdf"):
         return False
-    return bool(frappe.db.exists(STM, {"pdf": url}) or frappe.db.exists(PWA, {"paris_attachment": url})
-                or frappe.db.exists("File", {"file_url": url, "attached_to_doctype": ["in", [STM, BATCH]]}))
+    if L.looks_like_statement_pdf(base):
+        return True
+    return bool(frappe.db.sql("""select 1 from `tabFile` f where lower(substring_index(f.file_url, '/', -1)) = %s
+        and (f.attached_to_doctype in ('PARIS Customer Statement', 'PARIS Statement Batch') or (f.attached_to_doctype = 'PARIS WhatsApp Message'
+             and f.attached_to_name in (select m.name from `tabPARIS WhatsApp Message` m where ifnull(m.paris_statement, '') != '')))
+        limit 1""", (base,))
+        or frappe.db.sql("select 1 from `tabPARIS Customer Statement` where lower(substring_index(pdf, '/', -1)) = %s limit 1", (base,)))
 
 
-def _file_kind(dt, name, url):
-    """What a File row belongs to: a statement / a batch / a statement message / a statement PDF's url; None for any other file."""
+def _file_kind(dt, name, url, file_name=None):
+    """What a File row belongs to: a statement / a batch / a statement message / a statement PDF's address or name; None for any other file."""
     if dt in (STM, BATCH):
         return dt
     if dt == PWA and name and frappe.db.get_value(PWA, name, "paris_statement"):
         return PWA
-    if _url_protected(url):
+    if _url_protected(url) or _url_protected(file_name):
         return "url"
     return None
 
@@ -180,7 +200,8 @@ def q_file(user=None, doctype=None):
 
 
 def file_permission(doc, ptype=None, user=None, **kwargs):
-    kind = _file_kind(doc.get("attached_to_doctype"), doc.get("attached_to_name"), doc.get("file_url"))
+    """No objection (True) for any other file: Frappe's own File rule (frappe.core.doctype.file.file.has_permission) runs after this hook."""
+    kind = _file_kind(doc.get("attached_to_doctype"), doc.get("attached_to_name"), doc.get("file_url"), doc.get("file_name"))
     if not kind:
         return True
     user = user or frappe.session.user
@@ -198,11 +219,11 @@ def guard_file(doc, method=None, *args, **kwargs):
     no other file is attached to a statement message, no statement PDF is moved to another document."""
     if _skip() or _is_writing():
         return
-    kinds = [_file_kind(doc.get("attached_to_doctype"), doc.get("attached_to_name"), doc.get("file_url"))]
+    kinds = [_file_kind(doc.get("attached_to_doctype"), doc.get("attached_to_name"), doc.get("file_url"), doc.get("file_name"))]
     if method == "validate" and not doc.is_new():
         old = doc.get_doc_before_save()
         if old is not None:
-            kinds.append(_file_kind(old.get("attached_to_doctype"), old.get("attached_to_name"), old.get("file_url")))
+            kinds.append(_file_kind(old.get("attached_to_doctype"), old.get("attached_to_name"), old.get("file_url"), old.get("file_name")))
     if any(kinds):
         _locked(_("File {0} ({1})").format(doc.name or doc.get("file_name") or "", method))
 
@@ -230,6 +251,20 @@ def guard_whatsapp(doc, method=None, *args, **kwargs):
         _locked(_("Statement message {0}: {1}").format(doc.name, method))
 
 
+def guard_share(doc, method=None, *args, **kwargs):
+    """DocShare: Frappe reads a share when the has_permission hooks refuse, so a share would open a statement past every rule here. A statement,
+    a batch, a statement message and their PDF files are never shared (Administrator included)."""
+    if _skip() or _is_writing():
+        return
+    dt, name = doc.get("share_doctype"), cstr(doc.get("share_name"))
+    hit = dt in (STM, BATCH) or (dt == PWA and bool(name) and bool(frappe.db.get_value(PWA, name, "paris_statement")))
+    if not hit and dt == "File" and name:
+        row = frappe.db.get_value("File", name, ["attached_to_doctype", "attached_to_name", "file_url", "file_name"], as_dict=True)
+        hit = bool(row) and bool(_file_kind(row.attached_to_doctype, row.attached_to_name, row.file_url, row.file_name))
+    if hit:
+        _locked(_("Sharing {0} {1}").format(dt, name))
+
+
 # ---------------------------------------------------------------- D-036 at every route (Frappe skips has_permission hooks for Administrator)
 def refuse_request(user, path, fd):
     from paris_erp import blind
@@ -242,21 +277,36 @@ def refuse_request(user, path, fd):
     if fd.get("parent") in (STM, BATCH):
         named.add(fd.get("parent"))
     refuse = bool(named & {STM, BATCH})
-    if not refuse and path.startswith("/private/files/"):
-        refuse = _url_protected(path.split("?")[0])
-    if not refuse and isinstance(fd.get("file_url"), str):
-        refuse = _url_protected(fd.get("file_url"))
+    if not refuse and L.norm_file_path(path).startswith(("/private/files/", "/files/")):
+        refuse = _url_protected(path)
+    for key in ("file_url", "file_name"):
+        if not refuse and isinstance(fd.get(key), str):
+            refuse = _url_protected(fd.get(key))
     if not refuse and "File" in named:
-        name = fd.get("name") or (path.rstrip("/").rsplit("/", 1)[-1] if path.startswith(("/api/resource/File/", "/api/v2/document/File/")) else None)
+        name = fd.get("name") or _name_in_path(path, "File")
         if isinstance(name, str) and name:
-            row = frappe.db.get_value("File", name, ["attached_to_doctype", "attached_to_name", "file_url"], as_dict=True)
-            refuse = bool(row) and bool(_file_kind(row.attached_to_doctype, row.attached_to_name, row.file_url))
-    if not refuse and PWA in named and isinstance(fd.get("name"), str):
-        refuse = bool(frappe.db.get_value(PWA, fd.get("name"), "paris_statement"))
+            row = frappe.db.get_value("File", name, ["attached_to_doctype", "attached_to_name", "file_url", "file_name"], as_dict=True)
+            refuse = bool(row) and bool(_file_kind(row.attached_to_doctype, row.attached_to_name, row.file_url, row.file_name))
+    if not refuse and PWA in named:
+        name = fd.get("name") or _name_in_path(path, PWA)          # by name in the form, or in the address (/api/resource/<doctype>/<name>)
+        if isinstance(name, str) and name:
+            refuse = bool(frappe.db.get_value(PWA, name, "paris_statement"))
     if refuse:
         frappe.local.message_log = []
         frappe.throw(_("[COMPANY_FIGURES] The customer statements are for the designated owner account and the accountants only (D-036)."),
                      frappe.PermissionError, title=_("PARIS statements"))
+
+
+def _name_in_path(path, doctype):
+    """The document name of a REST address of this doctype (/api/resource/, /api/v1/resource/, /api/v2/document/), %-encoding resolved."""
+    from paris_erp import blind
+
+    p = unquote(cstr(path)).split("?", 1)[0]
+    for prefix in blind.RESOURCE_PREFIXES:
+        head = f"{prefix}{doctype}/"
+        if p.startswith(head):
+            return p[len(head):].split("/", 1)[0] or None
+    return None
 
 
 def before_request():
@@ -269,7 +319,7 @@ def before_request():
         return
     path = getattr(request, "path", "") or ""
     fd = frappe.local.form_dict or {}
-    if path.startswith(("/api/", "/printview", "/app/", "/private/files/")) or fd.get("cmd"):
+    if L.norm_file_path(path).startswith(("/api/", "/printview", "/app/", "/private/files/", "/files/")) or fd.get("cmd"):
         refuse_request(user, path, fd)
 
 
@@ -351,11 +401,9 @@ def on_update_settings(doc, method=None):
 
 
 def validate_customer(doc, method=None):
-    """The customer's monthly statement flag (Default / Always / Never) is the owner's."""
-    from paris_erp import access_control as AC
+    """The customer's monthly statement flag (Default / Always / Never) is the owner's: his own session and step-up code, a new reason, logged."""
     from paris_erp import limits
-    from paris_erp import owner_guard
-    from paris_erp.owner import is_owner, owner_account
+    from paris_erp.owner import is_owner
 
     if _skip() or not doc.meta.has_field("paris_monthly_statement"):
         return
@@ -367,12 +415,17 @@ def validate_customer(doc, method=None):
         return
     if not is_owner(frappe.session.user):
         limits._refuse_owner(_("Changing the monthly statement flag of customer {0}").format(doc.name))
-    if owner_account() and AC.mode() == "enforce" and not owner_guard._console() and not AC._owner_himself():
-        AC._refuse_direct("AC-STEPUP", "change of a customer's monthly statement flag", why="owner session required")
+    _owner_session_check("change of a customer's monthly statement flag")       # his own session, and his step-up code (as for the settings)
     from paris_erp import audit_log
+    from paris_erp import reason as RQ
 
-    audit_log.log("statement_customer_flag", "Customer", doc.name, reason=f"monthly statement: {old} -> {new}",
-                    details={"before": {"paris_monthly_statement": old}, "after": {"paris_monthly_statement": new}})
+    reason = limits._fresh_reason(doc, FLAG_REASON, None if doc.is_new() else doc.get_doc_before_save())
+    if not reason:
+        frappe.throw(_("[REASON_REQUIRED] Changing the monthly statement of customer {0} is logged for the owner; write a new reason in the field "
+                       "{1}.").format(doc.name, FLAG_REASON), frappe.ValidationError, title=_("PARIS statements"))
+    RQ.check(reason, 10, _("Monthly statement flag"), "Customer", doc.name)
+    audit_log.log("statement_customer_flag", "Customer", doc.name, reason=reason,
+                  details={"before": {"paris_monthly_statement": old}, "after": {"paris_monthly_statement": new}})
 
 
 # ---------------------------------------------------------------- the ledger
@@ -380,9 +433,31 @@ def _company(company=None):
     company = company or frappe.db.get_single_value("Global Defaults", "default_company")
     if not company:
         company = frappe.db.get_value("Company", {}, "name", order_by="creation asc")
-    if not company or not frappe.db.exists("Company", company):
+    name = frappe.db.get_value("Company", company, "name") if company else None
+    if not name:
         frappe.throw(_("[BAD_PAYLOAD] No company for the statements."), frappe.ValidationError)
-    return company
+    return name
+
+
+def _company_for_user(company=None):
+    """generate_batch: the default company, or a company the user may act for (his User Permissions on Company); the owner acts for every company."""
+    from paris_erp.owner import is_owner
+
+    default = _company()
+    if not cstr(company).strip():
+        return default
+    user = frappe.session.user
+    allowed = frappe.get_all("User Permission", filters={"user": user, "allow": "Company"}, pluck="for_value")
+    if not L.company_allowed(company, default, allowed, is_owner(user)):
+        frappe.throw(_("[NOT_YOUR_COMPANY] {0}: you may make statements for the default company or a company you are allowed (User Permission) only.").format(
+            cstr(company)[:140]), frappe.PermissionError, title=_("PARIS statements"))
+    return _company(company)
+
+
+def _companies():
+    """The scheduler covers every company (the statements are on or off for the whole chain): the default company first."""
+    default = _company()
+    return [default] + [c for c in frappe.get_all("Company", pluck="name", order_by="name asc") if c != default]
 
 
 def _gl_rows(customer, company, to_date):
@@ -520,7 +595,7 @@ def _render_pdf(ctx):
                             + [f"{k}: {flt(f[k]):,.2f}" for k in L.FIGURES] + [f"overdue: {flt(ctx['overdue']):,.2f}"]
                             + [f"{ln['posting_date']} {ln['voucher_type']} {ln['voucher_no']} D {ln['debit']:,.2f} C {ln['credit']:,.2f} = {ln['balance']:,.2f}"
                                for ln in ctx.get("lines") or []])
-        source = f"PARIS plain page (HTML renderer unavailable: {type(exc).__name__})"
+        source = f"{L.FALLBACK_SOURCE} (HTML renderer unavailable: {type(exc).__name__})"
     detail, why = _psoa_pdf(ctx["customer"], ctx["customer_name"], ctx["company"], ctx["period_from"], ctx["period_to"])
     if detail:
         try:
@@ -604,7 +679,7 @@ def generate_batch(period_from=None, period_to=None, company=None):
     _chain_wide_only(_("customer statements"))
     frappe.has_permission(STM, "read", throw=True)
     f, t = _period(period_from, period_to)
-    company = _company(company)
+    company = _company_for_user(company)
     n = len(_chosen_customers(settings()))
     if n > SYNC_LIMIT:
         frappe.enqueue("paris_erp.statements.build_batch", queue="long", timeout=3600, period_from=str(f), period_to=str(t), via="Manual",
@@ -662,7 +737,7 @@ def _make_statement(batch, customer, rows, fig, od, company, currency, f, t, now
     ctx = {"customer": customer, "customer_name": cname, "company": company, "currency": currency, "period_from": f, "period_to": t, "figures": fig,
            "overdue": od, "lines": L.lines(rows, f, t, fig["opening"]), "generated_on": str(now)[:16]}
     pdf, source = _render_pdf(ctx)
-    main = _save_file(pdf, f"statement-{stm.name}.pdf", STM, stm.name, "pdf")
+    main = _save_file(pdf, L.pdf_file_name(stm.name), STM, stm.name, "pdf")
     sha = _sha(pdf)
     frappe.db.set_value(STM, stm.name, {"pdf": main.file_url, "pdf_file": main.name, "pdf_sha256": sha, "detail_source": source,
                                         "figures_hash": L.figures_hash(customer, f, t, fig, od, sha)}, update_modified=False)
@@ -712,11 +787,68 @@ def _owner_session_check(action):
             AC._refuse_direct("AC-STEPUP", action, why="step-up required")
 
 
+STM_FIELDS = ["name", "customer", "customer_name", "company", "period_from", "period_to", "pdf_file", "pdf_sha256", "figures_hash", "phone",
+              "message_text", "detail_source", "closing_balance", "overdue_amount"]
+
+
+def _customer_rows(stms):
+    """Each customer of the batch as he is NOW: disabled, his flag, his mobile number then and now, and whether his PDF can show his name."""
+    out = []
+    for s in stms:
+        c = frappe.db.get_value("Customer", s.customer, ["disabled", "paris_monthly_statement"], as_dict=True)
+        out.append({"name": s.name, "customer": s.customer, "customer_name": s.customer_name, "disabled": cint(c.disabled) if c else 1,
+                    "flag": (c.paris_monthly_statement if c else None) or "Default", "phone_then": cstr(s.phone), "phone_now": cstr(_phone(s.customer)),
+                    "pdf_arabic": L.pdf_unreadable(s.detail_source, [s.customer_name, s.customer, s.company])})
+    return out
+
+
+def _approval_problems(row, batch, stms, recompute=True):
+    """Everything that stops an approval: not a draft; another approved batch of the same company and period; a figure or a PDF that moved; a
+    customer disabled, marked Never or whose mobile number changed since the batch was made; a name the plain fallback PDF cannot show."""
+    if row.status != "Draft":
+        return ["NOT_DRAFT"], []
+    problems = [f"DUPLICATE:{d}" for d in frappe.get_all(BATCH, filters={"status": "Approved", "company": row.company, "period_from": row.period_from,
+                                                                          "period_to": row.period_to, "name": ["!=", batch]}, pluck="name")]
+    if recompute:
+        checks = []
+        for s in stms:
+            _rows, fig, od = _compute(s.customer, s.company, s.period_from, s.period_to)
+            checks.append({"name": s.name, "pdf_sha_now": _sha(_file_bytes(s.pdf_file)) if s.pdf_file else None, "pdf_sha_stored": s.pdf_sha256,
+                           "hash_now": L.figures_hash(s.customer, s.period_from, s.period_to, fig, od, s.pdf_sha256), "hash_stored": s.figures_hash})
+        problems += L.approval_problems(row.status, checks)
+    cust = _customer_rows(stms)
+    problems += L.customer_problems(cust) + [f"PDF_ARABIC:{c['name']}" for c in cust if c["pdf_arabic"]]
+    return problems, cust
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def approval_preview(batch):
+    """What the approver sees before he approves: each customer, his closing balance, his mobile number at generation and now (a changed number is
+    marked), and what would stop the approval. Reads only; the approval checks everything again."""
+    batch = cstr(batch)
+    _chain_wide_only(_("customer statements"))
+    frappe.has_permission(BATCH, "read", doc=batch, throw=True)
+    row = frappe.db.get_value(BATCH, batch, ["status", "company", "period_from", "period_to"], as_dict=True)
+    if not row:
+        frappe.throw(_("[BAD_PAYLOAD] No statement batch {0}.").format(batch), frappe.ValidationError)
+    stms = frappe.get_all(STM, filters={"batch": batch}, fields=STM_FIELDS, order_by="name asc")
+    problems, cust = _approval_problems(row, batch, stms, recompute=False)
+    by = {s.name: s for s in stms}
+    return {"batch": batch, "status": row.status, "problems": problems, "code": L.approval_code(problems) if problems else None,
+            "rows": [{"statement": c["name"], "customer": c["customer"], "customer_name": c["customer_name"],
+                      "closing_balance": flt(by[c["name"]].closing_balance), "overdue_amount": flt(by[c["name"]].overdue_amount),
+                      "phone_at_generation": c["phone_then"] or None, "phone_now": c["phone_now"] or None,
+                      "phone_changed": c["phone_then"] != c["phone_now"], "disabled": bool(c["disabled"]), "never": c["flag"] == "Never",
+                      "pdf_arabic": bool(c["pdf_arabic"])} for c in cust]}
+
+
 @frappe.whitelist(methods=["POST"])
 def approve_batch(batch, note=None):
-    """The owner (or a person he granted STM-APPROVE, never for a batch he made himself) approves a Draft batch: every figure and PDF is checked
-    again, then one PARIS WhatsApp Message per customer with a mobile number is queued (Pending; nothing is sent here)."""
+    """The owner (or a person he granted STM-APPROVE, never for a batch he made himself, always with a new reason) approves a Draft batch: every
+    figure, PDF and customer is checked again, then one PARIS WhatsApp Message per customer with a mobile number is queued (Pending; nothing is
+    sent here)."""
     from paris_erp import audit_log
+    from paris_erp import reason as RQ
     from paris_erp.owner import is_owner, same_user
 
     batch = cstr(batch)
@@ -729,27 +861,20 @@ def approve_batch(batch, note=None):
     elif not _viewer(user):
         frappe.throw(_("[NOT_ALLOWED] Approving statements needs the right to read them (STM-VIEW)."), frappe.PermissionError)
     frappe.has_permission(BATCH, "read", doc=batch, throw=True)
-    row = frappe.db.get_value(BATCH, batch, ["status", "generated_by", "period_from", "period_to"], as_dict=True, for_update=True)
+    row = frappe.db.get_value(BATCH, batch, ["status", "generated_by", "company", "period_from", "period_to"], as_dict=True, for_update=True)
     if not row:
         frappe.throw(_("[BAD_PAYLOAD] No statement batch {0}.").format(batch), frappe.ValidationError)
     if not owner and same_user(row.generated_by, user):
         frappe.throw(_("[FOUR_EYES] {0}: the person who made a batch does not approve it (the owner may).").format(batch), frappe.PermissionError,
                      title=_("PARIS statements"))
-    stms = frappe.get_all(STM, filters={"batch": batch}, fields=["name", "customer", "customer_name", "company", "period_from", "period_to", "pdf_file",
-                                                                  "pdf_sha256", "figures_hash", "phone", "message_text"], order_by="name asc")
-    checks, phone_moved = [], []
-    if row.status == "Draft":
-        for s in stms:
-            _rows, fig, od = _compute(s.customer, s.company, s.period_from, s.period_to)
-            checks.append({"name": s.name, "pdf_sha_now": _sha(_file_bytes(s.pdf_file)) if s.pdf_file else None, "pdf_sha_stored": s.pdf_sha256,
-                           "hash_now": L.figures_hash(s.customer, s.period_from, s.period_to, fig, od, s.pdf_sha256), "hash_stored": s.figures_hash})
-            if cstr(_phone(s.customer)) != cstr(s.phone):
-                phone_moved.append(f"STALE:{s.name} (mobile number changed)")
-    problems = L.approval_problems(row.status, checks) + phone_moved
+    note = cstr(note).strip()
+    if not owner:            # a person the owner granted: a real reason, new (not one he already gave today for another document), logged
+        RQ.check(note, 10, _("Approval of the statement batch {0}").format(batch), BATCH, batch)
+    stms = frappe.get_all(STM, filters={"batch": batch}, fields=STM_FIELDS, order_by="name asc")
+    problems, _cust = _approval_problems(row, batch, stms)
     if problems:
-        code = "NOT_DRAFT" if problems == ["NOT_DRAFT"] else ("STALE" if any(p.startswith("STALE") for p in problems) else "STATEMENT_CHANGED")
-        frappe.throw(_("[{0}] {1} cannot be approved: {2}. Make a new batch.").format(code, batch, ", ".join(problems)[:600]), frappe.ValidationError,
-                     title=_("PARIS statements"))
+        frappe.throw(_("[{0}] {1} cannot be approved: {2}. Fix the customer or make a new batch.").format(
+            L.approval_code(problems), batch, ", ".join(problems)[:600]), frappe.ValidationError, title=_("PARIS statements"))
     queued = []
     now = now_datetime()
     with _writing():
@@ -760,14 +885,14 @@ def approve_batch(batch, note=None):
                                     "paris_statement": s.name, "paris_customer": s.customer})
                 m.flags.ignore_permissions = m.flags.ignore_mandatory = True
                 m.insert()
-                f = _save_file(_file_bytes(s.pdf_file), f"statement-{s.name}.pdf", PWA, m.name, "paris_attachment")
+                f = _save_file(_file_bytes(s.pdf_file), L.pdf_file_name(s.name), PWA, m.name, "paris_attachment")
                 frappe.db.set_value(PWA, m.name, "paris_attachment", f.file_url, update_modified=False)
                 msg = m.name
                 queued.append(m.name)
             frappe.db.set_value(STM, s.name, {"status": "Approved", "whatsapp_message": msg}, update_modified=False)
-        frappe.db.set_value(BATCH, batch, {"status": "Approved", "approved_by": user, "approved_on": now, "approval_note": cstr(note)[:1000] or None,
+        frappe.db.set_value(BATCH, batch, {"status": "Approved", "approved_by": user, "approved_on": now, "approval_note": note[:1000] or None,
                                            "messages_queued": len(queued)}, update_modified=False)
-    audit_log.log("statement_batch_approved", BATCH, batch, reason=cstr(note)[:140] or "statement batch approved",
+    audit_log.log("statement_batch_approved", BATCH, batch, reason=note[:140] or "statement batch approved",
                   details={"statements": len(stms), "messages_queued": queued, "without_phone": [s.customer for s in stms if not s.phone],
                            "period": [str(row.period_from), str(row.period_to)], "by_owner": bool(owner)})
     return {"batch": batch, "status": "Approved", "messages_queued": len(queued), "without_phone": len(stms) - len(queued)}
@@ -780,13 +905,29 @@ def run_schedule(run_date=None):
 
     d = getdate(run_date or clock.today())
     s = settings()
-    if not L.should_run(d, s.day, s.enabled):
-        return {"batch": None, "reason": "off" if not cint(s.enabled) else "not the statement day"}
-    f, t = L.period_for(d, s.period)
-    company = _company()
-    if frappe.db.exists(BATCH, {"generated_via": "Scheduler", "period_from": f, "period_to": t, "company": company}):
-        return {"batch": None, "reason": "already made for this period"}
-    return build_batch(f, t, via="Scheduler", company=company, user="Administrator")
+    day = L.schedule_date(d, s.day, s.enabled)
+    if not day:
+        return {"batch": None, "reason": "off" if not cint(s.enabled) else "the statement day has not come yet this month"}
+    f, t = L.period_for(day, s.period)          # the period of the owner's day, also when a missed day is caught up later in the month
+    out = {"batch": None, "reason": "already made for this period", "period": [str(f), str(t)], "batches": []}
+    for company in _companies():
+        if frappe.db.exists(BATCH, {"period_from": f, "period_to": t, "company": company, "status": ["in", ["Draft", "Approved"]]}):
+            continue
+        frappe.db.savepoint("paris_stm_schedule")
+        try:
+            r = build_batch(f, t, via="Scheduler", company=company, user="Administrator")
+        except Exception as exc:  # noqa: BLE001  (one company's failure does not stop the others; the owner sees it in the error log)
+            frappe.db.rollback(save_point="paris_stm_schedule")
+            frappe.log_error(title="paris_erp monthly statements", message=f"{company}: {cstr(exc)[:900]}")
+            continue
+        if r.get("batch"):
+            out["batches"].append(r["batch"])
+            if not out["batch"]:
+                out.update(r)
+                out.pop("reason", None)
+        elif not out["batch"]:
+            out["reason"] = r.get("reason")
+    return out
 
 
 def scheduled():

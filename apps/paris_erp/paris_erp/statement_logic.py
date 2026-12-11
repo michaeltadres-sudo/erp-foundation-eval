@@ -15,7 +15,10 @@ import datetime as _dt
 import hashlib
 import html as _html
 import json
+import posixpath
 import re
+import secrets
+from urllib.parse import unquote
 
 # D-097: the actions of this feature and their DEFAULT roles; the owner changes them per person (PARIS Permission Rule)
 ACTIONS = {
@@ -26,7 +29,7 @@ ACTIONS = {
 PERIODS = ("Previous month", "Previous 3 months", "Last 30 days")
 FLAGS = ("Default", "Always", "Never")
 MAX_DAY = 28
-DEFAULTS = {"statements_enabled": 1, "statement_day": 1, "statement_period": "Previous month"}
+DEFAULTS = {"statements_enabled": 0, "statement_day": 1, "statement_period": "Previous month"}   # OFF on a fresh install: the owner switches it on
 SETTING_FIELDS = ("statements_enabled", "statement_day", "statement_period", "statement_customer_group")
 FIGURES = ("opening", "invoices", "returns", "payments", "adjustments", "closing")
 KIND_AR = {"invoice": "فاتورة", "return": "مرتجع", "payment": "دفعة", "adjustment": "تسوية"}
@@ -53,6 +56,24 @@ def _kind(r):
     return "adjustment"
 
 
+def _cancelled(r):
+    """A cancelled document (ERPNext marks its rows and their reversal is_cancelled) is not in a statement."""
+    try:
+        return bool(int(r.get("is_cancelled") or 0))
+    except (TypeError, ValueError):
+        return False
+
+
+def _on(v):
+    """On / off of a setting: a blank, a missing or an unreadable value is OFF."""
+    if isinstance(v, (bool, int, float)):
+        return 1 if v else 0
+    try:
+        return 1 if int(float(str(v).strip())) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 def _check_period(period_from, period_to):
     f, t = _date(period_from), _date(period_to)
     if f > t:
@@ -64,6 +85,8 @@ def figures(rows, period_from, period_to):
     f, t = _check_period(period_from, period_to)
     out = dict.fromkeys(FIGURES, 0.0)
     for r in rows:
+        if _cancelled(r):
+            continue
         day = _date(r["posting_date"])
         if day > t:
             continue
@@ -97,6 +120,8 @@ def lines(rows, period_from, period_to, opening):
     f, t = _check_period(period_from, period_to)
     by = {}
     for r in rows:
+        if _cancelled(r):
+            continue
         day = _date(r["posting_date"])
         if day < f or day > t:
             continue
@@ -175,7 +200,16 @@ def period_for(run_date, kind):
 
 
 def should_run(today, day, enabled):
-    return bool(int(enabled or 0)) and _date(today).day == day_of_month(day)
+    return bool(_on(enabled)) and _date(today).day == day_of_month(day)
+
+
+def schedule_date(today, day, enabled):
+    """The owner's day of this month once it has come (a day the job missed is caught up on a later day of the same month); None before it or
+    when the statements are off. The period is computed from this date, so a catch-up makes the very batch of that day."""
+    if not _on(enabled):
+        return None
+    t, d = _date(today), day_of_month(day)
+    return _dt.date(t.year, t.month, d) if t.day >= d else None
 
 
 # ---------------------------------------------------------------- customers
@@ -258,6 +292,83 @@ def figures_hash(customer, period_from, period_to, fig, overdue_amount, pdf_sha)
 
 
 # ---------------------------------------------------------------- approval and settings
+def customer_problems(rows):
+    """At approval, each customer again: {name (the statement), disabled, flag, phone_then (at generation), phone_now}."""
+    out = []
+    for r in rows:
+        if int(r.get("disabled") or 0):
+            out.append(f"DISABLED:{r['name']}")
+        if (r.get("flag") or "Default") == "Never":
+            out.append(f"NEVER:{r['name']}")
+        if str(r.get("phone_then") or "") != str(r.get("phone_now") or ""):
+            out.append(f"PHONE_CHANGED:{r['name']}")
+    return out
+
+
+_CODES = (("NOT_DRAFT", "NOT_DRAFT"), ("DUPLICATE", "DUPLICATE"), ("STALE", "STALE"), ("PDF_CHANGED", "STATEMENT_CHANGED"),
+          ("NO_PDF", "STATEMENT_CHANGED"), ("EMPTY", "STATEMENT_CHANGED"), ("DISABLED", "CUSTOMER_CHANGED"), ("NEVER", "CUSTOMER_CHANGED"),
+          ("PHONE_CHANGED", "CUSTOMER_CHANGED"), ("PDF_ARABIC", "PDF_ARABIC"))
+
+
+def approval_code(problems):
+    """The code of a refused approval: the first cause in this order (a refusal lists every problem)."""
+    for prefix, code in _CODES:
+        if any(p == prefix or p.startswith(prefix + ":") for p in problems):
+            return code
+    return "STATEMENT_CHANGED"
+
+
+# ---------------------------------------------------------------- the PDF files
+FALLBACK_SOURCE = "PARIS plain page"          # the one-page Latin PDF made when the HTML renderer (wkhtmltopdf) is unavailable
+PDF_PREFIX = "statement-stm-"
+
+
+def latin1_unsafe(texts):
+    for t in texts:
+        try:
+            str(t or "").encode("latin-1")
+        except UnicodeEncodeError:
+            return True
+    return False
+
+
+def pdf_unreadable(source, texts):
+    """True when the PDF is the plain fallback page and a name in it cannot be written in it (Arabic shows as '?')."""
+    return str(source or "").startswith(FALLBACK_SOURCE) and latin1_unsafe(texts)
+
+
+def pdf_file_name(statement_name):
+    """The stored name of a statement PDF: a random part, so its address cannot be guessed from the statement number."""
+    return f"statement-{statement_name}-{secrets.token_hex(8)}.pdf"
+
+
+def norm_file_path(v):
+    """A file address as the server resolves it: no query, decoded, slashes collapsed, '.' and '..' resolved, lower case."""
+    s = unquote(str(v or "")).split("?", 1)[0].split("#", 1)[0].replace("\\", "/")
+    s = re.sub(r"/+", "/", s.strip())
+    return posixpath.normpath(s).lower() if s else ""
+
+
+def file_basename(v):
+    n = norm_file_path(v)
+    return posixpath.basename(n) if n not in ("", ".", "/") else ""
+
+
+def looks_like_statement_pdf(v):
+    b = file_basename(v)
+    return b.startswith(PDF_PREFIX) and b.endswith(".pdf")
+
+
+def company_allowed(company, default, allowed, owner):
+    """generate_batch: the owner acts for every company; anybody else for the default company or a company of his User Permissions only."""
+    c = str(company or "").strip().casefold()
+    if not c:
+        return False
+    if owner:
+        return True
+    return c == str(default or "").strip().casefold() or c in {str(a or "").strip().casefold() for a in (allowed or [])}
+
+
 def approval_problems(batch_status, statements):
     if batch_status != "Draft":
         return ["NOT_DRAFT"]
@@ -276,7 +387,7 @@ def approval_problems(batch_status, statements):
 
 def _setting(field, v):
     if field == "statements_enabled":
-        return DEFAULTS[field] if v in (None, "") else (1 if int(float(v)) else 0)
+        return DEFAULTS[field] if v in (None, "") else _on(v)
     if field == "statement_day":
         try:
             return day_of_month(v)
