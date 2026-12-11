@@ -50,10 +50,17 @@ def settings():
 
 
 def _reader(user=None):
+    """D-097 (RB1 M4): the designated owner (and Administrator held by him) as before, plus anyone the owner granted a BKP-* capability (read through the one check, capabilities.has_capability)."""
+    from paris_erp.capabilities import has_capability
     from paris_erp.owner import is_owner
 
     user = user or frappe.session.user
-    return user == "Administrator" or is_owner(user)
+    if user == "Administrator" or is_owner(user):
+        return True
+    try:
+        return any(has_capability(user, c, {"doctype": SETTINGS}) for c in ("BKP-VIEW", "BKP-SETTINGS", "BKP-DOWNLOAD"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def query_conditions(user=None, doctype=None):
@@ -113,18 +120,26 @@ def alert(subject, detail=None, dedupe=None, audit=True):
             n.insert()
         except Exception as exc:  # noqa: BLE001
             frappe.log_error(title="paris_erp backup notification", message=cstr(exc)[:300])
+    queue_whatsapp(subject)
+    return True
+
+
+def queue_whatsapp(text):
+    """A PARIS WhatsApp Message row, Pending (nothing is sent until the sending service is decided)."""
+    from paris_erp.owner import owner_account
+
+    owner = owner_account()
     try:
         phone = ""
         if owner and owner != "UNRESOLVED":
             phone = cstr(frappe.db.get_value("User", owner, "mobile_no") or frappe.db.get_value("User", owner, "phone") or "")
-        m = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "status": "Pending", "phone": phone or "(no phone on file)", "customer_name": cstr(owner), "message": ("PARIS backup: " + cstr(subject))[:1000]})
+        m = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "status": "Pending", "phone": phone or "(no phone on file)", "customer_name": cstr(owner), "message": ("PARIS backup: " + cstr(text))[:1000]})
         m.flags.ignore_permissions = True
         m.flags.ignore_mandatory = True
         m.flags.ignore_links = True
         m.insert()
     except Exception as exc:  # noqa: BLE001  (the off-box channel does not exist yet: the queued row is what it will send)
         frappe.log_error(title="paris_erp backup message", message=cstr(exc)[:300])
-    return True
 
 
 def _refuse(action, why):
@@ -268,6 +283,8 @@ class DriveTarget:
         from googleapiclient.http import MediaIoBaseDownload
 
         f = self._find(name)
+        if not f:
+            raise FileNotFoundError("not on the Drive folder")
         with open(dest, "wb") as fh:
             dl = MediaIoBaseDownload(fh, self.svc.files().get_media(fileId=f["id"]))
             done = False
@@ -326,6 +343,21 @@ def _dump(tmp):
     return {k: v for k, v in p.items() if os.path.exists(v)}
 
 
+def _secrets_file(tmp):
+    """F3: the site's encryption_key goes INSIDE the sealed tar (only the owner's key or the drill key opens it), so a restored site can decrypt its stored secrets and 2FA seeds."""
+    try:
+        with open(frappe.get_site_path("site_config.json")) as fh:
+            conf = json.load(fh)
+    except Exception:  # noqa: BLE001
+        conf = {}
+    conf = {**conf, "encryption_key": conf.get("encryption_key") or frappe.conf.get("encryption_key")}
+    path = os.path.join(tmp, "secrets.json")
+    with open(path, "w") as fh:
+        fh.write(L.secrets_text(conf))
+    os.chmod(path, 0o600)
+    return path
+
+
 def _recipients(s):
     keys = []
     if not s["owner_public_key"]:
@@ -355,14 +387,16 @@ def run_backup(dump=None, target=None):
         with open(mfile, "w") as fh:
             json.dump({"before": before, "after": after}, fh)
         parts["metrics"] = mfile
+        parts["secrets"] = _secrets_file(tmp)
         tar = os.path.join(tmp, name + ".tar")
         with tarfile.open(tar, "w") as t:
             for part, path in sorted(parts.items()):
                 t.add(path, arcname=f"{part}__{os.path.basename(path)}")
         enc = os.path.join(tmp, name + ".enc")
-        sha = L.seal_file(tar, enc, keys)
+        created = cstr(frappe.utils.now_datetime())
+        sha = L.seal_file(tar, enc, keys, L.context(name, created))          # F1: the name and time are inside the MAC-covered header
         size = os.path.getsize(enc)
-        man = L.manifest(name, cstr(frappe.utils.now_datetime()), size, sha, list(parts), frappe.local.site)
+        man = L.manifest(name, created, size, sha, list(parts), frappe.local.site)
         mpath = os.path.join(tmp, name + ".json")
         with open(mpath, "w") as fh:
             fh.write(man)
@@ -376,6 +410,7 @@ def run_backup(dump=None, target=None):
         if L.sha256_file(chk) != sha:
             raise RuntimeError("the uploaded file does not match its checksum")
         _finish(run, "Success", size=size, sha256=sha, target=target.kind, detail=json.dumps({"parts": sorted(parts)}))
+        queue_whatsapp(f"backup OK {name} sha256 {sha} (keep this line: it is the only copy of the checksum that is not on the storage target)")
         frappe.db.set_single_value(SETTINGS, "last_attempt_date", clock.today())
         frappe.db.commit()  # nosemgrep: a finished backup is recorded at once
         prune(target)
@@ -399,9 +434,14 @@ def backups(target):
     for n in sorted(have):
         if n.endswith(".enc") and n[:-4] + ".json" in have:
             m = NAME_RE.match(n[:-4])
-            if m:
+            if m and L.name_belongs(n[:-4], frappe.local.site):
                 out.append((n[:-4], frappe.utils.get_datetime(f"{m.group(1)[:4]}-{m.group(1)[4:6]}-{m.group(1)[6:]} {m.group(2)[:2]}:{m.group(2)[2:4]}:{m.group(2)[4:]}")))
     return out
+
+
+def success_rows():
+    """The owner-only record of what was really written: name and SHA-256 of every successful backup (the copy an attacker on the storage target cannot change)."""
+    return frappe.get_all(RUN, filters={"kind": "Backup", "status": "Success"}, fields=["backup_name", "sha256"], limit_page_length=0)
 
 
 def prune(target=None):
@@ -432,14 +472,29 @@ class BenchDrillRunner:
         r = subprocess.run(["bench", *args], cwd=self.bench, capture_output=True, text=True, timeout=timeout)  # nosemgrep: fixed argument list, no shell
         return r.returncode, (r.stdout or "") + (r.stderr or "")
 
+    def _site_config(self, updates):
+        """Write keys into the throwaway site's own site_config.json (a file, not the command line)."""
+        path = os.path.join(self.bench, "sites", self.site, "site_config.json")
+        with open(path) as fh:
+            conf = json.load(fh)
+        conf.update(updates)
+        with open(path, "w") as fh:
+            json.dump(conf, fh)
+
     def run(self, parts):
         if not self.pw:
             raise RuntimeError("the drill has no database admin login configured (paris_backup_drill_db_root_password)")
         admin_pw = secrets.token_urlsafe(18)
         try:
+            # NOTE (RB1 M2): bench takes the database admin password only as an argument, so it is visible in the process list of this container while the drill runs (minutes).
             rc, out = self._bench("new-site", self.site, "--db-root-username", self.user, "--db-root-password", self.pw, "--admin-password", admin_pw, "--no-mariadb-socket")
             if rc:
                 raise RuntimeError("could not create the throwaway site")
+            conf = {"pause_scheduler": 1}          # M3: the copy of the real data must not run the shop's scheduled jobs
+            if "secrets" in parts:                 # F3: the backed-up encryption key, so the restored secrets can be decrypted
+                with open(parts["secrets"]) as fh:
+                    conf.update(L.read_secrets(fh.read()))
+            self._site_config(conf)
             args = ["--site", self.site, "--force", "restore", parts["db"], "--db-root-username", self.user, "--db-root-password", self.pw]
             if "public" in parts:
                 args += ["--with-public-files", parts["public"]]
@@ -458,6 +513,17 @@ class BenchDrillRunner:
             self._bench("drop-site", self.site, "--force", "--no-backup", "--db-root-username", self.user, "--db-root-password", self.pw)
 
 
+def _secret_ok():
+    """F3: a value the site stored ENCRYPTED (the drill key) still decrypts in the restored site and is the key it was made as (its public half is the one in the settings)."""
+    try:
+        from frappe.utils.password import get_decrypted_password
+
+        priv = L.decode_key(get_decrypted_password(SETTINGS, SETTINGS, "drill_key", raise_exception=False) or "")
+        return L.encode_key(L.public_from_private(priv)) == settings()["drill_public_key"]
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def drill_probe(pw=None):
     """Runs INSIDE the throwaway site (bench execute): the readings of the restored data and a real password check of the Administrator login."""
     m = metrics()
@@ -467,6 +533,7 @@ def drill_probe(pw=None):
         m["login_ok"] = bool(check_password("Administrator", pw))
     except Exception:  # noqa: BLE001
         m["login_ok"] = False
+    m["secret_ok"] = _secret_ok()
     print("PARIS_DRILL_PROBE " + json.dumps(m))
     return m
 
@@ -490,13 +557,16 @@ def run_drill(runner=None, target=None):
         target.get(name + ".json", man)
         with open(man) as fh:
             mtext = fh.read()
-        if not L.verify_manifest(enc, mtext):
-            raise RuntimeError("the backup does not match its stored checksum (changed or damaged)")
+        if not L.verify_manifest(enc, mtext, name):
+            raise RuntimeError("the backup does not match its stored checksum (changed, damaged or swapped)")
+        # F1: the manifest sits on the target, so it proves nothing against someone who can write there. Only the owner-only Run row counts.
+        if not L.trusted(success_rows(), name, L.sha256_file(enc)):
+            raise RuntimeError("the newest backup file does not match the checksum recorded when it was made (replaced, forged or an old backup renamed)")
         from frappe.utils.password import get_decrypted_password
 
         priv = L.decode_key(get_decrypted_password(SETTINGS, SETTINGS, "drill_key", raise_exception=False) or "")
         tar = os.path.join(tmp, "b.tar")
-        L.open_file(enc, tar, priv)
+        L.open_file(enc, tar, priv, expect_name=name)
         ex = os.path.join(tmp, "x")
         os.mkdir(ex)
         with tarfile.open(tar) as t:
@@ -581,11 +651,11 @@ def status_card():
     _need("BKP-VIEW", "Reading the backup status")          # first: a refused attempt is logged and alerted before the plain permission error
     frappe.has_permission(SETTINGS, "read", throw=True)
     s = settings()
-    b = frappe.db.sql("select name, finished_at, size, backup_name from `tabPARIS Backup Run` where kind='Backup' and status='Success' order by finished_at desc limit 1", as_dict=True)
+    b = frappe.db.sql("select name, finished_at, size, backup_name, sha256 from `tabPARIS Backup Run` where kind='Backup' and status='Success' order by finished_at desc limit 1", as_dict=True)
     d = frappe.db.sql("select finished_at, status, error, backup_name from `tabPARIS Backup Run` where kind='Drill' and status in ('Success','Failed') order by finished_at desc limit 1", as_dict=True)
     now = clock.now()
     return {"enabled": s["enabled"], "run_time": s["run_time"], "target": s["target_type"], "job": job_state(),
-            "last_success": b[0].finished_at if b else None, "last_size": b[0].size if b else None, "last_backup": b[0].backup_name if b else None,
+            "last_success": b[0].finished_at if b else None, "last_size": b[0].size if b else None, "last_backup": b[0].backup_name if b else None, "last_sha256": b[0].sha256 if b else None,
             "late": bool(s["enabled"] and L.is_late(b[0].finished_at if b else None, now)),
             "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL", "error": d[0].error} if d else None),
             "retention": [s["keep_daily"], s["keep_weekly"], s["keep_monthly"]]}
@@ -606,6 +676,10 @@ def download_backup(name=None):
     try:
         p = os.path.join(tmp, name + ".enc")
         target.get(name + ".enc", p)
+        if not L.trusted(success_rows(), name, L.sha256_file(p)):          # F1: only a file that matches what the job recorded is handed out as a backup
+            alert(f"Download of {name} refused: the file on the storage target does not match the checksum recorded when it was made", detail=name, dedupe="download_untrusted:" + name)
+            frappe.db.commit()  # nosemgrep: the alert must survive the refusal
+            frappe.throw(_("[BACKUP_TAMPERED] This file does not match its recorded checksum."), frappe.ValidationError)
         with open(p, "rb") as fh:
             data = fh.read()
     finally:
@@ -615,7 +689,7 @@ def download_backup(name=None):
 
 
 def new_owner_key():
-    """BENCH, at go-live, on the OWNER'S own device: makes the owner's key pair. Returns (private key text, public key text, share for the owner, share for the second person).
+    """BENCH at go-live (RB1 M7: it needs a bench; for the owner's own machine use `python3 -I backup_logic.py keygen`, no Frappe needed): makes the owner's key pair. Returns (private key text, public key text, share for the owner, share for the second person).
     The private key is shown once to the owner, is never stored here, and only the public key goes into the settings. The shares are 2-of-2: both are needed to rebuild it."""
     if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
         raise frappe.PermissionError("new_owner_key is for the bench console only")

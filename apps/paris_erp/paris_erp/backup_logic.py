@@ -4,7 +4,8 @@ Encryption = a "sealed box" with the Python standard library only (the unit CI j
   - the OWNER holds a private key (32 bytes, X25519). The site holds only the PUBLIC key, so the daily job can encrypt but can never read an old backup back.
   - per backup: a fresh ephemeral X25519 key; shared secret -> two subkeys (HKDF-SHA256 style, HMAC): one for the stream cipher, one for the MAC.
   - stream cipher: SHAKE-256 as a keyed XOF, one block per chunk (key || nonce || chunk index); encrypt-then-MAC with HMAC-SHA256 over header + all ciphertext.
-  - file = MAGIC | ephemeral public key (32) | nonce (16) | chunk size (4) | ciphertext | MAC (32). A flipped bit anywhere fails the MAC BEFORE any plaintext is returned.
+  - file = MAGIC | recipient blocks | nonce (16) | chunk size (4) | context length (2) | context (JSON: backup name + creation time, RB1 F1) | ciphertext | MAC (32). The MAC covers the context,
+    so an old backup renamed to a newer name, or a date changed in the header, is refused on open. A flipped bit anywhere fails the MAC BEFORE any plaintext is returned.
   - the checksum stored with each backup is SHA-256 of the whole encrypted file (checked first, cheaply, without any key).
 The X25519 here is RFC 7748 in pure Python (not constant-time): it is used once per backup on the site (ephemeral key) and on the owner's own machine to open one. Tested against
 the RFC 7748 vectors. The same file can be sealed to more than one recipient (the owner AND the site's drill key): each recipient gets his own small wrapped header.
@@ -15,10 +16,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import struct
 
-MAGIC = b"PARISBK1"
+MAGIC = b"PARISBK2"
 CHUNK = 1 << 20
 P = 2**255 - 19
 A24 = 121665
@@ -140,13 +142,20 @@ class WrongKey(Exception):
     """No recipient block opens with this key."""
 
 
-def seal_file(src, dst, recipients):
-    """Encrypt src -> dst for the public keys in `recipients` (at least one). Returns the SHA-256 hex of the encrypted file."""
+def context(name, created):
+    """The name and creation time bound into the MAC-covered header (RB1 F1)."""
+    return json.dumps({"name": name, "created": created}, sort_keys=True).encode()
+
+
+def seal_file(src, dst, recipients, ctx=b""):
+    """Encrypt src -> dst for the public keys in `recipients` (at least one). `ctx` (see context()) is bound into the MAC-covered header. Returns the SHA-256 hex of the encrypted file."""
     if not recipients:
         raise ValueError("at least one recipient key")
+    if len(ctx) > 4096:
+        raise ValueError("context too long")
     master, nonce = secrets.token_bytes(32), secrets.token_bytes(16)
     ekey, mkey = (hmac.new(master, lab, hashlib.sha256).digest() for lab in (b"enc", b"mac"))
-    header = MAGIC + bytes([len(recipients)]) + b"".join(_wrap_master(master, r) for r in recipients) + nonce + struct.pack("<I", CHUNK)
+    header = MAGIC + bytes([len(recipients)]) + b"".join(_wrap_master(master, r) for r in recipients) + nonce + struct.pack("<I", CHUNK) + struct.pack("<H", len(ctx)) + ctx
     mac, total = hmac.new(mkey, header, hashlib.sha256), hashlib.sha256()
     with open(src, "rb") as fi, open(dst, "wb") as fo:
         fo.write(header)
@@ -175,23 +184,47 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def open_file(src, dst, priv):
-    """Decrypt src -> dst with the private key. The MAC is verified over the whole file FIRST; on any failure nothing is written to dst."""
+def _parse_header(fi, size):
+    head = fi.read(9)
+    if len(head) < 9 or head[:8] != MAGIC:
+        raise IntegrityError("not a PARIS backup")
+    n = head[8]
+    base = 9 + 96 * n + 16 + 4
+    if n < 1 or size < base + 2 + 32:
+        raise IntegrityError("truncated")
+    fi.seek(0)
+    pre = fi.read(base + 2)
+    clen = struct.unpack("<H", pre[-2:])[0]
+    if size < base + 2 + clen + 32:
+        raise IntegrityError("truncated")
+    header = pre + fi.read(clen)
+    blocks = [header[9 + 96 * i:9 + 96 * (i + 1)] for i in range(n)]
+    nonce, chunk = header[9 + 96 * n:9 + 96 * n + 16], struct.unpack("<I", header[base - 4:base])[0]
+    if chunk != CHUNK:
+        raise IntegrityError("bad header")
+    return header, blocks, nonce, header[base + 2:]
+
+
+def _ctx_dict(raw):
+    try:
+        return json.loads(raw.decode()) if raw else {}
+    except ValueError:
+        raise IntegrityError("bad header") from None
+
+
+def read_context(path):
+    """The (UNVERIFIED until open_file checks the MAC) name/time bound in the header of an encrypted backup."""
+    with open(path, "rb") as fi:
+        return _ctx_dict(_parse_header(fi, os.path.getsize(path))[3])
+
+
+def open_file(src, dst, priv, expect_name=None):
+    """Decrypt src -> dst with the private key. The MAC is verified over the whole file FIRST; on any failure nothing is written to dst.
+    `expect_name`: the backup name it must have been made under (checked after the MAC): an old backup renamed as a newer one is refused (RB1 F1). Returns the bound context."""
     size = os.path.getsize(src)
     with open(src, "rb") as fi:
-        head = fi.read(9)
-        if len(head) < 9 or head[:8] != MAGIC:
-            raise IntegrityError("not a PARIS backup")
-        n = head[8]
-        hlen = 9 + 96 * n + 16 + 4
-        if n < 1 or size < hlen + 32:
-            raise IntegrityError("truncated")
-        fi.seek(0)
-        header = fi.read(hlen)
-        blocks = [header[9 + 96 * i:9 + 96 * (i + 1)] for i in range(n)]
-        nonce, chunk = header[9 + 96 * n:9 + 96 * n + 16], struct.unpack("<I", header[-4:])[0]
-        if chunk != CHUNK:
-            raise IntegrityError("bad header")
+        header, blocks, nonce, craw = _parse_header(fi, size)
+        hlen = len(header)
         master = next((m for m in (_unwrap_master(b, priv) for b in blocks) if m), None)
         if master is None:
             raise WrongKey("this key does not open the backup")
@@ -203,6 +236,9 @@ def open_file(src, dst, priv):
             left -= len(b)
         if not hmac.compare_digest(mac.digest(), fi.read(32)):
             raise IntegrityError("checksum/MAC mismatch: the backup was changed or damaged")
+        ctx = _ctx_dict(craw)
+        if expect_name is not None and ctx.get("name") != expect_name:
+            raise IntegrityError("this file was made as a different backup than the name it carries (renamed or swapped)")
         fi.seek(hlen)
         left, idx, tmp = size - hlen - 32, 0, dst + ".part"
         try:
@@ -216,14 +252,20 @@ def open_file(src, dst, priv):
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+        return ctx
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ manifest and secrets in the config
 SECRET_HINTS = ("password", "secret", "key", "token", "pwd", "passwd", "credential", "private")
 
 
+CRED_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/\s@]*:[^/\s@]+@")
+
+
 def redact_config(conf):
-    """The site config WITHOUT secrets in clear: every value whose name looks secret (at any depth) becomes "<redacted>"."""
+    """The site config WITHOUT secrets in clear: every value whose name looks secret (at any depth), and every value that is a URL with a password in it (redis://:pw@host), becomes "<redacted>"."""
+    if isinstance(conf, str) and CRED_URL.match(conf):
+        return "<redacted>"
     if isinstance(conf, dict):
         return {k: ("<redacted>" if any(h in str(k).lower() for h in SECRET_HINTS) else redact_config(v)) for k, v in conf.items()}
     if isinstance(conf, list):
@@ -235,9 +277,37 @@ def manifest(name, created, size, sha256, parts, site):
     return json.dumps({"name": name, "created": created, "size": size, "sha256": sha256, "parts": sorted(parts), "site": site, "format": "PARISBK1"}, sort_keys=True)
 
 
-def verify_manifest(path_file, manifest_text):
+def verify_manifest(path_file, manifest_text, name=None):
+    """The file matches its manifest. With `name` the manifest must also be the one of THAT backup (a manifest copied from another backup is refused, RB1 F1)."""
     m = json.loads(manifest_text)
+    if name is not None and m.get("name") != name:
+        return False
     return sha256_file(path_file) == m.get("sha256") and os.path.getsize(path_file) == m.get("size")
+
+
+def trusted(success_rows, name, sha256):
+    """RB1 F1: the ONLY trusted copy of a backup's checksum is the owner-only PARIS Backup Run row (an attacker on the storage target cannot change it). A file is accepted only if a
+    Success row has this very name AND this very SHA-256. `success_rows`: dicts with backup_name and sha256."""
+    return any(r.get("backup_name") == name and sha256 and r.get("sha256") == sha256 for r in success_rows)
+
+
+def name_belongs(name, site):
+    """M6: `name` is a backup of exactly this site (paris-<site>-YYYYMMDD-HHMMSS)."""
+    prefix = "paris-" + re.sub(r"[^A-Za-z0-9._-]", "-", site)[:80] + "-"
+    return name.startswith(prefix) and re.fullmatch(r"\d{8}-\d{6}", name[len(prefix):]) is not None
+
+
+# F3: the encryption key travels INSIDE the sealed tar (only the owner's key or the drill key opens it) so a restored site can decrypt its own stored secrets and 2FA seeds.
+SECRET_PARTS = ("encryption_key",)
+
+
+def secrets_text(conf):
+    return json.dumps({k: conf[k] for k in SECRET_PARTS if conf.get(k)}, sort_keys=True)
+
+
+def read_secrets(text):
+    d = json.loads(text or "{}")
+    return {k: d[k] for k in SECRET_PARTS if isinstance(d.get(k), str) and d[k]}
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ retention
@@ -310,4 +380,38 @@ def drill_checks(before, restored, after=None):
         bad.append("stock_balance")
     if not restored.get("login_ok"):
         bad.append("login")
+    if not restored.get("secret_ok"):          # RB1 F3: a known encrypted value must decrypt in the restored site
+        bad.append("secret")
     return (not bad), bad
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ the owner's own machine (RB1 M7): no Frappe needed
+def _cli(argv):
+    """python3 -I backup_logic.py keygen            -> prints the public key, the private key and the two shares (write them down; nothing is stored)
+    python3 -I backup_logic.py open FILE.enc OUT.tar [BACKUP-NAME]   -> asks for the private key (typed, never on the command line) and opens the backup
+    With BACKUP-NAME the file must have been made under exactly that name (the name from the PARIS Backup Run record / the owner's daily checksum message)."""
+    import getpass
+
+    if argv[:1] == ["keygen"]:
+        priv, pub = generate_keypair()
+        a, b = split_key(priv)
+        print("PUBLIC key (goes into the site's backup settings):", encode_key(pub))
+        print("PRIVATE key (the owner keeps it, never on the site):", encode_key(priv))
+        print("SHARE 1 (owner):", encode_key(a))
+        print("SHARE 2 (second trusted person):", encode_key(b))
+        return 0
+    if argv[:1] == ["open"] and len(argv) in (3, 4):
+        text = getpass.getpass("private key (or 'share1 share2'): ").split()
+        priv = decode_key(text[0]) if len(text) == 1 else join_key(decode_key(text[0]), decode_key(text[1]))
+        print("SHA-256 of the file (compare with the owner's checksum message):", sha256_file(argv[1]))
+        ctx = open_file(argv[1], argv[2], priv, expect_name=argv[3] if len(argv) == 4 else None)
+        print("opened:", ctx)
+        return 0
+    print(_cli.__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(_cli(sys.argv[1:]))

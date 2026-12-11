@@ -191,7 +191,8 @@ def test_lateness_and_due():
 
 def test_drill_checks():
     live = {"doc_counts": {"Item": 5, "Sales Invoice": 3}, "gl_balance": 0.0, "stock_balance": 100.5}
-    good = {"doc_counts": {"Item": 5, "Sales Invoice": 3}, "gl_balance": 0.0, "stock_balance": 100.5, "login_ok": True}
+    # RB1 F3 (reason for this old-test edit): a restored site must also decrypt a known encrypted value, so the restored readings now carry secret_ok; nothing was loosened.
+    good = {"doc_counts": {"Item": 5, "Sales Invoice": 3}, "gl_balance": 0.0, "stock_balance": 100.5, "login_ok": True, "secret_ok": True}
     assert L.drill_checks(live, good) == (True, [])
     ok, bad = L.drill_checks(live, {**good, "doc_counts": {"Item": 4, "Sales Invoice": 3}, "login_ok": False, "stock_balance": 1})
     assert not ok and set(bad) == {"count:Item", "login", "stock_balance"}
@@ -202,7 +203,89 @@ def test_drill_checks():
 def test_drill_tolerates_posting_during_the_dump_but_not_loss():
     before = {"doc_counts": {"Sales Invoice": 3}, "stock_balance": 100.0}
     after = {"doc_counts": {"Sales Invoice": 4}, "stock_balance": 90.0}
-    r = {"doc_counts": {"Sales Invoice": 4}, "gl_balance": 0, "stock_balance": 95.0, "login_ok": True}
+    r = {"doc_counts": {"Sales Invoice": 4}, "gl_balance": 0, "stock_balance": 95.0, "login_ok": True, "secret_ok": True}      # RB1 F3: secret_ok added (see test_drill_checks)
     assert L.drill_checks(before, r, after)[0]
     assert not L.drill_checks(before, {**r, "doc_counts": {"Sales Invoice": 2}}, after)[0]
     assert not L.drill_checks(before, {**r, "doc_counts": {"Sales Invoice": 5}}, after)[0]
+
+
+# ---------------------------------------------------------------------------------------------------------------- RB1 round 1 (red first)
+CTX = L.context("paris-site-20261211-020000", "2026-12-11 02:00:00")
+
+
+def _sealed(tmp_path, ctx=CTX, data=b"real data" * 50):
+    src = tmp_path / "s.tar"
+    src.write_bytes(data)
+    priv, pub = L.generate_keypair()
+    enc = tmp_path / "e.enc"
+    sha = L.seal_file(str(src), str(enc), [pub], ctx)
+    return enc, sha, priv, pub
+
+
+def test_F1_header_binds_name_and_time_and_a_mismatch_is_refused(tmp_path):
+    enc, _, priv, _ = _sealed(tmp_path)
+    L.open_file(str(enc), str(tmp_path / "ok"), priv, expect_name="paris-site-20261211-020000")
+    out = tmp_path / "o"
+    with pytest.raises(L.IntegrityError):                   # an old backup copied/renamed to a newer name
+        L.open_file(str(enc), str(out), priv, expect_name="paris-site-20261215-020000")
+    assert not out.exists()
+    assert L.read_context(str(enc))["name"] == "paris-site-20261211-020000"
+
+
+def test_F1_changing_the_bound_name_inside_the_header_breaks_the_mac(tmp_path):
+    enc, _, priv, _ = _sealed(tmp_path)
+    b = bytearray(enc.read_bytes())
+    i = bytes(b).index(b"20261211")
+    b[i + 7] = ord("2")                                     # 20261212, a forged newer date
+    enc.write_bytes(bytes(b))
+    with pytest.raises(L.IntegrityError):
+        L.open_file(str(enc), str(tmp_path / "o"), priv)
+
+
+def test_F1_renamed_old_backup_and_forged_backup_are_not_trusted(tmp_path):
+    enc, sha, _, pub = _sealed(tmp_path)
+    rows = [{"backup_name": "paris-site-20261211-020000", "sha256": sha}]           # the owner-only Run rows (Success)
+    assert L.trusted(rows, "paris-site-20261211-020000", sha)
+    assert not L.trusted(rows, "paris-site-20261215-020000", sha)                    # same file under a newer name (rollback)
+    forged = tmp_path / "f.enc"
+    forged_src = tmp_path / "f.tar"
+    forged_src.write_bytes(b"attacker data")
+    fsha = L.seal_file(str(forged_src), str(forged), [pub], L.context("paris-site-20261211-020000", "2026-12-11 02:00:00"))   # anyone can seal to the public keys
+    assert not L.trusted(rows, "paris-site-20261211-020000", fsha)                   # but its SHA-256 is not the recorded one
+    assert not L.trusted([], "paris-site-20261211-020000", sha)
+
+
+def test_F1_manifest_name_mismatch_is_refused(tmp_path):
+    enc, sha, _, _ = _sealed(tmp_path)
+    m = L.manifest("paris-site-20261201-020000", "2026-12-01 02:00:00", enc.stat().st_size, sha, ["db"], "site")
+    assert L.verify_manifest(str(enc), m)                                            # old call without a name still works
+    assert L.verify_manifest(str(enc), m, name="paris-site-20261201-020000")
+    assert not L.verify_manifest(str(enc), m, name="paris-site-20261211-020000")
+
+
+def test_F3_secrets_part_and_drill_needs_a_decrypting_secret():
+    live = {"doc_counts": {"Item": 1}, "gl_balance": 0, "stock_balance": 0}
+    ok = {**live, "login_ok": True, "secret_ok": True}
+    assert L.drill_checks(live, ok) == (True, [])
+    bad = L.drill_checks(live, {**ok, "secret_ok": False})
+    assert bad == (False, ["secret"])
+    assert L.drill_checks(live, {k: v for k, v in ok.items() if k != "secret_ok"}) == (False, ["secret"])      # missing counts as failed
+
+
+def test_F3_secrets_text_roundtrip_keeps_the_encryption_key_only():
+    t = L.secrets_text({"encryption_key": "KEY123", "db_password": "nope", "other": 1})
+    assert L.read_secrets(t) == {"encryption_key": "KEY123"}
+    assert L.read_secrets("{}") == {}
+
+
+def test_M5_credential_urls_are_redacted_whatever_the_key_name():
+    conf = {"redis_cache": "redis://:hunter2@cache:6379", "broker": "amqp://user:pw9@host/vh", "plain": "redis://cache:6379", "db_host": "db"}
+    red = L.redact_config(conf)
+    assert "hunter2" not in repr(red) and "pw9" not in repr(red)
+    assert red["plain"] == "redis://cache:6379" and red["db_host"] == "db"
+
+
+def test_M6_a_site_only_sees_its_own_backups():
+    assert L.name_belongs("paris-a.example-20261211-020000", "a.example")
+    assert not L.name_belongs("paris-a-b-20261211-020000", "a")                     # another site whose name starts with ours
+    assert not L.name_belongs("paris-other-20261211-020000", "a.example")

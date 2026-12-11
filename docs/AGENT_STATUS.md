@@ -19,3 +19,12 @@ Left for the B1 fix round (then RB1 round 2):
 - F3: encryption_key is not in the backup, so every encrypted secret is lost on restore, including the 2FA OTP secrets (owner locked out of step-up). Seal it into the backup or keep it offline, and add a drill decrypt check.
 - F4: fix the 3 ruff errors.
 - Minor M1–M9: step-up HTTP test, root password in argv, scheduler on the throwaway site, D-097 grants have no effect, value-embedded secrets, prune across sites, docs wording, Drive get on a missing file, prefer library crypto.
+
+## B1 fix round for RB1 (D-093 round 1), 11 Dec 2026
+Done (red-first; unit tests in tests/paris/test_b1_backup.py 30 pass, whole tests/paris/test_*.py 128 pass, ruff E,F,W clean):
+- F1: name + time bound into the MAC-covered header (PARISBK2); drill and download accept only a file whose name AND SHA-256 match a Success Run row; manifest name must match; daily Pending WhatsApp line with the SHA-256 and `last_sha256` on the status card (the off-target copy). Optional signed manifest NOT done.
+- F2: real BenchDrillRunner run + one owner-key restore added to b1_runtime_attacks.py (CHECK b1 F2_*). Not yet seen green: read `gh run list -b paris-f-backup` (first suspects: `--no-mariadb-socket` on v16, `bench restore` migrate behaviour, db root login "admin" of the CI stack).
+- F3: encryption_key sealed inside the backup; throwaway site gets it; drill check `secret` (old drill_checks test fixtures got secret_ok added: reason recorded in the test file, nothing loosened). B1.md section 5 corrected.
+- F4: ruff fixed. M1 (patched session kind + step-up, not a real HTTP/passkey call), M3, M4, M5, M6, M7, M8 done. M2 documented only (bench takes the password as an argument). M9 left advisory.
+- Old-test edits: only the two drill_checks fixtures (add secret_ok); reason in the test comment.
+Left: read the paris-features run and fix what it shows; then request RB1 round 2 (last round, D-093). Download still loads the file in memory.

@@ -106,8 +106,8 @@ auth_hooks = ["paris_erp.blind.after_auth"]
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
                              "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled", "paris_erp.emergency.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
-                             "5 0 * * *": ["paris_erp.branch.expire_authorities"],
-                             "*/15 * * * *": ["paris_erp.backup.scheduled"]}}       # D-087 B1: the daily encrypted backup, the monthly restore drill, the lateness check       # D-058: branch authorities expire by themselves
+                             "5 0 * * *": ["paris_erp.branch.expire_authorities"],           # D-058: branch authorities expire by themselves
+                             "*/15 * * * *": ["paris_erp.backup.scheduled"]}}       # D-087 B1: the daily encrypted backup, the monthly restore drill, the lateness check
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
