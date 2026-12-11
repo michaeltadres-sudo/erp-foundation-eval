@@ -204,11 +204,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 3.7701,
    "task": "Feature: BULK BARCODE LABELS (top-15 #6). From a submitted Purchase Receipt / Purchase Invoice (update stock) or a stock transfer, print one label per piece for each variant (item name, colour, size, barcode Code128 or EAN-13 as stored, selling price from the branch price list, optional season). Label sizes configurable (default 38x25 mm and 50x30 mm), printable from a phone/desktop browser. Use native print formats plus a small paris_erp endpoint; branch scope respected (a branch prints only its own documents); never print buying price. Tests first. OWNER INFO (D-079): the label printer is an Xprinter (model and label size not known yet): provide presets 40x25 mm and 40x30 mm plus custom size, print through the browser print dialog (no driver-specific code), and document how to set the label size on an Xprinter.",
-   "phase": 1
+   "phase": 1,
+   "last_run": "2026-12-11T12:14:30Z"
   },
   {
    "id": "RF3",
