@@ -62,10 +62,11 @@
    "model": "claude-opus-5-5",
    "max_turns": 50,
    "ci": [],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
-   "task": "INDEPENDENT REVIEW (D-072) of the T2 commits on this branch (fixes of R1 + D-075 part 2 chain-wide stock grant). Do not change code. Check CI results for this branch, owner-only grant enforcement server-side, step-up, logging, revocation, fail-closed, attack tests real. Write docs/reviews/R2_D075_part2.md with findings and a verdict. Commit and push."
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.65,
+   "task": "INDEPENDENT REVIEW (D-072) of the T2 commits on this branch (fixes of R1 + D-075 part 2 chain-wide stock grant). Do not change code. Check CI results for this branch, owner-only grant enforcement server-side, step-up, logging, revocation, fail-closed, attack tests real. Write docs/reviews/R2_D075_part2.md with findings and a verdict. Commit and push.",
+   "last_run": "2026-12-11T00:08:30Z"
   },
   {
    "id": "F1",
