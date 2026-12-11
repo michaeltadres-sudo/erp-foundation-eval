@@ -852,6 +852,10 @@ def _run(SP, OW, rules):
         frappe.db.rollback()
         _info(f"query report not made: {_err(e)}")
     frappe.db.commit()
+    if other_co:
+        check("report_over_the_packs_refused_for_a_granted_accountant", lambda: refused(lambda: SP.refuse_request(
+            U["acct"], "/api/method/frappe.desk.query_report.run", {"report_name": rep_rb}), "NOT_ALLOWED"))
+    check("report_over_the_packs_owner_control", lambda: (SP.refuse_request(OWNER, "/api/method/frappe.desk.query_report.run", {"report_name": rep_rb}) is None, ""))
 
     # ---------------------------------------------------------------- D-036: an owner designated
     had_owner = OW.owner_account()
