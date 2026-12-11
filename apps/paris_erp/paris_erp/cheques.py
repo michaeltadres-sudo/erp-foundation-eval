@@ -159,6 +159,12 @@ def _validate_new(doc):
     doc.registered_by = user
     doc.party_name = frappe.db.get_value(doc.party_type, doc.party, "customer_name" if doc.party_type == "Customer" else "supplier_name")
     doc.company = doc.company or frappe.defaults.get_user_default("Company") or frappe.db.get_single_value("Global Defaults", "default_company")
+    if doc.branch:          # Fable review: the company is the branch's own, never another company's accounts through a typed company
+        wh_company = frappe.db.get_value("Warehouse", doc.branch, "company")
+        if wh_company and doc.company != wh_company:
+            frappe.throw(_("[NOT_YOUR_BRANCH] The branch belongs to another company."), frappe.PermissionError)
+    if not frappe.db.exists("Company", doc.company or ""):
+        frappe.throw(_("[BAD_PAYLOAD] Unknown company."), frappe.ValidationError)
 
 
 def after_insert(doc, method=None):
@@ -265,6 +271,9 @@ def _post_payment_now(doc, today):
         pe.set(f"{side}_account_currency", acc.get("account_currency") or company_currency)
         pe.set(f"{side}_account_type", acc.get("account_type") or "")
     pe.party_account_currency = pe.get("paid_from_account_currency" if doc.direction == "Received" else "paid_to_account_currency")
+    if {pe.paid_from_account_currency, pe.paid_to_account_currency} != {company_currency}:      # Fable review: rates are 1 here
+        frappe.throw(_("[CHEQUE_SETUP] Cheques are posted in {0} only; an account of this cheque is in another currency.").format(company_currency),
+                     frappe.ValidationError)
     pe.set_missing_values()
     pe.paid_amount = pe.received_amount = flt(doc.amount)
     pe.base_paid_amount = pe.base_received_amount = flt(doc.amount)
