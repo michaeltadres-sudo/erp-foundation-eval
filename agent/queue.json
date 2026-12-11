@@ -1016,7 +1016,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 PRE-MONTH-CLOSE CHECKLIST. A page for the owner listing, per company and branch, everything not settled before closing a month, each line with a count and a link: unsubmitted drafts, open POS shifts, cash differences not explained, unreconciled bank/InstaPay lines (if F9 exists), cheques due/bounced (F10), expenses awaiting approval (F12), returns awaiting credit note (F13), stocktake differences awaiting approval, negative stock, invoices without season, overdue customers (F7). Missing features are skipped cleanly (feature detection, no crash). 'Close month' sets an accounting period lock (ERPNext Accounting Period / frozen date natively) only after the owner confirms with step-up and only when blocking items are zero or explicitly waived with a written reason (logged).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
