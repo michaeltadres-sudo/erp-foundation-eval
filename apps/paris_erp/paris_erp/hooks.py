@@ -256,3 +256,24 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F14 (D-083): season-end settlement pack per supplier (season_pack.py). The pack and its private files are the server's (never changed, deleted,
+# renamed or shared); who reads them is the owner's D-097 rule (SPK-VIEW, owner only by default); D-036 at every route (before_request /
+# after_auth); its settings are the owner's (PARIS Settings permission level 1). Values are appended as lists so other features' hooks stay.
+permission_query_conditions["PARIS Season Pack"] = "paris_erp.season_pack.q_pack"
+has_permission["PARIS Season Pack"] = "paris_erp.season_pack.pack_permission"
+permission_query_conditions["File"] = _as_list(permission_query_conditions.get("File")) + ["paris_erp.season_pack.q_file"]
+has_permission["File"] = _as_list(has_permission.get("File")) + ["paris_erp.season_pack.file_permission"]
+permission_query_conditions["Version"] = _as_list(permission_query_conditions.get("Version")) + ["paris_erp.season_pack.q_version"]
+has_permission["Version"] = _as_list(has_permission.get("Version")) + ["paris_erp.season_pack.version_permission"]
+for _ev in ("before_insert", "before_validate", "validate", "on_trash"):
+    _cur = doc_events.setdefault("File", {}).get(_ev)
+    doc_events["File"][_ev] = _as_list(_cur) + ["paris_erp.season_pack.guard_file"]
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = _as_list(_cur) + ["paris_erp.season_pack.guard_share"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = _as_list(_cur) + ["paris_erp.season_pack.validate_settings"]
+before_request.append("paris_erp.season_pack.before_request")
+auth_hooks.append("paris_erp.season_pack.after_auth")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")   # D-097: the owner's Ask alert survives the refusal

@@ -17,7 +17,11 @@
   "access_guard_mode",
   "limit_change_reason",
   "stepup_required",
-  "season_required"
+  "season_required",
+  "spk_section",
+  "spk_add_unbilled",
+  "spk_deduct_awaiting",
+  "spk_deduct_claims"
  ],
  "fields": [
   {
@@ -122,6 +126,35 @@
    "default": "1",
    "permlevel": 1,
    "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "spk_section",
+   "fieldtype": "Section Break",
+   "label": "Season settlement pack (F14, D-083) / ملف تسوية نهاية الموسم",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "spk_add_unbilled",
+   "fieldtype": "Check",
+   "label": "Add goods received, not yet billed (U) / إضافة المستلم بدون فاتورة",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "spk_deduct_awaiting",
+   "fieldtype": "Check",
+   "label": "Deduct returns awaiting a credit note (A) / خصم المرتجع بانتظار إشعار دائن",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "spk_deduct_claims",
+   "fieldtype": "Check",
+   "label": "Deduct SUP-PL claims (K) / خصم مطالبات فرق السعر",
+   "default": "1",
+   "permlevel": 1,
+   "description": "P = B + U - A - K (proposal only; nothing posts)"
   }
  ],
  "hide_toolbar": 0,
