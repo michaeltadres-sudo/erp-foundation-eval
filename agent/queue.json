@@ -986,7 +986,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 SUPPLIER PRICE CHANGE ALERT + SUPPLIER RETURNS AWAITING CREDIT NOTE. (a) When a purchase invoice/receipt line's rate for an item (or same supplier style/code) differs from the last purchase rate from that supplier by more than an owner threshold (default 5%), flag it on the document and in an owner alert list (old rate, new rate, difference, qty impact); never blocks posting unless the owner turns on 'require approval'. (b) Goods returned to a supplier (purchase return / stock out to supplier) without a matching debit/credit note in the supplier ledger after N days (owner setting, default 14) appear in an 'awaiting credit note' list with value and age, and in the alerts.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
