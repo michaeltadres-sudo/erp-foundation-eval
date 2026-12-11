@@ -231,3 +231,91 @@ def test_note_on_the_document():
     n = L.document_note([{"item_code": "A", "old_rate": 100.0, "new_rate": 110.0, "percent": 10.0, "basis": "item", "approved": False}], True)
     assert "A" in n and "100" in n and "110" in n and "+10.0%" in n and "موافقة" in n
     assert L.document_note([], True) == ""
+
+
+# ---------------------------------------------------------------- Fable review (11 Dec): written before the fixes
+def test_return_lines_with_a_positive_quantity_are_checked():
+    # ERPNext checks a return's lines only when return_against is set: a "return" with +qty is a purchase in disguise
+    lines = [{"item_code": "A", "stock_qty": 2.0}, {"item_code": "B", "stock_qty": -3.0}, {"item_code": "", "stock_qty": 1.0},
+             {"item_code": "C", "stock_qty": 0}]
+    assert [ln["item_code"] for ln in L.lines_to_check(lines)] == ["A"]
+
+
+def test_currency_switch_is_flagged_even_at_the_same_company_price():
+    old = L.unit_costs(line(base_net_amount=1000.0, net_rate=100.0, currency="EGP"))
+    new = L.unit_costs(line(base_net_amount=1000.0, net_rate=2.0, currency="USD"))
+    f = L.finding(new, old, 5.0, 10.0)
+    assert f and f["compared_in"] == L.CURRENCY_CHANGED and f["reason"] == "currency_changed"
+    assert abs(f["old_rate"] - 100.0) < 1e-6 and abs(f["new_rate"] - 100.0) < 1e-6 and f["qty_impact"] == 0
+
+
+def test_currency_switch_with_a_price_rise_keeps_the_price_figures():
+    old = L.unit_costs(line(base_net_amount=1000.0, net_rate=100.0, currency="EGP"))
+    new = L.unit_costs(line(base_net_amount=1200.0, net_rate=2.4, currency="USD"))
+    f = L.finding(new, old, 5.0, 10.0)
+    assert f and f["reason"] == "currency_changed" and abs(f["percent"] - 20.0) < 1e-6
+
+
+def test_same_currency_close_price_no_finding_positive_control():
+    old = L.unit_costs(line(base_net_amount=1000.0, net_rate=100.0))
+    new = L.unit_costs(line(base_net_amount=1020.0, net_rate=102.0))
+    assert L.finding(new, old, 5.0, 10.0) is None
+    f = L.finding(L.unit_costs(line(base_net_amount=1200.0, net_rate=120.0)), old, 5.0, 10.0)
+    assert f and f.get("reason") == "price_changed"
+
+
+def jrow(**kw):
+    r = {"account_type": "Payable", "party_type": "Supplier", "party": "S", "debit": 0.0, "credit": 0.0, "reference_type": None,
+         "reference_name": None}
+    r.update(kw)
+    return r
+
+
+def test_credit_note_journal_entry_net_debit_to_the_supplier():
+    rows = [jrow(debit=100.0), jrow(account_type="", party_type=None, party=None, credit=100.0)]
+    assert L.journal_credit(rows, "S") == (100.0, None)
+
+
+def test_payment_journal_entry_is_no_credit_note():
+    rows = [jrow(debit=100.0), jrow(account_type="Cash", party_type=None, party=None, credit=100.0)]
+    amt, why = L.journal_credit(rows, "S")
+    assert amt is None and why == "bank or cash leg"
+    rows = [jrow(debit=100.0), jrow(account_type="Bank", party_type=None, party=None, credit=100.0)]
+    assert L.journal_credit(rows, "S")[0] is None
+
+
+def test_self_cancelling_journal_entry_gives_nothing_back():
+    rows = [jrow(debit=100.0), jrow(credit=100.0)]
+    amt, why = L.journal_credit(rows, "S")
+    assert amt is None and why == "nothing given back"
+
+
+def test_journal_entry_allocated_against_an_invoice_or_order_is_refused():
+    for ref in ("Purchase Invoice", "Purchase Order"):
+        rows = [jrow(debit=100.0, reference_type=ref, reference_name="X-1"), jrow(account_type="", party_type=None, party=None, credit=100.0)]
+        amt, why = L.journal_credit(rows, "S")
+        assert amt is None and why == "allocated against an invoice or order"
+
+
+def test_journal_entry_for_another_supplier_gives_nothing():
+    rows = [jrow(party="T", debit=100.0), jrow(account_type="", party_type=None, party=None, credit=100.0)]
+    assert L.journal_credit(rows, "S")[0] is None
+
+
+def test_non_valuation_charges_rise_is_flagged():
+    f = L.charges_finding(new_charges=40.0, new_net=100.0, old_charges=0.0, old_net=100.0, percent=5.0)
+    assert f and f["compared_in"] == L.CHARGES and abs(f["new_rate"] - 40.0) < 1e-6 and abs(f["old_rate"]) < 1e-6
+    assert abs(f["qty_impact"] - 40.0) < 1e-6
+
+
+def test_small_charges_change_not_flagged_positive_control():
+    assert L.charges_finding(new_charges=2.0, new_net=100.0, old_charges=0.0, old_net=100.0, percent=5.0) is None
+    assert L.charges_finding(new_charges=0.0, new_net=100.0, old_charges=30.0, old_net=100.0, percent=5.0) is None   # a fall is not a hidden rise
+    assert L.charges_finding(new_charges=40.0, new_net=0.0, old_charges=0.0, old_net=100.0, percent=5.0) is None
+
+
+def test_old_return_outside_the_window_is_never_resolved_as_cancelled():
+    assert L.close_reason(in_window=False, submitted=True, covered=False) is None
+    assert L.close_reason(in_window=False, submitted=False, covered=False) == "return cancelled"
+    assert L.close_reason(in_window=True, submitted=True, covered=True) == "debit note made from the return"
+    assert L.close_reason(in_window=True, submitted=True, covered=False) is None
