@@ -332,5 +332,20 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Invoice Item-paris_damaged_lot",
+  "dt": "Sales Invoice Item",
+  "module": "PARIS ERP",
+  "fieldname": "paris_damaged_lot",
+  "fieldtype": "Link",
+  "options": "PARIS Damaged Lot",
+  "label": "Damaged lot (PARIS)",
+  "insert_after": "warehouse",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 1,
+  "description": "F31: a piece sold from a damaged warehouse names its lot (decided 'sell as defective' by the owner); never more than the lot."
  }
 ]

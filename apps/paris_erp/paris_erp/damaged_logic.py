@@ -318,3 +318,80 @@ def notice_text(lot, supplier_name):
     """The WhatsApp text to the supplier: the item, the quantity, the reason and the lot reference. No value, no price."""
     return (f"PARIS - مطالبة عن بضاعة معيبة\nالمورد: {supplier_name}\nالصنف: {lot.get('item_code')}\nالكمية: {int(lot.get('qty') or 0)}\n"
             f"السبب: {REASON_AR.get(lot.get('reason'), lot.get('reason'))}\nالمرجع: {lot.get('name')}")[:1000]
+
+
+# ---------------------------------------------------------------- stock that leaves a damaged warehouse (review fix 1)
+def _wh(*values):
+    return {v for v in values if v}
+
+
+def stock_sides(doctype, doc):
+    """(sources, targets): the warehouses a stock document takes goods OUT of and puts goods INTO when it is submitted (a cancel reverses
+    them). doc and its rows only need .get. A Sales / Purchase Invoice without Update Stock moves nothing; a return reverses the sides."""
+    rows = doc.get("items") or []
+    ret = bool(doc.get("is_return"))
+    if doctype == "Stock Entry":
+        return (_wh(doc.get("from_warehouse"), *[r.get("s_warehouse") for r in rows]),
+                _wh(doc.get("to_warehouse"), *[r.get("t_warehouse") for r in rows]))
+    if doctype == "Stock Reconciliation":
+        w = _wh(*[r.get("warehouse") for r in rows])
+        return w, set(w)
+    if doctype in ("Delivery Note", "Sales Invoice", "POS Invoice"):
+        if doctype != "Delivery Note" and not doc.get("update_stock"):
+            return set(), set()
+        out = _wh(doc.get("set_warehouse"), *[r.get("warehouse") for r in rows])
+        into = _wh(doc.get("set_target_warehouse"), *[r.get("target_warehouse") for r in rows])
+        return (into, out) if ret else (out, into)
+    if doctype in ("Purchase Receipt", "Purchase Invoice"):
+        if doctype == "Purchase Invoice" and not doc.get("update_stock"):
+            return set(), set()
+        into = _wh(doc.get("set_warehouse"), doc.get("rejected_warehouse"), *[r.get("warehouse") for r in rows],
+                   *[r.get("rejected_warehouse") for r in rows])
+        out = _wh(doc.get("set_from_warehouse"), *[r.get("from_warehouse") for r in rows])
+        return (into, out) if ret else (out, into)
+    return set(), set()
+
+
+def lot_sale_problem(lot, want, sold, items, warehouses, company, sealed):
+    """Why this sale cannot take `want` pieces of this lot (a message), or None. A lot is sold only once the owner decided "sell as
+    defective", from its own damaged warehouse, its own item, its company, never more than the lot minus what submitted sales already took."""
+    if not lot:
+        return "no such damaged lot"
+    if not sealed:
+        return f"lot {lot.get('name')} was changed outside PARIS (its seal does not match)"
+    if lot.get("status") != STATUS_OF["Sell as defective"]:
+        return f"lot {lot.get('name')} is not decided 'sell as defective' by the owner ({lot.get('status')})"
+    if set(items) != {lot.get("item_code")}:
+        return f"lot {lot.get('name')} is item {lot.get('item_code')}"
+    if set(warehouses) != {lot.get("damaged_warehouse")}:
+        return f"lot {lot.get('name')} is sold from its damaged warehouse {lot.get('damaged_warehouse')} only"
+    if company != lot.get("company"):
+        return f"lot {lot.get('name')} belongs to {lot.get('company')}"
+    want, left = float(want or 0), float(lot.get("qty") or 0) - float(sold or 0)
+    if want <= 0:
+        return "nothing to sell"
+    if want > left + 1e-9:
+        return f"lot {lot.get('name')} has {max(left, 0):g} left to sell, not {want:g}"
+    return None
+
+
+# ---------------------------------------------------------------- the loss account of a write-off (review fix 6)
+LOSS_ACCOUNT_TYPES = ("", "Expense Account", "Indirect Expense", "Direct Expense", "Stock Adjustment")
+
+
+def loss_account_problem(acc, company=None):
+    """Why an account cannot take damaged-goods losses (a message), or None: a ledger (not group), not disabled, of the Expense root, of an
+    expense / loss type (never Bank, Cash, Payable, Receivable, Stock, Tax...), and of the given company when one is given."""
+    if not acc:
+        return "unknown account"
+    if company and acc.get("company") != company:
+        return f"the account belongs to {acc.get('company')}, not {company}"
+    if int(acc.get("is_group") or 0):
+        return "the account is a group, not a ledger"
+    if int(acc.get("disabled") or 0):
+        return "the account is disabled"
+    if acc.get("root_type") != "Expense":
+        return "the account is not of the Expense type"
+    if (acc.get("account_type") or "") not in LOSS_ACCOUNT_TYPES:
+        return f"an account of type {acc.get('account_type')} does not take losses"
+    return None

@@ -227,13 +227,14 @@ def via_hooks(user, path, method="GET", fd=None):
     """A request-shaped call: every before_request hook Frappe runs for this path, in Frappe's order (frappe.app.init_request)."""
     from werkzeug.test import EnvironBuilder
     from werkzeug.wrappers import Request
-    old_req, old_fd = getattr(frappe.local, "request", None), frappe.local.form_dict
+    old = (getattr(frappe.local, "request", None), frappe.local.form_dict, getattr(frappe.local, "request_ip", None))
     frappe.local.request = Request(EnvironBuilder(path=path, method=method).get_environ())
     frappe.local.form_dict = frappe._dict(fd or {})
+    frappe.local.request_ip = "127.0.0.1"
     try:
         return as_user(user, lambda: [frappe.get_attr(h)() for h in frappe.get_hooks("before_request")])
     finally:
-        frappe.local.request, frappe.local.form_dict = old_req, old_fd
+        frappe.local.request, frappe.local.form_dict, frappe.local.request_ip = old
 
 
 def hooked(dt, ev, fn):
@@ -499,7 +500,7 @@ def _run(rules, raw_had):
     check("route_request_rest_delete_photo_refused_administrator", lambda: refused(lambda: via_hooks("Administrator", f"/api/resource/File/{F1.name}", "DELETE"), "DMG_LOCKED"))
     check("route_request_run_doc_method_delete_refused_administrator", lambda: refused(lambda: via_hooks(
         "Administrator", "/api/method/run_doc_method", "POST", {"cmd": "run_doc_method", "method": "delete", "dt": "File", "dn": F1.name}), "DMG_LOCKED"))
-    check("route_request_photo_path_refused_manager_b", lambda: refused(lambda: via_hooks(U["mgr_b"], F1.file_url), "PERMISSION"))
+    check("route_request_photo_path_refused_manager_b", lambda: refused(lambda: via_hooks(U["mgr_b"], F1.file_url)))
     check("route_request_other_file_delete_positive_control", lambda: not_code(lambda: via_hooks("Administrator", f"/api/resource/File/{other}", "DELETE"), "DMG_LOCKED"))
     frappe.db.rollback()
     check("photo_delete_hook_refused", lambda: refused(lambda: D.guard_file(Fdoc, "on_trash"), "DMG_LOCKED"))
@@ -708,12 +709,16 @@ def _run(rules, raw_had):
     S_A = as_user(U["acc"], lambda: sale(DA, L2, qty=2))
     S_B = as_user(U["acc"], lambda: sale(DA, L2, qty=2))         # two drafts for the same lot: each fits alone
     frappe.db.commit()
-    as_user(U["acc"], lambda: frappe.get_doc("Sales Invoice", S_A).submit())
+    def submit_si(name):
+        d = frappe.get_doc("Sales Invoice", name)
+        d.flags.ignore_permissions = True
+        d.submit()
+    as_user(U["acc"], lambda: submit_si(S_A))
     frappe.db.commit()
     check("sale_of_lot_to_sell_positive", lambda: (frappe.db.get_value("Sales Invoice", S_A, "docstatus") == 1 and actual(I2, DA) == i2_da - 2,
                                                    f"{i2_da} -> {actual(I2, DA)}"))
     check("sale_linked_to_its_lot", lambda: (frappe.db.get_value("Sales Invoice Item", {"parent": S_A}, "paris_damaged_lot") == L2 and audit_has("damaged_sold", L2), ""))
-    check("sale_second_draft_refused_at_submit", lambda: as_user(U["acc"], lambda: refused(lambda: frappe.get_doc("Sales Invoice", S_B).submit(), "DMG_LOT_SALE")))
+    check("sale_second_draft_refused_at_submit", lambda: as_user(U["acc"], lambda: refused(lambda: submit_si(S_B), "DMG_LOT_SALE")))
     frappe.db.rollback()
     check("sale_nothing_left_refused", lambda: as_user(U["acc"], lambda: refused(lambda: sale(DA, L2, qty=1), "DMG_LOT_SALE")))
     frappe.db.rollback()

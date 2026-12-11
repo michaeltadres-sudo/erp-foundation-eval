@@ -248,28 +248,47 @@ permission_query_conditions["PARIS Damaged Lot"] = "paris_erp.damaged.q_lot"
 has_permission["PARIS Damaged Lot"] = "paris_erp.damaged.lot_permission"
 permission_query_conditions["PARIS Damaged Warehouse"] = "paris_erp.damaged.q_mapping"
 has_permission["PARIS Damaged Warehouse"] = "paris_erp.damaged.mapping_permission"
-# a lot's photo: the branch rule of branch.q_file AND the lot's own reader (q_file wraps branch.q_file); never deleted, shared, moved or made public
-permission_query_conditions["File"] = "paris_erp.damaged.q_file"
-has_permission["File"] = "paris_erp.damaged.file_permission"
+permission_query_conditions["PARIS Damaged Loss Account"] = "paris_erp.damaged.q_loss"
+has_permission["PARIS Damaged Loss Account"] = "paris_erp.damaged.loss_permission"
+# review fix 3: the shared keys (File, Version, PARIS Settings validate) are APPENDED to, never assigned: a merge with F9 / F11 / DVG keeps
+# every feature's guard (Frappe ANDs the query conditions of a list and refuses when any has_permission hook of a list refuses).
+# a lot's photo: the branch rule of branch.q_file AND the lot's own reader; never deleted, shared, moved or made public
+for _hk, _fn in ((permission_query_conditions, "paris_erp.damaged.q_file"), (has_permission, "paris_erp.damaged.file_permission")):
+    _cur = _hk.get("File")
+    _hk["File"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
 for _ev in ("before_insert", "before_validate", "on_trash"):
     _cur = doc_events.setdefault("File", {}).get(_ev)
     doc_events["File"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_file"]
 _cur = doc_events.setdefault("DocShare", {}).get("validate")
 doc_events["DocShare"]["validate"] = ["paris_erp.damaged.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
 # the lot keeps no Version rows (track_changes 0); any Version row of it is the owner's alone
-permission_query_conditions["Version"] = "paris_erp.damaged.q_version"
-has_permission["Version"] = "paris_erp.damaged.version_permission"
+for _hk, _fn in ((permission_query_conditions, "paris_erp.damaged.q_version"), (has_permission, "paris_erp.damaged.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
 # the transfer and the write-off of a lot are never cancelled, changed or deleted on their own
 for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
     _cur = doc_events["Stock Entry"].get(_ev)
     doc_events["Stock Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_ledger"]
-# a damaged warehouse is never sellable: no POS Profile takes it, no POS sale takes a piece out of it (the guard runs first)
-# (before_validate: answered before the controller's own validation and every other PARIS rule)
-for _dt, _fn in (("POS Profile", "paris_erp.damaged.guard_pos_profile"), ("Sales Invoice", "paris_erp.damaged.guard_sale"),
-                 ("POS Invoice", "paris_erp.damaged.guard_sale")):
-    _cur = doc_events[_dt].get("before_validate")
-    doc_events[_dt]["before_validate"] = [_fn] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
-doc_events.setdefault("PARIS Settings", {})["validate"] = "paris_erp.damaged.validate_settings"      # the loss account is an Expense ledger
+# a damaged warehouse is never sellable: no POS Profile takes it, no POS sale takes a piece out of it (the guard runs first);
+# a normal Sales Invoice takes a piece out only for a lot the owner decided "sell as defective", naming the lot, within its quantity
+# (before_validate: answered before the controller's own validation; validate and before_submit again (review fix 5): a warehouse set by the
+# controller after before_validate, or changed before submit, is seen; before_cancel: a cancel that would take stock out of it)
+_cur = doc_events.setdefault("POS Profile", {}).get("before_validate")
+doc_events["POS Profile"]["before_validate"] = ["paris_erp.damaged.guard_pos_profile"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+for _dt in ("Sales Invoice", "POS Invoice"):
+    for _ev in ("before_validate", "validate", "before_submit"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ["paris_erp.damaged.guard_sale"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+_cur = doc_events["Sales Invoice"].get("before_cancel")
+doc_events["Sales Invoice"]["before_cancel"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_sale"]
+# review fix 1: no other stock document takes goods out of a damaged warehouse (the write-off of a lot is the one sanctioned Stock Entry);
+# a cancel that would take goods out (a receipt into it) is refused too. Appended after the ledger guard (DMG_LEDGER answers first).
+for _dt in ("Stock Entry", "Stock Reconciliation", "Delivery Note", "Purchase Receipt", "Purchase Invoice"):
+    for _ev in ("before_validate", "validate", "before_submit", "before_cancel"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_stock_source"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")      # the loss account is an Expense ledger of a loss type
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.validate_settings"]
 before_request.append("paris_erp.damaged.before_request")
 auth_hooks.append("paris_erp.damaged.after_auth")
 # D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal

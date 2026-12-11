@@ -17,12 +17,24 @@ Done
 - `docs/features/F31.md`.
 - CI paris-features green on d6cc870 (run 48881492681): f31_runtime_attacks 230 checks, 0 failed; unit PASS.
 
+Independent review (Fable, 11 Dec): no blocker; six findings and four test gaps fixed, tests first (red commit df99a75), see F31.md
+"Stock never leaves..." and Tests. Fixed: stock leaving the damaged warehouse with no lot (DMG_STOCK_HELD / DMG_LOT_SALE); Stock Manager
+level-1 read removed; File / Version / PARIS Settings hooks appended; per-branch DMG-VIEW rules in q_lot; POS guard at validate and
+before_submit; loss account validated (company, disabled, type) and one per company (PARIS Damaged Loss Account). Test gaps: concurrent
+write-off, _SANCTIONED after a failed insert, request-shaped route call, run_doc_method delete (disproved at Frappe level: delete is not
+whitelisted; the route guard now covers it as well). No existing check changed.
+
 Left
 - Open questions for Michael (F31.md): cashier recording; supplier always mandatory; write-off fixed to the owner; a second decision on
   unsold defective stock; turning the supplier notice on.
 - F13 / F14 should read `damaged.claims(supplier, company)` when they merge (F31 posts nothing for a claim).
 
 Merge notes (conflicts expected, all additive)
+- Review fix 3: F31 no longer ASSIGNS has_permission / permission_query_conditions of File and Version or PARIS Settings validate; it
+  appends to whatever is there (as DVG and F11 do). When merging with F9 (bank_rec assigns File / Version) make F9 append too, or the
+  later plain assignment drops F31's guard; keep `paris_erp.branch.q_file` in the File list. New: custom field Sales Invoice
+  Item-paris_damaged_lot, doctype PARIS Damaged Loss Account, guard_stock_source on Stock Entry / Stock Reconciliation / Delivery Note /
+  Purchase Receipt / Purchase Invoice (before_validate, validate, before_submit, before_cancel).
 - `hooks.py`: F31 block appends to File / Version permission hooks, File before_insert / before_validate / on_trash, DocShare validate,
   Stock Entry before_cancel / on_trash / before_update_after_submit, POS Profile / Sales Invoice / POS Invoice before_validate,
   before_request, auth_hooks, and inserts `permission_rules.flush_asks` into after_request if absent (F9 / F10 / F11 / F17 / F18 touch

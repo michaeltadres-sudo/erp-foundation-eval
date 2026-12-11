@@ -36,7 +36,8 @@ from paris_erp import permission_rules as PR
 
 DT = "PARIS Damaged Lot"
 MAP_DT = "PARIS Damaged Warehouse"
-DTS = (DT, MAP_DT)
+LOSS_DT = "PARIS Damaged Loss Account"
+DTS = (DT, MAP_DT, LOSS_DT)
 PWA = "PARIS WhatsApp Message"
 STOCK_ROLES = ("Stock Manager",)
 VIEWERS = ("Accounts Manager", "Accounts User", "System Manager", "Stock Manager", B.MANAGER_ROLE)
@@ -176,16 +177,34 @@ def _owner_gate(action, what):
 
 
 # ---------------------------------------------------------------- list / document permission
+def _view_rule_branches(user):
+    return {b for b in frappe.get_all(PR.DT, filters={"user": user, "action": "DMG-VIEW", "branch": ["is", "set"]}, pluck="branch") if b}
+
+
 def q_lot(user=None, doctype=None):
+    """The lots a person lists: the D-097 DMG-VIEW decision PER BRANCH (a per-branch Block / Ask hides that branch's lots, a per-branch Grant
+    opens only that branch) and branch isolation (a branch-restricted user: his own branches only)."""
     user = user or frappe.session.user
     if _owner_view(user):
         return ""
-    if not _viewer(user):
+    if not user or user == "Guest" or _d036_blind(user):
         return "1=0"
-    if not B.is_restricted(user):
-        return ""
-    allowed = B._in_list(B.user_branches(user))
-    return f"`tabPARIS Damaged Lot`.`branch` in ({allowed})" if allowed else "1=0"
+    col = "`tabPARIS Damaged Lot`.`branch`"
+    if B.is_restricted(user):
+        allowed = B._in_list([b for b in B.user_branches(user) if _viewer(user, b)])
+        return f"{col} in ({allowed})" if allowed else "1=0"
+    ruled = _view_rule_branches(user)
+    if _viewer(user):
+        hidden = B._in_list(sorted(b for b in ruled if not _viewer(user, b)))
+        return f"ifnull({col}, '') not in ({hidden})" if hidden else ""
+    allowed = B._in_list(sorted(b for b in ruled if _viewer(user, b)))
+    return f"{col} in ({allowed})" if allowed else "1=0"
+
+
+def _d036_blind(user):
+    from paris_erp import blind
+
+    return bool(blind.owner_only_figures(user))
 
 
 def lot_permission(doc, ptype=None, user=None, **kwargs):
@@ -338,24 +357,100 @@ def set_damaged_warehouse(branch: str, damaged_warehouse: str, reason: str):
     return {"branch": doc.branch, "damaged_warehouse": doc.damaged_warehouse}
 
 
+ACC_FIELDS = ["company", "is_group", "root_type", "disabled", "account_type"]
+
+
+def _account(acc):
+    return frappe.db.get_value("Account", acc, ACC_FIELDS, as_dict=True) if acc else None
+
+
 def validate_settings(doc, method=None):
-    """PARIS Settings validate (the owner-only and reason checks of these two fields are limits.py's): the loss account is a ledger account of
-    type Expense."""
+    """PARIS Settings validate (the owner-only and reason checks of these two fields are limits.py's): the loss account is an enabled ledger of
+    the Expense type and of a loss type (never Bank, Cash, Payable, Receivable...). A company's own loss account (PARIS Damaged Loss Account)
+    comes first; this field serves a company that has none."""
     acc = doc.get("damaged_loss_account")
     if acc:
-        a = frappe.db.get_value("Account", acc, ["is_group", "root_type"], as_dict=True)
-        if not a or a.is_group or a.root_type != "Expense":
-            _bad(_("damaged_loss_account must be a ledger account of the Expense type."))
+        why = L.loss_account_problem(_account(acc))
+        if why:
+            _bad(_("damaged_loss_account must be an enabled Expense ledger of a loss type: {0}.").format(why))
 
 
 def _loss_account(company):
+    """The account a write-off of this company is posted to: the company's own setting, else the PARIS Settings field when it is that company's;
+    checked again at use (an account disabled or retyped since is refused)."""
     from paris_erp import settings_read
 
-    acc = cstr(settings_read.raw("damaged_loss_account") or "") or None
-    a = frappe.db.get_value("Account", acc, ["company", "is_group", "root_type", "disabled"], as_dict=True) if acc else None
-    if not a or a.company != company or a.is_group or a.disabled or a.root_type != "Expense":
-        _bad(_("The owner has not set the loss account for damaged goods of {0} (PARIS Settings: damaged_loss_account).").format(company), "DMG_SETUP")
+    acc = frappe.db.get_value(LOSS_DT, company, "loss_account") if frappe.db.table_exists(LOSS_DT) else None
+    acc = acc or cstr(settings_read.raw("damaged_loss_account") or "") or None
+    if not acc or L.loss_account_problem(_account(acc), company):
+        _bad(_("The owner has not set a usable loss account for damaged goods of {0} (PARIS Damaged Loss Account, or PARIS Settings: "
+               "damaged_loss_account).").format(company), "DMG_SETUP")
     return acc
+
+
+def q_loss(user=None, doctype=None):
+    return q_mapping(user, doctype)
+
+
+def loss_permission(doc, ptype=None, user=None, **kwargs):
+    return mapping_permission(doc, ptype, user, **kwargs)
+
+
+def validate_loss(doc, method=None):
+    """PARIS Damaged Loss Account validate: the owner himself (D-097 DMG-SETTINGS, then the fixed owner step-up), a fresh written reason, an
+    enabled Expense ledger of a loss type of THAT company."""
+    if _skip():
+        return
+    has_permission("DMG-SETTINGS")
+    _owner_gate("DMG-SETTINGS", _("Setting a company's damaged-goods loss account"))
+    before = None if doc.is_new() else doc.get_doc_before_save()
+    try:
+        doc.reason = L.check_text(doc.get("reason"))
+    except ValueError as e:
+        _bad(str(e))
+    if before is not None:
+        if cstr(before.get("company")) != cstr(doc.get("company")):
+            _bad(_("The company of a setting is not changed: make a new one."))
+        if cstr(before.get("reason")).strip() == doc.reason:
+            _bad(_("Give a new reason for this change."))
+    why = L.loss_account_problem(_account(doc.get("loss_account")), doc.get("company"))
+    if why:
+        _bad(_("The loss account of {0}: {1}.").format(doc.get("company"), why), "DMG_SETUP")
+
+
+def on_update_loss(doc, method=None):
+    from paris_erp import audit_log
+
+    before = doc.get_doc_before_save()
+    audit_log.log("damaged_setting", LOSS_DT, doc.name, reason=doc.reason, details={"before": before.loss_account if before else None,
+                                                                                     "after": doc.loss_account, "company": doc.company})
+
+
+def on_trash_loss(doc, method=None):
+    if frappe.flags.in_uninstall:
+        return
+    has_permission("DMG-SETTINGS")
+    _owner_gate("DMG-SETTINGS", _("Removing a company's damaged-goods loss account"))
+    from paris_erp import audit_log
+
+    audit_log.log("damaged_setting", LOSS_DT, doc.name, reason="removed", details={"before": doc.loss_account, "after": None, "company": doc.company})
+
+
+@frappe.whitelist(methods=["POST"])
+def set_loss_account(company: str, loss_account: str, reason: str):
+    """The owner sets (or changes) the loss account of one company. The checks are the setting's own (validate_loss)."""
+    has_permission("DMG-SETTINGS")
+    _owner_gate("DMG-SETTINGS", _("Setting a company's damaged-goods loss account"))
+    if not company or not frappe.db.exists("Company", company):
+        _bad(_("Unknown company."))
+    if frappe.db.exists(LOSS_DT, company):
+        doc = frappe.get_doc(LOSS_DT, company)
+        doc.loss_account, doc.reason = loss_account, reason
+    else:
+        doc = frappe.get_doc({"doctype": LOSS_DT, "company": company, "loss_account": loss_account, "reason": reason})
+    doc.flags.ignore_permissions = True          # the D-097 rule and the owner's step-up above decided, not the role table
+    doc.save()
+    return {"company": doc.company, "loss_account": doc.loss_account}
 
 
 def _damaged_of(branch):
@@ -387,6 +482,12 @@ def sanctioned(doc, method=None):
     """branch.guard_stock_document asks this first: True only for the very Material Transfer object record() is inserting and submitting."""
     return (id(doc) in _SANCTIONED and doc.doctype == "Stock Entry" and method in ("validate", "before_submit")
             and (doc.get("purpose") or doc.get("stock_entry_type")) == "Material Transfer" and doc.docstatus in (0, 1))
+
+
+def _writeoff_sanctioned(doc):
+    """guard_stock_source asks this: True only for the very Material Issue object write_off() is inserting and submitting."""
+    return (id(doc) in _SANCTIONED and doc.doctype == "Stock Entry" and bool(doc.flags.get("paris_damaged"))
+            and (doc.get("purpose") or doc.get("stock_entry_type")) == "Material Issue")
 
 
 def _post_stock(se, sanction=False):
@@ -541,15 +642,107 @@ def guard_pos_profile(doc, method=None, *args, **kwargs):
                      frappe.PermissionError, title=_("PARIS damaged goods"))
 
 
-def guard_sale(doc, method=None, *args, **kwargs):
-    """Sales Invoice / POS Invoice before_validate: a POS sale never takes a piece out of a damaged warehouse. A sale as defective is a normal
-    (not POS) Sales Invoice from the damaged warehouse, made by an accountant (docs/features/F31.md)."""
+def _held(msg):
+    frappe.local.message_log = []
+    frappe.throw(_("[DMG_STOCK_HELD] {0}").format(msg), frappe.PermissionError, title=_("PARIS damaged goods"))
+
+
+def guard_stock_source(doc, method=None, *args, **kwargs):
+    """Stock Entry / Stock Reconciliation / Delivery Note / Purchase Receipt / Purchase Invoice before_validate, validate, before_submit and
+    before_cancel (review fix 1): goods leave a damaged warehouse only by a lot decision: the write-off's own Material Issue (write_off) or a
+    Sales Invoice of a lot to sell as defective (guard_sale). Anything else that takes goods out of it (a transfer back, an issue, a
+    reconciliation, a delivery, a purchase return, the cancel of a receipt into it) is refused, whoever asks (Administrator included: document
+    events run for him)."""
     if _skip() or not frappe.db.table_exists(MAP_DT):
         return
+    dmg = damaged_warehouses()
+    if not dmg:
+        return
+    src, tgt = L.stock_sides(doc.doctype, doc)
+    if method == "before_cancel":
+        bad = (tgt | (src if doc.doctype == "Stock Reconciliation" else set())) & dmg
+        if bad:
+            _held(_("Cancelling {0} {1} would take goods out of the damaged-goods warehouse {2}: only a lot decision does that.").format(
+                _(doc.doctype), doc.name, ", ".join(sorted(bad))))
+        return
+    bad = src & dmg
+    if not bad or (doc.doctype == "Stock Entry" and _writeoff_sanctioned(doc)):
+        return
+    _held(_("A {0} cannot take goods out of the damaged-goods warehouse {1}: only the owner's decision on a lot does (write-off, or a sale of a "
+            "lot to sell as defective).").format(_(doc.doctype), ", ".join(sorted(bad))))
+
+
+def _sold_qty(lot, exclude=None, lock=False):
+    """What submitted Sales Invoices already took out of a lot (locking read at submit: two sales of one lot are serialised)."""
+    r = frappe.db.sql("select coalesce(sum(sii.stock_qty), 0) from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent "
+                      "where si.docstatus = 1 and si.is_return = 0 and si.update_stock = 1 and sii.paris_damaged_lot = %s and si.name != %s"
+                      + (" for update" if lock else ""), (lot, cstr(exclude)))
+    return flt(r[0][0]) if r else 0.0
+
+
+def _row_qty(r):
+    return flt(r.get("stock_qty")) or flt(r.get("qty")) * (flt(r.get("conversion_factor")) or 1)
+
+
+def _lot_sale(doc, method, dmg):
+    """A normal Sales Invoice (not POS) that takes a piece out of a damaged warehouse names its lot on the row; the lot is decided "sell as
+    defective", sealed, of this item, warehouse and company, of a branch the seller may act on, and never sold beyond its quantity."""
+    src, tgt = L.stock_sides(doc.doctype, doc)
+    if method == "before_cancel":
+        if tgt & dmg:
+            _held(_("Cancelling return {0} would take goods out of the damaged-goods warehouse {1}.").format(doc.name, ", ".join(sorted(tgt & dmg))))
+        return
+    rows = doc.get("items") or []
+    named = [r for r in rows if r.get("paris_damaged_lot")]
+    if not named and not (src & dmg):
+        return
+
+    def refuse(msg):
+        frappe.local.message_log = []
+        frappe.throw(_("[DMG_LOT_SALE] {0}").format(msg), frappe.PermissionError, title=_("PARIS damaged goods"))
+    if named and (not cint(doc.get("update_stock")) or cint(doc.get("is_return"))):
+        refuse(_("A damaged lot is named only on a sale that takes the piece out of its damaged warehouse (Update Stock, not a return)."))
+    per_lot = {}
+    for r in rows:
+        w = r.get("warehouse") or doc.get("set_warehouse")
+        if w in dmg and not r.get("paris_damaged_lot"):
+            refuse(_("Row {0}: a piece leaves the damaged-goods warehouse {1} only as the sale of a lot the owner decided to sell as defective: "
+                     "name the lot on the row.").format(r.get("idx"), w))
+        if r.get("paris_damaged_lot"):
+            per_lot.setdefault(r.get("paris_damaged_lot"), []).append((r, w))
+    lock = method == "before_submit"
+    key = seal_key()
+    for name, rs in per_lot.items():
+        found = frappe.db.sql("select * from `tabPARIS Damaged Lot` where name = %s" + (" for update" if lock else ""), (cstr(name),), as_dict=True)
+        lot = found[0] if found else None
+        if lot and not _in_scope(frappe.session.user, lot.branch):
+            refuse(_("Lot {0} belongs to another branch.").format(name))
+        why = L.lot_sale_problem(lot, sum(_row_qty(r) for r, _w in rs), _sold_qty(name, doc.name, lock) if lot else 0,
+                                 {r.get("item_code") for r, _w in rs}, {w for _r, w in rs}, doc.get("company"), bool(lot) and L.seal_ok(key, lot))
+        if why:
+            refuse(why)
+    if lock:
+        from paris_erp import audit_log
+
+        for name, rs in per_lot.items():
+            audit_log.log("damaged_sold", DT, name, details={"invoice": doc.name, "qty": sum(_row_qty(r) for r, _w in rs)})
+
+
+def guard_sale(doc, method=None, *args, **kwargs):
+    """Sales Invoice / POS Invoice before_validate, validate and before_submit (and a Sales Invoice's before_cancel): a POS sale never takes a
+    piece out of a damaged warehouse (the row's warehouse is checked again after the controller filled it). A sale as defective is a normal
+    (not POS) Sales Invoice from the damaged warehouse naming its lot (_lot_sale; docs/features/F31.md)."""
+    if _skip() or not frappe.db.table_exists(MAP_DT):
+        return
+    dmg = damaged_warehouses()
     if doc.doctype == "Sales Invoice" and not cint(doc.get("is_pos")):
+        if dmg or any(r.get("paris_damaged_lot") for r in doc.get("items") or []):
+            _lot_sale(doc, method, dmg)
+        return
+    if method == "before_cancel":
         return
     whs = {doc.get("set_warehouse")} | {r.get("warehouse") for r in doc.get("items") or []}
-    bad = {w for w in whs if w} & damaged_warehouses()
+    bad = {w for w in whs if w} & dmg
     if bad:
         frappe.throw(_("[DMG_NOT_SELLABLE] A POS sale cannot take goods from the damaged-goods warehouse {0}.").format(", ".join(sorted(bad))),
                      frappe.PermissionError, title=_("PARIS damaged goods"))
@@ -730,7 +923,7 @@ def write_off(name: str, reason: str | None = None):
                          "items": [{"item_code": lot.item_code, "qty": int(lot.qty), "s_warehouse": lot.damaged_warehouse, "expense_account": loss,
                                     "cost_center": cc}]})
     with _writing():
-        se_name = _post_stock(se)
+        se_name = _post_stock(se, sanction=True)
         try:
             _q, value = L.moved_value(_sle_rows(se_name), lot.damaged_warehouse, -1)
         except ValueError as e:
@@ -871,12 +1064,24 @@ def _files_param(v):
 
 
 def _file_names_of(path, fd):
+    import json
+
     names = _names_in_path(path, "File")
     if fd.get("doctype") == "File" and isinstance(fd.get("name"), str):
         names.append(fd.get("name"))
     for k in ("fid", "file_name"):
         if isinstance(fd.get(k), str):
             names.append(fd.get(k))
+    if fd.get("dt") == "File" and isinstance(fd.get("dn"), str):               # run_doc_method (v1)
+        names.append(fd.get("dn"))
+    for k in ("docs", "document"):                                             # run_doc_method with the document itself (v1 docs, v2 document)
+        v = fd.get(k)
+        try:
+            v = json.loads(v) if isinstance(v, str) else v
+        except ValueError:
+            v = None
+        if isinstance(v, dict) and v.get("doctype") == "File" and isinstance(v.get("name"), str):
+            names.append(v.get("name"))
     if fd.get("files"):
         names += _files_param(fd.get("files"))[0]
     if fd.get("doctype") == "File" and fd.get("items"):
@@ -894,7 +1099,7 @@ def _lots_of_file(name):
 def _refuse_file_delete(path, fd, method):
     """A lot's photo is never deleted, by anyone (the owner and Administrator included): Frappe's File delete removes the bytes at the next commit
     even when a hook refuses afterwards, and remove_attach deletes with the permissions of the lot. Refused before the request reaches Frappe."""
-    words = f"{path} {cstr(fd.get('cmd'))}".lower()
+    words = " ".join([path, cstr(fd.get("cmd")), cstr(fd.get("method")), cstr(fd.get("run_method"))]).lower()
     if not (cstr(method).upper() == "DELETE" or any(w in words for w in ("delete", "remove_attach", "remove_file", "trash"))):
         return
     for n in _file_names_of(path, fd):
