@@ -21,6 +21,8 @@ fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
 doctype_js = {
     "POS Closing Entry": "public/js/pos_closing_entry.js",
     "Journal Entry": "public/js/journal_entry.js",
+    "Purchase Invoice": "public/js/supplier_price_note.js",     # F13 D-099: the Supplier price button
+    "Purchase Receipt": "public/js/supplier_price_note.js",
 }
 
 # POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting

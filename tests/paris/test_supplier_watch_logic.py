@@ -233,6 +233,16 @@ def test_note_on_the_document():
     assert L.document_note([], True) == ""
 
 
+def test_note_left_on_the_document_has_no_figure():
+    # D-099: the document's own note is read by whoever reads the document: no price, no percent, no count
+    f = [{"item_code": "A1", "old_rate": 100.0, "new_rate": 110.0, "percent": 10.0, "basis": "item", "approved": False}]
+    for req in (True, False):
+        n = L.flag_note(f * 3, req)
+        assert n and not any(ch.isdigit() for ch in n)
+    assert "موافقة" in L.flag_note(f, True) and "متوافق" in L.flag_note([dict(f[0], approved=True)], True)
+    assert L.flag_note([], True) == ""
+
+
 # ---------------------------------------------------------------- Fable review (11 Dec): written before the fixes
 def test_return_lines_with_a_positive_quantity_are_checked():
     # ERPNext checks a return's lines only when return_against is set: a "return" with +qty is a purchase in disguise

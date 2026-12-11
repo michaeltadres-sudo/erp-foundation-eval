@@ -28,6 +28,7 @@ from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_d
 
 from paris_erp import branch as B
 from paris_erp import clock
+from paris_erp import cost_guard
 from paris_erp import permission_rules as PR
 from paris_erp import supplier_watch_logic as L
 
@@ -38,7 +39,11 @@ DEFAULT_VIEW = ("Accounts Manager",)
 DEFAULT_APPROVE = ()                    # the owner only, until he gives it to someone
 DEFAULT_MATCH = ("Accounts Manager",)
 DEFAULT_RUN = ("Accounts Manager",)
-ACTIONS = {"SUP-ALERT-VIEW": DEFAULT_VIEW, "SUP-APPROVE-PRICE": DEFAULT_APPROVE, "SUP-MATCH-CREDIT": DEFAULT_MATCH, "SUP-RUN": DEFAULT_RUN}
+# D-099 (Michael): the old / new price note of a purchase document only for people allowed to see cost, decided per person by the owner (D-097).
+# Default = cost_guard.sees_cost (the back-office cost readers); fixed: PARIS cashiers and branch managers never, the owner / Administrator always.
+DEFAULT_NOTE = cost_guard.COST_READERS
+ACTIONS = {"SUP-ALERT-VIEW": DEFAULT_VIEW, "SUP-APPROVE-PRICE": DEFAULT_APPROVE, "SUP-MATCH-CREDIT": DEFAULT_MATCH, "SUP-RUN": DEFAULT_RUN,
+           "SUP-PRICE-NOTE": DEFAULT_NOTE}
 CASHIER_ROLE = "PARIS Cashier"
 FIGURES = ("old_rate", "new_rate", "difference", "difference_percent", "qty_impact", "value", "matched", "remaining")
 BASE_FIELDS = ("name", "kind", "status", "supplier", "item_code", "basis", "compared_in", "branch", "document_type", "document_name", "document_row",
@@ -81,6 +86,49 @@ def viewer(user=None):
     branches = set(B.user_branches(user)) if (not chain and B.MANAGER_ROLE in roles) else set()
     return {"user": user, "owner": False, "may_view": may, "fixed_out": fixed_out, "chain": chain, "branches": branches,
             "sees_cost": cost_guard.sees_cost(user)}
+
+
+def _note_fixed(user):
+    """None: the owner's rule decides; True / False: a fixed answer no rule changes (D-099)."""
+    from paris_erp import cost_guard
+    from paris_erp.owner import is_owner
+
+    if user == "Administrator" or is_owner(user):
+        return True
+    if not user or user == "Guest" or set(frappe.get_roles(user)) & set(cost_guard.STAFF_ROLES):
+        return False
+    return None
+
+
+def sees_price_note(user=None):
+    """D-099: may this person read the old / new price of a supplier price alert on a purchase document (no side effect)."""
+    user = user or frappe.session.user
+    fixed = _note_fixed(user)
+    return fixed if fixed is not None else PR.decide(user, "SUP-PRICE-NOTE", DEFAULT_NOTE) == "Grant"
+
+
+@frappe.whitelist(methods=["GET"])
+def price_note(doctype: str, name: str):
+    """D-099: the old and new price of each flagged line of a Purchase Invoice / Receipt (the document itself carries no figure).
+    Fixed guards first, then the person must read the document, then the owner's rule SUP-PRICE-NOTE (Ask: [ASK_OWNER], Block: [PRICE_NOTE])."""
+    if doctype not in (PI, PR_DT):
+        frappe.throw(_("[BAD_DOCTYPE] The supplier price note exists on purchase invoices and receipts only."), frappe.ValidationError)
+    user = frappe.session.user
+    what = _("Viewing the supplier's old price on a purchase document")
+    fixed = _note_fixed(user)
+    if fixed is False:
+        frappe.throw(_("[PRICE_NOTE] {0}: not open to you.").format(what), frappe.PermissionError)
+    frappe.has_permission(doctype, "read", doc=name, throw=True)
+    if fixed is None:
+        PR.require("SUP-PRICE-NOTE", DEFAULT_NOTE, what, reference=(doctype, name), code="PRICE_NOTE")
+    keys = [k for k in cstr(frappe.db.get_value(doctype, name, "paris_price_alert_keys")).split(",") if k]
+    rows = frappe.get_all(DT, filters={"alert_key": ["in", keys], "document_type": doctype, "document_name": name,
+                                       "status": ["not in", ["Superseded", "Cancelled"]]},
+                          fields=["item_code", "basis", "old_rate", "new_rate", "difference_percent", "status", "document_row"]) if keys else []
+    rows.sort(key=lambda r: cint(r.document_row))
+    findings = [{"item_code": r.item_code, "basis": r.basis, "old_rate": flt(r.old_rate), "new_rate": flt(r.new_rate),
+                 "percent": r.difference_percent, "approved": r.status == "Approved"} for r in rows]
+    return {"note": L.document_note(findings, settings()["require_approval"])}
 
 
 def query_conditions(user=None, doctype=None):
@@ -461,7 +509,8 @@ def doc_validate(doc, method=None):
     if doc.doctype in (PI, PR_DT):
         findings = [dict(p, percent=p["difference_percent"], approved=_approved(p["alert_key"])) for p in payloads]
         doc.paris_price_alert = 1 if findings else 0
-        doc.paris_price_alert_note = L.document_note(findings, s["require_approval"]) or None
+        doc.paris_price_alert_note = L.flag_note(findings, s["require_approval"]) or None       # D-099: no figure on the document
+        doc.paris_price_alert_keys = ",".join(p["alert_key"] for p in payloads) or None
         if findings and not getattr(frappe.local, "paris_sw_told", None) == doc.name:
             frappe.local.paris_sw_told = doc.name
             frappe.msgprint(_("Supplier price alert: {0} line(s) differ from the last purchase from this supplier by more than {1}%.").format(

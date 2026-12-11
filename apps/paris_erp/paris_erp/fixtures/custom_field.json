@@ -357,14 +357,14 @@
   "module": "PARIS ERP",
   "fieldname": "paris_price_alert_note",
   "fieldtype": "Small Text",
-  "label": "PARIS supplier price alert: old and new price",
+  "label": "PARIS supplier price alert",
   "insert_after": "paris_price_alert",
   "read_only": 1,
   "no_copy": 1,
   "search_index": 0,
   "allow_on_submit": 0,
   "print_hide": 1,
-  "description": "F13 (D-083): written by the server: each flagged line with the last purchase price, the new price and the difference."
+  "description": "F13 (D-083, D-099): written by the server, without any figure; the old and new price are shown by the Supplier price button to the people allowed to see cost (SUP-PRICE-NOTE)."
  },
  {
   "doctype": "Custom Field",
@@ -390,13 +390,49 @@
   "module": "PARIS ERP",
   "fieldname": "paris_price_alert_note",
   "fieldtype": "Small Text",
-  "label": "PARIS supplier price alert: old and new price",
+  "label": "PARIS supplier price alert",
   "insert_after": "paris_price_alert",
   "read_only": 1,
   "no_copy": 1,
   "search_index": 0,
   "allow_on_submit": 0,
   "print_hide": 1,
-  "description": "F13 (D-083): written by the server: each flagged line with the last purchase price, the new price and the difference."
+  "description": "F13 (D-083, D-099): written by the server, without any figure; the old and new price are shown by the Supplier price button to the people allowed to see cost (SUP-PRICE-NOTE)."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Purchase Invoice-paris_price_alert_keys",
+  "dt": "Purchase Invoice",
+  "module": "PARIS ERP",
+  "fieldname": "paris_price_alert_keys",
+  "fieldtype": "Small Text",
+  "label": "PARIS supplier price alert keys",
+  "insert_after": "paris_price_alert_note",
+  "hidden": 1,
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "allow_on_submit": 0,
+  "print_hide": 1,
+  "report_hide": 1,
+  "description": "F13 D-099: the keys (hashes, no figure) of this document's current price alert rows; the figures are read through supplier_watch.price_note."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Purchase Receipt-paris_price_alert_keys",
+  "dt": "Purchase Receipt",
+  "module": "PARIS ERP",
+  "fieldname": "paris_price_alert_keys",
+  "fieldtype": "Small Text",
+  "label": "PARIS supplier price alert keys",
+  "insert_after": "paris_price_alert_note",
+  "hidden": 1,
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "allow_on_submit": 0,
+  "print_hide": 1,
+  "report_hide": 1,
+  "description": "F13 D-099: the keys (hashes, no figure) of this document's current price alert rows; the figures are read through supplier_watch.price_note."
  }
 ]

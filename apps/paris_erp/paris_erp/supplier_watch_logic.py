@@ -257,6 +257,18 @@ def _fmt(v):
     return f"{v:,.2f}".rstrip("0").rstrip(".")
 
 
+def flag_note(findings, require_approval):
+    """D-099: the note left ON the purchase document carries no figure (no price, no count): who reads the document is not necessarily allowed
+    to see cost. The old / new price is read through supplier_watch.price_note by the people the owner allows (SUP-PRICE-NOTE)."""
+    if not findings:
+        return ""
+    if all(f.get("approved") for f in findings):
+        state = "متوافق عليه"
+    else:
+        state = "محتاج موافقة المالك" if require_approval else "تنبيه للمالك"
+    return f"تنبيه سعر مورد: سعر مختلف عن آخر شراء من نفس المورد - {state}. السعر القديم والجديد يظهر لمن له صلاحية رؤية التكلفة (زرار سعر المورد)."
+
+
 def document_note(findings, require_approval):
     if not findings:
         return ""
