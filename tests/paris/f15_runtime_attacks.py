@@ -270,7 +270,12 @@ def run():
     check("run_return_without_original_found", lambda: (bool(get("r1")) and get("r1").branch == wb, str(R["r1"])))
     check("run_three_cancels_found_with_the_canceller", lambda: (bool(get("cx")) and get("cx").actor == U["mgr_b"], str(get("cx") and get("cx").actor)))
     check("run_below_cost_found_as_cost_row", lambda: (bool(get("bc")) and cint(get("bc").cost_rule) == 1, str(R["bc"])))
-    check("run_stock_receipt_listed_as_cost_row", lambda: (bool(get("se")) and cint(get("se").cost_rule) == 1, str(R["se"])))
+    from paris_erp import limits
+    SETUP = bool(limits.setup_load_mode())          # in setup mode the stock load is not listed (the rule's own exemption)
+    if SETUP:
+        check("run_stock_receipt_not_listed_in_setup_mode", lambda: (not get("se"), f"setup mode on, row={R['se']}"))
+    else:
+        check("run_stock_receipt_listed_as_cost_row", lambda: (bool(get("se")) and cint(get("se").cost_rule) == 1, str(R["se"])))
     check("run_no_finding_for_a_normal_sale_pair_on_two_branches", lambda: not one(rows, "dup_invoice", S.get("H1")))
     def people_m1():
         users = set(frappe.get_all(PERSON, filters={"parent": R["m1"], "parenttype": DT}, pluck="user"))
@@ -304,13 +309,13 @@ def run():
     def acc_all():
         want = {R[k] for k in ("dup", "h1", "m1", "p1", "r1", "cx")}
         if cost_guard.sees_cost(U["acc"]):
-            want |= {R["bc"], R["se"]}
+            want |= {R["bc"], R["se"]} - {None}
         return isinstance(vis["acc"], set) and want <= vis["acc"], f"missing={want - vis['acc'] if isinstance(vis['acc'], set) else vis['acc']}"
     check("accountant_sees_all_branches_positive_control", acc_all)
     check("cashier_sees_nothing", lambda: (vis["cashier_a"] == "refused" or not vis["cashier_a"], str(vis["cashier_a"])))
     check("manager_a_refused_row_about_himself_by_name", lambda: as_user(U["mgr_a"], lambda: refused(lambda: frappe.client.get(DT, R["m1"]))))
     check("manager_a_refused_branch_b_row_by_name", lambda: as_user(U["mgr_a"], lambda: refused(lambda: frappe.client.get(DT, R["h1"]))))
-    check("manager_a_refused_cost_row_by_name", lambda: as_user(U["mgr_a"], lambda: refused(lambda: frappe.client.get(DT, R["se"]))))
+    check("manager_a_refused_cost_row_by_name", lambda: as_user(U["mgr_a"], lambda: refused(lambda: frappe.client.get(DT, R["se"] or R["bc"]))))
     check("manager_a_count_of_hidden_rows_zero", lambda: as_user(U["mgr_a"], lambda: frappe.client.get_count(DT, filters={"name": ["in", [R["m1"], R["h1"], R["se"]]]}) == 0))
     check("manager_a_reads_his_branch_row_positive_control", lambda: as_user(U["mgr_a"], lambda: frappe.client.get(DT, R["dup"]).get("rule") == "dup_invoice"))
     def person_rows():
@@ -362,6 +367,7 @@ def run():
         anomaly.run_now(str(TODAY)))))
     frappe.db.commit()
     # ---------------------------------------------------------------- the owner's settings
+    OWNER = OW.owner_account() or "Administrator"
     def change(field, value, reason=True):
         s = frappe.get_single("PARIS Settings")
         s.set(field, value)
@@ -378,8 +384,6 @@ def run():
     check("owner_change_needs_a_fresh_reason", lambda: raises(lambda: as_user(OWNER, lambda: change(
         "anomaly_high_discount_threshold", 30, reason=False)), "REASON"))
     frappe.db.rollback()
-    OWNER = OW.owner_account() or "Administrator"
-
     def owner_change():
         change("anomaly_high_discount_threshold", 30)
         logged = frappe.get_all("PARIS Audit Log", filters={"event": "limit_change", "reference_doctype": "PARIS Settings"}, fields=["details"],
@@ -407,6 +411,7 @@ def run():
         rules.append(owner_rule(U["acc"], "ANM-RUN", "Block"))
         rules.append(owner_rule(U["acc2"], "ANM-VIEW", "Ask"))
         rules.append(owner_rule(U["cashier_a"], "ANM-VIEW", "Grant"))
+        frappe.db.commit()
         try:
             cash_acc = make_user("cashacc", ["PARIS Cashier", "Accounts User"])
             frappe.db.commit()
