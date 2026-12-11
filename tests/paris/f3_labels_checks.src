@@ -148,19 +148,13 @@ step("branch_b_prints_incoming_transfer", lambda: as_user(S["userB"], lambda: le
 step("attack_branch_a_cannot_print_transfer_into_b", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Stock Entry", S["se"]), frappe.PermissionError)))
 step("attack_endpoint_branch_scope", lambda: as_user(S["userA"], lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["prb"]), frappe.PermissionError)))
 step("attack_guest_refused", lambda: as_user("Guest", lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError)))
-class FakeRequest:
+from unittest.mock import MagicMock
+def FakeRequest():
     # the console has no HTTP request; frappe.call from a Jinja template checks the request method of a whitelisted function (a real print view is a GET / POST request)
-    method = "GET"
-    headers = {}
-    args = {}
-    form = {}
-    cookies = {}
-    url = "http://localhost/"
-    base_url = "http://localhost/"
-    host = "localhost"
-    path = "/"
-    def __getattr__(self, k):
-        return ""
+    r = MagicMock()
+    r.method = "GET"
+    r.url = "http://localhost/"
+    return r
 def with_request(fn):
     old = getattr(frappe.local, "request", None)
     frappe.local.request = FakeRequest()
