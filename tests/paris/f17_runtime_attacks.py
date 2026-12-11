@@ -79,6 +79,28 @@ def closed_refused(fn):
     return False, "not refused"
 
 
+def locked_refused(fn):
+    """The month lock: ERPNext's own refusal (ClosedAccountingPeriod) or the PARIS lock ([MONTH_CLOSED]); anything else is a failure."""
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        return type(e).__name__ == "ClosedAccountingPeriod" or "MONTH_CLOSED" in str(e), _err(e)
+    frappe.db.rollback()
+    return False, "not refused"
+
+
+def not_locked(fn):
+    """A control for a document ERPNext may refuse for its own reasons here (POS settings, mandatory fields): passes unless the LOCK refused it."""
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        return not (type(e).__name__ == "ClosedAccountingPeriod" or "MONTH_CLOSED" in str(e)), "refused, not by the lock: " + _err(e)
+    frappe.db.rollback()
+    return True, "accepted"
+
+
 def as_user(user, fn):
     from paris_erp import branch as B
     frappe.set_user(user)
@@ -171,6 +193,82 @@ def se(d):
     return x
 
 
+def stock_entry(kind, d, t, s=None, qty=1, at="08:00:00"):
+    row = {"item_code": ITEM, "qty": qty, "basic_rate": RATE or 10, "cost_center": CC}
+    if t:
+        row["t_warehouse"] = t
+    if s:
+        row["s_warehouse"] = s
+    x = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": kind, "company": COMPANY, "posting_date": d, "posting_time": at,
+                        "set_posting_time": 1, "items": [row]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def supplier():
+    name = f"TEST F17 S {TAG}"
+    if not frappe.db.exists("Supplier", name):
+        grp = frappe.get_all("Supplier Group", filters={"is_group": 0}, pluck="name", limit=1)
+        frappe.get_doc({"doctype": "Supplier", "supplier_name": name, "supplier_group": grp[0] if grp else None}).insert(ignore_permissions=True)
+    return name
+
+
+def pinv(d):
+    x = frappe.get_doc({"doctype": "Purchase Invoice", "company": COMPANY, "supplier": supplier(), "set_posting_time": 1, "posting_date": d,
+                        "bill_date": d, "due_date": d, "update_stock": 0, "items": [{"item_code": ITEM, "qty": 1, "rate": 10, "cost_center": CC}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def prec(d):
+    x = frappe.get_doc({"doctype": "Purchase Receipt", "company": COMPANY, "supplier": supplier(), "set_posting_time": 1, "posting_date": d,
+                        "set_warehouse": WA, "items": [{"item_code": ITEM, "qty": 1, "rate": 10, "warehouse": WA, "cost_center": CC}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def dnote(d):
+    x = frappe.get_doc({"doctype": "Delivery Note", "company": COMPANY, "customer": CUST, "set_posting_time": 1, "posting_date": d,
+                        "selling_price_list": "TEST RETAIL", "set_warehouse": WA,
+                        "items": [{"item_code": ITEM, "qty": 1, "rate": RATE, "warehouse": WA, "cost_center": CC}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def sreco(d):
+    x = frappe.get_doc({"doctype": "Stock Reconciliation", "company": COMPANY, "purpose": "Stock Reconciliation", "set_posting_time": 1,
+                        "posting_date": d, "posting_time": "00:00:05", "expense_account": frappe.db.get_value("Company", COMPANY, "stock_adjustment_account"),
+                        "items": [{"item_code": ITEM, "warehouse": WA, "qty": 37, "valuation_rate": 10}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def pos_inv(d):
+    from paris_erp import pos_guard
+    x = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "customer": CUST, "pos_profile": PROFILE, "is_pos": 1, "set_posting_time": 1,
+                        "posting_date": d, "selling_price_list": "TEST RETAIL", "update_stock": 1,
+                        "items": [{"item_code": ITEM, "qty": 1, "rate": RATE, "price_list_rate": RATE, "warehouse": WA}],
+                        "payments": [{"mode_of_payment": "Cash", "amount": RATE, "account": CASH, "default": 1}]})
+    with pos_guard.cashier_api():
+        x.insert(ignore_permissions=True)
+    return x
+
+
+def pos_open(d):
+    x = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": f"{d} 09:00:00", "posting_date": d, "company": COMPANY,
+                        "pos_profile": PROFILE, "user": CASHIER, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 100}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
+def pos_close(d):
+    x = frappe.get_doc({"doctype": "POS Closing Entry", "period_start_date": f"{d} 09:00:00", "period_end_date": f"{d} 20:00:00", "posting_date": d,
+                        "company": COMPANY, "pos_profile": PROFILE, "user": CASHIER, "pos_opening_entry": OPENING,
+                        "payment_reconciliation": [{"mode_of_payment": "Cash", "opening_amount": 100, "expected_amount": 100, "closing_amount": 100}]})
+    x.insert(ignore_permissions=True)
+    return x
+
+
 def made_then_dropped(fn, d, user):
     """Positive control: the document is accepted; it is removed again (a draft)."""
     x = as_user(user, lambda: fn(d))
@@ -197,7 +295,7 @@ def logs(event, name):
 
 
 def run():
-    global TODAY, CUST, ITEM, RATE, CASH, DEBTORS, OTHER, CC, WA
+    global TODAY, CUST, ITEM, RATE, CASH, DEBTORS, OTHER, CC, WA, PROFILE, CASHIER, OPENING
     from paris_erp import access_control as AC
     from paris_erp import audit_log
     from paris_erp import clock
@@ -227,6 +325,7 @@ def run():
          # the proof's poster: an accountant who may also sell, buy and move stock (an Accounts Manager alone may not read Item here)
          "poster": make_user("post", ["Accounts Manager", "Sales User", "Purchase User", "Stock User"])}
     PA = make_profile("A", WA, [U["cashier"], U["mgr_a"]], CUST)
+    PROFILE, CASHIER = PA, U["cashier"]
     make_profile("B", wb, [U["mgr_b"]], CUST)
     frappe.db.commit()
     prev = add_days(TODAY.replace(day=1), -1)
@@ -245,6 +344,7 @@ def run():
                              "pos_profile": PA, "user": U["cashier"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}]})
         op.insert(ignore_permissions=True)
         op.submit()
+        OPENING = op.name
         r = as_user(U["cashier"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": 493})))
         closing = r["closing"]
         frappe.db.commit()
@@ -317,6 +417,52 @@ def run():
         MC.probe = probe0
         MC.COUNTERS.clear()
         MC.COUNTERS.update(counters0)
+    # Fable review: a feature check that FAILS is not "not installed" (that was fail open): the line is available, errored and open
+    try:
+        def probe_boom(src):
+            if src == "F9":
+                raise RuntimeError("TEST F17 a feature check that fails")
+            return probe0(src)
+        MC.probe = probe_boom
+        pb = as_user(U["acc"], lambda: MC.checklist(MONTH))
+        x9 = line(pb, COMPANY, "bank_unreconciled")
+        check("failing_probe_is_available_errored_open", lambda: (x9["available"] and x9["error"] and comp(pb, COMPANY)["open_blocking"].get("bank_unreconciled", 0) is None,
+                                                                  f"available={x9['available']} error={x9['error']} open={comp(pb, COMPANY)['open_blocking']}"))
+        check("answering_probe_still_skips_positive", lambda: (not line(racc, COMPANY, "bank_unreconciled")["available"] or bool(probe0("F9")), "F9 skipped when not installed"))
+    finally:
+        MC.probe = probe0
+    # Fable review: a guessed status (F12 / F4 not merged yet) whose words are not in the real field is an error that blocks, never a silent zero
+    src0 = dict(M.SOURCES)
+    try:
+        M.SOURCES["F12"] = ("doctype", "Project")          # a real doctype with a status field and a company, but no pending word in its options
+        M.SOURCES["F4"] = ("doctype", "Brand")             # a real doctype without a status field
+        g = as_user(U["acc"], lambda: MC.checklist(MONTH))
+        xe, xs = line(g, COMPANY, "expenses_pending"), line(g, COMPANY, "stocktake_pending")
+        check("guessed_status_not_in_options_is_errored", lambda: (xe["available"] and xe["error"] and "expenses_pending" in comp(g, COMPANY)["open_blocking"],
+                                                                   f"error={xe['error']} open={comp(g, COMPANY)['open_blocking']}"))
+        check("f4_without_status_is_errored_not_skipped", lambda: (xs["available"] and xs["error"] and "stocktake_pending" in comp(g, COMPANY)["open_blocking"],
+                                                                   f"error={xs['error']}"))
+        check("stocktake_counts_without_f4_positive", lambda: (not line(racc, COMPANY, "stocktake_pending")["error"], "no error when F4 is absent"))
+    finally:
+        M.SOURCES.clear()
+        M.SOURCES.update(src0)
+    # Fable review: unposted POS sales block (a closing Queued / Failed / in draft, a submitted POS Invoice not consolidated)
+    xp = line(racc, COMPANY, "pos_unposted")
+    check("pos_unposted_line_present_blocking", lambda: (bool(xp) and xp["available"] and xp["blocking"] and not xp["error"], str(xp and xp["by_branch"])))
+    if closing:
+        st0 = frappe.db.get_value("POS Closing Entry", closing, "status")
+        try:
+            frappe.db.set_value("POS Closing Entry", closing, "status", "Failed", update_modified=False)
+            xf = line(as_user(U["acc"], lambda: MC.checklist(MONTH)), COMPANY, "pos_unposted")
+            xfa = line(as_user(U["mgr_b"], lambda: MC.checklist(MONTH)), COMPANY, "pos_unposted")
+            check("failed_closing_counted_as_unposted", lambda: (xf["total"] == xp["total"] + 1 and any(b["branch"] == WA and b["count"] >= 1 for b in xf["by_branch"]),
+                                                                 f"{xp['total']} -> {xf['total']} {xf['by_branch']}"))
+            check("unposted_scoped_for_other_manager", lambda: (not xfa or xfa["total"] == 0, str(xfa and xfa["by_branch"])))
+        finally:
+            frappe.db.set_value("POS Closing Entry", closing, "status", st0, update_modified=False)
+            frappe.db.commit()
+        check("posted_closing_not_counted_positive", lambda: (line(as_user(U["acc"], lambda: MC.checklist(MONTH)), COMPANY, "pos_unposted")["total"] == xp["total"],
+                                                              "a submitted closing is posted"))
 
     # ---------------------------------------------------------------- explaining a cash difference
     if closing:
@@ -328,21 +474,58 @@ def run():
         frappe.db.rollback()
         lock = None
         try:
+            # Fable review (D-072): this check used a Dunning-only foreign period, which is_locked counted as a close (the wrong reason). A foreign
+            # period is no PARIS close now; the refusal is proven with a real PARIS lock below.
             lock = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 LOCK {TAG}", "company": COMPANY, "start_date": TODAY, "end_date": TODAY,
                                    "closed_documents": [{"document_type": "Dunning", "closed": 1}]}).insert(ignore_permissions=True)
-            check("explain_in_closed_month_refused", lambda: as_user(U["mgr_a"], lambda: refused(
-                lambda: MC.explain_cash_difference(closing, f"TEST F17 counted short by seven {TAG}"), "MONTH_CLOSED")))
+            check("foreign_dunning_period_is_no_paris_lock", lambda: (not MC.is_locked(COMPANY, TODAY), "a foreign period does not close the month"))
         finally:
             if lock:
                 frappe.delete_doc(AP, lock.name, force=1, ignore_permissions=True)
                 check("foreign_period_deleted_positive_control", lambda: not frappe.db.exists(AP, lock.name))
             frappe.db.commit()
+        plock = None
+        try:
+            ap0 = frappe.new_doc(AP)
+            ap0.period_name = f"{M.PREFIX}{frappe.get_cached_value('Company', COMPANY, 'abbr')} T{TAG}"
+            ap0.company, ap0.start_date, ap0.end_date, ap0.disabled = COMPANY, TODAY.replace(day=1), TODAY, 0
+            MC._set_closed(ap0, MC._required())
+            plock = MC._save_period(ap0)          # the same lock close_month makes (the current month cannot be closed: it is not over)
+            frappe.db.commit()
+            check("explain_in_closed_month_refused", lambda: as_user(U["mgr_a"], lambda: refused(
+                lambda: MC.explain_cash_difference(closing, f"TEST F17 counted short by seven {TAG}"), "MONTH_CLOSED")))
+        finally:
+            if plock:
+                d0 = frappe.get_doc(AP, plock)
+                d0.disabled = 1
+                MC._save_period(d0)
+                frappe.db.commit()
+                check("paris_test_lock_disabled", lambda: not MC.is_locked(COMPANY, TODAY))
         check("explain_own_branch_positive", lambda: as_user(U["mgr_a"], lambda: MC.explain_cash_difference(closing, f"TEST F17 counted short by seven {TAG}")["explained"]))
         frappe.db.commit()
         check("explanation_logged", lambda: frappe.db.count("PARIS Audit Log", {"event": "cash_difference_explained", "reference_name": closing}) == 1)
         check("explain_twice_refused", lambda: as_user(U["mgr_a"], lambda: raises(lambda: MC.explain_cash_difference(closing, f"TEST F17 another story {TAG}"),
                                                                                    "ALREADY_EXPLAINED")))
         frappe.db.rollback()
+        # Michael's open question 2: may a branch manager explain the difference of a shift he closed himself. Recorded behaviour: allowed
+        # (MCL-EXPLAIN is about the branch, not about who closed); the audit row names who explained, the closing names who closed.
+        try:
+            from paris_erp.api import pos as POS
+            op2 = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": TODAY, "company": COMPANY,
+                                  "pos_profile": PA, "user": U["mgr_a"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 300}]})
+            op2.insert(ignore_permissions=True)
+            op2.submit()
+            r2 = as_user(U["mgr_a"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": 291})))
+            frappe.db.commit()
+            c2 = r2["closing"]
+            own = as_user(U["mgr_a"], lambda: raises(lambda: MC.explain_cash_difference(c2, f"TEST F17 my own shift short by nine {TAG}")))
+            frappe.db.commit()
+            who = frappe.db.get_value("PARIS Audit Log", {"event": "cash_difference_explained", "reference_name": c2}, "user") if frappe.get_meta("PARIS Audit Log").has_field("user") else None
+            _info(f"explain own shift: closed by {frappe.db.get_value('POS Closing Entry', c2, 'user')}, explained by {who}, refused={own[0]} {own[1]}")
+            check("explain_by_who_closed_the_shift_recorded", lambda: (not own[0], "ALLOWED today (open question 2 for Michael): " + (own[1] if own[0] else "explained")))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"own-shift explanation not recorded: {_err(e)}")
         check("explained_difference_leaves_the_list", lambda: closing not in (line(as_user(U["acc"], lambda: MC.checklist(MONTH)), COMPANY, "cash_diff")
                                                                                .get("closings", {}).get(WA, [])))
 
@@ -369,6 +552,24 @@ def run():
     # ---------------------------------------------------------------- closing the previous month: who may
     J0 = je(PS).name                    # a draft made before the close: it can no longer be submitted after it
     frappe.db.commit()
+    # Fable review B2: documents SUBMITTED in the month before it is closed: a stock transfer between two branches (often no GL at all) and a
+    # Sales Invoice; their cancel / update after submit / amend are tried once the month is closed
+    S_TR = S_SI = S_IN = None
+    try:
+        from paris_erp import pos_guard
+        rc = stock_entry("Material Receipt", PS, WA, qty=3, at="08:00:00")
+        rc.submit()
+        tr = stock_entry("Material Transfer", PS, wb, s=WA, qty=1, at="09:00:00")
+        tr.submit()
+        sx = si(PS)
+        with pos_guard.cashier_api():
+            sx.submit()
+        S_IN, S_TR, S_SI = rc.name, tr.name, sx.name
+        frappe.db.commit()
+        _info(f"B2 documents {S_IN} {S_TR} (GL rows {frappe.db.count('GL Entry', {'voucher_no': S_TR, 'is_cancelled': 0})}) {S_SI}")
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("setup_b2_documents", False, _err(e))
     for k in ("acc", "accu", "mgr_a", "cashier", "sysmgr"):
         check(f"close_refused_{k}", lambda k=k: as_user(U[k], lambda: refused(lambda: MC.close_month(PM, COMPANY, "{}"), "NOT_ALLOWED")))
     owner_rule(OWNER, U["acc"], "MCL-CLOSE", "Grant")
@@ -391,6 +592,32 @@ def run():
     frappe.db.rollback()
     check("still_not_closed", lambda: not MC.is_locked(COMPANY, PS))
     waivers = json.dumps({k: f"TEST F17 waiver for {k} in run {TAG}" for k in open_blk})
+    # Fable review B1: an accountant's own Accounting Period over the month, with an exempted role, is no PARIS close
+    X = None
+    try:
+        def mk_x():
+            d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 X {TAG}", "company": COMPANY, "start_date": PS, "end_date": prev,
+                                "exempted_role": "Accounts Manager"})
+            d.insert()
+            return d.name
+        try:
+            X = as_user(U["acc"], mk_x)
+            _info(f"the accountant made Accounting Period {X} with exempted role Accounts Manager (ERPNext allows it; open question 1 for Michael)")
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"the accountant could not make the period ({_err(e)}); made as Administrator for the check")
+            X = mk_x()
+        frappe.db.commit()
+        check("foreign_period_with_exempted_role_not_closed", lambda: (not MC.is_locked(COMPANY, PS) and not comp(as_user(U["acc"], lambda: MC.checklist(PM, COMPANY)), COMPANY)["closed"],
+                                                                       "is_locked and the page ignore it"))
+        ov = as_user(OWNER, lambda: raises(lambda: MC.close_month(PM, COMPANY, waivers), "PERIOD_OVERLAP"))
+        check("owner_close_over_foreign_period_gets_overlap", lambda: (ov[0] and X in ov[1], ov[1]))
+        frappe.db.rollback()
+    finally:
+        if X and frappe.db.exists(AP, X):
+            frappe.delete_doc(AP, X, force=1, ignore_permissions=True)
+        frappe.db.commit()
+    check("foreign_period_removed_before_close_positive", lambda: not X or not frappe.db.exists(AP, X))
     res = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, waivers))
     frappe.db.commit()
     PER = res.get("period")
@@ -419,6 +646,48 @@ def run():
     check("draft_from_before_cannot_be_submitted", lambda: closed_refused(lambda: frappe.get_doc("Journal Entry", J0).submit()))
     check("draft_still_a_draft", lambda: frappe.db.get_value("Journal Entry", J0, "docstatus") == 0)
     frappe.db.commit()
+    # Fable review: a waived draft stays inside the closed month: it is not deleted, nor moved out of it, before the owner reopens
+    check("waived_draft_delete_refused", lambda: refused(lambda: frappe.delete_doc("Journal Entry", J0, ignore_permissions=True), "MONTH_CLOSED"))
+    frappe.db.rollback()
+
+    def redate():
+        d = frappe.get_doc("Journal Entry", J0)
+        d.posting_date = TODAY
+        d.save(ignore_permissions=True)
+    check("waived_draft_redate_refused", lambda: refused(redate, "MONTH_CLOSED"))
+    frappe.db.rollback()
+    check("waived_draft_unchanged", lambda: (str(frappe.db.get_value("Journal Entry", J0, "posting_date")) == str(PS), str(frappe.db.get_value("Journal Entry", J0, "posting_date"))))
+    # B2: cancel and update after submit in the closed month (no GL needed for the refusal)
+    if S_TR:
+        for who, uid in (("accountant", U["poster"]), ("administrator", "Administrator")):
+            check(f"closed_month_transfer_cancel_refused_{who}", lambda uid=uid: as_user(uid, lambda: refused(lambda: frappe.get_doc("Stock Entry", S_TR).cancel(), "MONTH_CLOSED")))
+            frappe.db.rollback()
+            check(f"closed_month_invoice_cancel_refused_{who}", lambda uid=uid: as_user(uid, lambda: refused(lambda: frappe.get_doc("Sales Invoice", S_SI).cancel(), "MONTH_CLOSED")))
+            frappe.db.rollback()
+        check("closed_month_invoice_update_after_submit_refused", lambda: refused(lambda: frappe.get_doc("Sales Invoice", S_SI).save(ignore_permissions=True), "MONTH_CLOSED"))
+        frappe.db.rollback()
+        check("closed_month_documents_still_submitted", lambda: (frappe.db.get_value("Stock Entry", S_TR, "docstatus") == 1 and frappe.db.get_value("Sales Invoice", S_SI, "docstatus") == 1,
+                                                                 "docstatus 1"))
+    # B3: POS documents dated in the closed month (a POS Invoice writes no GL); controls dated today
+    check("closed_month_pos_invoice_refused", lambda: as_user(U["poster"], lambda: refused(lambda: pos_inv(PS), "MONTH_CLOSED")))
+    frappe.db.rollback()
+    check("today_pos_invoice_not_locked_positive", lambda: as_user(U["poster"], lambda: not_locked(lambda: pos_inv(TODAY))))
+    check("closed_month_pos_opening_refused", lambda: refused(lambda: pos_open(PS), "MONTH_CLOSED"))
+    frappe.db.rollback()
+    check("today_pos_opening_not_locked_positive", lambda: not_locked(lambda: pos_open(TODAY)))
+    check("closed_month_pos_closing_refused", lambda: refused(lambda: pos_close(PS), "MONTH_CLOSED"))
+    frappe.db.rollback()
+    check("today_pos_closing_not_locked_positive", lambda: not_locked(lambda: pos_close(TODAY)))
+    # test gaps: the other stock / purchase documents (ERPNext's period check, the PARIS lock behind it); controls dated today
+    for fn in (pinv, prec, dnote, sreco):
+        nm = fn.__name__
+        check(f"closed_month_{nm}_refused", lambda fn=fn: locked_refused(lambda: as_user(U["poster"], lambda: fn(PS))))
+        check(f"today_{nm}_accepted_positive", lambda fn=fn: made_then_dropped(fn, TODAY, U["poster"]))
+    lcv = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": COMPANY, "posting_date": PS, "distribute_charges_based_on": "Qty"})
+    check("closed_month_landed_cost_voucher_refused", lambda: refused(lambda: MC.guard_document(lcv, "validate"), "MONTH_CLOSED"))
+    lcv_t = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": COMPANY, "posting_date": TODAY, "distribute_charges_based_on": "Qty"})
+    check("today_landed_cost_voucher_not_locked_positive", lambda: (MC.guard_document(lcv_t, "validate") is None, "guard passes"))
+    frappe.db.commit()
 
     # ---------------------------------------------------------------- the lock is changed only by the page
     def edit(field, value):
@@ -437,6 +706,77 @@ def run():
                                                                           "closed_documents": [{"document_type": "Journal Entry", "closed": 1}]}).insert(ignore_permissions=True),
                                                   "MONTH_LOCK"))
     frappe.db.rollback()
+    # Fable review B1 (c): no other Accounting Period over a closed month (insert, change, exempted role), whatever the route
+    from frappe import client as FC
+    from frappe.desk import reportview as RV
+
+    def other_period(start, end, role=None, disabled=1, insert=True):
+        d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 O {secrets.token_hex(3)}", "company": COMPANY, "start_date": start,
+                            "end_date": end, "disabled": disabled, "exempted_role": role})
+        if insert:
+            d.insert()
+        return d
+    check("accountant_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: other_period(PS, add_days(PS, 9)), "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("accountant_overlapping_enabled_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: other_period(add_days(PS, 3), add_days(PS, 4), disabled=0), "MONTH_LOCK")))
+    frappe.db.rollback()
+    older = add_days(PS, -40)
+    check("accountant_period_elsewhere_positive", lambda: as_user(U["acc"], lambda: bool(other_period(older, add_days(older, 5)).name)))
+    frappe.db.rollback()
+    check("exempted_role_over_closed_month_refused_owner_too", lambda: as_user(OWNER, lambda: refused(lambda: other_period(PS, add_days(PS, 9), role="Accounts Manager"), "MONTH_LOCK")))
+    frappe.db.rollback()
+    OP = as_user(OWNER, lambda: other_period(add_days(PS, 1), add_days(PS, 2)).name)        # the owner may (his decision; no exempted role)
+    frappe.db.commit()
+    check("owner_overlapping_period_without_role_positive", lambda: bool(frappe.db.exists(AP, OP)))
+
+    def set_role():
+        d = frappe.get_doc(AP, OP)
+        d.exempted_role = "Accounts Manager"
+        d.save()
+    check("exempted_role_on_existing_overlapping_period_refused", lambda: as_user(OWNER, lambda: refused(set_role, "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("accountant_changes_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, OP, "end_date", str(add_days(PS, 5))), "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("accountant_enables_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, OP, "disabled", 0), "MONTH_LOCK")))
+    frappe.db.rollback()
+    frappe.delete_doc(AP, OP, force=1, ignore_permissions=True)
+    frappe.db.commit()
+    # the PARIS lock itself through the REST helpers (an accountant: Accounting Period's own permissions allow him write / delete)
+    check("lock_set_value_disable_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, PER, "disabled", 1), "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("lock_set_value_exempted_role_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.set_value(AP, PER, "exempted_role", "Accounts Manager"), "MONTH_LOCK")))
+    frappe.db.rollback()
+    check("lock_client_delete_refused", lambda: as_user(U["acc"], lambda: refused(lambda: FC.delete(AP, PER), "MONTH_LOCK")))
+    frappe.db.rollback()
+    def del_items():
+        frappe.form_dict.update({"items": json.dumps([PER]), "doctype": AP})
+        try:
+            return RV.delete_items()
+        except TypeError:
+            return RV.delete_items(json.dumps([PER]), AP)
+    try:
+        as_user(U["acc"], del_items)
+    except Exception as e:  # noqa: BLE001
+        _info(f"delete_items raised {_err(e)}")
+    frappe.db.rollback()
+    check("lock_delete_items_left_it", lambda: (bool(frappe.db.exists(AP, PER)) and frappe.db.get_value(AP, PER, "disabled") == 0, "still there, enabled"))
+    row = frappe.get_all("Closed Document", filters={"parenttype": AP, "parent": PER, "document_type": "Journal Entry"}, pluck="name")[0]
+    check("lock_child_row_set_value_refused", lambda: as_user(U["acc"], lambda: raises(lambda: FC.set_value("Closed Document", row, "closed", 0))))
+    frappe.db.rollback()
+    check("lock_child_row_delete_refused", lambda: as_user(U["acc"], lambda: raises(lambda: FC.delete("Closed Document", row))))
+    frappe.db.rollback()
+
+    def untick():
+        d = frappe.get_doc(AP, PER)
+        for r in d.closed_documents:
+            if r.document_type == "Journal Entry":
+                r.closed = 0
+        d.save(ignore_permissions=True)
+    check("lock_untick_closed_row_refused", lambda: refused(untick, "MONTH_LOCK"))
+    frappe.db.rollback()
+    check("lock_child_row_still_closed", lambda: frappe.db.get_value("Closed Document", row, "closed") == 1)
+    # Data Import saves through doc.insert / doc.save (the hooks above run); the import screen itself is refused to an accountant by role
+    check("data_import_refused_to_accountant_by_role", lambda: (not frappe.has_permission("Data Import", "create", user=U["acc"]), "no Data Import permission"))
     check("lock_unchanged", lambda: (frappe.db.get_value(AP, PER, ["disabled", "exempted_role"]) in ((0, None), (0, "")), str(frappe.db.get_value(AP, PER, ["disabled", "exempted_role"]))))
 
     # ---------------------------------------------------------------- reopening
@@ -449,12 +789,40 @@ def run():
     check("owner_reopens", lambda: (ro["status"] == "reopened" and not MC.is_locked(COMPANY, PS) and frappe.db.get_value(AP, PER, "disabled") == 1, str(ro)))
     check("reopen_logged", lambda: logs("month_reopened", PER) == 1)
     check("reopened_month_accepts_posting", lambda: made_then_dropped(je, PS, U["poster"]))
+    if S_TR:
+        def resave():
+            frappe.get_doc("Sales Invoice", S_SI).save(ignore_permissions=True)
+            return True
+        check("reopened_update_after_submit_positive", lambda: (resave(), "saved"))
+        frappe.db.rollback()
+
+        def cancel_both():
+            frappe.get_doc("Sales Invoice", S_SI).cancel()
+            frappe.get_doc("Stock Entry", S_TR).cancel()
+            return frappe.db.get_value("Sales Invoice", S_SI, "docstatus") == 2 and frappe.db.get_value("Stock Entry", S_TR, "docstatus") == 2
+        check("reopened_cancel_positive", lambda: (as_user(U["poster"], cancel_both), "both cancelled"))
+        frappe.db.commit()
     check("reopen_again_does_nothing", lambda: as_user(OWNER, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} reopens again")["status"] == "not_closed"))
     # closing again re-enables the same lock (never a second period)
     res2 = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, waivers))
     frappe.db.commit()
     check("reclose_enables_the_same_lock", lambda: (res2["status"] == "closed" and res2["period"] == PER and frappe.db.count(AP, {"company": COMPANY}) == n_ap
                                                     and MC.is_locked(COMPANY, PS), str(res2)))
+    # B2: an amend of a cancelled document dated in the closed month is refused; dated today it is accepted
+    if S_TR:
+        def amend(dt, name, d):
+            from paris_erp import pos_guard
+            a = frappe.copy_doc(frappe.get_doc(dt, name))
+            a.amended_from, a.posting_date, a.set_posting_time = name, d, 1
+            if a.meta.has_field("posting_time"):
+                a.posting_time = "00:00:07"
+            with pos_guard.cashier_api():
+                a.insert(ignore_permissions=True)
+            return a
+        check("closed_month_amend_invoice_refused", lambda: locked_refused(lambda: amend("Sales Invoice", S_SI, PS)))
+        check("closed_month_amend_transfer_refused", lambda: locked_refused(lambda: amend("Stock Entry", S_TR, PS)))
+        check("amend_dated_today_positive", lambda: (bool(amend("Stock Entry", S_TR, TODAY).name), "amended draft today"))
+        frappe.db.rollback()
     as_user(OWNER, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} reopens after the re-close"))
     frappe.db.commit()
 
@@ -496,6 +864,39 @@ def run():
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         frappe.db.commit()
+    # ---------------------------------------------------------------- test gaps: a waiver for a line that could not be counted; the setting "none"
+    counters1 = dict(MC.COUNTERS)
+    try:
+        def boom2(companies, start, end):
+            raise RuntimeError("TEST F17 negative stock cannot be read")
+        MC.COUNTERS["negative_stock"] = boom2
+        pre2 = comp(as_user(OWNER, lambda: MC.checklist(PM, COMPANY)), COMPANY)["open_blocking"]
+        w_no = json.dumps({k: f"TEST F17 waiver {k} {TAG}" for k in pre2 if k != "negative_stock"})
+        check("errored_line_needs_a_waiver", lambda: as_user(OWNER, lambda: raises(lambda: MC.close_month(PM, COMPANY, w_no), "missing:negative_stock")))
+        frappe.db.rollback()
+        w_all = json.dumps({k: f"TEST F17 waiver {k} {TAG}" for k in pre2})
+        r5 = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, w_all))
+        frappe.db.commit()
+        check("errored_line_waived_closes_positive", lambda: (r5["status"] == "closed" and "negative_stock" in r5["waived"], str(r5)))
+        check("errored_line_waiver_logged", lambda: frappe.db.count("PARIS Audit Log", {"event": "month_close_waiver", "reference_name": PER,
+                                                                                         "reason": f"TEST F17 waiver negative_stock {TAG}"}) == 1)
+        as_user(OWNER, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} reopens after the errored line"))
+        frappe.db.commit()
+    finally:
+        MC.COUNTERS.clear()
+        MC.COUNTERS.update(counters1)
+    try:
+        save_setting(OWNER, "none")
+        frappe.db.commit()
+        r6 = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, "{}"))
+        frappe.db.commit()
+        check("setting_none_closes_without_waiver", lambda: (r6["status"] == "closed" and r6["waived"] == [], str(r6)))
+        as_user(OWNER, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} reopens after the none setting"))
+        frappe.db.commit()
+    finally:
+        save_setting(OWNER, had_blk or "")
+        frappe.db.commit()
+    check("setting_restored_after_none", lambda: (MC.blocking() == M.parse_blocking(had_blk), str(sorted(MC.blocking()))))
     # ---------------------------------------------------------------- clean up: the month is left open; the draft is removed
     if MC.is_locked(COMPANY, PS) and frappe.db.get_value(AP, PER, "disabled") == 0:
         frappe.db.set_value(AP, PER, "disabled", 1, update_modified=False)
@@ -506,10 +907,11 @@ def run():
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _info(f"draft {J0} left in place: {_err(e)}")
+    check("waived_draft_deleted_after_reopen_positive", lambda: not frappe.db.exists("Journal Entry", J0))
     check("month_left_open", lambda: not MC.is_locked(COMPANY, PS))
 
 
-TODAY = CUST = ITEM = CASH = DEBTORS = OTHER = CC = WA = None
+TODAY = CUST = ITEM = CASH = DEBTORS = OTHER = CC = WA = PROFILE = CASHIER = OPENING = None
 RATE = 0.0
 try:
     run()

@@ -58,7 +58,7 @@ def test_period_name_is_ours_and_stable():
 
 # ---- the lines and the owner's choice of which ones block
 def test_every_line_from_the_spec_is_present():
-    for k in ("drafts", "open_shifts", "cash_diff", "bank_unreconciled", "cheques_due", "cheques_bounced", "expenses_pending",
+    for k in ("drafts", "open_shifts", "pos_unposted", "cash_diff", "bank_unreconciled", "cheques_due", "cheques_bounced", "expenses_pending",
               "returns_no_credit", "stocktake_pending", "negative_stock", "no_season", "overdue_customers"):
         assert k in M.LINES, k
         assert M.LINES[k]["ar"] and M.LINES[k]["en"]
@@ -72,15 +72,16 @@ def test_feature_sources_named():
     assert M.LINES["returns_no_credit"]["source"] == "F13"
     assert M.LINES["overdue_customers"]["source"] == "F7"
     assert M.LINES["no_season"]["source"] == "F1"
-    for k in ("drafts", "open_shifts", "cash_diff", "negative_stock", "stocktake_pending"):
+    for k in ("drafts", "open_shifts", "pos_unposted", "cash_diff", "negative_stock", "stocktake_pending"):
         assert M.LINES[k]["source"] is None, k        # ERPNext's own data: always there
     for src in ("F1", "F4", "F7", "F9", "F10", "F12", "F13"):
         assert src in M.SOURCES
 
 
 def test_default_blocking_set():
-    assert M.DEFAULT_BLOCKING == frozenset({"drafts", "open_shifts", "cash_diff", "bank_unreconciled", "expenses_pending", "stocktake_pending",
-                                            "negative_stock"})
+    # Fable review (11 Dec): unposted POS sales (a closing in draft / Queued / Failed, a POS Invoice not consolidated) block by default too
+    assert M.DEFAULT_BLOCKING == frozenset({"drafts", "open_shifts", "pos_unposted", "cash_diff", "bank_unreconciled", "expenses_pending",
+                                            "stocktake_pending", "negative_stock"})
     assert M.parse_blocking(None) == M.DEFAULT_BLOCKING
     assert M.parse_blocking("") == M.DEFAULT_BLOCKING
     assert M.parse_blocking("  ") == M.DEFAULT_BLOCKING
@@ -113,11 +114,25 @@ def test_present_feature_detected():
     assert not av["expenses_pending"] and not av["overdue_customers"]
 
 
-def test_a_probe_that_fails_means_missing_not_a_crash():
+def test_a_probe_that_fails_is_available_with_an_error_not_missing():
+    """Changed by the Fable review (D-072): a probe that FAILS proves nothing about the feature, so the line is not skipped as "not installed"
+    (that was fail open): it is available, marked with an error, and (when it blocks) open until waived. A crash is still never raised."""
     def probe(src):
         raise RuntimeError("table missing")
-    av = M.available_lines(probe)
-    assert av["drafts"] and not av["cheques_due"]
+    errors = {}
+    av = M.available_lines(probe, errors)
+    assert av["drafts"] and av["cheques_due"] and av["bank_unreconciled"]
+    assert "cheques_due" in errors and "bank_unreconciled" in errors and "drafts" not in errors
+    s = M.summarize([], "C1", M.DEFAULT_BLOCKING, av, errors)
+    ob = M.open_blocking(s)
+    assert ob.get("bank_unreconciled", 0) is None and "expenses_pending" in ob        # blocking lines: open, count unknown
+    assert "cheques_due" not in ob and s["cheques_due"]["error"]                      # a warning: shown as an error, not blocking
+
+
+def test_a_probe_that_answers_false_is_still_missing():
+    errors = {}
+    av = M.available_lines(lambda src: False, errors)
+    assert not av["cheques_due"] and errors == {}
 
 
 def test_registry_can_be_replaced(monkeypatch):
@@ -210,8 +225,9 @@ def test_waivers_must_be_a_mapping():
 REQ = frozenset({"Sales Invoice", "Payment Entry", "Journal Entry", "Stock Entry"})
 
 
-def per(name, start, end, disabled=0, closed=REQ, pname=None):
-    return {"name": name, "period_name": pname or name, "start_date": start, "end_date": end, "disabled": disabled, "closed": set(closed)}
+def per(name, start, end, disabled=0, closed=REQ, pname=None, role=None):
+    return {"name": name, "period_name": pname or name, "start_date": start, "end_date": end, "disabled": disabled, "closed": set(closed),
+            "exempted_role": role}
 
 
 S, E = D(2026, 11, 1), D(2026, 11, 30)
@@ -236,9 +252,99 @@ def test_plan_close_completes_our_period_missing_a_doctype():
     assert M.plan_close([p], S, E, REQ) == ("enable", "PARIS MCL TPG 2026-11")
 
 
-def test_plan_close_noop_when_a_wider_period_already_closes_everything():
+def test_plan_close_a_wider_foreign_period_is_an_overlap_not_a_close():
+    """Changed by the Fable review B1 (D-072): before, any enabled period covering the month and closing the required doctypes counted as
+    "already closed", even one an accountant made, with an exempted role. Only OUR period closes a month now; any other enabled period that
+    overlaps it is reported ([PERIOD_OVERLAP], named) for the owner to decide."""
     p = per("FY26", D(2026, 1, 1), D(2026, 12, 31))
-    assert M.plan_close([p], S, E, REQ) == ("noop", "FY26")
+    assert M.plan_close([p], S, E, REQ) == ("overlap", "FY26")
+
+
+def test_plan_close_foreign_period_with_exempted_role_is_an_overlap():
+    x = per("TEST X", S, E, role="Accounts Manager")
+    assert M.plan_close([x], S, E, REQ) == ("overlap", "TEST X")
+    assert M.plan_close([x, per("PARIS MCL TPG 2026-11", S, E, disabled=1)], S, E, REQ) == ("overlap", "TEST X")
+
+
+def test_plan_close_foreign_overlap_wins_over_our_enabled_period():
+    ours = per("PARIS MCL TPG 2026-11", S, E)
+    assert M.plan_close([ours, per("TEST Y", D(2026, 11, 20), D(2026, 11, 25))], S, E, REQ) == ("overlap", "TEST Y")
+
+
+def test_plan_close_our_period_with_an_exempted_role_is_repaired_not_noop():
+    ours = per("PARIS MCL TPG 2026-11", S, E, role="Accounts Manager")
+    assert M.plan_close([ours], S, E, REQ) == ("enable", "PARIS MCL TPG 2026-11")
+
+
+def test_plan_close_our_name_with_other_dates_is_not_our_month():
+    odd = per("PARIS MCL TPG 2026-11", D(2026, 11, 2), E)
+    assert M.plan_close([odd], S, E, REQ) == ("overlap", "PARIS MCL TPG 2026-11")
+
+
+# ---- the PARIS lock (B1 b, B2, B3): only our own enabled period locks a date
+def test_lock_for_reads_only_our_enabled_period():
+    ours = per("PARIS MCL TPG 2026-11", S, E)
+    assert M.lock_for([ours], D(2026, 11, 1)) == "PARIS MCL TPG 2026-11"
+    assert M.lock_for([ours], D(2026, 11, 30)) == "PARIS MCL TPG 2026-11"
+    assert M.lock_for([ours], D(2026, 12, 1)) is None
+    assert M.lock_for([dict(ours, disabled=1)], D(2026, 11, 5)) is None
+    assert M.lock_for([per("Dunning only", S, E, closed={"Dunning"})], D(2026, 11, 5)) is None     # a foreign period is no PARIS lock
+    assert M.lock_for([per("FY26", D(2026, 1, 1), D(2026, 12, 31))], D(2026, 11, 5)) is None
+
+
+def test_locked_doctypes_cover_erpnext_and_pos():
+    for doctype in ("Sales Invoice", "Purchase Invoice", "Payment Entry", "Journal Entry", "Stock Entry", "Purchase Receipt", "Delivery Note",
+               "Stock Reconciliation", "Landed Cost Voucher", "POS Invoice", "POS Opening Entry", "POS Closing Entry", "Asset", "Dunning"):
+        assert doctype in M.LOCKED_DOCTYPES, doctype
+    assert "Bank Clearance" not in M.LOCKED_DOCTYPES          # no date of its own (ERPNext skips it too)
+    assert M.lock_date_field("Sales Invoice") == "posting_date"
+    assert M.lock_date_field("Asset Repair") == "completion_date"
+    assert M.lock_date_field("Period Closing Voucher") == "period_end_date"
+    assert M.lock_date_field("Asset") == "available_for_use_date"
+
+
+# ---- B1 (c): other Accounting Periods around a month PARIS closed
+CLOSED_NOV = [per("PARIS MCL TPG 2026-11", S, E)]
+
+
+def ap(name, start, end, role=None, disabled=0, pname=None):
+    return {"name": name, "period_name": pname or name, "start_date": start, "end_date": end, "exempted_role": role, "disabled": disabled}
+
+
+def test_foreign_period_overlapping_a_closed_month_refused_for_non_owner():
+    new = ap("X", D(2026, 11, 10), D(2026, 11, 20), disabled=1)
+    assert M.foreign_period_refusal(new, None, CLOSED_NOV, is_owner=False) == "not_owner"
+    assert M.foreign_period_refusal(new, None, CLOSED_NOV, is_owner=True) is None
+
+
+def test_foreign_period_exempted_role_refused_for_everyone():
+    new = ap("X", D(2026, 11, 10), D(2026, 11, 20), role="Accounts Manager", disabled=1)
+    assert M.foreign_period_refusal(new, None, CLOSED_NOV, is_owner=True) == "exempted_role"
+    assert M.foreign_period_refusal(new, None, CLOSED_NOV, is_owner=False) == "exempted_role"
+
+
+def test_foreign_period_moved_away_from_a_closed_month_is_judged_on_its_stored_dates():
+    old = ap("X", D(2026, 11, 10), D(2026, 11, 20), disabled=1)
+    new = ap("X", D(2026, 9, 1), D(2026, 9, 30), disabled=1)
+    assert M.foreign_period_refusal(new, old, CLOSED_NOV, is_owner=False) == "not_owner"
+
+
+def test_foreign_period_elsewhere_or_month_reopened_is_free():
+    new = ap("X", D(2026, 9, 1), D(2026, 9, 30), role="Accounts Manager")
+    assert M.foreign_period_refusal(new, None, CLOSED_NOV, is_owner=False) is None
+    inside = ap("X", D(2026, 11, 10), D(2026, 11, 20), role="Accounts Manager")
+    assert M.foreign_period_refusal(inside, None, [per("PARIS MCL TPG 2026-11", S, E, disabled=1)], is_owner=False) is None
+
+
+# ---- should-fix: guessed status words of features not merged yet (F12 / F4)
+def test_status_words_found_in_the_options():
+    assert M.status_words("Draft\nPending Approval\nApproved", ("Draft", "Pending Approval", "Submitted")) == ["Draft", "Pending Approval"]
+
+
+@pytest.mark.parametrize("options", ["Open\nClosed", "", None])
+def test_status_words_none_found_raises(options):
+    with pytest.raises(ValueError):
+        M.status_words(options, ("Draft", "Pending"))
 
 
 def test_plan_close_refuses_a_foreign_overlap():
@@ -292,6 +398,11 @@ def test_permission_rules_present():
 def test_hooks_wired():
     hooks = _src("hooks.py")
     assert "paris_erp.month_close.guard_period" in hooks and '"Accounting Period"' in hooks
+    # Fable review B2 / B3: the PARIS lock guards cancel, update after submit, delete and save of every locked doctype (POS ones included)
+    assert "paris_erp.month_close.guard_document" in hooks and "M17.LOCKED_DOCTYPES" in hooks and "M17.LOCK_EVENTS" in hooks
+    assert {"before_validate", "validate", "before_submit", "before_cancel", "before_update_after_submit", "on_trash"} <= set(M.LOCK_EVENTS)
+    # B1 (c): other Accounting Periods are judged before ERPNext's own validate (insert, change, rename)
+    assert {"before_insert", "before_validate", "validate", "on_trash", "before_rename"} <= set(M.PERIOD_EVENTS) and "M17.PERIOD_EVENTS" in hooks
     assert "paris_erp.permission_rules.flush_asks" in hooks
     assert "paris_erp.month_close.validate_settings" in hooks
 
