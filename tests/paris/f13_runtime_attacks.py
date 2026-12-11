@@ -590,7 +590,7 @@ def run():
     frappe.db.commit()
     check("match_needs_a_reason", lambda: as_user(U["acc"], lambda: raises(lambda: SW.match_credit_note(rb.name, "Journal Entry", j1, "x"), "REASON")))
     check("match_another_suppliers_note_refused", lambda: as_user(U["acc"], lambda: raises(lambda: SW.match_credit_note(
-        rb.name, "Journal Entry", j_other, f"TEST F13 wrong supplier {TAG}"), "BAD_VOUCHER")))
+        rb.name, "Journal Entry", j_other, f"TEST F13 wrong supplier credit note {TAG}"), "BAD_VOUCHER")))
     frappe.db.rollback()
     def match():
         as_user(U["acc"], lambda: SW.match_credit_note(rb.name, "Journal Entry", j1, f"TEST F13 credit note received by mail {TAG}"))
@@ -606,7 +606,7 @@ def run():
     frappe.db.rollback()
     check("second_return_still_awaiting", lambda: (rf2.name in live(), ""))
     check("draft_or_unknown_voucher_refused", lambda: as_user(U["acc"], lambda: raises(lambda: SW.match_credit_note(
-        rf2.name, "Journal Entry", f"NO-SUCH-{TAG}", f"TEST F13 unknown voucher {TAG}"), "BAD_VOUCHER")))
+        rf2.name, "Journal Entry", f"NO-SUCH-{TAG}", f"TEST F13 unknown voucher number given {TAG}"), "BAD_VOUCHER")))
     frappe.db.rollback()
     check("run_now_refused_to_cashier", lambda: as_user(U["cashier"], lambda: refused(lambda: SW.run_credit_check())))
     check("run_now_by_accountant_positive_control", lambda: as_user(U["acc"], lambda: (lambda r: (r.get("done") is True and "new" not in r, str(r)))(

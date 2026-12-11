@@ -31,6 +31,13 @@
 - Not failing before the fix (tests added as gaps): reference per basis (the hard limit of 500 could not be injected; now one query per
   basis), same-day order, zero-rate last purchase, bulk submit, HTTP-shaped D-036 requests, partial / two debit notes.
 
+### D-099 (Michael: the price note only for people allowed to see cost, per person)
+- Tests first 63ea649 (the old open-question check now proves the refusal, D-072; d099_* checks), code 34841ee: D-097 action
+  SUP-PRICE-NOTE (default = cost readers = sees_cost; fixed: cashier / branch manager never, owner / Administrator always); the document
+  keeps a note without figures + hidden alert-row hashes; `supplier_watch.price_note` + button «سعر المورد»; patch strips old notes.
+- CI run 48883967215 on 34841ee: all D-099 checks PASS; 2 old checks failed on reason quality (random TAG of digits left 2 real words): reasons lengthened.
+- Not tested: the button itself (JS) in a browser; Version rows written before the change (fake data).
+
 ### Left / for Michael
 - Should Accounts User or Purchase Manager see the list by default (today Accounts Manager only)?
 - Should a price **decrease** also alert and need approval (today: up or down)?
@@ -38,8 +45,7 @@
 - Creeping rises (several small rises under the percent): compare also with the 90-day lowest / average?
 - Approval for a line with no reference (first purchase of an item / code / style from that supplier)?
 - A Purchase Manager chain-wide view; closing a return "no credit note due" with a reason (owner only)?
-- The price note on the purchase document is readable by everyone who reads the document (proven for a Stock User): a higher permission
-  level? (not changed)
+- Gap (D-099): general cost visibility (`cost_guard.sees_cost`) is still a fixed role list, not configurable per person through D-097.
 
 ### Not tested
 - A Purchase Invoice with update_stock in a foreign currency on a landed cost voucher; a background-job submit (the refused attempt's record
