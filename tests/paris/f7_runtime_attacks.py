@@ -391,6 +391,53 @@ def run():
         lambda: change_alert_days(365, f"TEST F7 system manager silences the alerts {TAG}"), "[PERMISSION]")))
     check("accountant_sets_alert_interval_positive_control", lambda: as_user(U["acc_writer"], lambda: (
         change_alert_days(14, f"TEST F7 accountant sets fourteen days {TAG}") or frappe.db.get_value("Customer", C["Z"], "paris_overdue_alert_days") == 14)))
+    # ---------------------------------------------------------------- D-097: the owner's per-person rules (Grant / Ask / Block) over the defaults
+    from paris_erp import permission_rules as PR
+    OWNER = OW.owner_account() or "Administrator"
+
+    def owner_rule(user, action, decision):
+        def mk():
+            r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision,
+                                "reason": f"TEST F7 rule for run {TAG} ({action} {decision})"})
+            r.insert()
+            return r.name
+        return as_user(OWNER, mk)
+    rules = []
+    try:
+        check("d097_non_owner_cannot_write_a_rule", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.get_doc({
+            "doctype": "PARIS Permission Rule", "user": U["sales_mgr"], "action": "OVD-TERMS", "decision": "Grant",
+            "reason": f"TEST F7 rule attack for run {TAG}"}).insert(ignore_permissions=True), "OWNER_ONLY")))
+        rules.append(owner_rule(U["sales_mgr"], "OVD-TERMS", "Grant"))
+        rules.append(owner_rule(U["acc_writer"], "OVD-TERMS", "Block"))
+        rules.append(owner_rule(U["accounts"], "OVD-VIEW", "Block"))
+        frappe.db.commit()
+        check("d097_grant_lets_a_non_manager_set_credit_days", lambda: as_user(U["sales_mgr"], lambda: (
+            change_days(20, f"TEST F7 owner granted this person credit terms {TAG}") or frappe.db.get_value("Customer", C["Z"], "paris_credit_days") == 20)))
+        check("d097_block_stops_an_accountant", lambda: as_user(U["acc_writer"], lambda: refused(
+            lambda: change_days(25, f"TEST F7 owner blocked this accountant {TAG}"), "[PERMISSION]")))
+        check("d097_block_closes_the_overdue_list", lambda: as_user(U["accounts"], lambda: refused(lambda: overdue.overdue_list(), "[PERMISSION]")))
+        check("d097_block_closes_the_alert_rows", lambda: as_user(U["accounts"], lambda: (overdue.q_alert(U["accounts"]) == "1=0", overdue.q_alert(U["accounts"]))))
+        check("d097_rule_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "permission_rule", "reference_name": rules[0]}, limit=1)))
+        frappe.flags.in_test = True          # the owner's alert is written at the end of a request; flushed by hand here
+        try:
+            as_user(OWNER, lambda: frappe.delete_doc("PARIS Permission Rule", rules.pop(1)))
+            rules.append(owner_rule(U["acc_writer"], "OVD-ALERT-DAYS", "Ask"))
+            frappe.db.commit()
+            check("d097_ask_refuses_and_says_so", lambda: as_user(U["acc_writer"], lambda: refused(
+                lambda: change_alert_days(30, f"TEST F7 accountant asks the owner first {TAG}"), "ASK_OWNER")))
+            PR.flush_asks()
+            check("d097_ask_alerts_the_owner", lambda: bool(frappe.get_all("Notification Log", filters={
+                "for_user": OWNER, "subject": ["like", f"%{U['acc_writer']} OVD-ALERT-DAYS%"]}, limit=1)))
+        finally:
+            frappe.flags.in_test = False
+        check("d097_alert_days_unchanged_after_ask", lambda: frappe.db.get_value("Customer", C["Z"], "paris_overdue_alert_days") == 14)
+    finally:
+        for n in rules:
+            try:
+                as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n))
+            except Exception as e:  # noqa: BLE001
+                _info(f"rule {n} not removed: {_err(e)}")
+        frappe.db.commit()
     def sys_changes_block():
         s = frappe.get_single("PARIS Settings")
         s.overdue_block_credit_sales = 0 if cint(s.overdue_block_credit_sales) else 1

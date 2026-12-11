@@ -30,6 +30,22 @@ TERMS_ROLES = ("PARIS Branch Manager", "Accounts Manager", "System Manager")    
 # the per-customer alert interval decides when the OWNER hears about a customer: a branch manager (or a non-accountant System Manager) may not
 # silence it for a year; the owner and the accountants may (Fable review of 11 Dec)
 ALERT_DAYS_ROLES = ("Accounts Manager",)
+VIEW_ROLES = ("System Manager", "PARIS Owner", "Accounts Manager", "Accounts User", B.MANAGER_ROLE)      # the read roles of PARIS Overdue Alert
+# D-097 (Michael, 11 Dec): who may do what is the owner's per-person choice (PARIS Permission Rule: Grant / Ask / Block); these are the defaults.
+# Fixed whatever the rule: a branch manager sees only his own branches; D-036 company figures; the owner-only settings; logging.
+ACTIONS = {"OVD-VIEW": VIEW_ROLES, "OVD-TERMS": TERMS_ROLES, "OVD-ALERT-DAYS": ALERT_DAYS_ROLES}
+
+
+def _allowed(action, user=None):
+    from paris_erp import permission_rules as PR
+
+    return PR.decide(user or frappe.session.user, action, ACTIONS[action]) == "Grant"
+
+
+def _require(action, what, reference=None):
+    from paris_erp import permission_rules as PR
+
+    return PR.require(action, ACTIONS[action], what, reference=reference, code="PERMISSION")
 REASON_FIELD = "paris_credit_limit_reason"
 NUMERIC_SETTINGS = ("overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")
 TEXT_SETTINGS = ("overdue_alert_schedule",)
@@ -92,14 +108,11 @@ def validate_customer(doc, method=None):
     if not changed:
         return
     user = frappe.session.user
-    if user != "Administrator" and not set(frappe.get_roles(user)) & set(TERMS_ROLES):
-        frappe.throw(_("[PERMISSION] Only a manager sets a customer's credit days and overdue alert interval."), frappe.PermissionError)
+    ref = ("Customer", doc.name) if not doc.is_new() else None
+    _require("OVD-TERMS", _("Setting a customer's credit days and overdue alert interval"), ref)        # D-097; default: a manager
     if "paris_overdue_alert_days" in changed:
-        from paris_erp import owner
-
-        if not owner.is_owner(user) and not set(frappe.get_roles(user)) & set(ALERT_DAYS_ROLES):
-            frappe.throw(_("[PERMISSION] Only the owner or an accountant changes how often the owner is alerted about a customer."),
-                         frappe.PermissionError)
+        # default: the owner or an accountant (how often the OWNER hears about a customer, Fable review of 11 Dec)
+        _require("OVD-ALERT-DAYS", _("Changing how often the owner is alerted about a customer"), ref)
     from paris_erp import credit_guard
 
     reason = credit_guard._reason(doc, before, user)
@@ -283,6 +296,7 @@ def _company_figures_check(user, branches):
 def overdue_list(customer: str | None = None):
     """The overdue list as the caller may see it: rows (customer, branch, invoices, amount, buckets, days, last payment) and the total."""
     frappe.has_permission(ALERT, "read", throw=True)
+    _require("OVD-VIEW", _("The overdue receivables list"))
     user = frappe.session.user
     branches = scope_of(user)
     _company_figures_check(user, branches)
@@ -301,7 +315,7 @@ def _closed_to(user):
 
 def q_alert(user=None, doctype=None):
     user = user or frappe.session.user
-    if _closed_to(user):
+    if _closed_to(user) or not _allowed("OVD-VIEW", user):
         return "1=0"
     if not B.is_restricted(user):
         return ""
@@ -313,7 +327,7 @@ def q_alert(user=None, doctype=None):
 
 def alert_permission(doc, ptype=None, user=None, **kwargs):
     user = user or frappe.session.user
-    if _closed_to(user):
+    if _closed_to(user) or not _allowed("OVD-VIEW", user):
         return False
     if not B.is_restricted(user):
         return True

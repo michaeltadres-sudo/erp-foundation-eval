@@ -60,3 +60,15 @@ Left / open (needs Michael):
 - May a branch manager change the credit days of a customer at all? Today the existing credit guard lets a manager role do it with a reason (logged); the review suggests limiting it to accountants. Not changed: a permission decision.
 - Instalment schedules (payment terms with several due dates) are treated as one due date; duplicate alerts are possible only if two alert jobs run at the same second; the last payment date shown is chain-wide.
 Not tested: instalments; two jobs at once.
+
+### D-097 (Michael, 11 Dec): permissions are the owner's per-person choice
+Done
+- `permission_rules.py` and the PARIS Permission Rule doctype (byte-identical with `paris-f-cheques`, F10). F7's checks are now actions with
+  defaults the owner changes per person (Grant / Ask / Block): `OVD-VIEW` (the read roles of PARIS Overdue Alert), `OVD-TERMS` (a customer's
+  credit days: Branch Manager, Accounts Manager, System Manager), `OVD-ALERT-DAYS` (how often the owner is alerted: Accounts Manager; the
+  owner always). A refusal keeps the old code `[PERMISSION]` (old attack tests unchanged, D-072); "Ask" refuses with `[ASK_OWNER]` and alerts him.
+- Fixed, not configurable: a branch manager sees only his own branches; D-036 company figures; the owner-only overdue settings; logging;
+  only the owner writes a rule and nobody gets a rule for himself.
+- New runtime checks `d097_*` in `tests/paris/f7_runtime_attacks.py`.
+Left
+- Merge note: `hooks.py` ends with `after_request.insert(0, "paris_erp.permission_rules.flush_asks")` here and in F8 / F10: keep one copy when merging.
