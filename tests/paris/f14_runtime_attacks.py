@@ -264,6 +264,69 @@ def counts():
     return {dt: frappe.db.count(dt) for dt in COUNTED}
 
 
+def make_item(key, season):
+    code = f"TEST-F14-{key}-{TAG}"
+    grp = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
+    frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": grp, "stock_uom": "Nos", "is_stock_item": 1,
+                    "valuation_rate": 10, "paris_season": season}).insert(ignore_permissions=True)
+    return code
+
+
+def make_supplier(key):
+    sg = frappe.get_all("Supplier Group", filters={"is_group": 0}, pluck="name", limit=1) or frappe.get_all("Supplier Group", pluck="name", limit=1)
+    return frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST F14 {key} {TAG}", "supplier_group": sg[0]}).insert(ignore_permissions=True).name
+
+
+def debit_note_from_invoice(pi_name, qty, day):
+    """The usual ERPNext path: Purchase Invoice -> Create -> Return / Debit Note (make_debit_note -> make_return_doc)."""
+    dn = None
+    try:
+        from erpnext.accounts.doctype.purchase_invoice.mapper import make_debit_note
+        dn = make_debit_note(pi_name)
+    except ImportError:
+        try:
+            from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+            dn = make_debit_note(pi_name)
+        except ImportError:
+            from erpnext.controllers.sales_and_purchase_return import make_return_doc
+            dn = make_return_doc("Purchase Invoice", pi_name)
+    for it in dn.items:
+        it.qty = -qty
+        it.received_qty = -qty
+        it.rejected_qty = 0
+    dn.set_posting_time = 1
+    dn.posting_date = str(day)
+    no_tax(dn).insert(ignore_permissions=True)
+    dn.submit()
+    return dn
+
+
+def tax_account():
+    a = frappe.db.get_value("Account", {"company": COMPANY, "account_type": "Tax", "is_group": 0}, "name")
+    if a:
+        return a
+    parent = frappe.db.get_value("Account", {"company": COMPANY, "is_group": 1, "root_type": "Liability"}, "name")
+    return frappe.get_doc({"doctype": "Account", "account_name": f"TEST F14 VAT {TAG}", "parent_account": parent, "company": COMPANY,
+                           "account_type": "Tax", "is_group": 0}).insert(ignore_permissions=True).name
+
+
+def taxed_receipt(sup, wh, lines, day, season):
+    cc = frappe.get_cached_value("Company", COMPANY, "cost_center")
+    pr = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": sup, "company": COMPANY, "set_warehouse": wh, "set_posting_time": 1,
+                         "posting_date": str(day), "items": [{"item_code": i, "qty": q, "rate": r, "price_list_rate": r, "warehouse": wh,
+                                                              "paris_season": season} for i, q, r in lines]})
+    pr.taxes_and_charges = None
+    pr.set("taxes", [{"charge_type": "On Net Total", "account_head": tax_account(), "rate": 14, "description": f"TEST VAT 14 {TAG}",
+                      "category": "Total", "add_deduct_tax": "Add", "cost_center": cc}])
+    pr.insert(ignore_permissions=True)
+    pr.submit()
+    return pr
+
+
+def ctl_of(pack):
+    return {c["name"]: c["ok"] for c in pack["controls"]}
+
+
 def run():
     from paris_erp import owner as OW
     from paris_erp import season_pack as SP
@@ -420,8 +483,17 @@ def _run(SP, OW, rules):
     check("open_balance_from_the_documents_and_payments", lambda: (abs(t["open_balance"] - expected_b) < 0.005, f"{t['open_balance']} expected {expected_b}"))
     check("proposed_settlement_formula", lambda: (abs(t["proposed_settlement"] - (t["open_balance"] + 200 - 100 - 80)) < 0.005
                                                   and pk["settlement"]["formula"] == "P = B + U - A - K", str(t["proposed_settlement"])))
-    check("controls_documents_match_the_ledger", lambda: (all(c["ok"] for c in pk["controls"] if c["name"] != "no_stock_revaluation_running"),
+    # D-072 change (review 11 Dec): this check reads the document-vs-ledger controls only (kind "ledger", the same four as before). The new
+    # settlement controls (kind "settlement") are checked on their own just below; the worked example rightly trips claims_not_already_credited.
+    check("controls_documents_match_the_ledger", lambda: (len([c for c in pk["controls"] if c.get("kind") == "ledger"]) == 4
+                                                          and all(c["ok"] for c in pk["controls"] if c.get("kind") == "ledger" and c["name"] != "no_stock_revaluation_running"),
                                                           str([c for c in pk["controls"] if not c["ok"]])[:300]))
+    check("review_claims_possibly_credited_flags_the_worked_example",
+          lambda: ({c["name"]: c["ok"] for c in pk["controls"]}.get("claims_not_already_credited") is False and pk["settlement"].get("needs_review") is True
+                   and doc.check_needed == 1, str([c for c in pk["controls"] if c.get("kind") == "settlement"])[:300]))
+    check("review_other_settlement_controls_pass_on_the_worked_example",
+          lambda: ({c["name"]: c["ok"] for c in pk["controls"]}.get("no_invoice_without_receipt_link") is True
+                   and {c["name"]: c["ok"] for c in pk["controls"]}.get("no_tax_mixing") is True, ""))
     check("another_supplier_never_counts", lambda: (pib.name not in json.dumps(pk), ""))
     check("another_supplier_control", lambda: (as_user(OWNER, lambda: SP.preview(SUPB, season, COMPANY))["pack"]["totals"]["received_qty"] == 4, ""))
     check("cancelled_invoice_never_counts", lambda: (pi1a.name not in [b["document"] for k in ("billed", "received") for b in pk["purchases"][k]], ""))
@@ -612,6 +684,175 @@ def _run(SP, OW, rules):
     check("nobody_sets_a_rule_but_the_owner", lambda: refused(lambda: rule(U["sysmgr"], U["acct"], "SPK-VIEW", "Grant"), "OWNER_ONLY"))
     check("nobody_gives_himself_a_rule", lambda: raises(lambda: rule(OWNER, OWNER, "SPK-VIEW", "Grant"), "BAD_PAYLOAD"))
 
+    # ---------------------------------------------------------------- review of 11 Dec: BLOCKER, the debit note made from the invoice
+    SUPD = make_supplier("SD")
+    M4 = make_item("M4", season)
+    prd = receipt(SUPD, W, [(M4, 10, 10)], add_days(today, -40), season)
+    pid = invoice_from_receipt(prd.name, 10, add_days(today, -39))
+    pid.insert(ignore_permissions=True)
+    pid.submit()
+    ra_ = return_receipt(prd.name, 2, add_days(today, -35))
+    dna = debit_note_from_invoice(pid.name, 2, add_days(today, -34))
+    frappe.db.commit()
+    check("blocker_setup_debit_note_from_the_invoice_points_at_the_original_receipt_line",
+          lambda: (dna.items[0].pr_detail == prd.items[0].name and dna.items[0].pr_detail != ra_.items[0].name, f"pr_detail={dna.items[0].pr_detail}"))
+    pv = as_user(OWNER, lambda: SP.preview(SUPD, season, COMPANY))["pack"]
+    tv = pv["totals"]
+    _info(f"blocker full: totals {json.dumps(tv, sort_keys=True)} awaiting {pv['returns']['awaiting']} unlinked {pv['returns']['unlinked_credits']}")
+    check("blocker_full_debit_note_from_the_invoice_awaiting_zero", lambda: (tv["awaiting_value"] == 0 and pv["returns"]["awaiting"] == [], str(pv["returns"]["awaiting"])[:200]))
+    check("blocker_full_debit_note_not_an_unlinked_credit", lambda: (pv["returns"]["unlinked_credits"] == [], str(pv["returns"]["unlinked_credits"])[:200]))
+    check("blocker_full_open_balance_is_the_gl", lambda: (tv["open_balance"] == 80 and abs(tv["open_balance"] - gl_balance(SUPD)) < 0.005, f"{tv['open_balance']} gl {gl_balance(SUPD)}"))
+    check("blocker_full_proposal_counts_the_return_once", lambda: (tv["proposed_settlement"] == 80, str(tv["proposed_settlement"])))
+    rb_ = return_receipt(prd.name, 3, add_days(today, -33))
+    dnb = debit_note_from_invoice(pid.name, 1, add_days(today, -32))
+    frappe.db.commit()
+    pv = as_user(OWNER, lambda: SP.preview(SUPD, season, COMPANY))["pack"]
+    tv = pv["totals"]
+    _info(f"blocker partial: totals {json.dumps(tv, sort_keys=True)} awaiting {pv['returns']['awaiting']}")
+    check("blocker_partial_debit_note_leaves_the_remainder_awaiting",
+          lambda: ([(a["document"], a["qty"], a["value"]) for a in pv["returns"]["awaiting"]] == [(rb_.name, 2, 20)], str(pv["returns"]["awaiting"])[:300]))
+    check("blocker_partial_proposal", lambda: (tv["open_balance"] == 70 and tv["proposed_settlement"] == 50 and tv["credited_value"] == 30,
+                                               f"B {tv['open_balance']} P {tv['proposed_settlement']} credited {tv['credited_value']}"))
+    check("blocker_ledger_controls_still_pass", lambda: (all(c["ok"] for c in pv["controls"] if c.get("kind") == "ledger" and c["name"] != "no_stock_revaluation_running"),
+                                                         str([c for c in pv["controls"] if not c["ok"]])[:300]))
+    check("blocker_clean_pack_needs_no_review_control", lambda: (pv["settlement"].get("needs_review") is False and ctl_of(pv).get("no_tax_mixing") is True
+                                                                 and ctl_of(pv).get("no_invoice_without_receipt_link") is True, str([c for c in pv["controls"] if not c["ok"]])[:300]))
+
+    # ---------------------------------------------------------------- should-fix 2: an invoice entered without its receipt link while U > 0
+    SUPN = make_supplier("SN")
+    M6 = make_item("M6", season)
+    receipt(SUPN, W, [(M6, 4, 50)], add_days(today, -30), season)
+    pin = frappe.get_doc({"doctype": "Purchase Invoice", "supplier": SUPN, "company": COMPANY, "update_stock": 0, "set_posting_time": 1,
+                          "posting_date": str(add_days(today, -29)), "due_date": str(add_days(today, -29)),
+                          "items": [{"item_code": M6, "qty": 4, "rate": 50, "price_list_rate": 50, "paris_season": season}]})
+    no_tax(pin).insert(ignore_permissions=True)
+    pin.submit()
+    frappe.db.commit()
+    pn = as_user(OWNER, lambda: SP.preview(SUPN, season, COMPANY))["pack"]
+    check("unlinked_invoice_with_unbilled_flags_review",
+          lambda: (pn["totals"]["unbilled_value"] == 200 and [b["document"] for b in pn["purchases"]["billed_without_receipt"]] == [pin.name]
+                   and ctl_of(pn).get("no_invoice_without_receipt_link") is False and pn["settlement"].get("needs_review") is True and pn["check_needed"] is True,
+                   f"U {pn['totals']['unbilled_value']} {ctl_of(pn)}"))
+
+    # ---------------------------------------------------------------- should-fix 5: a taxed case
+    SUPT = make_supplier("ST")
+    M5 = make_item("M5", season)
+    try:
+        taxed_receipt(SUPT, W, [(M5, 5, 100)], add_days(today, -25), season)
+        frappe.db.commit()
+        taxed_ok = True
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        taxed_ok = False
+        _info(f"taxed receipt not made: {_err(e)}")
+    check("tax_setup_taxed_receipt_made", lambda: (taxed_ok, ""))
+    if taxed_ok:
+        ptx = as_user(OWNER, lambda: SP.preview(SUPT, season, COMPANY))["pack"]
+        check("tax_unbilled_shown_with_tax", lambda: (ptx["totals"]["unbilled_value"] == 500 and ptx["totals"].get("unbilled_value_with_tax") == 570,
+                                                      f"{ptx['totals']['unbilled_value']} {ptx['totals'].get('unbilled_value_with_tax')}"))
+        check("tax_mixing_flags_review", lambda: (ctl_of(ptx).get("no_tax_mixing") is False and ptx["settlement"].get("needs_review") is True, str(ctl_of(ptx))))
+
+    # ---------------------------------------------------------------- the season of a return line is the receipt line's, never the item's
+    W_SEASON = None
+    for _i in range(40):
+        y = 2050 + secrets.randbelow(49)
+        if not frappe.db.exists("PARIS Season", f"Winter {y}"):
+            W_SEASON = frappe.get_doc({"doctype": "PARIS Season", "season_type": "Winter", "year": y, "season_name": f"Winter {y}",
+                                       "start_date": str(add_days(today, -60)), "end_date": str(add_days(today, 30)), "enabled": 1}).insert(ignore_permissions=True).name
+            break
+    SUPS = make_supplier("SS")
+    M7 = make_item("M7", W_SEASON)
+    prs = receipt(SUPS, W, [(M7, 6, 20)], add_days(today, -24), season)
+    rs1 = return_receipt(prs.name, 1, add_days(today, -23))
+    from erpnext.controllers.sales_and_purchase_return import make_return_doc
+    rs2 = make_return_doc("Purchase Receipt", prs.name)
+    for it in rs2.items:
+        it.qty, it.received_qty, it.rejected_qty, it.paris_season = -1, -1, 0, None
+    rs2.set_posting_time = 1
+    rs2.posting_date = str(add_days(today, -22))
+    no_tax(rs2).insert(ignore_permissions=True)
+    rs2.submit()
+    frappe.db.commit()
+    _info(f"return line seasons: copied {frappe.db.get_value('Purchase Receipt Item', {'parent': rs1.name}, 'paris_season')}, "
+          f"blanked then {frappe.db.get_value('Purchase Receipt Item', {'parent': rs2.name}, 'paris_season')}; item {W_SEASON}; receipt {season}")
+    pss = as_user(OWNER, lambda: SP.preview(SUPS, season, COMPANY))["pack"]
+    psw = as_user(OWNER, lambda: SP.preview(SUPS, W_SEASON, COMPANY))["pack"]
+    check("return_season_from_the_receipt_line", lambda: (pss["totals"]["returned_qty"] == 2 and psw["totals"]["returned_qty"] == 0,
+                                                          f"{pss['totals']['returned_qty']} / {psw['totals']['returned_qty']}"))
+    check("return_season_ledger_control_passes", lambda: (ctl_of(pss).get("returned_qty_documents_vs_ledger") is True, str(ctl_of(pss))))
+
+    # ---------------------------------------------------------------- should-fix 3: approval only the day of the pack and before any new entry
+    pD = as_user(OWNER, lambda: SP.generate_pack(SUPD, season, COMPANY))
+    frappe.db.commit()
+    tomorrow = add_days(today, 1)
+    try:
+        later = payment(SUPD, pid.name, 5, tomorrow).name
+        later_how = "payment"
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info(f"a payment dated tomorrow was not accepted ({_err(e)}); a journal entry dated tomorrow instead")
+        later = journal(SUPD, 5, tomorrow)
+        later_how = "journal"
+    frappe.db.commit()
+    _info(f"later {later_how} {later} dated {tomorrow}")
+    rowD = frappe.db.get_value(PACK, pD["name"], ["as_of", "payments_from", "payments_to"], as_dict=True)
+    check("later_payment_is_not_seen_by_the_recompute", lambda: (SP.L.pack_hash(SP.compute(SUPD, season, COMPANY, rowD.payments_from, rowD.payments_to, as_of=rowD.as_of))
+                                                                 == pD["pack_hash"], "the old guard alone would approve"))
+    check("approve_after_a_later_payment_refused", lambda: raises(lambda: as_user(OWNER, lambda: SP.approve_pack(pD["name"], pD["pack_hash"])), "posted after"))
+    check("approve_after_a_later_payment_left_draft", lambda: (frappe.db.get_value(PACK, pD["name"], "status") == "Draft", ""))
+    pE = as_user(OWNER, lambda: SP.generate_pack(SUPD, season, COMPANY))
+    frappe.db.set_value(PACK, pE["name"], "as_of", str(add_days(today, -1)), update_modified=False)
+    frappe.db.commit()
+    check("approve_a_pack_not_of_today_refused", lambda: raises(lambda: as_user(OWNER, lambda: SP.approve_pack(pE["name"], pE["pack_hash"])), "not today"))
+    pF = as_user(OWNER, lambda: SP.generate_pack(SUPD, season, COMPANY))
+    frappe.db.commit()
+    check("approve_today_with_no_later_entry_control", lambda: (as_user(OWNER, lambda: SP.approve_pack(pF["name"], pF["pack_hash"]))["status"] == "Approved", ""))
+    frappe.db.commit()
+
+    # ---------------------------------------------------------------- should-fix 4: a granted accountant and another company's pack
+    check("company_setup_other_company_made", lambda: (bool(other_co), str(other_co)))
+    if other_co:
+        po = as_user(OWNER, lambda: SP.generate_pack(SUP, season, other_co))
+        frappe.db.commit()
+        OTHER = po["name"]
+        other_pdf = frappe.db.get_value(PACK, OTHER, "pdf")
+        other_file = frappe.db.get_value("File", {"attached_to_doctype": PACK, "attached_to_name": OTHER, "file_url": other_pdf}, "name")
+        drop_rule(OWNER, rb)
+        rules.remove(rb)
+        for act in ("SPK-VIEW", "SPK-APPROVE"):
+            rules.append(rule(OWNER, U["acct"], act, "Grant"))
+        _info(f"default company {frappe.db.get_single_value('Global Defaults', 'default_company')}; other pack {OTHER} of {other_co}")
+        check("company_granted_accountant_reads_his_company_pack_control", lambda: as_user(U["acct"], lambda: (SP.get_pack(NAME)["name"] == NAME, "")))
+        check("company_granted_accountant_get_pack_other_company_refused", lambda: as_user(U["acct"], lambda: refused(lambda: SP.get_pack(OTHER), "NOT_YOUR_COMPANY")))
+        check("company_granted_accountant_approve_other_company_refused",
+              lambda: as_user(U["acct"], lambda: refused(lambda: SP.approve_pack(OTHER, po["pack_hash"]), "NOT_YOUR_COMPANY")))
+        check("company_granted_accountant_other_pack_not_listed", lambda: no_rows(U["acct"], PACK, OTHER))
+        check("company_granted_accountant_client_get_other_refused", lambda: as_user(U["acct"], lambda: refused(lambda: frappe.client.get(PACK, OTHER))))
+        check("company_granted_accountant_other_pack_file_closed",
+              lambda: (not frappe.has_permission("File", "read", doc=frappe.get_doc("File", other_file), user=U["acct"]), ""))
+        check("company_granted_accountant_other_pack_file_not_listed", lambda: no_rows(U["acct"], "File", other_file))
+        check("company_granted_accountant_route_other_pack_refused",
+              lambda: refused(lambda: SP.refuse_request(U["acct"], f"/api/resource/{PACK}/{OTHER}", {}), "NOT_YOUR_COMPANY"))
+        check("company_granted_accountant_route_own_pack_control", lambda: (SP.refuse_request(U["acct"], f"/api/resource/{PACK}/{NAME}", {}) is None, ""))
+        check("company_owner_reads_other_company_pack_control", lambda: as_user(OWNER, lambda: (SP.get_pack(OTHER)["name"] == OTHER, "")))
+        check("company_approve_other_pack_still_draft", lambda: (frappe.db.get_value(PACK, OTHER, "status") == "Draft", ""))
+
+    # ---------------------------------------------------------------- reports over the packs (Report Builder / query report): made now, run below
+    rep_rb = frappe.get_doc({"doctype": "Report", "report_name": f"TEST F14 RB {TAG}", "ref_doctype": PACK, "report_type": "Report Builder",
+                             "is_standard": "No", "module": "PARIS ERP",
+                             "json": json.dumps({"columns": [["name", PACK], ["proposed_settlement", PACK]]})}).insert(ignore_permissions=True).name
+    rep_ctl = frappe.get_doc({"doctype": "Report", "report_name": f"TEST F14 RBS {TAG}", "ref_doctype": "Supplier", "report_type": "Report Builder",
+                              "is_standard": "No", "module": "PARIS ERP", "json": json.dumps({"columns": [["name", "Supplier"]]})}).insert(ignore_permissions=True).name
+    rep_q = None
+    try:
+        rep_q = frappe.get_doc({"doctype": "Report", "report_name": f"TEST F14 Q {TAG}", "ref_doctype": "Supplier", "report_type": "Query Report",
+                                "is_standard": "No", "module": "PARIS ERP",
+                                "query": "select name, proposed_settlement from `tabPARIS Season Pack`"}).insert(ignore_permissions=True).name
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info(f"query report not made: {_err(e)}")
+    frappe.db.commit()
+
     # ---------------------------------------------------------------- D-036: an owner designated
     had_owner = OW.owner_account()
     try:
@@ -628,6 +869,22 @@ def _run(SP, OW, rules):
         check("d036_administrator_route_file_encoded_refused", lambda: refused(lambda: SP.refuse_request("Administrator", doc.pdf.replace("/files/", "/files//./").replace("-", "%2D"), {}),
                                                                                "COMPANY_FIGURES"))
         check("d036_system_manager_refused", lambda: as_user(U["sysmgr"], lambda: refused(lambda: SP.get_pack(NAME), "COMPANY_FIGURES")))
+        check("d036_administrator_report_builder_run_refused", lambda: refused(lambda: SP.refuse_request("Administrator", "/api/method/frappe.desk.query_report.run",
+                                                                                                        {"report_name": rep_rb}, method="POST"), "COMPANY_FIGURES"))
+        check("d036_administrator_report_builder_cmd_refused", lambda: refused(lambda: SP.refuse_request("Administrator", "/",
+                                                                                                        {"cmd": "frappe.desk.query_report.run", "report_name": rep_rb}), "COMPANY_FIGURES"))
+        check("d036_administrator_prepared_report_refused", lambda: refused(lambda: SP.refuse_request(
+            "Administrator", "/api/method/frappe.core.doctype.prepared_report.prepared_report.make_prepared_report", {"report_name": rep_rb}), "COMPANY_FIGURES"))
+        check("d036_administrator_reportview_get_refused", lambda: refused(lambda: SP.refuse_request("Administrator", "/api/method/frappe.desk.reportview.get",
+                                                                                                     {"doctype": PACK, "fields": json.dumps(["name"])}), "COMPANY_FIGURES"))
+        check("d036_administrator_reportview_export_refused", lambda: refused(lambda: SP.refuse_request("Administrator", "/api/method/frappe.desk.reportview.export_query",
+                                                                                                        {"doctype": PACK, "file_format_type": "Excel"}), "COMPANY_FIGURES"))
+        check("d036_report_on_another_doctype_not_touched_control", lambda: (SP.refuse_request("Administrator", "/api/method/frappe.desk.query_report.run",
+                                                                                                 {"report_name": rep_ctl}) is None, ""))
+        if rep_q:
+            check("d036_administrator_query_report_sql_refused", lambda: refused(lambda: SP.refuse_request("Administrator", "/api/method/frappe.desk.query_report.run",
+                                                                                                          {"report_name": rep_q}), "COMPANY_FIGURES"))
+        _info(f"Administrator get_list of the packs with an owner designated: {len(frappe.get_list(PACK, limit=5))} row(s) (q_pack)")
         if not had_owner:
             check("d036_owner_positive_control", lambda: as_user(U["owner_t"], lambda: (SP.get_pack(NAME)["name"] == NAME, "")))
             check("d036_owner_route_control", lambda: (SP.refuse_request(U["owner_t"], f"/api/resource/{PACK}/{NAME}", {}) is None, ""))

@@ -154,7 +154,23 @@ def test_proposed_settlement_of_the_worked_example():
     assert pk["settlement"]["formula"] == "P = B + U - A - K"
     assert pk["settlement"]["direction"] == "pay_supplier" and pk["settlement"]["proposal_only"] is True
     assert [(t["key"], t["counted"]) for t in pk["settlement"]["terms"]] == [("B", 220), ("U", 200), ("A", -100), ("K", -80)]
-    assert pk["check_needed"] is False and all(c["ok"] for c in pk["controls"])
+    # D-072 change (review 11 Dec, should-fix 1): the worked example holds an allowance debit note (DN-2) and a journal (JE-1) while the claims
+    # K = 80 are deducted, so the new settlement control "claims_not_already_credited" flags it. The four document-vs-ledger controls are still
+    # all asserted to pass; the positive control (no DN-2, no JE-1: nothing flagged) is test_worked_example_without_possible_claim_credit_is_clean.
+    ledger_controls = [c for c in pk["controls"] if c.get("kind") == "ledger"]
+    assert len(ledger_controls) == 4 and all(c["ok"] for c in ledger_controls)
+    assert pk["check_needed"] is True and [c["name"] for c in pk["controls"] if not c["ok"]] == ["claims_not_already_credited"]
+
+
+def test_worked_example_without_possible_claim_credit_is_clean():
+    pr, pi = documents()
+    pi = [r for r in pi if r["parent"] != "DN-2"]
+    rows = [r for r in gl() if r["voucher_no"] not in ("DN-2", "JE-1")]
+    p = L.purchases(pr, pi, SUP, CO, S)
+    lg = L.ledger_figures(ledger(), SUP, S, p["stock_vouchers"])
+    header = {"supplier": SUP, "supplier_name": "Supplier A", "season": S, "company": CO, "as_of": AS_OF, "currency": "EGP"}
+    pk = L.build_pack(header, p, lg, L.payments(rows, SUP, CO, START, END), L.open_balance(rows, SUP, CO, AS_OF), {}, 0)
+    assert pk["check_needed"] is False and all(c["ok"] for c in pk["controls"]) and pk["settlement"]["needs_review"] is False
 
 
 def test_remaining_stock_is_shown_but_not_in_the_proposal():
