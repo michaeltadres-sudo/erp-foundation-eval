@@ -1,5 +1,28 @@
 # Agent status (branch paris-d075)
 
+## R2: independent review (D-072) of T2 (R1 fixes + D-075 part 2), D-076 agent, 11 Dec 2026
+**Done**
+- Reviewed `dbae5f6..4637298` and the CI runs for HEAD 4637298. No code changed.
+- Report: `docs/reviews/R2_D075_part2.md`. **Verdict: FAIL (no code BLOCKER; proof missing).** Findings: 0 BLOCKER, 3 MAJOR, 9 MINOR.
+- CI at 4637298:
+  - paris-erp and paris-pos-api are green.
+  - paris-audit fails, but its FAIL set is identical to the base bb4e25f run 48461556096, so T2 adds no regression.
+  - The doctype installs and uninstalls. A2_I09 census PASS, which closes R1-m8.
+- R1 fixes B1, M1, M2, M4 and the minors hold in the code. M3 is mitigated but not proven. M5 is still open.
+- Part 2 in the code:
+  - owner-only at two layers (the doctype and access_control);
+  - fresh step-up, passkey-bound once bound;
+  - sealed, and fail-closed;
+  - read only, no cost;
+  - logged (audit row, owner alert, daily report);
+  - revocation immediate.
+
+**Left (for the implementer, then a short re-review)**
+- R2-M1: write the live REST attack script (owner-only grant via every route, no step-up, API key, SQL row, edited row, expiry, forbidden role, revocation at once, holder read-only and no cost; R1 B1/M1/M2/M3 live). Run it green in CI.
+- R2-M2: apply `docs/reviews/T2_ci_workflow.patch` with a token that may change workflows (and widen its CHECK-line sed to SK_/CG_).
+- R2-M3: the seal is computed before Frappe sanitises and normalises the row (`reason` with `<` or `>`, a date with a time part). Seal the stored values, then add a live test.
+- Minors: R2-m1 (a Branch Manager grant opens nothing; R1-m6), R2-m4 (rows that open nothing are not reported), R2-m5 (NaN in confirm_receipt), R2-m6 (docstring vs left-out rows), R2-m7 (strip hook scope), R2-m8 (vacuous test asserts).
+
 ## T2: R1 fixes + D-075 part 2 (chain-wide stock), D-076 agent, 10 Dec 2026
 **Done (tests first: commit "failing tests first", then the code; 90 unit tests pass locally, ruff and `audit_static.py` clean)**
 - R1 B1: `branch.guard_receipt_fields` (Stock Entry validate, every user) refuses any value of `paris_receipt_*` / `paris_received_*` / `paris_received_qty` that the server did not set; `mark_receipt_pending` sets Pending on submit of an inter-branch transfer. `confirm_receipt` still writes with `db.set_value`.
