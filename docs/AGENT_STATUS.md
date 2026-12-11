@@ -83,3 +83,22 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - N4: the x4_1 HTTP section never runs (MandatoryError creating the second cashier).
 - K5 (`get_loyalty_details` in-process only; HTTP 403) is recorded in the review; no route today.
 - Owner (D-097): F8 lookup capability; the fixed till-user rule in `customer_guard` could become a capability. Put both to Michael.
+
+---
+# X4r1_2 — round 3 fix of R4r1 (11 Dec 2026)
+
+## Done (tests first: `tests/paris/x4r1_2_runtime_attacks.py`; `r4r1_runtime_attacks.py`, `r4_` and `off1_` files untouched)
+- N1 (Contact leak): `customer_guard.contact_query_conditions` + `contact_has_permission`, hooked on Contact (no ERPNext core change). A till user lists/reads only contacts he
+  created himself or those linked (Dynamic Link) to the walk-in, a looked-up or a self-created customer. Create stays open. The grant now also keeps a per-user list
+  (needed for the SQL condition; a lost update only hides a contact). Tests: C1–C9 (list, Dynamic Link join, document, filter by mobile, new-customer path), CH1/CH2 over HTTP. Address: the cashier has no Address permission (unchanged).
+- N2: `_build_and_submit` no longer lets a not-looked-up customer through on the offline path: a missing and an existing id both end as the same review row (`CUSTOMER_NOT_SELECTED`),
+  nothing is sold. Tests S5–S10 (by id and by phone; after a lookup the offline sale is posted).
+  Behaviour change to tell Michael: an offline sale made after the 8 h lookup grant expired goes to review instead of posting.
+- N3: P49 updated with a recorded reason (a customer with no mobile cannot be chosen at the till; asserts the refusal and 0 points; walk-in half unchanged).
+- N4: x4_1 HTTP section fixed (`ignore_mandatory` on the profile save); a probe that cannot run now prints FAIL, not INFO.
+- K5 (`get_loyalty_details` in-process): not changed. Reason: it is an ERPNext whitelisted function, refused over HTTP (403, K_H4); no PARIS method passes a customer id into it. K5 stays an in-process FAIL line by design; the next reviewer may accept an HTTP-only check.
+
+## Left / not verified
+- I ran nothing locally (no pytest/ruff/site): read paris-features and paris-pos-api with `gh run list -b paris-off1`. The r4r1 K1/K2/K_H1 result must be confirmed from CI.
+- Online, submit_invoice by phone still tells "exists" (refused) from "new" (created, when a name is given); only existence of a mobile, as the lookup itself shows it, but unlogged. Not changed.
+- Owner (D-097): F8 per-person lookup capability, and the fixed till-user rule in `customer_guard` as a capability (default block for cashiers); also the Contact guard uses the same rule. Put to Michael.

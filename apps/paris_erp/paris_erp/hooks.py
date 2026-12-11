@@ -145,6 +145,9 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # OFF-1 round 2 (R4 F1-F3): a cashier reads no customer by list / search / REST; only the walk-in customer and one he looked up (customer_guard)
 permission_query_conditions["Customer"] = "paris_erp.customer_guard.query_conditions"
 has_permission["Customer"] = "paris_erp.customer_guard.has_permission"
+# R4r1 N1: the same rule for the Contact of a customer (mobile numbers)
+permission_query_conditions["Contact"] = "paris_erp.customer_guard.contact_query_conditions"
+has_permission["Contact"] = "paris_erp.customer_guard.contact_has_permission"
 
 # D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.

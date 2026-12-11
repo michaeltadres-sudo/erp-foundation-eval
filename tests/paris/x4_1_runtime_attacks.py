@@ -188,7 +188,7 @@ if F.get("ok"):
             update_password(email2, PW)
             prof = frappe.get_doc("POS Profile", P1)
             prof.append("applicable_for_users", {"user": email2, "default": 0})
-            prof.save(ignore_permissions=True)
+            prof.save(ignore_permissions=True, ignore_mandatory=True)     # X4r1_2 N4: the profile was saved without its mandatory fields (MandatoryError)
             frappe.db.commit()
             t2 = requests.Session()
             t2.headers["Host"] = "frontend"
@@ -199,9 +199,9 @@ if F.get("ok"):
                 r = t2.get(BASE + "/api/resource/Customer", params={"fields": json.dumps(["name", "paris_mobile"]), "limit_page_length": 0}, timeout=60)
                 check("X41_H2_http_customer_list_gives_no_mobile", r.status_code < 500 and MB not in r.text, f"HTTP {r.status_code}")
             else:
-                print("INFO x41 second cashier login failed; HTTP checks skipped", flush=True)
+                check("X41_H0_second_cashier_login", False, "second cashier login failed; the HTTP checks did not run")
         else:
-            print("INFO x41 no HTTP session; the in-process checks stand alone", flush=True)
+            check("X41_H0_http_session", False, "no HTTP session; the HTTP checks did not run")
     except Exception as e:  # noqa: BLE001
-        print(f"INFO x41 HTTP section not run: {type(e).__name__}", flush=True)
+        check("X41_H0_http_section", False, f"did not run: {type(e).__name__} {str(e)[:150]}")
     frappe.set_user("Administrator")

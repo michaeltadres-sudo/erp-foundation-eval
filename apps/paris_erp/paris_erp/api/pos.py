@@ -675,14 +675,10 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         fail("INSUFFICIENT_STOCK", "; ".join(short))
 
     customer = _resolve_customer(profile, data, phone, name)
-    # R4 F4: an existing customer other than the walk-in must have been found by exact mobile (customer_lookup: logged, rate-limited). A missing id and
-    # a not-looked-up id give the same answer. The offline sync path (sales made before the lookup grant could expire) is let through, but its
-    # refusal texts below carry no figure of the customer.
-    known = _is_known(customer, profile.customer)
-    if not known and not from_sync:
+    # R4 F4 / R4r1 N2: an existing customer other than the walk-in must have been found by exact mobile (customer_lookup: logged, rate-limited).
+    # A missing id and a not-looked-up id give one answer, online and on the offline sync path (a sale refused here lands in review, nothing is sold).
+    if not _is_known(customer, profile.customer):
         fail("CUSTOMER_NOT_SELECTED", "find the customer by exact mobile number first")
-    if not known and not frappe.db.exists("Customer", customer):
-        fail("BAD_PAYLOAD", "customer does not exist")
 
     payments = []
     for p in _rows(data.get("payments"), "payments"):
@@ -701,7 +697,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         loyalty = _loyalty(customer, profile.company)
         live = _locked_points(customer, cust_lp, profile.company)
         if redeem_points < 0 or redeem_points > live:
-            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {live} available" if known else "not enough loyalty points")
+            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {live} available")
 
     gift_amount, card = 0.0, None
     if gift:

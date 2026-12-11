@@ -1133,7 +1133,10 @@ def P49_loyalty_only_with_name_and_phone():
     ok2, r2 = api("submit_invoice", payload=sale([(b, 1, 0)], [("Cash", pb)]))                 # walk-in
     def lpe(r):
         return len(get_list("Loyalty Point Entry", ["name"], {"invoice": r["invoice"]}))
-    R.check("P49_loyalty_only_with_name_and_phone", (lpe(r1) if ok1 else r1, lpe(r2) if ok2 else r2), (0, 0))
+    # X4r1_2 N3 (old test changed, reason: OFF-1 / D-090 — a customer is chosen at the till only by exact mobile, so the customer WITHOUT a mobile
+    # cannot be chosen any more: the sale to him is refused CUSTOMER_NOT_SELECTED and earns nothing. The rule "no name + phone, no points" is kept:
+    # the walk-in half is unchanged (0 points), and the no-phone half now asserts the refusal and 0 point entries for him).
+    R.check("P49_loyalty_only_with_name_and_phone", (r1 if not ok1 else lpe(r1), lpe(r2) if ok2 else r2), ("CUSTOMER_NOT_SELECTED", 0))
 
 @test
 def P50_return_after_earned_points_were_redeemed():
