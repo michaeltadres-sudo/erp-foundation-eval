@@ -310,15 +310,6 @@ def bootstrap(pos_profile: str, since: str | None = None):
         codes = frappe.get_all("Item", filters=filters, pluck="name")
     rows = _item_rows(profile, codes)
     shift = _open_shift(profile, required=False)
-    cfilters = {"disabled": 0}
-    if since:
-        cfilters["modified"] = [">", since]
-    customers = frappe.get_all("Customer", filters=cfilters, fields=["name", "customer_name", "paris_mobile", "loyalty_program"])
-    points = dict(frappe.db.sql("""select customer, sum(loyalty_points) from `tabLoyalty Point Entry`
-                                   where company=%s and expiry_date >= %s group by customer""", (profile.company, today())))
-    as_of = str(now_datetime())
-    outstanding = _outstanding_all(profile.company)
-    limits = _limits_all(profile.company)
     return {
         "server_time": str(now_datetime()), "invoice_doctype": SI,
         "profile": {"name": profile.name, "company": profile.company, "warehouse": profile.warehouse,
@@ -333,10 +324,8 @@ def bootstrap(pos_profile: str, since: str | None = None):
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
                           for p in profile.payments],
         "items": rows, "templates": _templates(rows),
-        "customers": [{"customer": c.name, "customer_name": c.customer_name, "mobile": c.paris_mobile,
-                       "loyalty_program": c.loyalty_program, "loyalty_points": cint(points.get(c.name) or 0),
-                       "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
-                       "balance_as_of": as_of} for c in customers],
+        # OFF-1 / D-090: no customer list, no mobile, no balance or credit limit here; the cashier finds ONE customer by exact mobile (customer_lookup).
+        "customers": [],
     }
 
 
@@ -388,6 +377,7 @@ def loyalty_balance(customer: str):
     if not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
     frappe.has_permission("Customer", "read", customer, throw=True)
+    _require_selected(customer)
     return _loyalty(customer)
 
 
@@ -426,6 +416,72 @@ def _limits_all(company):
         where parenttype='Customer' and company=%s""", (company,))}
 
 
+# ---------------------------------------------------------------- OFF-1 / D-090: one customer by exact mobile
+from paris_erp import customer_lookup_logic as CL
+
+SELECTED_TTL = 8 * 3600
+COUNT_SCRIPT = """
+local n = redis.call('INCR', KEYS[1])
+if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return n
+"""
+
+
+def _selected_key(customer):
+    return frappe.cache.make_key(f"paris_pos_selected:{frappe.session.user}:{customer}")
+
+
+def _require_selected(customer, pos_profile=None):
+    """Customer-keyed reads answer only for the profile's walk-in customer or a customer THIS user found by exact mobile (no id guessing)."""
+    if pos_profile and customer == frappe.db.get_value("POS Profile", pos_profile, "customer"):
+        return
+    if not frappe.cache.get(_selected_key(customer)):
+        fail("CUSTOMER_NOT_SELECTED", "find the customer by exact mobile number first")
+
+
+def _lookup_refused(profile, why, mobile):
+    log("pos_customer_lookup_refused", pos_profile=profile.name, reason=why, details={"mobile": CL.mask_mobile(mobile)})
+    frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive the refusal
+    fail("RATE_LIMIT", why)
+
+
+@frappe.whitelist(methods=["POST", "GET"])
+def customer_lookup(pos_profile: str, mobile: str):
+    """D-090: ONE customer by exact mobile; name, mobile, outstanding with age of the oldest unpaid invoice, loyalty points and value.
+    Logged (user, branch, customer, time), rate-limited, no partial search."""
+    profile = _profile(pos_profile)
+    number = CL.exact_mobile(mobile)
+    if not number:
+        fail("BAD_PAYLOAD", "enter the customer's full mobile number (11 digits)")
+    per_min, per_hour = CL.limits(frappe.get_site_config())
+    user_key = frappe.session.user
+    n_min = cint(frappe.cache.eval(COUNT_SCRIPT, 1, frappe.cache.make_key(f"paris_cust_lookup_m:{user_key}"), 60))
+    n_hour = cint(frappe.cache.eval(COUNT_SCRIPT, 1, frappe.cache.make_key(f"paris_cust_lookup_h:{user_key}"), 3600))
+    if not (CL.within_limit(n_min, per_min) and CL.within_limit(n_hour, per_hour)):
+        _lookup_refused(profile, "too many customer lookups; wait a minute", number)
+    row = frappe.get_all("Customer", filters={"paris_mobile": number, "disabled": 0}, fields=["name", "customer_name", "paris_mobile"],
+                         order_by="creation asc", limit=1)
+    if not row:
+        log("pos_customer_lookup", pos_profile=profile.name, details={"result": "miss", "mobile": CL.mask_mobile(number)})
+        frappe.db.commit()  # nosemgrep: a lookup is logged even though it changes nothing else
+        fail("CUSTOMER_NOT_FOUND", "no customer with this mobile number")
+    c = row[0]
+    inv = frappe.get_all("Sales Invoice", filters={"customer": c.name, "company": profile.company, "docstatus": 1, "outstanding_amount": [">", 0]},
+                         fields=["posting_date", "due_date", "outstanding_amount"])
+    debt = CL.debt_summary([(get_datetime(i.posting_date).date(), get_datetime(i.due_date).date() if i.due_date else None, i.outstanding_amount) for i in inv],
+                           get_datetime(today()).date())
+    ledger = frappe.db.sql("""select sum(debit - credit) from `tabGL Entry` where company=%s and party_type='Customer' and party=%s and is_cancelled=0""",
+                           (profile.company, c.name))[0][0]
+    debt["outstanding"] = flt(ledger, 2)
+    loy = _loyalty(c.name, profile.company)
+    points = cint(loy["points"])
+    out = CL.shape(c.name, c.customer_name, c.paris_mobile, debt, points, CL.loyalty_value(points, loy["conversion_factor"]), loy["loyalty_program"])
+    frappe.cache.set(_selected_key(c.name), 1, ex=SELECTED_TTL)
+    log("pos_customer_lookup", "Customer", c.name, pos_profile=profile.name, details={"result": "hit", "mobile": CL.mask_mobile(number)})
+    frappe.db.commit()  # nosemgrep: a lookup is logged even though it changes nothing else
+    return out
+
+
 @frappe.whitelist(methods=["POST", "GET"])
 def customer_balance(customer: str, pos_profile: str):
     """Live outstanding balance and credit limit of a customer (online)."""
@@ -434,6 +490,7 @@ def customer_balance(customer: str, pos_profile: str):
     company = _profile(pos_profile).company
     if not customer or not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
+    _require_selected(customer, pos_profile)
     limit = flt(get_credit_limit(customer, company))
     outstanding = flt(get_customer_outstanding(customer, company))
     return {"customer": customer, "company": company, "outstanding": flt(outstanding, 2), "credit_limit": flt(limit, 2),

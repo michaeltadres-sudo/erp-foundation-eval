@@ -2123,14 +2123,15 @@ def G06_accountant_owner_and_guest():
 
 @test
 def G07_customer_data_is_chain_wide():
-    """Observation (no fixed expectation in the contract): what a BR5 cashier can read about BR4 customers."""
+    """OFF-1 / D-090 (old expectation changed, reason: it recorded the leak as 'observed': a BR5 cashier read every BR4 customer from bootstrap).
+    Now: bootstrap holds no customers, and balance / loyalty of a customer the cashier did not find by exact mobile are refused."""
     okb, b = api("bootstrap", sess=C2, pos_profile=P2)
-    names = {c["customer"] for c in b["customers"]} if okb else set()
+    names = {c["customer"] for c in b["customers"]} if okb else {"bootstrap failed"}
     lb = out(api("loyalty_balance", sess=C2, customer=LOYAL_A))
     cb = api("customer_balance", sess=C2, pos_profile=P2, customer=CRED)
-    R.check("G07_customer_data_is_chain_wide_observed",
-            (LOYAL_A in names and CRED in names, lb, cb[1].get("credit_limit") if cb[0] else cb[1]),
-            (True, "ok", 500.0))
+    R.check("G07_customer_data_is_not_chain_wide",
+            (sorted(names), lb, cb[1]),
+            ([], "CUSTOMER_NOT_SELECTED", "CUSTOMER_NOT_SELECTED"))
 
 
 # =============================================================== H. Owner's daily exceptions report (D-027 B)

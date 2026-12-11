@@ -303,10 +303,10 @@ def P01_bootstrap():
            "modes": sorted(modes), "items": len(items), "templates": len(b["templates"]),
            "all_rows_have_price_stock_image": all(i.get("price", 0) > 0 and "stock" in i and "image" in i for i in items),
            "sample": (row.get("price"), row.get("stock"), (row.get("attributes") or {}).get("TEST Size"), bool(row.get("barcodes"))),
-           "walk_in_in_customers": any(c["customer"] == CUST for c in b["customers"])}
+           "customers_in_bootstrap": len(b["customers"])}
     want = {"invoice_doctype": "Sales Invoice", "max_discount": MAX_DISC, "allow_credit": 1, "open_shift": OPENING["name"],
             "modes": ["Cash", "Gift Card", "TEST Card"], "items": 300, "templates": 10, "all_rows_have_price_stock_image": True,
-            "sample": (PRICE[s], onhand(s, W), "M", True), "walk_in_in_customers": True}
+            "sample": (PRICE[s], onhand(s, W), "M", True), "customers_in_bootstrap": 0}   # OFF-1: reason of change: bootstrap no longer lists customers
     R.check("P01_bootstrap", got, want)
 
 

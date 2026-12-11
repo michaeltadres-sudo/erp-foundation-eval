@@ -100,7 +100,7 @@ try:
         frappe.get_doc({"doctype": "Loyalty Point Entry", "loyalty_program": lp.name, "customer": c, "loyalty_points": pts, "purchase_amount": pts * 10,
                         "company": company, "posting_date": nowdate(), "expiry_date": add_days(nowdate(), 300),
                         "invoice_type": "Sales Invoice", "invoice": frappe.db.get_value("Sales Invoice", {"customer": c}, "name")}).insert(ignore_permissions=True)
-    cb = frappe.get_doc("Customer", CB); cb.append("credit_limits", {"company": company, "credit_limit": 5000}); cb.save(ignore_permissions=True)
+    cb = frappe.get_doc("Customer", CB); cb.append("credit_limits", {"company": company, "credit_limit": 5000}); cb.paris_credit_limit_reason = "OFF1 fixture: credit limit for the other branch customer"; cb.save(ignore_permissions=True)
     frappe.db.commit()
     F["ok"] = True
 except Exception as e:  # noqa: BLE001

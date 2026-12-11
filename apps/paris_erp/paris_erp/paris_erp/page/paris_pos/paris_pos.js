@@ -465,7 +465,7 @@
 		bootSaveTimer = setTimeout(() => {
 			if (!S.boot) return;
 			S.boot.items = [...S.items.values()];
-			S.boot.customers = [...S.customers.values()];
+			S.boot.customers = [];
 			DB.set(S.cacheKey, { saved_at: nowStr(), data: S.boot }).catch(() => {});
 		}, 300);
 	}
@@ -1063,7 +1063,8 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		const m = modal(
 			"pp-cust",
 			"العميل",
-			`<input id="pp-cust-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الموبايل">
+			`<input id="pp-cust-search" type="tel" inputmode="tel" autocomplete="off" placeholder="رقم الموبايل كاملاً (11 رقم)">
+<button class="pp-btn pp-primary" id="pp-cust-find">بحث</button>
 <div id="pp-cust-list" class="pp-list"></div>
 <button class="pp-btn" id="pp-cust-walkin">عميل نقدي (بدون اسم)</button>
 <fieldset class="pp-newcust"><legend>عميل جديد</legend>
@@ -1074,27 +1075,25 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 </fieldset>`
 		);
 		const list = m.querySelector("#pp-cust-list");
-		const render = () => {
-			const q = m.querySelector("#pp-cust-search").value.trim().toLowerCase();
-			const qp = normPhone(q);
-			const rows = [];
-			for (const cu of S.customers.values()) {
-				if (S.boot && cu.customer === S.boot.profile.default_customer) continue;
-				const hay = [cu.customer, cu.customer_name, cu.mobile].join(" ").toLowerCase();
-				if (!q || hay.includes(q) || (qp && String(cu.mobile || "").includes(qp))) rows.push(cu);
-				if (rows.length >= 30) break;
+		// OFF-1 / D-090: no customer list; ONE customer by exact mobile (server logs and rate-limits every lookup).
+		const find = async () => {
+			const phone = normPhone(m.querySelector("#pp-cust-search").value);
+			list.innerHTML = "";
+			if (!PHONE_RE.test(phone)) return boxError("pp-cust-error", { code: "BAD_PHONE", detail: phone });
+			try {
+				const r = await pos("customer_lookup", { pos_profile: S.profile, mobile: phone });
+				const rec = Object.assign(S.customers.get(r.customer) || {}, r, { mobile: r.mobile, _live: true });
+				S.customers.set(r.customer, rec);
+				const age = r.oldest_unpaid_days === null ? "" : ` (أقدم فاتورة ${r.oldest_unpaid_days} يوم)`;
+				list.innerHTML = `<button class="pp-cust-row" data-customer="${esc(r.customer)}"><b>${esc(r.customer_name)}</b><span>${esc(r.mobile || "")}</span>
+<span class="${r.overdue ? "pp-err" : "pp-muted"}">رصيد مستحق ${fmt(r.outstanding)}${age}${r.overdue ? " — متأخر" : ""}</span>
+<span class="pp-muted">نقاط ${r.loyalty_points} = ${fmt(r.loyalty_value)}</span></button>`;
+			} catch (e) {
+				boxError("pp-cust-error", e);
 			}
-			list.innerHTML = rows
-				.map(
-					(cu) =>
-						`<button class="pp-cust-row" data-customer="${esc(cu.customer)}" data-name="${esc(cu.customer_name)}"><b>${esc(cu.customer_name)}</b><span>${esc(cu.mobile || "")}</span><span class="pp-muted">رصيد ${fmt(
-							cu.outstanding || 0
-						)} / حد ${cu.credit_limit ? fmt(cu.credit_limit) : "—"}</span></button>`
-				)
-				.join("");
 		};
-		render();
-		m.querySelector("#pp-cust-search").addEventListener("input", render);
+		m.querySelector("#pp-cust-find").addEventListener("click", find);
+		m.querySelector("#pp-cust-search").addEventListener("keydown", (e) => e.key === "Enter" && find());
 		m.querySelector("#pp-cust-search").focus();
 		list.addEventListener("click", (e) => {
 			const b = e.target.closest(".pp-cust-row");
