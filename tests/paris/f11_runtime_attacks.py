@@ -11,10 +11,12 @@ D-036 (a non-owner System Manager and Administrator see no statement); the owner
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import hashlib
+import re
 import secrets
 
 import frappe
 import frappe.client  # noqa: F401
+import frappe.share  # noqa: F401
 from frappe.utils import add_days, flt, getdate
 
 SYS = "paris_f11"
@@ -102,6 +104,14 @@ def make_user(key, roles):
     return email
 
 
+def grant_role_raw(user, role):
+    """TEST ONLY: a role row written straight to the table, past the PARIS role rules (a user listed on a POS Profile may hold only the cashier
+    roles). It gives a branch-restricted user read on a doctype through a role, so that only the has_permission hook can refuse him."""
+    frappe.get_doc({"doctype": "Has Role", "name": frappe.generate_hash(length=12), "parent": user, "parenttype": "User", "parentfield": "roles",
+                    "role": role}).db_insert()
+    frappe.clear_cache(user=user)
+
+
 def make_profile(key, warehouse, users, customer):
     comp = frappe.get_doc("Company", COMPANY)
     from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
@@ -174,6 +184,10 @@ def file_sha(file_name):
     return hashlib.sha256(frappe.get_doc("File", file_name).get_content()).hexdigest()
 
 
+def cstr_(v):
+    return "" if v is None else str(v)
+
+
 def owner_rule(owner_user, user, action, decision, branch=None):
     def mk():
         r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
@@ -222,22 +236,29 @@ def run():
     RATE = flt(frappe.db.get_value("Item Price", {"price_list": "TEST RETAIL", "item_code": ITEM}, "price_list_rate"))
     U = {"acc": make_user("acc", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]),
          "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]), "cashier": make_user("cash", ["PARIS Cashier"]),
-         "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
+         "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"]),
+         "mgr_as": make_user("mgras", ["PARIS Branch Manager"]), "mgr_bs": make_user("mgrbs", ["PARIS Branch Manager"]),
+         "cash_b": make_user("cashb", ["PARIS Cashier", "PARIS Branch Manager"]), "fa": make_user("fa", ["Sales User"]),
+         "fb": make_user("fb", ["Sales User"]), "acc2": make_user("acc2", ["Accounts Manager"])}
     X = make_customer("X", G, base.territory, phone="+20 100 111 2233")
     Y = make_customer("Y", G, base.territory, phone="01002223344")
     Z = make_customer("Z", base.customer_group, base.territory)
     W = make_customer("W", G, base.territory, phone="01003334455")
     V = make_customer("V", G, base.territory, phone="01004445566")
-    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"]], X)
-    make_profile("B", wb, [U["mgr_b"]], X)
+    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"], U["mgr_as"]], X)
+    PB = make_profile("B", wb, [U["mgr_b"], U["mgr_bs"], U["cash_b"]], X)
+    for u in ("mgr_as", "mgr_bs"):
+        grant_role_raw(U[u], "Sales Manager")          # PARIS WhatsApp Message is readable by Sales Manager: only the hook can refuse these two
     had = {f: frappe.db.get_single_value("PARIS Settings", f) for f in ("statements_enabled", "statement_day", "statement_period", "statement_customer_group")}
     OWNER = OW.owner_account() or "Administrator"
     set_setting("statement_customer_group", G)            # the owner's choice, for this run (the guarded change is tested below)
     set_setting("statements_enabled", 1)
     # the owner flags Z (outside the group) and W (inside the group: never)
     def flag(c, v):
+        # D-072: the owner's flag change now needs a new reason (review Fable F11); the setup gives one, nothing else changed here
         d = frappe.get_doc("Customer", c)
         d.paris_monthly_statement = v
+        d.paris_statement_flag_reason = f"owner chose the monthly statement flag {v} for customer {c} in run {TAG}"
         d.save(ignore_permissions=True)
     as_user(OWNER, lambda: flag(Z, "Always"))
     as_user(OWNER, lambda: flag(W, "Never"))
@@ -250,12 +271,28 @@ def run():
     INVY = make_invoice(Y, 8, 1)
     make_invoice(Z, 3, 1)
     make_invoice(W, 6, 1)
+    T = make_customer("T", base.customer_group, base.territory)       # not chosen for statements: carries one ordinary message per branch
+    INV_TA, INV_TB = make_invoice(T, 7, 1, PA), make_invoice(T, 7, 1, PB)
+    def ordinary_msg(inv):
+        m = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": "01000000000", "customer_name": "TEST", "sales_invoice": inv,
+                            "message": f"TEST F11 ordinary {TAG}"})
+        m.insert(ignore_permissions=True)
+        return m.name
+    MA, MB = ordinary_msg(INV_TA), ordinary_msg(INV_TB)
     frappe.db.commit()
     _info(f"branches A={wa} B={wb} item={ITEM} rate={RATE} period={P_FROM}..{P_TO} owner={'designated' if OW.owner_account() else 'Administrator'}")
     # ---------------------------------------------------------------- who may generate
     gen = lambda u: as_user(u, lambda: S.generate_batch(period_from=str(P_FROM), period_to=str(P_TO)))
     check("cashier_refused_generate", lambda: refused(lambda: gen(U["cashier"]), "NOT_ALLOWED"))
     check("branch_manager_refused_generate", lambda: refused(lambda: gen(U["mgr_a"]), "NOT_ALLOWED"))
+    check("generate_for_a_company_not_allowed_refused", lambda: as_user(U["acc"], lambda: refused(lambda: S.generate_batch(
+        period_from=str(P_FROM), period_to=str(P_TO), company=f"TEST F11 Nowhere {TAG}"), "NOT_YOUR_COMPANY")))
+    other_co = frappe.get_all("Company", filters={"name": ["!=", COMPANY]}, pluck="name", limit=1)
+    if other_co:
+        check("generate_for_another_real_company_refused", lambda: as_user(U["acc"], lambda: refused(lambda: S.generate_batch(
+            period_from=str(P_FROM), period_to=str(P_TO), company=other_co[0]), "NOT_YOUR_COMPANY")))
+    else:
+        _info("no second company on this site: the refusal is checked with a company name the accountant may not act for")
     check("generate_bad_period_refused", lambda: as_user(U["acc"], lambda: raises(lambda: S.generate_batch(period_from=str(P_TO), period_to=str(P_FROM)), "BAD_PAYLOAD")))
     r1 = gen(U["acc"])
     B1 = r1["batch"]
@@ -287,6 +324,14 @@ def run():
               and hashlib.sha256(content).hexdigest() == frappe.db.get_value(STM, SX, "pdf_sha256") and f.file_url == frappe.db.get_value(STM, SX, "pdf"))
         return ok, f"{f.file_url} private={f.is_private} {f.attached_to_doctype} {len(content)} bytes source={frappe.db.get_value(STM, SX, 'detail_source')}"
     check("pdf_private_and_attached_to_its_own_statement", pdf_ok)
+    PDF_URL = frappe.db.get_value(STM, SX, "pdf")
+    check("b2_pdf_name_carries_a_random_token", lambda: (bool(re.fullmatch(r"statement-STM-\d+-[0-9a-f]{16}\.pdf", PDF_URL.rsplit("/", 1)[-1])), PDF_URL))
+    VARIANTS = {"double_slash": PDF_URL.replace("/private/files/", "/private/files//"), "dot": PDF_URL.replace("/private/files/", "/private/files/./"),
+                "dotdot": PDF_URL.replace("/private/files/", "/private/files/x/../"), "upper": PDF_URL.upper(),
+                "slashes_and_query": PDF_URL.replace("/private/files/", "/private//files///") + "?fid=1"}
+    for k, v in VARIANTS.items():
+        check(f"b2_url_variant_{k}_is_protected", lambda v=v: (S._url_protected(v), v))
+    check("b2_ordinary_url_not_protected_positive_control", lambda: (not S._url_protected("/private/files/f11-ordinary.pdf"), ""))
     check("nothing_queued_before_approval", lambda: (not frappe.get_all(PWA, filters={"paris_statement": ["in", [SX, SY, SZ]]}), ""))
     check("owner_alerted_of_the_draft", lambda: bool(frappe.get_all("Notification Log", filters={"for_user": OWNER, "subject": ["like", f"%{B1}%"]}, limit=1)))
     # ---------------------------------------------------------------- who reads what
@@ -300,6 +345,31 @@ def run():
     check("manager_never_reads_a_batch", lambda: as_user(U["mgr_a"], lambda: refused(lambda: get_doc(BATCH, B1))))
     check("cashier_refused_statement", lambda: as_user(U["cashier"], lambda: refused(lambda: get_doc(STM, SX))))
     check("cashier_list_empty", lambda: as_user(U["cashier"], lambda: none_listed(lambda: frappe.get_list(STM))))
+    # the hooks themselves: users who read the doctype through a role, so that only the has_permission hook can refuse them
+    check("cashier_with_read_role_has_doctype_read", lambda: frappe.has_permission(STM, "read", user=U["cash_b"]))
+    check("cashier_with_read_role_refused_other_branch_statement", lambda: as_user(U["cash_b"], lambda: refused(lambda: get_doc(STM, SX))))
+    check("cashier_with_read_role_refused_statement_without_branch", lambda: as_user(U["cash_b"], lambda: refused(lambda: get_doc(STM, SY))))
+    # B1 (review Fable F11): the branch rule of an ordinary message and Frappe's own File rule still apply beside the F11 hooks
+    check("b1_branch_users_read_messages_through_a_role", lambda: frappe.has_permission(PWA, "read", user=U["mgr_as"]) and frappe.has_permission(PWA, "read", user=U["mgr_bs"]))
+    check("b1_ordinary_message_other_branch_refused", lambda: as_user(U["mgr_as"], lambda: refused(lambda: get_doc(PWA, MB))))
+    check("b1_ordinary_message_other_branch_refused_b", lambda: as_user(U["mgr_bs"], lambda: refused(lambda: get_doc(PWA, MA))))
+    check("b1_ordinary_message_own_branch_positive_control", lambda: as_user(U["mgr_as"], lambda: get_doc(PWA, MA)["name"] == MA))
+    check("b1_whatsapp_hook_answers_true_not_none", lambda: (lambda r: (r is True, repr(r)))(S.whatsapp_permission(frappe.get_doc(PWA, MA), "read", U["mgr_as"])))
+    def private_file_of(u):
+        def mk():
+            f = frappe.get_doc({"doctype": "File", "file_name": f"f11-b1-{TAG}.txt", "content": f"TEST F11 private {TAG}", "is_private": 1})
+            f.insert()
+            return f.name
+        return as_user(u, mk)
+    FB_FILE = private_file_of(U["fb"])
+    frappe.db.commit()
+    check("b1_private_file_of_another_user_read_refused", lambda: not frappe.has_permission("File", "read", doc=frappe.get_doc("File", FB_FILE), user=U["fa"]))
+    check("b1_private_file_of_another_user_get_refused", lambda: as_user(U["fa"], lambda: refused(lambda: get_doc("File", FB_FILE))))
+    check("b1_private_file_of_another_user_delete_refused", lambda: (lambda r: (r[0] and bool(frappe.db.exists("File", FB_FILE)), r[1]))(
+        as_user(U["fa"], lambda: refused(lambda: frappe.delete_doc("File", FB_FILE)))))
+    frappe.db.rollback()
+    check("b1_private_file_owner_reads_positive_control", lambda: frappe.has_permission("File", "read", doc=frappe.get_doc("File", FB_FILE), user=U["fb"]))
+    check("b1_file_hook_answers_true_not_none", lambda: (lambda r: (r is True, repr(r)))(S.file_permission(frappe.get_doc("File", FB_FILE), "read", U["fa"])))
     fread = lambda u, f: frappe.has_permission("File", "read", doc=frappe.get_doc("File", f), user=u)
     check("manager_reads_own_branch_pdf", lambda: fread(U["mgr_a"], FX))
     check("other_branch_manager_refused_pdf", lambda: not fread(U["mgr_b"], FX))
@@ -332,6 +402,13 @@ def run():
                             "attached_to_name": todo, "file_name": "copy.pdf"})
         return refused(lambda: f.insert(ignore_permissions=True), "STATEMENT_LOCKED")
     check("pdf_url_copied_to_another_document_refused", url_copy)
+    for k in ("double_slash", "dot"):
+        def forged(k=k):
+            f = frappe.get_doc({"doctype": "File", "file_url": VARIANTS[k], "is_private": 1, "attached_to_doctype": "ToDo", "attached_to_name": todo,
+                                "file_name": f"f11-{k}-{TAG}.pdf"})
+            return refused(lambda: f.insert(ignore_permissions=True), "STATEMENT_LOCKED")
+        check(f"b2_forged_file_row_{k}_url_refused", forged)
+        frappe.db.rollback()
     def ordinary_file():
         f = frappe.get_doc({"doctype": "File", "file_name": f"f11-{TAG}.txt", "content": "TEST", "is_private": 1, "attached_to_doctype": "ToDo",
                             "attached_to_name": todo})
@@ -406,6 +483,14 @@ def run():
     check("y_statement_pdf_moved_to_x_message_refused", lambda: (lambda f: refused(lambda: (f.update({"attached_to_doctype": PWA, "attached_to_name": MX}), f.save(ignore_permissions=True)), "STATEMENT_LOCKED"))(
         frappe.get_doc("File", frappe.db.get_value(STM, S2Y, "pdf_file"))))
     check("message_delete_refused", lambda: refused(lambda: frappe.delete_doc(PWA, MX), "STATEMENT_LOCKED"))
+    # a DocShare gives read past every has_permission hook (Frappe reads the share when the hooks refuse): never on a statement, its batch, PDF or message
+    check("share_statement_refused", lambda: refused(lambda: frappe.share.add(STM, S2X, U["cashier"], read=1), "STATEMENT_LOCKED"))
+    check("share_batch_refused", lambda: refused(lambda: frappe.share.add(BATCH, B2, U["cashier"], read=1), "STATEMENT_LOCKED"))
+    check("share_statement_message_refused", lambda: refused(lambda: frappe.share.add(PWA, MX, U["cashier"], read=1), "STATEMENT_LOCKED"))
+    check("share_statement_pdf_refused", lambda: refused(lambda: frappe.share.add("File", frappe.db.get_value(STM, S2X, "pdf_file"), U["cashier"], read=1), "STATEMENT_LOCKED"))
+    frappe.db.rollback()
+    check("cashier_still_refused_statement_after_share_attempts", lambda: as_user(U["cashier"], lambda: refused(lambda: get_doc(STM, S2X))))
+    check("share_ordinary_message_positive_control", lambda: bool(frappe.share.add(PWA, MA, U["mgr_b"], read=1)))
     def fake_statement_message():
         m = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": "01000000000", "paris_statement": S2X, "paris_customer": X, "message": "fake"})
         return refused(lambda: m.insert(ignore_permissions=True), "STATEMENT_LOCKED")
@@ -417,6 +502,8 @@ def run():
         return bool(m.name)
     check("ordinary_message_still_allowed_positive_control", ordinary_message)
     check("message_hidden_from_other_branch_manager", lambda: as_user(U["mgr_b"], lambda: refused(lambda: get_doc(PWA, MX))))
+    check("message_hidden_from_branch_manager_with_read_role", lambda: as_user(U["mgr_bs"], lambda: refused(lambda: get_doc(PWA, MX))))
+    check("message_hidden_from_own_branch_manager_with_read_role", lambda: as_user(U["mgr_as"], lambda: refused(lambda: get_doc(PWA, MX))))
     check("message_pdf_readable_by_accountant", lambda: fread(U["acc"], frappe.get_all("File", filters={"attached_to_doctype": PWA, "attached_to_name": MX}, pluck="name")[0]))
     check("message_pdf_refused_to_cashier", lambda: not fread(U["cashier"], frappe.get_all("File", filters={"attached_to_doctype": PWA, "attached_to_name": MX}, pluck="name")[0]))
     frappe.db.commit()
@@ -439,13 +526,60 @@ def run():
         return as_user(U["acc"], lambda: refused(lambda: d.save(ignore_permissions=True), "OWNER_ONLY"))
     check("customer_flag_owner_only", acc_flags)
     check("customer_flag_set_by_owner_positive_control", lambda: frappe.db.get_value("Customer", Z, "paris_monthly_statement") == "Always")
+    def owner_flag_without_reason():
+        d = frappe.get_doc("Customer", V)
+        d.paris_monthly_statement = "Never"
+        return as_user(OWNER, lambda: raises(lambda: d.save(ignore_permissions=True), "REASON"))
+    check("customer_flag_owner_needs_a_new_reason", owner_flag_without_reason)
+    frappe.db.rollback()
+    check("customer_flag_change_logged_with_the_reason", lambda: bool(frappe.get_all("PARIS Audit Log", filters={
+        "event": "statement_customer_flag", "reference_name": Z, "reason": ["like", "%owner chose the monthly statement flag%"]}, limit=1)))
     frappe.db.commit()
+    # ---------------------------------------------------------------- approval rechecks each customer (review Fable F11)
+    genp = lambda u, f, t: as_user(u, lambda: S.generate_batch(period_from=str(f), period_to=str(t)))
+    BC = genp(U["acc"], add_days(P_FROM, -2), P_TO)["batch"]
+    frappe.db.commit()
+    frappe.db.set_value("Customer", Y, "paris_mobile", "01007778899")
+    frappe.db.commit()
+    PV = as_user(OWNER, lambda: S.approval_preview(BC))
+    check("preview_shows_the_changed_number", lambda: (lambda r: (len(r) == 1 and bool(r[0]["phone_changed"]) and r[0]["phone_now"] == "01007778899"
+                                                                   and r[0]["phone_at_generation"] == "01002223344", str(r)))([x for x in PV["rows"] if x["customer"] == Y]))
+    check("preview_unchanged_number_positive_control", lambda: (lambda r: (len(r) == 1 and not r[0]["phone_changed"], str(r)))([x for x in PV["rows"] if x["customer"] == X]))
+    check("approval_refused_mobile_changed", lambda: raises(lambda: appr(OWNER, BC), "CUSTOMER_CHANGED"))
+    frappe.db.rollback()
+    frappe.db.set_value("Customer", Y, "paris_mobile", "01002223344")
+    frappe.db.set_value("Customer", Z, "disabled", 1)
+    frappe.db.commit()
+    check("approval_refused_customer_disabled", lambda: raises(lambda: appr(OWNER, BC), "DISABLED"))
+    frappe.db.rollback()
+    frappe.db.set_value("Customer", Z, "disabled", 0)
+    frappe.db.commit()
+    as_user(OWNER, lambda: flag(X, "Never"))
+    frappe.db.commit()
+    check("approval_refused_customer_flagged_never", lambda: raises(lambda: appr(OWNER, BC), "NEVER"))
+    frappe.db.rollback()
+    as_user(OWNER, lambda: flag(X, "Default"))
+    frappe.db.commit()
+    check("approval_after_the_customers_are_back_positive_control", lambda: (lambda r: (frappe.db.get_value(BATCH, BC, "status") == "Approved", str(r)))(appr(OWNER, BC)))
+    frappe.db.commit()
+    BD = genp(U["acc"], add_days(P_FROM, -2), P_TO)["batch"]
+    frappe.db.commit()
+    check("second_batch_same_company_period_refused", lambda: (lambda r: (r[0] and frappe.db.get_value(BATCH, BD, "status") == "Draft", r[1]))(
+        raises(lambda: appr(OWNER, BD), "DUPLICATE")))
+    frappe.db.rollback()
     # ---------------------------------------------------------------- the scheduler
-    # the run date: today (or three days back at the month's end: the day is 1 to 28); "Last 30 days" so the period holds this run's invoices
-    first = getdate(TODAY) if getdate(TODAY).day <= 28 else getdate(add_days(TODAY, -3))
+    # the run date: a day 2 to 27 near today (a day before it and a day after it in the same month); "Last 30 days" so the period holds this run's
+    # invoices. D-072: the old check "schedule_not_on_another_day" ran the job the day AFTER the statement day and expected nothing; the review
+    # (Fable F11) asked that a missed day be caught up later in the month, so it now runs the day BEFORE (schedule_not_before_its_day), and the
+    # catch-up is checked below.
+    first = getdate(TODAY)
+    if first.day == 1:
+        first = getdate(add_days(first, 1))
+    elif first.day > 27:
+        first = getdate(add_days(first, 27 - first.day))
     set_setting("statement_day", first.day)
     set_setting("statement_period", "Last 30 days")
-    check("schedule_not_on_another_day", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(add_days(first, 1))))
+    check("schedule_not_before_its_day", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(add_days(first, -1))))
     set_setting("statements_enabled", 0)
     check("schedule_off_does_nothing", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(first)))
     set_setting("statements_enabled", 1)
@@ -456,8 +590,19 @@ def run():
                                                         and frappe.db.get_value(BATCH, BS, "generated_via") == "Scheduler", str(rs)))
     check("schedule_queues_no_customer_message", lambda: not frappe.get_all(PWA, filters={"paris_statement": ["in", frappe.get_all(STM, filters={"batch": BS}, pluck="name") or ["-"]]}))
     check("schedule_once_per_period", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(first)))
+    check("schedule_once_even_on_a_later_day", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(add_days(first, 1))))
     check("schedule_owner_whatsapp_pending_without_customer_data", lambda: (lambda m: (bool(m) and m.status == "Pending" and not m.paris_statement, str(m)))(
         frappe.db.get_value(PWA, rs.get("owner_message"), ["status", "paris_statement", "message"], as_dict=True) if rs.get("owner_message") else None))
+    set_setting("statement_day", first.day - 1)        # the owner's day was yesterday and its job did not run: today makes that day's batch
+    rc = S.run_schedule(first)
+    frappe.db.commit()
+    want = (str(getdate(add_days(first, -31))), str(getdate(add_days(first, -2))))
+    check("schedule_catches_up_a_missed_day", lambda: (bool(rc.get("batch")) and (str(frappe.db.get_value(BATCH, rc["batch"], "period_from")),
+                                                       str(frappe.db.get_value(BATCH, rc["batch"], "period_to"))) == want
+                                                       and frappe.db.get_value(BATCH, rc["batch"], "generated_via") == "Scheduler", f"{rc} want {want}"))
+    check("schedule_catch_up_once", lambda: (lambda r: (not r.get("batch"), str(r)))(S.run_schedule(add_days(first, 1))))
+    set_setting("statement_day", first.day)
+    frappe.db.commit()
     # ---------------------------------------------------------------- D-097: the owner's per-person rules
     rules = []
     try:
@@ -465,7 +610,11 @@ def run():
         rules.append(owner_rule(OWNER, U["acc"], "STM-APPROVE", "Grant"))
         rules.append(owner_rule(OWNER, U["mgr_a"], "STM-GENERATE", "Grant"))
         rules.append(owner_rule(OWNER, U["accu"], "STM-GENERATE", "Ask"))
+        rules.append(owner_rule(OWNER, U["acc2"], "STM-VIEW", "Block"))
         frappe.db.commit()
+        check("statement_message_refused_to_chain_reader_blocked_from_statements", lambda: as_user(U["acc2"], lambda: refused(lambda: get_doc(PWA, MX))))
+        check("ordinary_message_read_by_that_chain_reader_positive_control", lambda: as_user(U["acc2"], lambda: get_doc(PWA, MB)["name"] == MB))
+        check("statement_message_read_by_accountant_positive_control", lambda: as_user(U["acc"], lambda: get_doc(PWA, MX)["name"] == MX))
         check("rule_block_hides_statements_from_a_default_role", lambda: as_user(U["accu"], lambda: none_listed(lambda: frappe.get_list(STM))))
         check("rule_block_refuses_the_pdf", lambda: not fread(U["accu"], frappe.db.get_value(STM, S2X, "pdf_file")))
         check("rule_never_opens_other_branches", lambda: refused(lambda: gen(U["mgr_a"]), "NOT_YOUR_BRANCH"))
@@ -477,12 +626,20 @@ def run():
             check("rule_ask_alerts_the_owner", lambda: bool(frappe.get_all("Notification Log", filters={"for_user": OWNER, "subject": ["like", f"%{U['accu']}%STM-GENERATE%"]}, limit=1)))
         finally:
             frappe.flags.in_test = False
-        B4 = gen(U["acc"])["batch"]
+        # D-072: B4 now covers its own period (P_FROM - 4 days): a second approved batch of B2's period is refused [DUPLICATE] (review Fable F11)
+        B4 = genp(U["acc"], add_days(P_FROM, -4), P_TO)["batch"]
         frappe.db.commit()
         check("four_eyes_granted_approver_not_his_own_batch", lambda: refused(lambda: appr(U["acc"], B4), "FOUR_EYES"))
         frappe.db.rollback()
-        check("granted_approver_approves_the_scheduler_batch", lambda: (lambda r: (frappe.db.get_value(BATCH, BS, "status") == "Approved", str(r)))(appr(U["acc"], BS)))
+        # D-072: a granted approver now writes a real, new reason (review Fable F11): the approval below carries one
+        apprn = lambda u, b, note: as_user(u, lambda: S.approve_batch(b, note=note))
+        check("granted_approver_needs_a_real_reason", lambda: raises(lambda: apprn(U["acc"], BS, "ok"), "REASON"))
+        frappe.db.rollback()
+        GOOD = f"checked every customer balance of batch {BS} against the ledger for run {TAG}"
+        check("granted_approver_approves_the_scheduler_batch", lambda: (lambda r: (frappe.db.get_value(BATCH, BS, "status") == "Approved", str(r)))(apprn(U["acc"], BS, GOOD)))
         frappe.db.commit()
+        check("granted_approval_logged_with_its_reason", lambda: bool(frappe.get_all("PARIS Audit Log", filters={
+            "reference_name": BS, "event": "statement_batch_approved", "reason": ["like", "%checked every customer balance%"]}, limit=1)))
     finally:
         for n in rules:
             try:
@@ -490,6 +647,26 @@ def run():
             except Exception as e:  # noqa: BLE001
                 _info(f"rule {n} not removed: {_err(e)}")
         frappe.db.commit()
+    # ---------------------------------------------------------------- Arabic text that the plain fallback PDF cannot carry (review Fable F11)
+    AR = frappe.get_doc({"doctype": "Customer", "customer_name": f"عميل جملة {TAG}", "customer_type": "Company", "customer_group": G,
+                         "territory": base.territory}).insert(ignore_permissions=True).name
+    make_invoice(AR, 4, 1)
+    frappe.db.commit()
+    import frappe.utils.pdf as FPDF
+    real_get_pdf = FPDF.get_pdf
+    def no_renderer(*a, **k):
+        raise OSError("TEST F11: no HTML renderer")
+    FPDF.get_pdf = no_renderer
+    try:
+        BA = genp(U["acc"], add_days(P_FROM, -6), P_TO)["batch"]
+    finally:
+        FPDF.get_pdf = real_get_pdf
+    frappe.db.commit()
+    SA = stm_of(BA, AR)
+    check("plain_fallback_pdf_was_used", lambda: (lambda d: (cstr_(d).startswith("PARIS plain page"), cstr_(d)))(frappe.db.get_value(STM, SA, "detail_source")))
+    check("arabic_name_in_plain_pdf_refused_at_approval", lambda: (lambda r: (r[0] and frappe.db.get_value(BATCH, BA, "status") == "Draft", r[1]))(
+        raises(lambda: appr(OWNER, BA), "PDF_ARABIC")))
+    frappe.db.rollback()
     # ---------------------------------------------------------------- D-036 and the owner's step-up
     had_owner = OW.owner_account()
     try:
@@ -506,6 +683,21 @@ def run():
         check("d036_administrator_refused_batch_by_cmd", lambda: refused(lambda: S.refuse_request("Administrator", "/api/method/frappe.client.get", {"doctype": BATCH, "name": B2})))
         check("d036_administrator_refused_pdf_route", lambda: refused(lambda: S.refuse_request("Administrator", url, {})))
         check("d036_administrator_other_route_positive_control", lambda: (S.refuse_request("Administrator", "/api/resource/ToDo", {}) is None, ""))
+        check("d036_administrator_refused_statement_message_by_path", lambda: refused(lambda: S.refuse_request("Administrator", f"/api/resource/{PWA}/{MX}", {})))
+        check("d036_administrator_refused_statement_message_by_v2_path", lambda: refused(lambda: S.refuse_request("Administrator", f"/api/v2/document/{PWA}/{MX}", {})))
+        check("d036_administrator_refused_statement_message_by_quoted_path", lambda: refused(lambda: S.refuse_request(
+            "Administrator", "/api/resource/PARIS%20WhatsApp%20Message/" + MX, {})))
+        check("d036_administrator_ordinary_message_by_path_positive_control", lambda: (S.refuse_request("Administrator", f"/api/resource/{PWA}/{MA}", {}) is None, ""))
+        for k in ("double_slash", "dot", "upper"):
+            check(f"d036_administrator_refused_pdf_route_{k}", lambda k=k: refused(lambda: S.refuse_request("Administrator", VARIANTS[k], {})))
+        def before_request_upper():
+            frappe.local.request = frappe._dict(method="GET", path=VARIANTS["upper"], headers={})
+            frappe.local.form_dict = frappe._dict()
+            try:
+                return refused(lambda: S.before_request())
+            finally:
+                frappe.local.request = None
+        check("d036_before_request_upper_case_pdf_path_refused", before_request_upper)
         check("d036_owner_route_positive_control", lambda: (S.refuse_request(OWN, f"/api/resource/{STM}/{S2X}", {}) is None, ""))
         check("d036_owner_reads_positive_control", lambda: as_user(OWN, lambda: get_doc(STM, S2X)["customer"] == X))
         def api_key_approval():
@@ -515,6 +707,16 @@ def run():
             finally:
                 frappe.local.request = None
         check("owner_approval_needs_his_own_session", lambda: (lambda r: (r[0] and frappe.db.get_value(BATCH, B4, "status") == "Draft", r[1]))(api_key_approval()))
+        frappe.db.rollback()
+        def cookie_without_code():
+            frappe.local.request = frappe._dict(method="POST", path="/api/method/paris_erp.statements.approve_batch", headers={})
+            try:
+                return as_user(OWN, lambda: refused(lambda: S.approve_batch(B4, note="TEST step-up")))
+            finally:
+                frappe.local.request = None
+        check("owner_approval_in_his_session_needs_his_step_up_code", lambda: (lambda r: (
+            r[0] and frappe.db.get_value(BATCH, B4, "status") == "Draft" and bool(frappe.get_all("PARIS Audit Log", filters={
+                "event": "access_refused", "reason": ["like", f"%{B4}%step-up required%"]}, limit=1)), r[1]))(cookie_without_code()))
         frappe.db.rollback()
         check("owner_approves_in_his_session_positive_control", lambda: (as_user(OWN, lambda: S.approve_batch(B4, note="TEST owner")), frappe.db.get_value(BATCH, B4, "status") == "Approved")[1])
         frappe.db.commit()

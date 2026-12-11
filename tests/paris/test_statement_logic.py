@@ -248,12 +248,14 @@ def test_approval_problems():
 
 # ---- the owner's settings
 def test_settings_changes_with_defaults():
+    # D-072: review (Fable) F11 asked that a fresh install starts with the statements OFF and a blank value reads as off; this test's expected
+    # default for statements_enabled moved from 1 to 0 for that reason (the comparison itself is unchanged).
     before = {"statements_enabled": None, "statement_day": None, "statement_period": None, "statement_customer_group": None}
-    assert L.settings_changes(before, {"statements_enabled": 1, "statement_day": 1, "statement_period": "Previous month",
+    assert L.settings_changes(before, {"statements_enabled": 0, "statement_day": 1, "statement_period": "Previous month",
                                        "statement_customer_group": ""}) == {}
-    ch = L.settings_changes(before, {"statements_enabled": "0", "statement_day": "5", "statement_period": "Last 30 days",
+    ch = L.settings_changes(before, {"statements_enabled": "1", "statement_day": "5", "statement_period": "Last 30 days",
                                      "statement_customer_group": " Wholesale "})
-    assert ch == {"statements_enabled": [1, 0], "statement_day": [1, 5], "statement_period": ["Previous month", "Last 30 days"],
+    assert ch == {"statements_enabled": [0, 1], "statement_day": [1, 5], "statement_period": ["Previous month", "Last 30 days"],
                   "statement_customer_group": [None, "Wholesale"]}
 
 
@@ -325,7 +327,143 @@ def test_hooks_wiring():
 
 def test_install_defaults_and_permission_rules():
     assert "statement_logic" in (PKG / "install.py").read_text(encoding="utf-8")
-    assert L.DEFAULTS == {"statements_enabled": 1, "statement_day": 1, "statement_period": "Previous month"}
+    # D-072: the default of statements_enabled moved from 1 to 0 (review Fable F11: OFF on a fresh install, the owner switches it on)
+    assert L.DEFAULTS == {"statements_enabled": 0, "statement_day": 1, "statement_period": "Previous month"}
     pr = (PKG / "permission_rules.py").read_text(encoding="utf-8")
     assert "def decide(" in pr and "def require(" in pr
     assert (DOCTYPES / "paris_permission_rule" / "paris_permission_rule.json").exists()
+
+
+# ---------------------------------------------------------------- review (Fable) of F11: fixes, tests first
+def test_fresh_install_off_and_blank_reads_off():
+    assert L._setting("statements_enabled", None) == 0 and L._setting("statements_enabled", "") == 0
+    assert L._setting("statements_enabled", "junk") == 0 and L._setting("statements_enabled", "1") == 1
+    inst = (PKG / "install.py").read_text(encoding="utf-8")
+    assert 'set_single_value(SETTINGS, "statement_customer_group"' not in inst      # no wholesale group chosen for the owner
+    assert '"wholesale" in' not in inst
+
+
+@pytest.mark.parametrize("today,day,on,want", [
+    (D(2026, 12, 1), 1, 1, D(2026, 12, 1)), (D(2026, 12, 9), 5, 1, D(2026, 12, 5)),        # a missed day is caught up later in the month
+    (D(2026, 12, 4), 5, 1, None), (D(2026, 12, 9), 5, 0, None), (D(2026, 12, 9), 5, None, None), (D(2026, 12, 9), 5, "", None),
+    (D(2027, 1, 31), 28, 1, D(2027, 1, 28)),
+])
+def test_schedule_date_catches_up_a_missed_day(today, day, on, want):
+    assert L.schedule_date(today, day, on) == want
+
+
+def test_schedule_period_fixed_by_the_scheduled_day():
+    # a catch-up run on the 9th makes the batch of the day (the 5th), so "Last 30 days" is the same period whichever day it runs
+    assert L.period_for(L.schedule_date(D(2026, 12, 9), 5, 1), "Last 30 days") == L.period_for(D(2026, 12, 5), "Last 30 days")
+
+
+CANCELLED = [row("Sales Invoice", "INVC", D(2026, 11, 4), debit=500), row("Sales Invoice", "INVC", D(2026, 11, 6), credit=500)]
+for _r in CANCELLED:
+    _r["is_cancelled"] = 1
+
+
+def test_cancelled_invoice_is_not_in_the_figures_nor_the_lines():
+    assert L.figures(ROWS + CANCELLED, P_FROM, P_TO) == L.figures(ROWS, P_FROM, P_TO)
+    assert "INVC" not in {ln["voucher_no"] for ln in L.lines(ROWS + CANCELLED, P_FROM, P_TO, 150)}
+
+
+def test_unallocated_advance_counts_as_payment_and_pays_the_oldest_debt():
+    rows = [row("Sales Invoice", "INVA", D(2026, 10, 1), debit=100), row("Payment Entry", "ADV1", D(2026, 11, 5), credit=60),
+            row("Sales Invoice", "INVB", D(2026, 11, 10), debit=80)]
+    f = L.figures(rows, P_FROM, P_TO)
+    assert f == {"opening": 100.0, "invoices": 80.0, "returns": 0.0, "payments": 60.0, "adjustments": 0.0, "closing": 120.0}
+    items = [{"voucher_no": "INVA", "due_date": D(2026, 10, 15), "outstanding": 100}, {"voucher_no": "INVB", "due_date": D(2026, 12, 10), "outstanding": 80},
+             {"voucher_no": "ADV1", "due_date": D(2026, 11, 5), "outstanding": -60}]          # the advance against nothing: credit he holds
+    assert L.overdue(items, P_TO, f["closing"]) == 40.0
+
+
+def test_customer_problems_at_approval():
+    ok = {"name": "S1", "disabled": 0, "flag": "Default", "phone_then": "0100", "phone_now": "0100"}
+    assert L.customer_problems([ok]) == []
+    assert L.customer_problems([dict(ok, disabled=1)]) == ["DISABLED:S1"]
+    assert L.customer_problems([dict(ok, flag="Never")]) == ["NEVER:S1"]
+    assert L.customer_problems([dict(ok, phone_now="0199")]) == ["PHONE_CHANGED:S1"]
+    assert L.customer_problems([dict(ok, phone_then=None, phone_now="0199")]) == ["PHONE_CHANGED:S1"]
+    assert L.customer_problems([dict(ok, flag="Always")]) == []
+
+
+def test_approval_code_names_the_cause():
+    assert L.approval_code(["NOT_DRAFT"]) == "NOT_DRAFT"
+    assert L.approval_code(["DUPLICATE:STB-1", "STALE:S1"]) == "DUPLICATE"
+    assert L.approval_code(["PHONE_CHANGED:S1", "STALE:S2"]) == "STALE"
+    assert L.approval_code(["PDF_CHANGED:S1"]) == "STATEMENT_CHANGED" and L.approval_code(["NO_PDF:S1"]) == "STATEMENT_CHANGED"
+    assert L.approval_code(["DISABLED:S1"]) == L.approval_code(["NEVER:S1"]) == L.approval_code(["PHONE_CHANGED:S1"]) == "CUSTOMER_CHANGED"
+    assert L.approval_code(["PDF_ARABIC:S1"]) == "PDF_ARABIC"
+
+
+def test_plain_fallback_pdf_cannot_carry_arabic():
+    fb = L.FALLBACK_SOURCE + " (HTML renderer unavailable: OSError)"
+    assert L.pdf_unreadable(fb, ["عميل الجملة", "TEST PARIS GROUP"])
+    assert not L.pdf_unreadable(fb, ["Customer X", "TEST PARIS GROUP"])
+    assert not L.pdf_unreadable("PARIS summary only; ERPNext pages unavailable", ["عميل الجملة"])
+
+
+@pytest.mark.parametrize("url", [
+    "/private/files/statement-STM-00001-0a1b2c3d4e5f6a7b.pdf", "/private/files//statement-STM-00001-0a1b2c3d4e5f6a7b.pdf",
+    "/private/files/./statement-STM-00001-0a1b2c3d4e5f6a7b.pdf", "/PRIVATE/FILES/Statement-STM-00001-0A1B2C3D4E5F6A7B.PDF",
+    "/private/files/x/../statement-STM-00001-0a1b2c3d4e5f6a7b.pdf", "/private//files///statement-STM-00001-0a1b2c3d4e5f6a7b.pdf?fid=1",
+    "/private/files/statement%2DSTM-00001-0a1b2c3d4e5f6a7b.pdf", "statement-STM-00001-0a1b2c3d4e5f6a7b.pdf",
+])
+def test_file_url_variants_normalise_to_one_name(url):
+    assert L.file_basename(url) == "statement-stm-00001-0a1b2c3d4e5f6a7b.pdf"
+    assert L.looks_like_statement_pdf(url)
+
+
+def test_ordinary_files_are_not_statement_pdfs():
+    for u in ("/private/files/invoice-1.pdf", "/files/statement.pdf", "/private/files/statements-of-stm.pdf", "", None):
+        assert not L.looks_like_statement_pdf(u), u
+
+
+def test_statement_pdf_name_carries_a_random_token():
+    a, b = L.pdf_file_name("STM-00001"), L.pdf_file_name("STM-00001")
+    assert a != b and a.startswith("statement-STM-00001-") and a.endswith(".pdf") and L.looks_like_statement_pdf(a)
+    assert len(a) - len("statement-STM-00001-.pdf") >= 16
+
+
+def test_company_allowed():
+    assert L.company_allowed("PARIS", "PARIS", [], False)
+    assert L.company_allowed("paris ", "PARIS", [], False)
+    assert not L.company_allowed("OTHER", "PARIS", [], False)
+    assert L.company_allowed("OTHER", "PARIS", ["OTHER"], False)
+    assert L.company_allowed("OTHER", "PARIS", [], True)          # the owner acts for every company
+    assert not L.company_allowed("", "PARIS", [], False)
+
+
+def test_hook_functions_answer_true_or_false_never_none():
+    """Frappe 16.60 (frappe.permissions.has_controller_permissions) AND-s the has_permission hooks: `if not controller_permission: return False`.
+    A hook answering None REFUSES, it is not "no opinion". So every F11 hook answers an explicit True (no objection) or False (refused)."""
+    import ast
+    tree = ast.parse((PKG / "statements.py").read_text(encoding="utf-8"))
+    hooks = {"statement_permission", "batch_permission", "whatsapp_permission", "file_permission"}
+    seen = set()
+    for fn in tree.body:
+        if isinstance(fn, ast.FunctionDef) and fn.name in hooks:
+            seen.add(fn.name)
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Return):
+                    assert n.value is not None and not (isinstance(n.value, ast.Constant) and n.value.value is None), fn.name
+    assert seen == hooks
+
+
+def test_whatsapp_has_one_hook_branch_rule_first():
+    h = (PKG / "hooks.py").read_text(encoding="utf-8")
+    assert 'has_permission["PARIS WhatsApp Message"] = "paris_erp.statements.whatsapp_permission"' in h
+    src = (PKG / "statements.py").read_text(encoding="utf-8")
+    body = src.split("def whatsapp_permission(", 1)[1].split("\ndef ", 1)[0]
+    assert "B.has_permission(" in body and body.index("B.has_permission(") < body.index("paris_statement")
+
+
+def test_review_fixes_wiring():
+    src = (PKG / "statements.py").read_text(encoding="utf-8")
+    for s in ("def approval_preview(", "DUPLICATE", "NOT_YOUR_COMPANY", "paris_statement_flag_reason", "L.pdf_file_name(",
+              "L.schedule_date(", "def guard_share("):
+        assert s in src, s
+    h = (PKG / "hooks.py").read_text(encoding="utf-8")
+    assert "paris_erp.statements.guard_share" in h
+    rows = json.loads((PKG / "fixtures" / "custom_field.json").read_text(encoding="utf-8"))
+    assert [r for r in rows if r["dt"] == "Customer" and r["fieldname"] == "paris_statement_flag_reason"]
