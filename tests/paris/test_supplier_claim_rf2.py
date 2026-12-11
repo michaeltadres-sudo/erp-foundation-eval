@@ -148,3 +148,63 @@ def test_B1_season_report_sql_is_constant_text():
 def test_m4_drops_view_filters_by_season():
     src = (APP / "paris_erp" / "paris_erp" / "report" / "paris_supplier_claim" / "paris_supplier_claim.py").read_text()
     assert 'filters.get("season")' in src.split('view == "Price drops"')[1].split('view == "Supplier"')[0]
+
+
+# ---- RF2r1 (docs/reviews/RF2_suppl_r1.md): N1, n1, n2, N2 (written BEFORE the fixes)
+def _dn(seq, no, wh, q, ret=0, det="l1", ra=None, ad=None):
+    return dict(voucher_type="Delivery Note", seq=seq, voucher_no=no, detail=det, item="M1", wh=wh, qty=q, net_rate=150, conversion_factor=1, customer="BR", is_return=ret,
+                internal_customer=1, return_against=ra, against_detail=ad)
+
+
+def test_N1_internal_delivery_return_moves_the_lots_back_target_leg_first():
+    rows = [pi(1, "PI-A", 5, 200), _dn(2, "DN-1", "Main", -3), _dn(3, "DN-1", "BR1", 3),
+            _dn(4, "DN-R", "BR1", -3, 1, "l2", "DN-1", "l1"), _dn(5, "DN-R", "Main", 3, 1, "l2", "DN-1", "l1")]
+    led, _ = run(rows)
+    assert sum(n for _, n in led.stock("Main", "M1")) == 5
+    assert led.stock("BR1", "M1") == []
+    assert led.problems == []
+
+
+def test_N1_internal_return_source_leg_first_also_ok():
+    rows = [pi(1, "PI-A", 5, 200), _dn(2, "DN-1", "Main", -3), _dn(3, "DN-1", "BR1", 3),
+            _dn(4, "DN-R", "Main", 3, 1, "l2", "DN-1", "l1"), _dn(5, "DN-R", "BR1", -3, 1, "l2", "DN-1", "l1")]
+    led, _ = run(rows)
+    assert sum(n for _, n in led.stock("Main", "M1")) == 5 and led.stock("BR1", "M1") == [] and led.problems == []
+
+
+def test_N1_lone_negative_return_leg_is_listed_never_abs():
+    led, ev = run([pi(1, "PI-A", 5, 200), _dn(2, "DN-R", "BR1", -3, 1, "l2", "DN-1", "l1")])
+    assert sum(n for _, n in led.stock("Main", "M1")) == 5 and sum(n for _, n in led.stock("BR1", "M1")) == 0
+    assert any(e["type"] == "unsupported" for e in ev) and any(p[0] == "unsupported movement" for p in led.problems)
+
+
+def test_N1_plain_customer_return_still_returns_to_stock():
+    rows = [pi(1, "PI-A", 5, 200), sale(2, "SI-1", 3, 300), dict(sale(3, "SI-R", 1, 300), qty=1, is_return=1, return_against="SI-1", against_detail="sSI-1")]
+    led, _ = run(rows)
+    assert sum(n for _, n in led.stock("Main", "M1")) == 3
+
+
+def test_n1_problem_note_counts_only_unsupported_movements():
+    probs = [("unsupported movement", "x", 1), ("negative stock", "s", 2), ("return beyond sold", "l", 1)]
+    s = LL.problem_summary(probs)
+    assert s["unsupported"] == 1 and s["other"] == 2
+
+
+def test_n2_batch_reconciliation_legs_use_the_final_balance():
+    rows = [pi(1, "PI-A", 10, 200),
+            dict(seq=2, voucher_type="Stock Reconciliation", voucher_no="SR-1", detail="r1", item="M1", wh="Main", qty=-10, qty_after=0, purpose="Stock Reconciliation"),
+            dict(seq=3, voucher_type="Stock Reconciliation", voucher_no="SR-1", detail="r1", item="M1", wh="Main", qty=9, qty_after=9, purpose="Stock Reconciliation")]
+    led, _ = run(rows)
+    assert sum(n for _, n in led.stock("Main", "M1")) == 9
+    assert led.shrinkage == [("PI-A", 1)]
+
+
+def test_N2_runtime_script_is_strict():
+    src = (pathlib.Path(__file__).parent / "f2_runtime_attacks.py").read_text()
+    assert "paris_erp.paris_erp.report.paris_supplier_claim.paris_supplier_claim" in src
+    assert "from paris_erp.report" not in src
+    tree = ast.parse(src)
+    refused = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_refused")
+    seg = ast.get_source_segment(src, refused)
+    assert "PermissionError" in seg and "return not res" not in seg      # "no rows" must never count as refused
+    assert "positive_control" in src and "frappe.response" in src         # owner gets rows; export leaves no file content
