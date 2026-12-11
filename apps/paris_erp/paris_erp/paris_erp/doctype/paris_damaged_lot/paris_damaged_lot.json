@@ -1,0 +1,300 @@
+{
+ "actions": [],
+ "autoname": "format:DMG-{#####}",
+ "creation": "2026-12-11 02:00:00.000000",
+ "description": "F31 (D-086): a damaged / defective lot of one branch, moved to the branch's damaged warehouse; the owner decides it once (claim from supplier, sell as defective, write off). Written by paris_erp.damaged only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "company",
+  "posting_date",
+  "item_code",
+  "item_name",
+  "qty",
+  "branch",
+  "damaged_warehouse",
+  "supplier",
+  "reason",
+  "notes",
+  "photo",
+  "transfer_entry",
+  "recorded_by",
+  "recorded_on",
+  "values_section",
+  "valuation_rate",
+  "value",
+  "decision_section",
+  "decision",
+  "sell_price",
+  "claim_qty",
+  "claim_value",
+  "writeoff_entry",
+  "writeoff_value",
+  "decided_by",
+  "decided_on",
+  "decision_note",
+  "seal"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Recorded\nClaimed from supplier\nTo sell as defective\nWritten off",
+   "default": "Recorded",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Int",
+   "label": "Quantity",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "damaged_warehouse",
+   "fieldtype": "Link",
+   "label": "Damaged warehouse",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Select",
+   "label": "Reason",
+   "options": "Factory defect\nStore damage\nCustomer return defect\nTheft found",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "photo",
+   "fieldtype": "Attach Image",
+   "label": "Photo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "transfer_entry",
+   "fieldtype": "Link",
+   "label": "Transfer to the damaged warehouse",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_by",
+   "fieldtype": "Link",
+   "label": "Recorded by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_on",
+   "fieldtype": "Datetime",
+   "label": "Recorded on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "values_section",
+   "fieldtype": "Section Break",
+   "label": "Values (cost readers only)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "valuation_rate",
+   "fieldtype": "Currency",
+   "label": "Valuation rate (stock ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Currency",
+   "label": "Value (stock ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Owner's decision"
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "options": "\nClaim from supplier\nSell as defective\nWrite off",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sell_price",
+   "fieldtype": "Currency",
+   "label": "Price as defective",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claim_qty",
+   "fieldtype": "Int",
+   "label": "Claimed quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claim_value",
+   "fieldtype": "Currency",
+   "label": "Claimed value",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "writeoff_entry",
+   "fieldtype": "Link",
+   "label": "Write-off entry",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "writeoff_value",
+   "fieldtype": "Currency",
+   "label": "Written-off value",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "seal",
+   "fieldtype": "Data",
+   "label": "Seal",
+   "hidden": 1,
+   "permlevel": 1,
+   "read_only": 1
+  }
+ ],
+ "image_field": "photo",
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 02:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Damaged Lot",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "item_name",
+ "track_changes": 0
+}

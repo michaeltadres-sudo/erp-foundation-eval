@@ -241,3 +241,37 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F31 (D-086): damaged / defective goods (paris_erp.damaged, docs/features/F31.md). A lot and its setting are read through these hooks only
+# (Administrator skips has_permission hooks: damaged.before_request / after_auth guard his routes, D-036).
+permission_query_conditions["PARIS Damaged Lot"] = "paris_erp.damaged.q_lot"
+has_permission["PARIS Damaged Lot"] = "paris_erp.damaged.lot_permission"
+permission_query_conditions["PARIS Damaged Warehouse"] = "paris_erp.damaged.q_mapping"
+has_permission["PARIS Damaged Warehouse"] = "paris_erp.damaged.mapping_permission"
+# a lot's photo: the branch rule of branch.q_file AND the lot's own reader (q_file wraps branch.q_file); never deleted, shared, moved or made public
+permission_query_conditions["File"] = "paris_erp.damaged.q_file"
+has_permission["File"] = "paris_erp.damaged.file_permission"
+for _ev in ("before_insert", "before_validate", "on_trash"):
+    _cur = doc_events.setdefault("File", {}).get(_ev)
+    doc_events["File"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_file"]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.damaged.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# the lot keeps no Version rows (track_changes 0); any Version row of it is the owner's alone
+permission_query_conditions["Version"] = "paris_erp.damaged.q_version"
+has_permission["Version"] = "paris_erp.damaged.version_permission"
+# the transfer and the write-off of a lot are never cancelled, changed or deleted on their own
+for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+    _cur = doc_events["Stock Entry"].get(_ev)
+    doc_events["Stock Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.damaged.guard_ledger"]
+# a damaged warehouse is never sellable: no POS Profile takes it, no POS sale takes a piece out of it (the guard runs first)
+# (before_validate: answered before the controller's own validation and every other PARIS rule)
+for _dt, _fn in (("POS Profile", "paris_erp.damaged.guard_pos_profile"), ("Sales Invoice", "paris_erp.damaged.guard_sale"),
+                 ("POS Invoice", "paris_erp.damaged.guard_sale")):
+    _cur = doc_events[_dt].get("before_validate")
+    doc_events[_dt]["before_validate"] = [_fn] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+doc_events.setdefault("PARIS Settings", {})["validate"] = "paris_erp.damaged.validate_settings"      # the loss account is an Expense ledger
+before_request.append("paris_erp.damaged.before_request")
+auth_hooks.append("paris_erp.damaged.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")

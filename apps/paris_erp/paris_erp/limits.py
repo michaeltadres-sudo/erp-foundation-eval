@@ -212,6 +212,32 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F31 (D-086): the loss account of damaged-goods write-offs and the supplier-notice switch are the owner's settings (D-097 DMG-SETTINGS is
+    # owner-only and fixed here): a System Manager or an accountant may not change them; with an owner designated and enforcement on, his step-up.
+    for f, a, b in _damaged_changes(doc, before):
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the damaged-goods settings"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the damaged-goods settings with an API key or another kind of session"))
+        if enforcing and settings_read.owner() and AC._stepup_needed():
+            AC._refuse_direct("AC-STEPUP", f"change of PARIS Settings: {f}", why="step-up required")
+        out[f] = [a, b]
+    return out
+
+
+DAMAGED_OWNER_FIELDS = ("damaged_loss_account", "damaged_supplier_notice")
+
+
+def _damaged_changes(doc, before):
+    out = []
+    for f in DAMAGED_OWNER_FIELDS:
+        a, b = before.get(f), doc.get(f)
+        if f == "damaged_supplier_notice":
+            a, b = cint(a), cint(b)                      # unset and 0 are the same (off)
+        else:
+            a, b = (None if a in (None, "") else cstr(a).strip()), (None if b in (None, "") else cstr(b).strip())
+        if a != b:
+            out.append((f, a, b))
     return out
 
 
@@ -220,7 +246,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + DAMAGED_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:

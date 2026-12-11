@@ -15,6 +15,9 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "damaged_section",
+  "damaged_loss_account",
+  "damaged_supplier_notice",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +102,27 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "damaged_section",
+   "fieldtype": "Section Break",
+   "label": "Damaged goods (F31, D-086)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "damaged_loss_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Loss account for damaged-goods write-offs",
+   "permlevel": 1,
+   "description": "The owner's Expense ledger account a written-off damaged lot is posted to (owner only, a reason, step-up)."
+  },
+  {
+   "fieldname": "damaged_supplier_notice",
+   "fieldtype": "Check",
+   "label": "Queue a WhatsApp notice to the supplier of a claim (Pending, never sent here)",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +143,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

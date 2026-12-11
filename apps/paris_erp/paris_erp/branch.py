@@ -260,6 +260,10 @@ def guard_stock_document(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
     if is_restricted(frappe.session.user):
+        from paris_erp import damaged
+
+        if damaged.sanctioned(doc, method):
+            return          # F31 (D-086): the very Material Transfer damaged.record is inserting / submitting (its own checks ran); nothing else
         frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
                        "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
 
