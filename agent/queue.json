@@ -1047,7 +1047,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-084 SMART BRANCH TRANSFER SUGGESTIONS. Builds on the existing D-075 branch transfer (stock_transfer.py, receiving-branch confirmation) on this base; do not change its approval/confirmation rules. Weekly (owner can change) the system compares, per item/size/colour, stock and sales velocity per branch over the last N weeks and proposes transfers: from a branch where the item is slow/overstocked to a branch where it sells and is short (min/max thresholds, respect season, minimum qty per transfer, owner-set excluded branches). Output: an owner list with reasons and expected benefit; the owner (or a holder of the chain-wide stock grant) approves selected lines, which become ordinary D-075 draft transfers that still need the receiving branch's confirmation. Nothing moves automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
