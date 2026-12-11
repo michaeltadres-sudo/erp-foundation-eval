@@ -74,3 +74,5 @@ Not tested
   joined the statement's path and the reader refused the statement itself. That refusal is the safe side (a file someone without the right uploaded
   is never read), so the code stays; the test now gives the cashier's file its own bytes. Known limit: if branch staff upload a byte-identical copy of a
   statement, the accountant must re-upload it (any change to the bytes, e.g. re-export) before it reads.
+- The next run reached the end: 53 of 54 checks passed. `client_write_status_refused` wrote status "Matched", the value it already had, so nothing
+  changed and the code rightly had nothing to refuse. The test now writes "Draft", a real change (D-072, reason in the test). No code change.

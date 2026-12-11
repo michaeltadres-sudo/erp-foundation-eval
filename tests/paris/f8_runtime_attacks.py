@@ -265,7 +265,8 @@ def run():
     check("no_balance_column_means_unknown_not_zero", lambda: as_user(U["acc"], unknown_balances))
     frappe.db.commit()
     # ---------------------------------------------------------------- the result fields are the server's
-    for f, v in (("difference", 0), ("status", "Matched"), ("result", "{}"), ("matched_by", "someone@example.com"), ("unexplained", 0.5)):
+    # D-072: status was written as "Matched", the value it already had, so nothing changed and nothing could be refused; "Draft" is a real change
+    for f, v in (("difference", 0), ("status", "Draft"), ("result", "{}"), ("matched_by", "someone@example.com"), ("unexplained", 0.5)):
         check(f"client_write_{f}_refused", lambda f=f, v=v: as_user(U["acc"], lambda: refused(lambda: frappe.client.set_value(DT, A, f, v), "RECONCILE_SERVER_FIELD")))
     check("client_create_with_result_refused", lambda: as_user(U["acc"], lambda: refused(lambda: new_rec("Customer", cust, status="Matched", difference=0,
                                                                                                          result="{}"), "RECONCILE_SERVER_FIELD")))
