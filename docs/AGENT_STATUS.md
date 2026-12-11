@@ -8,7 +8,7 @@ Done
 - Custom fields `paris_season` (Link PARIS Season) on Item, Purchase Invoice Item, Purchase Receipt Item (fixtures, module PARIS ERP).
 - Hooks: validate defaults an empty line season from the item (a typed one is kept); **before_submit refuses a Purchase Invoice / Purchase Receipt with a line without a season** (D-079). `PARIS Settings.season_required` (default on, permission level 1) lets the owner change the rule. Item season changes by branch staff are refused.
 - Report **PARIS Season Sell-Through** (sold qty / sales amount / stock qty / sell-through % by season and item group). Stock value column only when `sees_cost()` (PUR-VIEW); report roles exclude branch staff.
-- Tests first: `tests/paris/test_season_logic.py` (28 tests, added to the paris-erp workflow's pytest step). Red commit precedes the implementation.
+- Tests first: `tests/paris/test_season_logic.py` (28 tests). NOT yet in a workflow: the push token has no `workflows` permission, so add `tests/paris/test_season_logic.py` to the pytest line of .github/workflows/paris-erp.yml by hand. Red commit precedes the implementation.
 
 Left / caveats
 - `docs/PARIS_FIFO_SUPPLIER_CLAIM_STUDY.md` (section 6.2) is NOT in this branch, so it could not be read; the season-from-purchase-line rule follows the task text (P-09 rule 4). Check against the study.
