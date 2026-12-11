@@ -28,3 +28,40 @@ Left (for the F1 fix task, then a new review)
 - M1/M2: no runtime tests (cashier/branch manager write on season, no `stock_value` for non-PUR-VIEW, submit without season refused). The unit file is not in the paris-erp.yml pytest line, which needs a token with `workflows` permission or Michael. `test_hooks_wired` is text-only.
 - M3: the report uses `Item.paris_season`, and nothing writes it from the purchase line. M4: the report's raw SQL ignores branch scope for branch-restricted Stock/Purchase roles.
 - Minor: m1 to m5 in the review.
+
+## F2 (D-076, D-079): RF1 fixes + SUP-PL supplier claim report — code written, tests green locally (pure logic, 174 tests); NOT run on a bench / CI
+
+### RF1 fixes (tests first: `tests/paris/test_season_fixes_rf1.py`, red commit 3af04e1 then green)
+- B1 fixed: `hooks.py` creates `doc_events["Item"]` before reading it; `test_B1_M2_hooks_import_and_wiring` now EXECUTES hooks.py (M2). The old text-only `test_hooks_wired` is kept unchanged (it is not weakened; the new test is the real one).
+- B2 fixed: `season.required()` reads the raw `tabSingles` row (no row = mandatory, only a stored 0 switches it off); `install.LIMIT_DEFAULTS` stores `season_required=1`; patch `season_required_default` (idempotent, never touches a stored value).
+- M3 fixed (option a): on submit of a PI/PR a line season sets `Item.paris_season` when the item has none; a different season is a comment on the document, never an overwrite.
+- M4 fixed (limit roles): the season report is for System Manager / Accounts Manager / Accounts User only and refuses any branch-restricted user.
+- m2 (disabled season refused at submit) and m3 (`apply_defaults` is the code that runs) fixed.
+- M1: runtime attack script written, `tests/paris/f1_runtime_attacks.py` (staff / manager+System Manager write on PARIS Season refused, unstored season_required = mandatory, staff item-season change refused, non-PUR-VIEW user and the reports). NOT RUN (no bench here).
+- Old tests unchanged (no old-test edits, so no reasons to record).
+
+### F2 SUP-PL
+- `lot_ledger.py` (pure, the PARIS Lot Ledger, study 6.1-6.5, rules R-1..R-9), `supplier_claim.py` (reads Stock Ledger Entry + voucher lines, builds events), report **PARIS Supplier Claim** (views Owner / Supplier / Price drops; owner AND PUR-VIEW only, roles System Manager / Accounts Manager; supplier view needs one supplier, shows lot cost = purchase price, invoice number and date, sale price, claim, NO profit / branch / customer; convention line "matched oldest first"; price-drop table with later outcome). Season = the purchase invoice's season. `stock_queue|lot_ledger` added to the cost census words.
+- Tests first (`tests/paris/test_supplier_claim_logic.py`, 36 tests): study 1.6 (claim 120, compensation 300), bought at 400 then 200 (claim 450, compensation 2000, agreed compensation => no double claim), transfers keep lot ids (FT-07), same-price rebuy = two lots, returns pro rata, internal wholesale excluded with the original lot following, counts, negative stock, unknown opening lots.
+- Owner D-079: FIFO from day one. The code does not set the company valuation method; the go-live checklist must (D-F1). A test in CI should read Company / Stock Settings = FIFO (FT-01, FT-02): NOT written yet.
+
+### FIFO decisions I ASSUMED (owner to confirm; numbering of the study 8.1)
+- D-F1 FIFO on every Company and Stock Settings before the first stock move: assumed per D-079; not enforced in code yet.
+- D-F2 source = the Lot Ledger replayed on demand from Stock Ledger Entries (not stored, not ERPNext `incoming_rate`); no Batch tracking.
+- D-F3 claim price = `base_net_rate` of the purchase line (after discounts, before landed cost / VAT). Landed share column is 0 (not built).
+- D-F4 sale exactly at cost: included, difference 0. Zero-price pieces (gifts): excluded and listed.
+- D-F5 partial return of a multi-lot line: pro rata over the lots (largest remainder).
+- D-F6 counts: Material Issue / Receipt and Stock Reconciliation are read as shrinkage / surplus; the screen that posts counts as Stock Entries is NOT built.
+- D-F7 freezing: only "provisional" message while a Repost Item Valuation is queued. Snapshot record of an issued claim NOT built (`snapshot_hash` exists).
+- D-F9 convention line printed on the supplier version.
+- D-F10 opening lots: a Material Receipt with is_opening becomes a lot with supplier UNKNOWN unless the loader gives one; excluded and listed. The newest-first reconstruction tool is NOT built.
+- D-F11 model key = Item.variant_of or the item code (no supplier style code field yet).
+- D-F12 negative stock: a sale beyond lot stock becomes a "no lot" row, never claimed, listed in `problems`; the setting itself is not enforced here.
+- D-F13 agreed compensation: the next N pieces of that lot carry the new price (the supplier view shows that price as purchase price); pieces sold earlier keep the old price. Agree / reject are events; no desk screen or doctype to record them yet.
+- Also assumed: a Purchase Receipt's own number is the lot "invoice" when the stock came in by receipt (a later Purchase Invoice that bills it is not linked); inter-company purchases take the sold lots via `inter_company_invoice_reference`; a Delivery Note out counts as a sale at its net rate.
+
+### Left
+- Run everything on a bench / CI. Add `test_season_logic.py`, `test_season_fixes_rf1.py`, `test_supplier_claim_logic.py` to the pytest line of `.github/workflows/paris-erp.yml` and call `f1_runtime_attacks.py` (the token has no `workflows` permission; Michael or a token with it).
+- `supplier_claim.py` SQL and `cost_census` with the new words are unverified: the census may list new unclassified ERPNext functions (A2_I09) that need classifying.
+- Not built: claim snapshots (owner-only record), compensation Agreed/Rejected doctype and screen, count-as-Stock-Entry screen, opening-lot reconstruction, tie-out check (FT-27), runtime FT tests, supplier-claim access tests by every route (FT-26), FIFO/negative-stock checks (FT-01, FT-02, FT-12).
+- RF1 m1 (season_required switch logged with reason), m4 (open POS Invoices not in the season report), m5 (trailing newline) not done. A fresh review (D-072) of F1 and F2 is needed.

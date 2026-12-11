@@ -306,7 +306,8 @@ def test_events_from_ledger_rows():
     assert ev[0]["price"] == 200 and ev[0]["season"] == "Summer 2027" and ev[0]["invoice"] == "PI-A"
     assert ev[2]["against_line"] == "s1" and ev[1]["line"] == "s1" and ev[1]["price"] == 150
     led = LL.Ledger().apply(ev)
-    assert led.stock(BR1, "M1")[0][1] == 3       # 2 transferred + 1 returned
+    assert sum(n for _, n in led.stock(BR1, "M1")) == 3       # 2 transferred + 1 returned, all slots of lot PI-A
+    assert {i for i, _ in led.stock(BR1, "M1")} == {"PI-A"}
 
 
 # ---- access (static: Frappe is not available here)
