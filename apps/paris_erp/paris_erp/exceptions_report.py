@@ -189,7 +189,20 @@ def daily_exceptions(day: str | None = None):
     return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual, "mutual_window_days": window,
             "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
             "setup_load_mode_expires": str(frappe.db.get_single_value("PARIS Settings", "setup_load_mode_expires") or "") or None,
-            "warnings": [warning] if warning else []}
+            "warnings": [warning] if warning else [],
+            "anomalies": _anomalies(d)}
+
+
+def _anomalies(d):
+    """F15: the anomalies found that day, counts per rule, for the owner alone (a non-owner System Manager reads this report too, D-036).
+    Not written into the stored digest, which other readers can open."""
+    try:
+        from paris_erp import anomaly
+
+        return anomaly.owner_counts(d)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title="paris_erp anomalies in the daily report")
+        return None
 
 
 def _write_digest(d):

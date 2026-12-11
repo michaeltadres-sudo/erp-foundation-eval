@@ -15,6 +15,29 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "anomaly_section",
+  "anomaly_dup_invoice_on",
+  "anomaly_dup_invoice_threshold",
+  "anomaly_high_discount_on",
+  "anomaly_high_discount_threshold",
+  "anomaly_many_cancels_on",
+  "anomaly_many_cancels_threshold",
+  "anomaly_return_no_original_on",
+  "anomaly_return_no_original_threshold",
+  "anomaly_below_cost_on",
+  "anomaly_below_cost_threshold",
+  "anomaly_price_edited_on",
+  "anomaly_price_edited_threshold",
+  "anomaly_cash_diff_repeat_on",
+  "anomaly_cash_diff_repeat_threshold",
+  "anomaly_stock_adjust_on",
+  "anomaly_stock_adjust_threshold",
+  "anomaly_after_close_on",
+  "anomaly_after_close_threshold",
+  "anomaly_outside_hours_on",
+  "anomaly_outside_hours_threshold",
+  "anomaly_work_start",
+  "anomaly_work_end",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -113,13 +136,186 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "anomaly_section",
+   "fieldtype": "Section Break",
+   "label": "الحاجات الغريبة / Anomaly rules (F15, owner only)",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "anomaly_dup_invoice_on",
+   "fieldtype": "Check",
+   "label": "فاتورة مكررة / Duplicate invoice: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_dup_invoice_threshold",
+   "fieldtype": "Float",
+   "label": "Duplicate invoice: threshold (minutes)",
+   "default": "10.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_high_discount_on",
+   "fieldtype": "Check",
+   "label": "خصم غير عادي / Unusual discount: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_high_discount_threshold",
+   "fieldtype": "Float",
+   "label": "Unusual discount: threshold (%)",
+   "default": "20.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_many_cancels_on",
+   "fieldtype": "Check",
+   "label": "إلغاءات أو مرتجعات كتير / Many cancellations or returns: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_many_cancels_threshold",
+   "fieldtype": "Float",
+   "label": "Many cancellations or returns: threshold (count)",
+   "default": "3.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_return_no_original_on",
+   "fieldtype": "Check",
+   "label": "مرتجع من غير فاتورة أو من فرع تاني / Return without invoice or from another branch: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_return_no_original_threshold",
+   "fieldtype": "Float",
+   "label": "Return without invoice or from another branch: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_below_cost_on",
+   "fieldtype": "Check",
+   "label": "بيع تحت التكلفة / Sale below cost: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_below_cost_threshold",
+   "fieldtype": "Float",
+   "label": "Sale below cost: threshold (%)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_price_edited_on",
+   "fieldtype": "Check",
+   "label": "سعر اتعدل على الكاشير / Price edited at the till: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_price_edited_threshold",
+   "fieldtype": "Float",
+   "label": "Price edited at the till: threshold (%)",
+   "default": "1.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_cash_diff_repeat_on",
+   "fieldtype": "Check",
+   "label": "فرق خزنة متكرر / Repeated cash difference: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_cash_diff_repeat_threshold",
+   "fieldtype": "Float",
+   "label": "Repeated cash difference: threshold (count in 7 days)",
+   "default": "2.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_stock_adjust_on",
+   "fieldtype": "Check",
+   "label": "تسوية مخزن / Stock adjustment: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_stock_adjust_threshold",
+   "fieldtype": "Float",
+   "label": "Stock adjustment: threshold (value)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_after_close_on",
+   "fieldtype": "Check",
+   "label": "تعديل أو إلغاء بعد قفل اليوم / Changed or cancelled after day close: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_after_close_threshold",
+   "fieldtype": "Float",
+   "label": "Changed or cancelled after day close: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_outside_hours_on",
+   "fieldtype": "Check",
+   "label": "شغل بره مواعيد العمل / Activity outside working hours: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_outside_hours_threshold",
+   "fieldtype": "Float",
+   "label": "Activity outside working hours: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_work_start",
+   "fieldtype": "Int",
+   "label": "Working hours start (minutes from midnight, 480 = 08:00)",
+   "default": "480",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_work_end",
+   "fieldtype": "Int",
+   "label": "Working hours end (minutes from midnight, 1380 = 23:00)",
+   "default": "1380",
+   "permlevel": 1,
+   "non_negative": 1
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
