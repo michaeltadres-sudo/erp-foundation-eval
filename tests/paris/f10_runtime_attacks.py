@@ -193,8 +193,24 @@ def run():
     check("manager_refused_no_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust), "NOT_ALLOWED"))
     check("manager_refused_issued_cheque", lambda: refused(lambda: reg(U["mgr_a"], direction="Issued", party=supp, branch=wa), "NOT_ALLOWED"))
     # Fable review: a typed company never takes the cheque to another company's accounts
-    check("accountant_refused_branch_with_another_company", lambda: refused(lambda: reg(U["acc"], party=cust, branch=wa, company=f"TEST NO COMPANY {TAG}"),
-                                                                            "NOT_YOUR_BRANCH"))
+    other_co = frappe.get_all("Company", filters={"name": ["!=", COMPANY]}, pluck="name", limit=1)
+    if not other_co:
+        try:
+            co = frappe.get_doc({"doctype": "Company", "company_name": f"TEST F10 OTHER {TAG}", "abbr": f"T{TAG[:4].upper()}",
+                                 "default_currency": frappe.get_cached_value("Company", COMPANY, "default_currency"),
+                                 "country": frappe.get_cached_value("Company", COMPANY, "country")})
+            co.insert(ignore_permissions=True)
+            frappe.db.commit()
+            other_co = [co.name]
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"second company not made: {_err(e)}")
+    if other_co:
+        check("accountant_refused_branch_with_another_company", lambda: refused(lambda: reg(U["acc"], party=cust, branch=wa, company=other_co[0]),
+                                                                                "NOT_YOUR_BRANCH"))
+    else:
+        check("accountant_refused_unknown_company", lambda: raises(lambda: reg(U["acc"], party=cust, branch=wa, company=f"TEST NO COMPANY {TAG}"),
+                                                                   "Company"))
     check("cashier_refused_register", lambda: refused(lambda: reg(U["cashier"], party=cust, branch=wa)))
     check("cashier_refused_read", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, C1))))
     check("cashier_refused_due_list", lambda: as_user(U["cashier"], lambda: refused(lambda: cheques.due_list())))
