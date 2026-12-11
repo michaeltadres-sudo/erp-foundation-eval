@@ -33,7 +33,9 @@ LIMIT_DEFAULTS = {"season_required": 1, "cash_out_shift_limit": 1500, "gift_card
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
-    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS).items():
+    from paris_erp.supplier_score_logic import DEFAULTS as SSC_DEFAULTS      # F30 (D-086): a fresh install has the documented defaults, not 0
+
+    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SSC_DEFAULTS).items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)

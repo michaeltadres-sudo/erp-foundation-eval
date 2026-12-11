@@ -17,7 +17,17 @@
   "access_guard_mode",
   "limit_change_reason",
   "stepup_required",
-  "season_required"
+  "season_required",
+  "ssc_section",
+  "ssc_w_sell",
+  "ssc_w_margin",
+  "ssc_w_return",
+  "ssc_w_ontime",
+  "ssc_w_defect",
+  "ssc_column_break",
+  "ssc_margin_target",
+  "ssc_return_cap",
+  "ssc_grace_days"
  ],
  "fields": [
   {
@@ -122,6 +132,75 @@
    "default": "1",
    "permlevel": 1,
    "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "ssc_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier scorecard (F30, D-086) / تقييم الموردين",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "ssc_w_sell",
+   "fieldtype": "Float",
+   "label": "Weight: sell-through / وزن نسبة البيع",
+   "default": "35",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_margin",
+   "fieldtype": "Float",
+   "label": "Weight: gross margin / وزن هامش الربح",
+   "default": "25",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_return",
+   "fieldtype": "Float",
+   "label": "Weight: returns to supplier / وزن المرتجع للمورد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_ontime",
+   "fieldtype": "Float",
+   "label": "Weight: on-time delivery / وزن الالتزام بموعد التوريد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_defect",
+   "fieldtype": "Float",
+   "label": "Weight: defects (F31) / وزن العيوب",
+   "default": "10",
+   "permlevel": 1,
+   "description": "Used only when damaged goods (F31) are on the site."
+  },
+  {
+   "fieldname": "ssc_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_margin_target",
+   "fieldtype": "Float",
+   "label": "Margin that scores full marks (%) / هامش الربح للدرجة الكاملة",
+   "default": "40",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_return_cap",
+   "fieldtype": "Float",
+   "label": "Return / defect rate that scores zero (%) / نسبة المرتجع التي تعطي صفر",
+   "default": "20",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_grace_days",
+   "fieldtype": "Int",
+   "label": "Days late still on time / أيام سماح التوريد",
+   "default": "0",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
