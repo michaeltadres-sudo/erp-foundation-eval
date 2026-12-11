@@ -101,6 +101,13 @@ def not_locked(fn):
     return True, "accepted"
 
 
+def all_closed():
+    """Closed Document rows for every period-closing doctype (ERPNext 16 cannot bootstrap them on an insert from code: its own helper
+    returns dicts where it then reads attributes)."""
+    from paris_erp import month_close_logic as M
+    return [{"document_type": d, "closed": 1} for d in M.closed_doctypes(frappe.get_hooks("period_closing_doctypes")) if frappe.db.exists("DocType", d)]
+
+
 def as_user(user, fn):
     from paris_erp import branch as B
     frappe.set_user(user)
@@ -507,17 +514,19 @@ def run():
         check("explain_twice_refused", lambda: as_user(U["mgr_a"], lambda: raises(lambda: MC.explain_cash_difference(closing, f"TEST F17 another story {TAG}"),
                                                                                    "ALREADY_EXPLAINED")))
         frappe.db.rollback()
-        # Michael's open question 2: may a branch manager explain the difference of a shift he closed himself. Recorded behaviour: allowed
-        # (MCL-EXPLAIN is about the branch, not about who closed); the audit row names who explained, the closing names who closed.
+        # Michael's open question 2: may a branch manager explain the difference of a shift he closed himself. A branch manager cannot close a
+        # shift through close_shift here (no POS Closing Entry permission), so the shift is closed by the cashier and then marked as closed by
+        # the manager (fake data). Recorded behaviour: allowed (MCL-EXPLAIN is about the branch, not about who closed).
         try:
             from paris_erp.api import pos as POS
             op2 = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": TODAY, "company": COMPANY,
-                                  "pos_profile": PA, "user": U["mgr_a"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 300}]})
+                                  "pos_profile": PA, "user": U["cashier"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 300}]})
             op2.insert(ignore_permissions=True)
             op2.submit()
-            r2 = as_user(U["mgr_a"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": 291})))
-            frappe.db.commit()
+            r2 = as_user(U["cashier"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": 291})))
             c2 = r2["closing"]
+            frappe.db.set_value("POS Closing Entry", c2, {"owner": U["mgr_a"], "user": U["mgr_a"]}, update_modified=False)
+            frappe.db.commit()
             own = as_user(U["mgr_a"], lambda: raises(lambda: MC.explain_cash_difference(c2, f"TEST F17 my own shift short by nine {TAG}")))
             frappe.db.commit()
             who = frappe.db.get_value("PARIS Audit Log", {"event": "cash_difference_explained", "reference_name": c2}, "user") if frappe.get_meta("PARIS Audit Log").has_field("user") else None
@@ -597,7 +606,7 @@ def run():
     try:
         def mk_x():
             d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 X {TAG}", "company": COMPANY, "start_date": PS, "end_date": prev,
-                                "exempted_role": "Accounts Manager"})
+                                "exempted_role": "Accounts Manager", "closed_documents": all_closed()})
             d.insert()
             return d.name
         try:
@@ -712,7 +721,7 @@ def run():
 
     def other_period(start, end, role=None, disabled=1, insert=True):
         d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 O {secrets.token_hex(3)}", "company": COMPANY, "start_date": start,
-                            "end_date": end, "disabled": disabled, "exempted_role": role})
+                            "end_date": end, "disabled": disabled, "exempted_role": role, "closed_documents": all_closed()})
         if insert:
             d.insert()
         return d
