@@ -288,6 +288,7 @@ def self_grant():
     key = CAP._decision_key("STK-LABELS")
     def attempt(fn, label="?"):
         err = "no error"
+        print(f"DIAG f3_self_grant start {label}", flush=True)
         try:
             fn()
         except Exception as e:
