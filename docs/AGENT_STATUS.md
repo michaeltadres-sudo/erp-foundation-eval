@@ -184,14 +184,14 @@ Fable review fixes (11 Dec; independent review found no blocker) — tests first
 - Runtime test gaps closed: customer return, cancelled invoice, Delivery Note, Stock Reconciliation, Grant to Administrator / non-accountant
   System Manager still [COMPANY_FIGURES], a branch Grant for a branch not his gives nothing, settings step-up and impersonated owner,
   `other_branch_manager_sees_none_of_w1` fails on empty data. Pure tests: 49. Open questions for Michael: docs/features/F23.md.
-- CI: see the report of this round (paris-features on the fix commit).
+- CI: paris-features 48874248392 green on 3bbfe70 (f23 101 checks PASS, f1 13, f2 32, unit PASS; a real POS Invoice counted once, not
+  after a simulated consolidation).
 
 Left / not tested
 - Approval is refused with [NOT_AVAILABLE] on this base (no `stock_transfer.make_draft_transfer`); the real approval path is tested only with a
   simulated maker (pure tests). Must be run for real after the merge with `paris-d075`; a receipt into a central warehouse needs a D-075
   change ([SZC_SOURCE] until then).
-- A real POS Invoice may not be makeable in the console (ERPNext needs an open POS session and POS Settings allowing POS Invoices); the
-  pending POS read is then checked on the real schema only, the counting rule by pure tests.
+- The POS Invoice check simulates the consolidation (sets consolidated_invoice); a real POS closing / merge log is not run.
 - STK-CHAIN (chain-wide stock grant) is absent here; `_holder()` uses `branch.chain_stock_reader` only when it exists.
 - No desk page / phone screen; F22 is absent (`demand_for_purchase` is ready for it).
 
