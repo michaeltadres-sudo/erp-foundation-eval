@@ -178,7 +178,7 @@ def ensure_print_formats():
     """The three native Print Formats (idempotent). Choose the size in the print view with ?label_size=40x30 (or WxH)."""
     for dt, pf in PRINT_FORMATS.items():
         vals = {"doc_type": dt, "custom_format": 1, "print_format_type": "Jinja", "standard": "No", "disabled": 0, "default_print_language": "",
-                "html": '{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}', "module": "PARIS ERP"}
+                "html": '{% if paris_labels is defined %}{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}{% else %}{{ frappe.call("paris_erp.labels.paris_labels", doc=doc, size=frappe.form_dict.get("label_size")) }}{% endif %}', "module": "PARIS ERP"}
         if frappe.db.exists("Print Format", pf):
             frappe.db.set_value("Print Format", pf, {k: v for k, v in vals.items() if k != "module"})
         else:

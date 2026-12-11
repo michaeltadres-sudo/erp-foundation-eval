@@ -66,13 +66,14 @@ def setup():
     if not frappe.db.exists("Supplier", f"F3 Supplier {TAG}"):
         frappe.get_doc({"doctype": "Supplier", "supplier_name": f"F3 Supplier {TAG}", "supplier_group": frappe.db.get_value("Supplier Group", {}, "name")}).insert(ignore_permissions=True)
     S["supplier"] = f"F3 Supplier {TAG}"
+    wo_acc, cc = frappe.db.get_value("Company", company, ["write_off_account", "cost_center"])
     mop = frappe.db.get_value("Mode of Payment", {"type": "Cash"}, "name") or frappe.db.get_value("Mode of Payment", {}, "name")
     for n in ("A", "B"):
         u = f"f3{n.lower()}.{TAG.lower()}@test.example"
         if not frappe.db.exists("User", u):
             frappe.get_doc({"doctype": "User", "email": u, "first_name": f"F3{n}", "send_welcome_email": 0, "roles": [{"role": "PARIS Branch Manager"}]}).insert(ignore_permissions=True)
         S["user" + n] = u
-        pp = frappe.get_doc({"doctype": "POS Profile", "name": f"F3 Prof {n} {TAG}", "company": company, "warehouse": S["w" + n.lower()], "currency": cur, "selling_price_list": S["pl" + n],
+        pp = frappe.get_doc({"doctype": "POS Profile", "name": f"F3 Prof {n} {TAG}", "company": company, "warehouse": S["w" + n.lower()], "currency": cur, "selling_price_list": S["pl" + n], "write_off_account": wo_acc, "write_off_cost_center": cc,
             "payments": [{"mode_of_payment": mop, "default": 1}], "applicable_for_users": [{"user": u, "default": 1}]})
         pp.insert(ignore_permissions=True)
     frappe.db.commit()
@@ -155,5 +156,6 @@ def page():
     frappe.set_user("Administrator")
     LB.print_labels("Purchase Receipt", S["pra"], size="40x30")
     r = frappe.local.response
-    return "40mm 30mm" in str(r.get("message") or r) or str(r)[:200]
+    html = str(frappe.local.message or "")
+    return "size:40mm 30mm" in html and html.count('class="lb"') == 3 or html[:200] or "empty"
 step("print_page_endpoint", page)
