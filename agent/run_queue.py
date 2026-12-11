@@ -64,7 +64,7 @@ if ok and task["id"].startswith("R"):
                "ci": ["paris-audit.yml", "paris-erp.yml", "paris-pos-api.yml"], "status": "pending", "attempts": 0, "cost_usd": 0, "round": rounds + 1,
                "task": f"Fix every BLOCKER and MAJOR (and MINOR where cheap) in {rel} on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."}
         rev = dict(task, id=f"{task['id']}r{rounds+1}", status="pending", attempts=0, cost_usd=0, round=rounds + 1,
-                   task=task["task"].replace(".md", f"_r{rounds+1}.md") + f" This is re-review round {rounds+1}: also confirm each finding of {rel} is fixed.")
+                   task=task["task"].replace(os.path.basename(rel), os.path.basename(rel).replace(".md", f"_r{rounds+1}.md")) + f" This is re-review round {rounds+1}: also confirm each finding of {rel} is fixed.")
         rev.pop("last_run", None)
         i = q["tasks"].index(task); q["tasks"][i+1:i+1] = [fix, rev]
         print(f"review verdict {verdict}: added {fix['id']} and {rev['id']}")
