@@ -128,10 +128,10 @@ def test_label_qty_uses_transfer_qty_for_stock_entry():
     assert L.label_qty("Stock Entry", {"qty": 2}) == 2
 
 
-def test_price_ignores_other_uom_min_qty_batch_customer_dates():
+def test_price_ignores_other_uom_packing_unit_batch_customer_dates():
     rows = [
         {"price_list_rate": 900, "uom": "Box", "valid_from": "2026-12-01"},
-        {"price_list_rate": 800, "min_qty": 10, "valid_from": "2026-12-02"},
+        {"price_list_rate": 800, "packing_unit": 10, "valid_from": "2026-12-02"},
         {"price_list_rate": 700, "batch_no": "B1", "valid_from": "2026-12-03"},
         {"price_list_rate": 600, "customer": "C", "valid_from": "2026-12-04"},
         {"price_list_rate": 500, "valid_from": "2027-01-01"},

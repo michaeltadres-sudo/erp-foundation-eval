@@ -17,13 +17,13 @@ Left
 * Browser-level check of the printed page (barcode scannability) on a real label.
 
 ## RF3 review of F3 (paris-f-labels)
-Done: docs/reviews/RF3_labels.md written. Verdict FAIL (D-093): F1 labels permission hard-coded, not a D-097 capability; F2 attack checks pass on wrong errors (vacuous, e.g. 'wrong error: ' counted PASS); F3 price row ignores uom/min_qty, Stock Entry uses qty not transfer_qty. No cost leak or cross-branch read found; core untouched.
+Done: docs/reviews/RF3_labels.md written. Verdict FAIL (D-093): F1 labels permission hard-coded, not a D-097 capability; F2 attack checks pass on wrong errors (vacuous, e.g. 'wrong error: ' counted PASS); F3 price row ignores uom/packing_unit (Minimum Qty), Stock Entry uses qty not transfer_qty. No cost leak or cross-branch read found; core untouched.
 Left: F3 author fixes and a re-review.
 
 ## F3 fixes after RF3 (paris-f-labels, round 1)
 Done (tests first in tests/paris/test_labels_logic.py and f3_labels_checks.src; no old test weakened, no old test changed; the only edit to existing runtime-check helpers is making `raises` / `step` / `refused_print` strict, reason: RF3 F2 showed they passed on the wrong error):
 * F1: capability `STK-LABELS` in capabilities.py with `decision()` / `set_decision()` (grant / ask / block per person, stored as a user default until the owner permissions screen brings the grant store). Roles are only the default; `ask` is a refusal until the approvals inbox exists; branch isolation stays fixed and also binds a granted user. Runtime checks: blocked, ask, role-less granted user (own branch only).
 * F2: `raises` returns True only for the expected exception class AND message text; `step` passes only on `True`; `refused_print` accepts only PermissionError; new checks: own receipt via print format, labels refusal through the jenv method, missing doc = same refusal as foreign.
-* F3: `labels_logic.pick_price` (stock UOM / no min_qty / no batch / no customer / in date; latest valid_from, then modified); `label_qty` uses `transfer_qty` for Stock Entry; runtime checks with Box UOM + min_qty rows and a 1 Box transfer (12 labels).
+* F3: `labels_logic.pick_price` (stock UOM / no packing_unit (Minimum Qty) / no batch / no customer / in date; latest valid_from, then modified); `label_qty` uses `transfer_qty` for Stock Entry; runtime checks with Box UOM + min_qty rows and a 1 Box transfer (12 labels).
 * F4: role gate first, missing document gives the same refusal as a foreign one for restricted users. F5: default = listed roles or chain-wide roles (read permission alone no longer enough; documented here). F6: `pick_barcode` prefers a piece barcode. F7: print formats edited by someone else than Administrator are no longer overwritten.
 Left: CI result not yet read (check `gh run list -b paris-f-labels`; if pushes do not trigger it, `gh workflow run paris-features.yml --ref paris-f-labels`); runtime checks were written without a site to run them here, so fix forward if CI shows FAIL; re-review by RF3; Purchase Invoice runtime check; jenv dead-path (not removed); real Xprinter scan test.

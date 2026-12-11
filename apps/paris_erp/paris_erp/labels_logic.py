@@ -184,11 +184,11 @@ def label_qty(doctype, row):
 
 
 def pick_price(rows, stock_uom, day):
-    """The piece price the till would charge from Item Price rows of ONE item in ONE selling list: no customer, no batch, min_qty <= 1, uom empty or the stock UOM,
+    """The piece price the till would charge from Item Price rows of ONE item in ONE selling list: no customer, no batch, packing_unit <= 1, uom empty or the stock UOM,
     within dates. Several: latest valid_from, then latest modified. Returns a float or None. Currency is the price list's (one per list)."""
     best, best_key = None, None
     for p in rows:
-        if p.get("customer") or p.get("batch_no") or float(p.get("min_qty") or 0) > 1:
+        if p.get("customer") or p.get("batch_no") or float(p.get("packing_unit") or 0) > 1:
             continue
         if p.get("uom") not in (None, "", stock_uom):
             continue

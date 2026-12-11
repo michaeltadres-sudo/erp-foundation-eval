@@ -179,8 +179,23 @@ def refused_print(name):
     except Exception as e:
         return "wrong error: " + type(e).__name__ + " " + str(e)[:150]
     return "printed"
-step("attack_print_format_branch_scope", lambda: as_user(S["userA"], lambda: refused_print(S["prb"])))
-step("branch_a_prints_own_receipt_via_print_format", lambda: as_user(S["userA"], lambda: with_request(lambda: frappe.get_print("Purchase Receipt", S["pra"], print_format="PARIS Labels PR").count('class="lb"') == 3)))
+step("attack_print_format_branch_scope", lambda: as_user(S["userP"], lambda: refused_print(S["prb"])))
+def native_user():
+    u = f"f3p.{TAG.lower()}@test.example"
+    if not frappe.db.exists("User", u):
+        frappe.get_doc({"doctype": "User", "email": u, "first_name": "F3P", "send_welcome_email": 0, "roles": [{"role": "PARIS Branch Manager"}, {"role": "Purchase User"}, {"role": "Stock User"}]}).insert(ignore_permissions=True)
+    pp = frappe.get_doc("POS Profile", f"F3 Prof A {TAG}")
+    pp.append("applicable_for_users", {"user": u})
+    pp.save(ignore_permissions=True)
+    S["userP"] = u
+    frappe.db.commit()
+    BR_clear()
+    return True
+def BR_clear():
+    from paris_erp import branch as _b
+    _b.clear_cache()
+step("setup_native_print_user", native_user)
+step("branch_a_prints_own_receipt_via_print_format", lambda: as_user(S["userP"], lambda: with_request(lambda: frappe.get_print("Purchase Receipt", S["pra"], print_format="PARIS Labels PR").count('class="lb"') == 3)))
 # the labels path itself (jenv method) for a document the user cannot reach: must answer with the labels refusal, not frappe's
 step("attack_jenv_method_branch_scope_labels_message", lambda: as_user(S["userA"], lambda: raises(lambda: LB.paris_labels(frappe.get_doc("Purchase Receipt", S["prb"])), frappe.PermissionError, "own branch")))
 step("attack_missing_document_same_refusal_as_foreign", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", "MAT-PRE-NOPE-" + TAG), frappe.PermissionError, "own branch")))
@@ -236,7 +251,7 @@ def price_traps():
     if not any(u.uom == "Box" for u in it.uoms):
         it.append("uoms", {"uom": "Box", "conversion_factor": 12})
         it.save(ignore_permissions=True)
-    for kw in ({"uom": "Box", "price_list_rate": 900}, {"min_qty": 10, "price_list_rate": 800}):
+    for kw in ({"uom": "Box", "price_list_rate": 900}, {"packing_unit": 10, "price_list_rate": 800}):
         frappe.get_doc({"doctype": "Item Price", "price_list": S["plA"], "item_code": S["item"], "valid_from": today(), **kw}).insert(ignore_permissions=True)
     frappe.db.commit()
     return {x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]} == {150.0} or str({x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]})

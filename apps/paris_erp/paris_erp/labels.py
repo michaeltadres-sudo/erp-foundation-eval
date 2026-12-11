@@ -96,13 +96,13 @@ def _price_list_of_warehouse(wh):
 
 
 def _prices(price_list, codes):
-    """{code: piece selling rate today} from the selling price list (labels_logic.pick_price: no customer / batch, min_qty <= 1, stock UOM, in date, latest valid_from then modified); only price_list_rate is read."""
+    """{code: piece selling rate today} from the selling price list (labels_logic.pick_price: no customer / batch, packing_unit <= 1, stock UOM, in date, latest valid_from then modified); only price_list_rate is read."""
     if not price_list or not codes:
         return {}
     uoms = dict(frappe.get_all("Item", filters={"name": ["in", list(codes)]}, fields=["name", "stock_uom"], as_list=True))
     rows = {}
     for p in frappe.get_all("Item Price", filters={"price_list": price_list, "item_code": ["in", list(codes)]},
-                            fields=["item_code", "price_list_rate", "customer", "batch_no", "uom", "min_qty", "valid_from", "valid_upto", "modified"]):
+                            fields=["item_code", "price_list_rate", "customer", "batch_no", "uom", "packing_unit", "valid_from", "valid_upto", "modified"]):
         rows.setdefault(p.item_code, []).append(p)
     day, out = getdate(today()), {}
     for code, rs in rows.items():
