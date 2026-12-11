@@ -108,6 +108,25 @@ def all_closed():
     return [{"document_type": d, "closed": 1} for d in M.closed_doctypes(frappe.get_hooks("period_closing_doctypes")) if frappe.db.exists("DocType", d)]
 
 
+def other_period(start, end, role=None, disabled=1, insert=True):
+    d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 O {secrets.token_hex(3)}", "company": COMPANY, "start_date": start,
+                        "end_date": end, "disabled": disabled, "exempted_role": role, "closed_documents": all_closed()})
+    if insert:
+        d.insert()
+    return d
+
+
+def not_month_lock(fn):
+    """The owner's change of another period is not refused by the PARIS guard (ERPNext may still refuse it for its own reasons)."""
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        return "MONTH_LOCK" not in str(e), "refused, not by the PARIS guard: " + _err(e)
+    frappe.db.rollback()
+    return True, "accepted"
+
+
 def as_user(user, fn):
     from paris_erp import branch as B
     frappe.set_user(user)
@@ -627,6 +646,10 @@ def run():
             frappe.delete_doc(AP, X, force=1, ignore_permissions=True)
         frappe.db.commit()
     check("foreign_period_removed_before_close_positive", lambda: not X or not frappe.db.exists(AP, X))
+    # a disabled period of the accountant's inside the month, made while the month is open (the guard acts on closed months only)
+    OP = as_user(U["acc"], lambda: other_period(add_days(PS, 1), add_days(PS, 2)).name)
+    frappe.db.commit()
+    check("accountant_period_in_open_month_positive", lambda: bool(frappe.db.exists(AP, OP)))
     res = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, waivers))
     frappe.db.commit()
     PER = res.get("period")
@@ -688,10 +711,10 @@ def run():
     frappe.db.rollback()
     check("today_pos_closing_not_locked_positive", lambda: not_locked(lambda: pos_close(TODAY)))
     # test gaps: the other stock / purchase documents (ERPNext's period check, the PARIS lock behind it); controls dated today
-    for fn in (pinv, prec, dnote, sreco):
+    for fn, who in ((pinv, U["poster"]), (prec, U["poster"]), (dnote, U["poster"]), (sreco, "Administrator")):     # a Stock Reconciliation: not an accountant's
         nm = fn.__name__
-        check(f"closed_month_{nm}_refused", lambda fn=fn: locked_refused(lambda: as_user(U["poster"], lambda: fn(PS))))
-        check(f"today_{nm}_accepted_positive", lambda fn=fn: made_then_dropped(fn, TODAY, U["poster"]))
+        check(f"closed_month_{nm}_refused", lambda fn=fn, who=who: locked_refused(lambda: as_user(who, lambda: fn(PS))))
+        check(f"today_{nm}_accepted_positive", lambda fn=fn, who=who: made_then_dropped(fn, TODAY, who))
     lcv = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": COMPANY, "posting_date": PS, "distribute_charges_based_on": "Qty"})
     check("closed_month_landed_cost_voucher_refused", lambda: refused(lambda: MC.guard_document(lcv, "validate"), "MONTH_CLOSED"))
     lcv_t = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": COMPANY, "posting_date": TODAY, "distribute_charges_based_on": "Qty"})
@@ -719,12 +742,6 @@ def run():
     from frappe import client as FC
     from frappe.desk import reportview as RV
 
-    def other_period(start, end, role=None, disabled=1, insert=True):
-        d = frappe.get_doc({"doctype": AP, "period_name": f"TEST F17 O {secrets.token_hex(3)}", "company": COMPANY, "start_date": start,
-                            "end_date": end, "disabled": disabled, "exempted_role": role, "closed_documents": all_closed()})
-        if insert:
-            d.insert()
-        return d
     check("accountant_overlapping_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: other_period(PS, add_days(PS, 9)), "MONTH_LOCK")))
     frappe.db.rollback()
     check("accountant_overlapping_enabled_period_refused", lambda: as_user(U["acc"], lambda: refused(lambda: other_period(add_days(PS, 3), add_days(PS, 4), disabled=0), "MONTH_LOCK")))
@@ -734,9 +751,12 @@ def run():
     frappe.db.rollback()
     check("exempted_role_over_closed_month_refused_owner_too", lambda: as_user(OWNER, lambda: refused(lambda: other_period(PS, add_days(PS, 9), role="Accounts Manager"), "MONTH_LOCK")))
     frappe.db.rollback()
-    OP = as_user(OWNER, lambda: other_period(add_days(PS, 1), add_days(PS, 2)).name)        # the owner may (his decision; no exempted role)
-    frappe.db.commit()
-    check("owner_overlapping_period_without_role_positive", lambda: bool(frappe.db.exists(AP, OP)))
+
+    def rename_op():
+        d = frappe.get_doc(AP, OP)
+        d.period_name = d.period_name + " B"
+        d.save()
+    check("owner_changes_overlapping_period_not_refused_by_lock", lambda: as_user(OWNER, lambda: not_month_lock(rename_op)))
 
     def set_role():
         d = frappe.get_doc(AP, OP)
@@ -822,7 +842,9 @@ def run():
         def amend(dt, name, d):
             from paris_erp import pos_guard
             a = frappe.copy_doc(frappe.get_doc(dt, name))
-            a.amended_from, a.posting_date, a.set_posting_time = name, d, 1
+            a.amended_from, a.posting_date, a.set_posting_time, a.docstatus = name, d, 1, 0
+            for ch in a.get_all_children():
+                ch.docstatus = 0
             if a.meta.has_field("posting_time"):
                 a.posting_time = "00:00:07"
             with pos_guard.cashier_api():

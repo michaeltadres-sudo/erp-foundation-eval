@@ -10,7 +10,10 @@
 - explain_cash_difference(closing, explanation): a cash difference of a closed shift gets its written explanation (once, never edited; not after
   the month is closed). The explanation is a PARIS Audit Log row (append-only, sealed).
 - guard_period: a PARIS month lock (an Accounting Period named "PARIS MCL ...") is changed or deleted only through close / reopen, whoever asks
-  (Administrator, an Accounts Manager, the owner from the desk form).
+  (Administrator, an Accounts Manager, the owner from the desk form). Another Accounting Period over a month PARIS closed: no exempted role
+  (anyone), no insert / change by anyone but the owner (Fable review B1). Another period never counts as a PARIS close.
+- guard_document (Fable review B2 / B3): a document of a locked doctype (ERPNext's period-closing doctypes and the POS documents) dated in a
+  month PARIS closed is not saved, submitted, cancelled, changed after submit, re-dated or deleted, whoever asks ([MONTH_CLOSED]).
 Who may do what is the owner's per-person choice (D-097, permission_rules); ACTIONS are the defaults. Fixed: branch isolation, D-036 (no chain-wide
 counts for Administrator / a System Manager who is no accountant once an owner is designated), and the close / reopen themselves need the owner's
 own step-up (a Grant to someone else does not replace it: [OWNER_STEPUP])."""
@@ -44,6 +47,8 @@ DRAFTS = {          # doctype -> fields that name its branch, in order (a POS Pr
 }
 CHEQUE_OPEN = ("Pending Confirmation", "In Hand", "Deposited")
 PENDING_WORDS = ("Draft", "Pending", "Pending Approval", "Awaiting Approval", "Submitted")
+F4_WORDS = ("Submitted", "Awaiting Approval", "Pending Approval")
+UNPOSTED_CLOSING = ("Queued", "Failed")
 MAX_NAMES = 50
 
 
@@ -141,6 +146,24 @@ def c_open_shifts(companies, start, end):
     return _group("open_shifts", [(r.company, B.branch_of_profile(r.pos_profile), r.name) for r in rows])
 
 
+def c_pos_unposted(companies, start, end):
+    """Fable review: POS sales not in the books yet: a POS Closing Entry of the month in draft, Queued or Failed (its consolidation did not run),
+    and a submitted POS Invoice of the month not consolidated into a Sales Invoice."""
+    seen, items = set(), []
+    flt_ = {"company": ["in", companies], "posting_date": ["between", [start, end]]}
+    for r in (frappe.get_all("POS Closing Entry", filters=dict(flt_, docstatus=0), fields=["name", "company", "pos_profile"], limit_page_length=0)
+              + frappe.get_all("POS Closing Entry", filters=dict(flt_, docstatus=1, status=["in", list(UNPOSTED_CLOSING)]),
+                               fields=["name", "company", "pos_profile"], limit_page_length=0)):
+        if r.name not in seen:
+            seen.add(r.name)
+            items.append((r.company, B.branch_of_profile(r.pos_profile), f"POS Closing Entry|{r.name}"))
+    if frappe.db.exists("DocType", "POS Invoice"):
+        for r in frappe.get_all("POS Invoice", filters=dict(flt_, docstatus=1, consolidated_invoice=["is", "not set"]),
+                                fields=["name", "company", "pos_profile", "set_warehouse"], limit_page_length=0):
+            items.append((r.company, _branch(r, ("pos_profile", "set_warehouse")), f"POS Invoice|{r.name}"))
+    return _group("pos_unposted", items)
+
+
 def _difference_closings(companies, start, end):
     rows = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "company": ["in", companies], "posting_date": ["between", [start, end]]},
                           fields=["name", "company", "pos_profile"], limit_page_length=0)
@@ -194,7 +217,7 @@ def c_expenses(companies, start, end):
     dt = M.SOURCES["F12"][1]
     if not _has(dt, "status"):
         raise ValueError(f"{dt} has no status field")
-    filters = {"status": ["in", list(PENDING_WORDS)]}
+    filters = {"status": ["in", M.status_words(frappe.get_meta(dt).get_field("status").options, PENDING_WORDS)]}
     datef = next((f for f in ("posting_date", "expense_date", "date") if _has(dt, f)), None)
     if datef:
         filters[datef] = ["<=", end]
@@ -228,13 +251,17 @@ def c_stocktake(companies, start, end, f4=False):
     items = [(r.company, r.set_warehouse or None, f"Stock Reconciliation|{r.name}") for r in rows]
     if f4:
         dt = M.SOURCES["F4"][1]
-        if _has(dt, "status"):
-            fields = ["name"] + [f for f in ("company", "branch") if _has(dt, f)]
-            cache = {}
-            for r in frappe.get_all(dt, filters={"status": ["in", ["Submitted", "Awaiting Approval", "Pending Approval"]]}, fields=fields, limit_page_length=0):
-                co = r.get("company") or _wh_company(r.get("branch"), cache)
-                if co in companies:
-                    items.append((co, r.get("branch") or None, f"{dt}|{r.name}"))
+        if not _has(dt, "status"):          # Fable review: a guessed doctype without a status is an error (blocking), never silently skipped
+            raise ValueError(f"{dt} has no status field")
+        words = M.status_words(frappe.get_meta(dt).get_field("status").options, F4_WORDS)
+        fields = ["name"] + [f for f in ("company", "branch") if _has(dt, f)]
+        if len(fields) == 1:
+            raise ValueError(f"{dt} names no company or branch")
+        cache = {}
+        for r in frappe.get_all(dt, filters={"status": ["in", words]}, fields=fields, limit_page_length=0):
+            co = r.get("company") or _wh_company(r.get("branch"), cache)
+            if co in companies:
+                items.append((co, r.get("branch") or None, f"{dt}|{r.name}"))
     return _group("stocktake_pending", items)
 
 
@@ -268,17 +295,17 @@ def c_overdue(companies, start, end):
 
 
 COUNTERS = {     # line -> counter (a counter that serves two lines is listed under the first; see _rows)
-    "drafts": c_drafts, "open_shifts": c_open_shifts, "cash_diff": c_cash_diff, "bank_unreconciled": c_bank, "cheques_due": c_cheques,
+    "drafts": c_drafts, "open_shifts": c_open_shifts, "pos_unposted": c_pos_unposted, "cash_diff": c_cash_diff, "bank_unreconciled": c_bank, "cheques_due": c_cheques,
     "expenses_pending": c_expenses, "returns_no_credit": c_returns, "stocktake_pending": c_stocktake, "negative_stock": c_negative,
     "no_season": c_no_season, "overdue_customers": c_overdue,
 }
 SHARED = {"cheques_bounced": "cheques_due"}
 
 
-def _rows(companies, start, end, available):
-    rows, errors = [], {}
+def _rows(companies, start, end, available, errors=None):
+    rows, errors = [], dict(errors or {})
     for line, fn in COUNTERS.items():
-        if not available.get(line):
+        if not available.get(line) or line in errors:      # a line whose feature check failed is already an error (open when it blocks)
             continue
         try:
             frappe.db.savepoint("paris_mcl_count")
@@ -295,14 +322,13 @@ def _rows(companies, start, end, available):
 
 
 def _f4():
-    try:
-        return probe("F4")
-    except Exception:  # noqa: BLE001
-        return False
+    return probe("F4")          # Fable review: a failing F4 check makes the stocktake line an error (inside _rows), not "F4 absent"
 
 
 def _available():
-    return M.available_lines(probe)
+    """(available lines, errors of the lines whose feature check failed)."""
+    errors = {}
+    return M.available_lines(probe, errors), errors
 
 
 # ---------------------------------------------------------------- links (the list each line opens)
@@ -313,6 +339,9 @@ def _links(line, start, end, company):
         return [{"doctype": dt, "filters": dict(per, docstatus=0)} for dt in DRAFTS]
     if line == "open_shifts":
         return [{"doctype": "POS Opening Entry", "filters": {"status": "Open", "docstatus": 1, "company": company}}]
+    if line == "pos_unposted":
+        return [{"doctype": "POS Closing Entry", "filters": dict(per, status=["in", ["Draft"] + list(UNPOSTED_CLOSING)])},
+                {"doctype": "POS Invoice", "filters": dict(per, docstatus=1, consolidated_invoice=["is", "not set"])}]
     if line == "cash_diff":
         return [{"doctype": "POS Closing Entry", "filters": dict(per, docstatus=1)}]
     if line == "bank_unreconciled":
@@ -339,10 +368,11 @@ def _links(line, start, end, company):
 # ---------------------------------------------------------------- the lock
 def _periods(company):
     out = []
-    for p in frappe.get_all(AP, filters={"company": company}, fields=["name", "period_name", "start_date", "end_date", "disabled"], limit_page_length=0):
+    for p in frappe.get_all(AP, filters={"company": company}, fields=["name", "period_name", "start_date", "end_date", "disabled", "exempted_role"],
+                            limit_page_length=0):
         closed = set(frappe.get_all("Closed Document", filters={"parenttype": AP, "parent": p.name, "closed": 1}, pluck="document_type", limit_page_length=0))
         out.append({"name": p.name, "period_name": p.period_name, "start_date": getdate(p.start_date), "end_date": getdate(p.end_date),
-                    "disabled": int(p.disabled or 0), "closed": closed})
+                    "disabled": int(p.disabled or 0), "exempted_role": p.exempted_role or None, "closed": closed})
     return out
 
 
@@ -350,10 +380,20 @@ def _required():
     return [d for d in M.closed_doctypes(frappe.get_hooks("period_closing_doctypes")) if frappe.db.exists("DocType", d)]
 
 
-def is_locked(company, date):
-    """True when an enabled Accounting Period of the company covers the date (ours or another one)."""
+def lock_name(company, date):
+    """The PARIS lock (our own enabled Accounting Period) of the company covering the date, or None (Fable review B1: another period is never a
+    PARIS close, whatever it closes)."""
+    if not company or not date:
+        return None
     d = getdate(date)
-    return any(not p["disabled"] and p["start_date"] <= d <= p["end_date"] and p["closed"] for p in _periods(company))
+    rows = frappe.get_all(AP, filters={"company": company, "disabled": 0, "start_date": ["<=", d], "end_date": [">=", d]},
+                          fields=["name", "period_name", "start_date", "end_date", "disabled"], limit_page_length=0)
+    return M.lock_for([dict(r, start_date=getdate(r.start_date), end_date=getdate(r.end_date)) for r in rows], d)
+
+
+def is_locked(company, date):
+    """True when the PARIS lock covers the date (our period only)."""
+    return bool(lock_name(company, date))
 
 
 def _set_closed(ap, required):
@@ -381,19 +421,87 @@ def _save_period(ap):
     return ap.name
 
 
+def _ap_dict(x):
+    if not x:
+        return None
+    return {"name": x.get("name"), "period_name": x.get("period_name"), "exempted_role": x.get("exempted_role") or None,
+            "disabled": int(x.get("disabled") or 0), "start_date": getdate(x.get("start_date")) if x.get("start_date") else None,
+            "end_date": getdate(x.get("end_date")) if x.get("end_date") else None}
+
+
 def guard_period(doc, method=None, *args, **kwargs):
-    """A PARIS month lock is changed, disabled, renamed or deleted only by close_month / reopen_month (doc_events on Accounting Period)."""
+    """doc_events on Accounting Period. A PARIS month lock is changed, disabled, renamed or deleted only by close_month / reopen_month. Another
+    Accounting Period that overlaps a month PARIS closed (Fable review B1 c, fixed): no exempted role (anyone, the owner included); no insert,
+    change or rename by anyone but the owner. Whether accountants may make Accounting Periods at all stays Michael's decision."""
     if _skip() or doc.flags.get("paris_month_close"):
-        return
-    stored = None if doc.is_new() else frappe.db.get_value(AP, doc.name, "period_name")
-    if not (M.is_ours(doc.get("period_name")) or M.is_ours(stored)):
         return
     from paris_erp import audit_log
 
+    stored = None if doc.is_new() else frappe.db.get_value(AP, doc.name, ["name", "period_name", "start_date", "end_date", "company", "exempted_role",
+                                                                         "disabled"], as_dict=True)
+    if M.is_ours(doc.get("period_name")) or (stored and M.is_ours(stored.period_name)):
+        audit_log.defer("month_lock_change_refused", AP, doc.name, reason=method or "change",
+                        details={"control": "month lock", "attempt": method, "period": (stored and stored.period_name) or doc.get("period_name")})
+        frappe.throw(_("[MONTH_LOCK] A PARIS month lock is changed only through the month close page (close / reopen by the owner, with step-up)."),
+                     frappe.PermissionError, title=_("PARIS month close"))
+    if method == "on_trash":
+        return                  # deleting another period never loosens a PARIS lock
+    company = doc.get("company") or (stored and stored.company)
+    if not company:
+        return
+    from paris_erp.owner import is_owner
+
+    why = M.foreign_period_refusal(_ap_dict(doc), _ap_dict(stored), _periods(company), bool(is_owner(frappe.session.user)))
+    if not why:
+        return
     audit_log.defer("month_lock_change_refused", AP, doc.name, reason=method or "change",
-                    details={"control": "month lock", "attempt": method, "period": stored or doc.get("period_name")})
-    frappe.throw(_("[MONTH_LOCK] A PARIS month lock is changed only through the month close page (close / reopen by the owner, with step-up)."),
-                 frappe.PermissionError, title=_("PARIS month close"))
+                    details={"control": "period over a closed month", "attempt": method, "why": why, "period": doc.get("period_name"),
+                             "exempted_role": doc.get("exempted_role"), "user": frappe.session.user})
+    if why == "exempted_role":
+        msg = _("[MONTH_LOCK] An Accounting Period over a month the owner closed cannot carry an exempted role (nobody posts in a closed month).")
+    else:
+        msg = _("[MONTH_LOCK] An Accounting Period over a month the owner closed is made or changed by the owner only.")
+    frappe.throw(msg, frappe.PermissionError, title=_("PARIS month close"))
+
+
+def _auto_dated(doc):
+    """A draft whose controller puts today's date on it in validate (set_posting_time off): its typed date is not the one it will carry."""
+    return doc.docstatus == 0 and doc.meta.has_field("set_posting_time") and not doc.get("set_posting_time")
+
+
+def guard_document(doc, method=None, *args, **kwargs):
+    """Fable review B2 / B3 (doc_events on M.LOCKED_DOCTYPES, first in each list). ERPNext's period check runs on validate only and on GL rows:
+    a cancel with no GL row (a transfer inside one stock account, perpetual inventory off), an update after submit, a delete or a POS document
+    (no GL) went through. The PARIS lock refuses them all, whoever asks (Administrator and the owner included: he reopens the month first).
+    The new date (save / submit) and the stored date (any change, cancel, delete) are both checked."""
+    if _skip() or doc.doctype not in M.LOCKED_DOCTYPES:
+        return
+    if method == "before_validate" and doc.doctype in M.ERPNEXT_PERIOD_DOCTYPES:
+        return                  # ERPNext's own validate hook answers first (ClosedAccountingPeriod); this guard runs again on validate
+    if doc.doctype == "Asset" and doc.get("asset_type") == "Existing Asset":
+        return
+    field = M.lock_date_field(doc.doctype)
+    company = doc.get("company")
+    dates = []
+    if method in ("validate", "before_submit") or (method == "before_validate" and not _auto_dated(doc)):
+        dates.append((company, doc.get(field)))
+    if not doc.is_new():
+        stored = frappe.db.get_value(doc.doctype, doc.name, [field, "company"], as_dict=True) if frappe.get_meta(doc.doctype).has_field(field) else None
+        if stored:
+            dates.append((stored.company, stored.get(field)))
+        elif method not in ("validate", "before_submit", "before_validate"):
+            dates.append((company, doc.get(field)))
+    for co, d in dates:
+        name = lock_name(co, d)
+        if not name:
+            continue
+        from paris_erp import audit_log
+
+        audit_log.defer("month_closed_refused", doc.doctype, None if doc.is_new() else doc.name, reason=method or "change",
+                        details={"control": "month lock", "attempt": method, "date": str(d), "period": name, "user": frappe.session.user})
+        frappe.throw(_("[MONTH_CLOSED] {0} {1} is dated {2}, in a month the owner closed ({3}): it is not saved, submitted, cancelled, changed or "
+                       "deleted until he reopens the month.").format(_(doc.doctype), doc.name if not doc.is_new() else "", d, name),
+                     frappe.PermissionError, title=_("PARIS month close"))
 
 
 # ---------------------------------------------------------------- whitelisted: the checklist
@@ -434,8 +542,8 @@ def checklist(month: str | None = None, company: str | None = None):
         companies = [company]
     if not companies:
         return {"month": f"{start:%Y-%m}", "start": str(start), "end": str(end), "companies": [], "is_owner": False}
-    available = _available()
-    rows, errors = _rows(companies, start, end, available)
+    available, perr = _available()
+    rows, errors = _rows(companies, start, end, available, perr)
     rows = M.scope_rows(rows, branches)
     blk = blocking()
     from paris_erp.owner import is_owner
@@ -527,8 +635,8 @@ def close_month(month: str, company: str, waivers: str | dict | None = None):
     if state == "overlap":
         frappe.throw(_("[PERIOD_OVERLAP] Accounting Period {0} overlaps this month without closing it: change it first.").format(name),
                      frappe.ValidationError, title=_("PARIS month close"))
-    available = _available()
-    rows, errors = _rows([company], start, end, available)
+    available, perr = _available()
+    rows, errors = _rows([company], start, end, available, perr)
     s = M.summarize(rows, company, blocking(), available, errors)
     open_blk = M.open_blocking(s)
     try:

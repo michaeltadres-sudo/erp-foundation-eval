@@ -20,6 +20,8 @@ EARLIEST_YEAR = 2000
 LINES = {
     "drafts": {"ar": "مستندات مسودة لم تُعتمد", "en": "Unsubmitted drafts", "source": None, "block": True},
     "open_shifts": {"ar": "ورديات كاشير مفتوحة", "en": "Open POS shifts", "source": None, "block": True},
+    # Fable review: a closing in draft / Queued / Failed, or a submitted POS Invoice not consolidated, is a sale not posted to the books yet
+    "pos_unposted": {"ar": "مبيعات كاشير لم تُرحّل للحسابات", "en": "POS sales not posted yet", "source": None, "block": True},
     "cash_diff": {"ar": "فروق نقدية بدون تفسير", "en": "Cash differences not explained", "source": None, "block": True},
     "bank_unreconciled": {"ar": "سطور بنك / إنستاباي غير مطابقة", "en": "Unreconciled bank / InstaPay lines", "source": "F9", "block": True},
     "cheques_due": {"ar": "شيكات مستحقة لم تُصرف", "en": "Cheques due, not cleared", "source": "F10", "block": False},
@@ -47,6 +49,23 @@ SOURCES = {
 
 # Always closed by the lock, whatever ERPNext's own hook list says (the four the owner named first).
 REQUIRED_CLOSED = ("Sales Invoice", "Purchase Invoice", "Payment Entry", "Journal Entry", "Stock Entry")
+# ERPNext 16's own period_closing_doctypes (erpnext/hooks.py): its validate hook refuses saving / submitting them in a closed Accounting Period.
+ERPNEXT_PERIOD_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Journal Entry", "Bank Clearance", "Stock Entry", "Dunning", "Invoice Discounting",
+                           "Payment Entry", "Period Closing Voucher", "Process Deferred Accounting", "Asset", "Asset Capitalization", "Asset Repair",
+                           "Delivery Note", "Landed Cost Voucher", "Purchase Receipt", "Stock Reconciliation", "Subcontracting Receipt")
+# Fable review B2 / B3: the PARIS lock itself (guard_document) also refuses cancel, update after submit and delete of these, and covers the POS
+# documents ERPNext's period check does not know (a POS Invoice writes no GL). Bank Clearance has no date of its own (ERPNext skips it too).
+POS_DOCTYPES = ("POS Invoice", "POS Opening Entry", "POS Closing Entry")
+LOCKED_DOCTYPES = tuple(d for d in REQUIRED_CLOSED + ERPNEXT_PERIOD_DOCTYPES + POS_DOCTYPES if d != "Bank Clearance")
+LOCKED_DOCTYPES = tuple(dict.fromkeys(LOCKED_DOCTYPES))
+LOCK_EVENTS = ("before_validate", "validate", "before_submit", "before_cancel", "before_update_after_submit", "on_trash")
+PERIOD_EVENTS = ("before_insert", "before_validate", "validate", "on_trash", "before_rename")
+_LOCK_DATE = {"Asset": "available_for_use_date", "Asset Repair": "completion_date", "Period Closing Voucher": "period_end_date"}
+
+
+def lock_date_field(doctype):
+    """The date that puts a document in a month (ERPNext's validate_accounting_period_on_doc_save uses the same fields)."""
+    return _LOCK_DATE.get(doctype, "posting_date")
 
 
 # ---------------------------------------------------------------- the month
@@ -93,9 +112,11 @@ def format_blocking(ids):
 
 
 # ---------------------------------------------------------------- feature detection
-def available_lines(probe):
-    """probe(source key) -> True when that feature is installed. A probe that fails counts as 'not installed' (skipped, never a crash)."""
-    found = {}
+def available_lines(probe, errors=None):
+    """probe(source key) -> True when that feature is installed; False: not installed (the line is skipped). A probe that FAILS proves nothing
+    (Fable review: it was fail open): the line is available and, when `errors` is given, marked with an error there (a blocking line is then
+    open until waived). Never a crash."""
+    found, failed = {}, {}
     out = {}
     for k, line in LINES.items():
         src = line["source"]
@@ -105,10 +126,23 @@ def available_lines(probe):
         if src not in found:
             try:
                 found[src] = bool(probe(src))
-            except Exception:  # noqa: BLE001
-                found[src] = False
+            except Exception as exc:  # noqa: BLE001
+                found[src] = True
+                failed[src] = (str(exc)[:200] or type(exc).__name__)
         out[k] = found[src]
+        if src in failed and errors is not None:
+            errors[k] = "feature check failed: " + failed[src]
     return out
+
+
+def status_words(options, words):
+    """The pending words (in order) that a status field's options really hold. None of them: ValueError (the guess is wrong: count nothing
+    silently would pass the line; the caller marks it errored instead)."""
+    have = {o.strip() for o in str(options or "").split("\n") if o.strip()}
+    found = [w for w in words if w in have]
+    if not found:
+        raise ValueError("none of the status words " + ", ".join(words) + " is an option of the status field")
+    return found
 
 
 # ---------------------------------------------------------------- scope and summary
@@ -189,21 +223,56 @@ def _overlaps(p, start, end):
     return not (p["end_date"] < start or p["start_date"] > end)
 
 
+def _exact_ours(p, start, end):
+    return is_ours(p.get("period_name")) and p["start_date"] == start and p["end_date"] == end
+
+
 def plan_close(periods, start, end, required):
-    """periods: the company's Accounting Periods ({name, period_name, start_date, end_date, disabled, closed: set of doctypes}).
-    -> ("noop", name) already locked, ("enable", name) our period again / completed, ("overlap", name) another period is in the way, ("create", None)."""
+    """periods: the company's Accounting Periods ({name, period_name, start_date, end_date, disabled, exempted_role, closed: set of doctypes}).
+    -> ("noop", name) already locked by OUR period (exact month, no exempted role, every required doctype closed); ("enable", name) our period
+    again / repaired; ("overlap", name) any other enabled period overlapping the month (Fable review B1: someone else's period, possibly with an
+    exempted role, never counts as a PARIS close; the owner decides about it); ("create", None)."""
     required = set(required)
-    ours = [p for p in periods if is_ours(p.get("period_name")) and p["start_date"] == start and p["end_date"] == end]
-    covering = [p for p in periods if not p.get("disabled") and p["start_date"] <= start and p["end_date"] >= end and required <= set(p.get("closed") or ())]
-    if covering:
-        covering.sort(key=lambda p: (not is_ours(p.get("period_name")), p["name"]))
-        return "noop", covering[0]["name"]
-    foreign = [p for p in periods if not p.get("disabled") and p not in ours and _overlaps(p, start, end)]
+    ours = [p for p in periods if _exact_ours(p, start, end)]
+    foreign = sorted((p for p in periods if not p.get("disabled") and p not in ours and _overlaps(p, start, end)), key=lambda p: p["name"])
     if foreign:
         return "overlap", foreign[0]["name"]
+    live = [p for p in ours if not p.get("disabled")]
+    if live:
+        p = live[0]
+        if not p.get("exempted_role") and required <= set(p.get("closed") or ()):
+            return "noop", p["name"]
+        return "enable", p["name"]
     if ours:
         return "enable", ours[0]["name"]
     return "create", None
+
+
+def lock_for(periods, date):
+    """The PARIS lock (our own enabled period) covering the date, or None. Another Accounting Period is never read as a PARIS close."""
+    for p in sorted(periods, key=lambda p: p["name"]):
+        if is_ours(p.get("period_name")) and not p.get("disabled") and p["start_date"] <= date <= p["end_date"]:
+            return p["name"]
+    return None
+
+
+def foreign_period_refusal(new, old, periods, is_owner):
+    """Fable review B1 (c). new / old: another (not PARIS) Accounting Period as saved now / as stored (None for a new one). periods: the company's
+    periods. When it overlaps (now or as stored) a month PARIS has closed: an exempted role is refused for everyone ("exempted_role"); any insert
+    or change by someone who is not the owner is refused ("not_owner"). Elsewhere (or once the month is reopened) nothing is decided here."""
+    names = {x.get("name") for x in (new, old) if x} - {None}
+    closed = [p for p in periods if is_ours(p.get("period_name")) and not p.get("disabled") and p.get("name") not in names]
+
+    def hits(x):
+        return bool(x and x.get("start_date") and x.get("end_date")) and any(_overlaps(x, p["start_date"], p["end_date"]) for p in closed)
+
+    if not (hits(new) or hits(old)):
+        return None
+    if new and new.get("exempted_role"):
+        return "exempted_role"
+    if not is_owner:
+        return "not_owner"
+    return None
 
 
 def plan_reopen(periods, start, end):
