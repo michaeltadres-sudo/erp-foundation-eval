@@ -148,3 +148,20 @@ Left / for the owner:
 - Decision flag (D-097): season write now needs the PARIS Owner role (or Administrator). If the designated owner account is not Administrator, he must hold PARIS Owner; the per-person configurable grant (capabilities.py) comes with the permissions screen.
 - F2 positive control still checks only `columns`, not rows (no fake PI->SI data is seeded yet). R2-2 (internal deliveries counted as sold in Price drops), R2-3 (Supplier-view warning counts chain-wide problems), n4, n5, m5-m7, m9 stay open.
 - The first F2 line (`system_manager_Owner_run_refused`) does not show in the run log (the console prints its banner over it); the other 31 do. Worth a look by whoever owns paris-features.yml.
+
+## RXF2r1r2_3: final independent review (D-072) of seasons + SUP-PL after XF2r1r2_3 — verdict PASS WITH FIXES (docs/reviews/RF2_final.md)
+
+No code changed by this review.
+
+Done (confirmed)
+- R2-1 is fixed. The call matches Frappe v16.60.2 `frappe/desk/query_report.py:454-467` (`export_query()` takes no arguments and reads `form_dict`; `can_export` runs first). The system_manager export check shows the call reaches the report's own gate.
+- M3 is closed. paris-features 48805594082 ran on `cf93d82` (same code as head `b70be4a`) and passed: unit 199 passed; `f1_runtime_attacks` 13 CHECK lines shown out of 14 run; `f2_runtime_attacks` 32 shown out of 33 run; 0 FAIL, 0 tracebacks, exit 0.
+- The earlier run 48771930098 failed on 4 F1 checks and on the F2 `TypeError`; all of these now pass, and no check was changed.
+- Tests first: the `cf93d82` tests run on the pre-fix code fail 4 for the right reasons. The changed old test records its reason and is stricter.
+
+Left (MINOR; one fix task, then a Sonnet re-check at the end of the phase, per D-093)
+- F-1: the first CHECK line of each runtime script does not show in the CI log, because the grep is anchored with `^CHECK`. FAILs and tracebacks are still caught, because those greps are not anchored. The earlier "F1 13/13, F2 32/32" in this file should read 14 and 33 run. Fixing it needs the workflow owner.
+- F-2: no owner export positive control.
+- F-3: no fake PI->SI data is seeded, so the owner controls check only `columns`.
+- F-4: D-097 capability ids for season edit and SUP-PL view/export once `capabilities.py` exists.
+- Still open from before: R2-2, R2-3, R2-4, n4, n5, m5 (before any real supplier version), m6, m7, m9.
