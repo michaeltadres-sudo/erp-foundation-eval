@@ -14,6 +14,10 @@ Done
 - D-097 (Michael, 11 Dec): `permission_rules.py` and the PARIS Permission Rule doctype: every F10 action is a per-person choice of the owner
   (Grant / Ask / Block), the roles above are only defaults. The same two files go into F7 and F8 next.
 - `docs/features/F10.md`: what it does, how Michael uses it, settings, tests, limits.
+- Posting fix after CI: ERPNext's own per-user look-ups (Account read in get_party_account, Payment Entry read in get_account_details) refused a
+  branch manager whom Michael granted CHQ-CONFIRM. The party account is now read from the Party Account table (party, its group, the company
+  default) and the Payment Entry's account fields from the Account itself. Fable reviewed this fix: no blocker; its should-fix points are in
+  (the branch's own company only, [NOT_YOUR_BRANCH]; posting refused when an account is not in the company currency, [CHEQUE_SETUP]).
 
 Left
 - Form buttons / phone screen for the cheque actions (server methods only today).
@@ -21,5 +25,5 @@ Left
 - An "approve" tap for an [ASK_OWNER] request comes with the owner permissions screen; today he answers by changing the rule.
 
 Not tested
-- Multi-currency cheques; a cheque allocated to invoices; two people moving the same cheque at the same second (the row is locked `for update`,
+- Multi-currency cheques (refused at posting, not tested); a cheque allocated to invoices; two people moving the same cheque at the same second (the row is locked `for update`,
   not exercised by a concurrent test); the HTTP-level D-036 refusal of totals (covered by the existing blind tests for MONEY_DOCTYPES).
