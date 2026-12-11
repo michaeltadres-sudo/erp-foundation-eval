@@ -407,7 +407,10 @@ def run():
         s.save()
     had_window = frappe.db.get_single_value("PARIS Settings", "bank_rec_date_window_days")
     check("non_owner_system_manager_cannot_change_window", lambda: as_user(U["sysmgr"], lambda: refused(lambda: change("bank_rec_date_window_days", 9))))
-    check("accountant_cannot_change_window", lambda: as_user(U["acc"], lambda: refused(lambda: change("bank_rec_date_window_days", 9))))
+    # an Accounts Manager reads the permission-level-1 settings but does not write them: Frappe drops his value (the request layer refuses it,
+    # blind.SETTINGS_FIELDS); either way the window stays the owner's
+    check("accountant_cannot_change_window", lambda: as_user(U["acc"], lambda: (lambda w0, rr: (rr[0] or bank_rec.window() == w0, f"{rr[1]} window={bank_rec.window()}"))(
+        bank_rec.window(), refused(lambda: change("bank_rec_date_window_days", 9)))))
     check("owner_window_out_of_range_refused", lambda: as_user(OWNER, lambda: raises(lambda: change("bank_rec_date_window_days", 40), "BAD_PAYLOAD")))
     check("owner_fee_tolerance_out_of_range_refused", lambda: as_user(OWNER, lambda: raises(lambda: change("bank_rec_fee_tolerance", -1), "BAD_PAYLOAD")))
     try:
@@ -547,8 +550,14 @@ def run():
         if owner_now == U["owner_t"]:
             check("d036_owner_passes_the_route_guard_positive_control", lambda: bank_rec.refuse_request(U["owner_t"], up["source_file"], {}) is None)
             check("d036_owner_reads_positive_control", lambda: as_user(U["owner_t"], lambda: bool(bank_rec.report_html(A))))
-            check("d036_owner_entry_needs_step_up", lambda: as_user(U["owner_t"], lambda: refused(lambda: bank_rec.create_entry(
-                A, 5, f"TEST F9 owner without a fresh code {TAG}", counter_account=expense), ["STEP_UP", "OWNER_ONLY", "ALREADY_CREATED"])))
+            from paris_erp import stepup
+            if as_user(U["owner_t"], stepup.needed):
+                check("d036_owner_entry_needs_step_up", lambda: as_user(U["owner_t"], lambda: refused(lambda: bank_rec.create_entry(
+                    A, 5, f"TEST F9 owner without a fresh code {TAG}", counter_account=expense), "STEP_UP_REQUIRED")))
+            else:
+                _info("step-up not required in this console session (stepup.needed is False): the owner's entry check is the gate alone")
+                check("d036_owner_passes_the_entry_gate_positive_control", lambda: as_user(U["owner_t"], lambda: raises(lambda: bank_rec.create_entry(
+                    A, 5, f"TEST F9 owner without a fresh code {TAG}", counter_account=expense), "ALREADY_CREATED")))
         check("d036_accountant_still_works_positive_control", lambda: as_user(U["acc"], lambda: bool(bank_rec.report_html(A))))
     finally:
         if not had_owner:

@@ -18,7 +18,9 @@ PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
-                   "setup_load_mode_days", "mutual_approval_window_days")                                                  # review 8 R8-4 / R8-6
+                   "setup_load_mode_days", "mutual_approval_window_days",                                                  # review 8 R8-4 / R8-6
+                   "reconcile_ai_extraction",                                                                              # F8 / D-082: owner only, see below
+                   "bank_rec_date_window_days", "bank_rec_fee_tolerance")                                                  # F9 / D-083: owner only, see below
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -212,7 +214,31 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F8 / D-082: the AI reading of statements sends a statement to the Claude API (a cost per statement): the owner switches it on
+    if cint(doc.get("reconcile_ai_extraction")) and not cint(before.get("reconcile_ai_extraction")) and not is_owner(frappe.session.user):
+        _refuse_owner(_("Switching on the AI reading of statements"))
+    # F9 / D-083: the bank reconciliation's date window and fee tolerance decide what counts as matched: the owner's settings (a safety guard,
+    # not a D-097 per-person permission); with enforcement on, the owner signed in as himself
+    for f in BANK_OWNER_FIELDS:
+        if _bank_setting(f, before.get(f)) != _bank_setting(f, doc.get(f)):
+            if not is_owner(frappe.session.user):
+                _refuse_owner(_("Changing the bank reconciliation settings"))
+            if enforcing and not AC._owner_himself():
+                _refuse_owner(_("Changing the bank reconciliation settings with an API key or another kind of session"))
     return out
+
+
+BANK_OWNER_FIELDS = ("bank_rec_date_window_days", "bank_rec_fee_tolerance")
+
+
+def _bank_setting(field, v):
+    """The value the bank reconciliation reads (empty = its default); a value out of range stays as typed, so it counts as a change."""
+    from paris_erp import bank_rec_logic as BL
+
+    try:
+        return BL.window_days(v) if field == "bank_rec_date_window_days" else BL.fee_tolerance(v)
+    except (TypeError, ValueError):
+        return cstr(v)
 
 
 def validate_settings(doc, method=None):
@@ -225,6 +251,10 @@ def validate_settings(doc, method=None):
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
             frappe.throw(_("[BAD_PAYLOAD] {0} must be at least 1 day.").format(f), frappe.ValidationError, title=_("PARIS limits"))
+    for f in BANK_OWNER_FIELDS:                        # F9 / D-083: 0 to 15 days; a fee tolerance of 0 to 1,000
+        if isinstance(_bank_setting(f, doc.get(f)), str):
+            frappe.throw(_("[BAD_PAYLOAD] {0}: the date window is 0 to 15 days, the fee tolerance 0 to 1000.").format(f), frappe.ValidationError,
+                         title=_("PARIS limits"))
     # review 8 R8-4: the end date is the server's: set when the mode is switched on, cleared when it is switched off, else kept
     if cint(doc.get("setup_load_mode")) and not cint(before.get("setup_load_mode")):
         doc.setup_load_mode_expires = add_days(clock.today(), cint(doc.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)

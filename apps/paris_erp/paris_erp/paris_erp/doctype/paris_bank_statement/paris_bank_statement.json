@@ -1,0 +1,424 @@
+{
+ "actions": [],
+ "autoname": "BNK-.#####",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "F9 / D-083: one bank, InstaPay, wallet or cash statement of one ledger account for a period, matched against PARIS ERP. | مطابقة كشف البنك / إنستاباي / المحفظة مع البرنامج.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "account",
+  "company",
+  "branch",
+  "statement_type",
+  "column_break_a",
+  "from_date",
+  "to_date",
+  "status",
+  "flip_sign",
+  "section_file",
+  "source_file",
+  "source_format",
+  "extracted_by",
+  "raw_rows",
+  "header_row",
+  "column_map",
+  "section_bal",
+  "their_opening",
+  "opening_given",
+  "their_closing",
+  "closing_given",
+  "column_break_b",
+  "our_opening",
+  "our_closing",
+  "closing_difference",
+  "opening_difference",
+  "unexplained",
+  "section_lines",
+  "lines",
+  "section_result",
+  "matched_count",
+  "amount_difference_count",
+  "reversed_count",
+  "column_break_c",
+  "only_statement_count",
+  "fee_count",
+  "only_erp_count",
+  "column_break_d",
+  "date_window_days",
+  "fee_tolerance",
+  "cleared_count",
+  "section_who",
+  "matched_by",
+  "matched_on",
+  "column_break_e",
+  "reviewed_by",
+  "reviewed_on",
+  "result"
+ ],
+ "fields": [
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account (الحساب)",
+   "options": "Account",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "A Bank or Cash ledger account: the bank account, the InstaPay / wallet account, or a branch's cash account. Locked once saved."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "fetch_from": "account.company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch (الفرع)",
+   "options": "Warehouse",
+   "in_standard_filter": 1,
+   "description": "Only for a branch's own cash account (its POS Profile's cash account). Locked once saved."
+  },
+  {
+   "fieldname": "statement_type",
+   "fieldtype": "Select",
+   "label": "Statement type (نوع الكشف)",
+   "options": "Bank\nInstaPay\nWallet\nCash",
+   "default": "Bank",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From (من)",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To (إلى)",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status (الحالة)",
+   "options": "Draft\nNeeds mapping\nExtracted\nMatched\nReviewed",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "flip_sign",
+   "fieldtype": "Check",
+   "label": "Flip signs (اعكس الإشارة)",
+   "default": "0",
+   "description": "Tick when the file prints money in as minus."
+  },
+  {
+   "fieldname": "section_file",
+   "fieldtype": "Section Break",
+   "label": "Statement file (ملف الكشف)"
+  },
+  {
+   "fieldname": "source_file",
+   "fieldtype": "Data",
+   "label": "Statement file",
+   "description": "Set by the server on upload (a private file with a random name).",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_format",
+   "fieldtype": "Data",
+   "label": "Format",
+   "read_only": 1
+  },
+  {
+   "fieldname": "extracted_by",
+   "fieldtype": "Data",
+   "label": "Read by (file / ai)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "raw_rows",
+   "fieldtype": "Long Text",
+   "label": "Raw rows",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "header_row",
+   "fieldtype": "Int",
+   "label": "Header row",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_map",
+   "fieldtype": "Small Text",
+   "label": "Column map",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_bal",
+   "fieldtype": "Section Break",
+   "label": "Balances (الأرصدة)"
+  },
+  {
+   "fieldname": "their_opening",
+   "fieldtype": "Currency",
+   "label": "Statement opening (رصيد أول الكشف)"
+  },
+  {
+   "fieldname": "opening_given",
+   "fieldtype": "Check",
+   "label": "Opening given",
+   "default": "0"
+  },
+  {
+   "fieldname": "their_closing",
+   "fieldtype": "Currency",
+   "label": "Statement closing (رصيد آخر الكشف)"
+  },
+  {
+   "fieldname": "closing_given",
+   "fieldtype": "Check",
+   "label": "Closing given",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "our_opening",
+   "fieldtype": "Currency",
+   "label": "Our opening (رصيدنا أول الفترة)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "our_closing",
+   "fieldtype": "Currency",
+   "label": "Our closing (رصيدنا آخر الفترة)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closing_difference",
+   "fieldtype": "Currency",
+   "label": "Closing difference (فرق الرصيد الختامي)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "opening_difference",
+   "fieldtype": "Currency",
+   "label": "Opening difference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "unexplained",
+   "fieldtype": "Currency",
+   "label": "Unexplained (غير مفسر)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_lines",
+   "fieldtype": "Section Break",
+   "label": "Statement lines (سطور الكشف)"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "PARIS Bank Statement Line"
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Result (النتيجة)"
+  },
+  {
+   "fieldname": "matched_count",
+   "fieldtype": "Int",
+   "label": "Matched (مطابق)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount_difference_count",
+   "fieldtype": "Int",
+   "label": "Amount differences (فرق في المبلغ)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_count",
+   "fieldtype": "Int",
+   "label": "Reversed sign (إشارة معكوسة)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_c",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "only_statement_count",
+   "fieldtype": "Int",
+   "label": "In the statement only (في الكشف بس)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fee_count",
+   "fieldtype": "Int",
+   "label": "Bank fees (رسوم)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "only_erp_count",
+   "fieldtype": "Int",
+   "label": "In PARIS ERP only (في البرنامج بس)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_d",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "date_window_days",
+   "fieldtype": "Int",
+   "label": "Date window used (days)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fee_tolerance",
+   "fieldtype": "Currency",
+   "label": "Fee tolerance used",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cleared_count",
+   "fieldtype": "Int",
+   "label": "Vouchers cleared",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_who",
+   "fieldtype": "Section Break",
+   "label": "Who (مين)"
+  },
+  {
+   "fieldname": "matched_by",
+   "fieldtype": "Link",
+   "label": "Matched by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_on",
+   "fieldtype": "Datetime",
+   "label": "Matched on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_e",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "reviewed_by",
+   "fieldtype": "Link",
+   "label": "Reviewed by (راجعه)",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reviewed_on",
+   "fieldtype": "Datetime",
+   "label": "Reviewed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Long Text",
+   "label": "Result (JSON)",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Bank Statement",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 0,
+   "print": 1,
+   "email": 0,
+   "share": 0,
+   "delete": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 0,
+   "print": 1,
+   "email": 0,
+   "share": 0,
+   "delete": 0
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 0,
+   "print": 1,
+   "email": 0,
+   "share": 0,
+   "delete": 0
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 0,
+   "print": 1,
+   "email": 0,
+   "share": 0,
+   "delete": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "title_field": "account"
+}

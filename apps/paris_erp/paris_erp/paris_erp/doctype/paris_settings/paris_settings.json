@@ -13,6 +13,9 @@
   "setup_load_mode_days",
   "setup_load_mode_expires",
   "mutual_approval_window_days",
+  "reconcile_ai_extraction",
+  "bank_rec_date_window_days",
+  "bank_rec_fee_tolerance",
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
@@ -82,6 +85,30 @@
    "description": "Review 8 R8-6: the owner's report shows two people who approved each other's requests within this many days (default 7, a rolling window ending on the report's day). Only approvals count, not rejections. Changing this needs a reason like any limit."
   },
   {
+   "default": "0",
+   "description": "Off by default. When on, a photo or a scanned PDF statement is sent to the Claude API only to transcribe its lines (cost per statement; the site config needs paris_ai_api_key and paris_ai_model). Switched on by the owner only, with a reason; logged (D-082).",
+   "fieldname": "reconcile_ai_extraction",
+   "fieldtype": "Check",
+   "label": "Read photo and scanned statements with AI",
+   "permlevel": 1
+  },
+  {
+   "default": "3",
+   "description": "F9 / D-083: a bank statement line and a PARIS ERP voucher of the same amount match when their dates are at most this many days apart (0 to 15, default 3). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_date_window_days",
+   "fieldtype": "Int",
+   "label": "Bank reconciliation: date window (days)",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "F9 / D-083: a statement line up to this much smaller than our voucher (same sign) is paired as an amount difference (a bank fee taken from a transfer) instead of left unmatched. 0 = off (default). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_fee_tolerance",
+   "fieldtype": "Currency",
+   "label": "Bank reconciliation: fee tolerance",
+   "permlevel": 1
+  },
+  {
    "fieldname": "owner_account",
    "fieldtype": "Link",
    "options": "User",
@@ -119,7 +146,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

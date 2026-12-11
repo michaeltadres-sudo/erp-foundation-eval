@@ -241,3 +241,19 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# D-097 (Michael, 11 Dec): every permission is the owner's per-person choice (permission_rules); the owner's alert of an [ASK_OWNER] refusal survives it
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+
+# F9 / D-083: bank / InstaPay / wallet statement reconciliation. The statements for the owner, the accountants and (by the owner's rule) a branch
+# manager for his own branch's cash account; their files only for who may view the statement (list, permission, every route; Administrator too)
+permission_query_conditions["PARIS Bank Statement"] = "paris_erp.bank_rec.q_statement"
+has_permission["PARIS Bank Statement"] = "paris_erp.bank_rec.statement_permission"
+permission_query_conditions["File"] = "paris_erp.bank_rec.q_file"          # wraps paris_erp.branch.q_file (review 2, Q04)
+has_permission["File"] = "paris_erp.bank_rec.file_permission"
+before_request.append("paris_erp.bank_rec.before_request")
+auth_hooks.append("paris_erp.bank_rec.after_auth")
+_file_ev = doc_events.setdefault("File", {})
+for _ev in ("validate", "on_trash"):
+    _cur = _file_ev.get(_ev)
+    _file_ev[_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_file"]
