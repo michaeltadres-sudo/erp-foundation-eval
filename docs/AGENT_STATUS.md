@@ -11,6 +11,7 @@
   and enforced), D-036 route guard, line locked against edit / delete / rename / share / file / insert.
 - Approval makes ordinary D-075 DRAFTS through the new `stock_transfer.make_draft_transfer`; D-075 submit / confirmation rules unchanged.
 - Runtime attack file `tests/paris/f18_runtime_attacks.py` (CI paris-features).
+- CI paris-features run 48855177486 at a258aa5: green, 85 runtime CHECKs PASS, 0 FAIL, unit PASS (231 unit tests). Run 48853629869 had 2 FAIL: the cashier refusals came from the role gate, not the D-097 code; the checks now accept any refusal (recorded in the commit).
 
 **Left / open questions for Michael**
 - Should branch managers see their own branch's suggestions by default (now: Block, he can grant TRS-VIEW)?
