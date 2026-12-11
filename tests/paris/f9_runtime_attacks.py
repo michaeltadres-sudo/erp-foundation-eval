@@ -378,8 +378,11 @@ def run():
     X = new_statement(U["acc"], BANK)
     xdoc = frappe.get_doc("File", {"file_url": as_user(U["acc"], lambda: bank_rec.upload(X, "x.csv", b64(csv + b"\n" * 11)))["source_file"], "attached_to_name": X})
     check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", xdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
-    kept = os.path.exists(frappe.get_doc("File", xdoc.name).get_full_path())
-    print(f"CHECK {SYS} statement_file_bytes_after_a_refused_server_delete_info=PASS bytes_kept={int(kept)}", flush=True)
+    xpath = frappe.get_doc("File", xdoc.name).get_full_path()
+    kept = os.path.exists(xpath)
+    frappe.db.commit()      # a delete of the bytes queued for after the commit survives a rollback to a savepoint (console only)
+    print(f"CHECK {SYS} statement_file_bytes_after_a_refused_server_delete_info=PASS bytes_kept={int(kept)} after_commit={int(os.path.exists(xpath))}",
+          flush=True)
     for who in ("acc", "owner"):
         user = U["acc"] if who == "acc" else OWNER
         for label, path, fd, method in (("client_delete", "/api/method/frappe.client.delete", {"doctype": "File", "name": fdoc.name}, "POST"),
