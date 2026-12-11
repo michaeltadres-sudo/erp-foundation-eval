@@ -32,6 +32,8 @@ def _refused(fn):
         fn()
     except frappe.PermissionError:
         return True
+    except Exception as e:                      # R2-1: an unexpected error is a FAIL line, never a crash that hides the other checks
+        print(f"INFO unexpected {type(e).__name__}", flush=True)
     return False
 
 
@@ -43,7 +45,9 @@ def _run(view, **kw):
 def _export(view):
     def go():
         frappe.response.clear()
-        frappe.get_attr("frappe.desk.query_report.export_query")(filters=json.dumps(dict(view=view)), report_name=REPORT, file_format_type="CSV", visible_idx=[])
+        # Frappe 16.60.2: export_query() takes no arguments and reads frappe.local.form_dict
+        frappe.local.form_dict = frappe._dict(report_name=REPORT, filters=json.dumps(dict(view=view)), file_format_type="CSV", visible_idx="[]")
+        frappe.get_attr("frappe.desk.query_report.export_query")()
         if frappe.response.get("filecontent"):             # export_query returns None; a leak shows in frappe.response
             raise AssertionError("export produced file content")
     return go

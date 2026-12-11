@@ -4,13 +4,15 @@ import frappe
 
 from paris_erp import branch
 from paris_erp import season_logic as L
-from paris_erp.cost_guard import sees_cost
+from paris_erp.cost_guard import STAFF_ROLES, sees_cost
 
 
 def execute(filters=None):
     filters = filters or {}
     cost = sees_cost()
     frappe.only_for(("System Manager", "Accounts Manager", "Accounts User"))
+    if set(frappe.get_roles()) & set(STAFF_ROLES):        # first real run: a branch manager who also holds Accounts User is chain-wide by role, yet staff never run this report
+        frappe.throw("Not permitted", frappe.PermissionError)
     if branch.is_restricted():        # M4 (RF1): the raw SQL below ignores branch scope, so only chain-wide users run it
         frappe.throw("Not permitted", frappe.PermissionError)
     args = {"season": filters.get("season") or None, "item_group": filters.get("item_group") or None}

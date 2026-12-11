@@ -128,7 +128,9 @@ def test_season_doctype_permissions_branch_staff_cannot_edit():
     assert {"season_name", "season_type", "year", "start_date", "end_date"} <= names
     writers = {p["role"] for p in dt["permissions"] if p.get("write") or p.get("create") or p.get("delete")}
     assert not writers & {"PARIS Cashier", "PARIS Branch Manager", "Sales User", "Sales Manager", "Stock User", "Purchase User"}
-    assert "System Manager" in writers
+    # RF2r1r2 / first real run (D-093): a doc-less has_permission check never runs the hooks, so a branch manager who also holds System Manager could create/edit/delete seasons.
+    # Old assertion `"System Manager" in writers` changed: write now sits on PARIS Owner (the owner; Administrator bypasses), System Manager only reads. Staff refusal is not weakened, it is stricter.
+    assert "System Manager" not in writers and "PARIS Owner" in writers
     assert any(p["role"] == "PARIS Cashier" and p.get("read") for p in dt["permissions"])       # a cashier reads the season of a tag, never edits it
 
 

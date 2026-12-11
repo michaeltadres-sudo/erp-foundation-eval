@@ -100,3 +100,26 @@ def test_m2_disabled_season_refused():
 def test_m3_season_py_uses_the_tested_helper():
     src = (PKG / "season.py").read_text()
     assert "L.apply_defaults" in src
+
+
+# ---- RF2r1r2 / first real run on a site (D-093): proven FAILs
+def test_R2_season_write_is_not_on_system_manager_in_the_doctype():
+    dt = json.loads((PKG / "paris_erp" / "doctype" / "paris_season" / "paris_season.json").read_text())
+    for p in dt["permissions"]:
+        if p["role"] == "System Manager":
+            assert not (p.get("write") or p.get("create") or p.get("delete"))
+        if p["role"] == "PARIS Owner":
+            assert p.get("write") and p.get("create") and p.get("delete") and p.get("read")
+
+
+def test_R2_sell_through_refuses_branch_staff_even_with_accounts_user():
+    src = (PKG / "paris_erp" / "report" / "paris_season_sell_through" / "paris_season_sell_through.py").read_text()
+    assert "STAFF_ROLES" in src and "PermissionError" in src
+
+
+def test_R2_f2_export_uses_form_dict_and_no_keyword_call():
+    """Frappe 16.60.2 frappe/desk/query_report.py: def export_query() takes no arguments and reads frappe.local.form_dict."""
+    src = (pathlib.Path(__file__).parent / "f2_runtime_attacks.py").read_text()
+    assert "form_dict" in src
+    assert "report_name=REPORT, file_format_type" not in src        # the old keyword call
+    assert 'export_query")()' in src
