@@ -503,7 +503,7 @@ def _psoa_pdf(customer, customer_name, company, period_from, period_to):
         _rollback_to("paris_stm_psoa")
         if getattr(frappe.local, "message_log", None):
             frappe.local.message_log = frappe.local.message_log[:n_msgs]
-        return None, f"ERPNext pages unavailable ({type(exc).__name__})"
+        return None, f"ERPNext pages unavailable ({type(exc).__name__}: {cstr(exc)[:70]})"
 
 
 def _render_pdf(ctx):
