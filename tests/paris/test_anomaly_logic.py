@@ -161,10 +161,10 @@ def test_outside_hours_and_midnight_window():
             {"doctype": "Sales Invoice", "name": "S3", "user": "Administrator", "branch": "WA", "at": T0.replace(hour=2)}]
     out = A.outside_hours(acts, 480, 1380)
     assert len(out) == 1 and out[0]["documents"] == [["Sales Invoice", "S1"]]
-    # a window that crosses midnight: 10:00 to 02:00
-    assert [d[1] for f in A.outside_hours(acts, 600, 120) for d in f["documents"]] == []
+    # a window that crosses midnight: 10:00 to 03:00 (02:00 is inside, 03:00 is not)
+    assert [d[1] for f in A.outside_hours(acts, 600, 180) for d in f["documents"]] == []
     late = [dict(acts[0], at=T0.replace(hour=3))]
-    assert A.outside_hours(late, 600, 120)
+    assert A.outside_hours(late, 600, 180)
 
 
 def test_keys_are_stable_and_change_with_the_facts():
