@@ -9,16 +9,20 @@ For each category (Item Group) and season (Item.paris_season) the curve gives, p
   opening        stock at the start of the period (every movement before it)
   received       purchases and stock receipts in the period (a purchase return lowers it)
   transfer_in    stock received from another branch;  transfer_out: stock sent to another branch
-  available      opening + received + transfer_in - transfer_out ("what the branch had to sell")
+  adjust_in / adjust_out   stock counts and other adjustments (a Stock Reconciliation, a Material Issue): pieces found / lost
+  available      opening + received + transfer_in - transfer_out + adjust_in - adjust_out ("what the branch had to sell"; stock loaded by a
+                 reconciliation in the period counts, Fable review finding 4)
   sales / returned / sold     units sold, units returned by customers, sold = sales - returned (never below 0)
   closing        stock at the end of the period
   share_sold     this size's part of the category's sales in that branch;  share_available: its part of what the branch had
   sell_through   sold / available
-  stockout_date  the first day in the period its stock ended at 0 after having had stock; days_out: days ending with 0 stock
-  others_sold_while_out   units of the OTHER sizes of the category sold in that branch on days this size started at 0: sales went on
+  stockout_date  the first day in the period a MODEL of this size ended at 0 after having had stock (also when it was received and sold out
+                 the same day); days_out: the most days one model of this size ended with 0 stock. Tracked per model and size, then added up.
+  others_sold_while_out   units of the OTHER sizes of the same model sold in that branch on days this model-size started at 0
   flag           "early_out" (ran out early: others_sold_while_out > 0), "leftover" (stock left and sell_through below the owner's ratio
                  times the category's sell_through), else ""
-  lost_estimate  sold per day in stock x days out (sales the stock-out probably cost); demand = sold + lost_estimate; demand_share
+  lost_estimate  per model-size: sold per day in stock x days out, CAPPED at the units it sold (a stock-out at most doubles the demand);
+                 demand = sold + lost_estimate; demand_share
 
 The balance is the running sum of the movements; a Stock Reconciliation SETS it (its qty_after_transaction). Movements after the period's
 end are ignored. No price, cost, value or margin is read or computed anywhere here (D-095 (2)).
@@ -52,7 +56,7 @@ LABELS_AR = {"title": "منحنى المقاسات لكل فرع", "branch": "ا
              "sell_through": "نسبة البيع", "stockout_date": "تاريخ النفاد", "closing": "الباقي", "early_out": "نفد مبكرا", "leftover": "زيادة",
              "split": "توزيع الفاتورة على الفروع", "approve": "موافقة", "kept": "يبقى في المخزن"}
 BASIS = ("size", "size_any_season", "category", "category_any_season", "equal")
-APPROVAL_PROBLEMS = ("NOT_AVAILABLE", "SZC_DONE", "SZC_STALE", "SZC_EMPTY", "SZC_STOCK")
+APPROVAL_PROBLEMS = ("NOT_AVAILABLE", "SZC_DONE", "SZC_STALE", "SZC_EMPTY", "SZC_SOURCE", "SZC_STOCK")
 
 # the owner's settings (PARIS Settings, permission level 1) and their defaults; a missing / blank row is the default
 DEFAULTS = {"szc_weeks": 12, "szc_min_per_branch": 2, "szc_leftover_ratio": 0.5}
@@ -103,6 +107,17 @@ def norm_settings(raw):
         out[f] = keywords(raw.get(f)) or keywords(TEXT_DEFAULTS[f])
     out["szc_excluded_branches"] = lines_of(raw.get("szc_excluded_branches"))
     return out
+
+
+def scalar_arg(v):
+    """A filter argument of a whitelisted call as plain text (Fable review finding 7): a JSON list or object would become a filter operator
+    (["like", "%"]), so anything but text or a number is refused (ValueError); blank is None."""
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        raise ValueError("a filter argument must be plain text")
+    v = str(v).strip()
+    return v or None
 
 
 # ---------------------------------------------------------------- size and colour
@@ -165,6 +180,23 @@ def classify(voucher_type, purpose, qty):
     return "adjust"
 
 
+def pending_pos_movements(pos_rows):
+    """Submitted POS Invoices write no stock ledger in ERPNext 16 until the POS closing consolidates them into a Sales Invoice (whose ledger
+    rows then count). Until then their lines are sales here (Fable review finding 8): rows {item_code, branch, date, seq, stock_qty,
+    consolidated_invoice, update_stock}; a consolidated line (its Sales Invoice is in the ledger) or one that moves no stock is dropped, so
+    nothing is counted twice. A return line has a negative quantity (a positive stock movement)."""
+    out = []
+    for r in pos_rows or []:
+        if str(r.get("consolidated_invoice") or "").strip() or not int(r.get("update_stock") or 0):
+            continue
+        q = float(r.get("stock_qty") or 0)
+        if not q:
+            continue
+        out.append({"item_code": r["item_code"], "branch": r["branch"], "date": r["date"], "seq": r.get("seq") or 0, "actual_qty": -q,
+                    "voucher_type": "POS Invoice", "purpose": None, "qty_after": None})
+    return out
+
+
 def as_date(v):
     if isinstance(v, date):
         return v
@@ -175,10 +207,30 @@ def _r(x, n=6):
     return round(float(x), n)
 
 
+def _new_state():
+    return {"opening": 0.0, "received": 0.0, "transfer_in": 0.0, "transfer_out": 0.0, "sales": 0.0, "returned": 0.0, "adjust_in": 0.0,
+            "adjust_out": 0.0, "bal": 0.0, "ever": False, "pos": False, "stockout_date": None, "days_out": 0, "days_in": 0, "while_out": 0.0}
+
+
+def lost_estimate(sold, days_in, days_out):
+    """The sales a stock-out probably cost (Fable review finding 1): the model-size's own daily rate while in stock times the days it was out,
+    CAPPED at the units it actually sold, so a stock-out can at most double its demand. A size received and sold out the same day counts one
+    day in stock. Example: 10 sold in 2 days, then 82 days empty: 10 / 2 x 82 = 410 uncapped, 10 capped (demand 20, not 420)."""
+    sold = max(0.0, float(sold))
+    if sold <= 0 or days_out <= 0:
+        return 0.0
+    return min(sold / (days_in or 1) * days_out, sold)
+
+
 def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, size_order=None):
     """rows: stock movements {item_code, branch, date, seq, actual_qty, voucher_type, purpose, qty_after}; items: {item_code: {group, season,
     size, colour, model}}. Returns the curve rows (see the module text), sorted by branch, category, season, size. chain=True: the branches
-    are added up into one CHAIN row set (a transfer between branches then is neither received nor sent: both legs show and cancel out)."""
+    are added up into one CHAIN row set (a transfer between branches then is neither received nor sent: both legs show and cancel out).
+
+    Stock-outs are tracked per MODEL and size (Fable review finding 3): model A size M that sold out shows on the size M row even while model B
+    size M sat unsold. "Other sizes kept selling" means the other sizes of the SAME model at that branch. A row adds its models up:
+    stockout_date = the first model's, days_out = the longest, days_in_stock = the longest a model of this size had stock, lost_estimate =
+    the sum of each model's (capped) estimate."""
     if dim not in DIMS:
         raise ValueError(f"unknown dimension {dim}")
     start, end = as_date(start), as_date(end)
@@ -193,15 +245,15 @@ def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, 
         q = float(r.get("actual_qty") or 0)
         evs.append((dt, r.get("seq") or 0, str(r["item_code"]), str(r["branch"]), q, r.get("voucher_type"), r.get("purpose"), r.get("qty_after")))
     evs.sort(key=lambda e: (e[0], e[1], e[2], e[3], e[4]))
-    gkey = {}          # (item, real branch) -> (shown branch, group, season, key)
+    fkey = {}          # (item, real branch) -> (shown branch, group, season, key, model)
     for e in evs:
         it = items[e[2]]
-        gkey[(e[2], e[3])] = (CHAIN if chain else e[3], str(it.get("group") or ""), str(it.get("season") or ""), key_of(it, dim))
-    keys = sorted(set(gkey.values()))
-    if not keys:
+        fkey[(e[2], e[3])] = (CHAIN if chain else e[3], str(it.get("group") or ""), str(it.get("season") or ""), key_of(it, dim),
+                              str(it.get("model") or e[2]))
+    fks = sorted(set(fkey.values()))
+    if not fks:
         return []
-    st = {k: {"opening": 0.0, "received": 0.0, "transfer_in": 0.0, "transfer_out": 0.0, "sales": 0.0, "returned": 0.0, "adjust": 0.0,
-              "bal": 0.0, "ever": False, "pos": False, "stockout_date": None, "days_out": 0, "days_in": 0, "while_out": 0.0} for k in keys}
+    st = {k: _new_state() for k in fks}
     item_bal = {}
 
     def accrue(n):
@@ -225,16 +277,20 @@ def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, 
             started = True
         if dt >= start:
             accrue((dt - cursor).days)
-            sold_today = {}
+            sold_today, model_today = {}, {}
             for e in by_day[dt]:
                 if classify(e[5], e[6], e[4]) == "sale":
-                    k = gkey[(e[2], e[3])]
+                    k = fkey[(e[2], e[3])]
                     sold_today[k] = sold_today.get(k, 0.0) - e[4]
-            for k, s in st.items():
-                if not s["pos"] and s["ever"]:
-                    s["while_out"] += sum(v for k2, v in sold_today.items() if k2 != k and k2[:3] == k[:3])
+                    m = k[:3] + (k[4],)
+                    model_today[m] = model_today.get(m, 0.0) - e[4]
+            if model_today:
+                for k, s in st.items():
+                    if not s["pos"] and s["ever"]:
+                        s["while_out"] += model_today.get(k[:3] + (k[4],), 0.0) - sold_today.get(k, 0.0)
+        touched = set()      # model-sizes that had stock at some moment of the day (finding 2: received and sold out the same day)
         for e in by_day[dt]:
-            k = gkey[(e[2], e[3])]
+            k = fkey[(e[2], e[3])]
             s = st[k]
             ib = item_bal.get((e[2], e[3]), 0.0)
             kind = classify(e[5], e[6], e[4])
@@ -244,6 +300,8 @@ def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, 
                 change = e[4]
             item_bal[(e[2], e[3])] = ib + change
             s["bal"] += change
+            if s["bal"] > 1e-9:
+                touched.add(k)
             if dt < start:
                 continue
             if kind == "sale":
@@ -256,19 +314,22 @@ def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, 
                 s["transfer_in"] += e[4]
             elif kind == "transfer_out":
                 s["transfer_out"] -= e[4]
+            elif change > 0:
+                s["adjust_in"] += change
             else:
-                s["adjust"] += change
-        for s in st.values():
+                s["adjust_out"] -= change
+        for k, s in st.items():
             now_pos = s["bal"] > 1e-9
+            had = s["pos"] or k in touched
             if dt >= start:
-                if s["pos"] and not now_pos and s["stockout_date"] is None:
+                if had and not now_pos and s["stockout_date"] is None:
                     s["stockout_date"] = dt
                 if now_pos:
                     s["days_in"] += 1
-                elif s["ever"] or now_pos:
+                elif s["ever"] or had:
                     s["days_out"] += 1
             s["pos"] = now_pos
-            s["ever"] = s["ever"] or now_pos
+            s["ever"] = s["ever"] or had or now_pos
         if dt >= start:
             cursor = dt + timedelta(days=1)
     if not started:
@@ -276,16 +337,29 @@ def curve(rows, items, start, end, dim="size", leftover_ratio=0.5, chain=False, 
             s["opening"] = s["bal"]
     if cursor <= end:
         accrue((end - cursor).days + 1)
-    out = []
-    for k in keys:
+    # one row per (branch, group, season, key): its models added up
+    SUMS = ("opening", "received", "transfer_in", "transfer_out", "sales", "returned", "adjust_in", "adjust_out", "bal", "while_out")
+    agg = {}
+    for k in fks:
         s = st[k]
+        a = agg.setdefault(k[:4], dict({f: 0.0 for f in SUMS}, lost=0.0, stockout_date=None, days_out=0, days_in=0))
+        for f in SUMS:
+            a[f] += s[f]
+        a["lost"] += lost_estimate(s["sales"] - s["returned"], s["days_in"], s["days_out"])
+        if s["stockout_date"] is not None and (a["stockout_date"] is None or s["stockout_date"] < a["stockout_date"]):
+            a["stockout_date"] = s["stockout_date"]
+        a["days_out"] = max(a["days_out"], s["days_out"])
+        a["days_in"] = max(a["days_in"], s["days_in"])
+    out = []
+    for k in sorted(agg):
+        s = agg[k]
         sold = max(0.0, s["sales"] - s["returned"])
-        available = s["opening"] + s["received"] + s["transfer_in"] - s["transfer_out"]
-        days_in = s["days_in"] or (1 if sold > 0 else 0)
-        lost = sold / days_in * s["days_out"] if days_in and sold > 0 else 0.0
+        available = s["opening"] + s["received"] + s["transfer_in"] - s["transfer_out"] + s["adjust_in"] - s["adjust_out"]
+        lost = s["lost"]
         out.append({"branch": k[0], "group": k[1], "season": k[2], "key": k[3], "opening": _r(s["opening"]), "received": _r(s["received"]),
-                    "transfer_in": _r(s["transfer_in"]), "transfer_out": _r(s["transfer_out"]), "available": _r(available), "sales": _r(s["sales"]),
-                    "returned": _r(s["returned"]), "sold": _r(sold), "adjust": _r(s["adjust"]), "closing": _r(s["bal"]),
+                    "transfer_in": _r(s["transfer_in"]), "transfer_out": _r(s["transfer_out"]), "adjust_in": _r(s["adjust_in"]),
+                    "adjust_out": _r(s["adjust_out"]), "adjust": _r(s["adjust_in"] - s["adjust_out"]), "available": _r(available),
+                    "sales": _r(s["sales"]), "returned": _r(s["returned"]), "sold": _r(sold), "closing": _r(s["bal"]),
                     "stockout_date": s["stockout_date"].isoformat() if isinstance(s["stockout_date"], date) else None,
                     "days_out": s["days_out"], "days_in_stock": s["days_in"], "others_sold_while_out": _r(s["while_out"]),
                     "lost_estimate": _r(lost, 2), "demand": _r(sold + lost, 2)})
@@ -407,18 +481,24 @@ def plan_split(receipt, lines, rows, branches, excluded=(), min_per_branch=1):
             if b != ln.get("warehouse"):
                 m = moves.setdefault((ln.get("warehouse"), b), {})
                 m[ln["item_code"]] = m.get(ln["item_code"], 0) + n
-    transfers = [{"from": s, "to": t, "items": [{"item_code": i, "qty": n} for i, n in sorted(items.items())]}
+    all_brs = set(branches)
+    transfers = [{"from": s, "to": t, "items": [{"item_code": i, "qty": n} for i, n in sorted(items.items())], "source_is_branch": s in all_brs}
                  for (s, t), items in sorted(moves.items(), key=lambda x: (str(x[0][0]), str(x[0][1])))]
+    # Fable review finding 5: D-075's make_draft_transfer drafts only from a BRANCH to a branch; a receipt into a central warehouse cannot
+    # be approved through it as it stands (a merge note for D-075: the receiving keeper, or a branch as the source)
+    notes = ["SZC_SOURCE_NOT_BRANCH"] if any(not t["source_is_branch"] for t in transfers) else []
     return {"receipt": receipt, "branches": brs, "excluded": sorted(set(excluded or ())), "min_per_branch": int(min_per_branch or 1),
-            "lines": out_lines, "transfers": transfers}
+            "lines": out_lines, "transfers": transfers, "notes": notes}
 
 
 def plan_hash(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
-def approval_problem(plan, client_hash, done, source_free, maker_available):
-    """Why a split cannot be approved now (APPROVAL_PROBLEMS), or None. source_free: {(source, item) or item: free stock}."""
+def approval_problem(plan, client_hash, done, source_free, maker_available, require_branch_source=False):
+    """Why a split cannot be approved now (APPROVAL_PROBLEMS), or None. source_free: {(source, item) or item: free stock}.
+    require_branch_source: refuse ([SZC_SOURCE]) a plan with a transfer whose source is not a branch, before any draft is made (D-075's
+    make_draft_transfer would refuse it with [TRANSFER_REFUSED] after the first drafts)."""
     if not maker_available:
         return "NOT_AVAILABLE"
     if done:
@@ -427,6 +507,8 @@ def approval_problem(plan, client_hash, done, source_free, maker_available):
         return "SZC_STALE"
     if not plan.get("transfers"):
         return "SZC_EMPTY"
+    if require_branch_source and any(t.get("source_is_branch") is not True for t in plan["transfers"]):
+        return "SZC_SOURCE"
     need = {}
     for t in plan["transfers"]:
         for it in t["items"]:

@@ -316,7 +316,8 @@ def test_plan_respects_excluded_branches_and_source():
              {"item_code": "M-BLK", "qty": 7, "warehouse": "CENTRAL", "group": "Shirts", "season": "Summer 2026", "size": "M"}]
     plan = L.plan_split("PR-1", lines, cur, ["W1", "W2", "W3"], excluded=[], min_per_branch=1)
     by = {ln["item_code"]: ln for ln in plan["lines"]}
-    assert by["S-BLK"]["alloc"] == {"W1": 9} and by["M-BLK"]["alloc"] == {"W1": 7}
+    # Fable review finding 1 (D-072 record): M-BLK was {"W1": 7} with W1's uncapped demand 42 : 2; capped it is 20 : 2, so 6 / 1
+    assert by["S-BLK"]["alloc"] == {"W1": 9} and by["M-BLK"]["alloc"] == {"W1": 6, "W2": 1}
     tot = {}
     for t in plan["transfers"]:
         assert t["from"] == "CENTRAL"
@@ -385,8 +386,10 @@ def test_approval_makes_one_draft_per_branch_through_d075_and_only_once():
     p = _plan()
     reg = Registry()
     made = L.run_approval(p, reg.make_draft_transfer, remarks="TEST")
-    assert [m["stock_entry"] for m in made] == ["SE-1"] and reg.drafts[0]["to"] == "W1"
-    assert sum(i["qty"] for i in reg.drafts[0]["items"]) == 16
+    # Fable review finding 1 (D-072 record): with the capped estimate W2 now gets 1 M-BLK, so the plan has two branches: still one
+    # draft per branch (was one draft of 16 pieces to W1)
+    assert [m["stock_entry"] for m in made] == ["SE-1", "SE-2"] and [x["to"] for x in reg.drafts] == ["W1", "W2"]
+    assert sum(i["qty"] for i in reg.drafts[0]["items"]) == 15 and sum(i["qty"] for i in reg.drafts[1]["items"]) == 1
     # recorded as done: a second approval (or one after the plan changed) is refused before any draft is made
     assert L.approval_problem(p, L.plan_hash(p), done=True, source_free={"S-BLK": 9, "M-BLK": 7}, maker_available=True) == "SZC_DONE"
 
@@ -551,7 +554,8 @@ def test_f6_f7_size_curve_wiring():
     src = (PKG / "size_curve.py").read_text()
     items_src = src.split("def _items")[1].split("\ndef ")[0]
     assert '"disabled": 0' not in items_src                          # disabled old-season items keep their history
-    assert "lft" in items_src and "rgt" in items_src                  # the Item Group tree
+    tree_src = src.split("def _group_tree")[1].split("\ndef ")[0]
+    assert "_group_tree(" in items_src and '"lft"' in tree_src and '"rgt"' in tree_src      # the Item Group tree
     assert "limit_start" in items_src                                  # paged, not refused at 5,000
     assert "scalar_arg" in src.split("def get_curve")[1]
     assert "tabPOS Invoice Item" in src and "consolidated_invoice" in src

@@ -6,6 +6,9 @@ Purchase Receipt (whole pieces, never more than received, the minimum per branch
 ([NOT_AVAILABLE]) on this base, which has no D-075 make_draft_transfer, and nothing written or moved; scope (cashier, plain user, non-owner
 System Manager, accounts manager by default: nothing; a branch manager: his branches only, never another branch or the chain, never the split;
 D-097 Grant / Ask / Block rules by the owner only); no cost / price / margin in any answer; owner-only settings; D-036 with an owner designated.
+Fable review (11 Dec): a separate group in W3 for a customer return, a cancelled invoice, a delivery note, a stock reconciliation, a stock-out
+per model, a same-day stock-out, the Item Group tree, paging, disabled items, list / dict arguments, the pending POS read; a Grant for a
+branch that is not his; D-036 Grants to Administrator / a non-accountant System Manager; the settings step-up and an impersonated owner.
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import secrets
@@ -140,7 +143,7 @@ def sell_return(si_name, item, qty, day):
     from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
     ret = make_sales_return(si_name)
     ret.set_posting_time, ret.posting_date, ret.posting_time, ret.due_date = 1, str(day), "15:00:00", str(day)
-    ret.items = [r for r in ret.items if r.item_code == item][:1]
+    ret.set("items", [r for r in ret.items if r.item_code == item][:1])
     ret.items[0].qty = -qty
     ret.insert(ignore_permissions=True)
     ret.submit()
