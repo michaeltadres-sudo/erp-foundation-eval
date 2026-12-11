@@ -50,9 +50,13 @@ jobs:
       - name: Save queue state
         if: always() && steps.q.outputs.ran == 'yes'
         run: |
-          git add agent/queue.json agent/spend.json
-          git commit -m "agent queue: state after run ${{ github.run_id }}" || exit 0
-          git pull --rebase -q origin main && git push origin HEAD:main
+          for i in 1 2 3 4 5; do
+            rm -rf /tmp/m; git fetch -q origin main && git worktree add -q /tmp/m origin/main
+            (cd /tmp/m && python ${{ github.workspace }}/agent/apply_delta.py /tmp/queue_delta.json && git add agent/queue.json agent/spend.json \
+              && git commit -qm "agent queue: state after run ${{ github.run_id }}" && git push -q origin HEAD:main) && exit 0
+            git worktree remove --force /tmp/m || true; sleep 7
+          done
+          exit 1
       - name: Chain the next run (queue keeps going until empty, blocked or daily cap)
         if: steps.q.outputs.ran == 'yes'
         env:

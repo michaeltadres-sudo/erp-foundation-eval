@@ -17,6 +17,7 @@ done_ids = {t["id"] for t in q["tasks"] if t["status"] == "done"}
 task = next((t for t in q["tasks"] if t["status"] == "pending" and t.get("after", t["id"]) in done_ids | {t["id"]}), None)
 if not task: print("Queue empty"); out("ran", "no"); sys.exit(0)
 br = task["branch"]
+inserted = None
 if task["id"].startswith("R"):
     import time
     for _ in range(15):  # D-092: wait up to 75 min for this branch's fast CI (paris-features, paris-erp, paris-pos-api); the 3 h paris-audit regression is not awaited (it runs before merge into paris-lab)
@@ -77,6 +78,9 @@ if ok and task["id"].startswith("R"):
             rev["model"] = "claude-sonnet-5-5"; fix["phase"] = rev["phase"] = ph
             i = next((k for k, t in enumerate(q["tasks"]) if k >= i and t.get("phase", 0) > ph and t["status"] == "pending"), len(q["tasks"]))
         q["tasks"][i:i] = [fix, rev]
+        inserted = {"items": [fix, rev], "before": q["tasks"][i+2]["id"] if i + 2 < len(q["tasks"]) else None}
         print(f"review verdict {verdict}: added {fix['id']} and {rev['id']}")
 json.dump(q, open(Q, "w"), ensure_ascii=False, indent=1); json.dump(spend, open(S, "w"), indent=1)
+# the save step re-applies only this run's change onto the newest main, so edits made meanwhile are never lost (no rebase conflicts)
+json.dump({"task": task, "inserted": inserted, "today": today, "cost": cost}, open("/tmp/queue_delta.json", "w"), ensure_ascii=False)
 out("ran", "yes"); out("branch", br); out("ci", ",".join(task["ci"]) if ok else "")
