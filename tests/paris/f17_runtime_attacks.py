@@ -223,7 +223,9 @@ def run():
     RATE = flt(frappe.db.get_value("Item Price", {"price_list": "TEST RETAIL", "item_code": ITEM}, "price_list_rate"))
     U = {"acc": make_user("acc", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]),
          "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]), "cashier": make_user("cash", ["PARIS Cashier"]), "plain": make_user("plain", []),
-         "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
+         "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"]),
+         # the proof's poster: an accountant who may also sell, buy and move stock (an Accounts Manager alone may not read Item here)
+         "poster": make_user("post", ["Accounts Manager", "Sales User", "Purchase User", "Stock User"])}
     PA = make_profile("A", WA, [U["cashier"], U["mgr_a"]], CUST)
     make_profile("B", wb, [U["mgr_b"]], CUST)
     frappe.db.commit()
@@ -409,9 +411,9 @@ def run():
     # ---------------------------------------------------------------- the proof: nothing posts in the closed month
     for fn in (si, pe, je, se):
         nm = fn.__name__
-        check(f"closed_month_{nm}_refused_accountant", lambda fn=fn: closed_refused(lambda: as_user(U["acc"], lambda: fn(PS))))
-        check(f"closed_month_{nm}_refused_last_day", lambda fn=fn: closed_refused(lambda: as_user(U["acc"], lambda: fn(prev))))
-        check(f"today_{nm}_accepted_positive", lambda fn=fn: made_then_dropped(fn, TODAY, U["acc"]))
+        check(f"closed_month_{nm}_refused_accountant", lambda fn=fn: closed_refused(lambda: as_user(U["poster"], lambda: fn(PS))))
+        check(f"closed_month_{nm}_refused_last_day", lambda fn=fn: closed_refused(lambda: as_user(U["poster"], lambda: fn(prev))))
+        check(f"today_{nm}_accepted_positive", lambda fn=fn: made_then_dropped(fn, TODAY, U["poster"]))
     check("closed_month_refused_administrator", lambda: closed_refused(lambda: je(PS)))
     check("closed_month_refused_owner", lambda: closed_refused(lambda: as_user(OWNER, lambda: pe(PS))))
     check("draft_from_before_cannot_be_submitted", lambda: closed_refused(lambda: frappe.get_doc("Journal Entry", J0).submit()))
@@ -431,7 +433,8 @@ def run():
     check("lock_rename_refused", lambda: (raises(lambda: frappe.rename_doc(AP, PER, f"TEST F17 RENAMED {TAG}", force=True))[0] and bool(frappe.db.exists(AP, PER)),
                                           raises(lambda: frappe.rename_doc(AP, PER, f"TEST F17 RENAMED {TAG}", force=True))[1]))
     check("lock_by_hand_refused", lambda: refused(lambda: frappe.get_doc({"doctype": AP, "period_name": f"{M.PREFIX}X 2001-01", "company": COMPANY,
-                                                                          "start_date": "2001-01-01", "end_date": "2001-01-31"}).insert(ignore_permissions=True),
+                                                                          "start_date": "2001-01-01", "end_date": "2001-01-31",
+                                                                          "closed_documents": [{"document_type": "Journal Entry", "closed": 1}]}).insert(ignore_permissions=True),
                                                   "MONTH_LOCK"))
     frappe.db.rollback()
     check("lock_unchanged", lambda: (frappe.db.get_value(AP, PER, ["disabled", "exempted_role"]) in ((0, None), (0, "")), str(frappe.db.get_value(AP, PER, ["disabled", "exempted_role"]))))
@@ -445,7 +448,7 @@ def run():
     frappe.db.commit()
     check("owner_reopens", lambda: (ro["status"] == "reopened" and not MC.is_locked(COMPANY, PS) and frappe.db.get_value(AP, PER, "disabled") == 1, str(ro)))
     check("reopen_logged", lambda: logs("month_reopened", PER) == 1)
-    check("reopened_month_accepts_posting", lambda: made_then_dropped(je, PS, U["acc"]))
+    check("reopened_month_accepts_posting", lambda: made_then_dropped(je, PS, U["poster"]))
     check("reopen_again_does_nothing", lambda: as_user(OWNER, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} reopens again")["status"] == "not_closed"))
     # closing again re-enables the same lock (never a second period)
     res2 = as_user(OWNER, lambda: MC.close_month(PM, COMPANY, waivers))
@@ -481,6 +484,7 @@ def run():
         audit_log.auth_method = am0
         check("still_open_after_refusals", lambda: not MC.is_locked(COMPANY, PS))
         r3 = as_user(OWN, lambda: MC.close_month(PM, COMPANY, waivers))
+        frappe.db.commit()                  # the refused posting below rolls back its own transaction
         check("owner_with_stepup_closes_positive", lambda: (r3["status"] == "closed" and MC.is_locked(COMPANY, PS), str(r3)))
         check("closed_month_refused_designated_owner", lambda: closed_refused(lambda: as_user(OWN, lambda: je(PS))))
         r4 = as_user(OWN, lambda: MC.reopen_month(PM, COMPANY, f"TEST F17 run {TAG} the owner reopens"))
