@@ -183,9 +183,9 @@ def run():
     C1 = r1["name"]
     check("manager_cheque_waits_for_an_accountant", lambda: (get(C1, "status") == "Pending Confirmation" and not get(C1, "payment_entry"), str(r1)))
     check("manager_cheque_touches_no_ledger", lambda: (abs(balance("Customer", cust) - bal0) < 0.01, f"{bal0} -> {balance('Customer', cust)}"))
-    check("manager_refused_other_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust, branch=wb)))
-    check("manager_refused_no_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust)))
-    check("manager_refused_issued_cheque", lambda: refused(lambda: reg(U["mgr_a"], direction="Issued", party=supp, branch=wa)))
+    check("manager_refused_other_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust, branch=wb), "NOT_ALLOWED"))
+    check("manager_refused_no_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust), "NOT_ALLOWED"))
+    check("manager_refused_issued_cheque", lambda: refused(lambda: reg(U["mgr_a"], direction="Issued", party=supp, branch=wa), "NOT_ALLOWED"))
     check("cashier_refused_register", lambda: refused(lambda: reg(U["cashier"], party=cust, branch=wa)))
     check("cashier_refused_read", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, C1))))
     check("cashier_refused_due_list", lambda: as_user(U["cashier"], lambda: refused(lambda: cheques.due_list())))
@@ -215,6 +215,13 @@ def run():
     C2 = reg(U["acc"], party=cust, branch=wa, amount=700, cheque_date=str(add_days(TODAY, 3)))["name"]
     check("accountant_cheque_confirmed_at_once", lambda: (get(C2, "status") == "In Hand" and bool(get(C2, "payment_entry")), get(C2, "status")))
     check("illegal_move_refused", lambda: raises(lambda: move(U["acc"], C1, "Pending Confirmation"), "BAD_MOVE"))
+    def junk_status():
+        junk = f"Paid {TAG} call 0100 now"
+        r = raises(lambda: move(U["mgr_a"], C1, junk), "BAD_PAYLOAD")
+        audit_log.flush_deferred()
+        leaked = frappe.get_all("PARIS Audit Log", filters={"reason": ["like", f"%{TAG} call%"]}, limit=1)
+        return r[0] and not leaked, r[1]
+    check("unknown_status_refused_before_any_log_or_alert", junk_status)
     # ---------------------------------------------------------------- locked fields, direct writes, delete
     check("amount_locked_for_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: frappe.client.set_value(DT, C1, "amount", 1), "CHEQUE_LOCKED")))
     check("party_locked_for_administrator", lambda: refused(lambda: frappe.client.set_value(DT, C1, "party", cust2), "CHEQUE_LOCKED"))
@@ -225,6 +232,24 @@ def run():
     check("rename_refused", lambda: (lambda r: (r[0] and frappe.db.exists(DT, C1) and not frappe.db.exists(DT, C1 + "-X"), r[1]))(raises(lambda: frappe.rename_doc(DT, C1, C1 + "-X"))))
     check("payment_entry_cancel_refused", lambda: refused(lambda: frappe.get_doc("Payment Entry", get(C1, "payment_entry")).cancel(), "CHEQUE_LEDGER"))
     check("payment_entry_still_submitted", lambda: frappe.db.get_value("Payment Entry", get(C1, "payment_entry"), "docstatus") == 1)
+    def pe_money_change():
+        pe = frappe.get_doc("Payment Entry", get(C1, "payment_entry"))
+        pe.paid_amount = flt(pe.paid_amount) + 1
+        return refused(lambda: cheques.guard_ledger(pe, "before_update_after_submit"), "CHEQUE_LEDGER")
+    check("payment_entry_money_change_after_submit_refused", pe_money_change)
+    def pe_party_account_change():
+        pe = frappe.get_doc("Payment Entry", get(C1, "payment_entry"))
+        pe.paid_to = BANK
+        return refused(lambda: cheques.guard_ledger(pe, "before_update_after_submit"), "CHEQUE_LEDGER")
+    check("payment_entry_account_change_after_submit_refused", pe_party_account_change)
+    def pe_reconcile_allowed():
+        # matching the entry to invoices (Payment Reconciliation) changes only the reference rows and totals, not the money
+        pe = frappe.get_doc("Payment Entry", get(C1, "payment_entry"))
+        pe.remarks = (pe.remarks or "") + " reconciled"
+        pe.unallocated_amount = 0
+        cheques.guard_ledger(pe, "before_update_after_submit")
+        return True, ""
+    check("payment_entry_reconciliation_shape_change_allowed", pe_reconcile_allowed)
     frappe.db.commit()
     # ---------------------------------------------------------------- deposit and clearing
     check("deposit", lambda: move(U["acc"], C1, "Deposited")["status"] == "Deposited")
@@ -257,7 +282,8 @@ def run():
         hit = [m for m in new if "شيك مرتجع" in (m.message or "")]
         return bool(hit) and all(m.status == "Pending" and not m.sales_invoice for m in hit), str([(m.name, m.status) for m in new])
     check("bounce_owner_whatsapp_queued_pending", bounce_whatsapp)
-    check("customer_flag_cannot_be_cleared_by_hand", lambda: as_user(U["acc"], lambda: raises(lambda: frappe.client.set_value("Customer", cust, "paris_bounced_cheques", 0), "CHEQUE_LOCKED")))
+    # Administrator (the strongest account; an accountant cannot write a Customer at all here)
+    check("customer_flag_cannot_be_cleared_by_hand", lambda: raises(lambda: frappe.client.set_value("Customer", cust, "paris_bounced_cheques", 0), "CHEQUE_LOCKED"))
     check("bounced_is_final", lambda: raises(lambda: move(U["acc"], C2, "Deposited"), "BAD_MOVE"))
     check("reversing_entry_cancel_refused", lambda: refused(lambda: frappe.get_doc("Journal Entry", get(C2, "reverse_journal")).cancel(), "CHEQUE_LEDGER"))
     frappe.db.commit()
@@ -266,7 +292,8 @@ def run():
     C3 = reg(U["acc"], direction="Issued", party=supp, amount=400, cheque_date=str(add_days(TODAY, 2)))["name"]
     def issued():
         pe = frappe.get_doc("Payment Entry", get(C3, "payment_entry"))
-        return pe.payment_type == "Pay" and pe.paid_from == ISS and abs(abs(balance("Supplier", supp) - sbal0) - 400) < 0.01, f"{pe.paid_from} {sbal0}->{balance('Supplier', supp)}"
+        # paying the supplier debits his account: the balance (debit - credit) goes UP by 400 (the sign is checked, Fable review)
+        return pe.payment_type == "Pay" and pe.paid_from == ISS and abs((balance("Supplier", supp) - sbal0) - 400) < 0.01, f"{pe.paid_from} {sbal0}->{balance('Supplier', supp)}"
     check("issued_cheque_pays_the_supplier_from_the_issued_account", issued)
     check("issued_cheque_cannot_be_deposited", lambda: raises(lambda: move(U["acc"], C3, "Deposited"), "BAD_MOVE"))
     # ---------------------------------------------------------------- the due list and the daily alerts
@@ -278,7 +305,7 @@ def run():
     check("due_list_accountant_sees_due_open_cheques", due_acc)
     check("due_list_manager_own_branch_only", lambda: as_user(U["mgr_a"], lambda: (lambda n: (C4 in n and C3 not in n, str(n)))({r["name"] for r in cheques.due_list()["rows"]})))
     check("due_list_other_manager_sees_none_of_a", lambda: as_user(U["mgr_b"], lambda: C4 not in {r["name"] for r in cheques.due_list()["rows"]}))
-    check("due_list_range_checked", lambda: as_user(U["acc"], lambda: raises(lambda: cheques.due_list(days=999))))
+    check("due_list_range_checked", lambda: as_user(U["acc"], lambda: raises(lambda: cheques.due_list(days=999), "BAD_PAYLOAD")))
     res = cheques.run_alerts(TODAY)
     check("alerts_mark_each_cheque_once", lambda: (bool(get(C3, "alerted_on")) and bool(get(C4, "alerted_on")) and res["cheques"] >= 2, str({k: res[k] for k in ("cheques", "owner_notified")})))
     check("alerts_owner_whatsapp_queued_pending", lambda: (lambda m: (bool(m) and m.status == "Pending" and "شيكات" in (m.message or ""), m and m.status))(
@@ -309,10 +336,48 @@ def run():
         s.limit_change_reason = f"TEST F10 run {TAG} out of range {secrets.token_hex(2)}"
         s.save(ignore_permissions=True)
     check("owner_days_out_of_range_refused", lambda: as_user(OWNER, lambda: raises(owner_bad_days, "BAD_PAYLOAD")))
+    # the owner changes the cheques account while a cheque is open: the cheque's later entries stay on the account it was posted to
+    C8 = reg(U["acc"], party=cust2, branch=wa, amount=640, cheque_date=str(add_days(TODAY, 5)))["name"]
+    move(U["acc"], C8, "Deposited")
+    COLL2 = make_account("Cheques Under Collection 2", parent[0])
+    def owner_changes_account():
+        s = frappe.get_single("PARIS Settings")
+        s.cheque_collection_account = COLL2
+        s.limit_change_reason = f"TEST F10 run {TAG} owner moves the cheques account {secrets.token_hex(2)}"
+        s.save(ignore_permissions=True)
+        return cheques.settings().collection == COLL2, cheques.settings().collection
+    check("owner_changes_the_cheques_account_with_a_reason", lambda: as_user(OWNER, owner_changes_account))
+    check("owner_settings_change_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"reference_doctype": "PARIS Settings",
+                                                                                                    "details": ["like", f"%{COLL2}%"]}, limit=1)))
+    def owner_change_without_new_reason():
+        s = frappe.get_single("PARIS Settings")
+        s.cheque_alert_days_ahead = 9
+        s.save(ignore_permissions=True)
+    check("owner_change_without_a_new_reason_refused", lambda: as_user(OWNER, lambda: raises(owner_change_without_new_reason, "REASON")))
+    frappe.db.commit()
+    def bounce_after_account_change():
+        c1_before, c2_before, cb = acc_balance(COLL), acc_balance(COLL2), balance("Customer", cust2)
+        r = move(U["acc"], C8, "Bounced", reason="TEST deposited cheque came back unpaid")
+        lines = frappe.get_all("Journal Entry Account", filters={"parent": r["reverse_journal"]}, fields=["account", "debit", "credit", "party"])
+        ok = (abs(c1_before - acc_balance(COLL) - 640) < 0.01 and abs(acc_balance(COLL2) - c2_before) < 0.01 and abs(balance("Customer", cust2) - cb - 640) < 0.01
+              and any(ln.account == COLL and abs(flt(ln.credit) - 640) < 0.01 for ln in lines) and any(ln.party == cust2 and abs(flt(ln.debit) - 640) < 0.01 for ln in lines))
+        return ok, f"COLL {c1_before}->{acc_balance(COLL)} COLL2 {c2_before}->{acc_balance(COLL2)} {[(ln.account, ln.debit, ln.credit) for ln in lines]}"
+    check("deposited_bounce_reverses_on_the_account_it_was_posted_to", bounce_after_account_change)
+    frappe.db.set_single_value("PARIS Settings", "cheque_collection_account", COLL, update_modified=False)
+    frappe.db.set_single_value("PARIS Settings", "cheque_alert_days_ahead", 7, update_modified=False)
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    frappe.db.commit()
     # ---------------------------------------------------------------- D-097: the owner's per-person rules
     check("non_owner_cannot_write_a_rule", lambda: refused(lambda: owner_rule(U["sysmgr"], U["mgr_a"], "CHQ-CONFIRM", "Grant")))
+    def sysmgr_rule_owner_only():
+        # the role table may already refuse; this calls the rule's own check, so the owner-only code itself is exercised
+        r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": U["mgr_a"], "action": "CHQ-CONFIRM", "decision": "Grant",
+                            "reason": f"TEST F10 rule attack for run {TAG}"})
+        r.flags.ignore_permissions = True
+        return as_user(U["sysmgr"], lambda: refused(lambda: r.insert(ignore_permissions=True), "OWNER_ONLY"))
+    check("rule_owner_only_even_past_the_role_table", sysmgr_rule_owner_only)
     check("manager_cannot_write_a_rule_for_himself", lambda: refused(lambda: owner_rule(U["mgr_a"], U["mgr_a"], "CHQ-CONFIRM", "Grant")))
-    check("no_rule_for_the_owner", lambda: raises(lambda: owner_rule(OWNER, OWNER, "CHQ-CONFIRM", "Block")))
+    check("no_rule_for_the_owner", lambda: raises(lambda: owner_rule(OWNER, OWNER, "CHQ-CONFIRM", "Block"), "needs no rule"))
     rules = []
     try:
         rules.append(owner_rule(OWNER, U["mgr_a"], "CHQ-CONFIRM", "Grant", branch=wa))
@@ -336,9 +401,22 @@ def run():
             check("rule_ask_alerts_the_owner", lambda: bool(frappe.get_all("Notification Log", filters={"for_user": OWNER, "subject": ["like", f"%{U['acc']}%CHQ-BOUNCE%"]}, limit=1)))
             check("rule_ask_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "permission_ask", "reference_name": C7}, limit=1)))
             check("rule_ask_cheque_unchanged", lambda: get(C7, "status") == "In Hand")
+            def ask_again_one_alert():
+                refused(lambda: move(U["acc"], C7, "Bounced", reason="TEST asking the owner a second time"), "ASK_OWNER")
+                refused(lambda: move(U["acc"], C7, "Bounced", reason="TEST and a third time, other words"), "ASK_OWNER")
+                PR.flush_asks()
+                n = frappe.get_all("Notification Log", filters={"for_user": OWNER, "subject": ["like", f"%{U['acc']} CHQ-BOUNCE {C7}%"]}, pluck="name")
+                return len(n) == 1, f"{len(n)} alerts"
+            check("rule_ask_repeated_raises_one_alert_an_hour", ask_again_one_alert)
+            check("rule_ask_owner_whatsapp_queued_pending", lambda: bool(frappe.get_all("PARIS WhatsApp Message", filters={"status": "Pending",
+                                                                          "message": ["like", f"%{U['acc']}%CHQ-BOUNCE%"]}, limit=1)))
         finally:
             frappe.flags.in_test = False
         check("expired_rule_counts_as_none", lambda: as_user(U["accu"], lambda: isinstance(cheques.due_list(), dict)))
+        rules.append(owner_rule(OWNER, U["acc"], "CHQ-CONFIRM", "Ask"))
+        frappe.db.commit()
+        check("register_without_confirm_right_stays_pending", lambda: (lambda r: (r["status"] == "Pending Confirmation" and not r["payment_entry"], str(r)))(
+            reg(U["acc"], party=cust2, amount=130)))
         check("rule_change_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "permission_rule", "reference_name": rules[0]}, limit=1)))
         check("rule_cannot_be_moved_to_another_person", lambda: raises(lambda: as_user(OWNER, lambda: frappe.client.set_value("PARIS Permission Rule", rules[0], "user", U["mgr_b"]))))
     finally:

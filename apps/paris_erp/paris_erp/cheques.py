@@ -38,7 +38,7 @@ ACTIONS = {
 }
 ACTION_OF = {"In Hand": "CHQ-CONFIRM", "Deposited": "CHQ-DEPOSIT", "Cleared": "CHQ-CLEAR", "Bounced": "CHQ-BOUNCE", "Returned": "CHQ-RETURN",
              "Cancelled": "CHQ-RETURN"}
-LOCKED = ("direction", "party_type", "party", "company", "branch", "cheque_no", "bank_name", "amount", "cheque_date", "received_on")
+LOCKED = ("direction", "party_type", "party", "party_name", "company", "branch", "cheque_no", "bank_name", "amount", "cheque_date", "received_on")
 CONTROLLED = ("status", "payment_entry", "clear_journal", "reverse_journal", "confirmed_by", "confirmed_on", "deposited_on", "cleared_on",
               "closed_on", "closed_reason", "bank_account", "alerted_on", "registered_by")
 SETTING_ACCOUNTS = ("cheque_collection_account", "cheque_issued_account")
@@ -90,13 +90,24 @@ def _account(setting, company):
 
 
 # ---------------------------------------------------------------- the document
+def before_validate(doc, method=None):
+    """Runs before Frappe checks the links: a new cheque gets its party type from its direction, and the fields only the cheque actions
+    write are wiped (a client cannot send a fake Payment Entry or status; it would otherwise fail the link check, or worse, pass it)."""
+    if _skip() or not doc.is_new():
+        return
+    doc.party_type = "Customer" if doc.direction == "Received" else "Supplier" if doc.direction == "Issued" else None
+    for f in CONTROLLED:
+        doc.set(f, None)
+
+
 def validate(doc, method=None):
     if _skip():
         return
     if doc.is_new():
         return _validate_new(doc)
     before = doc.get_doc_before_save() or frappe.get_doc(DT, doc.name)
-    changed = [f for f in LOCKED + CONTROLLED if cstr(doc.get(f)) != cstr(before.get(f)) and not _same_num(doc.get(f), before.get(f))]
+    # only the amount is compared as a number ("000123" and "123" are different cheque numbers)
+    changed = [f for f in LOCKED + CONTROLLED if cstr(doc.get(f)) != cstr(before.get(f)) and not (f == "amount" and _same_num(doc.get(f), before.get(f)))]
     locked = [f for f in changed if f in LOCKED]
     if locked or (changed and not doc.flags.get("paris_cheque")):
         from paris_erp import audit_log
@@ -134,6 +145,9 @@ def _validate_new(doc):
             _require("CHQ-REGISTER", _("Registering a cheque (another branch, no branch, or a cheque we issue)"), branch=doc.branch)
     if B.is_restricted(user) and (not doc.branch or doc.branch not in B.user_branches(user)):
         frappe.throw(_("[NOT_YOUR_BRANCH] A cheque of another branch."), frappe.PermissionError)          # branch isolation: never configurable
+    # two registrations of the same cheque at the same moment: the party row is locked, so the second one sees the first
+    frappe.db.sql("select `name` from `tabCustomer` where `name` = %(p)s for update" if doc.party_type == "Customer"
+                  else "select `name` from `tabSupplier` where `name` = %(p)s for update", {"p": doc.party})
     dup = frappe.db.get_value(DT, {"direction": doc.direction, "party": doc.party, "cheque_no": doc.cheque_no, "bank_name": doc.bank_name,
                                    "status": ["in", list(Q.OPEN) + ["Cleared"]]}, "name")
     if dup:
@@ -164,8 +178,8 @@ def before_rename(doc, old, new, merge=False):
 
 
 # ---------------------------------------------------------------- scope
-def _view_ok(user):
-    return _allowed("CHQ-VIEW", user)
+def _view_ok(user, branch=None):
+    return _allowed("CHQ-VIEW", user, branch)
 
 
 def q_cheque(user=None, doctype=None):
@@ -183,7 +197,7 @@ def q_cheque(user=None, doctype=None):
 
 def cheque_permission(doc, ptype=None, user=None, **kwargs):
     user = user or frappe.session.user
-    if not _view_ok(user):
+    if not _view_ok(user, doc.get("branch")):
         return False
     if not B.is_restricted(user):
         return True
@@ -230,10 +244,20 @@ def _post_payment(doc, today):
     return pe.name
 
 
+def _held_accounts(doc):
+    """The cheques account and the party account the cheque's own Payment Entry used: a later change of the owner's settings or of the
+    party's default account must not split one cheque across two accounts (Fable review 11 Dec)."""
+    if doc.payment_entry:
+        pe = frappe.db.get_value("Payment Entry", doc.payment_entry, ["paid_from", "paid_to"], as_dict=True)
+        if pe:
+            return (pe.paid_to, pe.paid_from) if doc.direction == "Received" else (pe.paid_from, pe.paid_to)
+    return _account("collection" if doc.direction == "Received" else "issued", doc.company), _party_account(doc)
+
+
 def _journal(doc, action, today, bank=None, remark=""):
-    held = _account("collection" if doc.direction == "Received" else "issued", doc.company)
+    held, party_acc = _held_accounts(doc)
     lines = Q.journal_lines(doc.direction, action, flt(doc.amount), collection=held, issued=held, bank=bank,
-                            party_account=_party_account(doc), party_type=doc.party_type, party=doc.party)
+                            party_account=party_acc, party_type=doc.party_type, party=doc.party)
     accounts = []
     for ln in lines:
         row = {"account": ln["account"], "debit_in_account_currency": ln["debit"], "credit_in_account_currency": ln["credit"]}
@@ -250,12 +274,31 @@ def _journal(doc, action, today, bank=None, remark=""):
     return je.name
 
 
+PE_MONEY = ("company", "payment_type", "party_type", "party", "paid_from", "paid_to", "paid_amount", "received_amount", "posting_date",
+            "reference_no", "reference_date", "docstatus")
+JE_MONEY = ("company", "posting_date", "cheque_no", "cheque_date", "docstatus")
+
+
+def _money_of(doc):
+    if doc.doctype == "Payment Entry":
+        return tuple(cstr(doc.get(f)) if f not in ("paid_amount", "received_amount") else round(flt(doc.get(f)), 2) for f in PE_MONEY)
+    rows = sorted((cstr(r.get("account")), round(flt(r.get("debit_in_account_currency")), 2), round(flt(r.get("credit_in_account_currency")), 2),
+                   cstr(r.get("party_type")), cstr(r.get("party"))) for r in doc.get("accounts") or [])
+    return tuple(cstr(doc.get(f)) for f in JE_MONEY) + tuple(rows)
+
+
 def guard_ledger(doc, method=None):
-    """The Payment Entry and Journal Entries of a cheque change only through the cheque (cancel, delete, change after submit: refused)."""
+    """The Payment Entry and Journal Entries of a cheque change only through the cheque (cancel, delete: refused). A change after submit is
+    refused only when it touches the money (party, accounts, amounts, dates, cheque no): matching the entry to invoices (Payment Reconciliation)
+    still works (Fable review 11 Dec)."""
     if _skip() or doc.flags.get("paris_cheque_ledger"):
         return
     linked = frappe.db.sql("select `name` from `tabPARIS Cheque` where %(n)s in (`payment_entry`, `clear_journal`, `reverse_journal`) limit 1",
                            {"n": doc.name}) if doc.name else None
+    if linked and method == "before_update_after_submit":
+        before = doc.get_doc_before_save() or frappe.get_doc(doc.doctype, doc.name)
+        if _money_of(before) == _money_of(doc):
+            return
     if linked:
         frappe.throw(_("[CHEQUE_LEDGER] This entry belongs to cheque {0}: change the cheque (bounce, return, cancel), not the entry.").format(linked[0][0]),
                      frappe.PermissionError, title=_("PARIS cheques"))
@@ -271,7 +314,9 @@ def register(direction: str, party: str, amount: float, cheque_no: str, bank_nam
                           "cheque_date": cheque_date, "branch": branch or None, "received_on": received_on or None, "company": company, "notes": notes})
     doc.flags.ignore_permissions = True          # the PARIS rules of _validate_new decide (D-097), not the doctype's role table
     doc.insert()
-    if _allowed("CHQ-REGISTER", frappe.session.user, doc.branch):
+    user = frappe.session.user
+    # confirmed at once only when the person may also confirm; otherwise it waits (an Ask or Block on CHQ-CONFIRM never undoes the registration)
+    if _allowed("CHQ-REGISTER", user, doc.branch) and _allowed("CHQ-CONFIRM", user, doc.branch):
         _move(doc.name, "In Hand", None, None)
     return frappe.db.get_value(DT, doc.name, ["name", "status", "payment_entry"], as_dict=True)
 
@@ -286,18 +331,21 @@ def set_status(name: str, status: str, reason: str | None = None, bank_account: 
 def _move(name, status, reason, bank_account):
     from paris_erp import audit_log
 
+    status = cstr(status).strip()
+    if status not in ACTION_OF:      # checked first: no unknown text reaches the log or the owner's alerts
+        frappe.throw(_("[BAD_PAYLOAD] Unknown cheque status."), frappe.ValidationError)
     frappe.db.sql("select `name` from `tabPARIS Cheque` where `name` = %(n)s for update", {"n": name})     # one move at a time
-    doc = frappe.get_doc(DT, name)
+    doc = frappe.get_doc(DT, name, for_update=True)        # the locking read is the one used (any isolation level)
     old = doc.status
-    _require(ACTION_OF.get(status, "CHQ-RETURN"), _("Changing a cheque to {0}").format(status), branch=doc.branch, name=name)
     if B.is_restricted(frappe.session.user) and (not doc.branch or doc.branch not in B.user_branches(frappe.session.user)):
         frappe.throw(_("[NOT_YOUR_BRANCH] A cheque of another branch."), frappe.PermissionError)
     if not Q.can_move(doc.direction, old, status):
         frappe.throw(_("[BAD_MOVE] A cheque cannot go from {0} to {1}.").format(old, status), frappe.ValidationError)
+    _require(ACTION_OF[status], _("Changing cheque {0} to {1}").format(name, status), branch=doc.branch, name=name)
     reason = cstr(reason).strip()
     if Q.needs_reason(status) and len(reason) < 10:
         frappe.throw(_("[REASON_REQUIRED] Give the reason (at least 10 characters)."), frappe.ValidationError)
-    if status == "In Hand" and frappe.session.user == doc.registered_by and not _allowed("CHQ-REGISTER"):
+    if status == "In Hand" and frappe.session.user == doc.registered_by and not _allowed("CHQ-REGISTER", None, doc.branch):
         frappe.throw(_("[FOUR_EYES] The person who registered a cheque does not confirm it."), frappe.PermissionError)
     today = clock.today()
     action = Q.ledger_action(old, status)
@@ -318,6 +366,9 @@ def _move(name, status, reason, bank_account):
     if status == "Deposited":
         doc.deposited_on = today
         if bank_account:
+            a = frappe.db.get_value("Account", bank_account, ["account_type", "company", "is_group"], as_dict=True)
+            if not a or a.is_group or a.account_type != "Bank" or a.company != doc.company or bank_account in (settings().collection, settings().issued):
+                frappe.throw(_("[BAD_PAYLOAD] Choose the real bank account of {0}.").format(doc.company), frappe.ValidationError)
             doc.bank_account = bank_account
     if status in Q.TERMINAL and status != "Cleared":
         doc.closed_on, doc.closed_reason = today, reason[:500]
@@ -334,15 +385,16 @@ def _move(name, status, reason, bank_account):
 
 
 def _flag_customer(doc, today, reason):
-    n = cint(frappe.db.get_value("Customer", doc.party, "paris_bounced_cheques")) + 1
-    frappe.db.set_value("Customer", doc.party, {"paris_bounced_cheques": n, "paris_last_bounced_on": today}, update_modified=False)
+    frappe.db.sql("update `tabCustomer` set `paris_bounced_cheques` = ifnull(`paris_bounced_cheques`, 0) + 1, `paris_last_bounced_on` = %(d)s "
+                  "where `name` = %(p)s", {"d": today, "p": doc.party})          # one statement: two bounces at once both count
+    n = cint(frappe.db.get_value("Customer", doc.party, "paris_bounced_cheques"))
     text = f"PARIS - شيك مرتجع: {doc.party_name or doc.party} - {flt(doc.amount):,.2f} - شيك {doc.cheque_no} {doc.bank_name} (المرة رقم {n})"
     owner_user = _owner_user()
     if owner_user:
         _notify(owner_user, f"Bounced cheque: {doc.party_name or doc.party} {flt(doc.amount):,.2f} (#{n})", doc.name)
     for u in _managers_of(doc.branch) if doc.branch else []:
         _notify(u, f"Bounced cheque in {doc.branch}: {doc.party_name or doc.party} {flt(doc.amount):,.2f}", doc.name)
-    _queue_owner_whatsapp(owner_user, text)
+    _safe_whatsapp(owner_user, text)          # a failed queue row never undoes the bounce
 
 
 def _flag(f, v):
@@ -390,7 +442,10 @@ def due_list(days: int | None = None):
 
         if blind.owner_only_figures(user):
             blind._closed(_("The cheques due across the whole chain"))
-    ahead = Q.days_ahead(days) if days not in (None, "") else settings().days_ahead
+    try:
+        ahead = Q.days_ahead(days) if days not in (None, "") else settings().days_ahead
+    except (TypeError, ValueError):
+        frappe.throw(_("[BAD_PAYLOAD] days must be between 0 and {0}.").format(Q.MAX_DAYS_AHEAD), frappe.ValidationError)
     today = clock.today()
     rows = Q.due(_open_rows(branches), today, ahead)
     for r in rows:
@@ -442,6 +497,16 @@ def _queue_owner_whatsapp(owner_user, text):
     return m.name
 
 
+def _safe_whatsapp(owner_user, text):
+    try:
+        frappe.db.savepoint("paris_cheque_whatsapp")
+        return _queue_owner_whatsapp(owner_user, text)
+    except Exception as exc:  # noqa: BLE001
+        frappe.db.rollback(save_point="paris_cheque_whatsapp")
+        frappe.log_error(title="paris_erp cheque whatsapp", message=cstr(exc)[:300])
+        return None
+
+
 def run_alerts(today=None):
     """Raises the alerts of the cheques due in the next N days that were not alerted yet (once per cheque). Idempotent."""
     today = getdate(today or clock.today())
@@ -450,8 +515,6 @@ def run_alerts(today=None):
     result = {"cheques": len(rows), "owner_notified": False, "managers_notified": [], "whatsapp": None}
     if not rows:
         return result
-    for r in rows:
-        frappe.db.set_value(DT, r["name"], "alerted_on", today, update_modified=False)
     owner_user = _owner_user()
     if owner_user:
         result["owner_notified"] = _notify(owner_user, f"Cheques due: {len(rows)} in the next {s.days_ahead} days", rows[0]["name"])
@@ -463,7 +526,11 @@ def run_alerts(today=None):
         for u in _managers_of(br):
             if _notify(u, f"Cheques due in {br}: {len(items)}", items[0]["name"]):
                 result["managers_notified"].append(u)
-    result["whatsapp"] = _queue_owner_whatsapp(owner_user, Q.owner_message(rows, today))
+    result["whatsapp"] = _safe_whatsapp(owner_user, Q.owner_message(rows, today, s.days_ahead))
+    # marked only once the owner's alert or message exists: a failed alert is raised again tomorrow
+    if result["owner_notified"] or result["whatsapp"]:
+        for r in rows:
+            frappe.db.set_value(DT, r["name"], "alerted_on", today, update_modified=False)
     return result
 
 

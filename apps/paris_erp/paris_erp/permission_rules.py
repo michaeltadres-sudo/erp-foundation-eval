@@ -25,8 +25,10 @@ DECISIONS = ("Grant", "Ask", "Block")
 def _rules(user, action):
     try:
         return frappe.get_all(DT, filters={"user": user, "action": action}, fields=["name", "decision", "branch", "valid_until", "user_creation"])
-    except Exception:  # noqa: BLE001  (the table does not exist yet: install / migrate)
-        return []
+    except Exception as exc:  # noqa: BLE001
+        if frappe.db.is_table_missing(exc):     # install / migrate only; any other error must not drop a Block or Ask rule to the default
+            return []
+        raise
 
 
 def _live(r, user):
@@ -64,7 +66,8 @@ def require(action, default_roles, what, branch=None, reference=None, user=None)
         # the refusal rolls the request's transaction back: the record and the owner's alert are written after it (deferred), never lost
         audit_log.defer("permission_ask", reference[0] if reference else None, reference[1] if reference else None, reason=what,
                         details={"action": action, "branch": branch, "user": user}, extra={"outcome": "refused"})
-        _queue_ask(f"{user} asks to: {what} ({action})")
+        # one alert per (person, action, document) within the hour, whatever the wording (the wording cannot bypass the limit)
+        _queue_ask(f"{user} asks to: {what} ({action})", key=f"{user} {action} {reference[1] if reference else (branch or '')}")
         frappe.throw(_("[ASK_OWNER] {0}: this needs the owner's approval; the request was sent to him.").format(what), frappe.PermissionError,
                      title=_("PARIS permissions"))
     audit_log.defer("permission_refused", reference[0] if reference else None, reference[1] if reference else None, reason=what,
@@ -73,14 +76,15 @@ def require(action, default_roles, what, branch=None, reference=None, user=None)
                  title=_("PARIS permissions"))
 
 
-def _queue_ask(text):
+def _queue_ask(text, key=None):
     if not getattr(frappe.local, "request", None) and not frappe.flags.in_test:
-        frappe.enqueue("paris_erp.permission_rules.alert_owner", queue="short", enqueue_after_commit=False, text=text)
+        frappe.enqueue("paris_erp.permission_rules.alert_owner", queue="short", enqueue_after_commit=False, text=text, key=key)
         return
     pend = getattr(frappe.local, "paris_permission_asks", None)
     if pend is None:
         pend = frappe.local.paris_permission_asks = []
-    pend.append(text)
+    if (text, key) not in pend:
+        pend.append((text, key))
 
 
 def flush_asks(response=None, request=None):
@@ -89,19 +93,20 @@ def flush_asks(response=None, request=None):
     if not pend:
         return
     frappe.local.paris_permission_asks = []
-    for text in pend[:20]:
-        alert_owner(text)
+    for item in pend[:20]:
+        text, key = item if isinstance(item, tuple) else (item, None)
+        alert_owner(text, key=key)
     try:
         frappe.db.commit()  # nosemgrep: the owner's alert of a refused request survives the refusal
     except Exception:  # noqa: BLE001
         frappe.db.rollback()
 
 
-def alert_owner(text):
+def alert_owner(text, key=None):
     from paris_erp.owner import owner_account
 
     owner = owner_account() or "Administrator"
-    subject = frappe.utils.escape_html(f"PARIS: {text}")[:140]
+    subject = frappe.utils.escape_html(f"PARIS permission request: {key}" if key else f"PARIS: {text}")[:140]
     if frappe.db.exists("Notification Log", {"for_user": owner, "subject": subject, "creation": [">", frappe.utils.add_to_date(None, hours=-1)]}):
         return          # the same request within the hour: one alert (repeated tries do not flood his phone)
     try:

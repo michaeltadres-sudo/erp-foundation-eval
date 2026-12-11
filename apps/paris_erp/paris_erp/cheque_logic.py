@@ -146,13 +146,14 @@ def to_alert(rows, today, ahead):
     return [r for r in due(rows, today, ahead) if not r.get("alerted_on")]
 
 
-def owner_message(rows, today):
+def owner_message(rows, today, ahead=None):
     """The owner's WhatsApp text (queued only, never sent here)."""
     rec = [r for r in rows if r.get("direction") == "Received"]
     iss = [r for r in rows if r.get("direction") == "Issued"]
     t_rec = sum(float(r.get("amount") or 0) for r in rec)
     t_iss = sum(float(r.get("amount") or 0) for r in iss)
-    text = (f"PARIS - شيكات مستحقة حتى {_date(today).isoformat()}\n"
+    until = _date(today) + _dt.timedelta(days=int(ahead)) if ahead is not None else _date(today)
+    text = (f"PARIS - شيكات مستحقة حتى {until.isoformat()}\n"
             f"شيكات واردة: {len(rec)} - الإجمالي: {t_rec:,.2f}\n"
             f"شيكات صادرة: {len(iss)} - الإجمالي: {t_iss:,.2f}")
     ordered = sorted(rows, key=lambda r: (_date(r.get("cheque_date")) or _dt.date.max, -float(r.get("amount") or 0)))

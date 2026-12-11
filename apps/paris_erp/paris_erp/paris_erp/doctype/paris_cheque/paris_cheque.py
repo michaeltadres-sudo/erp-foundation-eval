@@ -5,6 +5,9 @@ from paris_erp import cheques
 
 
 class PARISCheque(Document):
+    def before_validate(self):
+        cheques.before_validate(self)
+
     def validate(self):
         cheques.validate(self)
 
