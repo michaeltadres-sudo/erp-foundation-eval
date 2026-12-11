@@ -139,7 +139,7 @@ def run():
     from paris_erp import audit_log
     from paris_erp import clock
     from paris_erp import owner as OW
-    from paris_erp import permission_rules as PR
+    from paris_erp import permission_rules as PRM
     from paris_erp import supplier_watch as SW
     TODAY = clock.today()
     frappe.set_user("Administrator")
@@ -534,7 +534,7 @@ def run():
         frappe.flags.in_test = True
         try:
             check("ask_rule_refuses_and_says_so", lambda: as_user(U["acc2"], lambda: refused(lambda: SW.supplier_alerts(), "ASK_OWNER")))
-            PR.flush_asks()
+            PRM.flush_asks()
             check("ask_rule_alerts_the_owner", lambda: bool(frappe.get_all("Notification Log", filters={
                 "for_user": OWNER, "subject": ["like", f"%{U['acc2']} SUP-ALERT-VIEW%"]}, limit=1)))
         finally:
