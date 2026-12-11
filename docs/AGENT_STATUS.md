@@ -1,7 +1,7 @@
 # Agent status — OFF-1 (task T4, branch paris-off1)
 
-## Claim: proved by test (before the fix)
-`tests/paris/off1_runtime_attacks.py` checks A1–A3: a BR1 cashier calls `pos.bootstrap`. Before this change the code returned every enabled
+## Claim: the leak was proved at runtime on the base by `audit_pos` G07 (run 48461556096); the OFF-1 test never ran red (R4 F5/F7)
+`tests/paris/off1_runtime_attacks.py` checks A1–A3 (their first real result is green, after the fix; earlier runs stopped in the fixture): a BR1 cashier calls `pos.bootstrap`. Before this change the code returned every enabled
 customer with `mobile`, `loyalty_points`, `outstanding`, `credit_limit` (no limit, no scope, no check) — `pos.py` bootstrap built the list from
 `frappe.get_all("Customer")` + `_outstanding_all` + `_limits_all`. The same file asserts the fix (A1–A4 PASS only once the list is gone).
 CI result of the runtime file: read with `gh run list -b paris-off1` (workflow paris-features, job runtime; lines `CHECK off1 <name>=PASS|FAIL`).
@@ -47,3 +47,22 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - Close the Customer read/list/search routes for cashiers and the submit_invoice oracle. Make `r4_runtime_attacks.py` green without weakening it. Add HTTP attack tests for submit_invoice.
 - Update the six paris-pos-api tests and U14 with a lookup step (reason recorded). Fix ruff. Correct the "proved before the fix" wording.
 - Owner decision (D-097): a per-person capability for the customer lookup. `capabilities.py` NEVER_ROLES currently blocks PARIS Cashier.
+
+---
+# X4_1 — round 2 fix of R4 (11 Dec 2026)
+
+## Done (tests first: `tests/paris/x4_1_runtime_attacks.py`, F4 + new-customer path, in-process and HTTP; `r4_runtime_attacks.py` untouched)
+- F1–F3: new `paris_erp/customer_guard.py` + hooks (`permission_query_conditions` / `has_permission` for Customer). A till user (PARIS Cashier, not manager/owner/chain-wide)
+  lists no customer (list, reportview, search_link, /api/resource), and opens one document only for the POS Profile's walk-in customer, a customer he looked up by exact mobile,
+  or one he created in a sale. Create stays open. ERPNext core untouched. Credit limit of a looked-up customer stays visible (D-090 shows it at the till).
+- F4: `_build_and_submit` refuses an existing customer (by id or by phone match) not looked up: `CUSTOMER_NOT_SELECTED`, same answer for a missing id (no existence oracle); the
+  LOYALTY_BALANCE text of a not-looked-up customer (offline sync path only) carries no figures. `loyalty_balance` / `customer_balance` check the selection before existence (F7).
+- F6: ruff E402 (import moved to top of pos.py) and E702 fixed. F7: the off1 test prints honest PASS details; wording above corrected.
+- F5 (old tests changed, reason recorded in each): `pos_api_test.py` `api()` does the exact-mobile lookup first for submit_invoice/loyalty_balance/customer_balance on an existing customer
+  (P21, P22, P35, P37, P46, P50 and similar); P35's second part now reads the lookup instead of the bootstrap cache (bootstrap holds no customers). `pos_ui_e2e.py` U14 clicks "find" first. No expectation weakened.
+
+## Left / not verified here
+- I could not run anything locally (no pytest / ruff / site): read the results of paris-features and paris-pos-api with `gh run list -b paris-off1`.
+- `audit_pos.py`: tests there that sell to LOYAL_A/LOYAL_B/CRED by id (lines ~561–600, 1047–1070, 1549–1592, 1797) and the `"customer_missing"` case need the same lookup step; not changed (paris-audit runs per batch, D-093).
+- D-097 / F8 owner decision: a per-person capability (e.g. `POS-CUSTOMER-LOOKUP`, default allow for cashiers) needs the grant store; `capabilities.py` NEVER_ROLES blocks PARIS Cashier. Put to Michael.
+- Offline sync still lets through a not-looked-up customer id (a sale made before the 8 h grant expired); its refusals show no figures, but the Sync Issue for an over-limit credit holds them (managers only).

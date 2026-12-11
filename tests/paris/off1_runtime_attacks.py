@@ -87,7 +87,8 @@ try:
         si = frappe.get_doc({"doctype": "Sales Invoice", "customer": cust, "company": company, "set_posting_time": 1,
                              "posting_date": add_days(nowdate(), -days_old), "due_date": add_days(nowdate(), -due_days_ago),
                              "items": [{"item_code": item.name, "qty": 1, "rate": amount}]})
-        si.insert(ignore_permissions=True); si.submit()
+        si.insert(ignore_permissions=True)
+        si.submit()
         return si.name
 
     debt(CA, 100, 40, 10)
@@ -100,7 +101,10 @@ try:
         frappe.get_doc({"doctype": "Loyalty Point Entry", "loyalty_program": lp.name, "customer": c, "loyalty_points": pts, "purchase_amount": pts * 10,
                         "company": company, "posting_date": nowdate(), "expiry_date": add_days(nowdate(), 300),
                         "invoice_type": "Sales Invoice", "invoice": frappe.db.get_value("Sales Invoice", {"customer": c}, "name")}).insert(ignore_permissions=True)
-    cb = frappe.get_doc("Customer", CB); cb.append("credit_limits", {"company": company, "credit_limit": 5000}); cb.paris_credit_limit_reason = "OFF1 fixture: credit limit for the other branch customer"; cb.save(ignore_permissions=True)
+    cb = frappe.get_doc("Customer", CB)
+    cb.append("credit_limits", {"company": company, "credit_limit": 5000})
+    cb.paris_credit_limit_reason = "OFF1 fixture: credit limit for the other branch customer"
+    cb.save(ignore_permissions=True)
     frappe.db.commit()
     F["ok"] = True
 except Exception as e:  # noqa: BLE001
@@ -119,7 +123,8 @@ if F.get("ok"):
     rows = (boot or {}).get("customers") or []
     check("A1_bootstrap_has_no_customer_list", code == "ok" and not rows, f"code={code} customers_returned={len(rows)}")
     check("A2_bootstrap_has_no_mobile_of_any_customer", MA not in blob and MB not in blob, "mobile numbers present" if (MA in blob or MB in blob) else "")
-    check("A3_bootstrap_has_no_financial_fields", not any(k in blob for k in ('"outstanding"', '"credit_limit"', '"loyalty_points"')), "financial keys present")
+    check("A3_bootstrap_has_no_financial_fields", not any(k in blob for k in ('"outstanding"', '"credit_limit"', '"loyalty_points"')),
+          "financial keys present" if any(k in blob for k in ('"outstanding"', '"credit_limit"', '"loyalty_points"')) else "no financial keys")
     check("A4_bootstrap_still_serves_the_screen", code == "ok" and all(k in boot for k in ("items", "profile", "payment_modes")), code)
     frappe.set_user("Administrator")
 
@@ -160,7 +165,7 @@ if F.get("ok"):
         check("C1_partial_wildcard_name_and_list_searches_return_nothing", all(c == "BAD_PAYLOAD" for c in codes), codes)
         frappe.set_user(CASHIERS["c2"])
         check("C2_no_listing_function_returns_customers", not any(hasattr(pos, n) for n in ("search_customers", "list_customers", "customer_search")),
-              "a listing function exists")
+              "a listing function exists" if any(hasattr(pos, n) for n in ("search_customers", "list_customers", "customer_search")) else "no listing function")
 
         # enumeration: 40 distinct numbers in a row (one a real customer in the middle) -> blocked quickly, and a real number is then refused too
         frappe.set_user(CASHIERS["c3"])

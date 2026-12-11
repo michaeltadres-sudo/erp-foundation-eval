@@ -15,6 +15,8 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 
 from paris_erp import branch as B
+from paris_erp import customer_guard as CG
+from paris_erp import customer_lookup_logic as CL
 from paris_erp import pos_logic as L
 from paris_erp import reason as RQ
 from paris_erp.audit_log import log
@@ -374,10 +376,10 @@ def variant_grid(pos_profile: str, template: str):
 
 @frappe.whitelist(methods=["POST", "GET"])
 def loyalty_balance(customer: str):
+    _require_selected(customer)          # before any existence check: no unlogged "does this customer exist" oracle (R4 F7)
     if not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
     frappe.has_permission("Customer", "read", customer, throw=True)
-    _require_selected(customer)
     return _loyalty(customer)
 
 
@@ -417,9 +419,8 @@ def _limits_all(company):
 
 
 # ---------------------------------------------------------------- OFF-1 / D-090: one customer by exact mobile
-from paris_erp import customer_lookup_logic as CL
 
-SELECTED_TTL = 8 * 3600
+SELECTED_TTL = CG.SELECTED_TTL
 COUNT_SCRIPT = """
 local n = redis.call('INCR', KEYS[1])
 if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -428,14 +429,17 @@ return n
 
 
 def _selected_key(customer):
-    return frappe.cache.make_key(f"paris_pos_selected:{frappe.session.user}:{customer}")
+    return CG.selected_key(customer)
+
+
+def _is_known(customer, profile_customer=None):
+    """The profile's walk-in customer, or a customer THIS user found by exact mobile / created in a sale."""
+    return bool(customer) and (customer == profile_customer or CG.is_granted(customer))
 
 
 def _require_selected(customer, pos_profile=None):
     """Customer-keyed reads answer only for the profile's walk-in customer or a customer THIS user found by exact mobile (no id guessing)."""
-    if pos_profile and customer == frappe.db.get_value("POS Profile", pos_profile, "customer"):
-        return
-    if not frappe.cache.get(_selected_key(customer)):
+    if not _is_known(customer, frappe.db.get_value("POS Profile", pos_profile, "customer") if pos_profile else None):
         fail("CUSTOMER_NOT_SELECTED", "find the customer by exact mobile number first")
 
 
@@ -488,9 +492,9 @@ def customer_balance(customer: str, pos_profile: str):
     from erpnext.selling.doctype.customer.customer import get_credit_limit, get_customer_outstanding
 
     company = _profile(pos_profile).company
+    _require_selected(customer, pos_profile)
     if not customer or not frappe.db.exists("Customer", customer):
         fail("BAD_PAYLOAD", f"customer {customer} does not exist")
-    _require_selected(customer, pos_profile)
     limit = flt(get_credit_limit(customer, company))
     outstanding = flt(get_customer_outstanding(customer, company))
     return {"customer": customer, "company": company, "outstanding": flt(outstanding, 2), "credit_limit": flt(limit, 2),
@@ -503,9 +507,7 @@ def _resolve_customer(profile, data, phone, name, create=True):
     else the profile's walk-in customer. A new customer has NO credit limit (owner decision 28 Nov / finding 7):
     credit starts only after a manager sets a limit."""
     if data.get("customer"):
-        if not frappe.db.exists("Customer", data["customer"]):
-            fail("BAD_PAYLOAD", f"customer {data['customer']} does not exist")
-        return data["customer"]
+        return data["customer"]          # existence / lookup rule: _build_and_submit (_require_known), one answer for "missing" and "not looked up"
     if phone:
         found = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name")
         if found:
@@ -517,6 +519,7 @@ def _resolve_customer(profile, data, phone, name, create=True):
                                   "territory": base.get("territory") or frappe.db.get_value("Territory", {"is_group": 0}),
                                   "paris_mobile": phone, "mobile_no": phone})
             doc.insert()                       # with the cashier's own Customer permission (Sales User)
+            CG.grant(doc.name)                 # he made this customer: he may read it in this sale
             return doc.name
     return profile.customer
 
@@ -672,6 +675,14 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         fail("INSUFFICIENT_STOCK", "; ".join(short))
 
     customer = _resolve_customer(profile, data, phone, name)
+    # R4 F4: an existing customer other than the walk-in must have been found by exact mobile (customer_lookup: logged, rate-limited). A missing id and
+    # a not-looked-up id give the same answer. The offline sync path (sales made before the lookup grant could expire) is let through, but its
+    # refusal texts below carry no figure of the customer.
+    known = _is_known(customer, profile.customer)
+    if not known and not from_sync:
+        fail("CUSTOMER_NOT_SELECTED", "find the customer by exact mobile number first")
+    if not known and not frappe.db.exists("Customer", customer):
+        fail("BAD_PAYLOAD", "customer does not exist")
 
     payments = []
     for p in _rows(data.get("payments"), "payments"):
@@ -686,11 +697,11 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     loyalty = None
     if redeem_points:
         if not cust_lp:
-            fail("LOYALTY_BALANCE", f"customer {customer} has no loyalty program")
+            fail("LOYALTY_BALANCE", "this customer has no loyalty program")
         loyalty = _loyalty(customer, profile.company)
         live = _locked_points(customer, cust_lp, profile.company)
         if redeem_points < 0 or redeem_points > live:
-            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {live} available")
+            fail("LOYALTY_BALANCE", f"{redeem_points} points asked, {live} available" if known else "not enough loyalty points")
 
     gift_amount, card = 0.0, None
     if gift:

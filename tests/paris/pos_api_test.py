@@ -63,9 +63,37 @@ def new_uuid():
 
 
 # ---------------- REST helpers ----------------
+_LOOKED_UP = set()
+
+
+def lookup_first(sess, customer):
+    """OFF-1 / D-090 (old tests changed, reason: balance / loyalty / a sale for an existing customer now need the cashier to have found
+    the customer by exact mobile first; the test does what the screen does and expectations are unchanged). One lookup per customer
+    (the grant lasts 8 h); the lookup is rate limited, so a refusal waits out the minute and retries once."""
+    if not customer or customer == CUST or (id(sess), customer) in _LOOKED_UP:
+        return
+    mob = get_doc("Customer", customer).get("paris_mobile")
+    if not mob:
+        return
+    for attempt in (1, 2):
+        r = sess.post(f"{URL}/api/method/{API}customer_lookup", data={"pos_profile": PROFILE, "mobile": mob}, timeout=300)
+        if r.status_code < 400:
+            _LOOKED_UP.add((id(sess), customer))
+            return
+        if "RATE_LIMIT" in r.text and attempt == 1:
+            time.sleep(62)
+            continue
+        return
+
+
 def api(method, sess=None, **data):
     """Call a paris_erp.api.pos method (as the cashier unless sess is given). (ok, message) or (False, CODE)."""
     sess = sess or C
+    if method in ("submit_invoice", "loyalty_balance", "customer_balance") and not data.pop("no_lookup", False):
+        pl = data.get("payload")
+        cust = data.get("customer") or (pl.get("customer") if isinstance(pl, dict) else None)
+        lookup_first(sess, cust)
+    data.pop("no_lookup", None)
     payload = {k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in data.items() if v is not None}
     r = sess.post(f"{URL}/api/method/{API}{method}", data=payload, timeout=900)
     if r.status_code < 400:
@@ -809,12 +837,15 @@ def P35_customer_balance_endpoint_and_cache():
     if not cust:
         return R.check("P35_customer_balance_endpoint_and_cache", "(P10 failed: no credit customer)", "balance")
     ok, b = api("customer_balance", customer=cust, pos_profile=PROFILE)
+    # OFF-1 / D-090 (old expectation changed, reason: bootstrap no longer caches customers, so the cached row is replaced by the exact-mobile
+    # lookup: same outstanding; the credit limit stays only in customer_balance; bootstrap must hold no customer at all)
     ok2, boot = api("bootstrap", pos_profile=PROFILE)
-    row = next((c for c in boot["customers"] if c["customer"] == cust), {}) if ok2 else {}
+    mob = get_doc("Customer", cust).get("paris_mobile")
+    ok3, lk = api("customer_lookup", pos_profile=PROFILE, mobile=mob)
     R.check("P35_customer_balance_endpoint_and_cache",
             ((b["outstanding"], b["credit_limit"], b["available_credit"], bool(b["balance_as_of"])) if ok else b,
-             (row.get("outstanding"), row.get("credit_limit"), bool(row.get("balance_as_of"))) if ok2 else boot),
-            ((float(unpaid), float(MANAGER_LIMIT), float(MANAGER_LIMIT - unpaid), True), (float(unpaid), float(MANAGER_LIMIT), True)))
+             (len(boot["customers"]), lk.get("outstanding"), "credit_limit" in lk) if ok2 and ok3 else (boot, lk)),
+            ((float(unpaid), float(MANAGER_LIMIT), float(MANAGER_LIMIT - unpaid), True), (0, float(unpaid), False)))
 
 
 @test
