@@ -60,10 +60,36 @@ def is_required(setting):
     return True if setting is None or setting == "" else bool(int(setting))
 
 
-def check_lines(rows, required):
+def required_from_singles(rows):
+    """B2 (RF1): `rows` is the result of `select value from tabSingles ...`. No row, NULL or empty = never stored = mandatory (D-079); Frappe's cast would read it as 0."""
+    if not rows or rows[0][0] in (None, ""):
+        return True
+    return bool(int(rows[0][0]))
+
+
+def check_lines(rows, required, disabled=()):
     miss = missing_rows(rows) if required else []
     if miss:
         raise ValueError("Season is required on every purchase line; missing on row(s) " + ", ".join(str(i) for i in miss))
+    bad = [str(r.get("idx")) for r in rows if not _blank(r.get("paris_season")) and r.get("paris_season") in set(disabled)]
+    if bad:
+        raise ValueError("The season of row(s) " + ", ".join(bad) + " is disabled")
+
+
+def item_season_updates(lines, item_seasons):
+    """M3 (RF1): the season typed on a purchase line becomes the item's season when the item has none (the first line of an item wins).
+    Returns ({item: season}, [(item, season_now_on_item, other_line_season)]); a different season is a conflict to report, never an overwrite."""
+    upd, conflicts = {}, []
+    for r in lines:
+        it, se = r.get("item_code"), r.get("paris_season")
+        if not it or _blank(se):
+            continue
+        cur = item_seasons.get(it) if not _blank(item_seasons.get(it)) else upd.get(it)
+        if _blank(cur):
+            upd[it] = se
+        elif cur != se:
+            conflicts.append((it, cur, se))
+    return upd, conflicts
 
 
 def sell_through(sold, stock):

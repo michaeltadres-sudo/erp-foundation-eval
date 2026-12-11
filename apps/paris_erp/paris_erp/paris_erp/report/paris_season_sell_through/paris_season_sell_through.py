@@ -2,6 +2,7 @@
 Stock value (a cost) is a column only for users who see cost (PUR-VIEW, cost_guard.sees_cost); the report's roles exclude branch staff."""
 import frappe
 
+from paris_erp import branch
 from paris_erp import season_logic as L
 from paris_erp.cost_guard import sees_cost
 
@@ -9,7 +10,9 @@ from paris_erp.cost_guard import sees_cost
 def execute(filters=None):
     filters = filters or {}
     cost = sees_cost()
-    frappe.only_for(("System Manager", "Accounts Manager", "Accounts User", "Purchase Manager", "Purchase User", "Stock Manager"))
+    frappe.only_for(("System Manager", "Accounts Manager", "Accounts User"))
+    if branch.is_restricted():        # M4 (RF1): the raw SQL below ignores branch scope, so only chain-wide users run it
+        frappe.throw("Not permitted", frappe.PermissionError)
     cond, args = "", {}
     if filters.get("season"):
         cond += " and i.paris_season = %(season)s"

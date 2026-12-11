@@ -33,7 +33,8 @@ def validate_season(doc, method=None):
 
 
 def required():
-    return L.is_required(frappe.db.get_single_value(SETTINGS, "season_required"))
+    """B2 (RF1): read the stored row itself; Frappe's single-value getter casts a missing Check to 0, which would switch the owner's rule off."""
+    return L.required_from_singles(frappe.db.sql("select value from `tabSingles` where doctype=%s and field='season_required'", (SETTINGS,)))
 
 
 def _item_seasons(rows):
@@ -46,17 +47,29 @@ def _item_seasons(rows):
 def validate_purchase_lines(doc, method=None):
     """Default an empty line season from the item (a typed one is kept)."""
     seasons = _item_seasons(doc.items)
-    for r in doc.items:
-        if not (r.get("paris_season") or "").strip() and seasons.get(r.item_code):
-            r.paris_season = seasons[r.item_code]
+    rows = [{"item_code": r.item_code, "paris_season": r.get("paris_season")} for r in doc.items]
+    L.apply_defaults(rows, seasons)                                  # m3: the tested helper is the one that runs
+    for r, d in zip(doc.items, rows):
+        if d["paris_season"] != r.get("paris_season"):
+            r.paris_season = d["paris_season"]
 
 
 def before_submit_purchase_lines(doc, method=None):
     """D-079: no purchase invoice / receipt is submitted with a line without a season."""
     try:
-        L.check_lines([{"idx": r.idx, "item_code": r.item_code, "paris_season": r.get("paris_season")} for r in doc.items], required())
+        disabled = set(frappe.get_all(SEASON, filters={"enabled": 0}, pluck="name"))      # m2
+        L.check_lines([{"idx": r.idx, "item_code": r.item_code, "paris_season": r.get("paris_season")} for r in doc.items], required(), disabled)
     except ValueError as e:
         frappe.throw(_(str(e)))
+
+
+def on_submit_purchase_lines(doc, method=None):
+    """M3 (RF1): a season typed on a line reaches the item when the item has none; a different season is only logged as a comment on the document, never overwritten."""
+    upd, conflicts = L.item_season_updates([{"item_code": r.item_code, "paris_season": r.get("paris_season")} for r in doc.items], _item_seasons(doc.items))
+    for item, season in upd.items():
+        frappe.db.set_value("Item", item, "paris_season", season, update_modified=False)
+    if conflicts:
+        doc.add_comment("Comment", "Season differs from the item's season (item kept): " + "; ".join(f"{i}: item {a}, line {b}" for i, a, b in conflicts))
 
 
 def guard_item_season(doc, method=None):

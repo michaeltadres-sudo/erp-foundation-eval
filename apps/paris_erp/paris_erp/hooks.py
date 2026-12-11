@@ -149,7 +149,9 @@ for _dt in ("Purchase Invoice", "Purchase Receipt"):
     doc_events.setdefault(_dt, {})
     doc_events[_dt]["validate"] = ["paris_erp.season.validate_purchase_lines"] + _as_list(doc_events[_dt].get("validate"))
     doc_events[_dt]["before_submit"] = _as_list(doc_events[_dt].get("before_submit")) + ["paris_erp.season.before_submit_purchase_lines"]
-doc_events.setdefault("Item", {})["validate"] = _as_list(doc_events["Item"].get("validate")) + ["paris_erp.season.guard_item_season"]
+    doc_events[_dt]["on_submit"] = _as_list(doc_events[_dt].get("on_submit")) + ["paris_erp.season.on_submit_purchase_lines"]
+doc_events.setdefault("Item", {})
+doc_events["Item"]["validate"] = _as_list(doc_events["Item"].get("validate")) + ["paris_erp.season.guard_item_season"]
 has_permission["PARIS Season"] = "paris_erp.season.has_permission"
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).

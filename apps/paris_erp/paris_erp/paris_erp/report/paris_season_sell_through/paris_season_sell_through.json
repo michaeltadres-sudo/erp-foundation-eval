@@ -16,15 +16,6 @@
   },
   {
    "role": "Accounts User"
-  },
-  {
-   "role": "Purchase Manager"
-  },
-  {
-   "role": "Purchase User"
-  },
-  {
-   "role": "Stock Manager"
   }
  ]
 }
