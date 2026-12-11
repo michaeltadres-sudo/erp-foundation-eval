@@ -23,6 +23,9 @@ CAPABILITIES = {
     "STK-VIEW": "view stock records (and stock valuation)",
     "STK-SHARE": "share a stock record read-only",
     "STK-EXPORT": "export stock records",
+    "BKP-VIEW": "read the backup status card",
+    "BKP-SETTINGS": "change the backup settings (time, retention, target, keys)",
+    "BKP-DOWNLOAD": "download an (encrypted) backup",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",

@@ -65,8 +65,10 @@ LABELS = {
     "emergency_approver": "Emergency approver changed",
     "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
     "integrity_restored": "PARIS protection found changed and restored",
+    "backup_download": "A backup file was downloaded",
+    "backup_alert": "BACKUP problem (failed, late, drill failed or settings change refused)",
 }
-URGENT = ("config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
+URGENT = ("backup_alert", "config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
 
 
 def is_reader(user=None):

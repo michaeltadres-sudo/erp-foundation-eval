@@ -106,7 +106,8 @@ auth_hooks = ["paris_erp.blind.after_auth"]
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
                              "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled", "paris_erp.emergency.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
-                             "5 0 * * *": ["paris_erp.branch.expire_authorities"]}}       # D-058: branch authorities expire by themselves
+                             "5 0 * * *": ["paris_erp.branch.expire_authorities"],
+                             "*/15 * * * *": ["paris_erp.backup.scheduled"]}}       # D-087 B1: the daily encrypted backup, the monthly restore drill, the lateness check       # D-058: branch authorities expire by themselves
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -151,6 +152,9 @@ permission_query_conditions["Item Price"] = "paris_erp.cost_guard.q_item_price"
 has_permission["Item Price"] = "paris_erp.cost_guard.item_price_permission"
 permission_query_conditions["PARIS Owner Recovery"] = "paris_erp.recovery.query_conditions"          # review C RC_R01: the owner's alone
 has_permission["PARIS Owner Recovery"] = "paris_erp.recovery.has_permission"
+for _bk in ("PARIS Backup Settings", "PARIS Backup Run"):          # D-087 B1: the backup records are the owner's alone
+    permission_query_conditions[_bk] = "paris_erp.backup.query_conditions"
+    has_permission[_bk] = "paris_erp.backup.has_permission"
 # D-057 NF-1: the capture tools (Recorder: nobody; RQ Job / Console Log / System Console: the owner) and the scrub of the logs a non-owner can read
 has_permission.update({dt: "paris_erp.capture_tools.no_permission" for dt in ("Recorder", "Recorder Query", "Recorder Suggested Index")})
 has_permission.update({dt: "paris_erp.capture_tools.owner_permission" for dt in ("RQ Job", "Console Log", "System Console")})

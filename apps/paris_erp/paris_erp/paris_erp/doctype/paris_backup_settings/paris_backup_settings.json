@@ -1,0 +1,112 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "run_time",
+  "keep_daily",
+  "keep_weekly",
+  "keep_monthly",
+  "target_type",
+  "target_path",
+  "drive_folder_id",
+  "owner_public_key",
+  "drill_enabled",
+  "drill_public_key",
+  "last_attempt_date",
+  "last_changed_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Daily backup enabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "run_time",
+   "fieldtype": "Data",
+   "label": "Backup time (Cairo, HH:MM)",
+   "default": "02:00"
+  },
+  {
+   "fieldname": "keep_daily",
+   "fieldtype": "Int",
+   "label": "Keep daily",
+   "default": "14"
+  },
+  {
+   "fieldname": "keep_weekly",
+   "fieldtype": "Int",
+   "label": "Keep weekly",
+   "default": "8"
+  },
+  {
+   "fieldname": "keep_monthly",
+   "fieldtype": "Int",
+   "label": "Keep monthly",
+   "default": "12"
+  },
+  {
+   "fieldname": "target_type",
+   "fieldtype": "Select",
+   "label": "Storage target",
+   "options": "Local\nGoogle Drive",
+   "default": "Local"
+  },
+  {
+   "fieldname": "target_path",
+   "fieldtype": "Data",
+   "label": "Local folder (server)"
+  },
+  {
+   "fieldname": "drive_folder_id",
+   "fieldtype": "Data",
+   "label": "Google Drive folder id"
+  },
+  {
+   "fieldname": "owner_public_key",
+   "fieldtype": "Small Text",
+   "label": "Owner public key (the private key is held by the owner only)"
+  },
+  {
+   "fieldname": "drill_enabled",
+   "fieldtype": "Check",
+   "label": "Monthly restore drill",
+   "default": "1"
+  },
+  {
+   "fieldname": "drill_public_key",
+   "fieldtype": "Small Text",
+   "label": "Drill public key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_attempt_date",
+   "fieldtype": "Date",
+   "label": "Last attempt date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_changed_by",
+   "fieldtype": "Data",
+   "label": "Last changed by",
+   "read_only": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Backup Settings",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "description": "D-087 (B1): owner-only; written by paris_erp.backup only. No desk role has any permission: the has_permission hook admits the designated owner (and Administrator held by him)."
+}
