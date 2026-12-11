@@ -130,7 +130,7 @@ def test_transfer_counted_as_received_by_the_other_branch():
 def test_size_that_ran_out_early_while_others_kept_selling():
     out = L.curve(scenario(), ITEMS, d(0), d(20))
     m = rows_by(out, "W1", "M")
-    assert m["stockout_date"] == d(5)
+    assert m["stockout_date"] == d(5).isoformat()
     assert m["days_out"] == 16                     # day 5 to day 20, end of day stock 0
     assert m["others_sold_while_out"] == 4         # S 3 and L 1 on day 10
     assert m["flag"] == "early_out"
@@ -143,13 +143,13 @@ def test_no_early_flag_when_nothing_else_sold_after_the_stockout():
     rows = [ev("S-BLK", "W1", 0, 2), ev("M-BLK", "W1", 0, 5), sale("S-BLK", "W1", 3, 2), sale("M-BLK", "W1", 3, 1)]
     out = L.curve(rows, ITEMS, d(0), d(10))
     s = rows_by(out, "W1", "S")
-    assert s["stockout_date"] == d(3) and s["others_sold_while_out"] == 0 and s["flag"] != "early_out"
+    assert s["stockout_date"] == d(3).isoformat() and s["others_sold_while_out"] == 0 and s["flag"] != "early_out"
 
 
 def test_sales_on_the_stockout_day_itself_do_not_count_as_while_out():
     rows = [ev("S-BLK", "W1", 0, 1), ev("M-BLK", "W1", 0, 5), sale("S-BLK", "W1", 2, 1), sale("M-BLK", "W1", 2, 2)]
     s = rows_by(L.curve(rows, ITEMS, d(0), d(5)), "W1", "S")
-    assert s["stockout_date"] == d(2) and s["others_sold_while_out"] == 0
+    assert s["stockout_date"] == d(2).isoformat() and s["others_sold_while_out"] == 0
 
 
 def test_size_left_over():
@@ -212,7 +212,7 @@ def test_stock_reconciliation_sets_the_balance():
     rows = [ev("S-BLK", "W1", 0, 5), sale("S-BLK", "W1", 1, 1),
             ev("S-BLK", "W1", 2, 0, "Stock Reconciliation", None, after=0), sale("M-BLK", "W1", 4, 0)]
     s = rows_by(L.curve(rows, ITEMS, d(0), d(5)), "W1", "S")
-    assert s["closing"] == 0 and s["adjust"] == -4 and s["stockout_date"] == d(2)
+    assert s["closing"] == 0 and s["adjust"] == -4 and s["stockout_date"] == d(2).isoformat()
 
 
 def test_qty_after_is_read_only_for_stock_reconciliation():
@@ -313,7 +313,8 @@ def test_plan_respects_excluded_branches_and_source():
     lines = [{"item_code": "S-BLK", "qty": 9, "warehouse": "CENTRAL", "group": "Shirts", "season": "Summer 2026", "size": "S"},
              {"item_code": "M-BLK", "qty": 7, "warehouse": "CENTRAL", "group": "Shirts", "season": "Summer 2026", "size": "M"}]
     plan = L.plan_split("PR-1", lines, cur, ["W1", "W2", "W3"], excluded=[], min_per_branch=1)
-    assert plan["lines"][0]["alloc"] == {"W1": 9}
+    by = {ln["item_code"]: ln for ln in plan["lines"]}
+    assert by["S-BLK"]["alloc"] == {"W1": 9} and by["M-BLK"]["alloc"] == {"W1": 7}
     tot = {}
     for t in plan["transfers"]:
         assert t["from"] == "CENTRAL"
@@ -322,7 +323,7 @@ def test_plan_respects_excluded_branches_and_source():
     assert tot == {"S-BLK": 9, "M-BLK": 7}
     plan = L.plan_split("PR-1", lines, cur, ["W1", "W2", "W3"], excluded=["W1"], min_per_branch=1)
     assert all("W1" not in ln["alloc"] for ln in plan["lines"])
-    assert plan["lines"][0]["alloc"] == {"W2": 9}            # equal / other branches only, never the excluded one
+    assert {ln["item_code"]: ln for ln in plan["lines"]}["S-BLK"]["alloc"] == {"W2": 9}            # equal / other branches only, never the excluded one
     assert all(t["to"] != "W1" for t in plan["transfers"])
 
 

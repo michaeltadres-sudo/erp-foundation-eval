@@ -17,7 +17,15 @@
   "access_guard_mode",
   "limit_change_reason",
   "stepup_required",
-  "season_required"
+  "season_required",
+  "szc_section",
+  "szc_weeks",
+  "szc_min_per_branch",
+  "szc_leftover_ratio",
+  "szc_column_break",
+  "szc_size_attributes",
+  "szc_colour_attributes",
+  "szc_excluded_branches"
  ],
  "fields": [
   {
@@ -122,6 +130,59 @@
    "default": "1",
    "permlevel": 1,
    "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "szc_section",
+   "fieldtype": "Section Break",
+   "label": "Size curve per branch (F23, D-085) / منحنى المقاسات لكل فرع",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "szc_weeks",
+   "fieldtype": "Int",
+   "label": "Weeks of sales looked at (no season chosen, and for the split) / عدد أسابيع المبيعات",
+   "default": "12",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_min_per_branch",
+   "fieldtype": "Int",
+   "label": "Minimum pieces per branch in a split / أقل عدد قطع للفرع في التوزيع",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_leftover_ratio",
+   "fieldtype": "Float",
+   "label": "Left over below (part of the category's sell-through, 0-1) / زيادة إذا قل البيع عن (نسبة من بيع الصنف)",
+   "default": "0.5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_size_attributes",
+   "fieldtype": "Small Text",
+   "label": "Words that mark the size attribute (one per line) / كلمات خاصية المقاس",
+   "permlevel": 1,
+   "description": "Empty = Size / مقاس"
+  },
+  {
+   "fieldname": "szc_colour_attributes",
+   "fieldtype": "Small Text",
+   "label": "Words that mark the colour attribute (one per line) / كلمات خاصية اللون",
+   "permlevel": 1,
+   "description": "Empty = Color / Colour / لون"
+  },
+  {
+   "fieldname": "szc_excluded_branches",
+   "fieldtype": "Small Text",
+   "label": "Branches left out of a split (one warehouse per line) / فروع مستبعدة من التوزيع",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
