@@ -29,7 +29,13 @@ def _info(msg):
 
 
 def _err(e):
-    return f"{type(e).__name__}: {str(e)[:220]}".replace("\n", " ")
+    msg = str(e)
+    if not msg.strip():          # a bare PermissionError keeps its reason in the message log: show it (diagnostics only, no check is loosened)
+        import traceback
+        log = [str(m.get("message") if isinstance(m, dict) else m) for m in (getattr(frappe.local, "message_log", None) or [])][-1:]
+        where = [f"{f.name}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)[-4:]]
+        msg = f"{' '.join(log)} at {' < '.join(reversed(where))}"
+    return f"{type(e).__name__}: {msg[:300]}".replace("\n", " ")
 
 
 def check(name, fn):

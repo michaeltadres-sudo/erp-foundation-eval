@@ -255,9 +255,16 @@ def _post_payment_now(doc, today):
     pe.reference_no, pe.reference_date = doc.cheque_no, doc.cheque_date
     pe.remarks = cstr(f"PARIS cheque {doc.name}: {doc.cheque_no} {doc.bank_name}")[:500]
     pe.setup_party_account_field()
-    currency = frappe.get_cached_value("Company", doc.company, "default_currency")
-    pe.party_account = party_acc                     # set, so ERPNext does not look it up again with its per-user Account check
-    pe.party_account_currency = pe.paid_from_account_currency = pe.paid_to_account_currency = currency
+    # Every account field ERPNext would fill through its whitelisted look-ups (get_party_account, get_account_details) is set here
+    # from the Account itself: those look-ups check that the session user may read the Account / the Payment Entry doctype, and the
+    # PARIS rules (F10, D-097) have already decided who may move this cheque.
+    company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    pe.party_account = party_acc
+    for side in ("paid_from", "paid_to"):
+        acc = frappe.get_cached_value("Account", pe.get(side), ["account_currency", "account_type"], as_dict=True) or {}
+        pe.set(f"{side}_account_currency", acc.get("account_currency") or company_currency)
+        pe.set(f"{side}_account_type", acc.get("account_type") or "")
+    pe.party_account_currency = pe.get("paid_from_account_currency" if doc.direction == "Received" else "paid_to_account_currency")
     pe.set_missing_values()
     pe.paid_amount = pe.received_amount = flt(doc.amount)
     pe.base_paid_amount = pe.base_received_amount = flt(doc.amount)
