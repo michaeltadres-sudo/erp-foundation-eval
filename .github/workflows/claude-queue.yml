@@ -1,4 +1,4 @@
-# D-076 (amended 10 Dec 2026): automatic agent queue every 2 hours, API credit, test branches only, daily cap 10 USD.
+# D-076 (amended 10 Dec 2026): automatic agent queue every 2 hours, API credit, test branches only, daily cap 30 USD (D-085).
 name: claude-queue
 on:
   schedule:

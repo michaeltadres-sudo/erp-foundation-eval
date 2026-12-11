@@ -1,6 +1,6 @@
 {
- "rules": "D-076 queue. Test branches (paris-*) and fake data only. Edited only by Michael or Claude on main. Daily cap 20 USD. A task that fails twice stops the queue.",
- "daily_cap_usd": 20,
+ "rules": "D-076 queue. Test branches (paris-*) and fake data only. Edited only by Michael or Claude on main. Daily cap 30 USD. A task that fails twice stops the queue.",
+ "daily_cap_usd": 30,
  "tasks": [
   {
    "id": "G1",
@@ -712,6 +712,202 @@
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F21 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF21.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F22",
+   "branch": "paris-f-auto-po",
+   "base": "paris-f-seasons",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 AUTOMATIC PURCHASE ORDER SUGGESTIONS. Weekly (owner day, default Wednesday) per supplier: suggested qty per item/size/colour from sales velocity over N weeks, current stock across branches, open POs and in-transit transfers, season, min/max and supplier lead time; dead stock (if F19 exists) is excluded. Output: draft Purchase Orders per supplier plus an Excel per supplier like Michael's current weekly order; the owner edits and approves; nothing is sent to suppliers automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF22",
+   "branch": "paris-f-auto-po",
+   "base": "paris-f-seasons",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F22 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF22.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F23",
+   "branch": "paris-f-size-curve",
+   "base": "paris-f-seasons",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 SIZE CURVE PER BRANCH. For each category/season, the share of sales per size (and colour) per branch vs what was received, showing sizes that run out early and sizes left over. Used as an input for purchase suggestions (F22 if present) and for distributing new goods between branches (suggested split of a new purchase receipt by branch). Read-only report + suggestion; owner approves any distribution as normal D-075 transfers.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF23",
+   "branch": "paris-f-size-curve",
+   "base": "paris-f-seasons",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F23 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF23.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F24",
+   "branch": "paris-f-margin",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 WEEKLY GROSS MARGIN. Gross margin (sales net of returns and discounts minus FIFO cost) per item, category, supplier, season, branch and salesperson, weekly and month-to-date vs last period; flags items sold at a loss or below an owner-set margin. Owner-only by default (purchase cost is sensitive: respect the RA-15 cost side-channel decisions; managers never see cost unless granted).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF24",
+   "branch": "paris-f-margin",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F24 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF24.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F25",
+   "branch": "paris-f-cash-handover",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 CASH HANDOVER FROM BRANCHES TO THE MAIN TREASURY. Every cash movement out of a branch (to the owner, the main treasury, a bank deposit, a courier) is a handover document: amount, from (branch cash, person), to (person/treasury), time; it is pending until the receiver confirms on his phone; differences are flagged and logged; a branch's cash balance only decreases on a confirmed handover. Daily list of unconfirmed handovers and their age. Attack tests: sender confirms on behalf of receiver, edit after confirmation, handover from another branch's cash.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF25",
+   "branch": "paris-f-cash-handover",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F25 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF25.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F26",
+   "branch": "paris-f-cashflow",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 30-DAY CASH FLOW FORECAST. Per company: expected outflows (supplier dues by payment terms, issued cheques F10 if present, payroll and advances, recurring expenses) vs expected inflows (customer dues and overdue collection rate F7, received cheques, average daily branch sales by weekday) for the next 30 days, day by day, with the lowest projected balance and a warning when it goes below an owner threshold. Owner-only. Read-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF26",
+   "branch": "paris-f-cashflow",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F26 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF26.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F27",
+   "branch": "paris-f-online-orders",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 ONLINE ORDERS (Instagram / Facebook / TikTok). Register an online order manually or from a simple order form (customer, phone, address/governorate, items/size/colour, channel, ad/campaign tag), reserve stock in a chosen branch, statuses new -> confirmed -> packed -> shipped (courier, tracking no.) -> delivered / returned / refused; cash-on-delivery collection per courier reconciled against the courier's settlement sheet (Excel upload, deterministic matching). Reports: orders and return rate by channel and campaign, unpaid COD by courier. No direct integration with Meta/TikTok APIs in this task.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF27",
+   "branch": "paris-f-online-orders",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F27 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF27.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
+  },
+  {
+   "id": "F28",
+   "branch": "paris-f-occasions",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "ci": [
+    "paris-audit.yml",
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "Feature (D-085 SEASONAL CUSTOMER CAMPAIGNS. Prepare (not send) occasion campaigns: Eid, Christmas, Easter, back-to-school, season launch, end-of-season sale, plus win-back for customers lapsed 4 weeks (DM-35) and birthdays if recorded. Segment customers by purchase history (categories, sizes, branch, spend), Arabic message templates the owner edits, optional discount code with limits; queue messages as pending only, respecting an opt-out flag per customer. Report after the occasion: customers reached vs bought.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push."
+  },
+  {
+   "id": "RF28",
+   "branch": "paris-f-occasions",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "task": "INDEPENDENT REVIEW (D-072) of feature F28 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF28.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push."
   }
  ]
 }
