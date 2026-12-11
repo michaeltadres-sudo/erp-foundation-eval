@@ -278,7 +278,9 @@ try:
     check("download_name_must_be_a_known_backup", raises(lambda: B.download_backup("../../etc/passwd"), frappe.ValidationError) and raises(lambda: B.download_backup("paris-x-20200101-000000"), frappe.ValidationError))
     # ---- RB1 M4 (D-097): an explicit grant of BKP-VIEW to someone else works through the same check (the grant store is not built: the grant is simulated at the one place it will live)
     import paris_erp.capabilities as CP
-    orig_granted = CP._granted
+    import paris_erp.audit_log as AL
+    orig_granted, orig_auth = CP._granted, AL.auth_method
+    AL.auth_method = lambda: "cookie"          # the grantee works in his own cookie session (a bench console session is never an explicit grantee's)
     CP._granted = lambda u, c, sc: u == CASHIER and c == "BKP-VIEW"
     frappe.set_user(CASHIER)
     granted_ok = not raises(lambda: B.status_card(), Exception)
@@ -291,10 +293,10 @@ try:
     frappe.set_user(CASHIER)
     check("M4_without_the_grant_the_person_is_refused_again", raises(lambda: B.status_card(), frappe.PermissionError))
     frappe.set_user("Administrator")
+    AL.auth_method = orig_auth
 
     # ---- RB1 M1: the owner in his own cookie session WITHOUT step-up is refused at all three entry points; with step-up he is allowed (the session kind and the step-up answer are
     # set at the two places has_capability reads them; a real browser/passkey step-up cannot run in CI)
-    import paris_erp.audit_log as AL
     import paris_erp.stepup as SU
     o_auth, o_needed = AL.auth_method, SU.needed
     AL.auth_method, SU.needed = (lambda: "cookie"), (lambda: True)
