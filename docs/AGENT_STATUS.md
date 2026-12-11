@@ -66,3 +66,20 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - `audit_pos.py`: tests there that sell to LOYAL_A/LOYAL_B/CRED by id (lines ~561–600, 1047–1070, 1549–1592, 1797) and the `"customer_missing"` case need the same lookup step; not changed (paris-audit runs per batch, D-093).
 - D-097 / F8 owner decision: a per-person capability (e.g. `POS-CUSTOMER-LOOKUP`, default allow for cashiers) needs the grant store; `capabilities.py` NEVER_ROLES blocks PARIS Cashier. Put to Michael.
 - Offline sync still lets through a not-looked-up customer id (a sale made before the 8 h grant expired); its refusals show no figures, but the Sync Issue for an over-limit credit holds them (managers only).
+
+---
+# R4r1 — independent re-review of OFF-1 round 2 (11 Dec 2026): verdict **FAIL** (docs/reviews/R4_off1_r1.md)
+
+## Done
+- Reviewed `3b6d325` against R4_off1.md. R4 F1–F3 are fixed for the Customer doctype, F4 is fixed online, F6 and F7 are fixed, and F5 is fixed except P49. F8 stays an owner item.
+- Probe (tests only): `tests/paris/r4r1_runtime_attacks.py`. paris-features run 48880669934: 16 checks, 5 FAIL.
+- **N1 (FAIL, data leak, proven over HTTP):** a cashier lists every customer's mobile, and the customer id → mobile map, through **Contact** (`/api/resource/Contact`,
+  `get_list` with Dynamic Link). PARIS Cashier holds Contact read (`install.py:88`) and nothing scopes it.
+
+## Left (for the developer, round 2 of D-093)
+- Close N1 (Contact for a till user: only the walk-in, looked-up or self-created customers). Turn r4r1 K1/K2/K_H1 green without editing them.
+- N2: the sync path answers differently for a missing id (BAD_PAYLOAD) and an existing one. Test a valid offline sale to a customer not looked up.
+- N3: P49 is red on paris-pos-api 48878238589 (a customer with no mobile cannot be looked up). Update it with a reason.
+- N4: the x4_1 HTTP section never runs (MandatoryError creating the second cashier).
+- K5 (`get_loyalty_details` in-process only; HTTP 403) is recorded in the review; no route today.
+- Owner (D-097): F8 lookup capability; the fixed till-user rule in `customer_guard` could become a capability. Put both to Michael.
