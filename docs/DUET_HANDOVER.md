@@ -1,0 +1,39 @@
+# Handover to Claude Duet (D-094, 11 Dec 2026)
+
+Michael (owner of PARIS GROUP, Egypt; phone only; always answer him in Egyptian Arabic) asked Claude Duet to build part of
+PARIS ERP with Duet's weekly promotional credit, in parallel with the GitHub Actions queue (D-077) that runs on the API key.
+
+## What you build
+Repository: https://github.com/michaeltadres-sudo/erp-foundation-eval (public, TEST ONLY).
+Task list: `agent/queue.json` on `main`. Your tasks are the ones with `"status": "duet"`, in file order:
+F7, F8, F10, F15, F11, F9, F13, F17 (phase 2: money and suppliers), then F18, F23, F14, F31, F30 (phase 3).
+Each task's `task` text is the full specification; `branch` is where you push; `base` is the branch to start it from
+(`git push origin origin/<base>:refs/heads/<branch>` if the branch does not exist yet).
+
+When you finish a task: set its status to `"done"` in `agent/queue.json` on `main` (pull --rebase first; change only that
+line; the queue also writes this file). The queue then runs the independent review `R<id>` with another model on its own.
+If that review fails, the queue adds and runs the fix itself; you do not review your own work.
+
+## Hard rules (owner decisions; never weaken them)
+- All custom code in `apps/paris_erp` only. No ERPNext/Frappe core changes. ERPNext 16.60.0 / Frappe 16.60.2.
+- Push only to `paris-*` test branches (and `agent/queue.json` status lines on main). Never production, never the
+  repositories or sites `paris-stores-test` or `Paris-stores`. Fake data only.
+- Never print, copy or commit any secret or key. Do not touch `ANTHROPIC_API_KEY` or any GitHub secret.
+- Tests first (failing tests, then code). Include attack tests on scope and permissions. Never weaken an existing
+  attack test; any change to an old test records its reason (D-072).
+- Tests are found by name (D-092): pure-Python tests in `tests/paris/test_*.py`; tests that need a real site in
+  `tests/paris/<task id lower case>_runtime_attacks.py`, piped into `bench --site frontend console`, printing one line per
+  check `CHECK <suite> <name>=PASS|FAIL`. The workflow `paris-features` runs both on every push to the branch; read it
+  with `gh run list -b <branch>` and make it green. You cannot edit `.github/workflows`.
+- No security decision on Michael's behalf. A new security issue is proven or disproven by a real test, then reported.
+- No new costs, no real data, no legal decisions, nothing irreversible: those need Michael.
+- WhatsApp messages are only queued (PARIS WhatsApp Message, pending); never sent.
+- Finish each task by updating `docs/AGENT_STATUS.md` on the branch (done / left / not tested).
+
+## Context to read first
+`docs/PARIS_MASTER_PLAN.md` (decision register, especially D-072, D-075, D-079–D-093) and `docs/PARIS_PERMISSION_MATRIX.md`
+on `paris-audit` for the permission model.
+
+## Reporting to Michael
+Short Egyptian Arabic, phone-friendly, honest pros and cons, full clickable https links. Tell him when each feature is
+done and what is waiting for review. Spend only this week's promotional credit; if it runs out, stop and tell him.

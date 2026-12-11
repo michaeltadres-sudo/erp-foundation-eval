@@ -12,7 +12,9 @@ if spend.get(today, 0) >= q["daily_cap_usd"]:
     print(f"STOP: daily cap reached ({spend.get(today)} USD)"); out("ran", "no"); sys.exit(0)
 if any(t["status"] == "blocked" for t in q["tasks"]):
     print("STOP: a task is blocked (failed twice); waiting for Michael/Claude"); out("ran", "no"); sys.exit(0)
-task = next((t for t in q["tasks"] if t["status"] == "pending"), None)
+done_ids = {t["id"] for t in q["tasks"] if t["status"] == "done"}
+# D-094: a task with "after" waits until that task is done (Duet builds some features; the queue reviews them)
+task = next((t for t in q["tasks"] if t["status"] == "pending" and t.get("after", t["id"]) in done_ids | {t["id"]}), None)
 if not task: print("Queue empty"); out("ran", "no"); sys.exit(0)
 br = task["branch"]
 if task["id"].startswith("R"):
