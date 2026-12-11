@@ -236,3 +236,74 @@ def test_seal():
 def test_due():
     assert L.due(CFG, 5) and not L.due(CFG, 4)
     assert not L.due(dict(CFG, trs_enabled=0), 5)
+
+
+# ---------------------------------------------------------------- Fable review of F18 (11 Dec): tests first
+def test_excluded_or_no_longer_a_branch_refused_at_approval():
+    # BLOCKER 1: a branch excluded (or no longer a branch) after the run is refused at approval, whatever the line says
+    assert L.branch_problem(LINE, {"W1", "W2", "W3"}, []) is None
+    assert L.branch_problem(LINE, {"W1", "W2", "W3"}, ["W2"]) == "TRS_EXCLUDED"
+    assert L.branch_problem(LINE, {"W1", "W2", "W3"}, ["W1"]) == "TRS_EXCLUDED"
+    assert L.branch_problem(LINE, {"W2", "W3"}, []) == "TRS_EXCLUDED"          # the sending warehouse is no longer a branch
+    assert L.branch_problem(LINE, {"W1", "W3"}, []) == "TRS_EXCLUDED"          # the receiving warehouse is no longer a branch
+    assert L.approval_problem(LINE, True, False, 60, excluded=True) == "TRS_EXCLUDED"
+    assert L.approval_problem(LINE, True, False, 60, excluded=False) is None
+    # the order: a closed or changed line says so first; an excluded branch comes before stock and open transfers
+    assert L.approval_problem(dict(LINE, status="Approved"), True, False, 60, excluded=True) == "TRS_NOT_OPEN"
+    assert L.approval_problem(LINE, False, False, 60, excluded=True) == "TRS_TAMPERED"
+    assert L.approval_problem(LINE, True, True, 0, excluded=True) == "TRS_EXCLUDED"
+
+
+def test_duplicate_lines_in_one_call_refused():
+    # SHOULD-FIX 3: two lines of the same item and the same pair are never summed into one draft
+    a = dict(LINE, name="A")
+    assert L.duplicate_lines([a, dict(LINE, name="B", item_code="I2"), dict(LINE, name="C", to_branch="W3")]) == []
+    assert L.duplicate_lines([a, dict(LINE, name="B", qty=4)]) == ["A", "B"]
+    assert L.duplicate_lines([dict(LINE, name="Z"), dict(LINE, name="B", item_code="I2"), dict(LINE, name="A")]) == ["A", "Z"]
+
+
+def test_one_sided_view_strips_the_other_branch():
+    # SHOULD-FIX 7: a viewer of one side only never gets what describes the other branch, nor who ran / decided / why
+    ln = dict(LINE, name="N1", run_id="R1", reason_code="slow", expected_extra_units=11.0, decided_by="boss@x", decided_on="2026-12-11",
+              decision_note="note", run_by="boss@x", run_on="2026-12-11", stock_entry="MAT-STE-1", item_name="Item 1", seal="s")
+    tgt = L.view_of(ln, {"chain": False, "branches": {"W2"}})
+    for f in ("src_free", "src_velocity", "src_cover_before", "src_cover_after", "reason", "reason_code", "decided_by", "decision_note", "run_by", "seal"):
+        assert f not in tgt, f
+    assert tgt["expected_extra_units"] == 11.0 and tgt["tgt_free"] == 1 and tgt["qty"] == 11 and tgt["status"] == "Open"
+    src = L.view_of(ln, {"chain": False, "branches": {"W1"}})
+    for f in ("tgt_free", "tgt_velocity", "tgt_cover_before", "tgt_cover_after", "expected_extra_units", "reason", "decided_by", "decision_note",
+              "run_by", "seal"):
+        assert f not in src, f
+    assert src["src_free"] == 60 and src["reason_code"] == "slow" and src["item_code"] == "I1"
+    both = L.view_of(ln, {"chain": False, "branches": {"W1", "W2"}})
+    assert both["reason"] == "x" and both["decided_by"] == "boss@x" and "seal" not in both
+    # an unknown future column is not shown to a one-sided viewer (a keep-list, not a drop-list)
+    assert "new_figure" not in L.view_of(dict(ln, new_figure=5), {"chain": False, "branches": {"W2"}})
+
+
+def test_seal_covers_name_status_and_the_decision():
+    # SHOULD-FIX 8: a copy under another name, a reset to Open, a removed draft link or decider break the seal
+    ln = dict(LINE, name="N1", run_id="R1", reason_code="slow", expected_extra_units=11.0, status="Approved", stock_entry="MAT-STE-1",
+              decided_by="boss@x")
+    ln["seal"] = L.compute_seal("k", ln)
+    assert L.seal_ok("k", ln)
+    assert not L.seal_ok("k", dict(ln, name="N2"))
+    assert not L.seal_ok("k", dict(ln, status="Open"))
+    assert not L.seal_ok("k", dict(ln, stock_entry=None))
+    assert not L.seal_ok("k", dict(ln, decided_by=None))
+    for f in ("name", "status", "stock_entry", "decided_by"):
+        assert f in L.SEAL_FIELDS
+
+
+def test_season_only_without_a_season_field_is_a_setup_error():
+    # SHOULD-FIX 5: "this season only" never runs open when the items carry no season
+    on = cfg(trs_season_only=1, trs_current_season="SS26")
+    assert L.season_problem(on, False) == "TRS_SETUP"
+    assert L.season_problem(on, True) is None
+    assert L.season_problem(CFG, False) is None
+
+
+def test_draft_deleted_is_a_status():
+    # SHOULD-FIX 1: an approved line whose draft was deleted is marked, never Open again
+    assert "Draft Deleted" in L.STATUSES
+    assert L.approval_problem(dict(LINE, status="Draft Deleted"), True, False, 60) == "TRS_NOT_OPEN"
