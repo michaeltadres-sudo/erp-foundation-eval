@@ -171,6 +171,28 @@ try:
     check("F1_manifest_of_another_backup_is_refused", B.run_drill(runner=Spy()) is False and not calls)
     open(mpath, "w").write(good_man)
     check("F1_after_removing_the_attacks_the_real_backup_is_accepted_again", B.run_drill(runner=Spy()) is True and len(calls) == 1)
+    # ---- RB1r1 N1: rollback by deleting the newest backup (red first: the drill used to PASS on the older file)
+    old_name = base_name + "20200101-000000"
+    for ext in (".enc", ".json"):
+        shutil.copyfile(os.path.join(target_dir, name + ext), os.path.join(target_dir, old_name + ext))
+    old_row = B._row("Backup", "Running", old_name)
+    B._finish(old_row, "Success", size=os.path.getsize(os.path.join(target_dir, name + ".enc")), sha256=L.sha256_file(os.path.join(target_dir, name + ".enc")), target="Local")
+    frappe.db.sql("update `tabPARIS Backup Run` set finished_at = %s where name = %s", ("2020-01-01 02:00:00", old_row.name))
+    os.rename(os.path.join(target_dir, name + ".enc"), os.path.join(tmp, "hold.enc"))
+    os.rename(os.path.join(target_dir, name + ".json"), os.path.join(tmp, "hold.json"))
+    calls.clear()
+    w6 = n_wa()
+    check("N1_drill_FAILS_and_alerts_when_the_newest_backup_was_deleted_from_the_target", B.run_drill(runner=Spy()) is False and not calls and n_wa() > w6 and "newest" in last_error())
+    w7 = n_wa()
+    for k in frappe.cache.get_keys("paris_backup_alert:backup_missing*") or []:
+        frappe.cache.delete_value(k)
+    check("N1_daily_check_finds_the_missing_newest_backup_and_alerts", "backup_missing" in B.check_late() and n_wa() > w7)
+    os.rename(os.path.join(tmp, "hold.enc"), os.path.join(target_dir, name + ".enc"))
+    os.rename(os.path.join(tmp, "hold.json"), os.path.join(target_dir, name + ".json"))
+    for ext in (".enc", ".json"):
+        os.remove(os.path.join(target_dir, old_name + ext))
+    frappe.db.sql("delete from `tabPARIS Backup Run` where name = %s", (old_row.name,))
+    check("N1_with_the_newest_back_in_place_the_drill_and_the_check_are_clean", B.run_drill(runner=Spy()) is True and "backup_missing" not in B.check_late())
     # a backup of another site in the same folder is not listed (M6)
     for ext in (".enc", ".json"):
         shutil.copyfile(os.path.join(target_dir, name + ext), os.path.join(target_dir, "paris-another-site.example-29991231-235959" + ext))
@@ -197,6 +219,9 @@ try:
     print("INFO real drill:", "ok" if real_ok else row_err[:200])
     check("F2_real_BenchDrillRunner_drill_with_the_drill_key_PASSES", real_ok is True)
     check("F2_throwaway_site_is_gone_after_the_real_drill", not os.path.exists(os.path.join(sites_dir, runner.site)) and not [d for d in os.listdir(sites_dir) if d.startswith("paris-drill-")])
+    arch = os.path.join(frappe.utils.get_bench_path(), "archived", "sites")
+    left_arch = lambda: [d for d in (os.listdir(arch) if os.path.isdir(arch) else []) if d.startswith("paris-drill-")]  # noqa: E731
+    check("N2_no_copy_of_the_drill_site_is_left_in_archived_sites_after_the_real_drill", not left_arch())
     try:
         mt = json.load(open(os.path.join(tmp, "own2", [m for m in os.listdir(os.path.join(tmp, "own2")) if m.startswith("metrics__")][0])))
         parts = {m.split("__", 1)[0]: os.path.join(tmp, "own2", m) for m in os.listdir(os.path.join(tmp, "own2"))}
@@ -209,6 +234,7 @@ try:
         print("INFO owner-key restore error:", str(exc)[:200])
     check("F2_restore_with_the_owner_key_into_a_throwaway_site_passes_the_checks", ok2 is True)
     check("F2_that_throwaway_site_is_gone_too", runner2 is not None and not os.path.exists(os.path.join(sites_dir, runner2.site)))
+    check("N2_no_copy_of_the_owner_key_drill_site_is_left_in_archived_sites", runner2 is not None and not left_arch())
     check("F2_the_restored_site_decrypted_a_stored_secret_with_the_backed_up_key", ok2 is True and restored.get("secret_ok") is True)
 
     # ---- 4. failure raises the alert (no owner key, unreachable target)

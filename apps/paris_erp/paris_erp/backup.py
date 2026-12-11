@@ -447,7 +447,7 @@ def backups(target):
 
 def success_rows():
     """The owner-only record of what was really written: name and SHA-256 of every successful backup (the copy an attacker on the storage target cannot change)."""
-    return frappe.get_all(RUN, filters={"kind": "Backup", "status": "Success"}, fields=["backup_name", "sha256"], limit_page_length=0)
+    return frappe.get_all(RUN, filters={"kind": "Backup", "status": "Success"}, fields=["backup_name", "sha256", "size"], limit_page_length=0)
 
 
 def prune(target=None):
@@ -516,7 +516,14 @@ class BenchDrillRunner:
                 raise RuntimeError("the checks could not run in the restored site")
             return json.loads(line[len("PARIS_DRILL_PROBE "):])
         finally:
-            self._bench("drop-site", self.site, "--force", "--no-backup", "--db-root-username", self.user, "--db-root-password", self.pw)
+            # N2: drop-site MOVES the site (restored files + encryption key) to archived/sites; send it into a private temp folder that is deleted, and remove any leftover.
+            arch = tempfile.mkdtemp(prefix="paris-drill-arch-")
+            os.chmod(arch, 0o700)
+            try:
+                self._bench("drop-site", self.site, "--force", "--no-backup", "--archived-sites-path", arch, "--db-root-username", self.user, "--db-root-password", self.pw)
+            finally:
+                shutil.rmtree(arch, ignore_errors=True)
+                shutil.rmtree(os.path.join(self.bench, "archived", "sites", self.site), ignore_errors=True)
 
 
 def _secret_ok():
@@ -565,6 +572,9 @@ def run_drill(runner=None, target=None):
             mtext = fh.read()
         if not L.verify_manifest(enc, mtext, name):
             raise RuntimeError("the backup does not match its stored checksum (changed, damaged or swapped)")
+        # N1: it must also be the NEWEST recorded backup, so deleting the newest files cannot roll the drill back to old data
+        if not L.is_newest(success_rows(), name, L.sha256_file(enc)):
+            raise RuntimeError("the newest backup recorded is not the newest file on the storage target (deleted, replaced or not recorded): the newest backup is missing or changed")
         # F1: the manifest sits on the target, so it proves nothing against someone who can write there. Only the owner-only Run row counts.
         if not L.trusted(success_rows(), name, L.sha256_file(enc)):
             raise RuntimeError("the newest backup file does not match the checksum recorded when it was made (replaced, forged or an old backup renamed)")
@@ -630,6 +640,15 @@ def check_late(now=None):
         if L.drill_late(d, now) and last is not None and (now - last).days < 40:
             problems.append("drill_late")
             alert("The monthly restore drill is LATE (more than 35 days).", dedupe="drill_late")
+    try:
+        tgt = get_target(s)
+        names = set(tgt.names())
+        miss = L.newest_problem(success_rows(), names, tgt.size)
+    except Exception as exc:  # noqa: BLE001
+        miss = f"the storage target cannot be read: {cstr(exc)[:120]}"
+    if miss:
+        problems.append("backup_missing")
+        alert("Backup check: " + miss, dedupe="backup_missing")
     st = job_state()
     if st != "ok":
         problems.append("job_" + st)

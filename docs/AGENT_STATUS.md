@@ -36,3 +36,8 @@ Left for the B1 fix round (then RB1 round 2, the last round under D-093):
 - N1 security: if the newest backup is deleted from the target, the drill restores an older trusted file and PASSes, and nothing notices the missing newest file. The drill must restore the newest Success row (name and SHA-256), and the daily job must check that file is still on the target. Add a red-first CHECK.
 - N2 data handling: `bench drop-site` moves the throwaway site into `<bench>/archived/sites/`, so every drill leaves plain private/public files plus the encryption_key there. Archive into the drill's temp dir or delete it, and extend the "site is gone" CHECKs to archived/sites.
 - m1: the off-target SHA-256 (WhatsApp line) is never sent while the queue is Pending. Fix the B1.md §5 wording or give the owner another way to keep it off the server. m2: the step-up checks are patched, not a real HTTP request. m3: a push does not start paris-features.
+
+
+## XB1r1_2 (fix round for docs/reviews/RB1_r1.md)
+Done: N1 (newest-backup rule in `run_drill` and `check_late`, alert `backup_missing`; pure tests + runtime CHECKs `N1_*`), N2 (drop-site with a private temp `--archived-sites-path` + explicit cleanup; runtime CHECKs `N2_*`), m1 (B1.md owner instruction to copy `last_sha256` off the server weekly). No test weakened; existing F1 checks still hold (their error text still contains "recorded"). Only new tests were added, no old test changed.
+Left: m2 (real HTTP step-up call) and m3 (push trigger) not done; M9 advisory. Request RB1 round 2 (last allowed, D-093). Runtime CHECKs not yet seen in CI at the time of writing: read `gh run list -b paris-f-backup`.

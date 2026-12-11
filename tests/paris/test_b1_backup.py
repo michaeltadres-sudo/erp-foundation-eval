@@ -289,3 +289,22 @@ def test_M6_a_site_only_sees_its_own_backups():
     assert L.name_belongs("paris-a.example-20261211-020000", "a.example")
     assert not L.name_belongs("paris-a-b-20261211-020000", "a")                     # another site whose name starts with ours
     assert not L.name_belongs("paris-other-20261211-020000", "a.example")
+
+
+def test_N1_only_the_newest_success_row_may_be_restored():
+    """RB1r1 N1 (new test, nothing weakened): a file that is not the newest recorded Success backup (rollback by deleting the newest) is not accepted by the drill."""
+    rows = [{"backup_name": "paris-s-20261201-020000", "sha256": "aa", "size": 5}, {"backup_name": "paris-s-20261202-020000", "sha256": "bb", "size": 6}]
+    assert L.newest_success(rows)["backup_name"] == "paris-s-20261202-020000"
+    assert L.is_newest(rows, "paris-s-20261202-020000", "bb")
+    assert not L.is_newest(rows, "paris-s-20261201-020000", "aa")      # older but trusted: still not the newest
+    assert not L.is_newest(rows, "paris-s-20261202-020000", "aa")
+    assert not L.is_newest([], "x", "y") and L.newest_success([]) is None
+
+
+def test_N1_newest_missing_or_changed_on_the_target_is_found():
+    rows = [{"backup_name": "n1", "sha256": "bb", "size": 6}]
+    assert L.newest_problem(rows, ["n1.enc", "n1.json"], lambda n: 6) is None
+    assert L.newest_problem(rows, ["old.enc", "old.json"], lambda n: 6)
+    assert L.newest_problem(rows, ["n1.enc"], lambda n: 6)             # manifest gone
+    assert L.newest_problem(rows, ["n1.enc", "n1.json"], lambda n: 7)  # size changed
+    assert L.newest_problem([], [], lambda n: 0) is None               # nothing recorded yet

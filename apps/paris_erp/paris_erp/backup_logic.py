@@ -291,6 +291,31 @@ def trusted(success_rows, name, sha256):
     return any(r.get("backup_name") == name and sha256 and r.get("sha256") == sha256 for r in success_rows)
 
 
+def newest_success(success_rows):
+    """RB1r1 N1: the newest recorded Success backup (names carry a sortable timestamp)."""
+    rows = [r for r in success_rows if r.get("backup_name")]
+    return max(rows, key=lambda r: r["backup_name"]) if rows else None
+
+
+def is_newest(success_rows, name, sha256):
+    """The file is the newest recorded backup, by name AND SHA-256. Deleting the newest files from the target must not let an older one pass."""
+    n = newest_success(success_rows)
+    return bool(n and sha256 and n["backup_name"] == name and n.get("sha256") == sha256)
+
+
+def newest_problem(success_rows, target_names, size_of):
+    """None if the newest recorded backup is on the target (both objects, same size), else a sentence. `size_of(name)` gives the object size."""
+    n = newest_success(success_rows)
+    if not n:
+        return None
+    nm = n["backup_name"]
+    if nm + ".enc" not in target_names or nm + ".json" not in target_names:
+        return f"the newest backup {nm} is missing from the storage target"
+    if n.get("size") and size_of(nm + ".enc") != n["size"]:
+        return f"the newest backup {nm} on the storage target has a different size than recorded"
+    return None
+
+
 def name_belongs(name, site):
     """M6: `name` is a backup of exactly this site (paris-<site>-YYYYMMDD-HHMMSS)."""
     prefix = "paris-" + re.sub(r"[^A-Za-z0-9._-]", "-", site)[:80] + "-"
