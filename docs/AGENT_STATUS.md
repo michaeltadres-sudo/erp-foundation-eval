@@ -29,3 +29,21 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - D-097: the lookup is open to anyone on the POS Profile; a per-person grant needs the capability store, but the PERM-1 never-list blocks PARIS Cashier from
   holding capabilities — a decision for the owner, not taken here. Limits are config-lowerable only.
 - Grant/rate counters live in Redis: a cache flush resets them (the log rows stay).
+
+---
+# R4 — independent review of OFF-1 (D-072), 11 Dec 2026
+
+**Verdict: FAIL** (D-093, data leak). Full report: `docs/reviews/R4_off1.md`. No product code changed. The review's evidence is `tests/paris/r4_runtime_attacks.py`.
+
+## Done
+- CI run 48874987756 (paris-features, dispatched by R4 on the OFF-1 code): `off1_runtime_attacks` 23/23 PASS; `r4_runtime_attacks` 8 of 11 FAIL.
+- The original leak was proven at runtime by `audit_pos` G07 on the base (paris-audit run 48461556096). The OFF-1 test itself never ran red: every pre-fix run failed in its fixture.
+- Still open: a cashier lists every customer's mobile (`/api/resource/Customer`, `frappe.client.get_list`, reportview), finds customers by a partial mobile
+  (`search_link`), and reads any customer's credit limit (`/api/resource/Customer/<id>`). All of this was proven over real HTTP.
+- From the code (not run): `submit_invoice` accepts any customer id or phone without a lookup, and its LOYALTY_BALANCE / CREDIT_LIMIT refusals state the points, limit and outstanding balance, with no log or rate limit.
+- paris-pos-api on dd8dc60: ruff red, and P21/P22/P35/P37/P46/P50 red (old loyalty/credit tests were not given a lookup step).
+
+## Left (for the OFF-1 fix agent, round 2)
+- Close the Customer read/list/search routes for cashiers and the submit_invoice oracle. Make `r4_runtime_attacks.py` green without weakening it. Add HTTP attack tests for submit_invoice.
+- Update the six paris-pos-api tests and U14 with a lookup step (reason recorded). Fix ruff. Correct the "proved before the fix" wording.
+- Owner decision (D-097): a per-person capability for the customer lookup. `capabilities.py` NEVER_ROLES currently blocks PARIS Cashier.
