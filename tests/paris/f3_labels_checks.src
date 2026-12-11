@@ -183,7 +183,7 @@ step("attack_print_format_branch_scope", lambda: as_user(S["userP"], lambda: ref
 def native_user():
     u = f"f3p.{TAG.lower()}@test.example"
     if not frappe.db.exists("User", u):
-        frappe.get_doc({"doctype": "User", "email": u, "first_name": "F3P", "send_welcome_email": 0, "roles": [{"role": "PARIS Branch Manager"}, {"role": "Purchase User"}, {"role": "Stock User"}]}).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "User", "email": u, "first_name": "F3P", "send_welcome_email": 0, "roles": [{"role": "Purchase User"}, {"role": "Stock User"}]}).insert(ignore_permissions=True)
     pp = frappe.get_doc("POS Profile", f"F3 Prof A {TAG}")
     pp.append("applicable_for_users", {"user": u})
     pp.save(ignore_permissions=True)

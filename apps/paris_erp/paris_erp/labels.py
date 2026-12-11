@@ -163,7 +163,6 @@ def _notes(res):
 @frappe.whitelist(methods=["GET", "POST"])
 def label_rows(doctype: str, name: str, size: str | None = None, width: str | None = None, height: str | None = None):
     """JSON preview: size chosen and one row per label (never any cost field)."""
-    frappe.has_permission("Item", "read", throw=True)       # base gate (labels are item data); the document and branch checks follow in collect
     nm, w, h = _size(size, width, height)
     res = collect(doctype, name)
     return {"size": nm, "width_mm": w, "height_mm": h, "count": len(res["labels"]), **res}
@@ -172,7 +171,6 @@ def label_rows(doctype: str, name: str, size: str | None = None, width: str | No
 @frappe.whitelist(methods=["GET"])
 def print_labels(doctype: str, name: str, size: str | None = None, width: str | None = None, height: str | None = None):
     """A printable page of labels (open in a browser, press Print; choose the printer and margins 'none' in the dialog)."""
-    frappe.has_permission("Item", "read", throw=True)
     nm, w, h = _size(size, width, height)
     res = collect(doctype, name)
     html = L.page_html(res["labels"], w, h, title=f"{name} {nm}", notes=_notes(res))
@@ -189,7 +187,6 @@ def paris_labels(doc, size=None):
 @frappe.whitelist(methods=["GET", "POST"])
 def labels_fragment(doctype: str, name: str, size: str | None = None):
     """The label HTML fragment of one document (what the native Print Formats embed; same checks as print_labels)."""
-    frappe.has_permission("Item", "read", throw=True)
     nm, w, h = _size(size, None, None)
     return L.page_html(collect(doctype, name)["labels"], w, h, fragment=True)
 
