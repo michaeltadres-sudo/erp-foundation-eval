@@ -1009,6 +1009,9 @@ def file_permission(doc, ptype=None, user=None, **kwargs):
         # identical content shares one stored path: every statement of the path must be open to the user (review of 11 Dec)
         if any(not _can_view(user, st) for st in _statement_files(doc.get("file_url")) if st != name):
             return False
+        if ptype == "delete":
+            # never, the owner included: Frappe's File.on_trash removes the bytes from disk before any refusal can run (CI, 11 Dec)
+            return False
         return ptype in (None, "read", "select", "print", "email", "export", "share") or _owner_view(user)
     for st in _statement_files(doc.get("file_url")):
         if not _can_view(user, st):
@@ -1124,15 +1127,35 @@ def _refuse_version(user, path, fd, named):
             frappe.throw(_("[PERMISSION] The bank reconciliations' history is not open to you."), frappe.PermissionError)
 
 
-def refuse_request(user, path, fd):
+def _refuse_file_delete(path, fd, method):
+    """A statement file is never deleted, by anyone (the owner and Administrator included): Frappe's File.on_trash removes the bytes from
+    disk before the PARIS refusal runs (the row comes back with the rollback, the bytes do not), and remove_attach deletes with the
+    permissions of the statement. So the request is refused before it reaches Frappe."""
+    words = f"{path} {cstr(fd.get('cmd'))}".lower()
+    if not (cstr(method).upper() == "DELETE" or any(w in words for w in ("delete", "remove_attach", "remove_file"))):
+        return
+    names = _file_names_of(path, fd) + [v for v in (fd.get("fid"),) if isinstance(v, str)]
+    if fd.get("doctype") == "File" and fd.get("items"):
+        names += _files_param(fd.get("items"))[0]
+    for n in names:
+        row = frappe.db.get_value("File", n, ["attached_to_doctype", "file_url"], as_dict=True)
+        if row and (row.attached_to_doctype == DT or _statement_files(row.file_url)):
+            frappe.throw(_("[BANK_FILE_PRIVATE] Deleting it: a bank statement file stays private, on its statement."), frappe.PermissionError,
+                         title=_("PARIS bank reconciliation"))
+
+
+def refuse_request(user, path, fd, method=None):
     """D-036 on every route (Frappe skips has_permission hooks for Administrator) and the statement files by their normalised path, in the
     request path or in any parameter (url encoding, dot segments, double slashes, backslashes and a query string do not hide it)."""
     from paris_erp import blind
 
-    if not user or user == "Guest" or _owner_view(user):
+    if not user or user == "Guest":
         return
     fd = fd or {}
     path = path or ""
+    _refuse_file_delete(path, fd, method)
+    if _owner_view(user):
+        return
     named = blind._doctypes_named(fd) | {blind._doctype_of(path, fd)}
     if fd.get("parent") in DTS:
         named.add(fd.get("parent"))
@@ -1169,7 +1192,7 @@ def before_request():
     path = getattr(request, "path", "") or ""
     fd = frappe.local.form_dict or {}
     if path.startswith(("/api/", "/printview", "/app/", "/private/", "/files/")) or fd.get("cmd") or "files" in path:
-        refuse_request(user, path, fd)
+        refuse_request(user, path, fd, method=getattr(request, "method", None))
 
 
 def after_auth():

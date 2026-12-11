@@ -15,6 +15,7 @@ Script shape: bench console is an EMBEDDED IPython shell; the whole script is on
 SRC = r'''
 import base64
 import io
+import os
 import json
 import secrets
 
@@ -371,7 +372,26 @@ def run():
         f.attached_to_doctype, f.attached_to_name = "Customer", cust
         f.save(ignore_permissions=True)
     check("statement_file_moved_to_another_record_refused", lambda: as_user(U["acc"], lambda: refused(move_off, "BANK_FILE_PRIVATE")))
-    check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", fdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
+    # changed (review of 11 Dec, D-072): the server-side delete is tried on a throwaway statement's file, not on A's. Frappe's File.on_trash
+    # removes the bytes from disk before the refusal runs (the row comes back, the bytes do not: CI run 48801139794), which broke the later
+    # checks on A's file. The check proves the same refusal; the bytes are recorded below and the request routes are now refused first.
+    X = new_statement(U["acc"], BANK)
+    xdoc = frappe.get_doc("File", {"file_url": as_user(U["acc"], lambda: bank_rec.upload(X, "x.csv", b64(csv + b"\n" * 11)))["source_file"], "attached_to_name": X})
+    check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", xdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
+    kept = os.path.exists(frappe.get_doc("File", xdoc.name).get_full_path())
+    print(f"CHECK {SYS} statement_file_bytes_after_a_refused_server_delete_info=PASS bytes_kept={int(kept)}", flush=True)
+    for who in ("acc", "owner"):
+        user = U["acc"] if who == "acc" else OWNER
+        for label, path, fd, method in (("client_delete", "/api/method/frappe.client.delete", {"doctype": "File", "name": fdoc.name}, "POST"),
+                                        ("rest_delete", f"/api/resource/File/{fdoc.name}", {}, "DELETE"),
+                                        ("remove_attach", "/api/method/frappe.desk.form.utils.remove_attach", {"fid": fdoc.name, "dt": DT, "dn": A}, "POST"),
+                                        ("delete_items", "/api/method/frappe.desk.reportview.delete_items", {"doctype": "File", "items": json.dumps([fdoc.name])}, "POST")):
+            check(f"statement_file_{label}_route_refused_{who}", lambda user=user, path=path, fd=fd, method=method: refused(
+                lambda: bank_rec.refuse_request(user, path, fd, method=method), "BANK_FILE_PRIVATE"))
+    check("statement_file_get_route_owner_passes_positive_control", lambda: bank_rec.refuse_request(
+        OWNER, "/api/method/frappe.client.get", {"doctype": "File", "name": fdoc.name}, method="GET") is None)
+    if OWNER != "Administrator":
+        check("statement_file_delete_permission_refused_owner", lambda: (not frappe.has_permission("File", "delete", doc=fdoc, user=OWNER), "deletable"))
     check("file_still_private_and_in_place", lambda: (lambda f: (cint(f.is_private) == 1 and f.attached_to_name == A, str(f.attached_to_doctype)))(
         frappe.get_doc("File", fdoc.name)))
     # Frappe opens a shared document whatever its has_permission hook says (first CI run of this test: a DocShare opened the statement and its
@@ -447,7 +467,7 @@ def run():
     # identical content: Frappe keeps one path for the same bytes; the second statement still reads its file, nobody else does
     D = new_statement(U["acc"], BANK)
     upd = as_user(U["acc"], lambda: bank_rec.upload(D, "same.csv", b64(csv)))
-    _info(f"identical content shares the stored path: {upd['source_file'] == up['source_file']}")
+    print(f"CHECK {SYS} identical_content_shares_the_stored_path_info=PASS shared={int(upd['source_file'] == up['source_file'])}", flush=True)
     check("identical_content_reupload_read_by_its_accountant", lambda: as_user(U["acc"], lambda: (bank_rec.extract(D).get("lines") == 5, "not read")))
     check("identical_content_reupload_still_closed_to_the_cashier", lambda: refused(lambda: bank_rec.refuse_request(U["cashier"], upd["source_file"], {})))
     ddoc = frappe.get_doc("File", {"file_url": upd["source_file"], "attached_to_name": D})
@@ -518,7 +538,9 @@ def run():
         SA3 = new_statement(U["mgr_a"], CASH_A, branch=wa, statement_type="Cash")
         f3 = as_user(U["mgr_a"], lambda: bank_rec.upload(SA3, "same.csv", b64(csv)))["source_file"]
         f3doc = frappe.get_doc("File", {"file_url": f3, "attached_to_name": SA3})
-        if f3 == up["source_file"]:
+        # changed (review of 11 Dec, D-072): the shared path may be any earlier statement's (A's or D's), not only A's
+        _info(f"identical content for the manager: shares A={int(f3 == up['source_file'])} D={int(f3 == upd['source_file'])}")
+        if f3 in (up["source_file"], upd["source_file"]):
             check("shared_path_closed_to_the_manager_file", lambda: (not frappe.has_permission("File", "read", doc=f3doc, user=U["mgr_a"]), "readable"))
             check("shared_path_closed_to_the_manager_route", lambda: refused(lambda: bank_rec.refuse_request(U["mgr_a"], f3, {})))
             check("shared_path_closed_to_the_manager_extract", lambda: as_user(U["mgr_a"], lambda: refused(lambda: bank_rec.extract(SA3), "FILE_NOT_ATTACHED")))
@@ -810,7 +832,7 @@ def run():
         try:
             got, stored = base_versions()
             if sum(got.values()):
-                print(f"CHECK {SYS} base_version_rows_readable_info=PASS", flush=True)
+                print(f"CHECK {SYS} base_version_rows_readable_info=PASS readable={json.dumps(got)} stored={json.dumps(stored)}", flush=True)
                 _info(f"base_version_rows_readable_by_sysmgr owner_designated=1 readable={got} stored={stored}")
             else:
                 _out("base_version_rows_of_paris_settings_readable_by_sysmgr", True, f"not readable; stored={stored}")
