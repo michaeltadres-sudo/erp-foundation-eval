@@ -218,6 +218,16 @@ def _party_account(doc):
 
 
 def _post_payment(doc, today):
+    # the PARIS rules (D-097) decided who may confirm: ERPNext's own account read check (get_balance_on) must not undo a Grant
+    had = frappe.flags.ignore_account_permission
+    frappe.flags.ignore_account_permission = True
+    try:
+        return _post_payment_now(doc, today)
+    finally:
+        frappe.flags.ignore_account_permission = had
+
+
+def _post_payment_now(doc, today):
     pe = frappe.new_doc("Payment Entry")
     pe.payment_type = "Receive" if doc.direction == "Received" else "Pay"
     pe.company = doc.company
@@ -256,6 +266,15 @@ def _held_accounts(doc):
 
 
 def _journal(doc, action, today, bank=None, remark=""):
+    had = frappe.flags.ignore_account_permission          # as for the Payment Entry: the PARIS rules decided who may move the cheque
+    frappe.flags.ignore_account_permission = True
+    try:
+        return _journal_now(doc, action, today, bank, remark)
+    finally:
+        frappe.flags.ignore_account_permission = had
+
+
+def _journal_now(doc, action, today, bank=None, remark=""):
     held, party_acc = _held_accounts(doc)
     lines = Q.journal_lines(doc.direction, action, flt(doc.amount), collection=held, issued=held, bank=bank,
                             party_account=party_acc, party_type=doc.party_type, party=doc.party)
