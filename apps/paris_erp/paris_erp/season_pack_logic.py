@@ -13,11 +13,13 @@ For ONE supplier, ONE season (PARIS Season, the `paris_season` of the purchase l
                    returned qty  = Purchase Receipt returns + Purchase Invoice returns with "Update Stock"
                    credited value = |base_net_amount| of Purchase Invoice returns (debit notes = the supplier's credit notes to us)
                    AWAITING A CREDIT NOTE: a returned receipt line (Purchase Receipt, is_return) minus the qty of the submitted debit-note lines
-                   linked to it (Purchase Invoice Item.pr_detail = that return line). Only the unmatched remainder is listed, at the return
-                   line's net rate per stock unit. A debit note with "Update Stock" is its own credit (never awaiting). A debit note line
-                   linked to nothing counts as credit (an allowance) and is listed apart. No matching by amount, date or guess.
-                 Season of a line: an invoice / debit-note line linked to a receipt line (pr_detail) takes that receipt line's season; any
-                 other line its own `paris_season`.
+                   that credit it: linked to it directly (pr_detail = the return line: made from the return receipt), or linked to the ORIGINAL
+                   receipt line (pr_detail copied from the invoice line when the debit note is made from the Purchase Invoice) and allocated to
+                   that line's returns oldest first (see purchases()). Only the unmatched remainder is listed, at the return line's net rate per
+                   stock unit. A debit note with "Update Stock" is its own credit (never awaiting). A debit note line linked to nothing, or the
+                   part of one beyond the returns, counts as credit (an allowance) and is listed apart. No matching by amount, date or guess.
+                 Season of a line: a return line takes the season of the receipt line it returns; an invoice / debit-note line linked to a
+                 receipt line takes that line's season; any other line its own `paris_season` (never the item's).
   sold / stock   from the PARIS Lot Ledger (lot_ledger.py, the SUP-PL FIFO replay of the Stock Ledger; not Item.valuation_rate): the
                  lots of this supplier, season and company (a lot = one stock-moving purchase line; company = the company of its document)
                    sold qty / sold value = external sales of those lots (customer returns netted, internal sales are moves, not sales),
@@ -36,9 +38,11 @@ PROPOSED SETTLEMENT (a proposal only; nothing is posted):
     P > 0: PARIS pays the supplier P.  P < 0: the supplier owes PARIS -P.  Remaining stock at FIFO cost is shown for the talk with the
     supplier, never in P. Values are before tax (net), the GL balance is what was posted (with tax when the documents carry tax).
 
-Controls (each one can fail; the pack is still made and says "check needed"): received qty of the documents = qty of the ledger lots;
-returned qty of the documents = qty the ledger took back out of those lots; no ledger problem on these vouchers or items; no stock
-revaluation running."""
+Controls (each one can fail; the pack is still made and says "check needed", and P is marked "needs review"): kind "ledger": received qty
+of the documents = qty of the ledger lots; returned qty of the documents = qty the ledger took back out of those lots; no ledger problem on
+these vouchers or items; no stock revaluation running. Kind "settlement" (review 11 Dec): K deducted while an unlinked credit or a supplier
+journal exists in scope (the claim may be credited already); U added while an invoice of the season has no receipt link; a taxed document
+in scope while U, A or K (net) is counted against B (with tax). U and A with tax are shown (estimate, the document's gross / net ratio)."""
 import datetime as _dt
 import hashlib
 import html as _html
@@ -79,6 +83,8 @@ LABELS_AR = {
     "controls": "مراجعات", "proposal_only": "اقتراح فقط: لا يتم تسجيل أي قيد", "pay_supplier": "تدفع PARIS للمورد",
     "supplier_owes": "المورد مدين لـ PARIS", "check_needed": "يحتاج مراجعة", "generate": "إنشاء الملف", "approve": "اعتماد",
     "preview": "معاينة", "status": "الحالة", "Draft": "مسودة", "Approved": "معتمد",
+    "estimate_note": "تقدير — الرصيد شامل الضريبة وكل المواسم", "unbilled_value_with_tax": "مستلم بدون فاتورة (شامل الضريبة، تقدير)",
+    "awaiting_value_with_tax": "مرتجع بانتظار إشعار دائن (شامل الضريبة، تقدير)",
 }
 TERM_AR = {"B": "الرصيد المفتوح", "U": "مستلم بدون فاتورة", "A": "مرتجع بانتظار إشعار دائن", "K": "مطالبات فرق السعر"}
 FORMULA = "P = B + U - A - K"
@@ -182,27 +188,115 @@ def _in_scope(r, supplier, company):
     return int(_f(r.get("docstatus"))) == 1 and r.get("supplier") == supplier and r.get("company") == company
 
 
+def _is_ret(r):
+    return bool(int(_f(r.get("is_return"))))
+
+
+def _order(r):
+    return (str(_ds(r.get("posting_date"))), str(r.get("parent")), str(r.get("name")))
+
+
+def tax_ratio(r):
+    """Gross / net of the line's document (base_grand_total / base_net_total), 1 when the document carries no tax or no figures."""
+    net, grand = _f(r.get("base_net_total")), _f(r.get("base_grand_total"))
+    return grand / net if net and grand else 1.0
+
+
+def is_taxed(r):
+    return abs(_f(r.get("base_total_taxes_and_charges"))) > 0.005
+
+
 def purchases(pr_lines, pi_lines, supplier, company, season):
     """Purchases and returns of one supplier / company / season from Purchase Receipt Item and Purchase Invoice Item rows (each row carries
-    its document's docstatus, supplier, company, posting_date, is_return and, for invoices, update_stock). Returns the lists and totals."""
+    its document's docstatus, supplier, company, posting_date, is_return, return_against, the tax totals and, for invoices, update_stock;
+    receipt return lines their purchase_receipt_item, invoice lines their pr_detail and purchase_invoice_item). Returns the lists and totals.
+
+    Matching of a return to its credit note (review 11 Dec, BLOCKER): a debit-note line credits a returned receipt line
+      1. directly, when its pr_detail is that return line (made from the return receipt), then
+      2. through the ORIGINAL receipt line, when its pr_detail is the original line (made from the Purchase Invoice: ERPNext's return mapper
+         copies the invoice line's pr_detail; a line without pr_detail follows its purchase_invoice_item to the invoice line's pr_detail):
+         its qty is allocated to the returns of that original line, oldest first, up to what each still awaits. The rest of such a debit
+         note (more than was returned) is an unlinked credit, like a debit note linked to nothing.
+    A return receipt line's original line is its purchase_receipt_item, else the line of the same item on the receipt it returns against.
+    Season: a return line takes the season of the receipt line it returns (the document line, never the item); an invoice / debit-note line
+    linked to a receipt line takes that line's season; a debit note of an invoice line without receipt takes that invoice line's season."""
     prs = [r for r in pr_lines if _in_scope(r, supplier, company)]
     pis = [r for r in pi_lines if _in_scope(r, supplier, company)]
     pr_by = {r["name"]: r for r in prs}
+    pi_by = {r["name"]: r for r in pis}
+    by_doc_item = {}
+    for r in sorted(prs, key=lambda x: str(x.get("name"))):
+        if not _is_ret(r):
+            by_doc_item.setdefault((r.get("parent"), r.get("item_code")), r["name"])
 
-    def season_of(r, link=True):
-        if link and r.get("pr_detail") and r["pr_detail"] in pr_by:
-            return pr_by[r["pr_detail"]].get("paris_season")
-        return r.get("paris_season")
+    def origin(r):
+        """The original (not return) receipt line a return receipt line gives back, or None."""
+        o = r.get("purchase_receipt_item")
+        if o and o in pr_by and not _is_ret(pr_by[o]):
+            return o
+        return by_doc_item.get((r.get("return_against"), r.get("item_code")))
 
-    billed_qty, credited_qty = {}, {}
-    for r in pis:
+    def pr_season(r):
+        o = origin(r) if _is_ret(r) else None
+        return pr_by[o].get("paris_season") if o else r.get("paris_season")
+
+    def receipt_line_of(r):
+        """The receipt line an invoice / debit-note line points at: its pr_detail, else its invoice line's pr_detail."""
         t = r.get("pr_detail")
         if t and t in pr_by:
-            target = credited_qty if int(_f(r.get("is_return"))) else billed_qty
-            target[t] = target.get(t, 0.0) + abs(_f(r.get("stock_qty")))
+            return t
+        src = pi_by.get(r.get("purchase_invoice_item")) if _is_ret(r) else None
+        t = src.get("pr_detail") if src else None
+        return t if t and t in pr_by else None
+
+    def pi_season(r):
+        t = receipt_line_of(r)
+        if t:
+            return pr_season(pr_by[t])
+        src = pi_by.get(r.get("purchase_invoice_item")) if _is_ret(r) else None
+        if src is not None and not _is_ret(src):
+            return src.get("paris_season")
+        return r.get("paris_season")
+
+    # billing of receipt lines, and the credits of return lines (direct first, then through the original line, oldest return first)
+    billed_qty, direct, pool, alloc, leftover = {}, {}, {}, {}, {}
+    for r in sorted(pis, key=_order):
+        t = receipt_line_of(r)
+        q = abs(_f(r.get("stock_qty")))
+        if not _is_ret(r):
+            if t:
+                billed_qty[t] = billed_qty.get(t, 0.0) + q
+            continue
+        if int(_f(r.get("update_stock"))) or not t:
+            continue
+        if _is_ret(pr_by[t]):
+            direct[t] = direct.get(t, 0.0) + q
+            alloc[r["name"]] = [[t, _q(q)]]
+        else:
+            pool.setdefault(t, []).append(r)
+    credited_qty = dict(direct)
+    returns_of = {}
+    for r in sorted(prs, key=_order):
+        if _is_ret(r) and origin(r):
+            returns_of.setdefault(origin(r), []).append(r)
+    for t, dns in pool.items():
+        need = {r["name"]: max(0.0, abs(_f(r.get("stock_qty"))) - direct.get(r["name"], 0.0)) for r in returns_of.get(t, [])}
+        for d in dns:
+            left = abs(_f(d.get("stock_qty")))
+            got = []
+            for r in returns_of.get(t, []):
+                take = min(need[r["name"]], left)
+                if take > 1e-9:
+                    need[r["name"]] -= take
+                    left -= take
+                    credited_qty[r["name"]] = credited_qty.get(r["name"], 0.0) + take
+                    got.append([r["name"], _q(take)])
+            alloc[d["name"]] = got
+            leftover[d["name"]] = left
 
     out = {"received": [], "billed": [], "unbilled": [], "billed_without_receipt": [], "returned": [], "credits": [], "awaiting": [],
            "unlinked_credits": []}
+    taxed, with_tax = set(), {"unbilled": 0.0, "awaiting": 0.0}
 
     def ln(r, **kw):
         d = {"document": r.get("parent"), "line": r.get("name"), "date": _ds(r.get("posting_date")), "item": r.get("item_code"),
@@ -210,38 +304,47 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
         d.update(kw)
         return d
 
-    for r in sorted(prs, key=lambda x: (str(_ds(x.get("posting_date"))), str(x.get("parent")), str(x.get("name")))):
-        if r.get("paris_season") != season:
+    for r in sorted(prs, key=_order):
+        if pr_season(r) != season:
             continue
-        if int(_f(r.get("is_return"))):
+        if is_taxed(r):
+            taxed.add(r.get("parent"))
+        if _is_ret(r):
             q = abs(_f(r.get("stock_qty")))
             out["returned"].append(ln(r, against=r.get("return_against")))
             left = q - min(q, credited_qty.get(r["name"], 0.0))
             if left > 1e-9:
                 out["awaiting"].append(ln(r, qty=_q(left), value=_m(left * unit_rate(r)), against=r.get("return_against"),
                                           credited_qty=_q(q - left)))
+                with_tax["awaiting"] += left * unit_rate(r) * tax_ratio(r)
         else:
             q = _f(r.get("stock_qty"))
             out["received"].append(ln(r))
             left = q - min(q, billed_qty.get(r["name"], 0.0))
             if left > 1e-9:
                 out["unbilled"].append(ln(r, qty=_q(left), value=_m(left * unit_rate(r)), billed_qty=_q(q - left)))
-    for r in sorted(pis, key=lambda x: (str(_ds(x.get("posting_date"))), str(x.get("parent")), str(x.get("name")))):
-        if season_of(r) != season:
+                with_tax["unbilled"] += left * unit_rate(r) * tax_ratio(r)
+    for r in sorted(pis, key=_order):
+        if pi_season(r) != season:
             continue
-        linked = bool(r.get("pr_detail")) and r["pr_detail"] in pr_by
+        if is_taxed(r):
+            taxed.add(r.get("parent"))
+        t = receipt_line_of(r)
         stock = int(_f(r.get("update_stock")))
-        if int(_f(r.get("is_return"))):
-            out["credits"].append(ln(r, linked_to=r.get("pr_detail") if linked else None))
+        if _is_ret(r):
+            out["credits"].append(ln(r, linked_to=t, matched=alloc.get(r["name"], [])))
             if stock:
                 out["returned"].append(ln(r, against=r.get("return_against")))
-            elif not linked or not int(_f(pr_by[r["pr_detail"]].get("is_return"))):
+            elif not t:
                 out["unlinked_credits"].append(ln(r))
+            elif leftover.get(r["name"], 0.0) > 1e-9:
+                k = leftover[r["name"]]
+                out["unlinked_credits"].append(ln(r, qty=_q(k), value=_m(k * unit_rate(r)), part_of_qty=_q(abs(_f(r.get("stock_qty"))))))
         else:
-            out["billed"].append(ln(r, linked_to=r.get("pr_detail") if linked else None))
+            out["billed"].append(ln(r, linked_to=t))
             if stock:
                 out["received"].append(ln(r))
-            elif not linked:
+            elif not t:
                 out["billed_without_receipt"].append(ln(r))
     t = {
         "received_qty": _q(sum(x["qty"] for x in out["received"])),
@@ -253,10 +356,13 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
         "credited_value": _m(sum(x["value"] for x in out["credits"])),
         "awaiting_qty": _q(sum(x["qty"] for x in out["awaiting"])),
         "awaiting_value": _m(sum(x["value"] for x in out["awaiting"])),
+        "unbilled_value_with_tax": _m(with_tax["unbilled"]),
+        "awaiting_value_with_tax": _m(with_tax["awaiting"]),
     }
     t["purchases_value"] = _m(t["billed_value"] + t["unbilled_value"])
     out["totals"] = t
     out["stock_vouchers"] = sorted({x["document"] for x in out["received"]})
+    out["taxed_documents"] = sorted(str(x) for x in taxed)
     return out
 
 
@@ -356,7 +462,7 @@ def settlement(balance, unbilled, awaiting, claims, cfg):
 
 
 def controls(purch, ledger, pending_reposts=0):
-    """Checks that compare two different sources (documents vs the stock-ledger replay); each can fail."""
+    """Checks that compare two different sources (documents vs the stock-ledger replay); each can fail. Kind "ledger"."""
     t = purch["totals"]
     out = [
         {"name": "received_qty_documents_vs_ledger", "ok": abs(t["received_qty"] - ledger["ledger_qty"]) < 1e-6,
@@ -366,7 +472,36 @@ def controls(purch, ledger, pending_reposts=0):
         {"name": "no_ledger_problems", "ok": not ledger["problems"], "detail": f"{len(ledger['problems'])} problem(s)"},
         {"name": "no_stock_revaluation_running", "ok": not int(_f(pending_reposts)), "detail": f"{int(_f(pending_reposts))} queued"},
     ]
-    return out
+    return [dict(c, kind="ledger") for c in out]
+
+
+def settlement_controls(purch, pay, st):
+    """Checks on the proposal itself (kind "settlement", review 11 Dec): each one marks P "needs review" when a term may be counted twice.
+    - claims_not_already_credited: K is deducted while a credit the supplier may have given for those claims exists in scope (an unlinked
+      debit note / allowance of the season, or a journal entry on the supplier in the payments window); nothing records a SUP-PL claim as
+      settled, so the claim may already be inside B.
+    - no_invoice_without_receipt_link: U is added while a season invoice was entered without its receipt link (update stock off, no
+      pr_detail); the receipt then shows as unbilled although B already holds the invoice.
+    - no_tax_mixing: a document of the season carries tax while U, A or K (net of tax) is counted against B (with tax)."""
+    terms = {x["key"]: x for x in st["terms"]}
+
+    def counted(k):
+        return terms[k]["included"] and _f(terms[k]["amount"]) > 0.005
+
+    unl = purch.get("unlinked_credits") or []
+    jl = [x for x in pay.get("lines") or [] if x.get("voucher_type") == JOURNAL]
+    bwr = purch.get("billed_without_receipt") or []
+    taxed = purch.get("taxed_documents") or []
+    out = [
+        {"name": "claims_not_already_credited", "ok": not (counted("K") and (unl or jl)),
+         "detail": f"K {terms['K']['amount']}; unlinked credits {[x['document'] for x in unl][:10]}; journals {[x['voucher_no'] for x in jl][:10]}"},
+        {"name": "no_invoice_without_receipt_link", "ok": not (counted("U") and bwr),
+         "detail": f"U {terms['U']['amount']}; invoices without receipt link {[x['document'] for x in bwr][:10]}"},
+        {"name": "no_tax_mixing", "ok": not (taxed and any(counted(k) for k in ("U", "A", "K"))),
+         "detail": f"taxed documents {taxed[:10]}; U with tax {purch['totals'].get('unbilled_value_with_tax')}, "
+                   f"A with tax {purch['totals'].get('awaiting_value_with_tax')}"},
+    ]
+    return [dict(c, kind="settlement") for c in out]
 
 
 # ---------------------------------------------------------------- the pack
@@ -374,7 +509,10 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0):
     """The whole pack as a JSON-able dict (what the PDF and the Excel show, and what the record stores). Deterministic."""
     t = purch["totals"]
     st = settlement(balance, t["unbilled_value"], t["awaiting_value"], ledger["claim_total"], cfg)
-    ctl = controls(purch, ledger, pending_reposts)
+    ctl = controls(purch, ledger, pending_reposts) + settlement_controls(purch, pay, st)
+    st["needs_review"] = not all(c["ok"] for c in ctl)
+    st["review"] = [c["name"] for c in ctl if not c["ok"]]
+    st["estimate_note_ar"] = LABELS_AR["estimate_note"]
     totals = {
         "received_qty": t["received_qty"], "billed_value": t["billed_value"], "unbilled_value": t["unbilled_value"],
         "purchases_value": t["purchases_value"], "returned_qty": t["returned_qty"], "credited_value": t["credited_value"],
@@ -382,11 +520,13 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0):
         "sold_cost": ledger["sold_cost"], "remaining_qty": ledger["remaining_qty"], "remaining_cost": ledger["remaining_cost"],
         "claim_total": ledger["claim_total"], "payments_total": pay["payments_total"], "journal_total": pay["journal_total"],
         "open_balance": _m(balance), "proposed_settlement": st["value"],
+        "unbilled_value_with_tax": t.get("unbilled_value_with_tax", 0.0), "awaiting_value_with_tax": t.get("awaiting_value_with_tax", 0.0),
     }
     return {
         "version": VERSION, "header": dict(header),
         "purchases": {k: purch[k] for k in ("received", "billed", "unbilled", "billed_without_receipt")},
         "returns": {k: purch[k] for k in ("returned", "credits", "awaiting", "unlinked_credits")},
+        "taxed_documents": purch.get("taxed_documents", []),
         "sales": {"by_item": ledger["sold_by_item"], "sold_qty": ledger["sold_qty"], "sold_value": ledger["sold_value"], "sold_cost": ledger["sold_cost"]},
         "stock": {"lots": ledger["lots"], "remaining_qty": ledger["remaining_qty"], "remaining_cost": ledger["remaining_cost"]},
         "claims": {"lines": ledger["claims"], "total": ledger["claim_total"]},
@@ -402,14 +542,27 @@ def pack_hash(pack):
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def approval_problem(status, seen_hash, stored_hash, now_hash):
-    """Why an approval is refused, or None. SPK_DONE: approved already; SPK_STALE: not the pack the owner saw, or the ledgers moved since."""
+def approval_problem(status, seen_hash, stored_hash, now_hash, as_of=None, today=None, later_entries=0):
+    """Why an approval is refused, or None. SPK_DONE: approved already; SPK_STALE: not the pack the owner saw, the ledgers moved since, the pack
+    is not of today (review 11 Dec: a recomputation at an old date cannot see later entries), or a GL / payment entry of the supplier was posted
+    after the pack was made (even one dated after the pack's date)."""
     if status != "Draft":
         return "SPK_DONE"
+    if approval_why(as_of, today, later_entries):
+        return "SPK_STALE"
     if not isinstance(seen_hash, str) or seen_hash != stored_hash:
         return "SPK_STALE"
     if now_hash != stored_hash:
         return "SPK_STALE"
+    return None
+
+
+def approval_why(as_of=None, today=None, later_entries=0):
+    """The date / later-entry reason of a refused approval (text), or None."""
+    if today is not None and _d(as_of) != _d(today):
+        return f"the pack is dated {_ds(as_of)}, not today ({_ds(today)})"
+    if int(_f(later_entries)):
+        return f"{int(_f(later_entries))} GL / payment entr(y/ies) of the supplier posted after the pack was made"
     return None
 
 
@@ -452,12 +605,13 @@ def _qty(v):
 
 SUMMARY = (("received_qty", "q"), ("purchases_value", "m"), ("unbilled_value", "m"), ("returned_qty", "q"), ("credited_value", "m"),
            ("awaiting_value", "m"), ("sold_qty", "q"), ("sold_value", "m"), ("sold_cost", "m"), ("remaining_qty", "q"), ("remaining_cost", "m"),
-           ("claim_total", "m"), ("payments_total", "m"), ("journal_total", "m"), ("open_balance", "m"))
+           ("claim_total", "m"), ("payments_total", "m"), ("journal_total", "m"), ("open_balance", "m"),
+           ("unbilled_value_with_tax", "m"), ("awaiting_value_with_tax", "m"))
 
 
 def summary_rows(pack):
     t = pack["totals"]
-    return [(LABELS_AR[k], k, (_qty(t[k]) if kind == "q" else _money(t[k]))) for k, kind in SUMMARY]
+    return [(LABELS_AR[k], k, (_qty(t.get(k, 0)) if kind == "q" else _money(t.get(k, 0)))) for k, kind in SUMMARY]
 
 
 def render_html(pack, name=None, status="Draft"):
@@ -478,6 +632,8 @@ def render_html(pack, name=None, status="Draft"):
     direction = LABELS_AR["pay_supplier"] if st["value"] > 0 else (LABELS_AR["supplier_owes"] if st["value"] < 0 else "")
     ctl = "".join(f"<li>{'✔' if c['ok'] else '✖'} {e(c['name'])}: {e(c['detail'])}</li>" for c in pack["controls"])
     warn = f"<div class='warn'>{e(LABELS_AR['check_needed'])}</div>" if pack.get("check_needed") else ""
+    review = (f" &nbsp; <span class='warn'>{e(LABELS_AR['check_needed'])}: {e(', '.join(st.get('review') or []))}</span>"
+              if st.get("needs_review") else "")
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>{e(LABELS_AR['title'])}</title>
 <style>
@@ -493,7 +649,7 @@ th {{ background: #eee; }} td.n {{ direction: ltr; text-align: left; }} .muted {
 <div>{e(LABELS_AR['window'])}: من {e(pack['payments']['from'])} إلى {e(pack['payments']['to'])} &nbsp; {e(name or '')} &nbsp; {e(LABELS_AR['status'])}: {e(LABELS_AR.get(status, status))}</div>
 {warn}
 <h2>{e(LABELS_AR['settlement'])}</h2>
-<div class="big">{_money(st['value'])} &nbsp; {e(direction)}</div>
+<div class="big">{_money(st['value'])} &nbsp; {e(direction)} &nbsp; <span class="muted">{e(LABELS_AR['estimate_note'])}</span>{review}</div>
 <div>{e(LABELS_AR['formula'])}: {e(FORMULA_AR)} ({e(FORMULA)})</div>
 <table class="sum">{terms}</table>
 <div class="muted">{e(LABELS_AR['proposal_only'])}. القيم قبل الضريبة؛ الرصيد المفتوح هو كل رصيد المورد من دفتر الأستاذ (كل المواسم). المخزون المتبقي لا يدخل في المبلغ.</div>
@@ -516,7 +672,9 @@ def sheets(pack):
     """[(sheet title, rows)] of the Excel file (first row = headers). Titles at most 31 characters."""
     st = pack["settlement"]
     summary = [["البند", "field", "القيمة"]] + [[lbl, k, v] for lbl, k, v in summary_rows(pack)]
-    summary += [[], [LABELS_AR["settlement"], "proposed_settlement", _money(st["value"])], [LABELS_AR["formula"], "formula", f"{FORMULA_AR} ({FORMULA})"]]
+    summary += [[], [LABELS_AR["settlement"], "proposed_settlement", _money(st["value"])],
+                [LABELS_AR["estimate_note"], "estimate_note", LABELS_AR["check_needed"] + ": " + ", ".join(st.get("review") or []) if st.get("needs_review") else ""],
+                [LABELS_AR["formula"], "formula", f"{FORMULA_AR} ({FORMULA})"]]
     summary += [[f"{x['key']} {x['label_ar']}", x["label"], f"{x['sign']} {_money(x['amount'])}" + ("" if x["included"] else " (not counted)")] for x in st["terms"]]
     summary += [[LABELS_AR["proposal_only"], "", ""]]
     dcols = ["document", "date", "item", "qty", "rate", "value"]
@@ -536,7 +694,8 @@ def sheets(pack):
         ("المخزون Stock", rows(pack["stock"]["lots"], ["lot", "document", "date", "item", "qty", "price", "remaining_qty", "remaining_cost", "returned_qty"])),
         ("المطالبات Claims", rows(pack["claims"]["lines"], ["invoice", "invoice_date", "model", "item", "qty", "purchase_price", "sale_price", "difference", "claim"])),
         ("المدفوعات Payments", rows(pack["payments"]["lines"], ["voucher_type", "voucher_no", "date", "amount"])),
-        ("المراجعات Controls", [["name", "ok", "detail"]] + [[c["name"], "PASS" if c["ok"] else "CHECK", c["detail"]] for c in pack["controls"]]),
+        ("المراجعات Controls", [["name", "ok", "detail", "kind"]] + [[c["name"], "PASS" if c["ok"] else "CHECK", c["detail"], c.get("kind")]
+                                                                     for c in pack["controls"]]),
     ]
 
 

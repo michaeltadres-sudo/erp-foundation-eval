@@ -105,14 +105,44 @@ def _fixed(user):
     return None
 
 
-def viewer_ok(user=None, action="SPK-VIEW"):
-    """True when the user may act now (no fixed refusal and the D-097 decision is Grant). Writes nothing (the hooks' check)."""
+_ANY = object()
+
+
+def _user_companies(user):
+    """The companies a non-owner may see packs of: the default company and his Company User Permissions (review 11 Dec, should-fix 4)."""
+    out = []
+    try:
+        out.append(_company())
+    except frappe.ValidationError:
+        pass
+    out += frappe.get_all("User Permission", filters={"user": user, "allow": "Company"}, pluck="for_value")
+    return sorted({c for c in out if c})
+
+
+def company_ok(user, company):
+    if _is_owner(user):
+        return True
+    return L.company_allowed(company, None, _user_companies(user), False)
+
+
+def viewer_ok(user=None, action="SPK-VIEW", company=_ANY):
+    """True when the user may act now (no fixed refusal and the D-097 decision is Grant) and, when a pack's company is given, the company is
+    his (the owner: any). Writes nothing (the hooks' check)."""
     from paris_erp import permission_rules as PR
 
     user = user or frappe.session.user
     if _fixed(user):
         return False
-    return _is_owner(user) or PR.decide(user, action, L.ACTIONS[action]) == "Grant"
+    if _is_owner(user):
+        return True
+    if PR.decide(user, action, L.ACTIONS[action]) != "Grant":
+        return False
+    return company is _ANY or company_ok(user, company)
+
+
+def _require_company(name, company):
+    if not company_ok(frappe.session.user, company):
+        frappe.throw(_("[NOT_YOUR_COMPANY] Pack {0} is of another company.").format(name), frappe.PermissionError, title=_(TITLE))
 
 
 def has_permission(action, what):
@@ -138,12 +168,19 @@ def has_permission(action, what):
 
 # ---------------------------------------------------------------- the doctype hooks (they can only refuse)
 def q_pack(user=None, doctype=None):
-    return "" if viewer_ok(user or frappe.session.user) else "1=0"
+    user = user or frappe.session.user
+    if not viewer_ok(user):
+        return "1=0"
+    if _is_owner(user):
+        return ""
+    cos = _user_companies(user)
+    return f"`tabPARIS Season Pack`.`company` in ({', '.join(frappe.db.escape(c) for c in cos)})" if cos else "1=0"
 
 
 def pack_permission(doc, ptype=None, user=None, **kwargs):
-    """Read for a viewer; every write, create, delete, share, submit, cancel, amend through Frappe: never (the server writes with its own flag)."""
-    return ptype in READ_TYPES and viewer_ok(user or frappe.session.user)
+    """Read for a viewer of the pack's company; every write, create, delete, share, submit, cancel, amend through Frappe: never (the server
+    writes with its own flag)."""
+    return ptype in READ_TYPES and viewer_ok(user or frappe.session.user, company=doc.get("company") if hasattr(doc, "get") else None)
 
 
 def q_version(user=None, doctype=None):
@@ -165,12 +202,23 @@ def _pack_file(dt, url, file_name=None):
     return dt == PACK or L.looks_like_pack_file(url) or L.looks_like_pack_file(file_name)
 
 
+NOT_PACK_FILE = ("(ifnull(`tabFile`.`attached_to_doctype`, '') != 'PARIS Season Pack' and lower(ifnull(`tabFile`.`file_name`, '')) not like 'season-pack-%%' "
+                 "and lower(ifnull(`tabFile`.`file_url`, '')) not like '%%/season-pack-%%')")
+
+
 def q_file(user=None, doctype=None):
-    """The pack files are listed only for who may read the packs (ANDed with branch.q_file by Frappe)."""
-    if viewer_ok(user or frappe.session.user):
+    """The pack files are listed only for who may read the packs, and a non-owner sees those of his companies' packs only (ANDed with
+    branch.q_file by Frappe)."""
+    user = user or frappe.session.user
+    if not viewer_ok(user):
+        return NOT_PACK_FILE
+    if _is_owner(user):
         return ""
-    return ("(ifnull(`tabFile`.`attached_to_doctype`, '') != 'PARIS Season Pack' and lower(ifnull(`tabFile`.`file_name`, '')) not like 'season-pack-%%' "
-            "and lower(ifnull(`tabFile`.`file_url`, '')) not like '%%/season-pack-%%')")
+    cos = _user_companies(user)
+    if not cos:
+        return NOT_PACK_FILE
+    return (f"({NOT_PACK_FILE} or (`tabFile`.`attached_to_doctype` = 'PARIS Season Pack' and `tabFile`.`attached_to_name` in "
+            f"(select `name` from `tabPARIS Season Pack` where `company` in ({', '.join(frappe.db.escape(c) for c in cos)}))))")
 
 
 def file_permission(doc, ptype=None, user=None, **kwargs):
@@ -182,7 +230,8 @@ def file_permission(doc, ptype=None, user=None, **kwargs):
         return True
     if ptype not in READ_TYPES:
         return False
-    return viewer_ok(user or frappe.session.user)
+    company = frappe.db.get_value(PACK, doc.get("attached_to_name"), "company") if doc.get("attached_to_doctype") == PACK else None
+    return viewer_ok(user or frappe.session.user, company=company)
 
 
 def guard_file(doc, method=None, *args, **kwargs):
@@ -255,13 +304,43 @@ def _names_in_path(path, doctype):
     return [x for x in out if x]
 
 
+def _report_is_pack(name):
+    """A Report (Report Builder, query or script report) over the packs: its ref_doctype is the pack, or its query / script / spec names it."""
+    if not isinstance(name, str) or not name:
+        return False
+    r = frappe.db.get_value("Report", name, ["ref_doctype", "query", "report_script", "json"], as_dict=True)
+    if not r:
+        return False
+    text = " ".join(cstr(r.get(k)) for k in ("query", "report_script", "json")).lower()
+    return r.ref_doctype == PACK or any(m in text for m in ("paris season pack", "season-pack", "season_pack"))
+
+
+def _report_touched(path, fd):
+    """The report a request runs (query_report.run / export / prepared report, a report attachment) when it is over the packs."""
+    from paris_erp import blind
+
+    try:
+        method = blind.method_of(path, fd)
+    except Exception:  # noqa: BLE001
+        method = cstr(fd.get("cmd"))
+    names = []
+    if method in blind.REPORT_METHODS or "query_report" in cstr(path) or "prepared_report" in cstr(path):
+        names.append(fd.get("report_name"))
+    if method in blind.REPORT_ATTACHMENT_METHODS:
+        doctype, arg, field = blind.REPORT_ATTACHMENT_METHODS[method]
+        if isinstance(fd.get(arg), str):
+            names.append(frappe.db.get_value(doctype, fd.get(arg), field))
+    return any(_report_is_pack(n) for n in names)
+
+
 def _file_row_is_pack(name):
     row = frappe.db.get_value("File", name, ["attached_to_doctype", "file_url", "file_name"], as_dict=True)
     return bool(row) and _pack_file(row.attached_to_doctype, row.file_url, row.file_name)
 
 
 def _touches(path, fd, method=None):
-    """(what the request touches: None / "file-delete" / "read"). Cheap string checks first; the database only for a named File / Version."""
+    """(what the request touches: None / "file-delete" / "read" / "report" / "version"). Cheap string checks first; the database only for a
+    named File / Version / Report."""
     from paris_erp import blind
 
     texts = [path] + [v for v in fd.values() if isinstance(v, str)]
@@ -283,6 +362,8 @@ def _touches(path, fd, method=None):
         named.add(PACK)
     if PACK in named:
         return "read"
+    if _report_touched(path, fd):
+        return "report"             # a query / script report reads the table itself: no company scope, so the owner's only
     low = " ".join(t for t in texts if isinstance(t, str)).lower()
     if "Version" in named or "/version" in cstr(path).lower():
         if any(m in low for m in ("paris season pack", "paris%20season%20pack", "season-pack")):
@@ -307,13 +388,17 @@ def refuse_request(user, path, fd, method=None):
         _locked(_("Deleting a pack file"))
     if not user or user == "Guest":
         return                      # Frappe's own rules refuse Guest; an API key request is checked again after authentication
-    if what == "version":
+    code = None
+    if what in ("version", "report"):
         if _is_owner(user):
             return
     elif viewer_ok(user):
-        return
+        names = _names_in_path(path, PACK) + ([fd.get("name")] if fd.get("doctype") == PACK and isinstance(fd.get("name"), str) else [])
+        if all(company_ok(user, frappe.db.get_value(PACK, n, "company")) for n in names if frappe.db.exists(PACK, n)):
+            return
+        code = "NOT_YOUR_COMPANY"
     frappe.local.message_log = []
-    code = "COMPANY_FIGURES" if blind.owner_only_figures(user) else "NOT_ALLOWED"
+    code = code or ("COMPANY_FIGURES" if blind.owner_only_figures(user) else "NOT_ALLOWED")
     frappe.throw(_("[{0}] The season settlement packs are not open to you.").format(code), frappe.PermissionError, title=_(TITLE))
 
 
@@ -428,7 +513,8 @@ def _company_for_user(company=None):
 
 def _pr_lines(supplier, company, as_of):
     return frappe.db.sql("""select i.name, i.parent, p.docstatus, p.supplier, p.company, p.is_return, p.return_against, p.posting_date,
-            i.item_code, i.stock_qty, i.base_net_amount, i.paris_season
+            i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.purchase_receipt_item,
+            p.base_net_total, p.base_grand_total, p.base_total_taxes_and_charges
         from `tabPurchase Receipt Item` i join `tabPurchase Receipt` p on p.name = i.parent
         where i.parenttype = 'Purchase Receipt' and p.docstatus = 1 and p.supplier = %s and p.company = %s and p.posting_date <= %s""",
                          (supplier, company, as_of), as_dict=True)
@@ -436,7 +522,8 @@ def _pr_lines(supplier, company, as_of):
 
 def _pi_lines(supplier, company, as_of):
     return frappe.db.sql("""select i.name, i.parent, p.docstatus, p.supplier, p.company, p.is_return, p.return_against, p.update_stock,
-            p.posting_date, i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.pr_detail
+            p.posting_date, i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.pr_detail, i.purchase_invoice_item,
+            p.base_net_total, p.base_grand_total, p.base_total_taxes_and_charges
         from `tabPurchase Invoice Item` i join `tabPurchase Invoice` p on p.name = i.parent
         where i.parenttype = 'Purchase Invoice' and p.docstatus = 1 and p.supplier = %s and p.company = %s and p.posting_date <= %s""",
                          (supplier, company, as_of), as_dict=True)
@@ -446,6 +533,19 @@ def _gl_rows(supplier, company, as_of):
     return frappe.db.sql("""select party_type, party, company, voucher_type, voucher_no, debit, credit, posting_date, is_cancelled
         from `tabGL Entry` where party_type = 'Supplier' and party = %s and company = %s and is_cancelled = 0 and posting_date <= %s""",
                          (supplier, company, as_of), as_dict=True)
+
+
+def _later_entries(supplier, company, since):
+    """GL entries (made, changed or cancelled) and submitted / cancelled Payment Entries of the supplier in that company since the pack was
+    made, whatever their posting date (review 11 Dec, should-fix 3: a later payment dated after the pack's date is invisible to a
+    recomputation at the pack's date)."""
+    if not since:
+        return 1
+    gl = frappe.db.sql("""select count(*) from `tabGL Entry` where party_type = 'Supplier' and party = %s and company = %s
+        and (creation > %s or modified > %s)""", (supplier, company, since, since))[0][0]
+    pe = frappe.db.sql("""select count(*) from `tabPayment Entry` where party_type = 'Supplier' and party = %s and company = %s and docstatus > 0
+        and modified > %s""", (supplier, company, since))[0][0]
+    return int(gl or 0) + int(pe or 0)
 
 
 def _ledger(as_of):
@@ -620,6 +720,7 @@ def get_pack(name):
     has_permission("SPK-VIEW", _("see a season settlement pack"))
     if not isinstance(name, str) or not frappe.db.exists(PACK, name):
         frappe.throw(_("[SPK_NOT_FOUND] No such pack."), frappe.ValidationError, title=_(TITLE))
+    _require_company(name, frappe.db.get_value(PACK, name, "company"))
     doc = frappe.get_doc(PACK, name)
     out = _summary(doc)
     out.update({"approved_by": doc.approved_by, "approved_on": str(doc.approved_on or ""), "pack": json.loads(doc.data_json or "{}")})
@@ -637,14 +738,20 @@ def approve_pack(name, pack_hash, note=None):
         frappe.throw(_("[SPK_NOT_FOUND] No such pack."), frappe.ValidationError, title=_(TITLE))
     if not isinstance(pack_hash, str) or len(pack_hash) != 64:
         frappe.throw(_("[BAD_PAYLOAD] The pack's figures hash is a 64-character text."), frappe.ValidationError, title=_(TITLE))
-    row = frappe.db.sql("select name, status, pack_hash, supplier, season, company, as_of, payments_from, payments_to from `tabPARIS Season Pack` "
-                        "where name = %s for update", (name,), as_dict=True)[0]
+    _require_company(name, frappe.db.get_value(PACK, name, "company"))
+    row = frappe.db.sql("select name, status, pack_hash, supplier, season, company, as_of, payments_from, payments_to, generated_on, creation "
+                        "from `tabPARIS Season Pack` where name = %s for update", (name,), as_dict=True)[0]
+    today = getdate(nowdate())
+    later = _later_entries(row.supplier, row.company, row.generated_on or row.creation)
+    why = L.approval_why(row.as_of, today, later)
     now_hash = None
-    if row.status == "Draft" and pack_hash == row.pack_hash:
+    if row.status == "Draft" and pack_hash == row.pack_hash and not why:
         now_hash = L.pack_hash(compute(row.supplier, row.season, row.company, row.payments_from, row.payments_to, as_of=row.as_of))
-    problem = L.approval_problem(row.status, pack_hash, row.pack_hash, now_hash)
+    problem = L.approval_problem(row.status, pack_hash, row.pack_hash, now_hash, as_of=row.as_of, today=today, later_entries=later)
     if problem == "SPK_DONE":
         frappe.throw(_("[SPK_DONE] Pack {0} is approved already.").format(name), frappe.ValidationError, title=_(TITLE))
+    if problem and why:
+        frappe.throw(_("[SPK_STALE] Pack {0}: {1}. Make a new pack today and approve that one.").format(name, why), frappe.ValidationError, title=_(TITLE))
     if problem:
         frappe.throw(_("[SPK_STALE] Pack {0}: the figures are not the ones you saw, or the ledgers moved since. Make a new pack.").format(name),
                      frappe.ValidationError, title=_(TITLE))
