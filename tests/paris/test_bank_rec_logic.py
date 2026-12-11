@@ -273,7 +273,8 @@ def scenario():
     return theirs, ours
 
 
-def test_balance_difference_fully_explained():
+def test_balance_parts_add_up_to_the_closing_difference():
+    # renamed (review of 11 Dec, D-072): the parts adding up is an identity, not a control; the control is test_missing_voucher_shows_as_unexplained
     theirs, ours = scenario()
     r = B.match(theirs, ours)
     our_opening = 2000.0

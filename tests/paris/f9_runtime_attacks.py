@@ -111,9 +111,9 @@ def make_user(key, roles):
     return email
 
 
-def make_account(name, parent, account_type):
-    a = frappe.get_doc({"doctype": "Account", "account_name": f"TEST F9 {name} {TAG}", "parent_account": parent, "company": COMPANY,
-                        "account_type": account_type, "is_group": 0})
+def make_account(name, parent, account_type, currency=None):
+    a = frappe.get_doc(dict({"doctype": "Account", "account_name": f"TEST F9 {name} {TAG}", "parent_account": parent, "company": COMPANY,
+                             "account_type": account_type, "is_group": 0}, **({"account_currency": currency} if currency else {})))
     a.insert(ignore_permissions=True)
     return a.name
 
@@ -153,6 +153,40 @@ def make_pe(direction, party_type, party, amount, days_ago, account, ref):
     pe.insert(ignore_permissions=True)
     pe.submit()
     return pe.name
+
+
+def make_je(debit_acc, credit_acc, amount, days_ago):
+    cc = frappe.get_cached_value("Company", COMPANY, "cost_center")
+    je = frappe.get_doc({"doctype": "Journal Entry", "voucher_type": "Journal Entry", "company": COMPANY, "posting_date": add_days(TODAY, -days_ago),
+                         "user_remark": f"TEST F9 transfer {TAG}",
+                         "accounts": [{"account": debit_acc, "debit_in_account_currency": amount, "credit_in_account_currency": 0, "cost_center": cc},
+                                      {"account": credit_acc, "debit_in_account_currency": 0, "credit_in_account_currency": amount, "cost_center": cc}]})
+    je.insert(ignore_permissions=True)
+    je.submit()
+    return je.name
+
+
+def with_auth_header(value, fn):
+    """A request that carries an Authorization header (an API key / token), for the console: auth_method() reads it."""
+    import types
+    had = getattr(frappe.local, "request", None)
+    frappe.local.request = types.SimpleNamespace(headers={"Authorization": value}, path="/api/method/paris_erp.bank_rec.create_entry", method="POST")
+    try:
+        return fn()
+    finally:
+        frappe.local.request = had
+
+
+def statement_with(user, account, data, branch=None, **kw):
+    """A statement uploaded, read and matched by user."""
+    name = new_statement(user, account, branch=branch, **kw)
+    as_user(user, lambda: (bank_rec_m().upload(name, "s.csv", b64(data)), bank_rec_m().extract(name), bank_rec_m().run_match(name)))
+    return name
+
+
+def bank_rec_m():
+    from paris_erp import bank_rec
+    return bank_rec
 
 
 def new_statement(user, account, branch=None, **kw):
@@ -212,6 +246,9 @@ def run():
     parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "account_type": "Bank"}, pluck="name", limit=1) \
         or frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Asset"}, pluck="name", order_by="lft desc", limit=1)
     BANK, CASH_A, CASH_B = make_account("Bank", parent[0], "Bank"), make_account("Cash A", parent[0], "Cash"), make_account("Cash B", parent[0], "Cash")
+    # review of 11 Dec: BANK2 for the granted accountant's own reviewed statement (a second reviewed statement of BANK for the same period is now
+    # refused, B1), BANK3 for the ledger re-check and the clearance flags
+    BANK2, BANK3 = make_account("Bank2", parent[0], "Bank"), make_account("Bank3", parent[0], "Bank")
     expense = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 0, "root_type": "Expense"}, pluck="name", order_by="name asc", limit=1)[0]
     group_acc = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Expense"}, pluck="name", limit=1)[0]
     U = {"acc": make_user("acc", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]), "accu2": make_user("accu2", ["Accounts User"]),
@@ -261,7 +298,20 @@ def run():
         return (abs(flt(doc.closing_difference) - 228) < 0.01 and abs(flt(b.get("unexplained"))) < 0.01 and abs(flt(b["explained_by"]["only_erp"]) - 300) < 0.01
                 and abs(flt(b["explained_by"]["fees"]) - 5) < 0.01 and abs(flt(doc.our_opening) - 5000) < 0.01 and abs(flt(doc.our_closing) - 6850) < 0.01,
                 json.dumps({k: b.get(k) for k in ("closing_difference", "explained_by", "unexplained", "our_opening", "our_closing")}))
-    check("closing_difference_fully_explained", explained)
+    # renamed (review of 11 Dec, D-072): the parts adding up is an identity, not a control; the control is the next check
+    check("closing_difference_parts_add_up", explained)
+    def every_voucher():
+        seen = {p["erp"]["voucher_no"] for k in ("matched", "amount_differences", "reversed_sign") for p in r.get(k, []) if p["erp"].get("in_period", True)}
+        seen |= {o["voucher_no"] for k in ("only_erp", "already_reconciled") for o in r.get(k, []) if o.get("in_period", True)}
+        gl = set(frappe.get_all("GL Entry", filters={"account": BANK, "is_cancelled": 0, "posting_date": ["between", [doc.from_date, doc.to_date]]},
+                                pluck="voucher_no"))
+        return seen == gl == {PE1, PE2, PE3, PE4}, f"result={sorted(seen)} ledger={sorted(gl)}"
+    check("every_voucher_of_the_period_accounted_for", every_voucher)
+    check("nothing_outside_the_period_or_undated_in_a_clean_file", lambda: (cint(doc.outside_period_count) == 0 and cint(doc.undated_count) == 0
+                                                                           and r.get("outside_period") == [] and r.get("undated") == [],
+                                                                           f"{doc.outside_period_count} {doc.undated_count}"))
+    check("no_hand_edit_after_a_plain_read", lambda: (cint(doc.hand_edited_lines) == 0 and not cint(doc.balances_hand_edited) and doc.extracted_by == "file",
+                                                      f"{doc.hand_edited_lines} {doc.balances_hand_edited} {doc.extracted_by}"))
     check("window_used_is_the_owners_setting", lambda: (cint(doc.date_window_days) == bank_rec.window(), str(doc.date_window_days)))
     html = as_user(U["acc"], lambda: bank_rec.report_html(A))
     check("screen_report_escapes_statement_text", lambda: ("<script" not in html.lower(), "escaped" if "<script" not in html.lower() else "RAW SCRIPT"))
@@ -354,6 +404,77 @@ def run():
         return raises(lambda: bank_rec.run_match(C), "LINES_TO_CHECK")
     check("unchecked_line_stops_the_match", lambda: as_user(U["acc"], to_check))
     frappe.db.commit()
+    # ---------------------------------------------------------------- review of 11 Dec: currency, hand edits, rows outside the period / undated, Version rows
+    def usd_statement():
+        usd = make_account("Usd", parent[0], "Bank", currency="USD")
+        return raises(lambda: new_statement(U["acc"], usd), "BANK_CURRENCY")
+    check("foreign_currency_account_refused", usd_statement)
+    check("company_currency_account_positive_control", lambda: bool(new_statement(U["acc"], BANK2)))
+    csv_h = "\n".join(["Date,Reference,Description,Withdrawal,Deposit,Balance",
+                       ",,Opening balance,,,5000.00",
+                       f"{d(30)},,Old line before the period,,10.00,",
+                       f"{d(5)},{ref1},InstaPay received,,1000.00,6000.00",
+                       f"{d(3)},,Transfer in,,750.00,6750.00",
+                       f"{d(2)},,Transfer to supplier,200.00,,6550.00",
+                       f"{d(1)},,InstaPay fee,5.00,,6545.00",
+                       f"{d(1)},,Deposit,,77.00,6622.00",
+                       ",,Total,205.00,1837.00,"]).encode("utf-8") + b"\n" * 7
+    H = new_statement(U["acc"], BANK)
+    as_user(U["acc"], lambda: (bank_rec.upload(H, "h.csv", b64(csv_h)), bank_rec.extract(H)))
+    def hand_edit():
+        dd = frappe.get_doc(DT, H)
+        dd.lines[2].amount = 751
+        dd.their_closing = 6623
+        dd.save()
+        dd = frappe.get_doc(DT, H)
+        return (cint(dd.hand_edited_lines) == 1 and cint(dd.balances_hand_edited) == 1 and dd.extracted_by == "file+hand",
+                f"{dd.hand_edited_lines} {dd.balances_hand_edited} {dd.extracted_by}")
+    check("hand_edit_counted_and_shown_on_the_statement", lambda: as_user(U["acc"], hand_edit))
+    check("hand_edit_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "bank_statement_hand_edit", "reference_name": H}, limit=1)))
+    check("statement_save_writes_no_version_row", lambda: (frappe.db.count("Version", {"ref_doctype": DT, "docname": H}) == 0
+                                                           and not cint(frappe.get_meta(DT).track_changes), "Version rows written"))
+    as_user(U["acc"], lambda: bank_rec.run_match(H))
+    hd = frappe.get_doc(DT, H)
+    hr = json.loads(hd.result or "{}")
+    check("hand_edits_in_the_result_and_report", lambda: ((hr.get("hand_edits") or {}).get("lines") == 1 and (hr.get("hand_edits") or {}).get("balances")
+                                                          and "يدوي" in as_user(U["acc"], lambda: bank_rec.report_html(H)), str(hr.get("hand_edits"))))
+    check("outside_period_and_undated_rows_counted", lambda: (cint(hd.outside_period_count) == 1 and cint(hd.undated_count) == 1
+                                                              and [x.get("amount") for x in hr.get("undated", [])] == [1837.0 - 205.0]
+                                                              and len(hr.get("outside_period", [])) == 1, f"{hd.outside_period_count} {hd.undated_count} {hr.get('undated')}"))
+    check("re_read_clears_the_hand_edit_mark", lambda: as_user(U["acc"], lambda: (lambda x: (lambda dd: (cint(dd.hand_edited_lines) == 0 and dd.extracted_by == "file",
+                                                                                                          f"{dd.hand_edited_lines} {dd.extracted_by}"))(frappe.get_doc(DT, H)))(
+        bank_rec.extract(H))))
+    # identical content: Frappe keeps one path for the same bytes; the second statement still reads its file, nobody else does
+    D = new_statement(U["acc"], BANK)
+    upd = as_user(U["acc"], lambda: bank_rec.upload(D, "same.csv", b64(csv)))
+    _info(f"identical content shares the stored path: {upd['source_file'] == up['source_file']}")
+    check("identical_content_reupload_read_by_its_accountant", lambda: as_user(U["acc"], lambda: (bank_rec.extract(D).get("lines") == 5, "not read")))
+    check("identical_content_reupload_still_closed_to_the_cashier", lambda: refused(lambda: bank_rec.refuse_request(U["cashier"], upd["source_file"], {})))
+    ddoc = frappe.get_doc("File", {"file_url": upd["source_file"], "attached_to_name": D})
+    check("identical_content_reupload_file_private", lambda: (cint(ddoc.is_private) == 1 and ddoc.attached_to_doctype == DT, str(ddoc.is_private)))
+    # the zip download of files: the statement file never goes into a zip for who may not view it; Administrator is stopped by the route guard
+    import frappe.core.api.file as file_api
+    def zipped(user):
+        def z():
+            frappe.response.pop("filecontent", None)
+            file_api.zip_files(json.dumps([fdoc.name]))
+            import zipfile
+            data = frappe.response.pop("filecontent", b"") or b""
+            return zipfile.ZipFile(io.BytesIO(data)).namelist() if data else []
+        return as_user(user, z)
+    check("zip_of_the_statement_file_positive_control", lambda: (lambda names: (len(names) == 1, str(names)))(zipped(U["acc"])))
+    def sysmgr_zip():
+        rr = refused(lambda: zipped(U["sysmgr"]))
+        if rr[0]:
+            return rr
+        names = zipped(U["sysmgr"])
+        return names == [], f"zipped {names}"
+    check("zip_of_the_statement_file_refused_sysmgr", sysmgr_zip)
+    check("zip_route_refused_cashier", lambda: refused(lambda: bank_rec.refuse_request(U["cashier"], "/api/method/frappe.core.api.file.zip_files",
+                                                                                         {"files": json.dumps([fdoc.name])})))
+    check("zip_route_accountant_passes_positive_control", lambda: bank_rec.refuse_request(U["acc"], "/api/method/frappe.core.api.file.zip_files",
+                                                                                         {"files": json.dumps([fdoc.name])}) is None)
+    frappe.db.commit()
     # ---------------------------------------------------------------- D-097: branch managers only through the owner's rule, only their branch's cash account
     SA = new_statement(U["acc"], CASH_A, branch=wa, statement_type="Cash")
     SB = new_statement(U["acc"], CASH_B, branch=wb, statement_type="Cash")
@@ -375,6 +496,35 @@ def run():
         rules.append(owner_rule(OWNER, U["mgr_a"], "BNK-UPLOAD", "Grant", branch=wa))
         frappe.db.commit()
         check("granted_manager_creates_for_his_cash_account", lambda: bool(new_statement(U["mgr_a"], CASH_A, branch=wa, statement_type="Cash")))
+        # B3: the statement lines by list (child rows), for the granted manager: his branch's lines only
+        SA2 = new_statement(U["mgr_a"], CASH_A, branch=wa, statement_type="Cash")
+        as_user(U["mgr_a"], lambda: (bank_rec.upload(SA2, "sa2.csv", b64(csv + b"\n" * 8)), bank_rec.extract(SA2)))
+        LINE = "PARIS Bank Statement Line"
+        def child_parents(user, route):
+            def go():
+                if route:
+                    rows = frappe.client.get_list(LINE, fields=["*"], parent=DT, limit_page_length=5000)
+                else:
+                    rows = frappe.get_list(LINE, parent_doctype=DT, fields=["*"], limit_page_length=5000)
+                return {x.get("parent") for x in rows}
+            return as_user(user, go)
+        for route in (False, True):
+            lbl = "client_route" if route else "get_list"
+            check(f"child_rows_{lbl}_granted_manager_positive_control", lambda route=route: (lambda ps: (SA2 in ps, str(sorted(ps))))(child_parents(U["mgr_a"], route)))
+            check(f"child_rows_{lbl}_granted_manager_his_branch_only", lambda route=route: (lambda ps, ok: (ps <= ok and A not in ps, f"{sorted(ps - ok)}"))(
+                child_parents(U["mgr_a"], route), set(as_user(U["mgr_a"], lambda: frappe.get_list(DT, pluck="name", limit_page_length=0)))))
+        check("child_rows_accountant_positive_control", lambda: A in child_parents(U["acc"], False))
+        # identical content: the manager uploads to his statement the very bytes of the company bank statement; he still never reads that file
+        SA3 = new_statement(U["mgr_a"], CASH_A, branch=wa, statement_type="Cash")
+        f3 = as_user(U["mgr_a"], lambda: bank_rec.upload(SA3, "same.csv", b64(csv)))["source_file"]
+        f3doc = frappe.get_doc("File", {"file_url": f3, "attached_to_name": SA3})
+        if f3 == up["source_file"]:
+            check("shared_path_closed_to_the_manager_file", lambda: (not frappe.has_permission("File", "read", doc=f3doc, user=U["mgr_a"]), "readable"))
+            check("shared_path_closed_to_the_manager_route", lambda: refused(lambda: bank_rec.refuse_request(U["mgr_a"], f3, {})))
+            check("shared_path_closed_to_the_manager_extract", lambda: as_user(U["mgr_a"], lambda: refused(lambda: bank_rec.extract(SA3), "FILE_NOT_ATTACHED")))
+        else:
+            _info("identical content got its own path in this Frappe version")
+            check("own_path_read_by_the_manager_positive_control", lambda: frappe.has_permission("File", "read", doc=f3doc, user=U["mgr_a"]))
         check("granted_manager_refused_company_bank_on_his_branch", lambda: raises(lambda: new_statement(U["mgr_a"], BANK, branch=wa), "BAD_PAYLOAD"))
         check("granted_manager_refused_no_branch", lambda: refused(lambda: new_statement(U["mgr_a"], CASH_A), "NOT_YOUR_BRANCH"))
         check("granted_manager_refused_other_branch_create", lambda: refused(lambda: new_statement(U["mgr_a"], CASH_B, branch=wb)))
@@ -386,6 +536,10 @@ def run():
         check("d097_block_stops_an_accountant", lambda: as_user(U["accu"], lambda: refused(lambda: bank_rec.report_html(A), "PERMISSION")))
         check("d097_block_hides_the_list", lambda: bank_rec.q_statement(U["accu"]) == "1=0")
         check("d097_other_accountant_unaffected_positive_control", lambda: bank_rec.allowed(U["accu2"], "BNK-VIEW"))
+        for route in (False, True):
+            lbl = "client_route" if route else "get_list"
+            check(f"child_rows_{lbl}_blocked_accountant_none", lambda route=route: (lambda rr: (rr[0] or (rr[1] == "not refused" and not child_parents(U["accu"], route)), rr[1]))(
+                refused(lambda: child_parents(U["accu"], route))))
         frappe.flags.in_test = True
         try:
             drop_rule(OWNER, rules.pop())
@@ -398,6 +552,12 @@ def run():
         finally:
             frappe.flags.in_test = False
         # the uploader himself loses his own file once the owner blocks him
+        # an otherwise unrestricted accountant with the owner's Block for one branch: that branch's statements leave his list too
+        rules.append(owner_rule(OWNER, U["accu2"], "BNK-VIEW", "Block", branch=wa))
+        frappe.db.commit()
+        check("branch_block_hides_that_branch_from_an_accountant_list", lambda: (lambda got: (SA not in got and SB in got and A in got, str(sorted(got))))(
+            set(as_user(U["accu2"], lambda: frappe.get_list(DT, pluck="name", limit_page_length=0)))))
+        check("branch_block_refuses_that_branch_by_name", lambda: as_user(U["accu2"], lambda: refused(lambda: frappe.client.get(DT, SA))))
         U2 = new_statement(U["accu2"], BANK)
         f2 = as_user(U["accu2"], lambda: bank_rec.upload(U2, "u.csv", b64(csv + b"\n\n\n")))["source_file"]
         f2doc = frappe.get_doc("File", {"file_url": f2, "attached_to_name": U2})
@@ -464,6 +624,43 @@ def run():
         return ok and cl.get("cleared") == 3, f"{cl} {got}"
     check("matched_vouchers_get_the_bank_date_as_clearance_date", cleared)
     check("clearing_again_changes_nothing", lambda: (lambda c: (c.get("cleared") == 0, str(c)))(as_user(U["acc"], lambda: bank_rec.mark_cleared(A))))
+    # ---------------------------------------------------------------- B1: one voucher reconciles one statement; one reviewed statement per account and period
+    CLAIM = "PARIS Bank Voucher Claim"
+    check("review_records_the_claims", lambda: (lambda got: (got == {PE1, PE2, PE4}, str(sorted(got))))(
+        set(frappe.get_all(CLAIM, filters={"statement": A, "account": BANK}, pluck="voucher_no"))))
+    OV = statement_with(U["acc"], BANK, csv + b"\n" * 9)
+    ovd = frappe.get_doc(DT, OV)
+    ovr = json.loads(ovd.result or "{}")
+    check("second_statement_does_not_rematch_claimed_vouchers", lambda: (cint(ovd.matched_count) == 0 and cint(ovd.only_statement_count) == 4
+                                                                         and {o["voucher_no"] for o in ovr.get("already_reconciled", [])} == {PE1, PE2, PE4}
+                                                                         and [o["voucher_no"] for o in ovr.get("only_erp", [])] == [PE3]
+                                                                         and abs(flt((ovr.get("balances") or {}).get("unexplained"))) < 0.01,
+                                                                         f"{ovd.matched_count} {ovd.only_statement_count} {[o['voucher_no'] for o in ovr.get('already_reconciled', [])]}"))
+    check("overlapping_review_refused", lambda: as_user(U["acc"], lambda: raises(lambda: bank_rec.mark_reviewed(OV), "BANK_PERIOD_OVERLAP")))
+    check("overlapping_statement_stays_unreviewed", lambda: frappe.db.get_value(DT, OV, "status") == "Matched")
+    old_csv = f"Date,Reference,Description,Withdrawal,Deposit,Balance\n{d(35)},,Old deposit,,123.00,\n".encode("utf-8")
+    NP = statement_with(U["acc"], BANK, old_csv, from_date=add_days(TODAY, -40), to_date=add_days(TODAY, -30))
+    check("non_overlapping_period_review_positive_control", lambda: as_user(U["acc"], lambda: bank_rec.mark_reviewed(NP).get("status") == "Reviewed"))
+    # the ledger re-check at review and at clearance; the clearance flags (two bank / cash accounts, a bank date before the posting date)
+    PE_LATE = make_pe("in", "Customer", cust, 41, 1, BANK3, f"F9-L-{TAG}")
+    JE_T = make_je(BANK3, CASH_B, 60, 2)
+    frappe.db.commit()
+    l3_csv = "\n".join(["Date,Reference,Description,Withdrawal,Deposit,Balance", f"{d(3)},,Early,,41.00,", f"{d(2)},,From the branch,,60.00,"]).encode("utf-8")
+    L3 = statement_with(U["acc"], BANK3, l3_csv)
+    check("ledger_check_setup_matched", lambda: (cint(frappe.db.get_value(DT, L3, "matched_count")) == 2, str(frappe.db.get_value(DT, L3, "matched_count"))))
+    make_pe("in", "Customer", cust, 40, 2, BANK3, f"F9-M-{TAG}")
+    frappe.db.commit()
+    check("ledger_changed_after_match_refuses_review", lambda: as_user(U["acc"], lambda: raises(lambda: bank_rec.mark_reviewed(L3), "BANK_LEDGER_CHANGED")))
+    as_user(U["acc"], lambda: bank_rec.run_match(L3))
+    check("rematched_review_positive_control", lambda: as_user(U["acc"], lambda: bank_rec.mark_reviewed(L3).get("status") == "Reviewed"))
+    cl3 = as_user(U["acc"], lambda: bank_rec.mark_cleared(L3))
+    check("clearance_flags_two_bank_accounts_and_early_bank_date", lambda: (
+        cl3.get("cleared") == 0 and sorted((f["voucher_no"], f["why"]) for f in cl3.get("flagged", [])) == sorted([(JE_T, "two_bank_accounts"), (PE_LATE, "before_posting")])
+        and not frappe.db.get_value("Journal Entry", JE_T, "clearance_date") and not frappe.db.get_value("Payment Entry", PE_LATE, "clearance_date"), str(cl3)))
+    make_pe("in", "Customer", cust, 39, 1, BANK3, f"F9-N-{TAG}")
+    frappe.db.commit()
+    check("ledger_changed_after_review_refuses_clearance", lambda: as_user(U["acc"], lambda: raises(lambda: bank_rec.mark_cleared(L3), "BANK_LEDGER_CHANGED")))
+    frappe.db.commit()
     # ---------------------------------------------------------------- the owner's draft entry from a difference
     reason = f"TEST F9 the bank fee of run {TAG}"
     check("accountant_cannot_create_entry", lambda: as_user(U["acc"], lambda: refused(lambda: bank_rec.create_entry(A, 4, reason, counter_account=expense))))
@@ -490,9 +687,17 @@ def run():
     try:
         rules.append(owner_rule(OWNER, U["acc"], "BNK-CREATE-ENTRY", "Grant"))
         frappe.db.commit()
-        C2 = new_statement(U["acc"], BANK)
+        # changed (review of 11 Dec, D-072): C2 is a statement of BANK2, not BANK; a second reviewed statement of BANK for the same period is
+        # now refused (B1, checked above as overlapping_review_refused). What this check proves is unchanged.
+        C2 = new_statement(U["acc"], BANK2)
         as_user(U["acc"], lambda: (bank_rec.upload(C2, "c2.csv", b64(csv + b"\n\n\n\n\n")), bank_rec.extract(C2), bank_rec.run_match(C2), bank_rec.mark_reviewed(C2)))
+        check("d097_granted_creator_refused_with_api_token", lambda: as_user(U["acc"], lambda: with_auth_header("token f9:" + TAG, lambda: refused(
+            lambda: bank_rec.create_entry(C2, 4, reason, counter_account=expense), "INTERACTIVE_ONLY"))))
+        check("d097_granted_creator_refused_without_a_reason", lambda: as_user(U["acc"], lambda: raises(lambda: bank_rec.create_entry(C2, 4, "fee", counter_account=expense),
+                                                                                                         "REASON_REQUIRED")))
         check("d097_granted_accountant_creates_entry", lambda: as_user(U["acc"], lambda: bool(bank_rec.create_entry(C2, 4, reason, counter_account=expense).get("entry"))))
+        check("d097_granted_entry_logged_as_granted", lambda: bool(frappe.get_all("PARIS Audit Log", filters={
+            "event": "bank_statement_entry", "reference_name": C2, "details": ["like", '%"granted": true%']}, limit=1)))
     finally:
         for n in rules:
             drop_rule(OWNER, n)
@@ -557,10 +762,62 @@ def run():
                                 ("printview", "/printview", {"doctype": DT, "name": A}),
                                 ("child_rows", "/api/method/frappe.client.get_list", {"doctype": "PARIS Bank Statement Line", "parent": DT}),
                                 ("file_path", up["source_file"], {}),
-                                ("file_doc", f"/api/resource/File/{fdoc.name}", {})):
+                                ("file_doc", f"/api/resource/File/{fdoc.name}", {}),
+                                ("zip_files", "/api/method/frappe.core.api.file.zip_files", {"files": json.dumps([fdoc.name])}),
+                                ("zip_files_cmd", "/", {"cmd": "frappe.core.api.file.zip_files", "files": json.dumps([{"name": fdoc.name}])})):
             check(f"d036_administrator_refused_route_{label}", lambda path=path, fd=fd: refused(lambda: bank_rec.refuse_request("Administrator", path, fd), "PERMISSION"))
             check(f"d036_system_manager_refused_route_{label}", lambda path=path, fd=fd: refused(lambda: bank_rec.refuse_request(U["sysmgr"], path, fd), "PERMISSION"))
+        # B2: Version rows. The statement no longer writes any (track_changes 0); a row written before that (made here, fake) is not read by a
+        # non-owner, by list, by name or by route
+        def fake_version(ref_dt, docname, data):
+            v = frappe.get_doc({"doctype": "Version", "ref_doctype": ref_dt, "docname": docname, "data": json.dumps(data)})
+            v.insert(ignore_permissions=True)
+            return v.name
+        V_DT = fake_version(DT, A, {"changed": [["their_closing", "6622", "1"]], "note": f"TEST F9 {TAG}"})
+        V_CU = fake_version("Customer", cust, {"changed": [["customer_name", "a", "b"]], "note": f"TEST F9 {TAG}"})
+        frappe.db.commit()
+        def versions(user, ref_dt):
+            return as_user(user, lambda: frappe.get_list("Version", filters={"ref_doctype": ref_dt}, fields=["name", "data"], limit_page_length=0))
+        check("version_list_customer_sysmgr_positive_control", lambda: V_CU in {x.name for x in versions(U["sysmgr"], "Customer")})
+        for who in ("sysmgr", "Administrator"):
+            user = U["sysmgr"] if who == "sysmgr" else "Administrator"
+            check(f"version_rows_of_statement_hidden_from_{who}_list", lambda user=user: (lambda rr: (rr[0] or not versions(user, DT), rr[1]))(
+                refused(lambda: versions(user, DT))))
+            check(f"version_rows_of_lines_hidden_from_{who}_list", lambda user=user: (lambda rr: (rr[0] or not versions(user, "PARIS Bank Statement Line"), rr[1]))(
+                refused(lambda: versions(user, "PARIS Bank Statement Line"))))
+            for label, path, fd in (("rest_name", f"/api/resource/Version/{V_DT}", {}),
+                                    ("client_get", "/api/method/frappe.client.get", {"doctype": "Version", "name": V_DT}),
+                                    ("rest_filter", "/api/resource/Version", {"filters": json.dumps([["ref_doctype", "=", DT]]), "fields": json.dumps(["data"])}),
+                                    ("reportview", "/api/method/frappe.desk.reportview.get", {"doctype": "Version", "filters": json.dumps({"ref_doctype": DT})})):
+                check(f"version_route_{label}_refused_{who}", lambda user=user, path=path, fd=fd: refused(lambda: bank_rec.refuse_request(user, path, fd), "PERMISSION"))
+        check("version_by_name_refused_sysmgr", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.client.get("Version", V_DT))))
+        check("version_route_customer_sysmgr_passes_positive_control", lambda: bank_rec.refuse_request(
+            U["sysmgr"], "/api/resource/Version", {"filters": json.dumps([["ref_doctype", "=", "Customer"]])}) is None)
+        # the same question for the base (not F9's code): Version rows of PARIS Settings / PARIS Cash Move read by a System Manager who is not the owner.
+        # Recorded as a fact either way (no FAIL): PASS when not readable; when readable an _info line with the count for the thread
+        def base_versions():
+            if not frappe.db.count("Version", {"ref_doctype": "PARIS Settings"}):
+                fake_version("PARIS Settings", "PARIS Settings", {"changed": [["bank_rec_date_window_days", "3", "0"]], "note": f"TEST F9 {TAG}"})
+                frappe.db.commit()
+            got = {}
+            for ref_dt in ("PARIS Settings", "PARIS Cash Move"):
+                try:
+                    got[ref_dt] = len(versions(U["sysmgr"], ref_dt))
+                except frappe.PermissionError:
+                    got[ref_dt] = 0
+            stored = {ref_dt: frappe.db.count("Version", {"ref_doctype": ref_dt}) for ref_dt in ("PARIS Settings", "PARIS Cash Move")}
+            return got, stored
+        try:
+            got, stored = base_versions()
+            if sum(got.values()):
+                print(f"CHECK {SYS} base_version_rows_readable_info=PASS", flush=True)
+                _info(f"base_version_rows_readable_by_sysmgr owner_designated=1 readable={got} stored={stored}")
+            else:
+                _out("base_version_rows_of_paris_settings_readable_by_sysmgr", True, f"not readable; stored={stored}")
+        except Exception as e:  # noqa: BLE001
+            _info(f"base_version_rows check could not run: {_err(e)}")
         if owner_now == U["owner_t"]:
+            check("version_rows_of_statement_read_by_the_owner_positive_control", lambda: V_DT in {x.name for x in versions(U["owner_t"], DT)})
             check("d036_owner_passes_the_route_guard_positive_control", lambda: bank_rec.refuse_request(U["owner_t"], up["source_file"], {}) is None)
             check("d036_owner_reads_positive_control", lambda: as_user(U["owner_t"], lambda: bool(bank_rec.report_html(A))))
             from paris_erp import stepup
