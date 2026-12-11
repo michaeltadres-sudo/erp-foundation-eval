@@ -15,3 +15,7 @@ Left
 * Purchase Invoice (update stock) path is implemented but has no runtime check yet.
 * Real Xprinter test with the owner's model and label roll (docs/PARIS_LABELS.md has the setup steps); optional `paris_season` Item field if the owner wants season not as an attribute.
 * Browser-level check of the printed page (barcode scannability) on a real label.
+
+## RF3 review of F3 (paris-f-labels)
+Done: docs/reviews/RF3_labels.md written. Verdict FAIL (D-093): F1 labels permission hard-coded, not a D-097 capability; F2 attack checks pass on wrong errors (vacuous, e.g. 'wrong error: ' counted PASS); F3 price row ignores uom/min_qty, Stock Entry uses qty not transfer_qty. No cost leak or cross-branch read found; core untouched.
+Left: F3 author fixes and a re-review.
