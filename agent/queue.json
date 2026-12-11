@@ -1143,7 +1143,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-085 SIZE CURVE PER BRANCH. For each category/season, the share of sales per size (and colour) per branch vs what was received, showing sizes that run out early and sizes left over. Used as an input for purchase suggestions (F22 if present) and for distributing new goods between branches (suggested split of a new purchase receipt by branch). Read-only report + suggestion; owner approves any distribution as normal D-075 transfers.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
