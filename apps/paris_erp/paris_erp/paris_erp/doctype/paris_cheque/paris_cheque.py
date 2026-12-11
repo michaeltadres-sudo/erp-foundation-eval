@@ -5,6 +5,11 @@ from paris_erp import cheques
 
 
 class PARISCheque(Document):
+    def _validate_links(self, *args, **kwargs):
+        # Frappe checks the links before any hook runs: a new cheque gets its party type and loses the client's controlled fields first
+        cheques.before_validate(self)
+        return super()._validate_links(*args, **kwargs)
+
     def before_validate(self):
         cheques.before_validate(self)
 

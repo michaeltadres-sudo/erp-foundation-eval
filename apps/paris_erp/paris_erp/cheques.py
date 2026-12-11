@@ -38,6 +38,7 @@ ACTIONS = {
 }
 ACTION_OF = {"In Hand": "CHQ-CONFIRM", "Deposited": "CHQ-DEPOSIT", "Cleared": "CHQ-CLEAR", "Bounced": "CHQ-BOUNCE", "Returned": "CHQ-RETURN",
              "Cancelled": "CHQ-RETURN"}
+KNOWN_STATUSES = Q.STATUSES
 LOCKED = ("direction", "party_type", "party", "party_name", "company", "branch", "cheque_no", "bank_name", "amount", "cheque_date", "received_on")
 CONTROLLED = ("status", "payment_entry", "clear_journal", "reverse_journal", "confirmed_by", "confirmed_on", "deposited_on", "cleared_on",
               "closed_on", "closed_reason", "bank_account", "alerted_on", "registered_by")
@@ -310,7 +311,8 @@ def register(direction: str, party: str, amount: float, cheque_no: str, bank_nam
              received_on: str | None = None, company: str | None = None, notes: str | None = None):
     """Registers a cheque. An accountant's (CHQ-REGISTER) is confirmed at once (ledger); a branch manager's waits for an accountant."""
     frappe.has_permission(DT, "read", throw=True)
-    doc = frappe.get_doc({"doctype": DT, "direction": direction, "party": party, "amount": flt(amount), "cheque_no": cheque_no, "bank_name": bank_name,
+    party_type = "Customer" if direction == "Received" else "Supplier" if direction == "Issued" else None
+    doc = frappe.get_doc({"doctype": DT, "direction": direction, "party_type": party_type, "party": party, "amount": flt(amount), "cheque_no": cheque_no, "bank_name": bank_name,
                           "cheque_date": cheque_date, "branch": branch or None, "received_on": received_on or None, "company": company, "notes": notes})
     doc.flags.ignore_permissions = True          # the PARIS rules of _validate_new decide (D-097), not the doctype's role table
     doc.insert()
@@ -332,8 +334,10 @@ def _move(name, status, reason, bank_account):
     from paris_erp import audit_log
 
     status = cstr(status).strip()
-    if status not in ACTION_OF:      # checked first: no unknown text reaches the log or the owner's alerts
+    if status not in KNOWN_STATUSES:     # checked first: no unknown text reaches the log or the owner's alerts
         frappe.throw(_("[BAD_PAYLOAD] Unknown cheque status."), frappe.ValidationError)
+    if status not in ACTION_OF:          # a real status that no action leads to (back to Pending Confirmation)
+        frappe.throw(_("[BAD_MOVE] A cheque cannot be moved to {0}.").format(status), frappe.ValidationError)
     frappe.db.sql("select `name` from `tabPARIS Cheque` where `name` = %(n)s for update", {"n": name})     # one move at a time
     doc = frappe.get_doc(DT, name, for_update=True)        # the locking read is the one used (any isolation level)
     old = doc.status

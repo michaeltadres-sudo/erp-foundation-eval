@@ -211,6 +211,12 @@ def run():
         return ok, f"{pe.name} {pe.paid_to} {pe.reference_no} {pe.reference_date}"
     check("accountant_confirms_with_payment_entry", confirm)
     check("confirmation_lowers_customer_balance", lambda: (abs((bal0 - balance("Customer", cust)) - 1500) < 0.01, f"{bal0} -> {balance('Customer', cust)}"))
+    def client_insert_real_pe():
+        d = as_user(U["acc"], lambda: frappe.client.insert({"doctype": DT, "direction": "Received", "party": cust, "amount": 11, "bank_name": "TEST BANK",
+                                                            "cheque_no": f"F10Y{TAG.upper()}", "cheque_date": str(TODAY), "status": "In Hand",
+                                                            "payment_entry": get(C1, "payment_entry"), "confirmed_by": U["acc"]}))
+        return d["status"] == "Pending Confirmation" and not d.get("payment_entry") and not d.get("confirmed_by"), str({k: d.get(k) for k in ("status", "payment_entry")})
+    check("client_insert_with_a_real_payment_entry_lands_without_it", client_insert_real_pe)
     check("confirmation_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": C1, "event": "cheque_in_hand"}, limit=1)))
     C2 = reg(U["acc"], party=cust, branch=wa, amount=700, cheque_date=str(add_days(TODAY, 3)))["name"]
     check("accountant_cheque_confirmed_at_once", lambda: (get(C2, "status") == "In Hand" and bool(get(C2, "payment_entry")), get(C2, "status")))
