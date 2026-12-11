@@ -794,7 +794,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 POST-DATED CHEQUES. Register cheques received from customers and issued to suppliers (number, bank, amount, due date, party, status: in hand / deposited / cleared / bounced / returned / cancelled), linked to the party ledger (use ERPNext Payment Entry with reference no/date and clearance date natively where possible). Calendar/list of cheques due in the next N days (owner setting) with alerts on the same schedule mechanism as F7, queued as PARIS WhatsApp Message (pending, no sending). A bounced cheque reverses its effect and flags the customer. Branch scope: managers see only their branch's cheques if any.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -824,7 +824,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 ANOMALY DETECTION ('الحاجات الغريبة'). Deterministic rules (no AI decisions) run daily and on demand, each with an owner-set threshold and on/off: duplicate invoices (same customer/amount/items within minutes), unusual discount by cashier, many cancellations/returns by one cashier or one shift, return with no original invoice or to a different branch, sale below cost, price edited at the till, cash difference repeated, stock adjustment outside stocktake, documents edited/cancelled after day close, activity outside working hours. Output: an owner list with the evidence documents and who did it, included in the daily report hook if present, queued WhatsApp summary (pending). Branch managers see only their branch's items, never items about themselves.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -854,7 +854,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 MONTHLY STATEMENT FOR WHOLESALE CUSTOMERS. On the 1st of each month (owner can change the day/period and choose which customers), generate an Arabic PDF statement of account per wholesale customer (opening balance, invoices, returns, payments, closing balance, overdue part) using ERPNext's Process Statement Of Accounts natively where possible, and queue it as a PARIS WhatsApp Message with the PDF attached (status pending; no sending until the official WhatsApp decision). Owner previews and approves the batch before it is marked ready. No customer can ever receive another customer's statement (attack test).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
