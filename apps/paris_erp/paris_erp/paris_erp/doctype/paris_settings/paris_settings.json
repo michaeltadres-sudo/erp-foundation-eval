@@ -16,7 +16,9 @@
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
-  "stepup_required"
+  "stepup_required",
+  "month_close_section",
+  "month_close_blocking"
  ],
  "fields": [
   {
@@ -113,13 +115,26 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "month_close_section",
+   "fieldtype": "Section Break",
+   "label": "Month close (F17) / إقفال الشهر",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "month_close_blocking",
+   "fieldtype": "Small Text",
+   "label": "Blocking lines before closing a month / بنود تمنع إقفال الشهر",
+   "permlevel": 1,
+   "description": "F17 (D-083): the checklist lines that block closing a month until settled or waived with a written reason (comma separated). Empty: the defaults (drafts, open_shifts, cash_diff, bank_unreconciled, expenses_pending, stocktake_pending, negative_stock). 'none': no line blocks. Other lines: cheques_due, cheques_bounced, returns_no_credit, no_season, overdue_customers. Owner only, with a reason (logged)."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
