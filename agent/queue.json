@@ -430,11 +430,12 @@
    "ci": [
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.5141,
    "task": "OFF-1: apps/paris_erp/paris_erp/api/pos.py bootstrap() returns ALL enabled customers (name, mobile, loyalty, outstanding, credit limit) with no limit, scope or permission check. Prove or disprove by an actual test first (a cashier of BR1 calls bootstrap and receives customers/financial data he should not see). Write the test, show its result in a status doc, then propose and implement the smallest fix that keeps the cashier screen working (e.g. search-on-demand with minimal fields), tests first. Do not decide anything that weakens an approved security decision. OWNER DECISION D-090 (keep in the fix): after the cashier finds ONE customer by an exact mobile number (no browsing or listing of customers), the POS shows for that customer only: name, mobile, outstanding balance with the age of the oldest unpaid invoice (warning colour when overdue), and loyalty points balance with its value; points can be redeemed on the invoice. Each lookup is logged (user, branch, customer, time) and rate-limited; the bulk bootstrap of all customers' financial data stays removed. Attack tests: listing/partial search, enumerating numbers fast, another branch's credit details beyond the selected customer.",
-   "phase": 1
+   "phase": 1,
+   "last_run": "2026-12-11T20:53:34Z"
   },
   {
    "id": "R4",
