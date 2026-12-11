@@ -31,7 +31,7 @@ def T(line, date, amount, ref="", desc="", kind=None):
     return {"line": line, "date": date, "ref": ref, "description": desc, "amount": amount, "kind": kind or B.guess_kind(desc, ref, amount)}
 
 
-def O(no, date, amount, refs=(), vt="Payment Entry", in_period=True):
+def V(no, date, amount, refs=(), vt="Payment Entry", in_period=True):
     return {"voucher_type": vt, "voucher_no": no, "date": dt.date.fromisoformat(date), "amount": amount, "refs": list(refs), "in_period": in_period}
 
 
@@ -161,84 +161,84 @@ def test_ai_extraction_is_mocked_and_key_only_in_header():
 
 # ================================================================ matching
 def test_exact_amount_within_the_window_matches():
-    r = B.match([T(1, "2026-12-03", 500.0)], [O("PE-1", "2026-12-01", 500.0)], window=3)
+    r = B.match([T(1, "2026-12-03", 500.0)], [V("PE-1", "2026-12-01", 500.0)], window=3)
     assert len(r["matched"]) == 1 and r["matched"][0]["by"] == "amount_date" and r["matched"][0]["date_gap"] == 2
 
 
 def test_outside_the_window_does_not_match():
-    r = B.match([T(1, "2026-12-05", 500.0)], [O("PE-1", "2026-12-01", 500.0)], window=3)
+    r = B.match([T(1, "2026-12-05", 500.0)], [V("PE-1", "2026-12-01", 500.0)], window=3)
     assert not r["matched"] and len(r["only_statement"]) == 1 and len(r["only_erp"]) == 1
-    r = B.match([T(1, "2026-12-05", 500.0)], [O("PE-1", "2026-12-01", 500.0)], window=4)
+    r = B.match([T(1, "2026-12-05", 500.0)], [V("PE-1", "2026-12-01", 500.0)], window=4)
     assert len(r["matched"]) == 1
 
 
 def test_amount_must_be_exact():
-    r = B.match([T(1, "2026-12-01", 500.01)], [O("PE-1", "2026-12-01", 500.0)])
+    r = B.match([T(1, "2026-12-01", 500.01)], [V("PE-1", "2026-12-01", 500.0)])
     assert not r["matched"] and not r["amount_differences"]
 
 
 def test_reference_match_with_amount_difference_and_date_gap():
-    r = B.match([T(1, "2026-12-20", 480.0, ref="trx-77881")], [O("PE-1", "2026-12-01", 500.0, refs=["TRX77881"])], window=3)
+    r = B.match([T(1, "2026-12-20", 480.0, ref="trx-77881")], [V("PE-1", "2026-12-01", 500.0, refs=["TRX77881"])], window=3)
     d = r["amount_differences"]
     assert len(d) == 1 and d[0]["by"] == "ref" and d[0]["difference"] == 20.0 and d[0]["date_gap"] == 19
 
 
 def test_reference_match_same_amount():
-    r = B.match([T(1, "2026-12-02", 300.0, ref="ACC-PAY-2026-00012")], [O("ACC-PAY-2026-00012", "2026-12-01", 300.0), O("PE-X", "2026-12-02", 300.0)])
+    r = B.match([T(1, "2026-12-02", 300.0, ref="ACC-PAY-2026-00012")], [V("ACC-PAY-2026-00012", "2026-12-01", 300.0), V("PE-X", "2026-12-02", 300.0)])
     assert r["matched"][0]["erp"]["voucher_no"] == "ACC-PAY-2026-00012" and r["matched"][0]["by"] == "ref"
     assert [o["voucher_no"] for o in r["only_erp"]] == ["PE-X"]
 
 
 def test_ambiguous_reference_falls_back_to_amount_and_date():
-    r = B.match([T(1, "2026-12-02", 300.0, ref="SAME1")], [O("PE-A", "2026-12-01", 300.0, refs=["SAME1"]), O("PE-B", "2026-12-02", 300.0, refs=["SAME1"])])
+    r = B.match([T(1, "2026-12-02", 300.0, ref="SAME1")], [V("PE-A", "2026-12-01", 300.0, refs=["SAME1"]), V("PE-B", "2026-12-02", 300.0, refs=["SAME1"])])
     assert r["matched"][0]["erp"]["voucher_no"] == "PE-B" and r["matched"][0]["by"] == "amount_date"
 
 
 def test_short_reference_is_not_trusted():
-    r = B.match([T(1, "2026-12-20", 300.0, ref="12")], [O("PE-A", "2026-12-01", 999.0, refs=["12"])])
+    r = B.match([T(1, "2026-12-20", 300.0, ref="12")], [V("PE-A", "2026-12-01", 999.0, refs=["12"])])
     assert not r["amount_differences"] and not r["matched"]
 
 
 def test_one_to_one_and_statement_duplicate_flagged():
     theirs = [T(1, "2026-12-02", 500.0, ref="DUPREF"), T(2, "2026-12-02", 500.0, ref="DUPREF")]
-    r = B.match(theirs, [O("PE-1", "2026-12-02", 500.0)])
+    r = B.match(theirs, [V("PE-1", "2026-12-02", 500.0)])
     assert len(r["matched"]) == 1 and r["matched"][0]["statement"]["line"] == 1
     assert len(r["only_statement"]) == 1 and r["only_statement"][0]["possible_duplicate"]
 
 
 def test_erp_duplicate_flagged():
-    r = B.match([T(1, "2026-12-02", 500.0)], [O("PE-1", "2026-12-02", 500.0, refs=["X-555"]), O("PE-2", "2026-12-02", 500.0, refs=["X-555"])])
+    r = B.match([T(1, "2026-12-02", 500.0)], [V("PE-1", "2026-12-02", 500.0, refs=["X-555"]), V("PE-2", "2026-12-02", 500.0, refs=["X-555"])])
     assert len(r["matched"]) == 1 and r["only_erp"][0]["possible_duplicate"]
 
 
 def test_closest_date_wins():
-    r = B.match([T(1, "2026-12-05", 100.0)], [O("PE-FAR", "2026-12-02", 100.0), O("PE-NEAR", "2026-12-04", 100.0)])
+    r = B.match([T(1, "2026-12-05", 100.0)], [V("PE-FAR", "2026-12-02", 100.0), V("PE-NEAR", "2026-12-04", 100.0)])
     assert r["matched"][0]["erp"]["voucher_no"] == "PE-NEAR" and r["only_erp"][0]["voucher_no"] == "PE-FAR"
 
 
 def test_reversed_sign():
-    r = B.match([T(1, "2026-12-02", 250.0)], [O("PE-1", "2026-12-02", -250.0)])
+    r = B.match([T(1, "2026-12-02", 250.0)], [V("PE-1", "2026-12-02", -250.0)])
     assert len(r["reversed_sign"]) == 1 and r["reversed_sign"][0]["difference"] == -500.0 and not r["matched"]
 
 
 def test_fees_listed_apart_and_fee_tolerance_off_by_default():
     theirs = [T(1, "2026-12-02", 995.0, desc="InstaPay"), T(2, "2026-12-02", -5.0, desc="InstaPay fee")]
-    r = B.match(theirs, [O("PE-1", "2026-12-02", 1000.0)])
+    r = B.match(theirs, [V("PE-1", "2026-12-02", 1000.0)])
     assert not r["amount_differences"] and len(r["fees"]) == 1 and len(r["only_statement"]) == 1 and len(r["only_erp"]) == 1
-    r = B.match(theirs, [O("PE-1", "2026-12-02", 1000.0)], fee_tol=10)
+    r = B.match(theirs, [V("PE-1", "2026-12-02", 1000.0)], fee_tol=10)
     assert r["amount_differences"][0]["by"] == "fee" and r["amount_differences"][0]["difference"] == 5.0
-    r = B.match([T(1, "2026-12-02", 1005.0)], [O("PE-1", "2026-12-02", 1000.0)], fee_tol=10)
+    r = B.match([T(1, "2026-12-02", 1005.0)], [V("PE-1", "2026-12-02", 1000.0)], fee_tol=10)
     assert not r["amount_differences"]         # the bank never adds money for a fee: a higher statement amount is no fee
 
 
 def test_money_out_with_fee_added():
-    r = B.match([T(1, "2026-12-02", -1005.0)], [O("PE-1", "2026-12-02", -1000.0)], fee_tol=10)
+    r = B.match([T(1, "2026-12-02", -1005.0)], [V("PE-1", "2026-12-02", -1000.0)], fee_tol=10)
     assert r["amount_differences"][0]["by"] == "fee"
 
 
 def test_deterministic_whatever_the_input_order():
     theirs = [T(i, f"2026-12-{1 + i % 9:02d}", float(100 * (i % 4 + 1)), ref=f"R{i % 3}") for i in range(1, 20)]
-    ours = [O(f"PE-{j:03d}", f"2026-12-{1 + j % 9:02d}", float(100 * (j % 4 + 1)), refs=[f"R{j % 5}"]) for j in range(1, 20)]
+    ours = [V(f"PE-{j:03d}", f"2026-12-{1 + j % 9:02d}", float(100 * (j % 4 + 1)), refs=[f"R{j % 5}"]) for j in range(1, 20)]
     base = json.dumps(B.match(theirs, ours), default=str, sort_keys=True)
     for seed in range(5):
         a, b = theirs[:], ours[:]
@@ -248,19 +248,19 @@ def test_deterministic_whatever_the_input_order():
 
 
 def test_inputs_not_changed():
-    theirs, ours = [T(1, "2026-12-02", 500.0)], [O("PE-1", "2026-12-08", 500.0)]
+    theirs, ours = [T(1, "2026-12-02", 500.0)], [V("PE-1", "2026-12-08", 500.0)]
     before = json.dumps([theirs, ours], default=str)
     B.match(theirs, ours)
     assert json.dumps([theirs, ours], default=str) == before
 
 
 def test_window_capped():
-    r = B.match([T(1, "2026-12-30", 5.0)], [O("PE-1", "2026-12-01", 5.0)], window=999)
+    r = B.match([T(1, "2026-12-30", 5.0)], [V("PE-1", "2026-12-01", 5.0)], window=999)
     assert not r["matched"]           # the window never exceeds MAX_WINDOW
 
 
 def test_erp_outside_period_matched_but_never_reported_missing():
-    r = B.match([T(1, "2026-12-01", 70.0)], [O("PE-EDGE", "2026-11-30", 70.0, in_period=False), O("PE-OLD", "2026-11-29", 9.0, in_period=False)])
+    r = B.match([T(1, "2026-12-01", 70.0)], [V("PE-EDGE", "2026-11-30", 70.0, in_period=False), V("PE-OLD", "2026-11-29", 9.0, in_period=False)])
     assert len(r["matched"]) == 1 and r["only_erp"] == []
 
 
@@ -268,8 +268,8 @@ def test_erp_outside_period_matched_but_never_reported_missing():
 def scenario():
     theirs = [T(1, "2026-12-01", 500.0, ref="TRX1"), T(2, "2026-12-02", -200.0), T(3, "2026-12-03", -5.0, desc="bank fee"),
               T(4, "2026-12-02", 80.0), T(5, "2026-12-05", 300.0, ref="REFX99"), T(6, "2026-12-06", 40.0)]
-    ours = [O("PE-1", "2026-12-01", 500.0, refs=["TRX1"]), O("PE-2", "2026-12-03", -200.0), O("PE-3", "2026-12-05", 320.0, refs=["REFX99"]),
-            O("PE-4", "2026-12-06", -40.0), O("PE-5", "2026-12-07", 1000.0), O("PE-EDGE", "2026-11-30", 80.0, in_period=False)]
+    ours = [V("PE-1", "2026-12-01", 500.0, refs=["TRX1"]), V("PE-2", "2026-12-03", -200.0), V("PE-3", "2026-12-05", 320.0, refs=["REFX99"]),
+            V("PE-4", "2026-12-06", -40.0), V("PE-5", "2026-12-07", 1000.0), V("PE-EDGE", "2026-11-30", 80.0, in_period=False)]
     return theirs, ours
 
 
@@ -337,7 +337,7 @@ def test_journal_rows_and_payment_type():
 
 def test_clearance_plan_matched_payment_and_journal_only():
     theirs, ours = scenario()
-    ours.append(O("SINV-1", "2026-12-04", 80.0, vt="Sales Invoice"))
+    ours.append(V("SINV-1", "2026-12-04", 80.0, vt="Sales Invoice"))
     plan = B.clearance_plan(B.match(theirs, ours))
     assert [(p["voucher_type"], p["voucher_no"], p["clearance_date"]) for p in plan] == [
         ("Payment Entry", "PE-1", "2026-12-01"), ("Payment Entry", "PE-2", "2026-12-02"), ("Payment Entry", "PE-EDGE", "2026-12-02")]

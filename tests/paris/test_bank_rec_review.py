@@ -30,7 +30,7 @@ def T(line, date, amount, ref="", desc="", kind=None):
     return {"line": line, "date": date, "ref": ref, "description": desc, "amount": amount, "kind": kind or B.guess_kind(desc, ref, amount)}
 
 
-def O(no, date, amount, refs=(), vt="Payment Entry", in_period=True, **kw):
+def V(no, date, amount, refs=(), vt="Payment Entry", in_period=True, **kw):
     return dict({"voucher_type": vt, "voucher_no": no, "date": dt.date.fromisoformat(date), "amount": amount, "refs": list(refs),
                  "in_period": in_period}, **kw)
 
@@ -38,12 +38,12 @@ def O(no, date, amount, refs=(), vt="Payment Entry", in_period=True, **kw):
 # ================================================================ B1: one voucher, one statement
 def test_claimed_voucher_never_matches_a_second_statement():
     # January: the 5,000 deposit of 31 Jan is matched and the January statement is reviewed (its claims are recorded)
-    jan = B.match([T(1, "2026-01-31", 5000.0)], [O("PE-JAN", "2026-01-31", 5000.0)])
+    jan = B.match([T(1, "2026-01-31", 5000.0)], [V("PE-JAN", "2026-01-31", 5000.0)])
     assert len(jan["matched"]) == 1
     claims = B.claims_of(jan)
     assert claims == [("Payment Entry", "PE-JAN")]
     # February: the bank shows an unrecorded deposit of 5,000 on 2 Feb; the January voucher is within the window of 3 days
-    feb_ours = [O("PE-JAN", "2026-01-31", 5000.0, in_period=False, claimed_by="BNK-JAN")]
+    feb_ours = [V("PE-JAN", "2026-01-31", 5000.0, in_period=False, claimed_by="BNK-JAN")]
     theirs = [T(1, "2026-02-02", 5000.0)]
     naive = B.match(theirs, feb_ours)
     assert len(naive["matched"]) == 1               # the finding: without the claims the January voucher is used twice
@@ -54,7 +54,7 @@ def test_claimed_voucher_never_matches_a_second_statement():
 
 
 def test_own_claim_and_unclaimed_vouchers_stay():
-    ours = [O("PE-1", "2026-02-01", 10.0, claimed_by="BNK-FEB"), O("PE-2", "2026-02-01", 20.0), O("PE-3", "2026-02-01", 30.0, claimed_by="")]
+    ours = [V("PE-1", "2026-02-01", 10.0, claimed_by="BNK-FEB"), V("PE-2", "2026-02-01", 20.0), V("PE-3", "2026-02-01", 30.0, claimed_by="")]
     kept, excluded = B.split_reconciled(ours, "BNK-FEB")
     assert [o["voucher_no"] for o in kept] == ["PE-1", "PE-2", "PE-3"] and excluded == []
 
@@ -62,7 +62,7 @@ def test_own_claim_and_unclaimed_vouchers_stay():
 def test_cleared_outside_this_statement_is_excluded_and_explained():
     # a voucher whose clearance date was set by ERPNext's Bank Clearance (or another statement) is not matched again; inside the period it is
     # its own part of the closing difference, so nothing is silently unexplained
-    ours = [O("PE-1", "2026-02-03", 100.0), O("PE-CLR", "2026-02-04", 250.0, clearance_date="2026-02-05")]
+    ours = [V("PE-1", "2026-02-03", 100.0), V("PE-CLR", "2026-02-04", 250.0, clearance_date="2026-02-05")]
     kept, excluded = B.split_reconciled(ours, "BNK-FEB")
     assert [o["voucher_no"] for o in kept] == ["PE-1"] and excluded[0]["excluded_because"] == "cleared"
     r = B.match([T(1, "2026-02-03", 100.0), T(2, "2026-02-05", 250.0)], kept)
@@ -76,7 +76,7 @@ def test_cleared_outside_this_statement_is_excluded_and_explained():
 
 def test_claims_of_every_pair_once():
     r = B.match([T(1, "2026-02-01", 10.0), T(2, "2026-02-02", -20.0), T(3, "2026-02-03", 30.0, ref="REF-777")],
-                [O("PE-1", "2026-02-01", 10.0), O("JV-1", "2026-02-02", 20.0, vt="Journal Entry"), O("PE-3", "2026-02-03", 31.0, refs=["REF777"])])
+                [V("PE-1", "2026-02-01", 10.0), V("JV-1", "2026-02-02", 20.0, vt="Journal Entry"), V("PE-3", "2026-02-03", 31.0, refs=["REF777"])])
     assert B.claims_of(r) == [("Journal Entry", "JV-1"), ("Payment Entry", "PE-1"), ("Payment Entry", "PE-3")]
 
 
@@ -89,7 +89,7 @@ def test_periods_overlap():
 # ================================================================ test gap: a real control for a missing voucher
 def test_missing_voucher_shows_as_unexplained():
     # the ledger (our closing) has 3 vouchers in the period; the voucher list given to the matcher lost one: the difference is NOT explained
-    ours = [O("PE-1", "2026-02-01", 100.0), O("PE-2", "2026-02-02", 200.0), O("PE-3", "2026-02-03", 300.0)]
+    ours = [V("PE-1", "2026-02-01", 100.0), V("PE-2", "2026-02-02", 200.0), V("PE-3", "2026-02-03", 300.0)]
     theirs = [T(1, "2026-02-01", 100.0), T(2, "2026-02-02", 200.0), T(3, "2026-02-03", 300.0)]
     full = B.balances(B.match(theirs, ours), 0.0, 600.0, 0.0, 600.0)
     assert full["unexplained"] == 0.0
@@ -272,7 +272,7 @@ def _random_case(seed, n_t, n_o, amounts):
     day = lambda: f"2026-02-{rnd.randint(1, 28):02d}"  # noqa: E731
     theirs = [T(i, day(), rnd.choice(amounts) * rnd.choice((1, 1, 1, -1)), ref=rnd.choice(["", "", f"R{rnd.randint(1, 40)}"]),
                 desc=rnd.choice(["", "fee"])) for i in range(1, n_t + 1)]
-    ours = [O(f"PE-{j:05d}", day(), rnd.choice(amounts) * rnd.choice((1, 1, -1)), refs=[rnd.choice(["", f"R{rnd.randint(1, 40)}"])],
+    ours = [V(f"PE-{j:05d}", day(), rnd.choice(amounts) * rnd.choice((1, 1, -1)), refs=[rnd.choice(["", f"R{rnd.randint(1, 40)}"])],
               in_period=rnd.random() > 0.1) for j in range(1, n_o + 1)]
     return theirs, ours
 
