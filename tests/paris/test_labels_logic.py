@@ -105,3 +105,55 @@ def test_fragment_and_notes():
     f = L.page_html([{"item_name": "X", "barcode": "ABC"}], 40, 25, fragment=True)
     assert f.startswith("<style>") and "<html" not in f and 'class="lb"' in f
     assert "2 items have no barcode" in L.page_html([], 40, 25, notes="2 items have no barcode")
+
+
+# RF3 fixes (F1 / F3 / F6), added after the review; new tests only, nothing above changed.
+import datetime as _dt  # noqa: E402
+
+_DAY = _dt.date(2026, 12, 11)
+
+
+def test_access_decision_override_beats_role_default():
+    assert L.access_allowed("block", True) is False
+    assert L.access_allowed("ask", True) is False
+    assert L.access_allowed("grant", False) is True
+    assert L.access_allowed(None, True) is True
+    assert L.access_allowed(None, False) is False
+
+
+def test_label_qty_uses_transfer_qty_for_stock_entry():
+    assert L.label_qty("Stock Entry", {"qty": 2, "transfer_qty": 24, "stock_qty": 99}) == 24
+    assert L.label_qty("Purchase Receipt", {"qty": 2, "stock_qty": 24}) == 24
+    assert L.label_qty("Purchase Invoice", {"qty": 2, "stock_qty": 24}) == 24
+    assert L.label_qty("Stock Entry", {"qty": 2}) == 2
+
+
+def test_price_ignores_other_uom_min_qty_batch_customer_dates():
+    rows = [
+        {"price_list_rate": 900, "uom": "Box", "valid_from": "2026-12-01"},
+        {"price_list_rate": 800, "min_qty": 10, "valid_from": "2026-12-02"},
+        {"price_list_rate": 700, "batch_no": "B1", "valid_from": "2026-12-03"},
+        {"price_list_rate": 600, "customer": "C", "valid_from": "2026-12-04"},
+        {"price_list_rate": 500, "valid_from": "2027-01-01"},
+        {"price_list_rate": 400, "valid_upto": "2026-01-01"},
+        {"price_list_rate": 150, "uom": "Nos", "valid_from": "2026-01-01"},
+    ]
+    rows = [dict(r, **{k: _dt.date.fromisoformat(r[k]) for k in ("valid_from", "valid_upto") if r.get(k)}) for r in rows]
+    assert L.pick_price(rows, "Nos", _DAY) == 150.0
+    assert L.pick_price(rows[:6], "Nos", _DAY) is None
+
+
+def test_price_tie_latest_valid_from_then_modified():
+    a = {"price_list_rate": 1, "valid_from": _dt.date(2026, 1, 1), "modified": "2026-01-01 10:00"}
+    b = {"price_list_rate": 2, "valid_from": _dt.date(2026, 2, 1), "modified": "2026-01-01 09:00"}
+    c = {"price_list_rate": 3, "valid_from": _dt.date(2026, 2, 1), "modified": "2026-01-02 09:00"}
+    assert L.pick_price([a, b], "Nos", _DAY) == 2.0
+    assert L.pick_price([c, b, a], "Nos", _DAY) == 3.0
+    assert L.pick_price([a, c, b], "Nos", _DAY) == 3.0
+
+
+def test_barcode_prefers_piece_barcode():
+    rows = [{"barcode": "PACK", "uom": "Box"}, {"barcode": "PIECE", "uom": ""}]
+    assert L.pick_barcode(rows, "Nos") == "PIECE"
+    assert L.pick_barcode([{"barcode": "PACK", "uom": "Box"}], "Nos") is None
+    assert L.pick_barcode([{"barcode": "X", "uom": "Nos"}], "Nos") == "X"

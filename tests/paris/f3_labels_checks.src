@@ -9,18 +9,21 @@ TAG = secrets.token_hex(3).upper()
 frappe.set_user("Administrator")
 def check(name, ok, info=""):
     print(f"CHECK {SUITE} {name}={'PASS' if ok else 'FAIL'} {str(info)[:300]}", flush=True)
-def raises(fn, *exc):
+def raises(fn, exc, text=None):
+    """True only when fn raises exactly the expected class (and, when given, the message contains text). Any other outcome is a failure string (never truthy)."""
     try:
         fn()
-    except exc or (Exception,):
-        return True
     except Exception as e:
-        return "other:" + type(e).__name__
-    return False
+        if not isinstance(e, exc):
+            return None
+        if text is not None and text not in str(e):
+            return None
+        return True
+    return None
 def step(name, fn):
     try:
         r = fn()
-        check(name, bool(r), "" if r is True else r)
+        check(name, r is True, "" if r is True else r)
     except Exception as e:
         check(name, False, "EXC " + type(e).__name__ + ": " + str(e)[:500].replace("\n", " "))
 def ean(base12):
@@ -132,9 +135,9 @@ def transfer():
     return len(r["labels"]) == 2 and {x["price"] for x in r["labels"]} == {175.0}
 step("stock_transfer_labels_use_receiving_branch_price", transfer)
 step("size_presets_and_custom", lambda: [LB.label_rows("Purchase Receipt", S["pra"], size=s)["width_mm"] for s in ("40x25", "40x30", "38x25", "50x30")] == [40.0, 40.0, 38.0, 50.0] and LB.label_rows("Purchase Receipt", S["pra"], width="45", height="28")["height_mm"] == 28.0)
-step("attack_bad_size_refused", lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["pra"], size="1x1;}"), frappe.ValidationError))
-step("attack_draft_refused", lambda: raises(lambda: LB.collect("Purchase Receipt", S["prdraft"]), frappe.ValidationError))
-step("attack_other_doctype_refused", lambda: raises(lambda: LB.collect("Sales Invoice", "x"), frappe.ValidationError))
+step("attack_bad_size_refused", lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["pra"], size="1x1;}"), frappe.ValidationError, "size"))
+step("attack_draft_refused", lambda: raises(lambda: LB.collect("Purchase Receipt", S["prdraft"]), frappe.ValidationError, "submitted"))
+step("attack_other_doctype_refused", lambda: raises(lambda: LB.collect("Sales Invoice", "x"), frappe.ValidationError, "Labels can be printed for"))
 def as_user(u, fn):
     frappe.set_user(u)
     try:
@@ -142,12 +145,12 @@ def as_user(u, fn):
     finally:
         frappe.set_user("Administrator")
 step("branch_a_prints_own_receipt", lambda: as_user(S["userA"], lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3))
-step("attack_branch_a_cannot_print_branch_b_receipt", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["prb"]), frappe.PermissionError)))
-step("attack_branch_b_cannot_print_branch_a_receipt", lambda: as_user(S["userB"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError)))
+step("attack_branch_a_cannot_print_branch_b_receipt", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch")))
+step("attack_branch_b_cannot_print_branch_a_receipt", lambda: as_user(S["userB"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "own branch")))
 step("branch_b_prints_incoming_transfer", lambda: as_user(S["userB"], lambda: len(LB.collect("Stock Entry", S["se"])["labels"]) == 2))
-step("attack_branch_a_cannot_print_transfer_into_b", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Stock Entry", S["se"]), frappe.PermissionError)))
-step("attack_endpoint_branch_scope", lambda: as_user(S["userA"], lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["prb"]), frappe.PermissionError)))
-step("attack_guest_refused", lambda: as_user("Guest", lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError)))
+step("attack_branch_a_cannot_print_transfer_into_b", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Stock Entry", S["se"]), frappe.PermissionError, "own branch")))
+step("attack_endpoint_branch_scope", lambda: as_user(S["userA"], lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch")))
+step("attack_guest_refused", lambda: as_user("Guest", lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "Sign in")))
 from werkzeug.test import EnvironBuilder
 from werkzeug.wrappers import Request
 def FakeRequest():
@@ -168,12 +171,19 @@ def pf_inner():
 step("native_print_format_renders_labels", pf)
 step("native_print_format_on_stock_entry", lambda: with_request(lambda: frappe.get_print("Stock Entry", S["se"], print_format="PARIS Labels ST").count('class="lb"') == 2))
 def refused_print(name):
+    """Through the native print format as branch A: refused (by frappe's own print permission or by labels.py); true only for a PermissionError."""
     try:
         with_request(lambda: frappe.get_print("Purchase Receipt", name, print_format="PARIS Labels PR"))
+    except frappe.PermissionError:
+        return True
     except Exception as e:
-        return "own branch" in str(e) or "ermission" in str(e) and "whitelisted" not in str(e) or "wrong error: " + str(e)[:150]
-    return False
+        return "wrong error: " + type(e).__name__ + " " + str(e)[:150]
+    return "printed"
 step("attack_print_format_branch_scope", lambda: as_user(S["userA"], lambda: refused_print(S["prb"])))
+step("branch_a_prints_own_receipt_via_print_format", lambda: as_user(S["userA"], lambda: with_request(lambda: frappe.get_print("Purchase Receipt", S["pra"], print_format="PARIS Labels PR").count('class="lb"') == 3)))
+# the labels path itself (jenv method) for a document the user cannot reach: must answer with the labels refusal, not frappe's
+step("attack_jenv_method_branch_scope_labels_message", lambda: as_user(S["userA"], lambda: raises(lambda: LB.paris_labels(frappe.get_doc("Purchase Receipt", S["prb"])), frappe.PermissionError, "own branch")))
+step("attack_missing_document_same_refusal_as_foreign", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", "MAT-PRE-NOPE-" + TAG), frappe.PermissionError, "own branch")))
 def page():
     frappe.set_user("Administrator")
     LB.print_labels("Purchase Receipt", S["pra"], size="40x30")
@@ -181,3 +191,63 @@ def page():
     html = str(frappe.local.message or "")
     return "size:40mm 30mm" in html and html.count('class="lb"') == 3 or html[:200] or "empty"
 step("print_page_endpoint", page)
+
+# ---- RF3 F1: capability STK-LABELS (D-097) ----
+from paris_erp import capabilities as CAP
+from paris_erp import branch as BR
+def decide(u, v):
+    CAP.set_decision(u, "STK-LABELS", v)
+    frappe.db.commit()
+    BR.clear_cache()
+def blocked_user():
+    decide(S["userA"], "block")
+    try:
+        return as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    finally:
+        decide(S["userA"], None)
+step("attack_blocked_user_refused_despite_role_and_own_branch", blocked_user)
+def asked_user():
+    decide(S["userA"], "ask")
+    try:
+        return as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    finally:
+        decide(S["userA"], None)
+step("attack_ask_is_refused_until_approved", asked_user)
+step("role_default_still_prints_after_decision_cleared", lambda: as_user(S["userA"], lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3))
+def roleless():
+    u = f"f3g.{TAG.lower()}@test.example"
+    if not frappe.db.exists("User", u):
+        frappe.get_doc({"doctype": "User", "email": u, "first_name": "F3G", "send_welcome_email": 0, "roles": []}).insert(ignore_permissions=True)
+    pp = frappe.get_doc("POS Profile", f"F3 Prof A {TAG}")
+    pp.append("applicable_for_users", {"user": u})
+    pp.save(ignore_permissions=True)
+    S["userG"] = u
+    BR.clear_cache()
+    no_grant = as_user(u, lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    decide(u, "grant")
+    own = as_user(u, lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3)
+    other = as_user(u, lambda: raises(lambda: LB.collect("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch"))
+    decide(u, None)
+    return (no_grant is True and own is True and other is True) or f"no_grant={no_grant} own={own} other={other}"
+step("granted_user_without_roles_prints_own_branch_only", roleless)
+# ---- RF3 F3: price row and Stock Entry quantity ----
+def price_traps():
+    it = frappe.get_doc("Item", S["item"])
+    if not any(u.uom == "Box" for u in it.uoms):
+        it.append("uoms", {"uom": "Box", "conversion_factor": 12})
+        it.save(ignore_permissions=True)
+    for kw in ({"uom": "Box", "price_list_rate": 900}, {"min_qty": 10, "price_list_rate": 800}):
+        frappe.get_doc({"doctype": "Item Price", "price_list": S["plA"], "item_code": S["item"], "valid_from": today(), **kw}).insert(ignore_permissions=True)
+    frappe.db.commit()
+    return {x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]} == {150.0} or str({x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]})
+step("attack_box_uom_and_min_qty_prices_not_used_on_piece_label", price_traps)
+def box_transfer():
+    big = pr(S["wa"], S["item"], 12)
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": S["company"], "from_warehouse": S["wa"], "to_warehouse": S["wb"],
+        "items": [{"item_code": S["item"], "qty": 1, "uom": "Box", "conversion_factor": 12, "s_warehouse": S["wa"], "t_warehouse": S["wb"]}]})
+    se.insert(ignore_permissions=True)
+    se.submit()
+    frappe.db.commit()
+    n = len(LB.collect("Stock Entry", se.name)["labels"])
+    return n == 12 or f"labels={n} (want 12 pieces for 1 Box)"
+step("stock_entry_in_box_uom_prints_pieces_not_boxes", box_transfer)

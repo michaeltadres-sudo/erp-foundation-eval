@@ -14,10 +14,12 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
 from paris_erp import branch as B
+from paris_erp import capabilities as C
 from paris_erp import labels_logic as L
 
 DOCTYPES = ("Purchase Receipt", "Purchase Invoice", "Stock Entry")
 PRINT_FORMATS = {"Purchase Receipt": "PARIS Labels PR", "Purchase Invoice": "PARIS Labels PI", "Stock Entry": "PARIS Labels ST"}
+CAPABILITY = "STK-LABELS"      # D-097: PRINT_ROLES (+ chain-wide roles) is only the DEFAULT; the owner grants / asks / blocks per person
 PRINT_ROLES = ("PARIS Branch Manager", "Stock Manager", "Stock User", "Purchase Manager", "Purchase User")
 
 
@@ -34,12 +36,15 @@ def _load(doctype, name):
         frappe.throw(_("Labels can be printed for: {0}").format(", ".join(DOCTYPES)))
     if frappe.session.user == "Guest":
         _refuse(_("Sign in first"))
+    # who (D-097): the owner's per-person decision on STK-LABELS, else the role default. Branch isolation below is fixed and applies to a granted user too.
+    # Decided BEFORE the document is looked up and the same refusal answers "missing" and "not yours" to a restricted user (no existence oracle).
+    if not L.access_allowed(C.decision(frappe.session.user, CAPABILITY), bool(set(frappe.get_roles()) & (set(PRINT_ROLES) | set(B.CHAIN_WIDE_ROLES)))):
+        _refuse(_("No permission to print labels for {0}").format(doctype))
     if not frappe.db.exists(doctype, name):
+        if B.is_restricted():
+            _refuse(_("Labels can be printed only for documents of your own branch"))
         frappe.throw(_("{0} {1} not found").format(doctype, name), frappe.DoesNotExistError)
     doc = frappe.get_doc(doctype, name)
-    # who: anybody who may read the document, or a branch / stock role; then the branch scope below applies to everybody who is branch-restricted
-    if not (frappe.has_permission(doctype, "read", doc=doc) or set(frappe.get_roles()) & (set(PRINT_ROLES) | set(B.CHAIN_WIDE_ROLES))):
-        _refuse(_("No permission to print labels for {0}").format(doctype))
     whs = [_label_warehouse(doctype, r) for r in doc.get("items") or []]
     if not L.scope_allows(B.is_restricted(), B.user_branches(), whs):
         _refuse(_("Labels can be printed only for documents of your own branch"))
@@ -66,17 +71,17 @@ def _item_info(codes):
     if not codes:
         return {}
     has_season = frappe.get_meta("Item").has_field("paris_season")
-    items = {i.name: i for i in frappe.get_all("Item", filters={"name": ["in", list(codes)]}, fields=["name", "item_name"] + (["paris_season"] if has_season else []))}
-    attrs, codes_bar = {}, {}
+    items = {i.name: i for i in frappe.get_all("Item", filters={"name": ["in", list(codes)]}, fields=["name", "item_name", "stock_uom"] + (["paris_season"] if has_season else []))}
+    attrs, bars = {}, {}
     for a in frappe.get_all("Item Variant Attribute", filters={"parent": ["in", list(codes)], "parenttype": "Item"}, fields=["parent", "attribute", "attribute_value"], order_by="idx asc"):
         attrs.setdefault(a.parent, []).append((a.attribute, a.attribute_value))
-    for b in frappe.get_all("Item Barcode", filters={"parent": ["in", list(codes)], "parenttype": "Item"}, fields=["parent", "barcode"], order_by="idx asc"):
-        codes_bar.setdefault(b.parent, b.barcode)
+    for b in frappe.get_all("Item Barcode", filters={"parent": ["in", list(codes)], "parenttype": "Item"}, fields=["parent", "barcode", "uom"], order_by="idx asc"):
+        bars.setdefault(b.parent, []).append(b)
     out = {}
     for c, i in items.items():
         a = attrs.get(c, [])
         kind = lambda k: next((v for n, v in a if k in (n or "").lower()), None)  # noqa: E731
-        out[c] = {"item_name": i.item_name, "color": kind("colo"), "size": kind("size"), "barcode": codes_bar.get(c),
+        out[c] = {"item_name": i.item_name, "color": kind("colo"), "size": kind("size"), "barcode": L.pick_barcode(bars.get(c, []), i.stock_uom),
                   "season": (i.get("paris_season") if has_season else None) or _season_attr(a)}
     return out
 
@@ -91,15 +96,22 @@ def _price_list_of_warehouse(wh):
 
 
 def _prices(price_list, codes):
-    """{code: selling rate today} from the selling price list; rows for one customer or outside their dates are ignored; only price_list_rate is read."""
+    """{code: piece selling rate today} from the selling price list (labels_logic.pick_price: no customer / batch, min_qty <= 1, stock UOM, in date, latest valid_from then modified); only price_list_rate is read."""
     if not price_list or not codes:
         return {}
-    day, out = getdate(today()), {}
+    uoms = dict(frappe.get_all("Item", filters={"name": ["in", list(codes)]}, fields=["name", "stock_uom"], as_list=True))
+    rows = {}
     for p in frappe.get_all("Item Price", filters={"price_list": price_list, "item_code": ["in", list(codes)]},
-                            fields=["item_code", "price_list_rate", "customer", "valid_from", "valid_upto"], order_by="valid_from asc"):
-        if p.customer or (p.valid_upto and getdate(p.valid_upto) < day) or (p.valid_from and getdate(p.valid_from) > day):
-            continue
-        out[p.item_code] = flt(p.price_list_rate)
+                            fields=["item_code", "price_list_rate", "customer", "batch_no", "uom", "min_qty", "valid_from", "valid_upto", "modified"]):
+        rows.setdefault(p.item_code, []).append(p)
+    day, out = getdate(today()), {}
+    for code, rs in rows.items():
+        for r in rs:
+            r["valid_from"] = getdate(r["valid_from"]) if r.get("valid_from") else None
+            r["valid_upto"] = getdate(r["valid_upto"]) if r.get("valid_upto") else None
+        v = L.pick_price(rs, uoms.get(code), day)
+        if v is not None:
+            out[code] = v
     return out
 
 
@@ -123,7 +135,7 @@ def collect(doctype, name):
         p = price[_label_warehouse(doctype, r)].get(r.item_code)
         if p is None and r.item_code not in no_price:
             no_price.append(r.item_code)
-        qty = r.get("stock_qty") if r.get("stock_qty") not in (None, 0) else r.get("qty")
+        qty = L.label_qty(doctype, r)
         lines.append({"item_name": i["item_name"], "color": i["color"], "size": i["size"], "season": i["season"], "barcode": i["barcode"], "price": p, "qty": qty})
     try:
         labels = L.expand(lines)
@@ -188,6 +200,8 @@ def ensure_print_formats():
         vals = {"doc_type": dt, "custom_format": 1, "print_format_type": "Jinja", "standard": "No", "disabled": 0, "default_print_language": "",
                 "html": '{% if paris_labels is defined %}{{ paris_labels(doc, frappe.form_dict.get("label_size")) }}{% else %}{{ frappe.call("paris_erp.labels.labels_fragment", doctype=doc.doctype, name=doc.name, size=frappe.form_dict.get("label_size")) }}{% endif %}', "module": "PARIS ERP"}
         if frappe.db.exists("Print Format", pf):
+            if frappe.db.get_value("Print Format", pf, "modified_by") not in (None, "", "Administrator"):
+                continue        # the owner edited it: keep his edit
             frappe.db.set_value("Print Format", pf, {k: v for k, v in vals.items() if k != "module"})
         else:
             frappe.get_doc({"doctype": "Print Format", "name": pf, **vals}).insert(ignore_permissions=True)

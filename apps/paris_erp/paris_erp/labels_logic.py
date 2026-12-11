@@ -166,6 +166,49 @@ def scope_allows(restricted, user_branches, warehouses):
     return bool(whs) and all(w and w in set(user_branches) for w in whs)
 
 
+def access_allowed(decision, has_default_role):
+    """D-097: the owner's per-person decision on STK-LABELS ('grant' / 'ask' / 'block' / None = not set) wins; not set -> the role default.
+    'ask' (needs the owner's approval) is a refusal until the approvals inbox exists. Branch isolation is NOT decided here (scope_allows, fixed)."""
+    if decision == "grant":
+        return True
+    if decision in ("ask", "block"):
+        return False
+    return bool(has_default_role)
+
+
+def label_qty(doctype, row):
+    """Pieces of the stock UOM: Stock Entry Detail -> transfer_qty (it has no stock_qty); Purchase Receipt / Invoice -> stock_qty. Falls back to qty only when the stock field is absent (None)."""
+    field = "transfer_qty" if doctype == "Stock Entry" else "stock_qty"
+    v = row.get(field)
+    return v if v is not None else row.get("qty")
+
+
+def pick_price(rows, stock_uom, day):
+    """The piece price the till would charge from Item Price rows of ONE item in ONE selling list: no customer, no batch, min_qty <= 1, uom empty or the stock UOM,
+    within dates. Several: latest valid_from, then latest modified. Returns a float or None. Currency is the price list's (one per list)."""
+    best, best_key = None, None
+    for p in rows:
+        if p.get("customer") or p.get("batch_no") or float(p.get("min_qty") or 0) > 1:
+            continue
+        if p.get("uom") not in (None, "", stock_uom):
+            continue
+        vf, vu = p.get("valid_from"), p.get("valid_upto")
+        if (vu and vu < day) or (vf and vf > day):
+            continue
+        key = (str(vf or ""), str(p.get("modified") or ""))
+        if best_key is None or key > best_key:
+            best, best_key = float(p.get("price_list_rate") or 0), key
+    return best
+
+
+def pick_barcode(rows, stock_uom):
+    """rows [{barcode, uom}] in idx order: the first with empty uom or the stock UOM; else None (a pack barcode is not a piece barcode)."""
+    for b in rows:
+        if b.get("barcode") and b.get("uom") in (None, "", stock_uom):
+            return b["barcode"]
+    return None
+
+
 def page_html(labels, w, h, title="Labels", fragment=False, notes=""):
     """The printable page: one label per page of w x h mm (@page), so the browser print dialog needs only the printer chosen and 'margins: none'."""
     css = (f"@page{{size:{w:g}mm {h:g}mm;margin:0}}*{{box-sizing:border-box}}html,body{{margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}}"
