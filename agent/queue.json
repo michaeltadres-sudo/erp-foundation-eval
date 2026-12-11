@@ -301,11 +301,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.6633,
    "phase": 1,
-   "task": "Seasons/SUP-PL fixes after review RF2r1r2 (PASS WITH FIXES; read its review file in docs/reviews/ on this branch: fix R2-1, M3 and the rest of N2): (1) the new export check calls Frappe v16 export_query() wrongly (it takes no arguments) and would crash: verify in the Frappe 16.60.2 source and fix; (2) F1/F2 access control has never run on a real site: the workflow paris-features now runs tests/paris/*_runtime_attacks.py in bench console on every push (D-092); rename/adapt f1_runtime_attacks.py and f2_runtime_attacks.py if needed so they run there, read the run (gh run list -b paris-f-seasons) and fix the CODE until every CHECK passes, never weakening a check. Tests first. Update docs/AGENT_STATUS.md. PROVEN BY THE FIRST REAL RUN (paris-features on paris-f-seasons, 11 Dec 11:25 UTC; D-093 severity = FAIL, fix now): manager_create_season_refused, manager_write_season_refused, manager_delete_season_refused and PARIS_Season_Sell-Through_refused_for_branch_user print FAIL (a branch manager can create/edit/delete PARIS Season and a branch user can run the Sell-Through report); f2_runtime_attacks stops with a traceback after 2 checks. Fix the code against the approved decisions (D-079, PERM-1, RA-15 cost side channels) until every CHECK passes; if a check's expectation contradicts an approved decision, report it in the status doc instead of changing the check."
+   "task": "Seasons/SUP-PL fixes after review RF2r1r2 (PASS WITH FIXES; read its review file in docs/reviews/ on this branch: fix R2-1, M3 and the rest of N2): (1) the new export check calls Frappe v16 export_query() wrongly (it takes no arguments) and would crash: verify in the Frappe 16.60.2 source and fix; (2) F1/F2 access control has never run on a real site: the workflow paris-features now runs tests/paris/*_runtime_attacks.py in bench console on every push (D-092); rename/adapt f1_runtime_attacks.py and f2_runtime_attacks.py if needed so they run there, read the run (gh run list -b paris-f-seasons) and fix the CODE until every CHECK passes, never weakening a check. Tests first. Update docs/AGENT_STATUS.md. PROVEN BY THE FIRST REAL RUN (paris-features on paris-f-seasons, 11 Dec 11:25 UTC; D-093 severity = FAIL, fix now): manager_create_season_refused, manager_write_season_refused, manager_delete_season_refused and PARIS_Season_Sell-Through_refused_for_branch_user print FAIL (a branch manager can create/edit/delete PARIS Season and a branch user can run the Sell-Through report); f2_runtime_attacks stops with a traceback after 2 checks. Fix the code against the approved decisions (D-079, PERM-1, RA-15 cost side channels) until every CHECK passes; if a check's expectation contradicts an approved decision, report it in the status doc instead of changing the check.",
+   "last_run": "2026-12-11T14:49:45Z"
   },
   {
    "id": "RXF2r1r2_3",
