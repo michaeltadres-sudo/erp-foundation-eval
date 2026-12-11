@@ -969,7 +969,7 @@ def _run(rules, raw_had):
         rw8 = as_user(OWN, lambda: D.write_off(L8, WHY_W))
         frappe.db.commit()
         check("owner_with_stepup_writes_off_positive", lambda: (get(L8, "status") == "Written off", str(rw8)[:120]))
-    check("writeoff_uses_the_company_loss_account", lambda: (frappe.db.get_value("Stock Entry Detail", {"parent": get(L8, "writeoff_entry")}, "expense_account") == LOSS2, ""))
+        check("writeoff_uses_the_company_loss_account", lambda: (frappe.db.get_value("Stock Entry Detail", {"parent": get(L8, "writeoff_entry")}, "expense_account") == LOSS2, ""))
         check("administrator_not_the_owner_cannot_write_off", lambda: refused(lambda: D.write_off(L7, WHY_W)))
         frappe.db.rollback()
     finally:
