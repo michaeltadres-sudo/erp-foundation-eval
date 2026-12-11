@@ -241,3 +241,6 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F3 bulk barcode labels: Jinja method of the native Print Formats 'PARIS Labels ...'
+jenv = {"methods": ["paris_labels:paris_erp.labels.paris_labels"]}

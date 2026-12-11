@@ -180,6 +180,9 @@ def after_install():
     ensure_roles()
     ensure_role_perms()
     ensure_company_figures()
+    from paris_erp import labels
+
+    labels.ensure_print_formats()      # F3
     from paris_erp.cost_guard import ensure_cost_fields
 
     ensure_cost_fields()
@@ -193,7 +196,9 @@ def after_migrate():
     ensure_role_perms()
     ensure_company_figures()
     ensure_settings_default()
-    from paris_erp import capture_tools, cost_guard
+    from paris_erp import capture_tools, cost_guard, labels
+
+    labels.ensure_print_formats()             # F3
 
     cost_guard.ensure_cost_fields()           # D-057 RA-15
     capture_tools.purge()                     # D-057 NF-1: no recording survives a deploy

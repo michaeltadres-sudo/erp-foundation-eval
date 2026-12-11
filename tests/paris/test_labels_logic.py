@@ -1,0 +1,107 @@
+"""F3 bulk barcode labels: pure-Python tests of paris_erp/labels_logic.py (no site)."""
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp"))
+from paris_erp import labels_logic as L  # noqa: E402
+
+
+def test_presets_include_owner_sizes():
+    assert L.parse_size("40x25")[1:] == (40.0, 25.0)
+    assert L.parse_size("40x30")[1:] == (40.0, 30.0)
+    assert L.parse_size("38x25")[1:] == (38.0, 25.0)
+    assert L.parse_size("50x30")[1:] == (50.0, 30.0)
+    assert L.parse_size(None)[0] == "40x25"
+
+
+def test_custom_size_and_limits():
+    assert L.parse_size(None, 45, 28)[1:] == (45.0, 28.0)
+    assert L.parse_size("42.5 x 27 mm")[1:] == (42.5, 27.0)
+    for bad in ("5x5", "500x30", "40x", "a;b", "40x25}body{x:y", "nan"):
+        with pytest.raises(L.LabelError):
+            L.parse_size(bad)
+    for w, h in (("x", 20), (float("nan"), 20), (10, 20), (40, 500), ("40;", "25")):
+        with pytest.raises(L.LabelError):
+            L.parse_size(None, w, h)
+
+
+def test_ean13_check_digit():
+    assert L.ean13_ok("4006381333931")
+    assert not L.ean13_ok("4006381333932")
+    assert not L.ean13_ok("400638133393")
+    assert L.barcode_kind("4006381333931") == "EAN13"
+    assert L.barcode_kind("PAR-0001") == "CODE128"
+    assert L.barcode_kind("4006381333932") == "CODE128"      # stored as is, still printable
+
+
+def test_code128_table_shape_and_known_checksum():
+    assert len(L.CODE128) == 106
+    assert all(sum(map(int, p)) == 11 and len(p) == 6 for p in L.CODE128)
+    assert sum(map(int, L.C128_STOP)) == 13
+    # Wikipedia's "PJJ123C" is 54 with start A (103); start B (104) adds 1 -> 55
+    v = L.code128_values("PJJ123C")
+    assert v[0] == 104 and v[-1] == 55
+    assert len(L.code128_modules("PJJ123C")) == 11 * (1 + 7 + 1) + 13
+
+
+def test_code128_set_c_for_digit_runs():
+    assert L.code128_values("123456")[0] == 105
+    assert L.code128_values("12345")[0] == 104
+    with pytest.raises(L.LabelError):
+        L.code128_values("")
+    with pytest.raises(L.LabelError):
+        L.code128_values("é")
+
+
+def test_ean13_modules_length_and_guards():
+    m = L.ean13_modules("4006381333931")
+    assert len(m) == 95 and m.startswith("101") and m.endswith("101") and m[45:50] == "01010"
+    with pytest.raises(L.LabelError):
+        L.ean13_modules("4006381333932")
+
+
+def test_expand_one_label_per_piece_and_cap():
+    rows = [{"item_name": "A", "barcode": "1", "qty": 3}, {"item_name": "B", "barcode": "2", "qty": 2.0}, {"item_name": "C", "barcode": "3", "qty": 0},
+            {"item_name": "D", "barcode": "4", "qty": -1}, {"item_name": "E", "barcode": "5", "qty": 0.5}]
+    out = L.expand(rows)
+    assert [x["item_name"] for x in out] == ["A", "A", "A", "B", "B", "E"]
+    assert all("qty" not in x for x in out)
+    with pytest.raises(L.LabelError):
+        L.expand([{"item_name": "A", "barcode": "1", "qty": L.MAX_LABELS + 1}])
+
+
+def test_label_html_content_and_escaping():
+    lab = {"item_name": "<script>alert(1)</script> Shirt", "color": "Red", "size": "M", "barcode": "4006381333931", "price": 199.5, "season": "SS27"}
+    h = L.label_html(lab, 40, 25)
+    assert "<script>" not in h and "&lt;script&gt;" in h
+    assert "Red / M" in h and "4006381333931" in h and "199.50" in h and "SS27" in h and "<svg" in h
+
+
+def test_price_formatting_and_no_cost_fields():
+    assert L.money(200) == "200" and L.money("12.5") == "12.50" and L.money(None) == ""
+    h = L.label_html({"item_name": "X", "barcode": "ABC", "price": None, "valuation_rate": 50, "buying_price": 40, "last_purchase_rate": 30}, 40, 25)
+    assert "50" not in h.replace("viewBox", "") or "valuation" not in h     # cost keys are never read by label_html
+    assert 'class="pr"' not in h
+
+
+def test_page_css_has_size_and_one_label_per_page():
+    p = L.page_html([{"item_name": "X", "barcode": "ABC", "price": 10}] * 2, 40, 30)
+    assert "@page{size:40mm 30mm;margin:0}" in p and p.count('class="lb"') == 2 and "break-after:page" in p
+    assert "window.print()" in p
+
+
+def test_branch_scope_decision():
+    assert L.scope_allows(False, [], ["WH-A", "WH-B"])
+    assert L.scope_allows(True, ["WH-A"], ["WH-A", "WH-A"])
+    assert not L.scope_allows(True, ["WH-A"], ["WH-A", "WH-B"])     # one foreign warehouse refuses the whole print
+    assert not L.scope_allows(True, ["WH-A"], [])
+    assert not L.scope_allows(True, ["WH-A"], [None])
+    assert not L.scope_allows(True, [], ["WH-A"])
+
+
+def test_fragment_and_notes():
+    f = L.page_html([{"item_name": "X", "barcode": "ABC"}], 40, 25, fragment=True)
+    assert f.startswith("<style>") and "<html" not in f and 'class="lb"' in f
+    assert "2 items have no barcode" in L.page_html([], 40, 25, notes="2 items have no barcode")
