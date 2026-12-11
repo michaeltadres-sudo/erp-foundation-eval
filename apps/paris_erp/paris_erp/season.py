@@ -68,6 +68,7 @@ def on_submit_purchase_lines(doc, method=None):
     upd, conflicts = L.item_season_updates([{"item_code": r.item_code, "paris_season": r.get("paris_season")} for r in doc.items], _item_seasons(doc.items))
     for item, season in upd.items():
         frappe.db.set_value("Item", item, "paris_season", season, update_modified=False)
+        frappe.get_doc("Item", item).add_comment("Info", f"Season set to {season} from {doc.doctype} {doc.name} by {frappe.session.user}")       # m8 (RF2): traceable, set_value leaves no Version
     if conflicts:
         doc.add_comment("Comment", "Season differs from the item's season (item kept): " + "; ".join(f"{i}: item {a}, line {b}" for i, a, b in conflicts))
 

@@ -32,19 +32,20 @@ def _details(child, parent_fields, child_fields, names):
 def load_rows():
     """Stock ledger entries (not cancelled) in posting order, joined with the voucher line they came from."""
     sle = frappe.get_all("Stock Ledger Entry", filters={"is_cancelled": 0}, order_by="posting_date asc, posting_time asc, creation asc",
-                         fields=["name", "voucher_type", "voucher_no", "voucher_detail_no", "item_code", "warehouse", "actual_qty", "posting_date"])
+                         fields=["name", "voucher_type", "voucher_no", "voucher_detail_no", "item_code", "warehouse", "actual_qty", "qty_after_transaction", "valuation_rate", "posting_date"])
     by = {}
     for r in sle:
         by.setdefault(r["voucher_type"], set()).add(r["voucher_detail_no"])
     det = {
         "Purchase Receipt": _details("Purchase Receipt Item", ["supplier", "posting_date", "is_return", "return_against", "is_internal_supplier", "inter_company_reference"],
-                                     ["base_net_rate", "paris_season"], by.get("Purchase Receipt")),
+                                     ["base_net_rate", "conversion_factor", "paris_season"], by.get("Purchase Receipt")),
         "Purchase Invoice": _details("Purchase Invoice Item", ["supplier", "posting_date", "is_return", "return_against", "is_internal_supplier", "inter_company_invoice_reference"],
-                                     ["base_net_rate", "paris_season"], by.get("Purchase Invoice")),
-        "Sales Invoice": _details("Sales Invoice Item", ["customer", "is_return", "return_against", "is_internal_customer"], ["base_net_rate", "sales_invoice_item"], by.get("Sales Invoice")),
-        "POS Invoice": _details("POS Invoice Item", ["customer", "is_return", "return_against"], ["base_net_rate", "pos_invoice_item"], by.get("POS Invoice")),
-        "Delivery Note": _details("Delivery Note Item", ["customer", "is_return", "return_against", "is_internal_customer"], ["base_net_rate", "dn_detail"], by.get("Delivery Note")),
-        "Stock Entry": _details("Stock Entry Detail", ["stock_entry_type", "is_opening"], ["s_warehouse", "t_warehouse"], by.get("Stock Entry")),
+                                     ["base_net_rate", "conversion_factor", "paris_season"], by.get("Purchase Invoice")),
+        "Sales Invoice": _details("Sales Invoice Item", ["customer", "is_return", "return_against", "is_internal_customer"], ["base_net_rate", "conversion_factor", "sales_invoice_item"], by.get("Sales Invoice")),
+        "POS Invoice": _details("POS Invoice Item", ["customer", "is_return", "return_against"], ["base_net_rate", "conversion_factor", "pos_invoice_item"], by.get("POS Invoice")),
+        "Delivery Note": _details("Delivery Note Item", ["customer", "is_return", "return_against", "is_internal_customer"], ["base_net_rate", "conversion_factor", "dn_detail"], by.get("Delivery Note")),
+        "Stock Entry": _details("Stock Entry Detail", ["stock_entry_type", "purpose", "is_opening"], ["s_warehouse", "t_warehouse", "basic_rate"], by.get("Stock Entry")),
+        "Stock Reconciliation": _details("Stock Reconciliation Item", ["purpose"], [], by.get("Stock Reconciliation")),
     }
     items = {i["name"]: i for i in frappe.get_all("Item", filters={"name": ["in", list({r["item_code"] for r in sle})]}, fields=["name", "variant_of"])} if sle else {}
     out = []
@@ -52,8 +53,9 @@ def load_rows():
         d = det.get(r["voucher_type"], {}).get(r["voucher_detail_no"], {})
         m = items.get(r["item_code"], {})
         out.append(dict(
-            seq=n, voucher_type=r["voucher_type"], voucher_no=r["voucher_no"], detail=r["voucher_detail_no"], item=r["item_code"], wh=r["warehouse"], qty=r["actual_qty"],
-            posting_date=d.get("posting_date") or r["posting_date"], net_rate=d.get("base_net_rate"), season=d.get("paris_season"), supplier=d.get("supplier"), customer=d.get("customer"),
+            seq=n, qty_after=r.get("qty_after_transaction") if r["voucher_type"] == "Stock Reconciliation" else None, voucher_type=r["voucher_type"], voucher_no=r["voucher_no"], detail=r["voucher_detail_no"], item=r["item_code"], wh=r["warehouse"], qty=r["actual_qty"],
+            posting_date=d.get("posting_date") or r["posting_date"], net_rate=d.get("base_net_rate") if d.get("base_net_rate") is not None else (d.get("basic_rate") if r["voucher_type"] == "Stock Entry" else r.get("valuation_rate") if r["voucher_type"] == "Stock Reconciliation" else None),
+            conversion_factor=d.get("conversion_factor") or 1, purpose=d.get("purpose"), season=d.get("paris_season"), supplier=d.get("supplier"), customer=d.get("customer"),
             is_return=d.get("is_return"), return_against=d.get("return_against"), internal_supplier=d.get("is_internal_supplier"),
             inter_company_ref=d.get("inter_company_invoice_reference") or d.get("inter_company_reference"), internal_customer=d.get("is_internal_customer"),
             against_detail=d.get("sales_invoice_item") or d.get("pos_invoice_item") or d.get("dn_detail"), se_type=d.get("stock_entry_type"), is_opening=d.get("is_opening"),

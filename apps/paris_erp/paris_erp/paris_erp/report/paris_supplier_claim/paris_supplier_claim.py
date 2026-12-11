@@ -26,21 +26,27 @@ DROP_COLS = [C("supplier", "Supplier"), C("model", "Model"), C("item", "Item"), 
              C("sold_later", "Sold Later Qty", "Float"), C("sold_avg", "Sold Avg Price", "Currency"), C("returned", "Returned to Supplier", "Float"), C("in_stock", "In Stock Now", "Float")]
 
 
+def _join(*parts):
+    return " ".join(p for p in parts if p) or None
+
+
 def _deny():
     frappe.throw(_("The supplier claim report is for the owner only"), frappe.PermissionError)
 
 
 def execute(filters=None):
     filters = frappe._dict(filters or {})
-    if not (is_owner() and sees_cost()):          # owner AND PUR-VIEW; nobody else, whatever reports they hold
+    # m3 (RF2): sees_cost() is True for every owner, so the real gate is is_owner() (impersonation and owner-identity jobs without proof are excluded there); sees_cost() stays as a second guard if that ever changes
+    if not (is_owner() and sees_cost()):
         _deny()
     view = filters.get("view") or "Owner"
     led = supplier_claim.build()
+    unclassified = _("%s stock movements could not be classified and are not in these figures.") % len(led.problems) if led.problems else None
     note = _("Provisional: a stock revaluation is still running; run again when it has finished.") if supplier_claim.pending_reposts() else None
     if view == "Price drops":
         rows = [dict(d, sold_later=d["later"]["sold_qty"], sold_avg=d["later"]["sold_avg_price"], returned=d["later"]["returned_to_supplier"], in_stock=d["later"]["in_stock"])
-                for d in led.price_drops() if not filters.get("supplier") or d["supplier"] == filters["supplier"]]
-        return DROP_COLS, rows, note
+                for d in led.price_drops() if (not filters.get("supplier") or d["supplier"] == filters["supplier"]) and (not filters.get("season") or d["season"] == filters["season"])]
+        return DROP_COLS, rows, _join(note, unclassified)
     if view == "Supplier":
         if not filters.get("supplier"):
             frappe.throw(_("Choose one supplier: a supplier version never mixes suppliers"))
@@ -48,4 +54,4 @@ def execute(filters=None):
         return SUPPLIER_COLS, rows, " ".join(x for x in (LL.CONVENTION_LINE, note) if x)
     if view != "Owner":
         frappe.throw(_("Unknown view"))
-    return OWNER_COLS, led.claim_rows("owner", season=filters.get("season"), supplier=filters.get("supplier")), note
+    return OWNER_COLS, led.claim_rows("owner", season=filters.get("season"), supplier=filters.get("supplier")), _join(note, unclassified)

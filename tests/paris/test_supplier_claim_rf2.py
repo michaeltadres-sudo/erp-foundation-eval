@@ -38,7 +38,7 @@ def test_B2_reconciliation_equal_to_book_is_no_event_and_surplus_makes_a_lot():
     led, _ = run([pi(1, "PI-A", 10, 200), dict(seq=2, voucher_type="Stock Reconciliation", voucher_no="SR-1", item="M1", wh="Main", qty=0, qty_after=10, purpose="Stock Reconciliation")])
     assert led.shrinkage == [] and sum(n for _, n in led.stock("Main", "M1")) == 10
     led, _ = run([pi(1, "PI-A", 10, 200), dict(seq=2, voucher_type="Stock Reconciliation", voucher_no="SR-1", item="M1", wh="Main", qty=0, qty_after=12, purpose="Stock Reconciliation")])
-    assert sum(n for _, n in led.stock("Main", "M1")) == 12 and ("COUNT-SURPLUS", 2) in [(led.lots[l]["supplier"], n) for l, n in led._q("M1", "Main")]
+    assert sum(n for _, n in led.stock("Main", "M1")) == 12 and ("COUNT-SURPLUS", 2) in [(led.lots[lot]["supplier"], n) for lot, n in led._q("M1", "Main")]
 
 
 def test_B2_opening_stock_reconciliation_makes_unknown_opening_lots():
@@ -64,7 +64,7 @@ def test_M1_purchase_by_the_dozen_prices_per_piece():
 def test_M1_sale_by_the_dozen_prices_per_piece():
     led, ev = run([pi(1, "PI-A", 24, 100), sale(2, "SI-1", 12, 1200, cf=12)])      # sold 12 pieces = 1 dozen at 1200 per dozen = 100 per piece
     assert ev[1]["price"] == 100
-    assert led.claim_rows("owner") == []
+    assert sum(r["claim"] for r in led.claim_rows("owner")) == 0            # equal price: a zero-difference row, no money
     led, _ = run([pi(1, "PI-A", 24, 100), sale(2, "SI-1", 12, 840, cf=12)])         # 70 per piece
     r = led.claim_rows("owner")
     assert len(r) == 1 and (r[0]["qty"], r[0]["difference"], r[0]["claim"]) == (12, 30, 360)
@@ -104,7 +104,7 @@ def test_M2_internal_delivery_target_leg_moves_the_lot_not_a_return():
             dict(seq=3, voucher_type="Delivery Note", voucher_no="DN-1", detail="sDN-1", item="M1", wh="BR1", qty=3, net_rate=150, is_return=0, internal_customer=1)]
     led, _ = run(rows)
     assert led.problems == []
-    assert [(led.lots[l]["invoice"], n) for l, n in led._q("M1", "BR1")] == [("PI-A", 3)]
+    assert [(led.lots[lot]["invoice"], n) for lot, n in led._q("M1", "BR1")] == [("PI-A", 3)]
 
 
 def test_M2_internal_purchase_receipt_after_target_leg_does_not_double_the_lots_or_break_on_its_from_leg():

@@ -51,6 +51,7 @@ class Ledger:
         self.shrinkage = []            # [(invoice, qty)]
         self.problems = []             # [(what, line, qty)]
         self.consumed_by_sale = {}     # sale id -> [(lot id, qty)]
+        self.sale_target = {}          # internal sale id -> the target warehouse its lots were moved to
         self.returned_to_supplier = {}  # lot id -> [(seq, qty)]
         self.seq = 0
         self._n = 0
@@ -106,6 +107,15 @@ class Ledger:
         qty = _need_qty(e)
         src = e.get("from_sale")
         if src and src in self.consumed_by_sale:
+            via = self.sale_target.get(src)
+            if via:                                                         # the delivery already moved the lots to a (transit) warehouse
+                if via != e["wh"]:
+                    took, short = self._take(e["item"], via, qty)
+                    for lot, n in took:
+                        self._push(e["item"], e["wh"], lot, n)
+                    if short:
+                        self.problems.append(("internal receipt beyond delivered stock", e["invoice"], short))
+                return
             for lot, n in self.consumed_by_sale[src]:
                 self._push(e["item"], e["wh"], lot, n)
             return
@@ -145,6 +155,7 @@ class Ledger:
                                   customer=e.get("customer"), internal=bool(e.get("internal"))))
         self.consumed_by_sale.setdefault(e["id"], []).extend(taken)
         if e.get("internal") and e.get("to_wh"):
+            self.sale_target[e["id"]] = e["to_wh"]
             for lot, n in taken:
                 self._push(e["item"], e["to_wh"], lot, n)
 
@@ -169,13 +180,25 @@ class Ledger:
 
     def _on_sale_return(self, e):                                           # R-4, D-F5
         qty = _need_qty(e)
-        rows = [r for r in self.cons if r["line"] == e["against_line"] and r["qty"] > 0 and r["lot"]]
+        rows = [r for r in self.cons if r["line"] == e.get("against_line") and r["qty"] > 0 and r["lot"]] if e.get("against_line") else []
+        oldest_first = False
+        if not rows and e.get("against_sale"):                                # RF2 M2: no line link -> match by voucher and item, oldest sold first
+            rows = [r for r in self.cons if r["sale"] == e["against_sale"] and r["item"] == e.get("item") and r["qty"] > 0 and r["lot"]]
+            oldest_first = True
         total = sum(r["qty"] for r in rows)
         if qty > total:
-            self.problems.append(("return beyond sold", e["against_line"], qty - total))
+            self.problems.append(("return beyond sold", e.get("against_line") or e.get("against_sale"), qty - total))
             qty = total
+        if oldest_first:
+            alloc, left = [], qty
+            for r in rows:
+                n = min(r["qty"], left)
+                alloc.append(n)
+                left -= n
+        else:
+            alloc = _split_pro_rata(qty, [r["qty"] for r in rows])
         back = {}
-        for r, n in zip(rows, _split_pro_rata(qty, [r["qty"] for r in rows])):
+        for r, n in zip(rows, alloc):
             r["qty"] -= n
             if n:
                 back[r["lot"]] = back.get(r["lot"], 0) + n
@@ -213,6 +236,20 @@ class Ledger:
             self.shrinkage.append((self.lots[lot]["invoice"], k))
         if short:
             self.problems.append(("count shortage beyond stock", e.get("ref"), short))
+
+    def _on_count_to(self, e):                                              # RF2 B2: Stock Reconciliation gives the counted balance, not a delta
+        diff = e["qty_after"] - sum(n for _, n in self._q(e["item"], e["wh"]))
+        if diff == 0:
+            return
+        if e.get("opening") and diff > 0:                                   # purpose "Opening Stock": opening lots of unknown supplier (D-F10)
+            lid = self._new_lot(item=e["item"], wh=e["wh"], qty=diff, price=e.get("price") or 0, supplier=UNKNOWN, invoice=e.get("invoice") or "OPENING-" + str(e.get("ref")),
+                                date=e.get("date"), season=e.get("season") or NO_SEASON, model=e.get("model") or e["item"], size=None, colour=None)
+            self._push(e["item"], e["wh"], lid, diff)
+            return
+        self._on_count(dict(e, qty=diff))
+
+    def _on_unsupported(self, e):                                           # RF2 M2: never silent
+        self.problems.append(("unsupported movement", e["ref"], e.get("qty")))
 
     def _on_agree_compensation(self, e):                                    # R-9, D-F13
         d = self._open_drop(e)
@@ -312,34 +349,70 @@ def snapshot_hash(rows):
     return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
 
 
+TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Warehouse", "Receive at Warehouse")
+COUNT_PURPOSES = ("Material Issue", "Material Receipt")
+
+
+def _price(r):
+    """Rate per STOCK unit: the line's base_net_rate is per transaction UOM; the stock ledger quantity is in stock UOM (RF2 M1)."""
+    rate = r.get("net_rate") or 0
+    cf = r.get("conversion_factor") or 1
+    p = rate / cf
+    return int(p) if p == int(p) else p
+
+
+def _yes(v):
+    return v in (1, True, "1", "Yes")           # Stock Entry.is_opening is a Select "No"/"Yes" (RF2 M2)
+
+
 def events_from_ledger(rows):
-    """Stock ledger rows (dicts, already joined with the voucher detail by the loader, sorted by `seq`) -> events. The two legs of a transfer make one event."""
-    ev = []
+    """Stock ledger rows (dicts, already joined with the voucher detail by the loader, sorted by `seq`) -> events. The two legs of a transfer make one event.
+    Row keys: seq, voucher_type, voucher_no, detail, item, wh, qty (actual_qty, stock UOM), qty_after (qty_after_transaction), conversion_factor, net_rate (per transaction UOM),
+    purpose (Stock Entry / Stock Reconciliation purpose; se_type is only a fallback). Anything not understood becomes an `unsupported` event, listed in Ledger.problems."""
+    ev, sales = [], {}
     for r in sorted(rows, key=lambda x: x["seq"]):
         vt, q = r["voucher_type"], r["qty"]
         d = r.get("detail") or r["voucher_no"]
         if vt in ("Purchase Receipt", "Purchase Invoice"):
-            if r.get("is_return") or q < 0:
+            if r.get("is_return") or (q < 0 and not r.get("internal_supplier")):
                 ev.append(dict(type="purchase_return", item=r["item"], wh=r["wh"], qty=-q, invoice=r.get("return_against") or r["voucher_no"]))
+            elif q < 0:
+                continue                                                    # internal receipt's from-warehouse leg: its lots moved with the delivery (R-6)
             else:
-                ev.append(dict(type="purchase", item=r["item"], wh=r["wh"], qty=q, price=r.get("net_rate") or 0, supplier=r.get("supplier"), invoice=r["voucher_no"], date=str(r.get("posting_date")),
+                ev.append(dict(type="purchase", item=r["item"], wh=r["wh"], qty=q, price=_price(r), supplier=r.get("supplier"), invoice=r["voucher_no"], date=str(r.get("posting_date")),
                                season=r.get("season"), model=r.get("model"), size=r.get("size"), colour=r.get("colour"), from_sale=r.get("inter_company_ref") if r.get("internal_supplier") else None))
         elif vt in ("Sales Invoice", "POS Invoice", "Delivery Note"):
-            if r.get("is_return") or q > 0:
-                ev.append(dict(type="sale_return", item=r["item"], wh=r["wh"], qty=q, against_line=r.get("against_detail") or r.get("return_against")))
+            if r.get("is_return"):
+                ev.append(dict(type="sale_return", item=r["item"], wh=r["wh"], qty=abs(q), against_line=r.get("against_detail"), against_sale=r.get("return_against")))
+            elif q > 0:                                                     # target-warehouse leg of an internal sale (ERPNext get_sle_for_target_warehouse)
+                s = sales.get((vt, r["voucher_no"], d, r["item"]))
+                if s is None:
+                    ev.append(dict(type="unsupported", ref=f"{vt} / {r['voucher_no']}", qty=q))
+                else:
+                    s["to_wh"], s["internal"] = r["wh"], True
             else:
-                ev.append(dict(type="sale", id=r["voucher_no"], line=d, item=r["item"], wh=r["wh"], qty=-q, price=r.get("net_rate") or 0, customer=r.get("customer"), internal=bool(r.get("internal_customer"))))
+                s = dict(type="sale", id=r["voucher_no"], line=d, item=r["item"], wh=r["wh"], qty=-q, price=_price(r), customer=r.get("customer"), internal=bool(r.get("internal_customer")))
+                sales[(vt, r["voucher_no"], d, r["item"])] = s
+                ev.append(s)
         elif vt == "Stock Entry":
-            t = r.get("se_type")
-            if t == "Material Transfer":
+            t = r.get("purpose") or r.get("se_type")
+            if t in TRANSFER_PURPOSES:
                 if q < 0:
                     ev.append(dict(type="transfer", item=r["item"], frm=r.get("s_warehouse") or r["wh"], to=r.get("t_warehouse"), qty=-q, ref=r["voucher_no"]))
-            elif t in ("Material Issue", "Material Receipt"):
-                if t == "Material Receipt" and r.get("is_opening"):
+            elif t in COUNT_PURPOSES:
+                if t == "Material Receipt" and _yes(r.get("is_opening")):
                     ev.append(dict(type="purchase", item=r["item"], wh=r["wh"], qty=q, price=r.get("net_rate") or 0, supplier=r.get("supplier") or UNKNOWN, invoice=r.get("opening_invoice") or "OPENING-" + r["voucher_no"],
                                    date=str(r.get("posting_date")), season=r.get("season"), model=r.get("model")))
                 else:
                     ev.append(dict(type="count", item=r["item"], wh=r["wh"], qty=q, ref=r["voucher_no"]))
+            else:
+                ev.append(dict(type="unsupported", ref=f"{vt} / {t or '?'} / {r['voucher_no']}", qty=q))
         elif vt == "Stock Reconciliation":
-            ev.append(dict(type="count", item=r["item"], wh=r["wh"], qty=q, ref=r["voucher_no"]))
+            if r.get("qty_after") is not None:
+                ev.append(dict(type="count_to", item=r["item"], wh=r["wh"], qty_after=r["qty_after"], ref=r["voucher_no"], opening=(r.get("purpose") == "Opening Stock"), price=r.get("net_rate") or 0,
+                               date=str(r.get("posting_date")), season=r.get("season"), model=r.get("model")))
+            elif q:
+                ev.append(dict(type="count", item=r["item"], wh=r["wh"], qty=q, ref=r["voucher_no"]))
+        else:
+            ev.append(dict(type="unsupported", ref=f"{vt} / {r['voucher_no']}", qty=q))
     return ev
