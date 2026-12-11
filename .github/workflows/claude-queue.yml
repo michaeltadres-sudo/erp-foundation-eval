@@ -14,7 +14,7 @@ jobs:
   run:
     if: github.repository == 'michaeltadres-sudo/erp-foundation-eval' && (github.event_name == 'schedule' || github.actor == 'michaeltadres-sudo' || github.actor == 'github-actions[bot]')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
