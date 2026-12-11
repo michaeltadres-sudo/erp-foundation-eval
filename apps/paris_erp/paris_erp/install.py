@@ -37,6 +37,19 @@ def ensure_settings_default():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)
+    # F11 (D-083): the monthly statements' owner settings (fresh installs do not run patches). The wholesale group is the owner's choice: left empty
+    # (no customer by group; only customers he marks Always) unless a customer group is plainly the wholesale one.
+    from paris_erp import statement_logic
+
+    for field, value in statement_logic.DEFAULTS.items():
+        stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
+        if not stored:
+            frappe.db.set_single_value(SETTINGS, field, value)
+    stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, "statement_customer_group"))
+    if not stored:
+        groups = [g for g in frappe.get_all("Customer Group", filters={"is_group": 0}, pluck="name") if "wholesale" in g.lower() or "جملة" in g]
+        if len(groups) == 1:
+            frappe.db.set_single_value(SETTINGS, "statement_customer_group", groups[0])
 
 
 # (doctype, fieldname) that paris_erp queries with locking reads; see patches/add_closing_opening_index.py.

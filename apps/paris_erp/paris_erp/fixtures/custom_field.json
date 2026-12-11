@@ -332,5 +332,21 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_monthly_statement",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_monthly_statement",
+  "fieldtype": "Select",
+  "label": "Monthly statement (كشف حساب شهري)",
+  "options": "Default\nAlways\nNever",
+  "default": "Default",
+  "insert_after": "customer_group",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "F11: Default = by the owner's wholesale group (PARIS Settings); Always / Never = this customer whatever his group. Only the owner changes it."
  }
 ]
