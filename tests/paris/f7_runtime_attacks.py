@@ -7,7 +7,9 @@ ONE owner WhatsApp queued Pending, idempotent per day); scope attacks (cashier r
 never the wholesale rows, the chain-wide report refused to branch staff); D-036 (non-owner System Manager refused the chain-wide total when an
 owner is designated); read-only alerts (no write, no delete, not even by Administrator); credit-days changes (non-manager refused, reason
 required, range checked, logged); the optional block of new credit sales (refused when on, offline sync posted and logged, off by default).
-Script shape: no blank line inside an indented block (bench console reads stdin as interactive cells)."""
+Script shape: bench console is an EMBEDDED IPython shell; in IPython 8 a function defined there cannot see the
+shell's own top-level names, so the whole script is one raw string run by exec() in a fresh namespace (blank lines are then safe)."""
+SRC = r'''
 import json
 import secrets
 
@@ -360,5 +362,7 @@ except Exception as _e:  # noqa: BLE001
     _out("script_completed", False, _err(_e))
 finally:
     frappe.set_user("Administrator")
+'''
+exec(compile(SRC, "paris_f7_runtime", "exec"), {"__name__": "__paris_f7__"})
 
-print(f"INFO {SYS} end of script", flush=True)
+print("INFO paris_f7 end of script", flush=True)
