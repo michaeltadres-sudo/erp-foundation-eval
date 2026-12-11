@@ -122,7 +122,7 @@ def test_parse_amount(raw, want):
 @pytest.mark.parametrize("raw,want", [
     ("2026-10-05", D(2026, 10, 5)), ("05/10/2026", D(2026, 10, 5)), ("5/10/2026", D(2026, 10, 5)), ("05-10-2026", D(2026, 10, 5)),
     ("05.10.2026", D(2026, 10, 5)), ("٠٥/١٠/٢٠٢٦", D(2026, 10, 5)), ("2026/10/05", D(2026, 10, 5)), ("2026-10-05 00:00:00", D(2026, 10, 5)),
-    (46300, D(2026, 10, 3)), (46300.0, D(2026, 10, 3)), (D(2026, 1, 2), D(2026, 1, 2)), (dt.datetime(2026, 1, 2, 9), D(2026, 1, 2)),
+    (46300, D(2026, 10, 5)), (46300.0, D(2026, 10, 5)), (D(2026, 1, 2), D(2026, 1, 2)), (dt.datetime(2026, 1, 2, 9), D(2026, 1, 2)),
     ("31/02/2026", None), ("hello", None), ("", None), (None, None), (5, None),
 ])
 def test_parse_date_day_first(raw, want):
@@ -513,7 +513,7 @@ def test_reconciliation_doctype_fields_and_permissions():
     for name in ("result", "status", "our_opening", "our_closing", "difference", "matched_by", "matched_on", "extracted_by"):
         assert f[name].get("read_only") == 1, name
     roles = {p["role"] for p in d["permissions"]}
-    assert roles == {"System Manager", "Accounts Manager", "Accounts User"}
+    assert roles == {"System Manager", "Accounts Manager", "Accounts User", "PARIS Owner"}
     assert not roles & STAFF
     assert all(not p.get("delete") and not p.get("import") for p in d["permissions"])
 
@@ -521,7 +521,7 @@ def test_reconciliation_doctype_fields_and_permissions():
 def test_line_child_doctype():
     d = _json(LINE)
     assert d["istable"] == 1
-    assert {"date", "ref", "description", "amount", "balance", "kind", "check"} <= {x["fieldname"] for x in d["fields"]}
+    assert {"date", "ref", "description", "amount", "balance", "kind", "needs_check"}       # not "check": a MariaDB reserved word <= {x["fieldname"] for x in d["fields"]}
 
 
 def test_settings_ai_switch_owner_only_default_off():

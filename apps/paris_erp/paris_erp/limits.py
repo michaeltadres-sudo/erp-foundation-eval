@@ -18,7 +18,8 @@ PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
-                   "setup_load_mode_days", "mutual_approval_window_days")                                                  # review 8 R8-4 / R8-6
+                   "setup_load_mode_days", "mutual_approval_window_days",                                                  # review 8 R8-4 / R8-6
+                   "reconcile_ai_extraction")                                                                              # F8 / D-082: owner only, see below
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -212,6 +213,9 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F8 / D-082: the AI reading of statements sends a statement to the Claude API (a cost per statement): the owner switches it on
+    if cint(doc.get("reconcile_ai_extraction")) and not cint(before.get("reconcile_ai_extraction")) and not is_owner(frappe.session.user):
+        _refuse_owner(_("Switching on the AI reading of statements"))
     return out
 
 

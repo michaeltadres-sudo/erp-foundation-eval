@@ -1,0 +1,365 @@
+{
+ "actions": [],
+ "autoname": "format:PREC-{#####}",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "Statement reconciliation (owner decision D-082): a customer's or supplier's statement matched against our ledger. Result fields are written by the server only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "party_type",
+  "party",
+  "company",
+  "column_break_head",
+  "from_date",
+  "to_date",
+  "status",
+  "section_statement",
+  "source_file",
+  "view",
+  "flip_sign",
+  "column_break_st",
+  "their_opening",
+  "their_closing",
+  "date_tolerance_days",
+  "amount_tolerance",
+  "source_format",
+  "extracted_by",
+  "header_row",
+  "column_map",
+  "raw_rows",
+  "section_lines",
+  "lines",
+  "section_result",
+  "our_opening",
+  "our_closing",
+  "difference",
+  "unexplained",
+  "column_break_res",
+  "matched_count",
+  "difference_count",
+  "only_theirs_count",
+  "only_ours_count",
+  "matched_by",
+  "matched_on",
+  "result_html",
+  "result"
+ ],
+ "fields": [
+  {
+   "fieldname": "party_type",
+   "fieldtype": "Select",
+   "label": "Party Type",
+   "options": "Customer\nSupplier",
+   "default": "Customer",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "party",
+   "fieldtype": "Dynamic Link",
+   "label": "Party",
+   "options": "party_type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To Date",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nNeeds mapping\nExtracted\nMatched",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "section_statement",
+   "fieldtype": "Section Break",
+   "label": "Counterparty statement"
+  },
+  {
+   "fieldname": "source_file",
+   "fieldtype": "Attach",
+   "label": "Statement file",
+   "description": "Excel (.xlsx), CSV or PDF from the customer or supplier. A photo or a scanned PDF is read by AI only when the owner switched it on in PARIS Settings."
+  },
+  {
+   "fieldname": "view",
+   "fieldtype": "Select",
+   "label": "Statement is written from",
+   "options": "their_books\nour_books",
+   "default": "their_books",
+   "description": "their_books: the counterparty's own ledger (usual). our_books: a statement already written from our side."
+  },
+  {
+   "fieldname": "flip_sign",
+   "fieldtype": "Check",
+   "label": "Flip the signs",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_st",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "their_opening",
+   "fieldtype": "Currency",
+   "label": "Their opening balance"
+  },
+  {
+   "fieldname": "their_closing",
+   "fieldtype": "Currency",
+   "label": "Their closing balance"
+  },
+  {
+   "fieldname": "date_tolerance_days",
+   "fieldtype": "Int",
+   "label": "Date tolerance (days)",
+   "default": "3"
+  },
+  {
+   "fieldname": "amount_tolerance",
+   "fieldtype": "Currency",
+   "label": "Amount tolerance",
+   "default": "1"
+  },
+  {
+   "fieldname": "source_format",
+   "fieldtype": "Data",
+   "label": "Format",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "extracted_by",
+   "fieldtype": "Data",
+   "label": "Read by",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "header_row",
+   "fieldtype": "Int",
+   "label": "Header row",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_map",
+   "fieldtype": "Small Text",
+   "label": "Column mapping",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "raw_rows",
+   "fieldtype": "Long Text",
+   "label": "Raw rows",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "section_lines",
+   "fieldtype": "Section Break",
+   "label": "Statement lines"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "PARIS Reconciliation Line"
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "our_opening",
+   "fieldtype": "Currency",
+   "label": "Our opening balance",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "our_closing",
+   "fieldtype": "Currency",
+   "label": "Our closing balance",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "label": "Difference (ours - theirs)",
+   "in_list_view": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "unexplained",
+   "fieldtype": "Currency",
+   "label": "Unexplained",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_res",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "matched_count",
+   "fieldtype": "Int",
+   "label": "Matched",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "difference_count",
+   "fieldtype": "Int",
+   "label": "Amount differences",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "only_theirs_count",
+   "fieldtype": "Int",
+   "label": "Only in their statement",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "only_ours_count",
+   "fieldtype": "Int",
+   "label": "Only in our books",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "matched_by",
+   "fieldtype": "Data",
+   "label": "Matched by",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "matched_on",
+   "fieldtype": "Datetime",
+   "label": "Matched on",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "result_html",
+   "fieldtype": "HTML",
+   "label": "Report"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Long Text",
+   "label": "Result (JSON)",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Reconciliation",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1,
+   "export": 0,
+   "delete": 0,
+   "import": 0,
+   "share": 0,
+   "email": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1,
+   "export": 0,
+   "delete": 0,
+   "import": 0,
+   "share": 0,
+   "email": 0
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1,
+   "export": 0,
+   "delete": 0,
+   "import": 0,
+   "share": 0,
+   "email": 0
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1,
+   "export": 0,
+   "delete": 0,
+   "import": 0,
+   "share": 0,
+   "email": 0
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "party",
+ "track_changes": 1
+}

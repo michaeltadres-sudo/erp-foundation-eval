@@ -146,6 +146,9 @@ page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
 permission_query_conditions["PARIS Audit Log"] = "paris_erp.audit_access.query_conditions"
 has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
+# F8 / D-082: statement reconciliations for the owner and the accountants only (supplier ones need PUR-VIEW)
+permission_query_conditions["PARIS Reconciliation"] = "paris_erp.reconcile.q_reconciliation"
+has_permission["PARIS Reconciliation"] = "paris_erp.reconcile.reconciliation_permission"
 # D-057 RA-15: buying Item Price rows only for holders of PUR-VIEW; the cost keys out of a selling get_item_details answer
 permission_query_conditions["Item Price"] = "paris_erp.cost_guard.q_item_price"
 has_permission["Item Price"] = "paris_erp.cost_guard.item_price_permission"
