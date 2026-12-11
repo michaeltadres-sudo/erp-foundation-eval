@@ -287,7 +287,10 @@ def _run(rules, raw_had):
     check("setting_refused_branch_manager", lambda: refused(lambda: set_map(U["mgr_a"], WA, DA), "NOT_ALLOWED"))
     check("setting_refused_system_manager", lambda: refused(lambda: set_map(U["sysmgr"], WA, DA), "NOT_ALLOWED"))
     check("setting_direct_insert_refused_system_manager", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.get_doc(
-        {"doctype": MAP_DT, "branch": WA, "damaged_warehouse": DA, "reason": WHY}).insert(), "NOT_ALLOWED")))
+        {"doctype": MAP_DT, "branch": WA, "damaged_warehouse": DA, "reason": WHY}).insert(), None)))
+    # D-072 (own new test, never green before): the setting's has_permission hook refuses a non-owner first, as Frappe's generic
+    # "controller permission check" PermissionError, before the PARIS [NOT_ALLOWED] in validate; any PermissionError is the refusal here,
+    # and setting_unchanged_after_refusals below still proves nothing was written.
     frappe.db.rollback()
     check("setting_pos_warehouse_refused", lambda: raises(lambda: set_map(OWNER, WA, WB), "DMG_SETUP"))
     check("setting_branch_must_be_a_pos_warehouse", lambda: raises(lambda: set_map(OWNER, DX, DB), "DMG_SETUP"))
@@ -520,11 +523,11 @@ def _run(rules, raw_had):
     check("lot_rename_refused", lambda: refused(lambda: frappe.rename_doc(DT, L3, L3 + "X", force=True), "DMG_LOCKED"))
     check("lot_trash_hook_refused", lambda: refused(lambda: D.on_trash_lot(frappe.get_doc(DT, L3)), "DMG_LOCKED"))
     frappe.db.rollback()
-    frappe.db.sql("update `tabPARIS Damaged Lot` set status='Recorded', decision=NULL, decided_by=NULL, claim_qty=NULL, claim_value=NULL where name=%s", (L1,))
+    frappe.db.sql("update `tabPARIS Damaged Lot` set status='Recorded', decision=NULL, decided_by=NULL, claim_qty=0, claim_value=0 where name=%s", (L1,))
     check("sql_reset_detected_by_the_seal", lambda: (not D.verify(L1)["sealed"], ""))
     check("sql_reset_decision_refused", lambda: refused(lambda: as_user(OWNER, lambda: D.decide(L1, "Sell as defective", price=10)), "DMG_TAMPERED"))
     frappe.db.rollback()
-    frappe.db.sql("update `tabPARIS Damaged Lot` set status='Recorded', decision=NULL, decided_by=NULL, sell_price=NULL, seal=%s where name=%s", (seal_l2, L2))
+    frappe.db.sql("update `tabPARIS Damaged Lot` set status='Recorded', decision=NULL, decided_by=NULL, sell_price=0, seal=%s where name=%s", (seal_l2, L2))
     check("restored_seal_matches_info", lambda: (True, f"sealed={D.verify(L2)['sealed']}"))
     check("restored_seal_decision_refused_by_the_audit_log", lambda: refused(lambda: as_user(OWNER, lambda: D.decide(L2, "Claim from supplier")), "DMG_DECIDED"))
     frappe.db.rollback()

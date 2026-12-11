@@ -667,7 +667,7 @@ def decide(name: str, decision: str, price=None, note: str | None = None, notify
         has_permission("DMG-NOTIFY", branch=lot.branch, name=lot.name)
     fields.update({"decided_by": user, "decided_on": now_datetime(), "decision_note": cstr(note).strip()[:1000] or None})
     with _writing():
-        frappe.db.set_value(DT, lot.name, fields, update_modified=False)
+        frappe.db.set_value(DT, lot.name, _db_fields(fields), update_modified=False)
         _reseal(lot.name)
     from paris_erp import audit_log
 
@@ -677,6 +677,14 @@ def decide(name: str, decision: str, price=None, note: str | None = None, notify
     out = _public(frappe.db.get_value(DT, lot.name, LIST_FIELDS, as_dict=True), user)
     out["notice"] = _queue_notice(lot) if notify else None
     return out
+
+
+def _db_fields(fields):
+    """Numeric columns are NOT NULL in MariaDB: a decision's empty figure is stored as 0 (the decision and status say which figure counts)."""
+    return {k: (0 if v is None and k in NUMERIC_FIELDS else v) for k, v in fields.items()}
+
+
+NUMERIC_FIELDS = ("sell_price", "claim_qty", "claim_value", "writeoff_value", "valuation_rate", "value", "qty")
 
 
 def _queue_notice(lot):
@@ -729,7 +737,7 @@ def write_off(name: str, reason: str | None = None):
             _bad(_("The write-off did not move the piece ({0}).").format(e), "DMG_LEDGER")
         fields = L.decision_fields("Write off", lot)
         fields.update({"writeoff_entry": se_name, "writeoff_value": value, "decided_by": user, "decided_on": now_datetime(), "decision_note": reason})
-        frappe.db.set_value(DT, lot.name, fields, update_modified=False)
+        frappe.db.set_value(DT, lot.name, _db_fields(fields), update_modified=False)
         _reseal(lot.name)
     from paris_erp import audit_log
 
