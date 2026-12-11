@@ -273,7 +273,7 @@ def _actions():
     tree = ast.parse(_src("month_close.py"))
     for n in ast.walk(tree):
         if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "ACTIONS" for t in n.targets):
-            return {k.value: [getattr(e, "value", getattr(e, "attr", None)) for e in v.elts] for k, v in zip(n.value.keys, n.value.values)}
+            return {k.value: [e.value if isinstance(e, ast.Constant) else getattr(e, "attr", None) for e in v.elts] for k, v in zip(n.value.keys, n.value.values)}
     raise AssertionError("ACTIONS not found")
 
 
