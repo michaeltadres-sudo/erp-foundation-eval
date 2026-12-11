@@ -822,7 +822,8 @@ def q_file(user=None, doctype=None):
 
 
 def guard_file(doc, method=None):
-    """File validate / on_trash: a statement's file stays private, stays on its statement and is never deleted."""
+    """File before_validate / on_trash: a statement's file stays private, stays on its statement and is never deleted. before_validate runs
+    ahead of File.validate, which would already move the file on disk to the public folder when its privacy changes."""
     def refuse(what):
         frappe.throw(_("[BANK_FILE_PRIVATE] {0}: a bank statement file stays private, on its statement.").format(what), frappe.PermissionError,
                      title=_("PARIS bank reconciliation"))
@@ -838,6 +839,19 @@ def guard_file(doc, method=None):
             refuse(_("Moving it to another record"))
         if cstr(doc.get("file_url")) != cstr(before.get("file_url")):
             refuse(_("Changing its path"))
+
+
+def guard_share(doc, method=None):
+    """DocShare validate: Frappe opens a shared document whatever its has_permission hook says, so a statement and its file are never shared
+    (to a person or to everyone); who may see them is the D-097 rule alone."""
+    dt, name = doc.get("share_doctype"), doc.get("share_name")
+    blocked = dt in DTS
+    if dt == "File" and name:
+        row = frappe.db.get_value("File", name, ["attached_to_doctype", "file_url"], as_dict=True)
+        blocked = bool(row) and (row.attached_to_doctype == DT or bool(_statement_files(row.file_url)))
+    if blocked:
+        frappe.throw(_("[BANK_NO_SHARE] A bank statement and its file are not shared; the owner gives access with a permission rule."),
+                     frappe.PermissionError, title=_("PARIS bank reconciliation"))
 
 
 # ================================================================ the route guard

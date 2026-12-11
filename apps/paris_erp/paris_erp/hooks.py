@@ -254,6 +254,10 @@ has_permission["File"] = "paris_erp.bank_rec.file_permission"
 before_request.append("paris_erp.bank_rec.before_request")
 auth_hooks.append("paris_erp.bank_rec.after_auth")
 _file_ev = doc_events.setdefault("File", {})
-for _ev in ("validate", "on_trash"):
+for _ev in ("before_validate", "on_trash"):          # before_validate: ahead of File.validate, which moves a file whose privacy changed
     _cur = _file_ev.get(_ev)
     _file_ev[_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_file"]
+# a DocShare opens a document even when its has_permission hook refuses (proven by f9_runtime_attacks): no share of a statement or its file
+_share_ev = doc_events.setdefault("DocShare", {})
+_cur = _share_ev.get("validate")
+_share_ev["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_share"]

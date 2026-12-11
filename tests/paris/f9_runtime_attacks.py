@@ -57,17 +57,25 @@ def check(name, fn):
         return False
 
 
+def _back(sp):
+    # a refusal that commits its own record (access_control._refuse_direct) ends the transaction and with it the savepoint
+    try:
+        frappe.db.rollback(save_point=sp)
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+
+
 def refused(fn, code=None):
     """True ONLY when the call raises PermissionError (and, when given, the message carries one of the PARIS codes)."""
     frappe.db.savepoint("paris_f9_refused")
     try:
         fn()
     except frappe.PermissionError as e:
-        frappe.db.rollback(save_point="paris_f9_refused")
+        _back("paris_f9_refused")
         codes = [code] if isinstance(code, str) else list(code or [])
         return (not codes or any(c in str(e) for c in codes)), _err(e)
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback(save_point="paris_f9_refused")
+        _back("paris_f9_refused")
         return False, "not a PermissionError: " + _err(e)
     return False, "not refused"
 
@@ -77,7 +85,7 @@ def raises(fn, code=None):
     try:
         fn()
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback(save_point="paris_f9_raises")
+        _back("paris_f9_raises")
         return (code is None or code in str(e)), _err(e)
     return False, "not refused"
 
@@ -316,12 +324,17 @@ def run():
     check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", fdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
     check("file_still_private_and_in_place", lambda: (lambda f: (cint(f.is_private) == 1 and f.attached_to_name == A, str(f.attached_to_doctype)))(
         frappe.get_doc("File", fdoc.name)))
+    # Frappe opens a shared document whatever its has_permission hook says (first CI run of this test: a DocShare opened the statement and its
+    # file to the cashier), so the share itself is refused
     from frappe.share import add as share_add
-    share_add(DT, A, U["cashier"], read=1, flags={"ignore_share_permission": True})
-    share_add("File", fdoc.name, U["cashier"], read=1, flags={"ignore_share_permission": True})
-    frappe.db.commit()
+    shr = {"ignore_share_permission": True}
+    check("docshare_of_the_statement_refused", lambda: refused(lambda: share_add(DT, A, U["cashier"], read=1, flags=shr), "BANK_NO_SHARE"))
+    check("docshare_of_the_file_refused", lambda: refused(lambda: share_add("File", fdoc.name, U["cashier"], read=1, flags=shr), "BANK_NO_SHARE"))
+    check("docshare_to_everyone_refused", lambda: refused(lambda: share_add(DT, A, None, read=1, everyone=1, flags=shr), "BANK_NO_SHARE"))
+    check("no_share_row_written", lambda: not frappe.db.exists("DocShare", {"share_doctype": ["in", [DT, "File"]], "share_name": ["in", [A, fdoc.name]]}))
     check("docshare_does_not_open_the_statement", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, A))))
     check("docshare_does_not_open_the_file", lambda: (not frappe.has_permission("File", "read", doc=fdoc, user=U["cashier"]), "file readable through a share"))
+    check("other_documents_still_shareable_positive_control", lambda: bool(share_add("Customer", cust, U["accu"], read=1, flags=shr)))
     check("accountant_cannot_share_a_statement", lambda: (not frappe.has_permission(DT, "share", doc=A, user=U["acc"]), "share allowed"))
     # ---------------------------------------------------------------- server fields, locks, delete
     for f, v in (("closing_difference", 0), ("status", "Draft"), ("result", "{}"), ("source_file", "/private/files/other.csv"), ("matched_count", 9)):
