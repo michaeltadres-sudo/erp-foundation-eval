@@ -35,7 +35,13 @@ def _info(msg):
 
 
 def _err(e):
-    return f"{type(e).__name__}: {str(e)[:220]}".replace("\n", " ")
+    msg = str(e)
+    if not msg.strip():          # a bare PermissionError keeps its reason in the message log: show it (diagnostics only)
+        import traceback
+        log = [str(m.get("message") if isinstance(m, dict) else m) for m in (getattr(frappe.local, "message_log", None) or [])][-1:]
+        where = [f"{f.name}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)[-4:]]
+        msg = f"{' '.join(log)} at {' < '.join(reversed(where))}"
+    return f"{type(e).__name__}: {msg[:300]}".replace("\n", " ")
 
 
 def check(name, fn):
@@ -193,6 +199,18 @@ def run():
     item, RATE = ok_items[0].item_code, flt(ok_items[0].price_list_rate)
     item2 = ok_items[1].item_code
     citem = stock_items[0] if stock_items else None
+    if not citem:           # every priced item already has stock in branch A on this site: a fresh fake item gives a known cost
+        try:
+            src = frappe.get_doc("Item", item)
+            code = f"TEST-F15-COST-{TAG}"
+            frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": f"TEST F15 cost item {TAG}", "item_group": src.item_group,
+                            "stock_uom": src.stock_uom, "is_stock_item": 1, "include_item_in_manufacturing": 0}).insert(ignore_permissions=True)
+            frappe.get_doc({"doctype": "Item Price", "price_list": "TEST RETAIL", "item_code": code, "price_list_rate": 100}).insert(ignore_permissions=True)
+            frappe.db.commit()
+            citem = frappe._dict(item_code=code, price_list_rate=100)
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"fake cost item not made: {_err(e)}")
     U = {"cashier_a": make_user("cashier", ["PARIS Cashier"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]),
          "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]), "acc": make_user("acc", ["Accounts Manager"]),
          "acc2": make_user("acc2", ["Accounts Manager"]), "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
@@ -206,7 +224,13 @@ def run():
     check("setup_duplicate_pair", lambda: bool(S.update(D1=sale(PA, wa, CA, [(item, 1, RATE, RATE), (item2, 1, RATE, RATE)]),
                                                         D2=sale(PA, wa, CA, [(item, 1, RATE, RATE), (item2, 1, RATE, RATE)])) or True))
     check("setup_high_discount_branch_b", lambda: bool(S.update(H1=sale(PB, wb, CB, [(item, 2, RATE, RATE)], discount=40)) or True))
-    check("setup_high_discount_by_manager_a_himself", lambda: bool(S.update(M1=sale(PA, wa, CA, [(item, 3, RATE, RATE)], user=U["mgr_a"], discount=50)) or True))
+    def by_manager_a():
+        # ERPNext refuses a branch manager the read of the receivable account when he makes the invoice himself on this test site
+        # (check_account_permission); the sale is made here and recorded as his, which is what the rule reads (owner, modified_by).
+        S["M1"] = sale(PA, wa, CA, [(item, 3, RATE, RATE)], discount=50)
+        frappe.db.set_value(SI, S["M1"], {"owner": U["mgr_a"], "modified_by": U["mgr_a"]}, update_modified=False)
+        return True
+    check("setup_high_discount_by_manager_a_himself", by_manager_a)
     check("setup_price_edited_by_cashier", lambda: bool(S.update(P1=sale(PA, wa, CA, [(item2, 1, round(RATE / 2, 2), RATE)], user=U["cashier_a"])) or True))
     check("setup_return_without_original", lambda: bool(S.update(R1=sale(PB, wb, CB, [(item, 1, RATE, RATE)], is_return=True)) or True))
     def cancels():
