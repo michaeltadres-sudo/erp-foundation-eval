@@ -18,7 +18,9 @@ PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
-                   "setup_load_mode_days", "mutual_approval_window_days")                                                  # review 8 R8-4 / R8-6
+                   "setup_load_mode_days", "mutual_approval_window_days",                                                  # review 8 R8-4 / R8-6
+                   "overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")   # F7 (D-082)
+TEXT_SETTINGS_FIELDS = ("overdue_alert_schedule",)     # F7: a text control, compared as text (paris_erp.overdue.text_setting_changes)
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -220,7 +222,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
@@ -233,6 +235,9 @@ def validate_settings(doc, method=None):
     else:
         doc.setup_load_mode_expires = before.get("setup_load_mode_expires")
     changes = _changes(doc, SETTINGS_FIELDS, before)
+    from paris_erp import overdue
+
+    changes.update(overdue.text_setting_changes(doc, before))
     changes.update(changes_extra)
     if changes:
         _require(doc, SETTINGS_REASON, changes, before, False, SETTINGS)

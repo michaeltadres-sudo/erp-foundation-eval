@@ -3,10 +3,12 @@
 from frappe.model.document import Document
 
 from paris_erp import limits
+from paris_erp import overdue
 
 
 class PARISSettings(Document):
     def validate(self):
+        overdue.validate_settings(self)          # F7: the overdue controls make sense (their change is logged by limits like every limit)
         limits.validate_settings(self)
 
     def on_update(self):

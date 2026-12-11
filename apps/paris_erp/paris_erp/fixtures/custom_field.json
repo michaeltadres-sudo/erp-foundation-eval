@@ -332,5 +332,45 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_credit_days",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_credit_days",
+  "fieldtype": "Int",
+  "label": "PARIS credit days",
+  "description": "F7 (D-082): days of credit for this customer's credit invoices. Empty or 0: the company default (PARIS Settings). Set by a manager with a reason (logged).",
+  "insert_after": "paris_credit_limit_reason",
+  "read_only": 0,
+  "no_copy": 0
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_overdue_alert_days",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_overdue_alert_days",
+  "fieldtype": "Int",
+  "label": "PARIS overdue alert every (days)",
+  "description": "F7 (D-082): this customer's own overdue alert interval in days; empty or 0: the owner's schedule in PARIS Settings.",
+  "insert_after": "paris_credit_days",
+  "read_only": 0,
+  "no_copy": 0
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Invoice-paris_due_date",
+  "dt": "Sales Invoice",
+  "module": "PARIS ERP",
+  "fieldname": "paris_due_date",
+  "fieldtype": "Date",
+  "label": "PARIS due date",
+  "description": "F7 (D-082): fixed at submit: ERPNext's due date when the invoice has payment terms, else the posting date plus the customer's credit days. Never changed after submit.",
+  "insert_after": "due_date",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 1
  }
 ]

@@ -15,6 +15,12 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "overdue_section",
+  "overdue_default_credit_days",
+  "overdue_alert_schedule",
+  "overdue_alert_every_days",
+  "overdue_block_credit_sales",
+  "overdue_block_threshold",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +105,54 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "overdue_section",
+   "fieldtype": "Section Break",
+   "label": "Overdue receivables (F7, D-082)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "overdue_default_credit_days",
+   "fieldtype": "Int",
+   "label": "Default credit days",
+   "default": "30",
+   "permlevel": 1,
+   "description": "Days of credit for a credit invoice when the customer has none of his own (0 or empty: 30). A change needs the reason below and is logged."
+  },
+  {
+   "fieldname": "overdue_alert_schedule",
+   "fieldtype": "Select",
+   "label": "Overdue alert schedule",
+   "options": "Weekly\nMonthly\nEvery N days",
+   "default": "Weekly",
+   "permlevel": 1,
+   "description": "How often a customer's overdue alert is raised (a customer's own interval wins). Alerts appear in the app and are queued as WhatsApp messages (Pending, never sent here)."
+  },
+  {
+   "fieldname": "overdue_alert_every_days",
+   "fieldtype": "Int",
+   "label": "Every N days",
+   "default": "7",
+   "permlevel": 1,
+   "depends_on": "eval:doc.overdue_alert_schedule=='Every N days'"
+  },
+  {
+   "fieldname": "overdue_block_credit_sales",
+   "fieldtype": "Check",
+   "label": "Refuse new credit sales above the overdue threshold",
+   "default": "0",
+   "permlevel": 1,
+   "description": "Default OFF. When on, a new credit sale to a customer whose overdue amount is above the threshold is refused (an offline sale is still posted at sync and logged, D-008)."
+  },
+  {
+   "fieldname": "overdue_block_threshold",
+   "fieldtype": "Currency",
+   "label": "Overdue threshold",
+   "default": "0",
+   "permlevel": 1,
+   "depends_on": "overdue_block_credit_sales",
+   "description": "0 = any overdue amount."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +173,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

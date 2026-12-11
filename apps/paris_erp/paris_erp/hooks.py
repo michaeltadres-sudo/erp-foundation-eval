@@ -45,7 +45,7 @@ doc_events = {
     },
     # Credit limits are set by a manager only (credit_guard.py, audit finding AUD-8).
     "Customer": {
-        "validate": "paris_erp.credit_guard.validate_customer",
+        "validate": ["paris_erp.credit_guard.validate_customer", "paris_erp.overdue.validate_customer"],      # F7: credit days / alert interval too
     },
     # Price history for offline sales (pricing.py).
     "Item Price": {
@@ -56,7 +56,7 @@ doc_events = {
     "Sales Invoice": {
         "validate": "paris_erp.pos_guard.validate",
         "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
-                          "paris_erp.returns.before_submit"],
+                          "paris_erp.returns.before_submit", "paris_erp.overdue.before_submit_invoice"],     # F7 (D-082): due date fixed; optional overdue block
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
         "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
@@ -106,7 +106,8 @@ auth_hooks = ["paris_erp.blind.after_auth"]
 scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.scheduled_digest"],
                              "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled", "paris_erp.emergency.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
-                             "5 0 * * *": ["paris_erp.branch.expire_authorities"]}}       # D-058: branch authorities expire by themselves
+                             "5 0 * * *": ["paris_erp.branch.expire_authorities"],
+                             "0 8 * * *": ["paris_erp.overdue.scheduled"]}}        # F7 (D-082): overdue receivables alerts on the owner's schedule       # D-058: branch authorities expire by themselves
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -129,6 +130,9 @@ permission_query_conditions = {
     "POS Profile": "paris_erp.branch.q_pos_profile",       # review 2, Q02: another branch's profile is not readable
 }
 has_permission = {dt: "paris_erp.branch.has_permission" for dt in permission_query_conditions}
+# F7 (D-082): overdue alerts, a branch manager reads his own branches' rows only; a cashier none
+permission_query_conditions["PARIS Overdue Alert"] = "paris_erp.overdue.q_alert"
+has_permission["PARIS Overdue Alert"] = "paris_erp.overdue.alert_permission"
 # Stock documents by warehouse (review 2, P01 / Q01 / Q03): a branch user sees only his branches' stock.
 permission_query_conditions.update({
     "Stock Ledger Entry": "paris_erp.branch.q_stock_ledger_entry", "Bin": "paris_erp.branch.q_bin",

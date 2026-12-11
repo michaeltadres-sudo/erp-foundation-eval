@@ -576,6 +576,7 @@ the brackets. Codes:
 | `CREDIT_PHONE_REQUIRED` | credit sale without customer name or mobile |
 | `BAD_PHONE` | mobile does not match `^01[0125][0-9]{8}$` (any sale where a phone is given) |
 | `CREDIT_LIMIT` | online: outstanding + unpaid > the customer's credit limit, or the customer has no limit (new customers) |
+| `OVERDUE_BLOCK` | online credit sale while the owner's overdue rule (PARIS Settings, default OFF) is on and the customer's overdue amount is above the threshold (F7, D-082); an offline sale is posted at sync and logged |
 | `PAYMENT_TOO_LOW` / `PAYMENT_TOO_HIGH` | cash-sale payments below the total; non-cash payments above the total (change is cash only) |
 | `INSUFFICIENT_STOCK` | qty > on-hand in the profile warehouse |
 | `LOYALTY_OFFLINE` / `GIFT_CARD_OFFLINE` | redemption sent with `offline: 1` or inside `sync_offline` |
