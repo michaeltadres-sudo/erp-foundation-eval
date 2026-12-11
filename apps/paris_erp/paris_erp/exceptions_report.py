@@ -40,6 +40,7 @@ LABELS = {
     "cross_branch_approval": "Action for another branch (branch authority)",
     "authority_change": "Branch authority granted / changed",
     "stock_receipt_difference": "Inter-branch transfer received with a quantity difference (D-075)",
+    "transfer_suggestion_approved": "Transfer suggestion approved: draft transfer made (F18, D-084)",
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
     "stock_chain_grant": "CHAIN-WIDE STOCK granted / revoked for a person (D-075)",
     "cash_limit_approval": "Cash move above the limit decided",

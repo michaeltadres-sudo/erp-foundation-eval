@@ -16,7 +16,20 @@
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
-  "stepup_required"
+  "stepup_required",
+  "trs_section",
+  "trs_enabled",
+  "trs_run_weekday",
+  "trs_weeks",
+  "trs_min_cover_weeks",
+  "trs_target_cover_weeks",
+  "trs_max_cover_weeks",
+  "trs_column_break",
+  "trs_min_velocity",
+  "trs_min_qty",
+  "trs_season_only",
+  "trs_current_season",
+  "trs_excluded_branches"
  ],
  "fields": [
   {
@@ -113,13 +126,100 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "trs_section",
+   "fieldtype": "Section Break",
+   "label": "Transfer suggestions between branches (F18, D-084) / اقتراحات النقل بين الفروع",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "trs_enabled",
+   "fieldtype": "Check",
+   "label": "Weekly transfer suggestions on / تشغيل الاقتراحات الأسبوعية",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_run_weekday",
+   "fieldtype": "Int",
+   "label": "Weekday of the run (0 Monday ... 5 Saturday, 6 Sunday) / يوم التشغيل",
+   "default": "5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_weeks",
+   "fieldtype": "Int",
+   "label": "Weeks of sales looked at / عدد أسابيع المبيعات",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Short below (weeks of stock) / ناقص إذا قل عن (أسابيع)",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_target_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Fill up to (weeks of stock) / يُكمَّل حتى (أسابيع)",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_max_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Overstocked above (weeks of stock) / زائد إذا زاد عن (أسابيع)",
+   "default": "8",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_velocity",
+   "fieldtype": "Float",
+   "label": "Sells: at least (units per week) / يُعتبر يُباع من (قطعة في الأسبوع)",
+   "default": "0.5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_qty",
+   "fieldtype": "Int",
+   "label": "Minimum quantity per transfer / أقل كمية للنقل",
+   "default": "3",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_season_only",
+   "fieldtype": "Check",
+   "label": "Only the current season's items / أصناف الموسم الحالي فقط",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_current_season",
+   "fieldtype": "Data",
+   "label": "Current season (e.g. Winter 2026) / الموسم الحالي",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_excluded_branches",
+   "fieldtype": "Small Text",
+   "label": "Branches never used (one warehouse per line) / فروع مستبعدة",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

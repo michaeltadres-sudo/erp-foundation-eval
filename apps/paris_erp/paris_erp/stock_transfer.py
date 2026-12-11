@@ -74,3 +74,48 @@ def confirm_receipt(stock_entry, items=None, note=None):
     if diffs:
         log("stock_receipt_difference", "Stock Entry", se.name, reason=note, branch=branch, details={"differences": diffs, "sent_from": sorted(src)})
     return {"stock_entry": se.name, "status": status, "differences": diffs}
+
+
+# ---------------------------------------------------------------- D-084 (F18): a DRAFT transfer prepared for the sending branch
+_SANCTIONED = set()       # id() of the Stock Entry objects make_draft_transfer is inserting right now (server code only; nothing in a request can name one)
+
+
+def sanctioned(doc, method=None):
+    """branch.guard_stock_document asks this first: True only for the very document object make_draft_transfer is inserting, as a draft, in its validate."""
+    return (id(doc) in _SANCTIONED and doc.doctype == "Stock Entry" and method == "validate" and doc.is_new()
+            and not doc.docstatus and (doc.get("purpose") or doc.get("stock_entry_type")) == "Material Transfer")
+
+
+def make_draft_transfer(source, target, lines, remarks=None):
+    """D-075's own way to prepare an inter-branch transfer as a DRAFT for the sending branch (F18 transfer suggestions, approved by the owner or a
+    holder of the chain-wide stock grant). Nothing moves here: the draft is a Material Transfer from ONE branch to ONE other branch (K.may_write
+    with the source as the branch), and the D-075 rules apply unchanged from here on: the SENDING branch's stock keeper checks and submits it
+    (branch.guard_stock_document), the RECEIVING branch's manager or keeper confirms receipt (confirm_receipt). Not whitelisted: the caller has
+    decided who may ask for it. lines: [{"item_code": .., "qty": whole number > 0}]. Returns the Stock Entry name."""
+    def bad(msg):
+        frappe.throw(_("[TRANSFER_REFUSED] {0}").format(msg), frappe.ValidationError, title=_("PARIS"))
+
+    if not source or not target or source == target:
+        bad(_("A transfer goes from one branch to another branch."))
+    if not K.may_write("Stock Entry", {source}, {target}, source, transfer=True, purpose="Material Transfer"):
+        bad(_("Not a transfer out of the sending branch."))
+    whs = {w.name: w for w in frappe.get_all("Warehouse", filters={"name": ["in", [source, target]]}, fields=["name", "company", "is_group", "disabled"])}
+    if set(whs) != {source, target} or any(w.is_group or w.disabled for w in whs.values()) or whs[source].company != whs[target].company:
+        bad(_("Both branches must be active stock warehouses of the same company."))
+    items = []
+    for r in lines or ():
+        q = r.get("qty") if isinstance(r, dict) else None
+        if isinstance(q, bool) or not isinstance(q, (int, float)) or q <= 0 or q != int(q) or not frappe.db.exists("Item", r.get("item_code")):
+            bad(_("Each line needs a known item and a whole quantity above 0."))
+        items.append({"item_code": r["item_code"], "qty": int(q), "s_warehouse": source, "t_warehouse": target})
+    if not items:
+        bad(_("Nothing to transfer."))
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "purpose": "Material Transfer", "company": whs[source].company,
+                         "from_warehouse": source, "to_warehouse": target, "remarks": (remarks or "")[:1000], "items": items})
+    se.flags.ignore_permissions = True        # the approver may hold no Stock Entry right at all: the PARIS rules above decided
+    _SANCTIONED.add(id(se))
+    try:
+        se.insert()
+    finally:
+        _SANCTIONED.discard(id(se))
+    return se.name

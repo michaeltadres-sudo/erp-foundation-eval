@@ -246,3 +246,18 @@ doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos
 doc_events.setdefault("Stock Entry", {})
 doc_events["Stock Entry"]["validate"] = (["paris_erp.branch.guard_receipt_fields"] + ([doc_events["Stock Entry"]["validate"]] if isinstance(doc_events["Stock Entry"].get("validate"), str) else list(doc_events["Stock Entry"].get("validate") or [])))
 doc_events["Stock Entry"]["before_submit"] = ([doc_events["Stock Entry"]["before_submit"]] if isinstance(doc_events["Stock Entry"].get("before_submit"), str) else list(doc_events["Stock Entry"].get("before_submit") or [])) + ["paris_erp.branch.mark_receipt_pending"]
+# F18 (D-084): smart branch transfer suggestions (transfer_suggest.py). A suggestion is written by the server only (never edited, deleted, renamed,
+# shared or given a file, Administrator included); the doctype is read by the owner and the chain-wide stock grant holders; D-036 route guard.
+_TRS_DT = "PARIS Transfer Suggestion"
+
+doc_events[_TRS_DT] = {ev: "paris_erp.transfer_suggest.guard_doc" for ev in ("before_insert", "validate", "on_trash", "before_update_after_submit", "before_rename")}
+for _dt, _ev, _fn in (("DocShare", "validate", "guard_share"), ("DocShare", "before_insert", "guard_share"), ("File", "before_insert", "guard_file"),
+                      ("File", "validate", "guard_file"), ("File", "on_trash", "guard_file"), ("PARIS Settings", "validate", "validate_settings")):
+    _cur = doc_events.setdefault(_dt, {}).get(_ev)
+    doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [f"paris_erp.transfer_suggest.{_fn}"]
+permission_query_conditions[_TRS_DT] = "paris_erp.transfer_suggest.query_conditions"
+has_permission[_TRS_DT] = "paris_erp.transfer_suggest.has_permission"
+before_request.insert(1, "paris_erp.transfer_suggest.before_request")
+auth_hooks.append("paris_erp.transfer_suggest.after_auth")
+scheduler_events["cron"].setdefault("30 6 * * *", []).append("paris_erp.transfer_suggest.scheduled")       # runs on the owner's weekday only
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

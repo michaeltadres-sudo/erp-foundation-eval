@@ -1,4 +1,32 @@
-# Agent status (branch paris-d075)
+# Agent status (branch paris-f-transfer-suggest, from paris-d075)
+
+## F18: D-084 smart branch transfer suggestions, Claude Duet, 11 Dec 2026
+**Done** (tests first: commit "F18 failing tests", then the code; doc `docs/features/F18.md`)
+- Pure logic `transfer_suggest_logic.py` (43 unit tests): velocity, min / target / max cover, season, minimum quantity, excluded branches, no
+  same branch, free stock minus reserved and in-transit drafts, no item with an open D-075 transfer for the same pair, deterministic ties, seal,
+  branch-scoped view, approval problems.
+- `transfer_suggest.py`: weekly run (cron daily 06:30, runs on the owner's weekday), sealed PARIS Transfer Suggestion lines, list / run_now /
+  approve / dismiss API, D-097 actions TRS-VIEW / TRS-APPROVE / TRS-RUN (owner + chain-wide stock grant holders by default; branch managers
+  Block by default, branch-scoped when granted), TRS settings owner-only (permlevel 1, fresh reason, limit_change log, step-up when designated
+  and enforced), D-036 route guard, line locked against edit / delete / rename / share / file / insert.
+- Approval makes ordinary D-075 DRAFTS through the new `stock_transfer.make_draft_transfer`; D-075 submit / confirmation rules unchanged.
+- Runtime attack file `tests/paris/f18_runtime_attacks.py` (CI paris-features).
+
+**Left / open questions for Michael**
+- Should branch managers see their own branch's suggestions by default (now: Block, he can grant TRS-VIEW)?
+- Default weekday Saturday and thresholds 4 weeks / cover 2-4-8 / speed 0.5 / min 3: keep?
+- Season source: Item.paris_season from F1 (other branch); until merged "this season only" does nothing on a site.
+- No dedicated phone page (API + desk list only).
+
+**Not tested**
+- Season filter on a site (field absent on this base); two analyses at the same moment; the WhatsApp queue row content on a site.
+
+**Merge notes**
+- Conflicts likely in `hooks.py` (appended block), `limits.py` (SETTINGS_FIELDS += TRS fields), `install.py` defaults, `paris_settings.json`
+  (new section), `exceptions_report.py` LABELS, `branch.py` guard_stock_document (3 lines).
+- `permission_rules.py` + PARIS Permission Rule doctype are byte-identical copies of the F10 branch: keep one copy on merge.
+  `after_request.insert(0, flush_asks)` may then appear twice: keep one.
+
 
 ## R2: independent review (D-072) of T2 (R1 fixes + D-075 part 2), D-076 agent, 11 Dec 2026
 **Done**

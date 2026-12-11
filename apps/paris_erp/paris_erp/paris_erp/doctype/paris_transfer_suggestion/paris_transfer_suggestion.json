@@ -1,0 +1,261 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "F18 (D-084): a suggested transfer between two branches, made by the weekly analysis. Written only by the server (paris_erp.transfer_suggest); approved lines become ordinary D-075 draft transfers. Read by the owner and the holders of the chain-wide stock grant only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "run_id",
+  "status",
+  "item_code",
+  "item_name",
+  "from_branch",
+  "to_branch",
+  "qty",
+  "expected_extra_units",
+  "reason_code",
+  "reason",
+  "figures_section",
+  "src_free",
+  "src_velocity",
+  "src_cover_before",
+  "src_cover_after",
+  "column_break_f",
+  "tgt_free",
+  "tgt_velocity",
+  "tgt_cover_before",
+  "tgt_cover_after",
+  "decision_section",
+  "stock_entry",
+  "decided_by",
+  "decided_on",
+  "decision_note",
+  "run_on",
+  "run_by",
+  "seal"
+ ],
+ "fields": [
+  {
+   "fieldname": "run_id",
+   "fieldtype": "Data",
+   "label": "Run",
+   "read_only": 1,
+   "in_list_view": 0,
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "Open\nApproved\nDismissed\nSuperseded",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "default": "Open"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item",
+   "read_only": 1,
+   "options": "Item",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "from_branch",
+   "fieldtype": "Link",
+   "label": "From branch",
+   "read_only": 1,
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "to_branch",
+   "fieldtype": "Link",
+   "label": "To branch",
+   "read_only": 1,
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Int",
+   "label": "Quantity",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "expected_extra_units",
+   "fieldtype": "Float",
+   "label": "Expected extra sales (units)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason_code",
+   "fieldtype": "Data",
+   "label": "Reason code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "figures_section",
+   "fieldtype": "Section Break",
+   "label": "Stock and sales speed"
+  },
+  {
+   "fieldname": "src_free",
+   "fieldtype": "Float",
+   "label": "Free stock at the sending branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "src_velocity",
+   "fieldtype": "Float",
+   "label": "Sold per week at the sending branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "src_cover_before",
+   "fieldtype": "Float",
+   "label": "Sending branch: weeks of stock before",
+   "read_only": 1
+  },
+  {
+   "fieldname": "src_cover_after",
+   "fieldtype": "Float",
+   "label": "Sending branch: weeks of stock after",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_f",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tgt_free",
+   "fieldtype": "Float",
+   "label": "Available at the receiving branch (with transfers on the way)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tgt_velocity",
+   "fieldtype": "Float",
+   "label": "Sold per week at the receiving branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tgt_cover_before",
+   "fieldtype": "Float",
+   "label": "Receiving branch: weeks of stock before",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tgt_cover_after",
+   "fieldtype": "Float",
+   "label": "Receiving branch: weeks of stock after",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "label": "Draft transfer (D-075)",
+   "read_only": 1,
+   "options": "Stock Entry"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "run_on",
+   "fieldtype": "Datetime",
+   "label": "Run on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "run_by",
+   "fieldtype": "Data",
+   "label": "Run by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "seal",
+   "fieldtype": "Data",
+   "label": "Seal",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "in_create": 1,
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Transfer Suggestion",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "PARIS Stock Keeper",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "item_code"
+}
