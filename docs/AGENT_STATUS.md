@@ -76,3 +76,16 @@ Not tested
   statement, the accountant must re-upload it (any change to the bytes, e.g. re-export) before it reads.
 - The next run reached the end: 53 of 54 checks passed. `client_write_status_refused` wrote status "Matched", the value it already had, so nothing
   changed and the code rightly had nothing to refuse. The test now writes "Draft", a real change (D-072, reason in the test). No code change.
+
+### D-097 (Michael, 11 Dec): permissions are the owner's per-person choice
+Done
+- `permission_rules.py` and the PARIS Permission Rule doctype (byte-identical with `paris-f-cheques`, F10). Reconciling is the action `REC-USE`,
+  accountants by default; the owner changes it per person (Grant / Ask / Block). A refusal keeps `[PERMISSION]` (D-072); "Ask" refuses with
+  `[ASK_OWNER]` and alerts him. The PARIS check now runs before Frappe's own check in each action, so the person gets the rule's message.
+- Fixed, not configurable (flag for Michael): branch staff never reconcile, even with a Grant, because a reconciliation shows a party's whole
+  account across every branch and a rule never opens another branch; D-036 company figures; the supplier side still needs PUR-VIEW and the
+  export PUR-EXPORT (the owner's existing capability grants); the owner-only AI switch; logging.
+- New runtime checks `d097_*` in `tests/paris/f8_runtime_attacks.py`.
+Left
+- A Grant to someone with no accounting role does not open the doctype yet (its role table refuses first; fails closed).
+- Merge note: `hooks.py` ends with `after_request.insert(0, "paris_erp.permission_rules.flush_asks")` here and in F7 / F10: keep one copy.

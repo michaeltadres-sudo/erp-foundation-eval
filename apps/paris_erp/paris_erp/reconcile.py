@@ -35,6 +35,18 @@ MAX_AMOUNT_TOL = 1000.0   # a larger tolerance would file real differences under
 LINE_FIELDS = ("line_no", "date", "ref", "description", "amount", "balance", "kind", "needs_check")
 
 
+# D-097 (Michael, 11 Dec): who may reconcile is the owner's per-person choice (PARIS Permission Rule: Grant / Ask / Block); the accountants by default.
+# Fixed whatever the rule: branch staff never (a reconciliation has no branch scope: it shows a party's whole account across every branch, and a
+# rule never opens another branch); D-036 company figures; the supplier side needs PUR-VIEW (the owner's capabilities); logging.
+ACTIONS = {"REC-USE": ACCOUNTANTS}
+
+
+def _fixed_out(user):
+    from paris_erp import blind
+
+    return blind.owner_only_figures(user) or bool(set(frappe.get_roles(user)) & set(STAFF))
+
+
 # ---------------------------------------------------------------- who
 def allowed(user=None, party_type=None):
     """The owner or an accountant; never branch staff; the supplier side only with PUR-VIEW."""
@@ -46,8 +58,9 @@ def allowed(user=None, party_type=None):
     if not user or user == "Guest" or blind.owner_only_figures(user):
         return False
     if not is_owner(user):          # (Administrator holds every role: he passes only as the owner, before one is designated)
-        roles = set(frappe.get_roles(user))
-        if roles & set(STAFF) or not roles & set(ACCOUNTANTS):
+        from paris_erp import permission_rules as PR
+
+        if set(frappe.get_roles(user)) & set(STAFF) or PR.decide(user, "REC-USE", ACCOUNTANTS) != "Grant":
             return False
     return not (party_type == "Supplier" and not sees_cost(user))
 
@@ -55,6 +68,12 @@ def allowed(user=None, party_type=None):
 def _gate(doc_or_party_type, ptype="read"):
     party_type = doc_or_party_type if isinstance(doc_or_party_type, str) else doc_or_party_type.get("party_type")
     if not allowed(frappe.session.user, party_type):
+        user = frappe.session.user
+        if user and user != "Guest" and not _fixed_out(user):
+            from paris_erp import permission_rules as PR
+
+            # the owner's rule (or the default) refuses: Ask alerts him, Block is logged; the old code is kept (D-072)
+            PR.require("REC-USE", ACCOUNTANTS, _("Statement reconciliation"), code="PERMISSION")
         frappe.throw(_("[PERMISSION] Statement reconciliation is for the owner and the accountants (the supplier side needs PUR-VIEW)."),
                      frappe.PermissionError, title=_("PARIS reconciliation"))
 
@@ -180,8 +199,8 @@ def _load(name):
 def extract(name: str):
     """Reads the attached statement into lines (Excel / CSV: the guessed columns, or 'Needs mapping'; PDF text; a photo or scanned PDF by AI)."""
     doc = _load(name)
+    _gate(doc, "write")          # first: an owner's Ask / Block rule answers with its own message (D-097)
     frappe.has_permission(DT, "write", doc=doc, throw=True)
-    _gate(doc, "write")
     content = _attached_content(doc)
     try:
         fmt = L.detect_format(content)
@@ -243,8 +262,8 @@ def extract(name: str):
 def set_mapping(name: str, header_row: int, mapping: str | dict):
     """The owner's column mapping for an Excel / CSV statement (the mapping screen)."""
     doc = _load(name)
+    _gate(doc, "write")          # first: an owner's Ask / Block rule answers with its own message (D-097)
     frappe.has_permission(DT, "write", doc=doc, throw=True)
-    _gate(doc, "write")
     if not doc.raw_rows:
         frappe.throw(_("[BAD_PAYLOAD] Read an Excel or CSV statement first."), frappe.ValidationError)
     try:
@@ -316,8 +335,8 @@ def _their_lines(doc):
 def run_match(name: str):
     """Matches the statement lines against our ledger (reconcile_logic.match) and stores the result."""
     doc = _load(name)
+    _gate(doc, "write")          # first: an owner's Ask / Block rule answers with its own message (D-097)
     frappe.has_permission(DT, "write", doc=doc, throw=True)
-    _gate(doc, "write")
     theirs = _their_lines(doc)
     if not theirs:
         frappe.throw(_("[NO_LINES] The statement has no lines yet."), frappe.ValidationError)
@@ -359,8 +378,8 @@ def _result(doc):
 def report_html(name: str):
     """The result on screen (escaped HTML; the form shows it)."""
     doc = _load(name)
+    _gate(doc, "read")          # first: an owner's Ask / Block rule answers with its own message (D-097)
     frappe.has_permission(DT, "read", doc=doc, throw=True)
-    _gate(doc, "read")
     r, bal = _result(doc)
     return L.export_html(_head(doc), r, bal)
 
@@ -369,8 +388,8 @@ def report_html(name: str):
 def export(name: str, fmt: str = "xlsx"):
     """The result as Excel or PDF (formula-safe cells; escaped HTML). A supplier export needs PUR-EXPORT. Logged."""
     doc = _load(name)
+    _gate(doc, "read")          # first: an owner's Ask / Block rule answers with its own message (D-097)
     frappe.has_permission(DT, "read", doc=doc, throw=True)
-    _gate(doc, "read")
     _gate_export(doc)
     if fmt not in ("xlsx", "pdf"):
         frappe.throw(_("[BAD_PAYLOAD] fmt must be xlsx or pdf."), frappe.ValidationError)

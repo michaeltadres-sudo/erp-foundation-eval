@@ -343,6 +343,45 @@ def run():
         frappe.db.set_single_value("PARIS Settings", "reconcile_ai_extraction", 0)
         frappe.db.commit()
 
+    # ---------------------------------------------------------------- D-097: the owner's per-person rules over the defaults
+    from paris_erp import owner as OW2
+    from paris_erp import permission_rules as PR
+    OWNER = OW2.owner_account() or "Administrator"
+
+    def owner_rule(user, action, decision):
+        def mk():
+            r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision,
+                                "reason": f"TEST F8 rule for run {TAG} ({action} {decision})"})
+            r.insert()
+            return r.name
+        return as_user(OWNER, mk)
+    rules = []
+    try:
+        check("d097_rule_for_branch_staff_does_not_open_reconciliation", lambda: (
+            rules.append(owner_rule(U["mgr"], "REC-USE", "Grant")) or not reconcile.allowed(U["mgr"], "Customer"), "branch staff stay out (no branch scope here)"))
+        rules.append(owner_rule(U["acc"], "REC-USE", "Block"))
+        frappe.db.commit()
+        check("d097_block_stops_an_accountant", lambda: as_user(U["acc"], lambda: refused(lambda: reconcile.extract(A), "[PERMISSION]")))
+        check("d097_block_hides_the_list", lambda: reconcile.q_reconciliation(U["acc"]) == "1=0")
+        check("d097_other_accountant_unaffected_positive_control", lambda: reconcile.allowed(U["accm"], "Customer"))
+        frappe.flags.in_test = True
+        try:
+            as_user(OWNER, lambda: frappe.delete_doc("PARIS Permission Rule", rules.pop()))
+            rules.append(owner_rule(U["acc"], "REC-USE", "Ask"))
+            frappe.db.commit()
+            check("d097_ask_refuses_and_says_so", lambda: as_user(U["acc"], lambda: refused(lambda: reconcile.extract(A), "ASK_OWNER")))
+            PR.flush_asks()
+            check("d097_ask_alerts_the_owner", lambda: bool(frappe.get_all("Notification Log", filters={
+                "for_user": OWNER, "subject": ["like", f"%{U['acc']} REC-USE%"]}, limit=1)))
+        finally:
+            frappe.flags.in_test = False
+    finally:
+        for n in rules:
+            try:
+                as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n))
+            except Exception as e:  # noqa: BLE001
+                _info(f"rule {n} not removed: {_err(e)}")
+        frappe.db.commit()
 
 TODAY = None
 try:
