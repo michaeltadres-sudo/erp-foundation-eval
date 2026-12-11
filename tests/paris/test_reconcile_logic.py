@@ -547,3 +547,74 @@ def test_ai_module_is_pure_and_has_no_key():
     src = (PKG / "reconcile_ai.py").read_text()
     assert "import frappe" not in src and "sk-ant" not in src and "ANTHROPIC_API_KEY" not in src
     assert 'ENDPOINT = "https://api.anthropic.com/v1/messages"' in src
+
+
+# ================================================================ fixes after the independent (Fable) review of the first F8 version
+def test_xlsx_far_column_is_ignored_not_expanded():
+    """A crafted cell reference like ZZZZZZ1 must not build hundreds of millions of cells (a worker would run out of memory)."""
+    sheet = ('<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             '<row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="ZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    rows = L.read_xlsx(buf.getvalue())
+    assert rows == [["Date"]]
+
+
+def test_xlsx_utf16_xml_is_refused():
+    raw = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "b">]><worksheet/>'.encode("utf-16")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", raw)
+    with pytest.raises(ValueError):
+        L.read_xlsx(buf.getvalue())
+
+
+def test_flip_sign_flips_the_printed_balance_too():
+    rows = [["Date", "Ref", "Amount", "Balance"], ["05/10/2026", "A", "-1000", "-1000"], ["06/10/2026", "B", "400", "-600"]]
+    st = L.apply_mapping(rows, 0, L.guess_mapping(rows[0]), "Customer", "their_books", True)
+    assert [ln["amount"] for ln in st["lines"]] == [1000.0, -400.0]
+    assert st["opening"] == 0.0 and st["closing"] == 600.0
+
+
+def test_bare_trailing_number_needs_the_amount_to_agree():
+    t = [their(1, "2026-11-03", 120.0, ref="1")]
+    o = [ours("ACC-SINV-2026-00001", "2026-11-20", 5000.0), ours("ACC-SINV-2026-00009", "2026-11-03", 120.0)]
+    r = L.match(t, o, date_tol=3, amount_tol=0.5)
+    assert not r["amount_differences"]
+    assert [m["ours"]["voucher_no"] for m in r["matched"]] == ["ACC-SINV-2026-00009"]
+
+
+def test_model_lines_need_a_person_unless_the_running_balance_proves_them():
+    st = {"opening": 100.0, "opening_stated": True, "lines": [
+        {"line": 1, "amount": 50.0, "balance": 150.0, "check": False},
+        {"line": 2, "amount": 70.0, "balance": 200.0, "check": False},      # 150 + 70 is not 200: misread or injected
+        {"line": 3, "amount": -20.0, "balance": None, "check": False}]}
+    L.flag_unproven(st)
+    assert [ln["check"] for ln in st["lines"]] == [False, True, True]
+    st2 = {"opening": 0.0, "opening_stated": False, "lines": [{"line": 1, "amount": 250.0, "balance": 250.0, "check": False}]}
+    assert L.flag_unproven(st2)["lines"][0]["check"] is True
+
+
+def test_opening_stated_only_when_the_statement_prints_it():
+    rows = [EN, ["05/10/2026", "INV-7", "Invoice", "0", "100", "1,100"]]
+    assert L.apply_mapping(rows, 0, L.guess_mapping(rows[0]), "Customer", "their_books")["opening_stated"] is False
+
+
+def test_pdf_first_line_without_opening_waits_for_a_person():
+    st = L.parse_text_lines(["05/10/2026 PAY-1 Payment 500.00 500.00", "06/10/2026 INV-2 Invoice 100.00 600.00"])
+    assert [ln["check"] for ln in st["lines"]] == [True, False]
+
+
+@pytest.mark.parametrize("v", [" =1+1", "\n=cmd", "\t@x", "  +5"])
+def test_safe_cell_leading_space_before_formula(v):
+    assert L.safe_cell(v).startswith("'")
+
+
+def test_reconciliation_has_balance_flags_and_no_print():
+    d = _json(DT)
+    f = {x["fieldname"]: x for x in d["fields"]}
+    assert f["opening_given"]["fieldtype"] == "Check" and f["closing_given"]["fieldtype"] == "Check"
+    assert all(not p.get("print") for p in d["permissions"])          # the PDF goes only through export(), gated and logged
+    src = (PKG / "reconcile.py").read_text(encoding="utf-8")
+    assert "is_private" in src and "MAX_AMOUNT_TOL" in src and "flag_unproven" in src

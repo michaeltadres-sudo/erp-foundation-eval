@@ -19,7 +19,9 @@
   "flip_sign",
   "column_break_st",
   "their_opening",
+  "opening_given",
   "their_closing",
+  "closing_given",
   "date_tolerance_days",
   "amount_tolerance",
   "source_format",
@@ -136,9 +138,23 @@
    "label": "Their opening balance"
   },
   {
+   "fieldname": "opening_given",
+   "fieldtype": "Check",
+   "label": "Their statement states an opening balance",
+   "default": "0",
+   "description": "Ticked when the statement (or you) gives their opening balance; unticked means unknown, not zero."
+  },
+  {
    "fieldname": "their_closing",
    "fieldtype": "Currency",
    "label": "Their closing balance"
+  },
+  {
+   "fieldname": "closing_given",
+   "fieldtype": "Check",
+   "label": "Their statement states a closing balance",
+   "default": "0",
+   "description": "Ticked when the statement (or you) gives their closing balance; unticked means unknown, not zero."
   },
   {
    "fieldname": "date_tolerance_days",
@@ -310,7 +326,7 @@
    "write": 1,
    "create": 1,
    "report": 1,
-   "print": 1,
+   "print": 0,
    "export": 0,
    "delete": 0,
    "import": 0,
@@ -323,7 +339,7 @@
    "write": 1,
    "create": 1,
    "report": 1,
-   "print": 1,
+   "print": 0,
    "export": 0,
    "delete": 0,
    "import": 0,
@@ -336,7 +352,7 @@
    "write": 1,
    "create": 1,
    "report": 1,
-   "print": 1,
+   "print": 0,
    "export": 0,
    "delete": 0,
    "import": 0,
@@ -349,7 +365,7 @@
    "write": 1,
    "create": 1,
    "report": 1,
-   "print": 1,
+   "print": 0,
    "export": 0,
    "delete": 0,
    "import": 0,

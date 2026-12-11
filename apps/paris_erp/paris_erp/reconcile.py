@@ -30,7 +30,8 @@ MAX_RAW = 1500000
 SERVER_FIELDS = ("status", "result", "raw_rows", "header_row", "column_map", "source_format", "extracted_by", "our_opening", "our_closing", "difference",
                  "matched_by", "matched_on", "matched_count", "difference_count", "only_theirs_count", "only_ours_count", "unexplained")
 INPUT_FIELDS = ("party_type", "party", "company", "from_date", "to_date", "view", "flip_sign", "date_tolerance_days", "amount_tolerance", "their_opening",
-                "their_closing", "source_file")
+                "their_closing", "opening_given", "closing_given", "source_file")
+MAX_AMOUNT_TOL = 1000.0   # a larger tolerance would file real differences under "matched"
 LINE_FIELDS = ("line_no", "date", "ref", "description", "amount", "balance", "kind", "needs_check")
 
 
@@ -98,12 +99,22 @@ def _attached_content(doc):
     if not doc.source_file:
         frappe.throw(_("[NO_FILE] Attach the counterparty's statement first."), frappe.ValidationError)
     # Frappe attaches a file named in an Attach field to the record on save (a loose file is taken over, a file of another record is copied
-    # as a second File row with the same path): so EVERY File row of this path must belong to this record, and it was uploaded by someone
-    # who may reconcile (a file of branch staff, or of another record, is never read through a reconciliation).
-    rows = frappe.get_all("File", filters={"file_url": doc.source_file}, fields=["name", "attached_to_doctype", "attached_to_name", "owner"])
+    # as a second File row with the same path), and keeps one path for identical content: so EVERY File row of this path must be a private
+    # upload to a reconciliation this user may read, by someone who may reconcile that party (a file of branch staff, of an HR or other
+    # record, or a public file is never read through a reconciliation).
+    rows = frappe.get_all("File", filters={"file_url": doc.source_file},
+                          fields=["name", "attached_to_doctype", "attached_to_name", "owner", "is_private"])
     mine = [r for r in rows if r.attached_to_doctype == DT and r.attached_to_name == doc.name]
-    if not mine or len(mine) != len(rows) or not all(allowed(r.owner, doc.party_type) for r in rows):
-        frappe.throw(_("[FILE_NOT_ATTACHED] The statement file must be uploaded to this reconciliation itself."), frappe.PermissionError,
+
+    def fits(r):
+        # the same statement may sit on two reconciliations (Frappe keeps one path for the same content), but never on another kind of
+        # record, never uploaded by someone who may not reconcile that party, never a record this user may not read, never public
+        if r.attached_to_doctype != DT or not r.attached_to_name or not cint(r.is_private):
+            return False
+        pt = doc.party_type if r.attached_to_name == doc.name else frappe.db.get_value(DT, r.attached_to_name, "party_type")
+        return bool(pt) and allowed(r.owner, pt) and (r.attached_to_name == doc.name or frappe.has_permission(DT, "read", doc=r.attached_to_name))
+    if not mine or not all(fits(r) for r in rows):
+        frappe.throw(_("[FILE_NOT_ATTACHED] The statement file must be a private upload to this reconciliation by an accountant."), frappe.PermissionError,
                      title=_("PARIS reconciliation"))
     content = frappe.get_doc("File", mine[0].name).get_content()
     if isinstance(content, str):
@@ -132,10 +143,9 @@ def _set_lines(doc, st, extracted_by):
     for ln in st["lines"]:
         doc.append("lines", {"line_no": ln["line"], "date": ln["date"], "ref": ln["ref"], "description": ln["description"], "amount": ln["amount"],
                              "balance": ln["balance"], "kind": ln["kind"] if ln["kind"] in L.KINDS else "other", "needs_check": cint(ln["check"])})
-    if st.get("opening") is not None:
-        doc.their_opening = st["opening"]
-    if st.get("closing") is not None:
-        doc.their_closing = st["closing"]
+    # a new statement replaces the previous file's balances: unknown stays unknown (a Currency field cannot hold "empty", so a flag says it)
+    doc.their_opening, doc.opening_given = (st["opening"], 1) if st.get("opening") is not None else (0, 0)
+    doc.their_closing, doc.closing_given = (st["closing"], 1) if st.get("closing") is not None else (0, 0)
     doc.extracted_by = extracted_by
     doc.status = "Extracted"
     _clear_result(doc)
@@ -216,10 +226,13 @@ def extract(name: str):
             try:
                 rows = A.extract(content, L.mime_of(content), model=model, api_key=key)
             except ValueError as e:
+                _log("reconciliation_extract", doc, {"format": fmt, "by": "ai", "failed": True})   # the file was sent: the attempt is on record
+                frappe.db.commit()
                 frappe.throw(_("[AI_FAILED] {0}").format(cstr(e)), frappe.ValidationError)
             by = "ai"
             st = L.apply_mapping([L.AI_HEADER] + [[r.get(k, "") for k in L.AI_HEADER] for r in rows], 0, L.guess_mapping(L.AI_HEADER), doc.party_type, doc.view,
                                  cint(doc.flip_sign))
+            L.flag_unproven(st)        # a line read by the model passes on its own only when the printed running balance proves its amount
     _set_lines(doc, st, by)
     _server_save(doc)
     _log("reconciliation_extract", doc, {"format": fmt, "by": by, "lines": len(doc.lines), "to_check": sum(cint(x.needs_check) for x in doc.lines)})
@@ -314,8 +327,8 @@ def run_match(name: str):
                      frappe.ValidationError)
     inside, outside = L.split_period(theirs, doc.from_date, doc.to_date)
     result = L.match(inside, our_lines(doc), date_tol=cint(doc.date_tolerance_days), amount_tol=flt(doc.amount_tolerance))
-    bal = L.balances(result, None if doc.their_opening in (None, "") else flt(doc.their_opening),
-                     None if doc.their_closing in (None, "") else flt(doc.their_closing), our_opening(doc))
+    bal = L.balances(result, flt(doc.their_opening) if cint(doc.opening_given) else None,
+                     flt(doc.their_closing) if cint(doc.closing_given) else None, our_opening(doc))
     result["outside_period"] = outside
     result["balances"] = bal
     doc.result = json.dumps(result, default=str, ensure_ascii=False)
@@ -401,8 +414,8 @@ def validate_doc(doc):
         doc.view = "their_books"
     if doc.from_date and doc.to_date and getdate(doc.from_date) > getdate(doc.to_date):
         frappe.throw(_("[BAD_PAYLOAD] From date is after To date."), frappe.ValidationError)
-    if cint(doc.date_tolerance_days) < 0 or cint(doc.date_tolerance_days) > 31 or flt(doc.amount_tolerance) < 0:
-        frappe.throw(_("[BAD_PAYLOAD] Tolerances: 0 to 31 days, a non-negative amount."), frappe.ValidationError)
+    if cint(doc.date_tolerance_days) < 0 or cint(doc.date_tolerance_days) > 31 or not 0 <= flt(doc.amount_tolerance) <= MAX_AMOUNT_TOL:
+        frappe.throw(_("[BAD_PAYLOAD] Tolerances: 0 to 31 days, an amount from 0 to {0}.").format(MAX_AMOUNT_TOL), frappe.ValidationError)
     for x in doc.lines:
         if x.kind not in L.KINDS:
             x.kind = "other"
@@ -422,6 +435,10 @@ def validate_doc(doc):
     lm = frappe.get_meta(LINE_DT)
     old_lines = [tuple(_norm(lm.get_field(f), x.get(f)) for f in LINE_FIELDS) for x in before.get("lines") or []]
     new_lines = [tuple(_norm(lm.get_field(f), x.get(f)) for f in LINE_FIELDS) for x in doc.lines]
+    for val, flag in (("their_opening", "opening_given"), ("their_closing", "closing_given")):
+        if flt(doc.get(val)) != flt(before.get(val)) and cint(doc.get(flag)) == cint(before.get(flag)):
+            doc.set(flag, 1)                     # a balance typed by the accountant counts as stated
+    inputs_changed = inputs_changed or any(cint(doc.get(f)) != cint(before.get(f)) for f in ("opening_given", "closing_given"))
     if inputs_changed or old_lines != new_lines:
         if doc.source_file != before.get("source_file"):
             doc.raw_rows = doc.column_map = doc.source_format = None

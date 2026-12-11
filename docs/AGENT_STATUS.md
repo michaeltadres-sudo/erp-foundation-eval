@@ -22,8 +22,10 @@ Done
   - Who: the owner and the accountants (Accounts Manager, Accounts User). Refused: PARIS Cashier, PARIS Branch Manager, and a System Manager or
     Administrator who is neither the owner nor an accountant (D-036). Supplier side needs PUR-VIEW; exporting a supplier reconciliation needs
     PUR-EXPORT (the owner). Lists filtered the same way; no delete for anyone (kept as a record).
-  - Only the file uploaded to THIS reconciliation is read (every File row of that path must belong to it, uploaded by someone who may reconcile):
-    another record's file or a file of branch staff is refused [FILE_NOT_ATTACHED].
+  - Only a private statement file uploaded to a reconciliation is read: every File row of that path must be a private upload to a reconciliation
+    this user may read, by someone who may reconcile that party. A file of another kind of record (customer, HR, purchase), a file of branch staff
+    or a public file is refused [FILE_NOT_ATTACHED]; the same statement on two reconciliations still reads.
+  - Printing through Frappe's print view is off for every role: the PDF goes only through Download PDF (gated, PUR-EXPORT for suppliers, logged).
   - Result fields (status, counts, balances, result) are written by the server only [RECONCILE_SERVER_FIELD]; changing the file, the period, the
     tolerances or a line clears the result. Lines marked "Needs check" stop the matching [LINES_TO_CHECK].
   - Our side: the party's GL entries of the company (cancelled left out), one line per voucher, with the supplier's bill number and the payment's
@@ -38,6 +40,20 @@ Done
   PUR-EXPORT, AI off by default, a non-owner cannot switch it on, refused without a key, and with a MOCKED API (no network, no cost) the key goes only
   in its header and is never stored or logged.
 
+Independent review with Fable (Michael's ask, 11 Dec: money and permissions get a Fable check) and fixes in this branch
+- An .xlsx cell far to the right (ZZZZZZ1) could exhaust memory: columns beyond 64 are ignored and rows stop at the limit while reading.
+- UTF-16 workbook XML (could hide a DTD) is refused.
+- "Flip the signs" now flips the printed balances too (opening, closing and the difference were wrong).
+- A bare trailing number (their own serial or a date) pairs with our document only when the amount agrees; otherwise date + amount decides.
+- Lines read by the AI wait for a person ("Needs check") unless the printed running balance proves each amount; the first line always waits
+  when the statement prints no opening. A misread or injected amount cannot reach the match silently.
+- The first PDF line with no opening line also waits for a person.
+- Their opening / closing balance: an "is stated" tick (a blank Currency field is stored as 0, which read as a real zero balance); a new file
+  replaces the previous file's balances; a balance typed by the accountant ticks it.
+- Public statement files are refused; Frappe's print view is off (it bypassed PUR-EXPORT and the log); amount tolerance capped at 1,000.
+- A failed AI call is logged (the file was already sent).
+- Formula neutralising also covers a space or line break before =, +, -, @.
+
 Left / decisions for Michael
 - Switching the AI reading on sends the statement's content to the Claude API (cost per statement) and needs an API key in the site config: his
   switch at go-live (D-082, D-072).
@@ -45,6 +61,8 @@ Left / decisions for Michael
   entries are made from it).
 
 Not tested
+- pypdf has no time limit of its own on a hostile PDF (size is capped at 10 MB); a slow PDF ties up one worker until the request times out.
+- Statement lines outside the period that also break the statement's arithmetic are shown together under "statement arithmetic".
 - The supplier side WITHOUT PUR-VIEW: every role that may reconcile holds PUR-VIEW today, so the refusal has no user to run on (the rule is in
   `reconcile.allowed`).
 - A real call to the Claude API (only mocked) and real statements (fake data only).

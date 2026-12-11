@@ -17,7 +17,7 @@ import secrets
 
 import frappe
 import frappe.client  # noqa: F401  (frappe.client.get / set_value / delete check the caller's permissions)
-from frappe.utils import add_days, flt
+from frappe.utils import add_days, cint, flt
 
 SYS = "paris_f8"
 DT = "PARIS Reconciliation"
@@ -98,8 +98,9 @@ def make_invoice(customer, days_ago, item, rate):
     return d
 
 
-def attach(name, fname, content):
-    f = frappe.get_doc({"doctype": "File", "file_name": fname, "attached_to_doctype": DT, "attached_to_name": name, "is_private": 1, "content": content})
+def attach(name, fname, content, doctype=None, private=1):
+    f = frappe.get_doc({"doctype": "File", "file_name": fname, "attached_to_doctype": doctype or DT, "attached_to_name": name, "is_private": private,
+                        "content": content})
     f.insert(ignore_permissions=True)
     return f.file_url
 
@@ -188,7 +189,11 @@ def run():
                 and abs(flt(p.get("only_ours")) - flt(inv3.grand_total)) < 0.01, json.dumps({k: b.get(k) for k in ("difference", "explained_by", "unexplained")}))
     check("balance_difference_fully_explained", explained)
     html = as_user(U["acc"], lambda: reconcile.report_html(A))
-    check("screen_report_escapes_statement_text", lambda: ("<script>" not in html and "&lt;script&gt;" in html, "escaped" if "<script>" not in html else "RAW SCRIPT"))
+    # Frappe may already neutralise the tag when the line is saved; what matters is that no live tag reaches the screen
+    check("screen_report_escapes_statement_text", lambda: ("<script" not in html.lower(),
+                                                           "escaped" if "<script" not in html.lower() else "RAW SCRIPT"))
+    check("accountant_cannot_print_through_the_print_view", lambda: as_user(U["acc"], lambda: (not frappe.has_permission(DT, "print", doc=A),
+                                                                                              "print allowed" if frappe.has_permission(DT, "print", doc=A) else "refused")))
     def xlsx_export():
         frappe.response.pop("filecontent", None)
         as_user(U["acc"], lambda: reconcile.export(A, "xlsx"))
@@ -215,8 +220,9 @@ def run():
             refused(lambda: frappe.get_list(DT)))))
         check(f"{key}_refused_create", lambda key=key: as_user(U[key], lambda: refused(lambda: new_rec("Customer", cust))))
     # ---------------------------------------------------------------- the file must be the one attached to this record
-    B = as_user(U["acc"], lambda: new_rec("Customer", cust))
-    url_b = attach(B, f"other-{TAG}.csv", csv.encode("utf-8"))
+    # a file of another kind of record (here the customer itself; in real life an HR or purchase record) and a public file
+    url_b = attach(cust, f"other-{TAG}.csv", (csv + "\n").encode("utf-8"), doctype="Customer")
+    url_pub = attach(A, f"public-{TAG}.csv", (csv + "\n\n").encode("utf-8"), private=0)
     frappe.db.commit()
     def swap(url_other):
         """Points A at a file that is not its own upload: refused when the save itself is refused or when the extraction refuses it."""
@@ -227,17 +233,36 @@ def run():
             frappe.db.rollback(save_point="paris_f8_swap")
             return True, "save refused: " + _err(e)
         return refused(lambda: reconcile.extract(A), "FILE_NOT_ATTACHED")
-    check("other_records_file_refused", lambda: as_user(U["acc"], lambda: swap(url_b)))
+    check("other_doctypes_file_refused", lambda: as_user(U["acc"], lambda: swap(url_b)))
+    check("public_file_refused", lambda: as_user(U["acc"], lambda: swap(url_pub)))
     loose = as_user(U["cashier"], lambda: frappe.get_doc({"doctype": "File", "file_name": f"loose-{TAG}.csv", "is_private": 1,
                                                           "content": csv.encode("utf-8")}).insert(ignore_permissions=True).file_url)
     check("branch_staff_loose_file_refused", lambda: as_user(U["acc"], lambda: swap(loose)))
     as_user(U["acc"], lambda: set_field(A, source_file=url))
     as_user(U["acc"], lambda: (reconcile.extract(A), reconcile.run_match(A)))
-    url_c = attach(A, f"statement-v2-{TAG}.csv", csv.encode("utf-8"))
+    url_c = attach(A, f"statement-v2-{TAG}.csv", (csv + "\n\n\n").encode("utf-8"))   # different bytes, so a new path
     as_user(U["acc"], lambda: set_field(A, source_file=url_c))
     check("changing_the_file_clears_the_result", lambda: (frappe.db.get_value(DT, A, "status") != "Matched" and not frappe.db.get_value(DT, A, "result"),
                                                            str(frappe.db.get_value(DT, A, ["status", "matched_count"]))))
     as_user(U["acc"], lambda: (reconcile.extract(A), reconcile.run_match(A)))
+    # the same statement uploaded to a second reconciliation (Frappe keeps one path for identical content) still reads on both
+    B = as_user(U["acc"], lambda: new_rec("Customer", cust))
+    url_b2 = attach(B, f"statement-copy-{TAG}.csv", csv.encode("utf-8"))
+    as_user(U["acc"], lambda: set_field(B, source_file=url_b2))
+    check("same_statement_on_two_reconciliations_reads", lambda: as_user(U["acc"], lambda: (reconcile.extract(B)["status"] == "Extracted"
+                                                                                            and reconcile.extract(A)["status"] == "Extracted", "both read")))
+    as_user(U["acc"], lambda: reconcile.run_match(A))
+    # a statement with no balance column: their balances are unknown, not zero
+    E = as_user(U["acc"], lambda: new_rec("Customer", cust))
+    nobal = "\n".join(["Date;Reference;Debit;Credit", f"{d(6)};{inv1.name};;{total:.2f}"])
+    as_user(U["acc"], lambda: set_field(E, source_file=attach(E, f"nobal-{TAG}.csv", nobal.encode("utf-8"))))
+    def unknown_balances():
+        reconcile.extract(E)
+        reconcile.run_match(E)
+        e = frappe.get_doc(DT, E)
+        return not cint(e.opening_given) and not cint(e.closing_given), \
+            f"opening_given={e.opening_given} closing_given={e.closing_given} difference={e.difference}"
+    check("no_balance_column_means_unknown_not_zero", lambda: as_user(U["acc"], unknown_balances))
     frappe.db.commit()
     # ---------------------------------------------------------------- the result fields are the server's
     for f, v in (("difference", 0), ("status", "Matched"), ("result", "{}"), ("matched_by", "someone@example.com"), ("unexplained", 0.5)):
@@ -299,6 +324,10 @@ def run():
         pd = frappe.get_doc(DT, P)
         check("ai_mocked_lines_extracted", lambda: (out.get("extracted_by") == "ai" and [flt(x.amount) for x in pd.lines] == [250.0, -100.0],
                                                     f"{out} {[flt(x.amount) for x in pd.lines]}"))
+        # a line read by the model waits for a person unless the printed running balance proves it (the first line has no opening to prove it)
+        check("ai_lines_wait_for_a_person", lambda: ([cint(x.needs_check) for x in pd.lines] == [1, 0]
+                                                     and raises(lambda: as_user(U["acc"], lambda: reconcile.run_match(P)), "LINES_TO_CHECK")[0],
+                                                     str([cint(x.needs_check) for x in pd.lines])))
         check("ai_key_only_in_its_header", lambda: (len(calls) == 1 and calls[0]["url"] == "https://api.anthropic.com/v1/messages"
                                                     and calls[0]["headers"].get("x-api-key") == key and key not in calls[0]["body"], f"calls={len(calls)}"))
         check("ai_key_not_stored_or_logged", lambda: (not frappe.db.sql("select count(*) from `tabPARIS Audit Log` where `details` like %(k)s", {"k": f"%{key}%"})[0][0]

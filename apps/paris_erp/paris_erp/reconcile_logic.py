@@ -17,6 +17,7 @@ import zipfile
 import zlib
 
 MAX_ROWS = 5000
+MAX_COLS = 64          # a statement never has more columns; a cell beyond them is ignored (a crafted "ZZZZZZ1" would build millions of cells)
 MAX_UNZIPPED = 30 * 1024 * 1024
 MAX_PDF_STREAM = 20 * 1024 * 1024
 MAX_REF = 140
@@ -181,6 +182,9 @@ def read_csv(data):
 
 
 def _safe_xml(raw):
+    head = raw[:4]
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in head:
+        raise ValueError("The workbook is not UTF-8 XML: refused.")   # UTF-16 would hide a DTD from the byte check below
     if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         raise ValueError("The workbook holds a DTD or an entity: refused.")
     return ET.fromstring(raw)
@@ -188,7 +192,7 @@ def _safe_xml(raw):
 
 def _col(ref):
     n = 0
-    for ch in re.match(r"[A-Z]*", ref or "").group():
+    for ch in re.match(r"[A-Z]*", ref or "").group()[:4]:
         n = n * 26 + ord(ch) - 64
     return max(n - 1, 0)
 
@@ -255,9 +259,13 @@ def read_xlsx(data):
                         val = int(f) if f.is_integer() else f
                     except ValueError:
                         val = v
-                cells[_col(c.get("r"))] = val.strip() if isinstance(val, str) else val
+                col = _col(c.get("r")) if c.get("r") else len(cells)
+                if col < MAX_COLS:
+                    cells[col] = val.strip() if isinstance(val, str) else val
             if cells:
                 rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
+                if len(rows) > MAX_ROWS + 50:
+                    break
     return _clean_rows(rows)
 
 
@@ -491,6 +499,8 @@ def apply_mapping(rows, header_index, mapping, party_type, view, flip=False):
         desc = _text(_cell(row, g("description")), MAX_DESC)
         ref = _text(_cell(row, g("ref")), MAX_REF)
         bal = parse_amount(_cell(row, g("balance")))
+        if bal is not None and flip:
+            bal = -bal                                     # the printed balance flips with the amounts
         if date is None:
             text = " ".join(str(c) for c in row).lower()
             if not lines and bal is not None and any(w in text for w in _OPENING_WORDS):
@@ -508,10 +518,25 @@ def apply_mapping(rows, header_index, mapping, party_type, view, flip=False):
             val = movement(party_type, view, debit=dr, credit=cr, flip=flip)
         lines.append({"line": len(lines) + 1, "date": date.isoformat(), "ref": ref, "description": desc, "amount": val, "balance": bal,
                       "kind": guess_kind(desc, ref, val), "check": False})
+    stated = opening is not None
     if opening is None and lines and lines[0]["balance"] is not None:
         opening = round(lines[0]["balance"] - lines[0]["amount"], 2)
     closing = next((ln["balance"] for ln in reversed(lines) if ln["balance"] is not None), None)
-    return {"lines": lines, "opening": opening, "closing": closing}
+    return {"lines": lines, "opening": opening, "closing": closing, "opening_stated": stated}
+
+
+def flag_unproven(st):
+    """Lines read by a model: each needs a person's check unless the printed running balance proves its amount
+    (previous balance, or the opening, plus the amount equals the printed balance). A misread or injected amount cannot pass silently."""
+    prev = st.get("opening")
+    for ln in st.get("lines") or []:
+        bal = ln.get("balance")
+        ln["check"] = not (bal is not None and prev is not None and abs((prev + ln["amount"]) - bal) <= 0.01)
+        if bal is not None:
+            prev = bal
+    if not st.get("opening_stated") and st.get("lines"):
+        st["lines"][0]["check"] = True           # the opening was derived from this very line (or is unknown): nothing proves it
+    return st
 
 
 _NUM_TOKEN = re.compile(r"^\(?-?\d[\d,.]*\)?-?$")
@@ -552,16 +577,16 @@ def parse_text_lines(text_lines):
                 check = False
             elif abs((bal - prev) + amount) <= 0.01:
                 amount, check = -amount, False
-        elif bal is not None and prev is None and not lines:
-            check = False                                  # the first line with no opening: taken as printed
+        # the first line with no opening line: its sign cannot be checked, so it waits for a person (check stays True)
         if bal is not None:
             prev = bal
         lines.append({"line": len(lines) + 1, "date": date.isoformat(), "ref": ref[:MAX_REF], "description": desc[:MAX_DESC], "amount": round(amount, 2),
                       "balance": bal, "kind": guess_kind(desc, ref, amount), "check": check})
+    stated = opening is not None
     if opening is None and lines and lines[0]["balance"] is not None:
         opening = round(lines[0]["balance"] - lines[0]["amount"], 2)
     closing = next((ln["balance"] for ln in reversed(lines) if ln["balance"] is not None), None)
-    return {"lines": lines, "opening": opening, "closing": closing}
+    return {"lines": lines, "opening": opening, "closing": closing, "opening_stated": stated}
 
 
 # ================================================================ matching
@@ -607,7 +632,9 @@ def match(theirs, ours, date_tol=3, amount_tol=0.5):
         if not cands:
             tn = trailing_number(t.get("ref"))
             allc = sorted(trail.get(tn, ())) if tn else []
-            cands = allc if len(allc) == 1 and _sign(ours[allc[0]]["amount"]) == _sign(t["amount"]) else []
+            # a bare trailing number (their own serial, a date) pairs only when the amount agrees too; otherwise pass 2 decides
+            cands = allc if (len(allc) == 1 and _sign(ours[allc[0]]["amount"]) == _sign(t["amount"])
+                             and abs(ours[allc[0]]["amount"] - t["amount"]) <= amount_tol) else []
         cands = [j for j in cands if j not in used_o]
         if len(cands) != 1:
             continue
@@ -684,7 +711,7 @@ PART_LABELS = (("opening", "فرق الرصيد الافتتاحي"), ("only_our
 
 def safe_cell(v):
     """No spreadsheet formula can start a text cell (=, +, -, @, tab, CR are prefixed with an apostrophe)."""
-    if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if isinstance(v, str) and v.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or isinstance(v, str) and v.startswith(("\t", "\r", "\n")):
         return "'" + v
     return v
 
