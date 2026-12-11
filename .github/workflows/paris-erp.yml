@@ -49,7 +49,7 @@ jobs:
       - name: Unit tests U1-U11 on cash_logic.py and R1-R2 on the runtime script
         if: always()
         run: |
-          rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py tests/paris/test_runtime_scripts.py > /tmp/u.log 2>&1 || rc=$?
+          rc=0; python3 -m pytest -v -p no:cacheprovider tests/paris/test_cash_logic.py tests/paris/test_season_logic.py tests/paris/test_runtime_scripts.py > /tmp/u.log 2>&1 || rc=$?
           tail -40 /tmp/u.log
           sed -nE 's/.*::test_([UR][0-9]+_[A-Za-z0-9_]+)(\[[^]]*\])? (PASSED|FAILED|ERROR).*/CHECK paris_unit \1\2=\3/p' /tmp/u.log | sed -E 's/=PASSED$/=PASS/; s/=(FAILED|ERROR)$/=\x46AIL/'
           exit $rc

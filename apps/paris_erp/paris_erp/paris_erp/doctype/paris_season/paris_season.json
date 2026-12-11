@@ -1,0 +1,125 @@
+{
+ "actions": [],
+ "autoname": "field:season_name",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "A selling season (Summer YYYY / Winter YYYY). Stock takes its season from the purchase line.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "season_type",
+  "year",
+  "season_name",
+  "label_ar",
+  "start_date",
+  "end_date",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "season_type",
+   "fieldtype": "Select",
+   "label": "Type",
+   "options": "Summer\nWinter",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "year",
+   "fieldtype": "Int",
+   "label": "Year",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "season_name",
+   "fieldtype": "Data",
+   "label": "Season",
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Built from type and year: Summer 2027 / Winter 2027."
+  },
+  {
+   "fieldname": "label_ar",
+   "fieldtype": "Data",
+   "label": "Arabic Label",
+   "read_only": 1
+  },
+  {
+   "fieldname": "start_date",
+   "fieldtype": "Date",
+   "label": "Start Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "end_date",
+   "fieldtype": "Date",
+   "label": "End Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Season",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1
+  },
+  {
+   "role": "Purchase User",
+   "read": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1
+  },
+  {
+   "role": "Stock User",
+   "read": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Cashier",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "season_name",
+ "track_changes": 1
+}

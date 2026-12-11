@@ -139,6 +139,19 @@ permission_query_conditions.update({
 has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt in
                        ("Stock Ledger Entry", "Bin", "Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation")})
 
+# F1 SEASONS (D-076 / D-079, season.py): the season of every purchase line is defaulted from the item and mandatory at submit; branch staff never change an
+# item's season; PARIS Season is written by the back office only (branch staff read).
+def _as_list(v):
+    return [v] if isinstance(v, str) else list(v or [])
+
+
+for _dt in ("Purchase Invoice", "Purchase Receipt"):
+    doc_events.setdefault(_dt, {})
+    doc_events[_dt]["validate"] = ["paris_erp.season.validate_purchase_lines"] + _as_list(doc_events[_dt].get("validate"))
+    doc_events[_dt]["before_submit"] = _as_list(doc_events[_dt].get("before_submit")) + ["paris_erp.season.before_submit_purchase_lines"]
+doc_events.setdefault("Item", {})["validate"] = _as_list(doc_events["Item"].get("validate")) + ["paris_erp.season.guard_item_season"]
+has_permission["PARIS Season"] = "paris_erp.season.has_permission"
+
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
 page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
 
