@@ -41,7 +41,10 @@ def execute(filters=None):
         _deny()
     view = filters.get("view") or "Owner"
     led = supplier_claim.build()
-    unclassified = _("%s stock movements could not be classified and are not in these figures.") % len(led.problems) if led.problems else None
+    ps = LL.problem_summary(led.problems)
+    unclassified = " ".join(x for x in (
+        _("%s stock movements could not be classified and are not in these figures.") % ps["unsupported"] if ps["unsupported"] else None,
+        _("%s other ledger problems (negative stock, returns beyond sold, counts beyond stock) may make figures incomplete.") % ps["other"] if ps["other"] else None) if x) or None
     note = _("Provisional: a stock revaluation is still running; run again when it has finished.") if supplier_claim.pending_reposts() else None
     if view == "Price drops":
         rows = [dict(d, sold_later=d["later"]["sold_qty"], sold_avg=d["later"]["sold_avg_price"], returned=d["later"]["returned_to_supplier"], in_stock=d["later"]["in_stock"])
@@ -50,6 +53,8 @@ def execute(filters=None):
     if view == "Supplier":
         if not filters.get("supplier"):
             frappe.throw(_("Choose one supplier: a supplier version never mixes suppliers"))
+        if led.problems:                                                    # n3: warn the owner on screen only; the note is never part of the supplier document
+            frappe.msgprint(_("Ledger problems exist (%s): the figures may be incomplete. Check the Owner view before sending this version.") % len(led.problems), indicator="orange")
         rows = led.claim_rows("supplier", season=filters.get("season"), supplier=filters["supplier"])
         return SUPPLIER_COLS, rows, " ".join(x for x in (LL.CONVENTION_LINE, note) if x)
     if view != "Owner":

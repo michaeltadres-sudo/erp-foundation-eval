@@ -106,3 +106,16 @@ Left
 - N1 (MAJOR, new): an internal DN/SI return puts phantom lots in the target warehouse and leaves Main short (`lot_ledger.py:385-386`, `abs(q)`). Map the negative target leg of a return as a transfer back, and add a two-leg test.
 - M3 + N2 (MAJOR): `f2_runtime_attacks.py` has a wrong import (`paris_erp.report…` must be `paris_erp.paris_erp.report…`). Its `_refused` and export checks cannot fail: "no rows" counts as refused, and `export_query` returns None. Make the checks strict, seed fake data, and add an owner positive control. Then Michael (workflows permission) adds the unit files and both runtime scripts to CI.
 - n1–n5 minors (problem-count wording, batch SR legs, no owner warning in the Supplier view, text-only m4 test). m5 compensation record is needed before any real supplier version; m6, m7 and m9 (quote the census once the paris-audit integration job ends) are also still open.
+
+## XF2r1_2: fixes for RF2r1 (docs/reviews/RF2_suppl_r1.md) — pure tests green locally (119 passed); NOT run on a bench / CI; needs a new review
+
+Tests first: appended to `tests/paris/test_supplier_claim_rf2.py` (red commit before the fixes: 6 failed). No old test changed, no test weakened.
+
+Fixed
+- N1 (MAJOR): internal DN/SI return. `abs()` removed. The negative target leg and the positive source leg of a return are paired (either order, by voucher + line + item) and become one transfer from the branch back to the source; a lone negative leg is listed as `unsupported movement`. Plain customer returns unchanged. Tests: both leg orders, lone leg, plain return.
+- N2 (MAJOR, part of M3): `f2_runtime_attacks.py` import path corrected (`paris_erp.paris_erp.report...`); `_refused` now accepts ONLY a PermissionError (no rows != refused); export check asserts PermissionError and no `frappe.response` file content; owner positive control added for the three views. A test checks these properties of the script text.
+- n1: note counts unsupported movements separately from other problems (`LL.problem_summary`). n2: batch/serial Stock Reconciliation legs: only the last balance of (voucher, item, warehouse) counts. n3: owner gets an on-screen `msgprint` in the Supplier view when ledger problems exist (not in the exported data).
+
+Left
+- M3: still NOT run. The runtime script still does not seed fake PI -> SI documents, so the positive control checks only that the owner's run returns columns, not rows. Michael (token with `workflows` permission) must add the four unit files to the pytest line of paris-erp.yml and call `f1_runtime_attacks.py` and `f2_runtime_attacks.py`, then quote the `CHECK paris_f1` / `CHECK paris_f2` lines. F2 must not go to the Owner Lab until then.
+- n4 (bench confirmation of SLE order), n5 (m4 test is a text search; a behavioural test needs Frappe), m5 (compensation record before any real supplier version), m6, m7, m9 (quote the census line from paris-audit 48709789858 or later) unchanged.

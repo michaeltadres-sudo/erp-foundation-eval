@@ -27,12 +27,12 @@ def _user(email, roles):
 
 
 def _refused(fn):
-    """True only when the call is refused AND returns no rows."""
+    """True ONLY when the call raises PermissionError. 'No rows' or an empty result is never a refusal (RF2r1 N2)."""
     try:
-        res = fn()
-    except (frappe.PermissionError, frappe.ValidationError):
+        fn()
+    except frappe.PermissionError:
         return True
-    return not res or not (res.get("result") if isinstance(res, dict) else res)
+    return False
 
 
 def _run(view, **kw):
@@ -41,7 +41,12 @@ def _run(view, **kw):
 
 
 def _export(view):
-    return lambda: frappe.get_attr("frappe.desk.query_report.export_query")(filters=json.dumps(dict(view=view)), report_name=REPORT, file_format_type="CSV", visible_idx=[])
+    def go():
+        frappe.response.clear()
+        frappe.get_attr("frappe.desk.query_report.export_query")(filters=json.dumps(dict(view=view)), report_name=REPORT, file_format_type="CSV", visible_idx=[])
+        if frappe.response.get("filecontent"):             # export_query returns None; a leak shows in frappe.response
+            raise AssertionError("export produced file content")
+    return go
 
 
 def run():
@@ -61,15 +66,20 @@ def run():
             try:
                 for view in ("Owner", "Supplier", "Price drops"):
                     _out(f"{who}_{view.replace(' ', '_')}_run_refused", _refused(_run(view, supplier="SUP-X")))
-                _out(f"{who}_export_refused", _refused(_export("Owner")))
-                from paris_erp.report.paris_supplier_claim import paris_supplier_claim as R
+                _out(f"{who}_export_refused_no_file_content", _refused(_export("Owner")) and not frappe.response.get("filecontent"))
+                import paris_erp.paris_erp.report.paris_supplier_claim.paris_supplier_claim as R
 
                 _out(f"{who}_execute_raises_PermissionError", _raises_perm(lambda: R.execute({"view": "Owner"})))
             finally:
                 frappe.set_user(owner)
         # the owner: the three views run, the Supplier view carries exactly the 12 allowed keys and nothing else
-        from paris_erp.report.paris_supplier_claim import paris_supplier_claim as R
+        import paris_erp.paris_erp.report.paris_supplier_claim.paris_supplier_claim as R
 
+        # positive control: the owner is NOT refused on the same calls (so a refusal above is the gate, not a broken call)
+        for view in ("Owner", "Supplier", "Price drops"):
+            kw = dict(supplier=(frappe.get_all("Supplier", limit=1, pluck="name") or ["SUP-X"])[0]) if view != "Owner" else {}
+            r = _run(view, **kw)()
+            _out(f"owner_{view.replace(' ', '_')}_run_positive_control", isinstance(r, dict) and bool(r.get("columns")))
         for view in ("Owner", "Price drops"):
             cols, rows = R.execute({"view": view})[:2]
             _out(f"owner_{view.replace(' ', '_')}_runs", isinstance(rows, list))

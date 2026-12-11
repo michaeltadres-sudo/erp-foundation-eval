@@ -369,8 +369,13 @@ def events_from_ledger(rows):
     """Stock ledger rows (dicts, already joined with the voucher detail by the loader, sorted by `seq`) -> events. The two legs of a transfer make one event.
     Row keys: seq, voucher_type, voucher_no, detail, item, wh, qty (actual_qty, stock UOM), qty_after (qty_after_transaction), conversion_factor, net_rate (per transaction UOM),
     purpose (Stock Entry / Stock Reconciliation purpose; se_type is only a fallback). Anything not understood becomes an `unsupported` event, listed in Ledger.problems."""
-    ev, sales = [], {}
-    for r in sorted(rows, key=lambda x: x["seq"]):
+    ev, sales, ret_pos, ret_neg, pos_wh = [], {}, {}, {}, {}
+    ordered = sorted(rows, key=lambda x: x["seq"])
+    last_sr = {}                                                            # n2: batch/serial reconciliation writes several legs; only the last balance of (voucher, item, warehouse) counts
+    for r in ordered:
+        if r["voucher_type"] == "Stock Reconciliation":
+            last_sr[(r["voucher_no"], r["item"], r["wh"])] = r["seq"]
+    for r in ordered:
         vt, q = r["voucher_type"], r["qty"]
         d = r.get("detail") or r["voucher_no"]
         if vt in ("Purchase Receipt", "Purchase Invoice"):
@@ -383,7 +388,26 @@ def events_from_ledger(rows):
                                season=r.get("season"), model=r.get("model"), size=r.get("size"), colour=r.get("colour"), from_sale=r.get("inter_company_ref") if r.get("internal_supplier") else None))
         elif vt in ("Sales Invoice", "POS Invoice", "Delivery Note"):
             if r.get("is_return"):
-                ev.append(dict(type="sale_return", item=r["item"], wh=r["wh"], qty=abs(q), against_line=r.get("against_detail"), against_sale=r.get("return_against")))
+                key = (vt, r["voucher_no"], d, r["item"])
+                if q < 0:                                                   # N1: a negative return row is the target-warehouse leg of an internal return; never abs()
+                    pos = ret_pos.pop(key, None)
+                    if pos is not None:                                     # source leg came first: it becomes a transfer from this warehouse back to the source
+                        pos.clear()
+                        pos.update(type="transfer", item=r["item"], frm=r["wh"], to=pos_wh[id(pos)], qty=-q, ref=r["voucher_no"])
+                    else:
+                        u = dict(type="unsupported", ref=f"{vt} / {r['voucher_no']} (internal return, no source leg)", qty=q)
+                        ret_neg[key] = (u, r["wh"])
+                        ev.append(u)
+                else:
+                    neg = ret_neg.pop(key, None)
+                    if neg is not None:                                     # target leg came first: transfer from its warehouse back to this one
+                        neg[0].clear()
+                        neg[0].update(type="transfer", item=r["item"], frm=neg[1], to=r["wh"], qty=q, ref=r["voucher_no"])
+                    else:
+                        e = dict(type="sale_return", item=r["item"], wh=r["wh"], qty=q, against_line=r.get("against_detail"), against_sale=r.get("return_against"))
+                        ret_pos[key] = e
+                        pos_wh[id(e)] = r["wh"]
+                        ev.append(e)
             elif q > 0:                                                     # target-warehouse leg of an internal sale (ERPNext get_sle_for_target_warehouse)
                 s = sales.get((vt, r["voucher_no"], d, r["item"]))
                 if s is None:
@@ -409,6 +433,8 @@ def events_from_ledger(rows):
                 ev.append(dict(type="unsupported", ref=f"{vt} / {t or '?'} / {r['voucher_no']}", qty=q))
         elif vt == "Stock Reconciliation":
             if r.get("qty_after") is not None:
+                if last_sr[(r["voucher_no"], r["item"], r["wh"])] != r["seq"]:
+                    continue
                 ev.append(dict(type="count_to", item=r["item"], wh=r["wh"], qty_after=r["qty_after"], ref=r["voucher_no"], opening=(r.get("purpose") == "Opening Stock"), price=r.get("net_rate") or 0,
                                date=str(r.get("posting_date")), season=r.get("season"), model=r.get("model")))
             elif q:
@@ -416,3 +442,9 @@ def events_from_ledger(rows):
         else:
             ev.append(dict(type="unsupported", ref=f"{vt} / {r['voucher_no']}", qty=q))
     return ev
+
+
+def problem_summary(problems):
+    """n1: the report note counts unsupported movements apart from the other ledger problems (negative stock, returns beyond sold, ...)."""
+    n = sum(1 for p in problems if p[0] == "unsupported movement")
+    return dict(unsupported=n, other=len(problems) - n)
