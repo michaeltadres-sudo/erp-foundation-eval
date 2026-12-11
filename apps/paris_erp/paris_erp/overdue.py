@@ -27,6 +27,9 @@ SI = "Sales Invoice"
 ALERT = "PARIS Overdue Alert"
 CUSTOMER_FIELDS = ("paris_credit_days", "paris_overdue_alert_days")
 TERMS_ROLES = ("PARIS Branch Manager", "Accounts Manager", "System Manager")      # the same people who set a credit limit (credit_guard.MANAGER_ROLES)
+# the per-customer alert interval decides when the OWNER hears about a customer: a branch manager (or a non-accountant System Manager) may not
+# silence it for a year; the owner and the accountants may (Fable review of 11 Dec)
+ALERT_DAYS_ROLES = ("Accounts Manager",)
 REASON_FIELD = "paris_credit_limit_reason"
 NUMERIC_SETTINGS = ("overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")
 TEXT_SETTINGS = ("overdue_alert_schedule",)
@@ -38,10 +41,7 @@ def _skip():
 # ---------------------------------------------------------------- settings (read raw: a missing row is the default, never an accidental 0)
 def settings():
     def raw(f):
-        try:
-            return settings_read.raw(f)
-        except Exception:  # noqa: BLE001
-            return None
+        return settings_read.raw(f)          # a read error is raised (fails closed): it never quietly switches the block off
 
     return frappe._dict({
         "default_days": cint(raw("overdue_default_credit_days") or 0),
@@ -94,6 +94,12 @@ def validate_customer(doc, method=None):
     user = frappe.session.user
     if user != "Administrator" and not set(frappe.get_roles(user)) & set(TERMS_ROLES):
         frappe.throw(_("[PERMISSION] Only a manager sets a customer's credit days and overdue alert interval."), frappe.PermissionError)
+    if "paris_overdue_alert_days" in changed:
+        from paris_erp import owner
+
+        if not owner.is_owner(user) and not set(frappe.get_roles(user)) & set(ALERT_DAYS_ROLES):
+            frappe.throw(_("[PERMISSION] Only the owner or an accountant changes how often the owner is alerted about a customer."),
+                         frappe.PermissionError)
     from paris_erp import credit_guard
 
     reason = credit_guard._reason(doc, before, user)
@@ -146,7 +152,13 @@ def block_reason(customer):
         return None
     amount = O.customer_totals(overdue_rows(customers=[customer])).get(customer, 0.0)
     block, why = O.block_decision(s.block, s.threshold, amount, True, False)
-    return why if block else None
+    if not block:
+        return None
+    from paris_erp.audit_log import log
+
+    log("overdue_block_refused", "Customer", customer, sensitivity="sensitive", details={"why": why})    # the figures stay in the log
+    # the cashier sees no amount: the customer's chain-wide overdue total and the owner's threshold are not his to read
+    return "the customer has overdue invoices above the owner's limit"
 
 
 # ---------------------------------------------------------------- the overdue list
@@ -174,6 +186,51 @@ def _open_credit_notes(names):
     return out
 
 
+def _unallocated_credit(customers):
+    """Money the customer has paid or been credited that is not set against an invoice yet (a payment or journal entry on account, a credit
+    note whose own outstanding is negative): per voucher from the Payment Ledger, the open negative balances, per customer."""
+    if not customers:
+        return {}
+    out = {}
+    for party, vtype, vno, amount in frappe.db.sql(
+            "select `party`, `against_voucher_type`, `against_voucher_no`, sum(`amount`) from `tabPayment Ledger Entry` where `party_type` = 'Customer' "
+            "and `delinked` = 0 and `party` in %(parties)s group by `party`, `against_voucher_type`, `against_voucher_no` having sum(`amount`) < %(tol)s",
+            {"parties": tuple(customers), "tol": -O.TOL}):
+        out.setdefault(party, []).append((vtype, vno, -flt(amount)))
+    return out
+
+
+def _apply_credit(invs):
+    """Takes every open credit off the customer's invoices: a credit note off the invoice it returns first, then whatever credit is left
+    (payments on account, other credit notes) off his oldest invoices. Works chain-wide, so a branch view shows the same net amounts."""
+    returned = _open_credit_notes([i.name for i in invs])
+    names = {i.name for i in invs}
+    by_customer = {}
+    for i in invs:
+        i.outstanding_amount = flt(i.outstanding_amount)
+        by_customer.setdefault(i.customer, []).append(i)
+    credits = _unallocated_credit(sorted(by_customer))
+    for cust, rows in by_customer.items():
+        notes_used = {r.name for r in rows if r.name in returned}
+        left = 0.0
+        for vtype, vno, amount in credits.get(cust, []):
+            left += amount
+        # the credit notes netted against the invoice they return are part of the ledger's open credit: counted once
+        left -= sum(returned[n] for n in notes_used)
+        for r in rows:
+            if r.name in returned:
+                r.outstanding_amount -= returned[r.name]
+        for r in sorted(rows, key=lambda x: (str(x.posting_date), x.name)):
+            if left <= O.TOL:
+                break
+            if r.outstanding_amount <= O.TOL:
+                continue
+            take = min(left, r.outstanding_amount)
+            r.outstanding_amount -= take
+            left -= take
+    return [i for i in invs if i.name in names and i.outstanding_amount > O.TOL]
+
+
 def _last_payments(customers):
     if not customers:
         return {}
@@ -187,11 +244,11 @@ def overdue_rows(today=None, customers=None, branches=None):
     today = today or clock.today()
     s = settings()
     profiles = B.profiles_of_branches(branches) if branches is not None else None
-    invs = _open_invoices(customers, profiles)
-    credit = _open_credit_notes([i.name for i in invs])
-    for i in invs:
-        i.outstanding_amount = flt(i.outstanding_amount) - credit.get(i.name, 0.0)
-    invs = [i for i in invs if i.outstanding_amount > O.TOL]
+    scoped = _open_invoices(customers, profiles)
+    keep = {i.name for i in scoped}
+    # the credit is applied over ALL the customer's open invoices (chain-wide), then the branch's own invoices are kept
+    invs = _open_invoices(sorted({i.customer for i in scoped}), None) if profiles is not None else scoped
+    invs = [i for i in _apply_credit(invs) if i.name in keep]
     names = sorted({i.customer for i in invs})
     days = dict(frappe.get_all("Customer", filters={"name": ["in", names]}, fields=["name", "paris_credit_days"], as_list=True)) if names else {}
     rows = [{"name": i.name, "customer": i.customer, "customer_name": i.customer_name, "branch": B.branch_of_profile(i.pos_profile),
@@ -236,8 +293,16 @@ def overdue_list(customer: str | None = None):
 
 
 # ---------------------------------------------------------------- alert rows: permissions (read-only, branch-scoped)
+def _closed_to(user):
+    from paris_erp import blind
+
+    return blind.owner_only_figures(user)          # D-036: a non-owner System Manager / Administrator who is no accountant
+
+
 def q_alert(user=None, doctype=None):
     user = user or frappe.session.user
+    if _closed_to(user):
+        return "1=0"
     if not B.is_restricted(user):
         return ""
     if B.MANAGER_ROLE not in set(frappe.get_roles(user)):
@@ -248,6 +313,8 @@ def q_alert(user=None, doctype=None):
 
 def alert_permission(doc, ptype=None, user=None, **kwargs):
     user = user or frappe.session.user
+    if _closed_to(user):
+        return False
     if not B.is_restricted(user):
         return True
     if ptype not in (None, "read", "select", "print"):
@@ -271,7 +338,8 @@ def _managers_of(branch):
     users = set(frappe.get_all("POS Profile User", filters={"parenttype": "POS Profile", "parent": ["in", profiles]}, pluck="user"))
     out = []
     for u in sorted(users):
-        if u and frappe.db.get_value("User", u, "enabled") and B.MANAGER_ROLE in set(frappe.get_roles(u)):
+        # the same test as the manager's own scope (enabled profiles only), so a manager left on a disabled profile hears nothing of it
+        if u and frappe.db.get_value("User", u, "enabled") and B.MANAGER_ROLE in set(frappe.get_roles(u)) and B.manages_branch(branch, u):
             out.append(u)
     return out
 

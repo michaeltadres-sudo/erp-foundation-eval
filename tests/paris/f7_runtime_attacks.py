@@ -15,7 +15,7 @@ import secrets
 
 import frappe
 import frappe.client  # noqa: F401  (frappe.client.get / set_value / delete check the caller's permissions)
-from frappe.utils import add_days, flt, getdate
+from frappe.utils import add_days, cint, flt, getdate
 
 SYS = "paris_f7"
 ALERT = "PARIS Overdue Alert"
@@ -171,7 +171,8 @@ def run():
     U = {"cashier_a": make_user("cashier", ["PARIS Cashier"]), "manager_a": make_user("mgra", ["PARIS Branch Manager"]),
          "manager_b": make_user("mgrb", ["PARIS Branch Manager"]), "accounts": make_user("acc", ["Accounts Manager"]),
          "sysmgr": make_user("sys", ["System Manager"]), "sales_mgr": make_user("salesmgr", ["Sales Master Manager"]),
-         "acc_writer": make_user("accw", ["Accounts Manager", "Sales Master Manager"])}
+         "acc_writer": make_user("accw", ["Accounts Manager", "Sales Master Manager"]),
+         "sys_writer": make_user("sysw", ["System Manager", "Sales Master Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
     C = {k: make_customer(k, base) for k in ("A", "B", "V", "W", "Z")}
     PA = make_profile("A", wa, [U["cashier_a"], U["manager_a"]], C["A"])
     PB = make_profile("B", wb, [U["manager_b"]], C["B"])
@@ -248,11 +249,31 @@ def run():
     check("list_wholesale_invoice_has_no_branch", lambda: ((C["V"], None) in mine, str(list(mine))))
     check("list_branch_b_row", lambda: ((C["B"], wb) in mine and mine[(C["B"], wb)]["b_31_60"] > 0, str(mine.get((C["B"], wb)))))
     check("list_not_yet_due_customer_absent", lambda: not any(c == C["Z"] for c, _b in mine))
+    # money paid ON ACCOUNT (not yet set against the invoice) also clears the overdue amount (Fable review, 11 Dec)
+    CP = make_customer("P", base)
+    inv_p = make_invoice(CP, 40, item, PA)
+    def on_account():
+        recv = frappe.get_cached_value("Company", COMPANY, "default_receivable_account")
+        cash = frappe.get_cached_value("Company", COMPANY, "default_cash_account") or frappe.db.get_value(
+            "Account", {"company": COMPANY, "account_type": "Cash", "is_group": 0}, "name")
+        amt = outstanding(inv_p.name)
+        je = frappe.get_doc({"doctype": "Journal Entry", "company": COMPANY, "posting_date": TODAY, "voucher_type": "Journal Entry",
+                             "user_remark": f"TEST F7 payment on account {TAG}", "accounts": [
+                                 {"account": recv, "party_type": "Customer", "party": CP, "credit_in_account_currency": amt},
+                                 {"account": cash, "debit_in_account_currency": amt}]})
+        je.insert(ignore_permissions=True)
+        je.submit()
+        before = flt(frappe.db.get_value(SI, inv_p.name, "outstanding_amount"))
+        rows_p = overdue.overdue_rows(customers=[CP])
+        half = overdue.overdue_rows(customers=[C["A"]])
+        return before > 0 and not rows_p and bool(half), f"invoice still open {before}, rows={rows_p}"
+    check("list_payment_on_account_clears_the_overdue", on_account)
     # ---------------------------------------------------------------- the alert job
     res = overdue.run_alerts(TODAY)
     _info(f"run_alerts {json.dumps({k: v for k, v in res.items() if k != 'managers_notified'})} managers={len(res['managers_notified'])}")
     alerts = my_alerts(list(C.values()))
     by = {(a.customer, a.branch): a for a in alerts}
+    alert_a_name = by[(C["A"], wa)].name if (C["A"], wa) in by else None
     check("job_one_alert_row_per_overdue_customer_and_branch",
           lambda: (set(by) == {(C["A"], wa), (C["B"], wb), (C["V"], None)} and abs(flt(by[(C["A"], wa)].overdue_amount) - flt(ra["overdue_amount"])) < 0.01, str(set(by))))
     check("job_managers_of_each_branch_notified", lambda: (U["manager_a"] in res["managers_notified"] and U["manager_b"] in res["managers_notified"]
@@ -266,6 +287,27 @@ def run():
     check("job_owner_whatsapp_queued_pending_never_sent", wa_ok)
     check("job_owner_whatsapp_invisible_to_branch_manager", lambda: as_user(U["manager_a"], lambda: (lambda r: (r[0] or r[1] == "not refused" and not frappe.get_list(
         "PARIS WhatsApp Message", filters={"name": res["whatsapp"]}), r[1]))(refused(lambda: frappe.client.get("PARIS WhatsApp Message", res["whatsapp"])))))
+    # D-036: with an owner designated, a System Manager who is no accountant reads neither the alert rows nor the owner's summary message
+    had_owner = frappe.db.get_single_value("PARIS Settings", "owner_account")
+    if had_owner:
+        _info(f"owner already designated on this site: {had_owner}")
+    try:
+        if not had_owner:
+            frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)     # for this block only
+            frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        check("d036_owner_designated_for_this_block", lambda: (bool(OW.owner_account()), str(OW.owner_account())))
+        check("d036_system_manager_refused_chain_wide_list", lambda: as_user(U["sysmgr"], lambda: refused(lambda: overdue.overdue_list(), "COMPANY_FIGURES")))
+        check("d036_system_manager_sees_no_alert_rows", lambda: as_user(U["sysmgr"], lambda: (lambda r: (r[0] or (r[1] == "not refused" and not frappe.get_list(
+            ALERT, filters={"customer": ["in", list(C.values())]})), r[1]))(refused(lambda: frappe.get_list(ALERT)))))
+        check("d036_system_manager_refused_alert_row", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.client.get(ALERT, alert_a_name))))
+        check("d036_system_manager_cannot_read_owner_whatsapp", lambda: as_user(U["sysmgr"], lambda: (lambda r: (r[0] or (r[1] == "not refused" and not frappe.get_list(
+            "PARIS WhatsApp Message", filters={"name": res["whatsapp"]})), r[1]))(refused(lambda: frappe.client.get("PARIS WhatsApp Message", res["whatsapp"])))))
+        check("d036_owner_still_reads_the_list_positive_control", lambda: as_user(U["owner_t"], lambda: bool(overdue.overdue_list()["rows"])))
+    finally:
+        if not had_owner:
+            frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
+            frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
     res2 = overdue.run_alerts(TODAY)
     check("job_idempotent_same_day", lambda: (len(my_alerts(list(C.values()))) == len(alerts) and res2["alerts"] == 0 and not res2["whatsapp"], str(res2)))
     frappe.db.commit()
@@ -339,6 +381,23 @@ def run():
         log = frappe.get_all("PARIS Audit Log", filters={"event": "credit_terms_change", "reference_name": C["Z"], "user": U["acc_writer"]}, pluck="name")
         return frappe.db.get_value("Customer", C["Z"], "paris_credit_days") == 10 and bool(log), f"logged={len(log)}"
     check("accounts_manager_changes_credit_days_with_reason_logged", lambda: as_user(U["acc_writer"], accounts_change))
+    # the alert interval decides when the OWNER hears about a customer: not a non-accountant System Manager's (nor a branch manager's) to change
+    def change_alert_days(days, reason):
+        c = frappe.get_doc("Customer", C["Z"])
+        c.paris_overdue_alert_days = days
+        c.paris_credit_limit_reason = reason
+        c.save()
+    check("non_accountant_cannot_silence_owner_alerts", lambda: as_user(U["sys_writer"], lambda: refused(
+        lambda: change_alert_days(365, f"TEST F7 system manager silences the alerts {TAG}"), "[PERMISSION]")))
+    check("accountant_sets_alert_interval_positive_control", lambda: as_user(U["acc_writer"], lambda: (
+        change_alert_days(14, f"TEST F7 accountant sets fourteen days {TAG}") or frappe.db.get_value("Customer", C["Z"], "paris_overdue_alert_days") == 14)))
+    def sys_changes_block():
+        s = frappe.get_single("PARIS Settings")
+        s.overdue_block_credit_sales = 0 if cint(s.overdue_block_credit_sales) else 1
+        s.limit_change_reason = f"TEST F7 system manager tries the overdue block {TAG}"
+        s.save()
+    # PARIS Settings is also a protected doctype (access_control): either layer may refuse first; the detail shows which
+    check("non_owner_system_manager_cannot_change_overdue_settings", lambda: as_user(U["sysmgr"], lambda: refused(sys_changes_block)))
     frappe.db.commit()
     # ---------------------------------------------------------------- the optional block of new credit sales
     check("block_off_by_default_credit_sale_allowed", lambda: (make_invoice(C["A"], 0, item, PA).docstatus == 1, "credit sale to an overdue customer with the block off"))
@@ -346,6 +405,7 @@ def run():
     _info(f"block switched on through a logged settings change: {proper}")
     check("block_on_api_refuses_overdue_customer", lambda: (bool(overdue.block_reason(C["A"])), str(overdue.block_reason(C["A"]))))
     check("block_on_api_allows_customer_without_overdue", lambda: overdue.block_reason(C["Z"]) is None)
+    check("block_message_shows_the_cashier_no_amount", lambda: (lambda w: (bool(w) and not any(ch.isdigit() for ch in w), w))(overdue.block_reason(C["A"])))
     check("block_on_credit_sale_refused", lambda: raises(lambda: make_invoice(C["A"], 0, item, PA), "OVERDUE_BLOCK"))
     def offline_sale():
         d = make_invoice(C["A"], 0, item, PA, offline=True)

@@ -47,3 +47,16 @@ Not tested
 - Multi-currency customers (all TEST data is EGP).
 - An unallocated advance payment or a credit note without a returned invoice is not netted against the customer's overdue invoices (it shows in
   ERPNext's own receivable report); the overdue list counts invoices only.
+
+### Fixes after the independent Fable review (11 Dec, Michael's ask: money and permissions get a Fable check)
+Done (each with a runtime check in tests/paris/f7_runtime_attacks.py):
+- Money paid on account (a payment or journal entry not yet set against the invoice) now reduces the overdue amount, oldest invoice first; credit notes are netted once (`list_payment_on_account_clears_the_overdue`).
+- D-036: once an owner is designated, a System Manager or Administrator who is no accountant sees no alert rows, no chain-wide list and not the owner's WhatsApp summary (`d036_*`, owner designated for that block only, then restored).
+- The alert interval of a customer (paris_overdue_alert_days) is changed only by the owner or an Accounts Manager (`non_accountant_cannot_silence_owner_alerts`).
+- The overdue settings (default credit days, schedule, block switch and threshold) are owner-only like the other limits (`non_owner_system_manager_cannot_change_overdue_settings`).
+- The block message shows the cashier no amount; the detail goes to the audit log (`block_message_shows_the_cashier_no_amount`).
+- Managers of a disabled or other-branch profile are not notified; the settings read fails closed instead of falling back to defaults.
+Left / open (needs Michael):
+- May a branch manager change the credit days of a customer at all? Today the existing credit guard lets a manager role do it with a reason (logged); the review suggests limiting it to accountants. Not changed: a permission decision.
+- Instalment schedules (payment terms with several due dates) are treated as one due date; duplicate alerts are possible only if two alert jobs run at the same second; the last payment date shown is chain-wide.
+Not tested: instalments; two jobs at once.

@@ -391,6 +391,12 @@ def q_gift_card(user=None, doctype=None):
 
 def q_whatsapp(user=None, doctype=None):
     user = user or frappe.session.user
+    from paris_erp import blind
+
+    if blind.owner_only_figures(user):
+        # D-036 (F7 Fable review): a message tied to no invoice is addressed to the owner (the overdue summary: chain-wide total, top
+        # debtors); a non-owner System Manager / Administrator who is no accountant reads only the customers' invoice messages
+        return "ifnull(`tabPARIS WhatsApp Message`.`sales_invoice`, '') != ''"
     if not is_restricted(user):
         return ""
     allowed = _in_list(allowed_profiles(user))

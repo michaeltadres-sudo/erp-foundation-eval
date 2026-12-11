@@ -214,7 +214,27 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F7 (D-082): the overdue alerts' schedule and the block of credit sales are the owner's settings (the task calls them so); a System
+    # Manager or an accountant may not change them (Fable review of 11 Dec)
+    for f in OVERDUE_OWNER_FIELDS:
+        if cstr(doc.get(f) if doc.get(f) is not None else "").strip() != cstr(before.get(f) if before.get(f) is not None else "").strip() \
+                and not (_num(doc.get(f)) is not None and _num(doc.get(f)) == _num(before.get(f))):
+            if not is_owner(frappe.session.user):
+                _refuse_owner(_("Changing the overdue alerts or the block of credit sales"))
+            if enforcing and not AC._owner_himself():
+                _refuse_owner(_("Changing the overdue alerts or the block of credit sales with an API key or another kind of session"))
     return out
+
+
+OVERDUE_OWNER_FIELDS = ("overdue_default_credit_days", "overdue_alert_schedule", "overdue_alert_every_days", "overdue_block_credit_sales",
+                        "overdue_block_threshold")
+
+
+def _num(v):
+    try:
+        return round(float(v), 6)
+    except (TypeError, ValueError):
+        return None
 
 
 def validate_settings(doc, method=None):
@@ -222,7 +242,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + OVERDUE_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
