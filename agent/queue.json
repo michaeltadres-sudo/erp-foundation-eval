@@ -893,7 +893,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-085 CASH HANDOVER FROM BRANCHES TO THE MAIN TREASURY. Every cash movement out of a branch (to the owner, the main treasury, a bank deposit, a courier) is a handover document: amount, from (branch cash, person), to (person/treasury), time; it is pending until the receiver confirms on his phone; differences are flagged and logged; a branch's cash balance only decreases on a confirmed handover. Daily list of unconfirmed handovers and their age. Attack tests: sender confirms on behalf of receiver, edit after confirmation, handover from another branch's cash.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -923,7 +923,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 BRANCH EXPENSES WITH RECEIPT PHOTO. Branch manager records an expense (category list owned by the owner, amount, paid from the branch cash/treasury, mandatory receipt photo from the phone camera, note). Status draft -> approved by owner (or auto-approved below an owner-set limit per category) -> posted as a journal/payment against the branch cash account. Monthly expenses report per branch and category vs previous month. Attack tests: manager approves his own expense above limit, edits after approval, posts to another branch's cash, deletes a receipt.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -953,7 +953,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature: SALESPERSON on every sale + monthly TARGETS + COMMISSIONS (top-15 #9). Owner rule: salespeople get a fixed salary plus commission on their OWN sales only, either a percentage or a fixed amount per piece, set per person (BELLA rules in docs/PARIS_ENTITY_ACTIVITY_DESIGN.md 5.1-5.2). Add the salesperson to every cashier invoice line or invoice (online AND offline payload; keep all existing POS tests green; returns reduce the salesperson who made the sale), monthly targets per salesperson per branch, a report of sales vs target and commission due (returns netted). Salespeople see only their own numbers; managers their branch; owner all. Do not change approved cashier security rules. Tests first. OWNER DECISIONS (D-080): PARIS store salespeople get commission like BELLA (fixed salary + per-person commission). Default commission = number of pieces sold x a fixed amount per piece; a percentage of sales must also be selectable per person. Monthly target is counted in PIECES (allow a value target as an optional extra). A customer return DEDUCTS the commission from the salesperson who made the original sale. OWNER DECISION D-090: (revised 03:49) the salesperson is set PER LINE: the invoice's salesperson is preselected on every line and the cashier can change any line to another salesperson (so two or more can share one invoice); commission and target pieces follow each line; a return deducts from the salesperson of the original line it returns (net of that line's discount).",
