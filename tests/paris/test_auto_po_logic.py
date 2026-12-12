@@ -258,6 +258,7 @@ def test_mark_rule():
     assert L.mark_problem(is_new=True, sanctioned=False, mark="weekly:x", db_mark=None, amended_mark=None) == "APO_MARK"
     assert L.mark_problem(is_new=True, sanctioned=False, mark="weekly:x", db_mark=None, amended_mark="weekly:x") is None      # an amendment
     assert L.mark_problem(is_new=True, sanctioned=False, mark=None, db_mark=None, amended_mark=None) is None
+    assert L.mark_problem(is_new=True, sanctioned=False, mark=None, db_mark=None, amended_mark="weekly:x") == "APO_MARK"      # amendment drops it
     assert L.mark_problem(is_new=False, sanctioned=False, mark="weekly:x", db_mark="weekly:x", amended_mark=None) is None      # an edit
     assert L.mark_problem(is_new=False, sanctioned=False, mark=None, db_mark="weekly:x", amended_mark=None) == "APO_MARK"      # cleared
     assert L.mark_problem(is_new=False, sanctioned=False, mark="weekly:x", db_mark=None, amended_mark=None) == "APO_MARK"      # added
