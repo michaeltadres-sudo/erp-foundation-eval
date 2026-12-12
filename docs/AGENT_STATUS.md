@@ -102,4 +102,4 @@ Done (red-first; tests/paris/test_*.py 185 pass locally; runtime not run locally
 - F1 (c): `restore` retries with the next older base (alert) when the base cannot be fetched from any location.
 - F1 (d): unit tests `test_f1_*` (30 days of 6-hourly backups + per-minute segments, both retentions 14/8/12 and 7/4/6, restore 3 / 5 / 13.9 days ago). (e): runtime CHECKs `b3 f1_*` (delete an intraday base the way prune does, restore to a minute after it; also without the flag). (f): PARIS_DATA_PROTECTION.md §2.5 corrected; §1 wording on the unsealed stream copy corrected (m1 wording only).
 - No old test changed or weakened.
-Left: read the paris-features run for b1/b2/b3 and fix what it shows; then RB3 round 2. Still open (phase-end task, D-093): m1 TLS for the stream (must close before any second host), m2 per-segment fingerprint check, m3 per-restore replay login, m4 test gaps, m5.
+CI green: paris-features 48975766455 (unit pass, b1 58/58, b2 45/45, b3 60/60). Left: RB3 round 2. Still open (phase-end task, D-093): m1 TLS for the stream (must close before any second host), m2 per-segment fingerprint check, m3 per-restore replay login, m4 test gaps, m5.
