@@ -1735,7 +1735,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-084 CUSTOMER DEPOSITS AND RESERVATIONS (العربون والحجوزات). At the POS or desk, record a deposit against a reserved item/size (customer, branch, item, qty, deposit amount, promised pickup date), reserving that stock so it is not sold to someone else. List of open reservations with age; alerts when pickup date passes (same schedule mechanism as F7) and queued WhatsApp reminder to the customer (pending, no sending). On pickup the deposit is applied to the sales invoice; cancellation follows an owner-set refund rule and is logged. Uses ERPNext advance payment / Sales Order reservation natively where possible. Attack tests: deposit applied twice, reservation released by another branch, refund above deposit.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -1765,7 +1765,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-084 MORNING OWNER SUMMARY ON WHATSAPP. Builds on the daily branch report (T3) on this branch. Every morning at an owner-set time, one short Arabic message (max ~10 lines) with the 5 numbers the owner picks from a list (yesterday's sales per branch vs same day last week, cash differences, top anomaly items from F15 if present, overdue receivables total, cheques due today, dead-stock value, stocktake differences, expenses awaiting approval). Missing features are skipped cleanly. Queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Owner-only; no customer personal data in the message.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
