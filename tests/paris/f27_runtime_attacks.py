@@ -434,15 +434,14 @@ def _run(rules):
     # ---------------------------------------------------------------- owner settings
     def set_setting(user, f, v):
         def go():
-            s = frappe.get_doc("PARIS Settings")
+            s = frappe.get_single("PARIS Settings")
             s.set(f, v)
-            s.limit_change_reason = f"TEST F27 setting change attempt {TAG}"
-            s.save()
+            s.limit_change_reason = f"TEST F27 run {TAG} setting change attempt {secrets.token_hex(2)}"
+            s.save(ignore_permissions=True)
         return as_user(user, go)
-    if OW.owner_account():
-        check("setting_refused_system_manager", lambda: refused(lambda: set_setting(U["sysmgr"], "online_order_customer", pos_cust), "OWNER_ONLY"))
-    else:
-        check("setting_refused_accounts_manager", lambda: refused(lambda: set_setting(U["acc"], "cod_fee_account", RECEIPT)))
+    check("setting_refused_system_manager", lambda: refused(lambda: set_setting(U["sysmgr"], "online_order_customer", pos_cust), "OWNER_ONLY"))
+    check("setting_refused_accountant", lambda: refused(lambda: set_setting(U["acc"], "online_order_customer", pos_cust), "OWNER_ONLY"))
+    check("setting_receipt_account_type_checked", lambda: raises(lambda: set_setting(OWNER, "cod_receipt_account", FEE), "BAD_PAYLOAD"))
 
     # ---------------------------------------------------------------- D-097: per-person rules
     check("rule_only_by_owner", lambda: refused(lambda: owner_rule(U["acc"], U["cashier"], "OO-REGISTER", "Grant"), "OWNER_ONLY"))

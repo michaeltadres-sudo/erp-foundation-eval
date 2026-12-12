@@ -1,0 +1,287 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "F27 (D-085): an online order (Instagram / Facebook / TikTok) registered by hand; its pieces are reserved in its branch until delivered (invoice) or released.",
+ "field_order": [
+  "channel",
+  "campaign",
+  "status",
+  "branch",
+  "company",
+  "column_break_1",
+  "customer_name",
+  "phone",
+  "governorate",
+  "address",
+  "section_items",
+  "items",
+  "cod_amount",
+  "price_list",
+  "section_shipping",
+  "courier",
+  "tracking_no",
+  "shipped_on",
+  "delivered_on",
+  "column_break_2",
+  "sales_invoice",
+  "cod_status",
+  "settlement",
+  "section_more",
+  "notes",
+  "registered_by",
+  "closed_on",
+  "closed_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "channel",
+   "fieldtype": "Select",
+   "label": "Channel / القناة",
+   "options": "Instagram\nFacebook\nTikTok\nWhatsApp\nWebsite\nOther",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "campaign",
+   "fieldtype": "Data",
+   "label": "Ad / campaign tag / الإعلان أو الحملة",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "New\nConfirmed\nPacked\nShipped\nDelivered\nReturned\nRefused\nCancelled",
+   "default": "New",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch (stock reserved here) / الفرع",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer / اسم العميل",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Password",
+   "label": "Phone (hidden) / الموبايل",
+   "reqd": 1,
+   "description": "Stored hidden; shown only by the button عرض بيانات العميل to who may (D-097 OO-CONTACT), and logged."
+  },
+  {
+   "fieldname": "governorate",
+   "fieldtype": "Select",
+   "label": "Governorate / المحافظة",
+   "options": "القاهرة\nالجيزة\nالإسكندرية\nالقليوبية\nالشرقية\nالدقهلية\nالغربية\nالمنوفية\nالبحيرة\nكفر الشيخ\nدمياط\nبورسعيد\nالإسماعيلية\nالسويس\nالفيوم\nبني سويف\nالمنيا\nأسيوط\nسوهاج\nقنا\nالأقصر\nأسوان\nالبحر الأحمر\nالوادي الجديد\nمطروح\nشمال سيناء\nجنوب سيناء",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "address",
+   "fieldtype": "Password",
+   "label": "Address (hidden) / العنوان",
+   "reqd": 1,
+   "description": "Stored hidden, like the phone."
+  },
+  {
+   "fieldname": "section_items",
+   "fieldtype": "Section Break",
+   "label": "Items / الأصناف"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "PARIS Online Order Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cod_amount",
+   "fieldtype": "Currency",
+   "label": "Cash on delivery / المطلوب عند الاستلام",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "price_list",
+   "fieldtype": "Data",
+   "label": "Price list",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_shipping",
+   "fieldtype": "Section Break",
+   "label": "Shipping / الشحن"
+  },
+  {
+   "fieldname": "courier",
+   "fieldtype": "Link",
+   "label": "Courier / شركة الشحن",
+   "options": "Supplier",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "tracking_no",
+   "fieldtype": "Data",
+   "label": "Tracking no. / رقم الشحنة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shipped_on",
+   "fieldtype": "Date",
+   "label": "Shipped on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "delivered_on",
+   "fieldtype": "Date",
+   "label": "Delivered on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales Invoice",
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cod_status",
+   "fieldtype": "Select",
+   "label": "COD / التحصيل",
+   "options": "\nUnpaid\nCollected",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "settlement",
+   "fieldtype": "Link",
+   "label": "Courier settlement / تسوية المندوب",
+   "options": "PARIS COD Settlement",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_more",
+   "fieldtype": "Section Break",
+   "label": ""
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes / ملاحظات"
+  },
+  {
+   "fieldname": "registered_by",
+   "fieldtype": "Link",
+   "label": "Registered by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Date",
+   "label": "Closed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason / السبب",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Online Order",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Cashier",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "format:OO-{#####}",
+ "naming_rule": "Expression",
+ "title_field": "customer_name"
+}

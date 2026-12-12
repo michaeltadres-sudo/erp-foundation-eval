@@ -241,3 +241,32 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F27 (D-085): online orders and courier COD settlements (paris_erp.online_orders, docs/features/F27.md). Shared keys are APPENDED to, never assigned.
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+permission_query_conditions["PARIS Online Order"] = "paris_erp.online_orders.q_order"
+has_permission["PARIS Online Order"] = "paris_erp.online_orders.order_permission"
+permission_query_conditions["PARIS Online Order Item"] = "paris_erp.online_orders.q_order_item"
+has_permission["PARIS Online Order Item"] = "paris_erp.online_orders.order_permission"
+permission_query_conditions["PARIS COD Settlement"] = "paris_erp.online_orders.q_settlement"
+has_permission["PARIS COD Settlement"] = "paris_erp.online_orders.settlement_permission"
+permission_query_conditions["PARIS COD Settlement Line"] = "paris_erp.online_orders.q_settlement_line"
+has_permission["PARIS COD Settlement Line"] = "paris_erp.online_orders.settlement_permission"
+for _hk, _fn in ((permission_query_conditions, "paris_erp.online_orders.q_version"), (has_permission, "paris_erp.online_orders.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.online_orders.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# a counter sale never takes a piece an open online order reserved; the order's invoice and a settlement's journal change only through them
+for _dt in ("Sales Invoice", "POS Invoice"):
+    _cur = doc_events.setdefault(_dt, {}).get("validate")
+    doc_events[_dt]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.online_orders.guard_sale"]
+for _dt, _evs in (("Sales Invoice", ("before_cancel", "on_trash")), ("Journal Entry", ("before_cancel", "on_trash", "before_update_after_submit"))):
+    for _ev in _evs:
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.online_orders.guard_ledger"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.online_orders.validate_settings"]
+# D-036: Administrator skips has_permission hooks: his routes (and a non-accountant System Manager's) are refused here once an owner is designated
+before_request.append("paris_erp.online_orders.before_request")
+auth_hooks.append("paris_erp.online_orders.after_auth")

@@ -15,6 +15,10 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "section_online_orders",
+  "online_order_customer",
+  "cod_receipt_account",
+  "cod_fee_account",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -113,13 +117,42 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "section_online_orders",
+   "fieldtype": "Section Break",
+   "label": "Online orders (F27) / طلبات الأونلاين"
+  },
+  {
+   "fieldname": "online_order_customer",
+   "fieldtype": "Link",
+   "label": "Customer for online order invoices / عميل فواتير الأونلاين",
+   "options": "Customer",
+   "permlevel": 1,
+   "description": "F27 (D-085): the delivered online orders are invoiced to this customer (cash on delivery owed through the couriers). Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "cod_receipt_account",
+   "fieldtype": "Link",
+   "label": "Account receiving the couriers' COD money / حساب تحصيل شركات الشحن",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F27: a ledger account of type Bank or Cash; a posted courier settlement puts the net amount here. Owner only."
+  },
+  {
+   "fieldname": "cod_fee_account",
+   "fieldtype": "Link",
+   "label": "Courier fees account / حساب مصاريف الشحن",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F27: an Expense account for the fees a courier deducts in its settlement sheet. Owner only."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

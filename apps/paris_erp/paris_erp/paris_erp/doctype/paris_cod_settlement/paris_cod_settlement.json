@@ -1,0 +1,224 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "F27 (D-085): a courier's cash-on-delivery settlement sheet, matched to delivered orders; only matched rows are posted, after review.",
+ "field_order": [
+  "courier",
+  "status",
+  "company",
+  "file_name",
+  "file_hash",
+  "uploaded_by",
+  "column_break_1",
+  "rows_count",
+  "matched_count",
+  "to_review_count",
+  "matched_amount",
+  "matched_fee",
+  "matched_net",
+  "section_post",
+  "journal_entry",
+  "posted_by",
+  "posted_on",
+  "discard_reason",
+  "section_lines",
+  "lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "courier",
+   "fieldtype": "Link",
+   "label": "Courier / شركة الشحن",
+   "options": "Supplier",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "To Review\nPosted\nDiscarded",
+   "default": "To Review",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "Sheet / الشيت",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_hash",
+   "fieldtype": "Data",
+   "label": "Sheet fingerprint",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "uploaded_by",
+   "fieldtype": "Link",
+   "label": "Uploaded by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "rows_count",
+   "fieldtype": "Int",
+   "label": "Rows",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_count",
+   "fieldtype": "Int",
+   "label": "Matched / متطابق",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "to_review_count",
+   "fieldtype": "Int",
+   "label": "To review / محتاج مراجعة",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "matched_amount",
+   "fieldtype": "Currency",
+   "label": "Matched collected / المحصل المتطابق",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_fee",
+   "fieldtype": "Currency",
+   "label": "Courier fees / مصاريف الشحن",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_net",
+   "fieldtype": "Currency",
+   "label": "Net to receive / الصافي",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_post",
+   "fieldtype": "Section Break",
+   "label": ""
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Journal Entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posted_by",
+   "fieldtype": "Link",
+   "label": "Posted by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posted_on",
+   "fieldtype": "Datetime",
+   "label": "Posted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "discard_reason",
+   "fieldtype": "Small Text",
+   "label": "Discard reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_lines",
+   "fieldtype": "Section Break",
+   "label": "Rows / الصفوف"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Rows",
+   "options": "PARIS COD Settlement Line",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS COD Settlement",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Cashier",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "format:COD-{#####}",
+ "naming_rule": "Expression"
+}

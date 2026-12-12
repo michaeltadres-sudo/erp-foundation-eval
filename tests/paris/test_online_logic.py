@@ -231,7 +231,7 @@ def test_match_is_deterministic():
 
 
 def test_summary():
-    out = match([["AB1", 300, 20, ""], ["AB2", 250, 10, ""], ["ZZ", 5, 0, ""]], [order("AB1"), order("AB2")])
+    out = match([["AB1", 300, 20, ""], ["AB2", 250, 10, ""], ["ZZ9", 5, 0, ""]], [order("AB1"), order("AB2")])
     s = L.summary(out)
     assert s["Matched"] == 1 and s["Amount Mismatch"] == 1 and s["Unknown"] == 1
     assert s["matched_amount"] == 300 and s["matched_fee"] == 20 and s["matched_net"] == 280 and s["rows"] == 3 and s["to_review"] == 2
