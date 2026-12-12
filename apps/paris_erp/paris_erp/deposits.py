@@ -628,7 +628,13 @@ def _make_invoice(doc, today, rest_pe, rest):
                 si.append("advances", {"reference_type": "Payment Entry", "reference_name": pe, "remarks": f"PARIS deposit {doc.name}",
                                        "advance_amount": amount, "allocated_amount": amount, "ref_exchange_rate": 1, "difference_posting_date": today})
         si.insert()
-        si.submit()
+        # ERPNext's reconciliation of the advances (on submit) reads the invoice as the session user: a desk invoice has no till, so a branch
+        # user would not see it; this request alone may read this one invoice (branch.grant_read, the pattern of cross-branch returns)
+        B.grant_read("Sales Invoice", si.name)
+        try:
+            si.submit()
+        finally:
+            B.revoke_read("Sales Invoice", si.name)
         return si.name
     finally:
         frappe.flags.ignore_account_permission = had
