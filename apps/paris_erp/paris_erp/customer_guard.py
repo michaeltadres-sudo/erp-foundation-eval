@@ -114,6 +114,30 @@ def contact_has_permission(doc, ptype=None, user=None, **kwargs):
     return bool(linked & _readable_customers(user))
 
 
+def address_query_conditions(user=None, doctype=None):
+    """X4_4 (N10): a till user sees only the Addresses of the customers he may read (walk-in / looked up / granted)."""
+    user = user or frappe.session.user
+    if not is_till_user(user):
+        return ""
+    allowed = _readable_customers(user)
+    if not allowed:
+        return "1=0"
+    names = ", ".join(frappe.db.escape(c) for c in sorted(allowed))
+    return (f"exists (select 1 from `tabDynamic Link` _adl where _adl.parent = `tabAddress`.`name` and _adl.parenttype = 'Address' "
+            f"and _adl.link_doctype = 'Customer' and _adl.link_name in ({names}))")
+
+
+def address_has_permission(doc, ptype=None, user=None, **kwargs):
+    """Can only deny: a till user reads an Address only of a customer he may read; he writes none."""
+    user = user or frappe.session.user
+    if not is_till_user(user):
+        return True
+    if ptype not in ("read", "select"):
+        return False
+    linked = {d.get("link_name") for d in (doc.get("links") or []) if d.get("link_doctype") == "Customer"}
+    return bool(linked & _readable_customers(user))
+
+
 # ---- D-098 (R4r1r2 N5): the customer and mobile of every sale of the branch sit on its Sales Invoices (customer, paris_customer_phone, contact_*).
 # A till user does not browse them: outside the PARIS cashier API he reads only the invoices he made in his own open shift (and so the customers he
 # already knows). Returns start from the full invoice number through find_invoice_for_return, which masks the mobile of a customer he did not look up.

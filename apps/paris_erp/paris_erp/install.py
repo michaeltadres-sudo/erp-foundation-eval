@@ -86,6 +86,7 @@ CASHIER_PERMS = {
     "POS Profile": ("read", "select"),
     "Customer": ("read", "create", "select"),
     "Contact": ("read", "create", "write", "select"),
+    "Address": ("read", "select"),      # X4_4 (N10): ERPNext reads the customer's address while it builds a sale; customer_guard limits it to readable customers
     "Item": ("read", "select"), "Item Price": ("read",), "Item Group": ("read", "select"), "Price List": ("read", "select"),
     "Warehouse": ("read", "select"), "Company": ("read", "select"), "Mode of Payment": ("read", "select"), "Account": ("select",),
     "UOM": ("read", "select"), "Currency": ("read", "select"), "Loyalty Program": ("read", "select"),

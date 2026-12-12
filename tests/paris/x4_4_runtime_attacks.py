@@ -131,6 +131,7 @@ if F.get("ok"):
             from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
             pe = get_payment_entry("Sales Invoice", SB)
             pe.reference_no, pe.reference_date = "X44", nowdate()
+            pe.paid_amount = pe.received_amount = (pe.references[0].allocated_amount if pe.references else 100) or 100
             PE = pe.insert(ignore_permissions=True).name
             frappe.db.commit()
         except Exception as e:  # noqa: BLE001
