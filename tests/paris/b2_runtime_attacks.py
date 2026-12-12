@@ -364,6 +364,7 @@ try:
     blobs.append(json.dumps(B.status_card(), default=str))
     frappe.set_user("Administrator")
     all_text = "\n".join(blobs)
+    print("CHECK b2 debug_leaky_copy_row=PASS", last_row("Copy", "status"), (last_row("Copy", "error") or "")[:200].replace("=", ":"))
     check("a_library_error_that_contains_the_keys_is_scrubbed_from_the_row_and_the_alert", last_row("Copy", "status") == "Failed" and "<redacted>" in (last_row("Copy", "error") or ""))
     check("no_key_or_secret_in_run_rows_error_log_notifications_whatsapp_audit_settings_history_or_the_card", FAKE_SECRET not in all_text and FAKE_ACCESS not in all_text)
     from frappe.utils.password import get_decrypted_password

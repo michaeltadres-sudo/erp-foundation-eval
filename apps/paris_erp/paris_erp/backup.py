@@ -530,6 +530,18 @@ def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None
     return not err
 
 
+def _mark_started(s):
+    """A backup that starts now (scheduled or by hand) covers the current slot and every shift closed before now: the scheduler must not start a second one for them."""
+    frappe.db.set_single_value(SETTINGS, "last_attempt_at", clock.now())
+    if s["after_last_shift"]:
+        try:
+            _open, last_close = shift_state()
+            if last_close:
+                frappe.db.set_single_value(SETTINGS, "last_shift_backup_for", last_close)
+        except Exception as exc:  # noqa: BLE001
+            frappe.log_error(title="PARIS backup: shift state", message=cstr(exc)[:300])
+
+
 def run_backup(dump=None, target=None, target2=None):
     """Create, encrypt, upload and verify one backup on EACH target (D-103); prune; alert on failure. `dump` / `target` / `target2` are injectable for tests. Returns the Run row name or None
     (None = the first target did not take it; a failed second copy is a Copy row and an alert, and does not change the first target's result)."""
@@ -537,6 +549,7 @@ def run_backup(dump=None, target=None, target2=None):
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     name = f"paris-{re.sub(r'[^A-Za-z0-9._-]', '-', frappe.local.site)[:80]}-{stamp}"
     run = _row("Backup", "Running", name)
+    _mark_started(s)
     frappe.db.commit()  # nosemgrep: the Running row must survive a crash, so a stuck backup is seen as late
     tmp = tempfile.mkdtemp(prefix="paris-bk-")
     os.chmod(tmp, 0o700)
