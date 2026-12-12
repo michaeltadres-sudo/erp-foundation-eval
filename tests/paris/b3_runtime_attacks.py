@@ -132,6 +132,15 @@ try:
     v = root_sql("select @@server_id, @@binlog_format, @@binlog_expire_logs_seconds, @@gtid_strict_mode")[0]
     check("server_id_set_expiry_14_days_gtid_strict", int(v[0]) >= 1 and v[1] == "ROW" and int(v[2]) == 14 * 86400 and int(v[3]) == 1)
     db = frappe.conf.db_name
+    # D-106 compatibility (docs/PARIS_DATA_PROTECTION.md): a consistent base dump (--single-transaction) and a replay are only exact when every ERPNext table is
+    # transactional (InnoDB) and every row change is logged with its whole row (binlog_row_image FULL). Added by B3 docs task: new check, no old check changed.
+    assert BL.DB_RE.match(db)
+    non_innodb = root_sql(f"select table_name, engine from information_schema.tables where table_schema = '{db}' and table_type = 'BASE TABLE' "
+                          "and coalesce(engine, '') <> 'InnoDB'")
+    if non_innodb:
+        print("INFO non-InnoDB tables:", [tuple(r) for r in non_innodb][:10])
+    check("every_table_of_the_site_database_is_InnoDB_and_row_image_is_FULL",
+          not non_innodb and root_sql("select @@binlog_row_image")[0][0] == "FULL")
     root_sql(f"CREATE USER IF NOT EXISTS '{repl_user}'@'%' IDENTIFIED BY '{repl_pw}'")
     root_sql(f"GRANT REPLICATION SLAVE, BINLOG MONITOR, RELOAD ON *.* TO '{repl_user}'@'%'")
     root_sql(f"GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT ON `{db}`.* TO '{repl_user}'@'%'")
