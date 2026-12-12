@@ -593,11 +593,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.6327,
    "phase": 1,
-   "task": "OFF-1 round 4 fix (regression). Read docs/reviews/R4_final.md on this branch: X4_3 closed every cashier route (keep that) but hooks.py:158 REPLACES the branch hook paris_erp.branch.has_permission for Sales Invoice with customer_guard.sales_invoice_permission, which returns True for anyone not a pure till user, so a branch manager of another branch can read/print any Sales Invoice by number (N9, proven over HTTP). Fix: both checks must apply (branch separation D-025 #2 AND the D-098 cashier rules); chain them so either can refuse. Keep N9 as a permanent runtime check, add the same cross-branch check for Sales Invoice list/REST/print/report and for Payment Entry and POS Invoice, and make all checks pass. CI green at head. Update docs/AGENT_STATUS.md."
+   "task": "OFF-1 round 4 fix (regression). Read docs/reviews/R4_final.md on this branch: X4_3 closed every cashier route (keep that) but hooks.py:158 REPLACES the branch hook paris_erp.branch.has_permission for Sales Invoice with customer_guard.sales_invoice_permission, which returns True for anyone not a pure till user, so a branch manager of another branch can read/print any Sales Invoice by number (N9, proven over HTTP). Fix: both checks must apply (branch separation D-025 #2 AND the D-098 cashier rules); chain them so either can refuse. Keep N9 as a permanent runtime check, add the same cross-branch check for Sales Invoice list/REST/print/report and for Payment Entry and POS Invoice, and make all checks pass. CI green at head. Update docs/AGENT_STATUS.md.",
+   "last_run": "2026-12-12T03:12:13Z"
   },
   {
    "id": "RX4_4",
