@@ -87,8 +87,10 @@ try:
     user(CASHIER, "Sales User")
     OW.owner_account = lambda: OWNER
     frappe.db.set_single_value(SETTINGS, "setup_load_mode", 1)
-    frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", None)
+    frappe.db.set_single_value(SETTINGS, "setup_load_mode_expires", frappe.utils.add_days(frappe.utils.nowdate(), 5))
     frappe.db.commit()
+    from paris_erp import limits as _lim
+    info(f"setup mode on={frappe.db.get_single_value(SETTINGS, 'setup_load_mode')} ends={frappe.db.get_single_value(SETTINGS, 'setup_load_mode_expires')} active={_lim.setup_load_mode()} owner_is={OW.is_owner(OWNER)}")
     company = DI._company()
     abbr = frappe.db.get_value("Company", company, "abbr")
     for n in (1, 2):
