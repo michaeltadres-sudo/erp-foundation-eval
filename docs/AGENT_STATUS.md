@@ -12,6 +12,8 @@ Done
 - D-097: `permission_rules.py` and PARIS Permission Rule copied byte-identical from paris-f-cheques; actions HO-VIEW, HO-SEND, HO-RECEIVE,
   HO-CANCEL.
 - `docs/features/F25.md`.
+- CI paris-features green on 55429ba (run 48979990720): f25_runtime_attacks 110 checks, 0 failed, 0 tracebacks; unit PASS
+  (147 pure tests). The first run (48979042461, 6a992cc) had one failed check, fixed in the test as below.
 - One change to my own new runtime test before it was ever green (D-072): `receiver_confirm_attempt_logged` sets `frappe.flags.in_test` and
   flushes the deferred audit row by hand, as F10 does (in bench console there is no request, so `audit_log.defer` hands the row to a worker).
   The code was right; no check loosened.
