@@ -208,7 +208,13 @@ def run():
     check("request_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": A1, "event": "advance_requested"}, limit=1)))
     check("cashier_refused_request", lambda: refused(lambda: req(U["cashier"], employee=E1, branch=wa)))
     check("cashier_refused_read", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, A1))))
-    check("cashier_list_empty", lambda: as_user(U["cashier"], lambda: (not frappe.get_list(DT, filters={"name": A1}), "")))
+    def cashier_list():
+        try:
+            rows = frappe.get_list(DT, filters={"name": A1})
+        except frappe.PermissionError as e:      # the cashier has no role on the doctype at all: the list itself is refused
+            return True, "refused: " + _err(e)
+        return not rows, str(rows)
+    check("cashier_list_empty_or_refused", lambda: as_user(U["cashier"], cashier_list))
     check("cashier_refused_payroll_sheet", lambda: as_user(U["cashier"], lambda: refused(lambda: advances.payroll_sheet(str(THIS)[:7]))))
     check("manager_without_grant_refused_request", lambda: refused(lambda: req(U["mgr_a"], employee=E1, branch=wa), "NOT_ALLOWED"))
     check("manager_without_grant_reads_nothing_of_his_branch", lambda: as_user(U["mgr_a"], lambda: (not frappe.get_list(DT, filters={"name": A1}), "")))
