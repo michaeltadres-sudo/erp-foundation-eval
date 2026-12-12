@@ -624,11 +624,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 4.7675,
    "task": "Feature: DATA IMPORT from Sahl or ANY other program (owner requirement, go-live blocker G11). Build an import wizard in paris_erp: upload Excel/CSV, map columns to targets (items with variants/barcodes/prices/season, customers with opening balances and credit limits, suppliers with balances, opening stock per branch as FIFO opening lots per the FIFO study D-F10), save the mapping as a reusable preset (include a 'Sahl' preset template based on typical columns, clearly marked to be confirmed against a real Sahl export), preview, validation report (duplicates, negative stock, missing barcodes), DRY RUN on a copy, then commit. Import allowed only in setup mode (D-032 (5)) and only by the owner; every import logged and reversible before go-live. Use ERPNext Data Import where it fits. FAKE sample files only; no real data. Tests first. OWNER INFO (D-080): Sahl exports to Excel (.xlsx); support .xlsx natively (and .csv).",
-   "phase": 1
+   "phase": 1,
+   "last_run": "2026-12-12T02:52:43Z"
   },
   {
    "id": "RF6",
