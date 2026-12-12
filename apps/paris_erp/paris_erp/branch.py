@@ -352,6 +352,35 @@ def q_sales_invoice(user=None, doctype=None):
     return " and ".join(c for c in (_query(SI, "pos_profile", user), CG.sales_invoice_conditions(user)) if c)
 
 
+def payment_entry_permission(doc, ptype=None, user=None, **kwargs):
+    """X4_4: a branch-restricted user touches a Payment Entry only if it has references and all are Sales Invoices of his branches. Can only deny."""
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return True
+    if doc.is_new():
+        return True
+    refs = doc.get("references") or []
+    if not refs:
+        return False
+    mine = set(allowed_profiles(user))
+    for r in refs:
+        if r.get("reference_doctype") != SI or frappe.db.get_value(SI, r.get("reference_name"), "pos_profile") not in mine:
+            return False
+    return True
+
+
+def q_payment_entry(user=None, doctype=None):
+    user = user or frappe.session.user
+    if not is_restricted(user):
+        return ""
+    allowed = _in_list(allowed_profiles(user))
+    if not allowed:
+        return "1=0"
+    return ("(exists (select 1 from `tabPayment Entry Reference` r where r.parent = `tabPayment Entry`.`name`)"
+            " and not exists (select 1 from `tabPayment Entry Reference` r2 where r2.parent = `tabPayment Entry`.`name`"
+            f" and (r2.reference_doctype != 'Sales Invoice' or ifnull((select s.pos_profile from `tabSales Invoice` s where s.name = r2.reference_name), '') not in ({allowed}))))")
+
+
 def q_pos_invoice(user=None, doctype=None):
     return _query("POS Invoice", "pos_profile", user)
 

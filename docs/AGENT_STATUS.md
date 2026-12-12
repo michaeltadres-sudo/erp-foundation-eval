@@ -166,3 +166,9 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - N11 (owner): `find_invoice_for_return` by full number has no log and no rate limit. Sequential numbers let a cashier step through the branch's sales (masked mobile, name when typed).
 - D-097: F8 lookup capability and the till-user rule as a capability stay with Michael.
 - CI at the branch head is red only through the rx43 FAIL lines (intended evidence).
+
+## X4_4 (OFF-1 round 4 fix, N9) — 12 Dec 2026
+- Done: `hooks.py` now registers BOTH `branch.has_permission` and `customer_guard.sales_invoice_permission` for Sales Invoice (Frappe runs every listed hook; either can refuse), so D-025 #2 branch separation and the D-098 cashier rules both apply. X4_3 cashier closures untouched.
+- Added a branch rule for Payment Entry (`branch.payment_entry_permission`, `branch.q_payment_entry`: only entries whose references are all Sales Invoices of the user's branches). POS Invoice already had the branch hook.
+- Tests: `tests/paris/test_x4_4_hooks.py` (pure Python, hook registration) and `tests/paris/x4_4_runtime_attacks.py` (N9 as a permanent check: another branch's manager vs read/print/email/get/list/print html/report view of Sales Invoice, POS Invoice, Payment Entry; cashier D-098 and Administrator controls). No old test changed or weakened.
+- Left: read the CI result of paris-features at head (I could not run pytest or the site locally). N10 (cashier sale to a customer with an Address refused) is NOT fixed here; it is a separate finding.

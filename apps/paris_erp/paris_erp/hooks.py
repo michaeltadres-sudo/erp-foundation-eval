@@ -155,7 +155,11 @@ try:       # X4_3 (R4r1 K5): guard ERPNext's get_loyalty_details in-process (imp
 except Exception:  # noqa: BLE001
     pass
 # D-098: a cashier reads only the Sales Invoices of his own open shift (list, REST, document); returns start from the full invoice number
-has_permission["Sales Invoice"] = "paris_erp.customer_guard.sales_invoice_permission"
+# X4_4 (R4 final N9): BOTH checks apply, each can refuse (Frappe evaluates every listed hook): branch separation (D-025 #2) AND the cashier rules (D-098)
+has_permission["Sales Invoice"] = ["paris_erp.branch.has_permission", "paris_erp.customer_guard.sales_invoice_permission"]
+# X4_4: a Payment Entry of another branch is not readable by a branch-restricted user (list and document)
+permission_query_conditions["Payment Entry"] = "paris_erp.branch.q_payment_entry"
+has_permission["Payment Entry"] = "paris_erp.branch.payment_entry_permission"
 
 # D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
