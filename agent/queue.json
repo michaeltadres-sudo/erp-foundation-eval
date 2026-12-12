@@ -607,13 +607,14 @@
    "model": "claude-opus-5-5",
    "max_turns": 50,
    "ci": [],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 2.5996,
    "phase": 1,
    "after": "X4_4",
    "round": 2,
-   "task": "INDEPENDENT REVIEW (D-072) of OFF-1 after X4_4. Do not change code. Re-run N9 and all R4_final attacks over HTTP, plus cross-branch reads by a manager of another branch on every doctype that branch.has_permission guarded before this branch (compare hooks.py with paris-audit). Confirm D-102 cashier rules still hold and CI is green. Write docs/reviews/R4_final2.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of OFF-1 after X4_4. Do not change code. Re-run N9 and all R4_final attacks over HTTP, plus cross-branch reads by a manager of another branch on every doctype that branch.has_permission guarded before this branch (compare hooks.py with paris-audit). Confirm D-098 cashier rules still hold and CI is green. Write docs/reviews/R4_final2.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push.",
+   "last_run": "2026-12-12T03:42:19Z"
   },
   {
    "id": "B2",
