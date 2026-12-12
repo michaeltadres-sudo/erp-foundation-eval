@@ -31,7 +31,7 @@ If that review fails, the queue adds and runs the fix itself; you do not review 
 - Finish each task by updating `docs/AGENT_STATUS.md` on the branch (done / left / not tested).
 
 ## Before asking Michael anything
-Read the decision register first: many questions are already answered (permission matrix PERM-1 with 11 capabilities and 22 owner questions, discount caps D-027 B, stock keeper D-075, BELLA separate D-081, cashier screen D-090/D-091, his answers to you D-095). Ask only what is truly open, and add every new answer he gives you as a new D-row in `docs/PARIS_MASTER_PLAN.md` on main (pull --rebase, add one row, push), so the queue and Claude follow the same decisions.
+Read the decision register first: many questions are already answered (permission matrix PERM-1 with 11 capabilities and 22 owner questions, discount caps D-027 B, stock keeper D-075, BELLA separate D-081, cashier screen D-090/D-091, his answers to you D-095). Ask only what is truly open, and add every new answer he gives you as a new D-row numbered max(existing D numbers)+1, checked on a fresh pull right before you push (Claude and the queue also add rows), in `docs/PARIS_MASTER_PLAN.md` on main (pull --rebase, add one row, push), so the queue and Claude follow the same decisions.
 
 ## Context to read first
 `docs/PARIS_MASTER_PLAN.md` (decision register, especially D-072, D-075, D-079–D-093) and `docs/PARIS_PERMISSION_MATRIX.md`
