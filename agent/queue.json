@@ -1073,7 +1073,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-086 OWNER APPROVALS INBOX. One phone-first page listing everything waiting for the owner across the app (expenses, cheques, discounts above limit, transfers/transfer suggestions, stocktake differences, purchase order suggestions, advances, refunds, month close, grants), each with amount, branch, who asked, age and the evidence link; approve/reject with a reason in one tap, using each document's own approval rules (step-up where those rules require it; approval through the inbox can never be weaker than on the document itself). Feature detection: sources that do not exist yet are skipped cleanly. Badge count and a queued daily reminder of items older than N hours.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -1103,7 +1103,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-089 OWNER HOME SCREEN ON THE PHONE. One Arabic RTL page (installable as a home-screen web app) that opens on login for the owner: today's sales per branch vs same day last week, cash position and cash differences, approvals waiting (count + top items, from F29 when present), alerts (overdue, cheques due, anomalies, dead stock, backup status, from the features when present; skipped cleanly when absent), quick actions. Large cards, readable in 10 seconds, loads fast on mobile data, no data for other users. Follow the approved mockup docs/design/owner_home.md if present on main.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push.",
