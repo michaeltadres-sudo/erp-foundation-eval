@@ -90,6 +90,12 @@ S = {}
 try:
     frappe.set_user("Administrator")
     user(OWNER, "System Manager")
+    _o = frappe.get_doc("User", OWNER)
+    for _r in ("Item Manager", "Stock Manager", "Accounts Manager", "Sales Manager", "Purchase Manager"):       # the owner's ERPNext roles for the documents the import creates
+        if frappe.db.exists("Role", _r) and _r not in [x.role for x in _o.roles]:
+            _o.append("roles", {"role": _r})
+    _o.flags.ignore_permissions = True
+    _o.save()
     user(SM, "System Manager")
     user(CASHIER, "Sales User")
     OW.owner_account = lambda: OWNER
