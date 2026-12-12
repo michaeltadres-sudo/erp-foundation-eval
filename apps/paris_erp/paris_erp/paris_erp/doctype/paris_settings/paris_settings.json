@@ -17,7 +17,15 @@
   "access_guard_mode",
   "limit_change_reason",
   "stepup_required",
-  "season_required"
+  "season_required",
+  "dsa_section",
+  "dsa_no_sale_days",
+  "dsa_sell_through_pct",
+  "dsa_min_age_days",
+  "dsa_column_break",
+  "dsa_markdown_pct",
+  "dsa_bundle_max_qty",
+  "dsa_return_suppliers"
  ],
  "fields": [
   {
@@ -122,13 +130,70 @@
    "default": "1",
    "permlevel": 1,
    "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "dsa_section",
+   "fieldtype": "Section Break",
+   "label": "Dead / slow stock alert (F19, D-084) / تنبيه البضاعة الراكدة والبطيئة",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "dsa_no_sale_days",
+   "fieldtype": "Int",
+   "label": "No sale for (days) / بدون بيع لمدة (يوم)",
+   "default": "60",
+   "permlevel": 1,
+   "description": "7-365"
+  },
+  {
+   "fieldname": "dsa_sell_through_pct",
+   "fieldtype": "Float",
+   "label": "Slow below this % of the season's stock sold / بطيء إذا قل البيع عن (٪ من بضاعة الموسم)",
+   "default": "20",
+   "permlevel": 1,
+   "description": "0-100"
+  },
+  {
+   "fieldname": "dsa_min_age_days",
+   "fieldtype": "Int",
+   "label": "Not slow before (days in the branch) / لا يعتبر بطيئاً قبل (يوم في الفرع)",
+   "default": "30",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_markdown_pct",
+   "fieldtype": "Float",
+   "label": "Suggested markdown % / نسبة التخفيض المقترحة",
+   "default": "20",
+   "permlevel": 1,
+   "description": "1-90; twice as deep (at most 70) when the stock is twice as old"
+  },
+  {
+   "fieldname": "dsa_bundle_max_qty",
+   "fieldtype": "Int",
+   "label": "Bundle when at most (pieces) / عرض مجمّع إذا بقي (قطع) أو أقل",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_return_suppliers",
+   "fieldtype": "Small Text",
+   "label": "Suppliers that accept returns (one per line) / موردون يقبلون المرتجع",
+   "permlevel": 1,
+   "description": "Empty = no return suggested"
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
