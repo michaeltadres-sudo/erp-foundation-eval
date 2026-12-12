@@ -347,7 +347,9 @@ def _query(doctype, column, user):
 
 
 def q_sales_invoice(user=None, doctype=None):
-    return _query(SI, "pos_profile", user)
+    from paris_erp import customer_guard as CG
+
+    return " and ".join(c for c in (_query(SI, "pos_profile", user), CG.sales_invoice_conditions(user)) if c)
 
 
 def q_pos_invoice(user=None, doctype=None):

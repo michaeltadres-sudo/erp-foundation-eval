@@ -148,6 +148,8 @@ has_permission["Customer"] = "paris_erp.customer_guard.has_permission"
 # R4r1 N1: the same rule for the Contact of a customer (mobile numbers)
 permission_query_conditions["Contact"] = "paris_erp.customer_guard.contact_query_conditions"
 has_permission["Contact"] = "paris_erp.customer_guard.contact_has_permission"
+# D-098: a cashier reads only the Sales Invoices of his own open shift (list, REST, document); returns start from the full invoice number
+has_permission["Sales Invoice"] = "paris_erp.customer_guard.sales_invoice_permission"
 
 # D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.

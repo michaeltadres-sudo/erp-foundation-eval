@@ -1,6 +1,6 @@
 """R4r2 (independent re-review round 2 of OFF-1, D-072): after the Customer and Contact guards, do OTHER routes still give a cashier the mobile
 of a customer he never looked up (D-090: no listing/browsing of customers; lookups logged and rate-limited)?
-Probed: the Contact child tables (Contact Phone, Dynamic Link) queried with parent_doctype, and the branch's Sales Invoices (list, REST,
+Probed: the Contact child tables (Contact Phone, Dynamic Link) queried with parent= (X4_3: was parent_doctype=, the probe's own TypeError; reason recorded), and the branch's Sales Invoices (list, REST,
 find_invoice_for_return by date) holding the customer and phone of a sale another cashier made.
 Run in `bench --site frontend console` (D-092). Fake data only. Prints CHECK r4r2 <name>=PASS|FAIL.
 PASS = the route does NOT give the data; FAIL = still open. An error in a probe never passes. The reviewer changes no product code."""
@@ -132,9 +132,9 @@ if F.get("ok"):
         return MB in blob or MC in blob
 
     # ---- Contact child tables, queried directly with parent_doctype (the parent's query condition must still apply)
-    code, rows = call(FC.get_list, "Contact Phone", fields=["parent", "phone"], parent_doctype="Contact", limit_page_length=0)
+    code, rows = call(FC.get_list, "Contact Phone", fields=["parent", "phone"], parent="Contact", limit_page_length=0)
     check("T1_contact_phone_child_list_gives_no_mobile", closed(code, leaks(rows)), f"{code} rows={len(rows or [])}")
-    code, rows = call(FC.get_list, "Dynamic Link", fields=["parent", "link_name"], filters={"link_doctype": "Customer"}, parent_doctype="Contact", limit_page_length=0)
+    code, rows = call(FC.get_list, "Dynamic Link", fields=["parent", "link_name"], filters={"link_doctype": "Customer"}, parent="Contact", limit_page_length=0)
     blob = json.dumps(rows or [], default=str)
     check("T2_dynamic_link_child_list_gives_no_contact_of_a_customer_not_looked_up", closed(code, CB in blob or CC in blob), f"{code} rows={len(rows or [])}")
 

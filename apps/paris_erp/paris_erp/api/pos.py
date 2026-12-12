@@ -480,7 +480,7 @@ def customer_lookup(pos_profile: str, mobile: str):
     loy = _loyalty(c.name, profile.company)
     points = cint(loy["points"])
     out = CL.shape(c.name, c.customer_name, c.paris_mobile, debt, points, CL.loyalty_value(points, loy["conversion_factor"]), loy["loyalty_program"])
-    frappe.cache.set(_selected_key(c.name), 1, ex=SELECTED_TTL)
+    CG.grant(c.name)      # X4_3 N6: the per-customer key AND the per-user list that the Contact / Sales Invoice guards read
     log("pos_customer_lookup", "Customer", c.name, pos_profile=profile.name, details={"result": "hit", "mobile": CL.mask_mobile(number)})
     frappe.db.commit()  # nosemgrep: a lookup is logged even though it changes nothing else
     return out
@@ -871,22 +871,42 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
         return {"invoices": [{"invoice": inv.name, "posting_date": str(inv.posting_date), "grand_total": flt(inv.rounded_total or inv.grand_total),
                               "approval": a.name, "cross_branch": cint(a.cross_branch), "refund_mode": a.refund_mode,
                               "lines": _approved_view(a)}]}
+    till = CG.is_till_user()
     filters = {"docstatus": 1, "is_return": 0, "company": profile.company, "is_pos": 1,
                "pos_profile": ["in", B.profiles_of_branches([branch]) or [profile.name]]}
+    phone_customers = None
+    if till:
+        # D-098: a cashier starts a return from the full invoice number (scan or type). No search by date or part of a number; a lost receipt needs the
+        # branch manager, or the exact full mobile of a customer this cashier looked up (D-090).
+        if date or not (invoice or phone):
+            fail("PERMISSION", "enter the full invoice number (or scan it); for a lost receipt ask the branch manager")
+        if not invoice:
+            number = CL.exact_mobile(phone)
+            known = [c for c in frappe.get_all("Customer", filters={"paris_mobile": number}, pluck="name")] if number else []
+            phone_customers = [c for c in known if CG.is_granted(c)]
+            if not phone_customers:
+                fail("PERMISSION", "look the customer up by the full mobile number first, or ask the branch manager")
+            filters["customer"] = ["in", phone_customers]
     if invoice:
         filters["name"] = invoice
     elif date:
         filters["posting_date"] = date
         filters["pos_profile"] = profile.name
-    else:
+    elif not till:
         fail("BAD_PAYLOAD", "give an invoice number or a date")
-    if phone:
+    if phone and not till:
         filters["paris_customer_phone"] = L.normalize_phone(phone)
     invs = frappe.get_all(SI, filters=filters, fields=["name", "posting_date", "customer", "paris_customer_name", "paris_customer_phone",
                                                        "grand_total", "rounded_total"], order_by="creation desc", limit=50)
-    return {"invoices": [{"invoice": inv.name, "posting_date": str(inv.posting_date), "customer": inv.customer,
-                          "customer_name": inv.paris_customer_name, "customer_phone": inv.paris_customer_phone,
-                          "grand_total": flt(inv.rounded_total or inv.grand_total), "lines": _invoice_lines(inv.name)} for inv in invs]}
+    walk_in = profile.customer
+
+    def shown(inv):
+        known = not till or CG.is_granted(inv.customer) or inv.customer == walk_in
+        return {"invoice": inv.name, "posting_date": str(inv.posting_date), "customer": inv.customer if known else None,
+                "customer_name": inv.paris_customer_name, "customer_phone": inv.paris_customer_phone if known else CL.mask_mobile(inv.paris_customer_phone),
+                "grand_total": flt(inv.rounded_total or inv.grand_total), "lines": _invoice_lines(inv.name)}
+
+    return {"invoices": [shown(inv) for inv in invs]}
 
 
 # ---------------------------------------------------------------- return approvals (owner decision D-025 #2 and #4)

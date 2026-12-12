@@ -119,3 +119,24 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - N7: ruff F401 in `x4r1_2_runtime_attacks.py` (static red on paris-pos-api / paris-erp).
 - Probe T1/T2 lines are the reviewer's own keyword error (`parent=` not `parent_doctype=`), not a finding; HTTP T_H1 passes.
 - Owner (D-097): F8 lookup capability and the till-user rule as a capability.
+
+---
+# X4_3 — OFF-1 round 4 (owner decision D-098), 12 Dec 2026
+
+## Done (code; CI result to be read with `gh run list -b paris-off1`, not claimed before it is green)
+- N5 / D-098: a till user (PARIS Cashier, not manager/owner) reads Sales Invoices only of his OWN open shift (list, REST, reportview, count, document, partial-phone filters):
+  `customer_guard.sales_invoice_conditions` (via `branch.q_sales_invoice`) and `sales_invoice_permission` (has_permission hook). Inside the cashier API nothing changes.
+- `find_invoice_for_return` for a till user: by date or partial criteria refused; the full invoice number works; a lost receipt needs the branch manager, or the exact full mobile
+  of a customer he looked up. The customer id is hidden and the mobile MASKED (0102****567) unless he looked that customer up (or it is the walk-in). Branch manager/owner unchanged.
+- N6: `customer_lookup` now calls `CG.grant` (x4r12 C6). N4: `prof.flags.ignore_mandatory = True` in `x4_1_runtime_attacks.py`. N7: unused import removed (ruff clean locally).
+- Cashier screen: the return search no longer defaults to today's date; it asks for the full invoice number.
+- Tests: `tests/paris/x4_3_runtime_attacks.py` (D98_01..13, H1..H4); `r4r2` I1–I4, I_H1, I_H2 unchanged and kept as permanent checks.
+
+## Old tests changed (reason recorded)
+- `r4r2_runtime_attacks.py` T1/T2: `parent_doctype=` → `parent=` (the probe's own TypeError). No I-check touched.
+- `pos_api_test.py` P16: the by-date lookup must now be refused for the cashier (D-098); by-number still checked.
+
+## Left / not verified here
+- No bench in this environment: nothing was run at runtime by me; CI is the proof. Possible fallout: old audit_pos / pos_api_test steps where a cashier reads an earlier shift's invoice outside the API.
+- Mobile on an own-shift invoice document is not masked (only customers he already knows appear there); a global field mask would need permlevel changes (not done).
+- D-097: per-person capability for the lookup/return rule still with the owner.

@@ -519,7 +519,7 @@ def P16_find_invoice_for_return():
     ST["ret"]["rows"] = {k: v["row"] for k, v in lines.items()}
     R.check("P16_find_invoice_for_return",
             (len(by_no["invoices"]) if ok1 else by_no, lines.get(a, {}).get("returnable_qty"), lines.get(b, {}).get("returnable_qty"),
-             ok2 and r["invoice"] in [i["invoice"] for i in by_date["invoices"]]),
+             not ok2),   # X4_3 / D-098: reason recorded: the cashier no longer finds a sale by date (that listed customers' mobiles); the full number works
             (1, 2.0, 1.0, True))
 
 

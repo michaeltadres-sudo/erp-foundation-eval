@@ -6,7 +6,7 @@ import json
 import secrets
 
 import frappe
-from frappe.utils import add_days, now_datetime, nowdate
+from frappe.utils import now_datetime, nowdate
 
 TAG = secrets.token_hex(3)
 PW = "X4r12-" + secrets.token_urlsafe(18)

@@ -188,7 +188,8 @@ if F.get("ok"):
             update_password(email2, PW)
             prof = frappe.get_doc("POS Profile", P1)
             prof.append("applicable_for_users", {"user": email2, "default": 0})
-            prof.save(ignore_permissions=True, ignore_mandatory=True)     # X4r1_2 N4: the profile was saved without its mandatory fields (MandatoryError)
+            prof.flags.ignore_mandatory = True     # X4_3 N4: Document.save has no ignore_mandatory argument (TypeError); the flag is the right way
+            prof.save(ignore_permissions=True)
             frappe.db.commit()
             t2 = requests.Session()
             t2.headers["Host"] = "frontend"

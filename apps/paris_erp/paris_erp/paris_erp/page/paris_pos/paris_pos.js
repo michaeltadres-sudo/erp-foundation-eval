@@ -1578,7 +1578,11 @@ ${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
 			if (inv) args.invoice = inv;
 			if (date) args.date = date;
 			if (phone) args.phone = phone;
-			if (!inv && !date) args.date = todayStr();
+			// D-098: a cashier finds a sale by its full invoice number (or the exact mobile of a customer he looked up), not by date
+			if (!inv && !phone && !date) {
+				m.querySelector("#pp-ret-list").innerHTML = "";
+				return boxError("pp-ret-error", new Error("اكتب رقم الفاتورة كاملاً أو امسح الباركود، وللفاتورة الضائعة اسأل مدير الفرع"));
+			}
 			try {
 				const r = await pos("find_invoice_for_return", args);
 				showList(r.invoices || [], inv);

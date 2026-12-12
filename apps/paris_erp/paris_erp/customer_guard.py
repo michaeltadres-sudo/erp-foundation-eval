@@ -112,3 +112,39 @@ def contact_has_permission(doc, ptype=None, user=None, **kwargs):
         return True
     linked = {d.get("link_name") for d in (doc.get("links") or []) if d.get("link_doctype") == "Customer"}
     return bool(linked & _readable_customers(user))
+
+
+# ---- D-098 (R4r1r2 N5): the customer and mobile of every sale of the branch sit on its Sales Invoices (customer, paris_customer_phone, contact_*).
+# A till user does not browse them: outside the PARIS cashier API he reads only the invoices he made in his own open shift (and so the customers he
+# already knows). Returns start from the full invoice number through find_invoice_for_return, which masks the mobile of a customer he did not look up.
+def _open_shifts(user):
+    return frappe.get_all("POS Opening Entry", filters={"user": user, "status": "Open", "docstatus": 1}, fields=["pos_profile", "period_start_date"])
+
+
+def sales_invoice_conditions(user=None, doctype=None):
+    user = user or frappe.session.user
+    from paris_erp.pos_guard import in_cashier_api
+
+    if in_cashier_api() or not is_till_user(user):
+        return ""
+    shifts = [s for s in _open_shifts(user) if s.period_start_date]
+    if not shifts:
+        return "1=0"
+    parts = " or ".join(f"(`tabSales Invoice`.`pos_profile` = {frappe.db.escape(s.pos_profile)} and `tabSales Invoice`.`creation` >= {frappe.db.escape(str(s.period_start_date))})"
+                        for s in shifts)
+    return f"(`tabSales Invoice`.`owner` = {frappe.db.escape(user)} and ({parts}))"
+
+
+def sales_invoice_permission(doc, ptype=None, user=None, **kwargs):
+    """Can only deny, and only reading by a till user outside the cashier API."""
+    from paris_erp import branch as B
+    from paris_erp.pos_guard import in_cashier_api
+
+    user = user or frappe.session.user
+    if ptype not in ("read", "select", "print", "email") or in_cashier_api() or not is_till_user(user):
+        return True
+    if B._granted(doc) or doc.is_new():
+        return True
+    if doc.get("owner") != user:
+        return False
+    return any(s.pos_profile == doc.get("pos_profile") and str(doc.get("creation") or "") >= str(s.period_start_date) for s in _open_shifts(user))
