@@ -26,8 +26,6 @@
   "s3_bucket",
   "s3_region",
   "s3_prefix",
-  "s3_access_key",
-  "s3_secret_key",
   "keep2_daily",
   "keep2_weekly",
   "keep2_monthly",
@@ -161,16 +159,6 @@
    "fieldname": "s3_prefix",
    "fieldtype": "Data",
    "label": "S3 folder prefix"
-  },
-  {
-   "fieldname": "s3_access_key",
-   "fieldtype": "Password",
-   "label": "S3 access key (owner only)"
-  },
-  {
-   "fieldname": "s3_secret_key",
-   "fieldtype": "Password",
-   "label": "S3 secret key (owner only)"
   },
   {
    "fieldname": "keep2_daily",
