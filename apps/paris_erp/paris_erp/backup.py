@@ -17,6 +17,7 @@ WHO: settings and download need the capability BKP-SETTINGS / BKP-DOWNLOAD (D-09
 today only the owner, with his step-up). Anybody else is refused, the refusal is logged (backup_alert, owner sensitivity) and queued to the owner on WhatsApp. A System Manager
 cannot save the settings on the desk either (guard_settings), and a stopped / missing Scheduled Job Type for `scheduled` is found by the late check and alerted.
 """
+import hashlib
 import json
 import os
 import re
@@ -31,13 +32,16 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr
 
-from paris_erp import audit_log, backup_logic as L, clock
+from paris_erp import audit_log, backup_logic as L, backup_s3, clock
 
 SETTINGS, RUN = "PARIS Backup Settings", "PARIS Backup Run"
 JOB = "paris_erp.backup.scheduled"
 NAME_RE = re.compile(r"^paris-[A-Za-z0-9._-]{1,80}-(\d{8})-(\d{6})$")
 METRIC_DOCTYPES = ("Item", "Customer", "Supplier", "Sales Invoice", "Purchase Invoice", "GL Entry", "Stock Ledger Entry", "User")
-EDITABLE = ("enabled", "run_time", "keep_daily", "keep_weekly", "keep_monthly", "target_type", "target_path", "drive_folder_id", "owner_public_key", "drill_enabled")
+EDITABLE = ("enabled", "run_time", "keep_daily", "keep_weekly", "keep_monthly", "target_type", "target_path", "drive_folder_id", "owner_public_key", "drill_enabled",
+            "interval_hours", "after_last_shift", "intraday_hours", "target2_type", "target2_path", "s3_endpoint", "s3_bucket", "s3_region", "s3_prefix",
+            "keep2_daily", "keep2_weekly", "keep2_monthly", "quota2_gb")          # the S3 access/secret keys are NOT here: they are owner-only secrets (set_second_target_secrets)
+SECRET_FIELDS = ("s3_access_key", "s3_secret_key")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ settings, access
@@ -46,7 +50,16 @@ def settings():
     return {"enabled": cint(s.get("enabled")), "run_time": cstr(s.get("run_time") or "02:00"), "keep_daily": cint(s.get("keep_daily") or 14), "keep_weekly": cint(s.get("keep_weekly") or 8),
             "keep_monthly": cint(s.get("keep_monthly") or 12), "target_type": cstr(s.get("target_type") or "Local"), "target_path": cstr(s.get("target_path") or ""),
             "drive_folder_id": cstr(s.get("drive_folder_id") or ""), "owner_public_key": cstr(s.get("owner_public_key") or ""), "drill_enabled": cint(s.get("drill_enabled")),
-            "drill_public_key": cstr(s.get("drill_public_key") or ""), "last_attempt_date": s.get("last_attempt_date")}
+            "drill_public_key": cstr(s.get("drill_public_key") or ""), "last_attempt_date": s.get("last_attempt_date"),
+            "interval_hours": cint(s.get("interval_hours") or 6), "after_last_shift": cint(s.get("after_last_shift") if s.get("after_last_shift") is not None else 1),
+            "intraday_hours": cint(s.get("intraday_hours") if s.get("intraday_hours") is not None else 48),
+            "target2_type": cstr(s.get("target2_type") or "None"), "target2_path": cstr(s.get("target2_path") or ""), "s3_endpoint": cstr(s.get("s3_endpoint") or ""),
+            "s3_bucket": cstr(s.get("s3_bucket") or ""), "s3_region": cstr(s.get("s3_region") or ""), "s3_prefix": cstr(s.get("s3_prefix") or ""),
+            "keep2_daily": cint(s.get("keep2_daily") or L.SECOND_DEFAULTS["daily"]), "keep2_weekly": cint(s.get("keep2_weekly") if s.get("keep2_weekly") is not None else L.SECOND_DEFAULTS["weekly"]),
+            "keep2_monthly": cint(s.get("keep2_monthly") if s.get("keep2_monthly") is not None else L.SECOND_DEFAULTS["monthly"]),
+            "quota2_gb": float(s.get("quota2_gb") or L.SECOND_DEFAULTS["quota_gb"]),
+            "last_attempt_at": frappe.utils.get_datetime(s.get("last_attempt_at")) if s.get("last_attempt_at") else None,
+            "last_shift_backup_for": frappe.utils.get_datetime(s.get("last_shift_backup_for")) if s.get("last_shift_backup_for") else None}
 
 
 def _reader(user=None):
@@ -189,10 +202,28 @@ def apply_settings(values, by):
     for k, v in values.items():
         if k not in EDITABLE:
             continue
-        if k in ("keep_daily", "keep_weekly", "keep_monthly"):
+        if k in ("keep_daily", "keep_weekly", "keep_monthly", "keep2_daily", "keep2_weekly", "keep2_monthly", "intraday_hours"):
             v = cint(v)
-            if v < 1 and k == "keep_daily" or v < 0 or v > 3650:
+            if v < 1 and k in ("keep_daily", "keep2_daily") or v < 0 or v > 3650:
                 frappe.throw(_("[BACKUP_SETTING] {0} is out of range.").format(k), frappe.ValidationError)
+        elif k == "interval_hours":
+            if not L.valid_interval(v):
+                frappe.throw(_("[BACKUP_SETTING] The backup interval is 1 to 24 hours."), frappe.ValidationError)
+            v = cint(v)
+        elif k == "quota2_gb":
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = -1
+            if not 0 < v <= 100000:
+                frappe.throw(_("[BACKUP_SETTING] The quota is a number of GB above zero."), frappe.ValidationError)
+        elif k == "target2_type" and v not in ("None", "Local", "S3"):
+            frappe.throw(_("[BACKUP_SETTING] Unknown second location."), frappe.ValidationError)
+        elif k == "s3_endpoint" and v:
+            try:
+                backup_s3.S3Client(cstr(v), "paris-bk", "auto", "x", "x")
+            except ValueError:
+                frappe.throw(_("[BACKUP_SETTING] The S3 endpoint must be an https:// address."), frappe.ValidationError)
         elif k == "run_time":
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", cstr(v)):
                 frappe.throw(_("[BACKUP_SETTING] The time is HH:MM."), frappe.ValidationError)
@@ -219,8 +250,8 @@ def apply_settings(values, by):
     shown = {k: (["(key)", "(key)"] if k == "owner_public_key" else v) for k, v in changed.items()}
     if changed:
         _audit("limit_change", "backup settings changed", details={"control": "backup settings", "changed": shown})
-        shrinks = any(k.startswith("keep_") and cint(v[1]) < cint(v[0]) for k, v in changed.items())
-        if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or "target_type" in changed or "owner_public_key" in changed:
+        shrinks = any(k.startswith(("keep_", "keep2_")) and cint(v[1]) < cint(v[0]) for k, v in changed.items())
+        if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or any(k in changed for k in ("target_type", "target2_type", "s3_endpoint", "s3_bucket", "interval_hours", "after_last_shift", "owner_public_key")):
             alert(f"Backup settings changed by {by}: " + ", ".join(sorted(shown)), detail=json.dumps(shown)[:300])
     return {"changed": sorted(shown)}
 
@@ -256,6 +287,12 @@ class LocalTarget:
 
     def size(self, name):
         return os.path.getsize(self._p(name))
+
+    def sizes(self):
+        return {n: os.path.getsize(self._p(n)) for n in self.names()}
+
+    def fingerprint(self, name):
+        return _md5_file(self._p(name)) if os.path.exists(self._p(name)) else None
 
 
 class DriveTarget:
@@ -313,6 +350,58 @@ class DriveTarget:
 
     def size(self, name):
         return cint((self._find(name) or {}).get("size"))
+
+    def sizes(self):
+        out, tok = {}, None
+        while True:
+            r = self.svc.files().list(q=f"'{self.folder}' in parents and trashed=false", fields="nextPageToken,files(name,size)", pageToken=tok).execute()
+            out.update({x["name"]: cint(x.get("size")) for x in r.get("files", [])})
+            tok = r.get("nextPageToken")
+            if not tok:
+                return out
+
+    def fingerprint(self, name):
+        return None          # the size and the restore drill decide on the Drive
+
+
+def _md5_file(path):
+    h = hashlib.md5(usedforsecurity=False)          # a fingerprint to see that a stored object changed (what S3 services report as ETag); the integrity proof is the SHA-256
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def s3_credentials():
+    """(access key, secret key) of the second location: owner-only secrets in the password store. Never printed, logged or returned to a request."""
+    from frappe.utils.password import get_decrypted_password
+
+    return tuple(cstr(get_decrypted_password(SETTINGS, SETTINGS, f, raise_exception=False) or "") for f in SECRET_FIELDS)
+
+
+def secret_values():
+    try:
+        return [v for v in s3_credentials() if v]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def safe(text, limit=300):
+    """An error text that may be shown: no credential value in it (they are removed even if a library put one there)."""
+    return L.scrub(cstr(text), secret_values())[:limit]
+
+
+def get_target2(s=None):
+    """The second, independent location (D-103) or None. S3 = Backblaze B2 / Cloudflare R2 / any S3-compatible bucket, with the owner's credentials from the password store."""
+    s = s or settings()
+    if s["target2_type"] == "Local":
+        return LocalTarget(s["target2_path"] or frappe.get_site_path("private", "paris_backup_target2"))
+    if s["target2_type"] == "S3":
+        access, secret = s3_credentials()
+        if not (s["s3_endpoint"] and s["s3_bucket"] and access and secret):
+            raise RuntimeError("the second location (S3) is not complete: endpoint, bucket and the owner's keys are needed")
+        return backup_s3.S3Client(s["s3_endpoint"], s["s3_bucket"], s["s3_region"] or "auto", access, secret, prefix=s["s3_prefix"])
+    return None
 
 
 def get_target(s=None):
@@ -374,8 +463,76 @@ def _recipients(s):
     return keys
 
 
-def run_backup(dump=None, target=None):
-    """Create, encrypt, upload and verify one backup; prune; alert on failure. `dump` / `target` are injectable for tests. Returns the Run row name or None."""
+def _put_verified(t, enc, mpath, name, size, sha, tmp):
+    """Upload one backup to ONE target and verify it there on its own: size, then the file is fetched back and its SHA-256 compared (RB1 / D-103: each target is verified independently)."""
+    t.put(enc, name + ".enc")
+    t.put(mpath, name + ".json")
+    if t.size(name + ".enc") != size:
+        raise RuntimeError("the uploaded file has a different size")
+    chk = os.path.join(tmp, "check-" + secrets.token_hex(4) + ".enc")
+    try:
+        t.get(name + ".enc", chk)
+        if L.sha256_file(chk) != sha:
+            raise RuntimeError("the uploaded file does not match its checksum")
+    finally:
+        if os.path.exists(chk):
+            os.remove(chk)
+
+
+def _utc_now():
+    return frappe.utils.get_datetime(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))
+
+
+def quota_report(target, s=None):
+    """(used bytes, quota bytes, 'ok'|'warn'|'over') of the second target."""
+    s = s or settings()
+    used = sum(target.sizes().values())
+    quota = int(s["quota2_gb"] * 10 ** 9)
+    return used, quota, L.quota_state(used, quota, L.SECOND_DEFAULTS["warn_pct"])
+
+
+def _quota_alert(target, s=None):
+    used, quota, state = quota_report(target, s)
+    if state == "warn":
+        alert(f"The second backup location is at {round(100 * used / quota)}% of its {round(quota / 10 ** 9, 2)} GB quota: lower the retention or raise the quota before it is full.", dedupe="quota_warn")
+    elif state == "over":
+        alert(f"The second backup location is OVER its quota ({round(used / 10 ** 9, 2)} GB): new copies are refused until space is freed.", dedupe="quota_over")
+    return state
+
+
+def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None):
+    """The copy on the second target: its own Copy row (Success / Failed), its own verification, its own alert. Never raises: a failure here must not hide the first target's result."""
+    if s["target2_type"] == "None" and target2 is None:
+        return None
+    row = _row("Copy", "Running", name, target_slot=2)
+    err, kind = None, s["target2_type"]
+    try:
+        t2 = target2 or get_target2(s)
+        kind = t2.kind
+        prune(t2, slot=2)                                       # free what the retention allows first, so the quota guard sees only what stays
+        used, quota, _state = quota_report(t2, s)
+        if not L.quota_allows(used, size + man_len, quota):
+            raise RuntimeError(f"quota guard: this copy ({round(size / 10 ** 6, 1)} MB) would pass the {round(quota / 10 ** 9, 2)} GB quota ({round(used / 10 ** 9, 2)} GB used): not uploaded")
+        _put_verified(t2, enc, mpath, name, size, sha, tmp)
+    except Exception as exc:  # noqa: BLE001
+        err = safe(exc, 400)
+        frappe.log_error(title="paris_erp backup second target", message=err[:300])
+    if err:
+        _finish(row, "Failed", error=err, target=kind)
+        alert(f"The SECOND backup copy {name} FAILED on {kind}: {err[:200]}", detail=name, dedupe="copy2:" + name)
+    else:
+        _finish(row, "Success", size=size, sha256=sha, target=kind, detail=json.dumps({"md5": md5}))
+        try:
+            _quota_alert(t2, s)
+        except Exception as exc:  # noqa: BLE001
+            frappe.log_error(title="paris_erp backup quota", message=safe(exc))
+    frappe.db.commit()  # nosemgrep: the second target's record stands even if the first target failed
+    return not err
+
+
+def run_backup(dump=None, target=None, target2=None):
+    """Create, encrypt, upload and verify one backup on EACH target (D-103); prune; alert on failure. `dump` / `target` / `target2` are injectable for tests. Returns the Run row name or None
+    (None = the first target did not take it; a failed second copy is a Copy row and an alert, and does not change the first target's result)."""
     s = settings()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     name = f"paris-{re.sub(r'[^A-Za-z0-9._-]', '-', frappe.local.site)[:80]}-{stamp}"
@@ -385,7 +542,6 @@ def run_backup(dump=None, target=None):
     os.chmod(tmp, 0o700)
     try:
         keys = _recipients(s)
-        target = target or get_target(s)
         before = metrics()
         parts = (dump or _dump)(tmp)
         after = metrics()
@@ -402,31 +558,32 @@ def run_backup(dump=None, target=None):
         created = cstr(frappe.utils.now_datetime())
         sha = L.seal_file(tar, enc, keys, L.context(name, created))          # F1: the name and time are inside the MAC-covered header
         size = os.path.getsize(enc)
+        md5 = _md5_file(enc)
         man = L.manifest(name, created, size, sha, list(parts), frappe.local.site)
         mpath = os.path.join(tmp, name + ".json")
         with open(mpath, "w") as fh:
             fh.write(man)
-        target.put(enc, name + ".enc")
-        target.put(mpath, name + ".json")
-        # verify what arrived: the size, and for a local folder the checksum as well
-        if target.size(name + ".enc") != size:
-            raise RuntimeError("the uploaded file has a different size")
-        chk = os.path.join(tmp, "check.enc")
-        target.get(name + ".enc", chk)
-        if L.sha256_file(chk) != sha:
-            raise RuntimeError("the uploaded file does not match its checksum")
-        _finish(run, "Success", size=size, sha256=sha, target=target.kind, detail=json.dumps({"parts": sorted(parts)}))
+        primary_err, first = None, None
+        try:
+            first = target or get_target(s)
+            _put_verified(first, enc, mpath, name, size, sha, tmp)
+        except Exception as exc:  # noqa: BLE001
+            primary_err = exc
+        _second_copy(s, name, enc, mpath, size, sha, md5, len(man), tmp, target2)          # independent of the first target, whatever happened there
+        if primary_err is not None:
+            raise primary_err
+        _finish(run, "Success", size=size, sha256=sha, target=first.kind, detail=json.dumps({"parts": sorted(parts), "md5": md5}))
         queue_whatsapp(f"backup OK {name} sha256 {sha} (keep this line: it is the only copy of the checksum that is not on the storage target)")
         frappe.db.set_single_value(SETTINGS, "last_attempt_date", clock.today())
         frappe.db.commit()  # nosemgrep: a finished backup is recorded at once
-        prune(target)
+        prune(first)
         return run.name
     except Exception as exc:  # noqa: BLE001
         frappe.db.rollback()
         run = frappe.get_doc(RUN, run.name)
-        _finish(run, "Failed", error=cstr(exc)[:500])
+        _finish(run, "Failed", error=safe(exc, 500))
         frappe.db.set_single_value(SETTINGS, "last_attempt_date", clock.today())
-        alert(f"Backup {name} FAILED: {cstr(exc)[:200]}", detail=name)
+        alert(f"Backup {name} FAILED: {safe(exc, 200)}", detail=name)
         frappe.db.commit()  # nosemgrep
         return None
     finally:
@@ -445,21 +602,30 @@ def backups(target):
     return out
 
 
-def success_rows():
-    """The owner-only record of what was really written: name and SHA-256 of every successful backup (the copy an attacker on the storage target cannot change)."""
-    return frappe.get_all(RUN, filters={"kind": "Backup", "status": "Success"}, fields=["backup_name", "sha256", "size"], limit_page_length=0)
+def success_rows(slot=1):
+    """The owner-only record of what was really written: name, SHA-256, size (and md5 in `detail`) of every successful backup on that target (slot 1: Backup rows, slot 2: Copy rows) - the
+    copy an attacker on the storage target cannot change."""
+    return frappe.get_all(RUN, filters={"kind": "Copy" if slot == 2 else "Backup", "status": "Success"}, fields=["backup_name", "sha256", "size", "detail"], limit_page_length=0)
 
 
-def prune(target=None):
+def recorded_md5(rows):
+    n = L.newest_success(rows)
+    try:
+        return json.loads(n.get("detail") or "{}").get("md5") if n else None
+    except ValueError:
+        return None
+
+
+def prune(target=None, slot=1):
     s = settings()
-    target = target or get_target(s)
-    items = backups(target)
-    gone = L.to_prune(items, s["keep_daily"], s["keep_weekly"], s["keep_monthly"])
+    target = target or (get_target2(s) if slot == 2 else get_target(s))
+    keep = (s["keep2_daily"], s["keep2_weekly"], s["keep2_monthly"]) if slot == 2 else (s["keep_daily"], s["keep_weekly"], s["keep_monthly"])
+    gone = L.to_prune_intraday(backups(target), _utc_now(), *keep, intraday_hours=s["intraday_hours"])       # D-104: every backup of the last 2 days stays on both targets
     for n in gone:
         target.delete(n + ".enc")
         target.delete(n + ".json")
     if gone:
-        _finish(_row("Prune", "Running"), "Success", detail=json.dumps(gone)[:900])
+        _finish(_row("Prune", "Running", target_slot=slot), "Success", detail=json.dumps(gone)[:900])
     return gone
 
 
@@ -552,25 +718,39 @@ def drill_probe(pw=None):
     return m
 
 
-def run_drill(runner=None, target=None):
-    """Restore the latest backup into a throwaway site and run the short check; records PASS / FAIL (PARIS Backup Run kind Drill) and alerts on FAIL."""
+def last_drill_slot():
+    r = frappe.db.sql("select target_slot from `tabPARIS Backup Run` where kind = 'Drill' and status in ('Success', 'Failed') order by creation desc limit 1")
+    return cint(r[0][0]) if r and r[0][0] else None
+
+
+def has_second(s=None):
+    return (s or settings())["target2_type"] != "None"
+
+
+def run_drill(runner=None, target=None, slot=None):
+    """Restore the latest backup of ONE target into a throwaway site and run the short check; records PASS / FAIL (PARIS Backup Run kind Drill) and alerts on FAIL.
+    D-103: the monthly drill alternates the targets (first, second, first ...), so a restore from the second location is proven too. `slot` 1 or 2 forces one."""
     s = settings()
     if frappe.db.exists(RUN, {"kind": "Backup", "status": "Running"}):
         return None  # r1: a backup upload is still running; the drill would see a file with no Success row yet
-    run = _row("Drill", "Running")
+    slot = slot or (L.next_drill_slot(last_drill_slot(), has_second(s)) if target is None else 1)
+    run = _row("Drill", "Running", target_slot=slot)
     frappe.db.commit()  # nosemgrep
     tmp = tempfile.mkdtemp(prefix="paris-drill-")
     os.chmod(tmp, 0o700)
     name = None
     try:
-        target = target or get_target(s)
+        target = target or (get_target2(s) if slot == 2 else get_target(s))
+        if target is None:
+            raise RuntimeError("there is no second location set")
+        rows = success_rows(slot)
         items = backups(target)
         if not items:
-            raise RuntimeError("there is no backup to restore")
+            raise RuntimeError("there is no backup to restore on the " + ("second" if slot == 2 else "first") + " location")
         name = items[-1][0]
         # N1 (first, before any download): the newest RECORDED backup must be on the target, whole. Otherwise someone deleted or damaged it, and an older file must not stand in for it.
-        missing = L.newest_problem(success_rows(), set(target.names()), target.size)
-        if missing or not L.is_newest_name(success_rows(), name):
+        missing = L.newest_problem(rows, set(target.names()), target.size)
+        if missing or not L.is_newest_name(rows, name):
             raise RuntimeError("the newest backup is missing or changed on the storage target: " + (missing or "the newest recorded backup is not the newest file there"))
         enc, man = os.path.join(tmp, name + ".enc"), os.path.join(tmp, name + ".json")
         target.get(name + ".enc", enc)
@@ -580,10 +760,10 @@ def run_drill(runner=None, target=None):
         if not L.verify_manifest(enc, mtext, name):
             raise RuntimeError("the backup does not match its stored checksum (changed, damaged or swapped)")
         # N1: it must also be the NEWEST recorded backup, so deleting the newest files cannot roll the drill back to old data
-        if not L.is_newest(success_rows(), name, L.sha256_file(enc)):
+        if not L.is_newest(rows, name, L.sha256_file(enc)):
             raise RuntimeError("the newest backup recorded is not the newest file on the storage target (deleted, replaced or not recorded): the newest backup is missing or changed")
         # F1: the manifest sits on the target, so it proves nothing against someone who can write there. Only the owner-only Run row counts.
-        if not L.trusted(success_rows(), name, L.sha256_file(enc)):
+        if not L.trusted(rows, name, L.sha256_file(enc)):
             raise RuntimeError("the newest backup file does not match the checksum recorded when it was made (replaced, forged or an old backup renamed)")
         from frappe.utils.password import get_decrypted_password
 
@@ -605,15 +785,15 @@ def run_drill(runner=None, target=None):
                 raise RuntimeError("the saved site config holds a secret in clear")
         restored = (runner or BenchDrillRunner()).run(parts)
         ok, bad = L.drill_checks(mt["before"], restored, mt["after"])
-        _finish(run, "Success" if ok else "Failed", backup_name=name, target=target.kind, detail=json.dumps({"checks": "PASS" if ok else "FAIL", "failed": bad}), error=("" if ok else "failed: " + ", ".join(bad)))
+        _finish(run, "Success" if ok else "Failed", backup_name=name, target=target.kind, detail=json.dumps({"checks": "PASS" if ok else "FAIL", "failed": bad, "slot": slot}), error=("" if ok else "failed: " + ", ".join(bad)))
         if not ok:
-            alert(f"Restore drill of {name} FAILED: " + ", ".join(bad), detail=name)
+            alert(f"Restore drill of {name} (location {slot}) FAILED: " + ", ".join(bad), detail=name)
         frappe.db.commit()  # nosemgrep
         return ok
     except Exception as exc:  # noqa: BLE001
         frappe.db.rollback()
-        _finish(frappe.get_doc(RUN, run.name), "Failed", backup_name=name, error=cstr(exc)[:500])
-        alert(f"Restore drill FAILED: {cstr(exc)[:200]}", detail=name)
+        _finish(frappe.get_doc(RUN, run.name), "Failed", backup_name=name, error=safe(exc, 500))
+        alert(f"Restore drill (location {slot}) FAILED: {safe(exc, 200)}", detail=name)
         frappe.db.commit()  # nosemgrep
         return False
     finally:
@@ -632,6 +812,21 @@ def job_state():
     return "missing" if not r else ("stopped" if cint(r.stopped) else "ok")
 
 
+def _target_problems(slot, tgt, rows):
+    """[(code, text)] for one target: the newest recorded backup missing / cut short, or changed since it was uploaded (the target's own fingerprint against the one recorded)."""
+    out = []
+    miss = L.newest_problem(rows, set(tgt.names()), tgt.size)
+    if miss:
+        out.append(("backup_missing" if slot == 1 else "backup2_missing", ("Backup check: " if slot == 1 else "Second backup location check: ") + miss))
+        return out
+    n = L.newest_success(rows)
+    if n:
+        bad = L.fingerprint_problem(recorded_md5(rows), tgt.fingerprint(n["backup_name"] + ".enc"))
+        if bad:
+            out.append(("backup_tampered" if slot == 1 else "backup2_tampered", f"{'Backup' if slot == 1 else 'Second backup location'} check: the newest backup {n['backup_name']}: {bad}"))
+    return out
+
+
 def check_late(now=None):
     s = settings()
     if not s["enabled"]:
@@ -639,9 +834,9 @@ def check_late(now=None):
     now = now or clock.now()
     problems = []
     last = _last("Backup")
-    if L.is_late(last, now):
+    if L.is_late(last, now, hours=L.late_hours(s["interval_hours"])):
         problems.append("backup_late")
-        alert("The daily backup is LATE: no successful backup in the last 26 hours.", dedupe="backup_late")
+        alert(f"The scheduled backup is LATE: no successful backup in the last {L.late_hours(s['interval_hours'])} hours.", dedupe="backup_late")
     if s["drill_enabled"]:
         d = _last("Drill")
         if L.drill_late(d, now) and last is not None and (now - last).days < 40:
@@ -649,14 +844,35 @@ def check_late(now=None):
             alert("The monthly restore drill is LATE (more than 35 days).", dedupe="drill_late")
     try:
         tgt = get_target(s)
-        names = set(tgt.names())
-        miss = L.newest_problem(success_rows(), names, tgt.size)
+        found = _target_problems(1, tgt, success_rows(1))
     except Exception as exc:  # noqa: BLE001
-        miss = "the storage target cannot be read"
-        frappe.log_error(title="PARIS backup check: target unreadable", message=cstr(exc)[:300])
-    if miss:
-        problems.append("backup_missing")
-        alert("Backup check: " + miss, dedupe="backup_missing")
+        found = [("backup_missing", "Backup check: the storage target cannot be read")]
+        frappe.log_error(title="PARIS backup check: target unreadable", message=safe(exc))
+    for code, text in found:
+        problems.append(code)
+        alert(text, dedupe=code)
+    if has_second(s):                    # D-103: the second location is checked on its own, and every failure alerts the owner
+        try:
+            t2 = get_target2(s)
+            found2 = _target_problems(2, t2, success_rows(2))
+            state = _quota_alert(t2, s)
+            if state != "ok":
+                problems.append("quota_" + state)
+        except Exception as exc:  # noqa: BLE001
+            found2 = [("backup2_unreadable", "Second backup location check: the location cannot be read (" + safe(exc, 120) + ")")]
+            frappe.log_error(title="PARIS backup check: second target unreadable", message=safe(exc))
+        for code, text in found2:
+            problems.append(code)
+            alert(text, dedupe=code)
+        c2 = frappe.db.sql("select finished_at from `tabPARIS Backup Run` where kind = 'Copy' and status = 'Success' order by finished_at desc limit 1")
+        if last is not None and L.is_late(c2[0][0] if c2 else None, now, hours=L.late_hours(s["interval_hours"]) + 1):
+            problems.append("backup2_late")
+            alert("The SECOND backup location has no good copy of the latest backups (late).", dedupe="backup2_late")
+        d2 = frappe.db.sql("select finished_at from `tabPARIS Backup Run` where kind = 'Drill' and status = 'Success' and target_slot = 2 order by finished_at desc limit 1")
+        first = frappe.db.sql("select min(finished_at) from `tabPARIS Backup Run` where kind = 'Copy' and status = 'Success'")[0][0]
+        if s["drill_enabled"] and first and L.drill_late(first, now, days=35) and L.drill_late(d2[0][0] if d2 else None, now, days=70):        # grace: the second location is judged after its first month
+            problems.append("drill2_late")
+            alert("No restore drill from the SECOND backup location succeeded in the last 70 days.", dedupe="drill2_late")
     st = job_state()
     if st != "ok":
         problems.append("job_" + st)
@@ -664,18 +880,57 @@ def check_late(now=None):
     return problems
 
 
+def shift_state():
+    """(number of open shifts over all branches, time of the latest submitted POS Closing Entry or None)."""
+    from paris_erp.shift_guard import open_shifts
+
+    r = frappe.db.sql("select max(creation) from `tabPOS Closing Entry` where docstatus = 1 and ifnull(status, '') != 'Failed'")
+    return len(open_shifts()), (frappe.utils.get_datetime(r[0][0]) if r and r[0][0] else None)
+
+
 def scheduled():
+    """Every 15 minutes: start a full backup when a scheduled slot (every `interval_hours` from the owner's time, default 6 h) has not been attempted, or when the last shift of all
+    branches has closed since the last backup (D-104); run the monthly drill; check that everything is on time."""
     s = settings()
     if not s["enabled"]:
         return
     now = clock.now()
-    if L.due_today(now, s["run_time"], s["last_attempt_date"] and frappe.utils.getdate(s["last_attempt_date"])):
+    running = frappe.db.exists(RUN, {"kind": "Backup", "status": "Running"})
+    open_n, last_close = 0, None
+    if s["after_last_shift"]:
+        try:
+            open_n, last_close = shift_state()
+        except Exception as exc:  # noqa: BLE001
+            frappe.log_error(title="PARIS backup: shift state", message=cstr(exc)[:300])
+    start = L.slot_due(now, s["run_time"], s["interval_hours"], s["last_attempt_at"]) or (bool(s["after_last_shift"]) and L.after_shift_due(open_n, last_close, s["last_shift_backup_for"]))
+    if start and not running:
+        if last_close:
+            frappe.db.set_single_value(SETTINGS, "last_shift_backup_for", last_close)          # a backup started now also covers every shift closed before now
+        frappe.db.set_single_value(SETTINGS, "last_attempt_at", now)
         frappe.db.set_single_value(SETTINGS, "last_attempt_date", now.date())
-        frappe.db.commit()  # nosemgrep: once a day
+        frappe.db.commit()  # nosemgrep: once per slot
         frappe.enqueue("paris_erp.backup.run_backup", queue="long", timeout=7200, enqueue_after_commit=False)
-    if s["drill_enabled"] and now.hour >= 4 and L.drill_late(_last("Drill"), now, days=30) and not frappe.db.exists(RUN, {"kind": "Drill", "status": "Running"}) and _last("Backup"):
+    failed_today = frappe.db.sql("select 1 from `tabPARIS Backup Run` where kind = 'Drill' and status = 'Failed' and finished_at > %s limit 1", (frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24),))
+    if s["drill_enabled"] and not failed_today and now.hour >= 4 and L.drill_late(_last("Drill"), now, days=30) and not frappe.db.exists(RUN, {"kind": "Drill", "status": "Running"}) and _last("Backup"):
         frappe.enqueue("paris_erp.backup.run_drill", queue="long", timeout=7200, enqueue_after_commit=False)
     check_late(now)
+
+
+def second_card(s):
+    """The second location on the owner's card: type, last good copy, used / quota, last drill from it. No endpoint key or secret."""
+    if not has_second(s):
+        return None
+    c = frappe.db.sql("select finished_at, size, backup_name from `tabPARIS Backup Run` where kind = 'Copy' and status = 'Success' order by finished_at desc limit 1", as_dict=True)
+    f = frappe.db.sql("select finished_at, error from `tabPARIS Backup Run` where kind = 'Copy' and status = 'Failed' order by finished_at desc limit 1", as_dict=True)
+    d = frappe.db.sql("select finished_at, status from `tabPARIS Backup Run` where kind = 'Drill' and target_slot = 2 and status in ('Success', 'Failed') order by finished_at desc limit 1", as_dict=True)
+    used, state = None, "unknown"
+    try:
+        used, _q, state = quota_report(get_target2(s), s)
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS backup card: second target", message=safe(exc))
+    return {"type": s["target2_type"], "last_copy": c[0].finished_at if c else None, "last_copy_name": c[0].backup_name if c else None, "last_failure": (f[0].finished_at if f else None),
+            "used_bytes": used, "quota_bytes": int(s["quota2_gb"] * 10 ** 9), "quota_state": state, "retention": [s["keep2_daily"], s["keep2_weekly"], s["keep2_monthly"]],
+            "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL"} if d else None)}
 
 
 @frappe.whitelist()
@@ -691,7 +946,8 @@ def status_card():
             "last_success": b[0].finished_at if b else None, "last_size": b[0].size if b else None, "last_backup": b[0].backup_name if b else None, "last_sha256": b[0].sha256 if b else None,
             "late": bool(s["enabled"] and L.is_late(b[0].finished_at if b else None, now)),
             "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL", "error": d[0].error} if d else None),
-            "retention": [s["keep_daily"], s["keep_weekly"], s["keep_monthly"]]}
+            "retention": [s["keep_daily"], s["keep_weekly"], s["keep_monthly"]], "interval_hours": s["interval_hours"], "after_last_shift": s["after_last_shift"],
+            "second": second_card(s)}
 
 
 @frappe.whitelist()
@@ -719,6 +975,46 @@ def download_backup(name=None):
         shutil.rmtree(tmp, ignore_errors=True)
     _audit("backup_download", "backup downloaded", details={"backup": name})
     frappe.response["filename"], frappe.response["filecontent"], frappe.response["type"] = name + ".enc", data, "download"
+
+
+def _store_second_secrets(access_key, secret_key):
+    from frappe.utils.password import set_encrypted_password
+
+    access_key, secret_key = cstr(access_key).strip(), cstr(secret_key).strip()
+    if len(access_key) < 8 or len(secret_key) < 8 or any(c.isspace() for c in access_key + secret_key):
+        raise ValueError("the keys are not valid")
+    set_encrypted_password(SETTINGS, SETTINGS, access_key, "s3_access_key")
+    set_encrypted_password(SETTINGS, SETTINGS, secret_key, "s3_secret_key")
+
+
+@frappe.whitelist(methods=["POST"])
+def save_second_target_secrets(access_key=None, secret_key=None):
+    """The owner (BKP-SETTINGS, step-up) pastes the S3 / Backblaze B2 / Cloudflare R2 keys at go-live. They go straight into the encrypted password store: never returned, never in a
+    log, an audit row, an alert or the settings history (only the fact that they were set, and by whom). Any error text is generic."""
+    _need("BKP-SETTINGS", "Change of the backup second-location keys")
+    _require_reader()
+    try:
+        _store_second_secrets(access_key, secret_key)
+    except Exception:  # noqa: BLE001  (never echo the values)
+        frappe.throw(_("[BACKUP_SETTING] The keys were not saved: check them and try again."), frappe.ValidationError)
+    finally:
+        frappe.local.form_dict.pop("access_key", None)
+        frappe.local.form_dict.pop("secret_key", None)
+    _audit("limit_change", "backup second-location keys set", details={"control": "backup second-location keys", "changed": ["(keys set)"]})
+    alert(f"The second backup location keys were set by {frappe.session.user}", detail="keys set")
+    return {"saved": True}
+
+
+def set_second_target_secrets(access_key, secret_key):
+    """BENCH console at go-live (the safest way: nothing travels through the web): bench --site <site> console, then paris_erp.backup.set_second_target_secrets(key, secret)."""
+    if getattr(frappe.local, "request", None) or getattr(frappe.local, "job", None):
+        raise frappe.PermissionError("set_second_target_secrets is for the bench console only")
+    try:
+        _store_second_secrets(access_key, secret_key)
+    except Exception:  # noqa: BLE001
+        raise ValueError("the keys were not saved: they are not valid") from None
+    frappe.db.commit()  # nosemgrep: go-live setting
+    return True
 
 
 def new_owner_key():

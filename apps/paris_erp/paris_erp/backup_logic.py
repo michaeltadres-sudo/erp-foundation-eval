@@ -371,6 +371,89 @@ def to_prune(names_dates, daily=14, weekly=8, monthly=12):
     return sorted(n for n, _ in names_dates if n not in keepers)
 
 
+def to_prune_intraday(names_dates, now, daily=14, weekly=8, monthly=12, intraday_hours=48):
+    """D-104: with several backups a day, EVERY backup newer than `intraday_hours` is kept (default 2 days); older ones follow the daily / weekly / monthly rule (the newest of each kept
+    day). The newest backup is never pruned. With intraday_hours 0 this is `to_prune`."""
+    gone = set(to_prune(names_dates, daily, weekly, monthly))
+    cutoff = now - datetime.timedelta(hours=max(intraday_hours, 0))
+    recent = {n for n, d in names_dates if d >= cutoff}
+    return sorted(gone - recent)
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ D-103: the second target
+SECOND_DEFAULTS = {"daily": 7, "weekly": 4, "monthly": 6, "quota_gb": 8, "warn_pct": 80}
+
+
+def scrub(text, secret_values):
+    """Any credential value replaced by <redacted> in a text that may be shown, logged or sent (alerts, error rows)."""
+    out = str(text)
+    for v in secret_values:
+        if v and len(str(v)) >= 4:
+            out = out.replace(str(v), "<redacted>")
+    return out
+
+
+def quota_state(used, quota_bytes, warn_pct=80):
+    """'ok' | 'warn' (at or above warn_pct of the quota) | 'over' (more than the quota)."""
+    if quota_bytes <= 0 or used > quota_bytes:
+        return "over"
+    return "warn" if used >= quota_bytes * warn_pct / 100 else "ok"
+
+
+def quota_allows(used, new_size, quota_bytes):
+    """The quota guard: an upload that would take the target past its quota is refused BEFORE it is sent (the free tier must never overflow into a charge)."""
+    return quota_bytes > 0 and used + new_size <= quota_bytes
+
+
+def fingerprint_problem(recorded, found):
+    """The cheap tamper check (no download): the MD5 recorded at upload against the one the target reports now. None when either is unknown (then the size and the drill decide)."""
+    if recorded and found and recorded != found:
+        return "the stored object changed after it was uploaded"
+    return None
+
+
+def next_drill_slot(last_slot, has_second):
+    """The monthly drill alternates: first target, second target, first ... (1 or 2)."""
+    if not has_second:
+        return 1
+    return 2 if last_slot == 1 else 1
+
+
+# ------------------------------------------------------------------------------------------------------------------------------ D-104: the schedule
+def valid_interval(h):
+    try:
+        return 1 <= int(h) <= 24 and int(h) == float(h)
+    except (TypeError, ValueError):
+        return False
+
+
+def late_hours(interval_hours):
+    """A backup is late after one interval plus two hours (24 h -> 26 h as in B1; 6 h -> 8 h)."""
+    return int(interval_hours) + 2
+
+
+def last_slot(now, run_time_hhmm, interval_hours):
+    """The most recent scheduled moment at or before `now`: run_time, run_time + interval, ... (every day from the owner's time)."""
+    hh, mm = (int(x) for x in run_time_hhmm.split(":")[:2])
+    anchor = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    step = datetime.timedelta(hours=int(interval_hours))
+    while anchor > now:
+        anchor -= step
+    while anchor + step <= now:
+        anchor += step
+    return anchor
+
+
+def slot_due(now, run_time_hhmm, interval_hours, last_attempt_at):
+    """Due when the latest slot has not been attempted yet."""
+    return last_attempt_at is None or last_attempt_at < last_slot(now, run_time_hhmm, interval_hours)
+
+
+def after_shift_due(open_shifts, last_close, covered_close):
+    """D-104: one backup right after the LAST shift of all branches closes: no shift is open anywhere, a shift was closed, and no backup was started after that close yet."""
+    return open_shifts == 0 and last_close is not None and (covered_close is None or last_close > covered_close)
+
+
 # ------------------------------------------------------------------------------------------------------------------------------ status / lateness
 def is_late(last_success, now, hours=26):
     return last_success is None or (now - last_success) > datetime.timedelta(hours=hours)

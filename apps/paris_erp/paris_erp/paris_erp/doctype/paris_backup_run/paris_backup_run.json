@@ -12,14 +12,15 @@
   "target",
   "detail",
   "error",
-  "finished_at"
+  "finished_at",
+  "target_slot"
  ],
  "fields": [
   {
    "fieldname": "kind",
    "fieldtype": "Select",
    "label": "Kind",
-   "options": "Backup\nDrill\nPrune\nAlert",
+   "options": "Backup\nDrill\nPrune\nAlert\nCopy",
    "in_list_view": 1
   },
   {
@@ -64,6 +65,11 @@
    "fieldname": "finished_at",
    "fieldtype": "Datetime",
    "label": "Finished at"
+  },
+  {
+   "fieldname": "target_slot",
+   "fieldtype": "Int",
+   "label": "Target (1 or 2)"
   }
  ],
  "issingle": 0,

@@ -16,7 +16,24 @@
   "drill_enabled",
   "drill_public_key",
   "last_attempt_date",
-  "last_changed_by"
+  "last_changed_by",
+  "interval_hours",
+  "after_last_shift",
+  "intraday_hours",
+  "target2_type",
+  "target2_path",
+  "s3_endpoint",
+  "s3_bucket",
+  "s3_region",
+  "s3_prefix",
+  "s3_access_key",
+  "s3_secret_key",
+  "keep2_daily",
+  "keep2_weekly",
+  "keep2_monthly",
+  "quota2_gb",
+  "last_attempt_at",
+  "last_shift_backup_for"
  ],
  "fields": [
   {
@@ -93,6 +110,102 @@
    "fieldname": "last_changed_by",
    "fieldtype": "Data",
    "label": "Last changed by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "interval_hours",
+   "fieldtype": "Int",
+   "label": "Full backup every (hours)",
+   "default": "6"
+  },
+  {
+   "fieldname": "after_last_shift",
+   "fieldtype": "Check",
+   "label": "Also one backup after the last shift of all branches closes",
+   "default": "1"
+  },
+  {
+   "fieldname": "intraday_hours",
+   "fieldtype": "Int",
+   "label": "Keep every backup of the last (hours)",
+   "default": "48"
+  },
+  {
+   "fieldname": "target2_type",
+   "fieldtype": "Select",
+   "label": "Second location",
+   "default": "None",
+   "options": "None\nLocal\nS3"
+  },
+  {
+   "fieldname": "target2_path",
+   "fieldtype": "Data",
+   "label": "Second location folder (Local)"
+  },
+  {
+   "fieldname": "s3_endpoint",
+   "fieldtype": "Data",
+   "label": "S3 endpoint (https://...)"
+  },
+  {
+   "fieldname": "s3_bucket",
+   "fieldtype": "Data",
+   "label": "S3 bucket"
+  },
+  {
+   "fieldname": "s3_region",
+   "fieldtype": "Data",
+   "label": "S3 region"
+  },
+  {
+   "fieldname": "s3_prefix",
+   "fieldtype": "Data",
+   "label": "S3 folder prefix"
+  },
+  {
+   "fieldname": "s3_access_key",
+   "fieldtype": "Password",
+   "label": "S3 access key (owner only)"
+  },
+  {
+   "fieldname": "s3_secret_key",
+   "fieldtype": "Password",
+   "label": "S3 secret key (owner only)"
+  },
+  {
+   "fieldname": "keep2_daily",
+   "fieldtype": "Int",
+   "label": "Second location: keep daily",
+   "default": "7"
+  },
+  {
+   "fieldname": "keep2_weekly",
+   "fieldtype": "Int",
+   "label": "Second location: keep weekly",
+   "default": "4"
+  },
+  {
+   "fieldname": "keep2_monthly",
+   "fieldtype": "Int",
+   "label": "Second location: keep monthly",
+   "default": "6"
+  },
+  {
+   "fieldname": "quota2_gb",
+   "fieldtype": "Float",
+   "label": "Second location: quota (GB)",
+   "default": "8"
+  },
+  {
+   "fieldname": "last_attempt_at",
+   "fieldtype": "Datetime",
+   "label": "Last scheduled attempt",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_shift_backup_for",
+   "fieldtype": "Datetime",
+   "label": "Last shift close already backed up",
    "read_only": 1
   }
  ],
