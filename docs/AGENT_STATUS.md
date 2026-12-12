@@ -165,3 +165,21 @@ Left (MINOR; one fix task, then a Sonnet re-check at the end of the phase, per D
 - F-3: no fake PI->SI data is seeded, so the owner controls check only `columns`.
 - F-4: D-097 capability ids for season edit and SUP-PL view/export once `capabilities.py` exists.
 - Still open from before: R2-2, R2-3, R2-4, n4, n5, m5 (before any real supplier version), m6, m7, m9.
+
+## F22 AUTOMATIC PURCHASE ORDER SUGGESTIONS (D-085, Michael 11 Dec "when needed") — Claude Duet, 12 Dec 2026 (paris-f-auto-po)
+
+Done
+- `auto_po_logic.py` (pure rules) + `auto_po.py` (Frappe): suggestion per item / size / colour from net sales over N weeks (incl. POS not yet
+  consolidated), stock everywhere, in transit, open POs, min / max, lead time, season; dead stock excluded (own rule, or F19 when present).
+- Weekly run on the owner's day (default Wednesday) and a daily reorder-point check (07:00 cron): DRAFT Purchase Orders per supplier only,
+  marked `paris_auto_po` (server only); owner alert desk + WhatsApp Pending without figures; nothing sent to suppliers; no duplicate draft.
+- Approval (submit) of a PARIS draft is D-097 `APO-APPROVE` (owner only by default), logged; the mark cannot be added / changed / removed /
+  dropped by an amendment.
+- Arabic right-to-left Excel per supplier (live or from an edited order); price / value only for cost readers.
+- Owner-only settings in PARIS Settings (level 1, reason + log, step-up), defaults on install. D-097 actions APO-VIEW / DRAFT / EXCEL / COST /
+  APPROVE; branch managers see their own branch's need only. `permission_rules.py` + PARIS Permission Rule copied unchanged.
+- Tests: `tests/paris/test_auto_po_logic.py` (44), `tests/paris/f22_runtime_attacks.py` (112 checks). Doc: `docs/features/F22.md`.
+
+Left / not tested
+- The real 07:00 scheduler, the real POS closing path, F18 (D-075) transit documents (not on this base), the phone screen itself.
+- Purchase Manager / Purchase User are blocked by default (owner grants per person): confirm with Michael if buyers should see it by default.

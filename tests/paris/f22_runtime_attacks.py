@@ -296,7 +296,7 @@ def _run(AP, OW, rules):
     U = {"mgr1": make_user("mgr1", ["PARIS Branch Manager"]), "mgr2": make_user("mgr2", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"]), "plain": make_user("plain", []),
          "acct": make_user("acct", ["Accounts Manager"]), "owner_t": make_user("ownr", ["System Manager"]), "posu": make_user("posu", ["PARIS Cashier"]),
-         "pm": make_user("pm", ["Purchase Manager"]), "buyer": make_user("buyer", ["Purchase User"])}
+         "pm": make_user("pm", ["Purchase Manager", "Purchase User"]), "buyer": make_user("buyer", ["Purchase User"])}
     make_profile("P1", W1, [U["cashier"], U["mgr1"]], cust)
     make_profile("P2", W2, [U["mgr2"]], cust)
     P3 = make_profile("P3", W3, [U["posu"]], cust)
