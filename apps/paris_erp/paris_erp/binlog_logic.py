@@ -162,7 +162,7 @@ def base_before_gtid(bases, gtid):
     """The newest full backup taken BEFORE transaction `gtid` (same GTID domain)."""
     dom, seq = gtid_seq(gtid)
     ok = []
-    for b in bases:
+    for b in alive(bases):
         try:
             d, s = gtid_seq(b.get("gtid") or "")
         except ValueError:
@@ -275,14 +275,31 @@ def is_late(pending_since, now, minutes=LATE_MINUTES):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ retention
-def prune_seqs(rows, bases, now, keep_days=14):
-    """Segments that may be deleted from a target: older than the window AND before the full backup that anchors the window (the newest full backup taken before
-    now - keep_days), so every minute of the window stays restorable. Nothing is deleted while no full backup is older than the window."""
+def alive(bases):
+    """Only the full backups that are still on the location (RB3 F1): a backup that retention deleted is flagged `pruned` and is never a base."""
+    return [b for b in bases if not b.get("pruned")]
+
+
+def anchor_base(bases, now, keep_days=14):
+    """The newest full backup that still exists and was taken before now - keep_days: the window starts there."""
     cutoff = now - keep_days * 86400
-    anchors = [b for b in bases if b.get("at") is not None and b["at"] <= cutoff and b.get("file")]
-    if not anchors:
+    anchors = [b for b in alive(bases) if b.get("at") is not None and b["at"] <= cutoff and b.get("file")]
+    return max(anchors, key=lambda b: b["at"]) if anchors else None
+
+
+def protected_bases(bases, now, keep_days=14):
+    """Names of the full backups the backup retention must NOT delete (RB3 F1 (b)): the one that anchors the binary log window."""
+    a = anchor_base(bases, now, keep_days)
+    return {a["name"]} if a and a.get("name") else set()
+
+
+def prune_seqs(rows, bases, now, keep_days=14):
+    """Segments that may be deleted from a target: older than the window AND before the full backup that anchors the window (the newest full backup that still exists, taken before
+    now - keep_days), so every minute of the window stays restorable. Nothing is deleted while no such full backup exists."""
+    cutoff = now - keep_days * 86400
+    anchor = anchor_base(bases, now, keep_days)
+    if not anchor:
         return []
-    anchor = max(anchors, key=lambda b: b["at"])
     ab, ai = binlog_index(anchor["file"])
     srt = sorted(rows, key=lambda r: int(r["seq"]))
     first_keep = next((int(r["seq"]) for r in srt if binlog_index(r["binlog_file"])[0] == ab and binlog_index(r["binlog_file"])[1] >= ai), None)
@@ -293,7 +310,7 @@ def prune_seqs(rows, bases, now, keep_days=14):
 
 # ------------------------------------------------------------------------------------------------------------------------------ the restore plan
 def _base_for(bases, target_ts, stop_at):
-    good = [b for b in bases if b.get("file")]
+    good = [b for b in alive(bases) if b.get("file")]
     if not good:
         raise PlanError("there is no full backup with binary log coordinates")
     if stop_at:

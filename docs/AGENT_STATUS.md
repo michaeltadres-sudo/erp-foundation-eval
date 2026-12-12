@@ -94,3 +94,12 @@ Done: docs/reviews/RB3.md, verdict **FAIL** (one major finding). No code changed
 Left for the B3 fix round (then RB3 round 1):
 - F1 MAJOR: `binlog.bases()` uses every Success Run row, including full backups B1/B2 retention already deleted. A restore older than ~48 h picks a deleted base and fails; `prune_seqs` anchors on a deleted base and deletes segments the 14-day window needs (reproduced: 8280 of 8341 needed segments pruned). Fix: only surviving bases (mark Pruned or check the location), anchor on the newest surviving base, fall back to an older base, red-first unit + runtime checks, doc §2.5.
 - Minor: m1 the continuous stream is plain and TLS is not required (must close before any second host); m2 deep check is size-only for segments; m3 replay runs as DB admin (use a login limited to the new DB); m4 test gaps (owner time path end to end, segment quota / location-2 prune, least-privilege CHECK name, B3 secret check covers only the replication password); m5 stream tail unauthenticated (documented).
+
+## B3 fix round for RB3 (D-093 round 1), 12 Dec 2026
+Done (red-first; tests/paris/test_*.py 185 pass locally; runtime not run locally, read paris-features):
+- F1 (a): `backup.prune` flags the Run row of every deleted full backup `pruned` (`mark_pruned`); `binlog.bases` carries the flag; `binlog_logic.alive()` makes `_base_for`, `prune_seqs` and `base_before_gtid` ignore flagged bases.
+- F1 (b): rule chosen = backup retention NEVER deletes the base that anchors the binlog window (`protected_bases`); the segment anchor is the newest SURVIVING base before the cutoff.
+- F1 (c): `restore` retries with the next older base (alert) when the base cannot be fetched from any location.
+- F1 (d): unit tests `test_f1_*` (30 days of 6-hourly backups + per-minute segments, both retentions 14/8/12 and 7/4/6, restore 3 / 5 / 13.9 days ago). (e): runtime CHECKs `b3 f1_*` (delete an intraday base the way prune does, restore to a minute after it; also without the flag). (f): PARIS_DATA_PROTECTION.md §2.5 corrected; §1 wording on the unsealed stream copy corrected (m1 wording only).
+- No old test changed or weakened.
+Left: read the paris-features run for b1/b2/b3 and fix what it shows; then RB3 round 2. Still open (phase-end task, D-093): m1 TLS for the stream (must close before any second host), m2 per-segment fingerprint check, m3 per-restore replay login, m4 test gaps, m5.

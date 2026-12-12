@@ -434,6 +434,38 @@ try:
     check("restore_after_a_gap_uses_the_new_base", "K0" in marks(res["db"]) and res.get("base") == frappe.db.get_value(B.RUN, r3, "backup_name"))
     drop_db(res["db"])
 
+    # ---- 13b. RB3 F1: a full backup deleted by the backup retention is never used as a base; the restore uses the older one that still exists
+    r4 = B.run_backup()
+    n4 = frappe.db.get_value(B.RUN, r4, "backup_name")
+    todo("P0")
+    ship_now()
+    time.sleep(2)
+    ts_mid = int(time.time())
+    time.sleep(2)
+    r5 = B.run_backup()
+    n5 = frappe.db.get_value(B.RUN, r5, "backup_name")
+    todo("P1")
+    ship_now()
+    tg13 = B3.targets()
+    check("f1_the_base_is_listed_while_it_exists", n4 in {b["name"] for b in B3.bases(1)} and not B3.protected_bases(1) & {n5})
+    for ext in (".enc", ".json"):
+        tg13[1].delete(n4 + ext)                                  # exactly what backup.prune does ...
+    B.mark_pruned(n4, 1)                                          # ... and flags
+    frappe.db.commit()
+    check("f1_a_deleted_backup_is_flagged_and_no_longer_a_base", n4 not in {b["name"] for b in B3.bases(1) if not b.get("pruned")} and n4 in {b["name"] for b in B3.bases(1)})
+    res = B3.restore(target_ts=ts_mid, mode="db", keep=True, slot=1)
+    kept_dbs.append(res["db"])
+    check("f1_restore_after_a_deleted_base_uses_the_older_surviving_one_and_gives_the_right_documents",
+          res.get("base") not in (n4, n5) and "P0" in marks(res["db"]) and "P1" not in marks(res["db"]) and res.get("ok"))
+    drop_db(res["db"])
+    # the same when the flag is missing (a copy that is simply gone from the location): the fetch fails, the next older base is tried
+    frappe.db.set_value(B.RUN, r4, "detail", json.dumps({k: v for k, v in json.loads(frappe.db.get_value(B.RUN, r4, "detail") or "{}").items() if k != "pruned"}), update_modified=False)
+    frappe.db.commit()
+    res = B3.restore(target_ts=ts_mid, mode="db", keep=True, slot=1)
+    kept_dbs.append(res["db"])
+    check("f1_restore_falls_back_to_the_next_older_base_when_one_cannot_be_fetched", res.get("base") not in (n4, n5) and "P0" in marks(res["db"]) and "P1" not in marks(res["db"]))
+    drop_db(res["db"])
+
     # ---- 14. retention: with the clock 20 days on, segments older than the window AND before the anchoring full backup go; the rest stay
     later = int(time.time()) + 20 * 86400
     tg = B3.targets()

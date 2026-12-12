@@ -663,7 +663,7 @@ def backups(target):
 def success_rows(slot=1):
     """The owner-only record of what was really written: name, SHA-256, size (and md5 in `detail`) of every successful backup on that target (slot 1: Backup rows, slot 2: Copy rows) - the
     copy an attacker on the storage target cannot change."""
-    return frappe.get_all(RUN, filters={"kind": "Copy" if slot == 2 else "Backup", "status": "Success"}, fields=["backup_name", "sha256", "size", "detail"], limit_page_length=0)
+    return frappe.get_all(RUN, filters={"kind": "Copy" if slot == 2 else "Backup", "status": "Success"}, fields=["name", "backup_name", "sha256", "size", "detail"], limit_page_length=0)
 
 
 def recorded_md5(rows):
@@ -674,14 +674,33 @@ def recorded_md5(rows):
         return None
 
 
+def mark_pruned(name, slot=1):
+    """RB3 F1 (a): the Run row of a backup that retention deleted stays Success (it is the history) but is flagged `pruned` in its detail, so it is never used as a restore base."""
+    for r in frappe.get_all(RUN, filters={"kind": "Copy" if slot == 2 else "Backup", "status": "Success", "backup_name": name}, fields=["name", "detail"], limit_page_length=0):
+        try:
+            d = json.loads(r.get("detail") or "{}")
+        except ValueError:
+            d = {}
+        d["pruned"] = 1
+        frappe.db.set_value(RUN, r["name"], "detail", json.dumps(d), update_modified=False)
+
+
 def prune(target=None, slot=1):
     s = settings()
     target = target or (get_target2(s) if slot == 2 else get_target(s))
     keep = (s["keep2_daily"], s["keep2_weekly"], s["keep2_monthly"]) if slot == 2 else (s["keep_daily"], s["keep_weekly"], s["keep_monthly"])
     gone = L.to_prune_intraday(backups(target), _utc_now(), *keep, intraday_hours=s["intraday_hours"])       # D-104: every backup of the last 2 days stays on both targets
+    try:
+        from paris_erp import binlog as _bl
+        keep_names = _bl.protected_bases(slot)             # RB3 F1 (b): the full backup that anchors the binary log window is never deleted
+    except Exception as exc:  # noqa: BLE001  (point-in-time recovery is optional; without it nothing is protected)
+        frappe.log_error(title="PARIS backup prune: anchor", message=cstr(exc)[:300])
+        keep_names = set()
+    gone = [n for n in gone if n not in keep_names]
     for n in gone:
         target.delete(n + ".enc")
         target.delete(n + ".json")
+        mark_pruned(n, slot)
     if gone:
         _finish(_row("Prune", "Running", target_slot=slot), "Success", detail=json.dumps(gone)[:900])
     return gone

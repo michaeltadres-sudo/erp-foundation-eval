@@ -394,3 +394,62 @@ def test_offline_open_chain_writes_the_logs_and_stops_at_a_gap_or_tamper(tmp_pat
                        capture_output=True, text=True, timeout=60)
     rep = json.loads(r.stdout)
     assert r.returncode == 1 and rep["files"] == ["paris-binlog.000001"] and L.encode_key(keys[0]) not in r.stdout + r.stderr
+
+
+# ---------------------------------------------------------------------------------------------------------------- RB3 F1: retention of full backups vs binlog retention / restore
+def _f1_world(keep, now_days=30):
+    """A full backup every 6 h and one one-minute segment per minute for `now_days` days; the full-backup retention of one location is applied the way backup.prune does it
+    (to_prune_intraday, minus the base that anchors the binlog window), then the segment retention. Returns (rows, bases flagged pruned, survivors, now, kept rows)."""
+    day = 86400
+    now = now_days * day
+    rows = _chain_rows([f"paris-binlog.{i + 1:06d}" for i in range(now_days * 1440)], t0=0, step=60)
+    bases, nd = [], []
+    for k in range(now_days * 4):
+        at = k * 6 * 3600
+        name = f"paris-site-b{k:04d}"
+        bases.append({"name": name, "at": at, "file": f"paris-binlog.{at // 60 + 1:06d}"})
+        nd.append((name, datetime.datetime(2026, 1, 1) + datetime.timedelta(seconds=at)))
+    now_dt = datetime.datetime(2026, 1, 1) + datetime.timedelta(seconds=now)
+    protect = BL.protected_bases(bases, now, 14)
+    gone = set(L.to_prune_intraday(nd, now_dt, *keep, intraday_hours=48)) - protect
+    assert gone                                                                    # the retention really deletes intraday backups
+    alive = [dict(b, pruned=(b["name"] in gone)) for b in bases]
+    survivors = [b for b in alive if not b["pruned"]]
+    drop = set(BL.prune_seqs(rows, alive, now, 14))
+    kept = [r for r in rows if r["seq"] not in drop]
+    return rows, alive, survivors, now, kept
+
+
+@pytest.mark.parametrize("keep", [(14, 8, 12), (7, 4, 6)])
+@pytest.mark.parametrize("days_ago", [3, 5, 13.9])
+def test_f1_restore_after_both_retentions_uses_a_base_that_still_exists(keep, days_ago):
+    _rows_all, alive, survivors, now, kept = _f1_world(keep)
+    target = now - int(days_ago * 86400) - 15 * 60 - 7                          # an odd minute, not on a base
+    plan = BL.plan_restore(kept, alive, target_ts=target)                        # must not raise: every minute of the window is restorable
+    assert plan["base"]["name"] in {b["name"] for b in survivors}
+    assert plan["base"]["at"] <= target and plan["segments"][-1]["last_ts"] >= target
+
+
+def test_f1_a_deleted_base_is_never_chosen():
+    _r, alive, _s, now, kept = _f1_world((14, 8, 12))
+    pruned = [b for b in alive if b["pruned"]]
+    assert pruned
+    p = [b for b in pruned if b["at"] >= now - 12 * 86400][5]                    # inside the 14-day window
+    plan = BL.plan_restore(kept, alive, target_ts=p["at"] + 600)                 # a minute right after a deleted base
+    assert not plan["base"].get("pruned") and plan["base"]["at"] < p["at"]
+    only_last = [dict(b, pruned=True) for b in alive[:-1]] + alive[-1:]
+    assert BL.plan_restore(kept, only_last, target_ts=alive[-1]["at"] + 60)["base"]["name"] == alive[-1]["name"]
+    with pytest.raises(BL.PlanError):
+        BL.plan_restore(kept, [dict(b, pruned=True) for b in alive], target_ts=now - 3600)
+
+
+def test_f1_protected_base_is_the_newest_surviving_one_before_the_window():
+    bases = [{"name": f"n{d}", "at": d * 86400, "file": f"paris-binlog.{d + 1:06d}"} for d in range(0, 30)]
+    assert BL.protected_bases(bases, 30 * 86400, 14) == {"n16"}
+    assert BL.protected_bases([dict(b, pruned=True) for b in bases], 30 * 86400, 14) == set()
+    assert BL.protected_bases(bases[20:], 30 * 86400, 14) == set()
+
+
+def test_f1_gtid_restore_skips_a_deleted_base():
+    bs = [{"name": "a", "gtid": "0-1-10", "at": 1, "file": "x.000001"}, {"name": "b", "gtid": "0-1-50", "at": 2, "file": "x.000002", "pruned": True}]
+    assert BL.base_before_gtid(bs, "0-1-90")["name"] == "a"

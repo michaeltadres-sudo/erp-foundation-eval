@@ -163,12 +163,19 @@ def bases(slot=1):
     out = []
     for r in B.success_rows(slot):
         try:
-            d = json.loads(r.get("detail") or "{}").get("binlog")
+            det = json.loads(r.get("detail") or "{}")
         except ValueError:
-            d = None
+            det = {}
+        d = det.get("binlog")
         if d and d.get("file"):
-            out.append({"name": r["backup_name"], "sha256": r["sha256"], **d})
+            out.append({"name": r["backup_name"], "sha256": r["sha256"], "pruned": bool(det.get("pruned")), **d})
     return sorted(out, key=lambda b: b["at"])
+
+
+def protected_bases(slot=1):
+    """Names of the full backups of this location that backup retention must keep (RB3 F1 (b)): the one that anchors the binary log window."""
+    s = settings()
+    return BL.protected_bases(bases(slot), int(time.time()), s["binlog_keep_days"])
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ records
@@ -697,7 +704,7 @@ def _stream_tail(last_file):
         out.append(p)
 
 
-def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=False, keep=True, use_stream=False, live_compare=True, band=60, tg=None, runner=None):
+def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=False, keep=True, use_stream=False, live_compare=True, band=60, tg=None, runner=None, _exclude=()):
     """The point-in-time restore. Returns a result dict (also stored on the Run row by run_restore / run_pitr_drill)."""
     s = settings()
     from frappe.utils.password import get_decrypted_password
@@ -705,7 +712,7 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
     priv = L.decode_key(get_decrypted_password(B.SETTINGS, B.SETTINGS, "drill_key", raise_exception=False) or "")
     tg = tg or targets(s)
     rows = seg_rows()
-    bs = bases(slot) or bases(3 - slot)
+    bs = [b for b in (bases(slot) or bases(3 - slot)) if b["name"] not in set(_exclude)]       # RB3 F1: never a deleted base; a base that cannot be fetched is skipped on the retry below
     tmp = tempfile.mkdtemp(prefix="paris-pitr-")
     os.chmod(tmp, 0o700)
     res = {"target_ts": target_ts, "stop_gtid": stop_gtid, "mode": mode}
@@ -752,7 +759,15 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
         base = plan["base"]
         res.update({"base": base["name"], "base_at": base["at"], "segments": [int(r["seq"]) for r in plan["segments"]], "partial": plan["partial"],
                     "problem": plan["problem"], "until_ts": res.get("until_stream_ts") or (res.get("stop_ts") if stop_gtid else plan["until_ts"])})
-        parts, base_slot = _base_parts(base, slot, tmp, priv)
+        try:
+            parts, base_slot = _base_parts(base, slot, tmp, priv)
+        except RuntimeError as exc:
+            # RB3 F1 (c): the base cannot be used from any location (deleted, damaged): try the next older full backup, which needs its own segments (the plan decides)
+            older = [b for b in bs if b["name"] != base["name"] and b["at"] < base["at"]]
+            if stop_gtid or not older:
+                raise
+            B.alert(f"Restore: the full backup {base['name']} could not be used ({safe(exc, 120)}); trying the next older one.", detail=base["name"], dedupe="pitr_base:" + base["name"])
+            return restore(target_ts, stop_gtid, mode, slot, allow_partial, keep, use_stream, live_compare, band, tg, runner, _exclude=tuple(_exclude) + (base["name"],))
         res["base_slot"] = base_slot
         runner.create()
         created = True
