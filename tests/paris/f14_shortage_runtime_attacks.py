@@ -280,10 +280,30 @@ def drop_rule(owner_user, name):
     as_user(owner_user, lambda: frappe.delete_doc("PARIS Permission Rule", name, ignore_permissions=True))
 
 
+def tiny_pdf(text):
+    """A real one-page PDF (Frappe reads an uploaded PDF with pypdf and refuses a broken one)."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"]
+    stream = b"BT /F1 10 Tf 10 50 Td (" + text.encode() + b") Tj ET"
+    objs.append(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream")
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    out = b"%PDF-1.4\n"
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += str(i).encode() + b" 0 obj\n" + o + b"\nendobj\n"
+    x = len(out)
+    out += b"xref\n0 " + str(len(objs) + 1).encode() + b"\n0000000000 65535 f \n"
+    for o in offs:
+        out += ("%010d 00000 n \n" % o).encode()
+    out += b"trailer\n<< /Size " + str(len(objs) + 1).encode() + b" /Root 1 0 R >>\nstartxref\n" + str(x).encode() + b"\n%%EOF\n"
+    return out
+
+
 def upload(user, key):
     def mk():
         f = frappe.get_doc({"doctype": "File", "file_name": f"supplier-approval-{key}-{TAG}.pdf", "is_private": 1,
-                            "content": b"%PDF-1.4 TEST supplier approval " + TAG.encode()})
+                            "content": tiny_pdf(f"TEST supplier approval {key} {TAG}")})
         f.insert(ignore_permissions=True)
         return f.name
     return as_user(user, mk)
