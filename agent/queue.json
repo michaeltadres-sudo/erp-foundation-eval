@@ -1133,7 +1133,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-089 SIMPLE SCREENS PER ROLE. Cashier, branch manager, stock keeper, accountant and salesperson each get a small Arabic workspace with only their daily tasks (big buttons, their branch preselected), and the ERPNext desk sidebar/menus/search show nothing outside their role. Owner keeps the full desk plus the owner home. Server-side refusal must back every hidden item (attack tests by direct URL, REST, global search, reports). Include a short 'first day' guide per role in Arabic.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first, Arabic RTL, phone-first (360px wide), include scope attack tests (a role reaches a page/action/data outside its scope by URL, API or search). Never weaken an approved security decision or an existing attack test; hiding a menu is NOT a permission: every hidden action must also be refused server-side. Write docs/features/<id>.md with phone steps and screenshots if possible. Commit and push.",
@@ -1585,7 +1585,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-085 WEEKLY GROSS MARGIN. Gross margin (sales net of returns and discounts minus FIFO cost) per item, category, supplier, season, branch and salesperson, weekly and month-to-date vs last period; flags items sold at a loss or below an owner-set margin. Owner-only by default (purchase cost is sensitive: respect the RA-15 cost side-channel decisions; managers never see cost unless granted).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
