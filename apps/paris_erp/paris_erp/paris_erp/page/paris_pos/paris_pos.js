@@ -58,6 +58,8 @@
 		NO_APPROVAL_NEEDED: "الفاتورة من نفس الفرع ولا تحتاج موافقة: أرجعها مباشرة.",
 		GIFT_CARD_LIMIT: "رصيد كارت الهدية لا يمكن أن يتجاوز الحد الأقصى المسموح.",
 		POS_API_ONLY: "البيع مسموح فقط من شاشة الكاشير.",
+		SALESPERSON_REQUIRED: "اختر البائع للفاتورة أو لكل صنف قبل الدفع.",
+		BAD_SALESPERSON: "البائع المختار ليس من بائعي هذا الفرع أو موقوف. اختر بائعًا آخر.",
 		APPROVAL_PENDING: "توجد حركة نقدية تنتظر موافقة المدير. لا يمكن إغلاق الوردية قبل الموافقة عليها أو رفضها.",
 		GIFT_CARD_LEDGER_MISMATCH: "رصيد كارت الهدية لا يطابق دفتره. راجع المدير.",
 		GIFT_CARD_API_ONLY: "الدفع بكارت الهدية مسموح فقط من شاشة الكاشير.",
@@ -216,6 +218,13 @@
 		return c.lines.some((l) => (l.disc || 0) > cap + 1e-9) || (c.invDisc || 0) > cap + 1e-9 || eff > cap + 0.01;
 	};
 	const cart = () => S.carts.find((c) => c.id === S.activeId) || S.carts[0];
+	// F5 (D-091): the branch's salespeople (cached with the rest of bootstrap for offline work); a line's salesperson is its own or the invoice's
+	const salesPeople = () => (S.boot && S.boot.sales_people) || [];
+	const spName = (sp) => {
+		const f = salesPeople().find((x) => x.sales_person === sp);
+		return f ? f.name : sp || "";
+	};
+	const lineSp = (c, l) => l.sp || c.sp || null;
 	const cashModes = () => ((S.boot && S.boot.payment_modes) || []).filter((m) => m.type === "Cash").map((m) => m.mode_of_payment);
 	const GIFT = "Gift Card";
 
@@ -561,7 +570,7 @@
 <main class="pp-main">
   <section class="pp-cartcol">
     <div class="pp-tabs" id="pp-tabs"></div>
-    <div class="pp-custbar"><button class="pp-btn" id="pp-cust-btn">العميل</button><div id="pp-cust-info"></div></div>
+    <div class="pp-custbar"><button class="pp-btn" id="pp-cust-btn">العميل</button><div id="pp-cust-info"></div><button class="pp-btn pp-hidden" id="pp-sp-btn">البائع</button><div id="pp-sp-info"></div></div>
     <div class="pp-cart" id="pp-cart"></div>
     <div class="pp-cartfoot">
       <textarea id="pp-inv-note" rows="1" placeholder="ملاحظة على الفاتورة"></textarea>
@@ -679,10 +688,22 @@
 		el.innerHTML = html;
 	}
 
+	function renderSp() {
+		const c = cart();
+		const btn = document.getElementById("pp-sp-btn");
+		const el = document.getElementById("pp-sp-info");
+		if (!btn || !el) return;
+		const has = salesPeople().length > 0;
+		btn.classList.toggle("pp-hidden", !has);
+		el.innerHTML = !has || !c ? "" : c.sp ? `البائع: <b id="pp-sp-name" data-sp="${esc(c.sp)}">${esc(spName(c.sp))}</b>` : `<span class="pp-warn-t">اختر البائع</span>`;
+	}
+
 	function renderCart() {
 		const c = cart();
 		renderTabs();
 		renderCust();
+		renderSp();
+		const hasSp = salesPeople().length > 0;
 		const el = document.getElementById("pp-cart");
 		if (!c) return;
 		const t = cartTotals(c);
@@ -690,12 +711,12 @@
 			? c.lines
 					.map((l) => {
 						const it = S.items.get(l.item_code) || {};
-						return `<div class="pp-line ${S.sel === l.item_code ? "sel" : ""}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" ${l.note ? `data-note="${esc(l.note)}"` : ""}>
+						return `<div class="pp-line ${S.sel === l.item_code ? "sel" : ""}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" ${l.note ? `data-note="${esc(l.note)}"` : ""} data-sp="${esc(lineSp(c, l) || "")}">
   <div class="pp-lpic">${picture(it.image, it.template || l.item_code)}</div>
-  <div class="pp-linfo"><div class="pp-lname">${esc(l.item_code)}</div><div class="pp-lattr">${esc(attrText(it))}${l.note ? ` — <i>${esc(l.note)}</i>` : ""}</div></div>
+  <div class="pp-linfo"><div class="pp-lname">${esc(l.item_code)}</div><div class="pp-lattr">${esc(attrText(it))}${l.note ? ` — <i>${esc(l.note)}</i>` : ""}${hasSp ? ` — <span class="pp-lsp ${lineSp(c, l) ? "" : "pp-warn-t"}">${lineSp(c, l) ? "البائع: " + esc(spName(lineSp(c, l))) : "بدون بائع"}</span>` : ""}</div></div>
   <div class="pp-lnums"><span class="pp-qty">${fmt(l.qty)} ×</span> <span>${fmt(l.price)}</span>${l.disc ? ` <span class="pp-disc">-${fmt(l.disc)}%</span>` : ""}</div>
   <div class="pp-amount">${fmt(l.amount)}</div>
-  <button class="pp-line-note-btn" title="ملاحظة">✎</button></div>`;
+  <button class="pp-line-note-btn" title="ملاحظة">✎</button>${hasSp ? `<button class="pp-line-sp-btn" title="بائع هذا الصنف">👤</button>` : ""}</div>`;
 					})
 					.join("")
 			: `<div class="pp-empty">امسح باركود أو اختر موديلاً</div>`;
@@ -1031,6 +1052,32 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		});
 	}
 
+	// ------------------------------------------------------------------ salespeople (F5, D-091)
+	// code null: the invoice's salesperson (preselected on every line that has none of its own); a code: that line's salesperson
+	function openSalesperson(code) {
+		const c = cart();
+		const l = code ? c.lines.find((x) => x.item_code === code) : null;
+		if (code && !l) return;
+		const cur = l ? lineSp(c, l) : c.sp;
+		const people = salesPeople();
+		const m = modal(
+			"pp-sp",
+			l ? "بائع " + code : "بائع الفاتورة",
+			`<div class="pp-sp-list">${people
+				.map((p) => `<button class="pp-btn pp-sp-pick ${p.sales_person === cur ? "pp-primary" : ""}" data-sp="${esc(p.sales_person)}">${esc(p.name)}</button>`)
+				.join("")}</div>${l && l.sp ? `<div class="pp-actions"><button class="pp-btn" id="pp-sp-same">مثل بائع الفاتورة</button></div>` : ""}`
+		);
+		m.addEventListener("click", (e) => {
+			const b = e.target.closest(".pp-sp-pick");
+			const same = e.target.closest("#pp-sp-same");
+			if (!b && !same) return;
+			if (l) l.sp = same || b.dataset.sp === c.sp ? null : b.dataset.sp;
+			else c.sp = b.dataset.sp;
+			closeModal("pp-sp");
+			renderCart();
+		});
+	}
+
 	// ------------------------------------------------------------------ customers
 	function pendingCreditFor(customer) {
 		return r2(
@@ -1314,7 +1361,8 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			client_uuid: c.uuid,
 			pos_profile: S.profile,
 			offline: offline ? 1 : 0,
-			items: c.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, discount_percentage: l.disc || 0, note: l.note || "", price: l.price })),
+			items: c.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, discount_percentage: l.disc || 0, note: l.note || "", price: l.price, sales_person: lineSp(c, l) })),
+			sales_person: c.sp || null,
 			discount_percentage: c.invDisc || 0,
 			note: (c.note || "").trim(),
 			payments: pays,
@@ -1349,6 +1397,8 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		if (s.tooHigh) return { code: "PAYMENT_TOO_HIGH", detail: `${fmt(s.change)} > ${fmt(s.cash)}` };
 		if (s.gcCode && !(s.gcAmt > 0) && !offline) return { code: "BAD_PAYLOAD", detail: "مبلغ كارت الهدية" };
 		if (c.customer && c.customer.mobile && !PHONE_RE.test(c.customer.mobile)) return { code: "BAD_PHONE", detail: c.customer.mobile };
+		// F5: online every line needs a salesperson when the branch has any (offline the sale is never held back for it: the server logs it)
+		if (!offline && salesPeople().length && c.lines.some((l) => !lineSp(c, l))) return { code: "SALESPERSON_REQUIRED" };
 		if (offline) {
 			// the server cannot answer now: apply its credit rules here (owner decision 28 Nov: offline credit allowed)
 			if (s.unpaid > 0) {
@@ -2080,6 +2130,8 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				S.sel = null;
 				return renderCart();
 			}
+			const spBtn = t.closest(".pp-line-sp-btn");
+			if (spBtn) return openSalesperson(spBtn.closest(".pp-line").dataset.item);
 			const noteBtn = t.closest(".pp-line-note-btn");
 			if (noteBtn) return openNote(noteBtn.closest(".pp-line").dataset.item);
 			const line = t.closest(".pp-line");
@@ -2120,6 +2172,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			saveCarts();
 		});
 		R.querySelector("#pp-cust-btn").addEventListener("click", openCustomer);
+		R.querySelector("#pp-sp-btn").addEventListener("click", () => openSalesperson(null));
 		R.querySelector("#pp-pay-btn").addEventListener("click", () => {
 			if (S.online && !shiftOk()) {
 				showMsg("NO_OPEN_SHIFT");

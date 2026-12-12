@@ -241,3 +241,24 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F5 (D-080, D-091, D-097): salesperson per cashier line, monthly targets, commissions (paris_erp.sales_team, docs/features/F5.md). Rules and
+# targets are read through these hooks only (Administrator skips has_permission hooks: sales_team.before_request / after_auth guard his
+# routes, D-036). Shared keys are APPENDED to.
+for _dt in ("PARIS Commission Rule", "PARIS Sales Target"):
+    permission_query_conditions[_dt] = "paris_erp.sales_team." + ("q_rule" if _dt == "PARIS Commission Rule" else "q_target")
+    has_permission[_dt] = "paris_erp.sales_team.doc_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.sales_team.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# rules and targets keep no Version rows (track_changes 0); any Version row of them is the owner's alone
+for _hk, _fn in ((permission_query_conditions, "paris_erp.sales_team.q_version"), (has_permission, "paris_erp.sales_team.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+# the branch and the login of a salesperson are changed by the owner or whom he allows (SALES-TEAM-SETUP), on every route
+_cur = doc_events.setdefault("Sales Person", {}).get("validate")
+doc_events["Sales Person"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.sales_team.validate_sales_person"]
+before_request.append("paris_erp.sales_team.before_request")
+auth_hooks.append("paris_erp.sales_team.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")

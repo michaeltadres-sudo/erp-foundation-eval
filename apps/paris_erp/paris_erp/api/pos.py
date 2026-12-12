@@ -310,6 +310,10 @@ def bootstrap(pos_profile: str, since: str | None = None):
         codes = frappe.get_all("Item", filters=filters, pluck="name")
     rows = _item_rows(profile, codes)
     shift = _open_shift(profile, required=False)
+    from paris_erp import sales_team
+
+    people = sales_team.pos_people(profile)        # F5 (D-091): the salesperson of each line is picked from this branch's
+
     cfilters = {"disabled": 0}
     if since:
         cfilters["modified"] = [">", since]
@@ -328,11 +332,12 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "cash_move_cap": _cash_move_cap(profile), "is_manager": cint(_is_manager()),
                     "cash_out_shift_limit": _shift_cash_out_limit(profile), "gift_card_max": _gift_card_max(),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
-                    "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company})))},
+                    "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company}))),
+                    "salesperson_required": cint(bool(people))},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
                           for p in profile.payments],
-        "items": rows, "templates": _templates(rows),
+        "items": rows, "templates": _templates(rows), "sales_people": people,
         "customers": [{"customer": c.name, "customer_name": c.customer_name, "mobile": c.paris_mobile,
                        "loyalty_program": c.loyalty_program, "loyalty_points": cint(points.get(c.name) or 0),
                        "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
@@ -608,6 +613,17 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         if bad:
             fail(bad[0], f"discount above the cashier cap: {bad[1]}")
 
+    # F5 (D-091): the salesperson of each line (the invoice's preselected; any line may name another of this branch); online every line of a
+    # branch that has salespeople needs one; a sale posted by sync_offline is never refused for a missing one (logged after posting)
+    from paris_erp import sales_team
+
+    try:
+        people, people_missing = sales_team.line_people(profile, data, lines, from_sync)     # sync_offline only (as AUD-2)
+    except ValueError as e:
+        fail(*e.args)
+    for r, sp in zip(rows, people):
+        r[sales_team.FIELD] = sp
+
     stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
     short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
              if cint(known[c].is_stock_item) and q > stock.get(c, 0.0) + 1e-9]
@@ -718,6 +734,8 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                                 "manager_cap_percent": None if manager_cap in (None, "") else flt(manager_cap)},
                      "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over, "invoice_discount": inv_disc,
                                "discount_amount": amount, "effective_percent": round(amount * 100.0 / list_total, 2) if list_total else 0.0}})
+    if people_missing:
+        sales_team.on_line_people_missing(doc.name, profile, people_missing)
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)
@@ -1088,6 +1106,7 @@ def _submit_return(data, profile, uuid):
     for i in ret.items:
         i.qty = -wanted[i.sales_invoice_item]
         i.warehouse = profile.warehouse        # stock comes back into the receiving branch (D-025 #2)
+        i.paris_sales_person = sold[i.sales_invoice_item].get("paris_sales_person")     # F5 (D-091): deducted from the original line's salesperson
     ret.set_warehouse = profile.warehouse
     ret.pos_profile = profile.name             # the receiving branch's shift and drawer
     ret.is_pos, ret.is_created_using_pos, ret.update_stock = 1, 1, 1
@@ -1594,15 +1613,19 @@ def _review_draft(entry, profile):
         prices = _price_at(profile, codes, when) if when else {}
         current = _prices(profile, codes)
         types = _mode_types(profile)
+        from paris_erp import sales_team
+
+        draft_sp = sales_team.draft_people(profile, entry)        # F5: kept when it is this branch's salesperson
         items = []
-        for x in entry.get("items") or []:
+        for n, x in enumerate(entry.get("items") or []):
             c = cstr(x.get("item_code"))
             price = prices.get(c, current.get(c))
             if price is None or not frappe.db.exists("Item", c):
                 continue
             items.append({"item_code": c, "qty": flt(x.get("qty")) or 1, "price_list_rate": price, "rate": price,
                           "discount_percentage": flt(x.get("discount_percentage")), "warehouse": profile.warehouse,
-                          "paris_line_note": cstr(x.get("note")).strip() or None})
+                          "paris_line_note": cstr(x.get("note")).strip() or None,
+                          "paris_sales_person": draft_sp[n] if n < len(draft_sp) else None})
         if not items:
             frappe.db.rollback(save_point=sp)
             return None

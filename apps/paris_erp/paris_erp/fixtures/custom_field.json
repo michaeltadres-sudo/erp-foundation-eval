@@ -332,5 +332,52 @@
   "no_copy": 1,
   "search_index": 0,
   "description": "Required (a new one each time) to change this customer's credit limits; logged for the owner's daily exceptions report."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Invoice Item-paris_sales_person",
+  "dt": "Sales Invoice Item",
+  "module": "PARIS ERP",
+  "fieldname": "paris_sales_person",
+  "fieldtype": "Link",
+  "options": "Sales Person",
+  "label": "Salesperson (PARIS)",
+  "insert_after": "paris_line_note",
+  "read_only": 1,
+  "no_copy": 0,
+  "search_index": 1,
+  "in_list_view": 0,
+  "description": "F5 (D-091): who sold this line; set by the PARIS cashier screen only (preselected from the invoice, changeable per line); never changed after submit."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Person-paris_branch",
+  "dt": "Sales Person",
+  "module": "PARIS ERP",
+  "fieldname": "paris_branch",
+  "fieldtype": "Link",
+  "options": "Warehouse",
+  "label": "Branch (PARIS)",
+  "insert_after": "employee",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 1,
+  "in_standard_filter": 1,
+  "description": "F5: the branch (warehouse) whose cashier screen lists this salesperson. Changed only by the owner or whom he allows (SALES-TEAM-SETUP)."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Sales Person-paris_user",
+  "dt": "Sales Person",
+  "module": "PARIS ERP",
+  "fieldname": "paris_user",
+  "fieldtype": "Link",
+  "options": "User",
+  "label": "Login of this salesperson (PARIS)",
+  "insert_after": "paris_branch",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 1,
+  "description": "F5: optional; this login sees this salesperson's own numbers only. Changed only by the owner or whom he allows (SALES-TEAM-SETUP)."
  }
 ]
