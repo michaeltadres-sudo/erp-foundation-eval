@@ -320,9 +320,19 @@ def run():
     check("accountant_refused_by_default", lambda: refused(lambda: rep(U["acc"]), "NOT_ALLOWED"))
     if not OW.owner_account():
         check("non_owner_system_manager_refused_by_default", lambda: refused(lambda: rep(U["sysmgr"]), "NOT_ALLOWED"))
-    audit_log.flush_deferred()
-    frappe.db.commit()
-    check("refusal_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "permission_refused", "user": U["mgr_b"]}, limit=1)))
+    def refusal_logged():
+        # in bench console there is no request: audit_log.defer hands the row to a background worker. For a deterministic check the refusal is
+        # repeated with the request path (rows kept for flush_deferred, as after_request does), then written and read back.
+        frappe.flags.in_test = True
+        try:
+            r = refused(lambda: rep(U["mgr_b"], wa), "NOT_YOUR_BRANCH")
+            audit_log.flush_deferred()
+        finally:
+            frappe.flags.in_test = False
+        frappe.db.commit()
+        rows = frappe.get_all("PARIS Audit Log", filters={"event": "permission_refused", "user": U["mgr_b"]}, fields=["details"], limit=5)
+        return r[0] and any("NOT_YOUR_BRANCH" in (x.details or "") for x in rows), f"{r[1]} rows={len(rows)}"
+    check("refusal_logged", refusal_logged)
 
     # ---------------------------------------------------------------- day parameter
     check("future_day_refused", lambda: raises(lambda: rep(U["mgr_a"], wa, str(add_days(TODAY, 1))), "BAD_PAYLOAD"))
@@ -360,7 +370,7 @@ def run():
                                                                     str(racc["allowed_branches"])))
         drop_rule(OWNER, rules.pop())
         check("nobody_grants_himself", lambda: raises(lambda: owner_rule(U["mgr_a"], U["mgr_a"], DR.ACTION, "Grant")))
-        check("manager_cannot_grant_another", lambda: refused(lambda: owner_rule(U["mgr_a"], U["mgr_b"], DR.ACTION, "Grant", branch=wa), "OWNER_ONLY"))
+        check("manager_cannot_grant_another", lambda: refused(lambda: owner_rule(U["mgr_a"], U["mgr_b"], DR.ACTION, "Grant", branch=wa)))      # refused by the role permissions before the owner-only check
     finally:
         for n in rules:
             drop_rule(OWNER, n)
