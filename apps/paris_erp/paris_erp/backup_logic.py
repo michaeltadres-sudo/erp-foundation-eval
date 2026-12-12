@@ -303,6 +303,12 @@ def is_newest(success_rows, name, sha256):
     return bool(n and sha256 and n["backup_name"] == name and n.get("sha256") == sha256)
 
 
+def is_newest_name(success_rows, name):
+    """`name` is the name of the newest recorded (Success) backup."""
+    n = newest_success(success_rows)
+    return bool(n and n["backup_name"] == name)
+
+
 def newest_problem(success_rows, target_names, size_of):
     """None if the newest recorded backup is on the target (both objects, same size), else a sentence. `size_of(name)` gives the object size."""
     n = newest_success(success_rows)

@@ -175,6 +175,11 @@ try:
     old_name = base_name + "20200101-000000"
     for ext in (".enc", ".json"):
         shutil.copyfile(os.path.join(target_dir, name + ext), os.path.join(target_dir, old_name + ext))
+    # R1 (RB1 round 2): make the older backup pass the manifest check (its own name, size and checksum), so only the N1 rule can stop it
+    _enc_old = os.path.join(target_dir, old_name + ".enc")
+    _m = json.load(open(os.path.join(target_dir, old_name + ".json")))
+    open(os.path.join(target_dir, old_name + ".json"), "w").write(L.manifest(old_name, _m.get("created"), os.path.getsize(_enc_old), L.sha256_file(_enc_old), _m.get("parts", []), _m.get("site")))
+    check("N1_fixture_older_backup_passes_the_manifest_check", L.verify_manifest(_enc_old, open(os.path.join(target_dir, old_name + ".json")).read(), old_name))
     old_row = B._row("Backup", "Running", old_name)
     B._finish(old_row, "Success", size=os.path.getsize(os.path.join(target_dir, name + ".enc")), sha256=L.sha256_file(os.path.join(target_dir, name + ".enc")), target="Local")
     frappe.db.sql("update `tabPARIS Backup Run` set finished_at = %s where name = %s", ("2020-01-01 02:00:00", old_row.name))

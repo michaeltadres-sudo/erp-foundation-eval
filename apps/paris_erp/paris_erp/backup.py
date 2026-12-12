@@ -524,6 +524,7 @@ class BenchDrillRunner:
             finally:
                 shutil.rmtree(arch, ignore_errors=True)
                 shutil.rmtree(os.path.join(self.bench, "archived", "sites", self.site), ignore_errors=True)
+                shutil.rmtree(os.path.join(self.bench, "sites", self.site), ignore_errors=True)  # r3: if drop-site failed, the restored site (with the encryption key) must not stay
 
 
 def _secret_ok():
@@ -554,6 +555,8 @@ def drill_probe(pw=None):
 def run_drill(runner=None, target=None):
     """Restore the latest backup into a throwaway site and run the short check; records PASS / FAIL (PARIS Backup Run kind Drill) and alerts on FAIL."""
     s = settings()
+    if frappe.db.exists(RUN, {"kind": "Backup", "status": "Running"}):
+        return None  # r1: a backup upload is still running; the drill would see a file with no Success row yet
     run = _row("Drill", "Running")
     frappe.db.commit()  # nosemgrep
     tmp = tempfile.mkdtemp(prefix="paris-drill-")
@@ -565,6 +568,10 @@ def run_drill(runner=None, target=None):
         if not items:
             raise RuntimeError("there is no backup to restore")
         name = items[-1][0]
+        # N1 (first, before any download): the newest RECORDED backup must be on the target, whole. Otherwise someone deleted or damaged it, and an older file must not stand in for it.
+        missing = L.newest_problem(success_rows(), set(target.names()), target.size)
+        if missing or not L.is_newest_name(success_rows(), name):
+            raise RuntimeError("the newest backup is missing or changed on the storage target: " + (missing or "the newest recorded backup is not the newest file there"))
         enc, man = os.path.join(tmp, name + ".enc"), os.path.join(tmp, name + ".json")
         target.get(name + ".enc", enc)
         target.get(name + ".json", man)
@@ -645,7 +652,8 @@ def check_late(now=None):
         names = set(tgt.names())
         miss = L.newest_problem(success_rows(), names, tgt.size)
     except Exception as exc:  # noqa: BLE001
-        miss = f"the storage target cannot be read: {cstr(exc)[:120]}"
+        miss = "the storage target cannot be read"
+        frappe.log_error(title="PARIS backup check: target unreadable", message=cstr(exc)[:300])
     if miss:
         problems.append("backup_missing")
         alert("Backup check: " + miss, dedupe="backup_missing")

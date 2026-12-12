@@ -308,3 +308,10 @@ def test_N1_newest_missing_or_changed_on_the_target_is_found():
     assert L.newest_problem(rows, ["n1.enc"], lambda n: 6)             # manifest gone
     assert L.newest_problem(rows, ["n1.enc", "n1.json"], lambda n: 7)  # size changed
     assert L.newest_problem([], [], lambda n: 0) is None               # nothing recorded yet
+
+
+def test_RB1r3_is_newest_name_only_for_the_newest_recorded_backup():
+    rows = [{"backup_name": "paris-s-20261201-020000", "sha256": "aa", "size": 1, "finished_at": "2026-12-01"}, {"backup_name": "paris-s-20261202-020000", "sha256": "bb", "size": 1, "finished_at": "2026-12-02"}]
+    assert L.is_newest_name(rows, "paris-s-20261202-020000")
+    assert not L.is_newest_name(rows, "paris-s-20261201-020000")
+    assert not L.is_newest_name([], "x")
