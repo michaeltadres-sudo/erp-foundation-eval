@@ -35,7 +35,12 @@
   "pitr_section",
   "binlog_enabled",
   "binlog_ship_minutes",
-  "binlog_keep_days"
+  "binlog_keep_days",
+  "replica_section",
+  "replica_enabled",
+  "replica_policy",
+  "replica_lag_alert_seconds",
+  "replica_slow_ms"
  ],
  "fields": [
   {
@@ -222,11 +227,42 @@
    "fieldtype": "Int",
    "label": "Point-in-time window (days, extended back to a full backup)",
    "default": "14"
+  },
+  {
+   "fieldname": "replica_section",
+   "fieldtype": "Section Break",
+   "label": "Standby server (B4, D-105/D-106/D-107)"
+  },
+  {
+   "fieldname": "replica_enabled",
+   "fieldtype": "Check",
+   "label": "Standby server is in use (monitor it and apply the policy at every sale)",
+   "default": "0"
+  },
+  {
+   "fieldname": "replica_policy",
+   "fieldtype": "Select",
+   "label": "When the standby is down or slow",
+   "options": "degrade\nstrict",
+   "default": "degrade",
+   "description": "degrade (D-107 default): keep selling, alert the owner at once, mark the period 'not protected'. strict: stop selling until the standby is back."
+  },
+  {
+   "fieldname": "replica_lag_alert_seconds",
+   "fieldtype": "Int",
+   "label": "Alert when the standby is behind by more than (seconds)",
+   "default": "60"
+  },
+  {
+   "fieldname": "replica_slow_ms",
+   "fieldtype": "Int",
+   "label": "degrade: wait for the standby at most (milliseconds) per sale",
+   "default": "2000"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-12 12:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Backup Settings",

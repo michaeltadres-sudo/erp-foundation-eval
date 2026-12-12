@@ -1032,7 +1032,18 @@ def status_card():
             "late": bool(s["enabled"] and L.is_late(b[0].finished_at if b else None, now)),
             "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL", "error": d[0].error} if d else None),
             "retention": [s["keep_daily"], s["keep_weekly"], s["keep_monthly"]], "interval_hours": s["interval_hours"], "after_last_shift": s["after_last_shift"],
-            "second": second_card(s), "pitr": _pitr_card()}
+            "second": second_card(s), "pitr": _pitr_card(), "standby": _standby_card()}
+
+
+def _standby_card():
+    """B4 (D-107): the standby block, incl. 'not protected since' (owner home)."""
+    try:
+        from paris_erp import replica
+
+        return replica.status_block()
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS backup card: standby", message=safe(exc))
+        return None
 
 
 def _pitr_card():
