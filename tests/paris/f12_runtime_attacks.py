@@ -491,7 +491,8 @@ def run():
         # known limit (docs/features/F12.md): a grant does not give a person without one of the doctype's roles the expense screen itself
         check("grant_to_role_less_cashier_still_refused", lambda: refused(lambda: rec(U["cashier"], branch=wa, category=NONE, amount=15)))
         frappe.db.rollback()
-        check("rule_by_non_owner_refused", lambda: refused(lambda: owner_rule(U["acc"], U["mgr_a"], "EXP-APPROVE", "Grant"), "OWNER_ONLY"))
+        check("rule_by_accountant_refused", lambda: refused(lambda: owner_rule(U["acc"], U["mgr_a"], "EXP-APPROVE", "Grant")))
+        check("rule_by_non_owner_system_manager_refused", lambda: refused(lambda: owner_rule(U["sysmgr"], U["mgr_a"], "EXP-APPROVE", "Grant"), "OWNER_ONLY"))
     finally:
         for n in rules:
             try:
