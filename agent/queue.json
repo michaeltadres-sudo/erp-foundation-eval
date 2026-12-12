@@ -1855,7 +1855,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-086 FIXED OBLIGATIONS REMINDERS. Register recurring obligations and documents with due/expiry dates: shop rents, electricity/water, social insurance, taxes paid via the accountant (reminder only), lease contracts, licences, commercial registry, insurance policies, subscriptions. Reminders N days before (owner setting) in the alerts and queued WhatsApp to the owner; mark paid/renewed with the payment link; feeds the cash flow forecast (F26) if present. Owner-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
