@@ -527,11 +527,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.3355,
    "phase": 1,
-   "task": "Backup B1 round 3 fix (Claude allowed a third round, 12 Dec). Read docs/reviews/RB1_r1_r2.md on this branch: CI is red at HEAD because N1_drill_FAILS_and_alerts_when_the_newest_backup_was_deleted_from_the_target=FAIL. Fix the CODE so the restore drill really fails and raises the owner alert when the newest backup is missing or tampered on the target, never weakening the check; fix every other open item in that review. Make paris-features green on the branch head (gh run list -b paris-f-backup). Update docs/AGENT_STATUS.md."
+   "task": "Backup B1 round 3 fix (Claude allowed a third round, 12 Dec). Read docs/reviews/RB1_r1_r2.md on this branch: CI is red at HEAD because N1_drill_FAILS_and_alerts_when_the_newest_backup_was_deleted_from_the_target=FAIL. Fix the CODE so the restore drill really fails and raises the owner alert when the newest backup is missing or tampered on the target, never weakening the check; fix every other open item in that review. Make paris-features green on the branch head (gh run list -b paris-f-backup). Update docs/AGENT_STATUS.md.",
+   "last_run": "2026-12-12T00:13:12Z"
   },
   {
    "id": "RXB1_3",
