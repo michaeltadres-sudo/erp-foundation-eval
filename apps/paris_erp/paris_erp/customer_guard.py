@@ -148,3 +148,30 @@ def sales_invoice_permission(doc, ptype=None, user=None, **kwargs):
     if doc.get("owner") != user:
         return False
     return any(s.pos_profile == doc.get("pos_profile") and str(doc.get("creation") or "") >= str(s.period_start_date) for s in _open_shifts(user))
+
+
+# ---- X4_3 (R4r1 K5): ERPNext's whitelisted get_loyalty_details has no permission check, so called in-process it returned another customer's points.
+# Wrapped here (no ERPNext file is changed): a till user outside the cashier API gets it only for the walk-in or a customer he looked up.
+def install_loyalty_guard():
+    try:
+        import functools
+
+        from erpnext.accounts.doctype.loyalty_program import loyalty_program as LPM
+    except Exception:  # noqa: BLE001
+        return
+    orig = getattr(LPM, "get_loyalty_details", None)
+    if orig is None or getattr(orig, "_paris_guarded", False):
+        return
+
+    @functools.wraps(orig)
+    def guarded(*args, **kwargs):
+        from paris_erp.pos_guard import in_cashier_api
+
+        customer = kwargs.get("customer") or (args[0] if args else None)
+        user = frappe.session.user
+        if not in_cashier_api() and is_till_user(user) and customer and not (is_granted(customer, user) or customer in walk_in_customers(user)):
+            frappe.throw("Not permitted", frappe.PermissionError)
+        return orig(*args, **kwargs)
+
+    guarded._paris_guarded = True
+    LPM.get_loyalty_details = guarded

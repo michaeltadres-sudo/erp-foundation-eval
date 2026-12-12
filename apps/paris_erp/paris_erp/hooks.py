@@ -148,6 +148,12 @@ has_permission["Customer"] = "paris_erp.customer_guard.has_permission"
 # R4r1 N1: the same rule for the Contact of a customer (mobile numbers)
 permission_query_conditions["Contact"] = "paris_erp.customer_guard.contact_query_conditions"
 has_permission["Contact"] = "paris_erp.customer_guard.contact_has_permission"
+try:       # X4_3 (R4r1 K5): guard ERPNext's get_loyalty_details in-process (import side effect, once per process)
+    from paris_erp.customer_guard import install_loyalty_guard
+
+    install_loyalty_guard()
+except Exception:  # noqa: BLE001
+    pass
 # D-098: a cashier reads only the Sales Invoices of his own open shift (list, REST, document); returns start from the full invoice number
 has_permission["Sales Invoice"] = "paris_erp.customer_guard.sales_invoice_permission"
 

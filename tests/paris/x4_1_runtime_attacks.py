@@ -190,6 +190,8 @@ if F.get("ok"):
             prof.append("applicable_for_users", {"user": email2, "default": 0})
             prof.flags.ignore_mandatory = True     # X4_3 N4: Document.save has no ignore_mandatory argument (TypeError); the flag is the right way
             prof.save(ignore_permissions=True)
+            # X4_3: ERPNext allows one open shift per profile and the open one is cashier 1's; hand it to cashier 2 (fixture only), else the refusal is NO_OPEN_SHIFT
+            frappe.db.set_value("POS Opening Entry", {"pos_profile": P1, "status": "Open", "docstatus": 1}, "user", email2)
             frappe.db.commit()
             t2 = requests.Session()
             t2.headers["Host"] = "frontend"

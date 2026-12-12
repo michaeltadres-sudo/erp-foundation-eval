@@ -140,3 +140,8 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - No bench in this environment: nothing was run at runtime by me; CI is the proof. Possible fallout: old audit_pos / pos_api_test steps where a cashier reads an earlier shift's invoice outside the API.
 - Mobile on an own-shift invoice document is not masked (only customers he already knows appear there); a global field mask would need permlevel changes (not done).
 - D-097: per-person capability for the lookup/return rule still with the owner.
+
+## X4_3 follow-up after CI run 48906043633 (paris-erp 48906045977 and paris-pos-api 48906048721 green; paris-features red on two lines)
+- Red: r4r1 K5 (in-process `get_loyalty_details`) -> fixed in code (not the check): `customer_guard.install_loyalty_guard` wraps the ERPNext function in-process (no core file changed).
+- Red: x41 X41_H1 now runs (N4 fixed) but hit NO_OPEN_SHIFT: fixture hands the open shift to the second cashier (reason: one open shift per profile). Check unchanged.
+- x43, r4r2 I1-I4/I_H, x4r12 C6 were green in that run.
