@@ -185,3 +185,7 @@
 	.rc-total { font-weight: bold; font-size: 13px; }
 	.rc-foot { text-align: center; margin-top: 6px; }
 }
+/* F37: manager approval toggle and box */
+.pp-np-approval { grid-column: 1 / -1; padding: 6px; border: 1px dashed #b45309; background: #fff7ed; border-radius: 6px; }
+.pp-np-approval.active { background: #b45309; color: #fff; }
+.pp-approval input, .pp-approval select { min-width: 0; flex: 1; }

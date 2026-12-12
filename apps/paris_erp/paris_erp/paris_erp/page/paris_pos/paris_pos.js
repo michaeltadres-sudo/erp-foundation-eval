@@ -26,6 +26,15 @@
 		ITEM_NOT_FOUND: "لم يتم العثور على صنف بهذا الباركود أو الكود.",
 		NO_PRICE: "الصنف ليس له سعر في قائمة أسعار الفرع.",
 		DISCOUNT_OVER_LIMIT: "الخصم أكبر من الحد المسموح ({max}%).",
+		// F37 (D-091): approval above the cap, the price floor, the owner's reasons
+		DISCOUNT_BELOW_FLOOR: "الخصم ينزل بسعر القطعة تحت الحد الأدنى الذي حدده المالك: يحتاج موافقة المالك.",
+		DISCOUNT_NOT_ALLOWED: "غير مسموح لك بإعطاء خصم (يمكن للمالك السماح).",
+		APPROVAL_NEEDED: "الخصم أعلى من حدك: اطلب موافقة المدير (الرقم السري للمدير وسبب من القائمة).",
+		PIN_INVALID: "الرقم السري للمدير غير صحيح.",
+		PIN_LOCKED: "تم إيقاف الرقم السري لهذا المدير مؤقتًا بعد محاولات خاطئة. انتظر 15 دقيقة أو اطلب موافقة من صندوق الموافقات.",
+		APPROVAL_SELF: "لا يوافق أحد على خصمه بنفسه: مدير آخر أو المالك.",
+		APPROVER_CAP: "الخصم أعلى من حد المدير أيضًا: يحتاج موافقة المالك.",
+		NOT_YOUR_BRANCH: "هذا المدير ليس مدير هذا الفرع.",
 		PRICE_ABOVE_LIST: "لا يمكن جعل السعر أعلى من سعر القائمة.",
 		CREDIT_NOT_ALLOWED: "البيع الآجل غير مسموح في نقطة البيع هذه.",
 		CREDIT_PHONE_REQUIRED: "البيع الآجل يحتاج اسم العميل ورقم موبايل صحيح. اختر العميل أولاً.",
@@ -206,6 +215,7 @@
 	// the caller's own cap: cashier or PARIS Branch Manager (owner decision 2)
 	const maxDisc = () => {
 		const p = (S.boot && S.boot.profile) || {};
+		if (S.carts && cart() && cart().mgr) return 100;      // F37: above my cap with a manager's approval (checked by the server)
 		return Number((p.max_discount_percent_for_me != null ? p.max_discount_percent_for_me : p.max_discount_percent) || 0);
 	};
 	// D-029 #1: the cashier cap of this POS Profile; a discount above it (a manager's) needs a written reason
@@ -420,14 +430,14 @@
 			net = 0,
 			qty = 0;
 		c.lines.forEach((l) => {
-			const rate = r2(l.price * (1 - (l.disc || 0) / 100));
+			const rate = l.discAmt ? r2(Math.max(0, l.price - l.discAmt)) : r2(l.price * (1 - (l.disc || 0) / 100));
 			l.amount = r2(rate * l.qty);
 			list += l.price * l.qty;
 			net += l.amount;
 			qty += l.qty;
 		});
 		net = r2(net);
-		const discAmt = r2((net * (c.invDisc || 0)) / 100);
+		const discAmt = c.invAmt ? r2(Math.min(c.invAmt, net)) : r2((net * (c.invDisc || 0)) / 100);
 		const grand = r2(net - discAmt);
 		return { list: r2(list), net, discAmt, grand, payable: payable(grand), qty };
 	}
@@ -575,6 +585,9 @@
       <button class="pp-np-mode" data-mode="disc">خصم %</button>
       <button class="pp-np-mode" data-mode="price">السعر</button>
       <button class="pp-np-mode" data-mode="inv_disc">خصم الفاتورة %</button>
+      <button class="pp-np-mode" data-mode="disc_amt">خصم مبلغ للقطعة</button>
+      <button class="pp-np-mode" data-mode="inv_amt">خصم الفاتورة مبلغ</button>
+      <button class="pp-np-approval" id="pp-np-approval">بموافقة المدير</button>
     </div>
     <div class="pp-np-display" id="pp-np-display"></div>
     <div class="pp-np-keys">
@@ -693,7 +706,7 @@
 						return `<div class="pp-line ${S.sel === l.item_code ? "sel" : ""}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" ${l.note ? `data-note="${esc(l.note)}"` : ""}>
   <div class="pp-lpic">${picture(it.image, it.template || l.item_code)}</div>
   <div class="pp-linfo"><div class="pp-lname">${esc(l.item_code)}</div><div class="pp-lattr">${esc(attrText(it))}${l.note ? ` — <i>${esc(l.note)}</i>` : ""}</div></div>
-  <div class="pp-lnums"><span class="pp-qty">${fmt(l.qty)} ×</span> <span>${fmt(l.price)}</span>${l.disc ? ` <span class="pp-disc">-${fmt(l.disc)}%</span>` : ""}</div>
+  <div class="pp-lnums"><span class="pp-qty">${fmt(l.qty)} ×</span> <span>${fmt(l.price)}</span>${l.disc ? ` <span class="pp-disc">-${fmt(l.disc)}%</span>` : ""}${l.discAmt ? ` <span class="pp-disc">-${fmt(l.discAmt)}</span>` : ""}</div>
   <div class="pp-amount">${fmt(l.amount)}</div>
   <button class="pp-line-note-btn" title="ملاحظة">✎</button></div>`;
 					})
@@ -702,7 +715,7 @@
 		document.getElementById("pp-totals").innerHTML = `
 <div><span>عدد القطع</span><b>${fmt(t.qty)}</b></div>
 <div><span>قبل الخصم</span><b>${fmt(t.list)}</b></div>
-${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-${fmt(t.discAmt)}</b></div>` : ""}
+${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-${fmt(t.discAmt)}</b></div>` : ""}${c.invAmt ? `<div><span>خصم الفاتورة</span><b>-${fmt(t.discAmt)}</b></div>` : ""}
 <div class="pp-grand"><span>الإجمالي</span><b id="pp-total" data-value="${t.payable}">${fmt(t.payable)}</b></div>`;
 		const note = document.getElementById("pp-inv-note");
 		if (document.activeElement !== note) note.value = c.note || "";
@@ -714,9 +727,13 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		S.root.querySelectorAll(".pp-np-mode").forEach((b) => b.classList.toggle("active", b.dataset.mode === S.np.mode));
 		const c = cart();
 		const l = c && c.lines.find((x) => x.item_code === S.sel);
-		const labels = { qty: "الكمية", disc: "خصم %", price: "السعر", inv_disc: "خصم الفاتورة %" };
+		const labels = { qty: "الكمية", disc: "خصم %", price: "السعر", inv_disc: "خصم الفاتورة %", disc_amt: "خصم مبلغ للقطعة", inv_amt: "خصم الفاتورة مبلغ" };
+		const ab = document.getElementById("pp-np-approval");
+		if (ab) ab.classList.toggle("active", !!(c && c.mgr));
 		let cur = "";
 		if (S.np.mode === "inv_disc") cur = fmt(c ? c.invDisc : 0);
+		else if (S.np.mode === "inv_amt") cur = fmt(c ? c.invAmt || 0 : 0);
+		else if (l && S.np.mode === "disc_amt") cur = fmt(l.discAmt || 0);
 		else if (l) cur = S.np.mode === "qty" ? fmt(l.qty) : S.np.mode === "disc" ? fmt(l.disc || 0) : fmt(r2(l.price * (1 - (l.disc || 0) / 100)));
 		document.getElementById("pp-np-display").innerHTML = `<span>${labels[S.np.mode]}${l ? " — " + esc(l.item_code) : ""}</span><b>${esc(S.np.buf || cur || "—")}</b>`;
 	}
@@ -938,11 +955,15 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		const c = cart();
 		const l = c.lines.find((x) => x.item_code === S.sel);
 		if (S.np.mode === "inv_disc") S.np.start = c.invDisc || 0;
+		else if (S.np.mode === "inv_amt") S.np.start = c.invAmt || 0;
+		else if (l && S.np.mode === "disc_amt") S.np.start = l.discAmt || 0;
 		else if (l) S.np.start = S.np.mode === "qty" ? l.qty : l.disc || 0;
 		S.np.buf = "";
 	}
 	function npRevert(l, c) {
 		if (S.np.mode === "inv_disc") c.invDisc = S.np.start || 0;
+		else if (S.np.mode === "inv_amt") c.invAmt = S.np.start || 0;
+		else if (S.np.mode === "disc_amt") l.discAmt = S.np.start || 0;
 		else if (S.np.mode === "qty") l.qty = S.np.start || l.qty;
 		else l.disc = S.np.start || 0;
 		S.np.buf = "";
@@ -957,7 +978,7 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			npStart();
 			return renderCart();
 		}
-		if (S.np.mode !== "inv_disc" && !l) return showMsg("SELECT_LINE");
+		if (S.np.mode !== "inv_disc" && S.np.mode !== "inv_amt" && !l) return showMsg("SELECT_LINE");
 		if (key === "C") {
 			npStart();
 			return renderNp();
@@ -986,6 +1007,16 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 				return renderCart();
 			}
 			l.disc = r2(v);
+			l.discAmt = 0;
+		} else if (S.np.mode === "disc_amt") {
+			// F37: a fixed amount off each piece; the client checks it against my % cap, the server against every cap and the floor
+			if (v > l.price + 1e-9 || (l.price && (v * 100) / l.price > max + 1e-9)) {
+				npRevert(l, c);
+				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)} > ${fmt(r2((l.price * max) / 100))}`);
+				return renderCart();
+			}
+			l.discAmt = r2(v);
+			l.disc = 0;
 		} else if (S.np.mode === "price") {
 			if (v > l.price + 1e-9) {
 				npRevert(l, c);
@@ -1003,6 +1034,7 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 				return renderNp();
 			}
 			l.disc = d;
+			l.discAmt = 0;
 		} else if (S.np.mode === "inv_disc") {
 			if (v > max + 1e-9) {
 				npRevert(l, c);
@@ -1010,6 +1042,16 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 				return renderCart();
 			}
 			c.invDisc = r2(v);
+			c.invAmt = 0;
+		} else if (S.np.mode === "inv_amt") {
+			const net = cartTotals(c).net;
+			if (v > net + 1e-9 || (net && (v * 100) / net > max + 1e-9)) {
+				npRevert(l, c);
+				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)} > ${fmt(r2((net * max) / 100))}`);
+				return renderCart();
+			}
+			c.invAmt = r2(v);
+			c.invDisc = 0;
 		}
 		renderCart();
 	}
@@ -1244,7 +1286,16 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
   <div id="pp-redeem-offline-note" class="pp-note-off pp-hidden">${esc(REDEEM_OFFLINE_NOTE)}</div>
   <label class="pp-wa"><input type="checkbox" id="pp-pay-whatsapp"> إرسال الفاتورة على واتساب</label>
   ${
-		aboveCashierCap(c, t)
+		c.mgr
+			? `<div class="pp-payrow pp-approval"><span>موافقة المدير</span><input id="pp-appr-user" placeholder="بريد المدير" autocomplete="off"><input id="pp-appr-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="الرقم السري"><select id="pp-appr-reason"><option value="">سبب الخصم…</option>${(
+					((S.boot.profile || {}).discounts || {}).reasons || []
+			  )
+					.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`)
+					.join("")}</select></div>`
+			: ""
+  }
+  ${
+		aboveCashierCap(c, t) && !c.mgr
 			? `<label class="pp-payrow pp-discreason"><span>سبب الخصم (أعلى من حد الكاشير ${fmt(cashierCap())}%)</span><textarea id="pp-disc-reason" rows="2" maxlength="500" placeholder="مثال: آخر قطعة وبها عيب بسيط"></textarea></label>`
 			: ""
   }
@@ -1314,8 +1365,13 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			client_uuid: c.uuid,
 			pos_profile: S.profile,
 			offline: offline ? 1 : 0,
-			items: c.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, discount_percentage: l.disc || 0, note: l.note || "", price: l.price })),
-			discount_percentage: c.invDisc || 0,
+			items: c.lines.map((l) => {
+				const x = { item_code: l.item_code, qty: l.qty, discount_percentage: l.discAmt ? 0 : l.disc || 0, note: l.note || "", price: l.price };
+				if (l.discAmt) x.discount_amount = l.discAmt;
+				return x;
+			}),
+			discount_percentage: c.invAmt ? 0 : c.invDisc || 0,
+			discount_amount: c.invAmt || 0,
 			note: (c.note || "").trim(),
 			payments: pays,
 			redeem_loyalty_points: offline ? 0 : s.pts || 0,
@@ -1324,6 +1380,14 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		};
 		const dr = document.getElementById("pp-disc-reason");
 		if (dr && dr.value.trim()) p.discount_reason = dr.value.trim();
+		if (c.mgr && !offline) {
+			// F37: the manager types his own PIN at the till; it is sent once with this sale and never kept on the device
+			const au = document.getElementById("pp-appr-user"),
+				ap = document.getElementById("pp-appr-pin"),
+				ar = document.getElementById("pp-appr-reason");
+			if (au && ap && au.value.trim() && ap.value) p.approval_pin = { user: au.value.trim(), pin: ap.value };
+			if (ar && ar.value) p.discount_reason_code = ar.value;
+		}
 		if (c.customer) {
 			if (c.customer.customer) p.customer = c.customer.customer;
 			p.customer_name = c.customer.customer_name;
@@ -1340,7 +1404,14 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		const bad = c.lines.find((l) => (l.disc || 0) > max + 1e-9) || (c.invDisc || 0) > max + 1e-9;
 		const eff = t.list ? ((t.list - t.grand) * 100) / t.list : 0;
 		if (bad || eff > max + 0.01) return { code: "DISCOUNT_OVER_LIMIT", detail: `${fmt(eff)}% > ${fmt(max)}%` };
-		if (aboveCashierCap(c, t)) {
+		if (c.mgr) {
+			// F37: approvals are online only (an offline sale above the cap goes to review on sync)
+			if (offline) return { code: "APPROVAL_NEEDED", detail: "offline" };
+			const au = document.getElementById("pp-appr-user"),
+				ap = document.getElementById("pp-appr-pin"),
+				ar = document.getElementById("pp-appr-reason");
+			if (!au || !au.value.trim() || !ap || !ap.value || !ar || !ar.value) return { code: "APPROVAL_NEEDED" };
+		} else if (aboveCashierCap(c, t)) {
 			// the server judges the reason (D-029 #1); here only that one was written
 			const dr = document.getElementById("pp-disc-reason");
 			if (!dr || dr.value.trim().length < 10) return { code: "DISCOUNT_REASON_REQUIRED", detail: `${fmt(eff)}% > ${fmt(cashierCap())}%` };
@@ -1434,6 +1505,7 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			lines: c.lines.map((l) => ({ ...l, attrs: attrText(S.items.get(l.item_code)) })),
 			totals: s.t,
 			invDisc: c.invDisc,
+			invAmt: c.invAmt || 0,
 			payments: s.pays.filter((p) => p.amount > 0),
 			gift: s.gcCode && s.gcAmt ? s.gcAmt : 0,
 			loyalty: s.loyAmt,
@@ -1523,12 +1595,12 @@ ${rc.customer_name || rc.customer_phone ? `<div class="rc-cust">العميل: ${
 <table class="rc-lines">${rc.lines
 			.map(
 				(l) =>
-					`<tr><td>${esc(l.item_code)}<br><small>${esc(l.attrs)}${l.note ? " — " + esc(l.note) : ""}</small></td><td>${fmt(l.qty)}×${fmt(r2(l.price * (1 - (l.disc || 0) / 100)))}${
-						l.disc ? `<br><small>خصم ${fmt(l.disc)}%</small>` : ""
+					`<tr><td>${esc(l.item_code)}<br><small>${esc(l.attrs)}${l.note ? " — " + esc(l.note) : ""}</small></td><td>${fmt(l.qty)}×${fmt(l.discAmt ? r2(l.price - l.discAmt) : r2(l.price * (1 - (l.disc || 0) / 100)))}${
+						l.disc ? `<br><small>خصم ${fmt(l.disc)}%</small>` : l.discAmt ? `<br><small>خصم ${fmt(l.discAmt)}</small>` : ""
 					}</td><td>${fmt(l.amount)}</td></tr>`
 			)
 			.join("")}</table>
-${rc.invDisc ? `<div class="rc-row"><span>خصم الفاتورة ${fmt(rc.invDisc)}%</span><span>-${fmt(rc.totals.discAmt)}</span></div>` : ""}
+${rc.invDisc || rc.invAmt ? `<div class="rc-row"><span>خصم الفاتورة${rc.invDisc ? " " + fmt(rc.invDisc) + "%" : ""}</span><span>-${fmt(rc.totals.discAmt)}</span></div>` : ""}
 <div class="rc-row rc-total"><span>الإجمالي</span><span>${fmt(rc.total)}</span></div>
 ${rc.payments.map((p) => `<div class="rc-row"><span>${esc(p.mode_of_payment)}</span><span>${fmt(p.amount)}</span></div>`).join("")}
 ${rc.gift ? `<div class="rc-row"><span>كارت هدية</span><span>${fmt(rc.gift)}</span></div>` : ""}
@@ -2086,6 +2158,12 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			if (line) {
 				S.sel = line.dataset.item;
 				npStart();
+				return renderCart();
+			}
+			if (t.closest("#pp-np-approval")) {
+				const cc = cart();
+				cc.mgr = !cc.mgr;           // F37: discounts above my cap, sent with a manager's PIN and a reason from the owner's list
+				if (cc.mgr) showMsg("APPROVAL_NEEDED");
 				return renderCart();
 			}
 			const mode = t.closest(".pp-np-mode");

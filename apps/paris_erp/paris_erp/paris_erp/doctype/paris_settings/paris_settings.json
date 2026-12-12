@@ -13,6 +13,7 @@
   "setup_load_mode_days",
   "setup_load_mode_expires",
   "mutual_approval_window_days",
+  "discount_floor_cost_percent",
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
@@ -80,6 +81,14 @@
    "permlevel": 1,
    "default": "7",
    "description": "Review 8 R8-6: the owner's report shows two people who approved each other's requests within this many days (default 7, a rolling window ending on the report's day). Only approvals count, not rejections. Changing this needs a reason like any limit."
+  },
+  {
+   "fieldname": "discount_floor_cost_percent",
+   "fieldtype": "Percent",
+   "label": "Discount floor (% of cost)",
+   "default": "100",
+   "permlevel": 1,
+   "description": "F37 (D-091): no discount may bring a piece's net price below this percentage of its cost (the branch's valuation rate) without the owner's approval (or a person he allows: DISC-FLOOR-APPROVE). 100 = the cost itself; 0 = no floor. The cashier never sees the cost: a sale below it is refused with DISCOUNT_BELOW_FLOOR only. Only the owner account changes it, with a reason like any limit."
   },
   {
    "fieldname": "owner_account",

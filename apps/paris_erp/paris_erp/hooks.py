@@ -241,3 +241,21 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F37 (D-091, D-097): POS discounts (paris_erp.discounts, docs/features/F37.md). Approvals and PINs are read through these hooks only and written by
+# the discount actions only; the reasons list is the owner's. Administrator skips has_permission hooks: discounts.before_request / after_auth guard
+# his routes (D-036). Shared keys are APPENDED to (F5 / F10 add theirs the same way).
+permission_query_conditions["PARIS Discount Approval"] = "paris_erp.discounts.q_approval"
+has_permission["PARIS Discount Approval"] = "paris_erp.discounts.approval_permission"
+permission_query_conditions["PARIS Approval PIN"] = "paris_erp.discounts.q_pin"
+has_permission["PARIS Approval PIN"] = "paris_erp.discounts.pin_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.discounts.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+for _hk, _fn in ((permission_query_conditions, "paris_erp.discounts.q_version"), (has_permission, "paris_erp.discounts.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+before_request.append("paris_erp.discounts.before_request")
+auth_hooks.append("paris_erp.discounts.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
