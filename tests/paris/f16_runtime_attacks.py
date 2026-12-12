@@ -217,7 +217,7 @@ def run():
     def client_insert():
         d = as_user(U["acc"], lambda: frappe.client.insert({"doctype": DT, "employee": E2, "branch": wb, "amount": 50, "advance_date": str(TODAY), "plan": "One-time",
                                                             "reason": f"TEST F16 client insert {TAG}", "status": "Paid", "deducted": 50, "remaining": 0,
-                                                            "approved_by": U["acc"], "journal_entry": "ACC-JV-FAKE"}))
+                                                            "approved_by": U["acc"]}))      # (no fake journal_entry: Frappe refuses a broken link before any hook runs)
         return (d["status"] == "Pending" and not d.get("approved_by") and not d.get("journal_entry") and flt(d.get("remaining")) == 50,
                 str({k: d.get(k) for k in ("status", "approved_by", "remaining")}))
     check("client_insert_with_a_status_lands_pending", client_insert)

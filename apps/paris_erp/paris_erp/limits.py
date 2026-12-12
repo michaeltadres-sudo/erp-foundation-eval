@@ -212,6 +212,17 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    # F16 (D-083): the advance owner limit and the two advance accounts are the owner's settings (a safety guard, not a per-person permission)
+    from paris_erp import advances
+
+    for f, a, b in advances.owner_setting_changes(doc, before):
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the employee advance settings"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the employee advance settings with an API key or another kind of session"))
+        if enforcing and AC._stepup_needed():
+            AC._refuse_direct("AC-STEPUP", f"change of PARIS Settings: {f}", why="step-up required")
+        out[f] = [a, b]
     return out
 
 
