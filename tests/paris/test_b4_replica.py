@@ -276,3 +276,17 @@ def test_server_cnf():
     with pytest.raises(ValueError):
         R.server_cnf(0, "/x")
 
+
+
+# ---------------------------------------------------------------------------------------------------------------- errant transactions (rebuild of an old primary)
+def test_errant_finds_a_transaction_only_the_old_primary_has_even_when_the_new_one_wrote_more():
+    # the old primary (server 1) committed 0-1-11 without protection; the new primary continued the domain's sequence as server 2 (0-2-11, 0-2-12)
+    assert R.errant("0-1-11", "0-1-10,0-2-12") == ["0-1-11"]
+    assert R.gtid_ge("0-2-12", "0-1-11")          # why a plain sequence compare is NOT enough
+
+
+def test_errant_none_when_the_new_primary_has_everything():
+    assert R.errant("0-1-10", "0-1-10,0-2-12") == []
+    assert R.errant("", "0-2-3") == []
+    assert R.errant("0-1-5,1-1-2", "0-1-5,1-1-2") == []
+    assert R.errant("0-1-5,1-1-3", "0-1-5,1-1-2") == ["1-1-3"]
