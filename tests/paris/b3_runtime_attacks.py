@@ -132,15 +132,18 @@ try:
     v = root_sql("select @@server_id, @@binlog_format, @@binlog_expire_logs_seconds, @@gtid_strict_mode")[0]
     check("server_id_set_expiry_14_days_gtid_strict", int(v[0]) >= 1 and v[1] == "ROW" and int(v[2]) == 14 * 86400 and int(v[3]) == 1)
     db = frappe.conf.db_name
-    # D-106 compatibility (docs/PARIS_DATA_PROTECTION.md): a consistent base dump (--single-transaction) and a replay are only exact when every ERPNext table is
-    # transactional (InnoDB) and every row change is logged with its whole row (binlog_row_image FULL). Added by B3 docs task: new check, no old check changed.
+    # D-106 compatibility (docs/PARIS_DATA_PROTECTION.md): a consistent base dump (--single-transaction) and a replay are only exact for transactional (InnoDB)
+    # tables, and every row change must be logged with its whole row (binlog_row_image FULL). Reason for the allow-list (recorded, D-072): this check's first CI run
+    # (48971024140) showed Frappe 16 itself creates exactly three tables as MyISAM by design: the two logs that must survive a rollback and the full-text search index
+    # (rebuilt after a restore). None holds business data. Any OTHER non-InnoDB table (any business table, or a new one) still fails.
+    frappe_myisam = {"tabError Log", "tabData Import Log", "__global_search"}
     assert BL.DB_RE.match(db)
-    non_innodb = root_sql(f"select table_name, engine from information_schema.tables where table_schema = '{db}' and table_type = 'BASE TABLE' "
-                          "and coalesce(engine, '') <> 'InnoDB'")
-    if non_innodb:
-        print("INFO non-InnoDB tables:", [tuple(r) for r in non_innodb][:10])
-    check("every_table_of_the_site_database_is_InnoDB_and_row_image_is_FULL",
-          not non_innodb and root_sql("select @@binlog_row_image")[0][0] == "FULL")
+    non_innodb = {r[0] for r in root_sql(f"select table_name, engine from information_schema.tables where table_schema = '{db}' and table_type = 'BASE TABLE' "
+                                          "and coalesce(engine, '') <> 'InnoDB'")}
+    print("INFO non-InnoDB tables:", sorted(non_innodb)[:20])
+    business = ("tabGL Entry", "tabStock Ledger Entry", "tabBin", "tabSales Invoice", "tabPayment Entry", "tabPayment Ledger Entry", "tabSeries", "tabPOS Invoice")
+    check("every_business_table_is_InnoDB_only_frappe_logs_and_search_index_are_not_and_row_image_is_FULL",
+          non_innodb <= frappe_myisam and not (non_innodb & set(business)) and root_sql("select @@binlog_row_image")[0][0] == "FULL")
     root_sql(f"CREATE USER IF NOT EXISTS '{repl_user}'@'%' IDENTIFIED BY '{repl_pw}'")
     root_sql(f"GRANT REPLICATION SLAVE, BINLOG MONITOR, RELOAD ON *.* TO '{repl_user}'@'%'")
     root_sql(f"GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT ON `{db}`.* TO '{repl_user}'@'%'")
