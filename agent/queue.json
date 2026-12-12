@@ -541,13 +541,14 @@
    "model": "claude-opus-5-5",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 0.4328,
    "phase": 1,
    "after": "XB1_3",
    "round": 2,
-   "task": "INDEPENDENT REVIEW (D-072) of backup B1 after round-3 fix XB1_3. Do not change code. Confirm paris-features is green at head with the N1 drill check executed and passing, and every item of docs/reviews/RB1_r1_r2.md closed. Write docs/reviews/RB1_final.md with a verdict PASS / PASS WITH FIXES / FAIL. Severity rule (D-093) applies. Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of backup B1 after round-3 fix XB1_3. Do not change code. Confirm paris-features is green at head with the N1 drill check executed and passing, and every item of docs/reviews/RB1_r1_r2.md closed. Write docs/reviews/RB1_final.md with a verdict PASS / PASS WITH FIXES / FAIL. Severity rule (D-093) applies. Commit and push.",
+   "last_run": "2026-12-12T00:24:57Z"
   },
   {
    "id": "X4_3",
