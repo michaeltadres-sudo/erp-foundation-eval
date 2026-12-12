@@ -216,6 +216,7 @@ try:
         up = go("opening_stock", "stock.xlsx", [["Item Code", "Branch", "Qty", "Cost"], [code, "F6 Branch 1", 10, 80], [code, "F6 Branch 2", 5, 80]], cutover_date=frappe.utils.nowdate(), lines_run=lines["run"])
         before = frappe.db.count("Stock Entry")
         d = DI.dry_run(up["run"])
+        info(f"stock dry run: ok={d['ok']} errors={json.dumps(d['report']['errors'][:3])[:700]} would={d['would_create']} lots={json.dumps(d['lots'], default=str)[:300]}")
         check("stock_dry_run_ok_with_lots_newest_invoice_first", d["ok"] and d["lots"] and d["lots"][0]["invoice_no"] == "I2" and d["would_create"].get("Stock Entry") == 2)
         check("stock_dry_run_left_no_stock", frappe.db.count("Stock Entry") == before and not frappe.db.get_value("Bin", {"item_code": code, "warehouse": W1}, "actual_qty"))
         DI.commit(up["run"])
