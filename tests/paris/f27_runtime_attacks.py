@@ -356,9 +356,10 @@ def _run(rules):
     check("refused_order_has_no_invoice", lambda: not get(O3, "sales_invoice") and not get(O4, "sales_invoice"))
     O5 = to_shipped([{"item_code": I3, "qty": 2}], C1, T5)
     O6 = to_shipped([{"item_code": I3, "qty": 1}], C2, T6)
-    move(U["acc"], O5, "Delivered")
+    check("accountant_refused_deliver_by_default", lambda: refused(lambda: move(U["acc"], O5, "Delivered"), "NOT_ALLOWED"))
+    move(U["mgr_a"], O5, "Delivered")
     move(U["mgr_a"], O6, "Delivered")
-    check("accountant_may_deliver_by_default", lambda: get(O5, "status") == "Delivered")
+    check("manager_delivers_by_default", lambda: get(O5, "status") == "Delivered")
     check("stock_after_two_deliveries", lambda: (actual(I3, WA) == 3 and flt(OO.reserved_qty(I3, WA)) == 0, f"{actual(I3, WA)}"))
     # failing case of the selling-permission check: a manager without PARIS Cashier cannot make the sale, and nothing is written
     O7 = to_shipped([{"item_code": I3, "qty": 1}], C1, f"T7{TAG}".upper())

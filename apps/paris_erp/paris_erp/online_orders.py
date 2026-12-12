@@ -46,7 +46,7 @@ ACTIONS = {
     "OO-VIEW": (B.MANAGER_ROLE, "Accounts Manager", "Accounts User", "System Manager"),
     "OO-REGISTER": (B.MANAGER_ROLE,),
     "OO-STATUS": (B.MANAGER_ROLE,),                      # confirm, pack, ship, cancel, returned, refused
-    "OO-DELIVER": (B.MANAGER_ROLE,) + ACCOUNTANTS,       # makes the sale (Sales Invoice)
+    "OO-DELIVER": (B.MANAGER_ROLE,),                     # makes the sale (Sales Invoice): also needs ERPNext's selling permissions
     "OO-CONTACT": (B.MANAGER_ROLE,),                     # reads the customer's phone and address
     "OO-REPORT": (B.MANAGER_ROLE,) + ACCOUNTANTS,
     "OO-COD-VIEW": ACCOUNTANTS,
@@ -478,10 +478,11 @@ def _make_invoice(doc, today):
     if not customer or not frappe.db.exists("Customer", customer):
         frappe.throw(_("[OO_SETUP] The owner has not chosen the customer for online orders (PARIS Settings: online_order_customer)."),
                      frappe.ValidationError)
-    # ERPNext's own sale validation (get_party_account) always checks that the person may select the customer's account, whatever the
-    # flags: a person the owner granted OO-DELIVER also needs the selling permissions of a cashier (PARIS Cashier holds Account select).
+    # ERPNext's own sale validation checks, whatever the flags, that the person may select the customer's account (get_party_account) and
+    # read the items: a person the owner granted OO-DELIVER also needs the selling permissions of a cashier (PARIS Cashier holds them).
     acc = _party_account(customer, doc.company)
-    if not (frappe.has_permission("Account", "select", acc) or frappe.has_permission("Account", "read", acc)):
+    can = lambda dt, name=None: frappe.has_permission(dt, "select", name) or frappe.has_permission(dt, "read", name)  # noqa: E731
+    if not (can("Account", acc) and can("Item") and frappe.has_permission("Sales Invoice", "create")):
         frappe.throw(_("[OO_SETUP] Delivering makes the sale: this person also needs the selling permissions of a cashier (PARIS Cashier)."),
                      frappe.PermissionError)
     had = frappe.flags.ignore_account_permission
