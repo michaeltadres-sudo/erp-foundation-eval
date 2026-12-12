@@ -256,3 +256,13 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F22 (D-085, "when needed" 11 Dec): automatic purchase order suggestions (auto_po.py). Every morning: the weekly drafts on the owner's day, the
+# daily reorder-point check on the other days; drafts only (ERPNext Purchase Orders left as drafts), nothing sent to a supplier. A PARIS draft's
+# approval (submit) is the owner's (D-097 APO-APPROVE) and its mark cannot be added or removed by hand. The settings are the owner's.
+scheduler_events["cron"].setdefault("0 7 * * *", []).append("paris_erp.auto_po.scheduled_daily")
+for _ev, _fn in (("validate", "paris_erp.auto_po.validate_purchase_order"), ("before_submit", "paris_erp.auto_po.before_submit_purchase_order")):
+    _cur = doc_events.setdefault("Purchase Order", {}).get(_ev)
+    doc_events["Purchase Order"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.auto_po.validate_settings"]
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

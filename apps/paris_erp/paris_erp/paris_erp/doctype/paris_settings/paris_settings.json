@@ -17,7 +17,17 @@
   "access_guard_mode",
   "limit_change_reason",
   "stepup_required",
-  "season_required"
+  "season_required",
+  "apo_section",
+  "apo_weekday",
+  "apo_daily_check",
+  "apo_velocity_weeks",
+  "apo_cover_weeks",
+  "apo_column_break",
+  "apo_default_lead_days",
+  "apo_dead_days",
+  "apo_supplier_lead_days",
+  "apo_receive_warehouse"
  ],
  "fields": [
   {
@@ -122,13 +132,88 @@
    "default": "1",
    "permlevel": 1,
    "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "apo_section",
+   "fieldtype": "Section Break",
+   "label": "Automatic purchase order suggestions (F22, D-085) / اقتراحات أوامر الشراء التلقائية",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "apo_weekday",
+   "fieldtype": "Select",
+   "label": "Weekly order day / يوم الطلب الأسبوعي",
+   "options": "Saturday\nSunday\nMonday\nTuesday\nWednesday\nThursday\nFriday",
+   "default": "Wednesday",
+   "permlevel": 1,
+   "description": "The weekly drafts are made this morning."
+  },
+  {
+   "fieldname": "apo_daily_check",
+   "fieldtype": "Check",
+   "label": "Also check every day when an item reaches its reorder point / فحص يومي عند الوصول لحد الطلب",
+   "default": "1",
+   "permlevel": 1,
+   "description": "Drafts only the items at their reorder point; nothing is sent to a supplier."
+  },
+  {
+   "fieldname": "apo_velocity_weeks",
+   "fieldtype": "Int",
+   "label": "Sales of the last (weeks) / المبيعات عن آخر (أسابيع)",
+   "default": "4",
+   "permlevel": 1,
+   "description": "1-26"
+  },
+  {
+   "fieldname": "apo_cover_weeks",
+   "fieldtype": "Int",
+   "label": "Order to cover (weeks of sales) / الطلب يغطي (أسابيع بيع)",
+   "default": "1",
+   "permlevel": 1,
+   "description": "1-12, on top of the supplier's lead time"
+  },
+  {
+   "fieldname": "apo_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "apo_default_lead_days",
+   "fieldtype": "Int",
+   "label": "Default supplier lead time (days) / مدة التوريد الافتراضية (يوم)",
+   "default": "7",
+   "permlevel": 1,
+   "description": "0-120"
+  },
+  {
+   "fieldname": "apo_dead_days",
+   "fieldtype": "Int",
+   "label": "Not ordered when nothing sold for (days) / لا يُطلب إذا لم يُبع منذ (يوم)",
+   "default": "60",
+   "permlevel": 1,
+   "description": "14-365 (dead stock)"
+  },
+  {
+   "fieldname": "apo_supplier_lead_days",
+   "fieldtype": "Small Text",
+   "label": "Lead time per supplier (Supplier | days, one per line) / مدة التوريد لكل مورد",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "apo_receive_warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "label": "Warehouse that receives the orders / مخزن استلام أوامر الشراء",
+   "permlevel": 1,
+   "description": "Empty = the default warehouse of Stock Settings"
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
