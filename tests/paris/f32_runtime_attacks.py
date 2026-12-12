@@ -470,6 +470,7 @@ def run():
         if not had_owner:
             frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()                   # the refusals below roll back: the designation must survive them
         check("d036_owner_designated_for_this_block", lambda: (bool(OW.owner_account()), ""))
         check("d036_system_manager_refused_chain_sheet", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.month_sheet(month=month)), "COMPANY_FIGURES"))
         check("d036_system_manager_list_empty", lambda: as_user(U["sysmgr"], lambda: (not frappe.get_list(DT), "")))
