@@ -24,7 +24,7 @@
 #   rebuild <old> <new>                 the old primary becomes a standby of <new>: transactions only the old one has are SAVED for the owner first, then it is re-cloned
 # COMMANDS (test stack only, compose mode)
 #   compose-up <secret_file>            build the test topology: networks paris_repl + paris_wit, TLS, db2 container, witness container, init db1, clone db1 -> db2
-#   kill|start|stop|pause|unpause <node>, cut|heal <node> <repl|wit>, corrupt <node>, witness-status, ci-agent
+#   kill|start|stop|pause|unpause|wipe <node>, cut|heal <node> <repl|wit>, corrupt <node> <database>, witness-status, ci-agent
 # Nothing here prints a password or the switch-over secret. Fake data only in the test stack.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -274,12 +274,20 @@ chaos() {  # cmd node [net]
     cut) case "$3" in repl) docker network disconnect "$NET_REPL" "$c";; wit) docker network disconnect "$NET_WIT" "$c";; *) die "repl|wit";; esac ;;
     heal) case "$3" in repl) docker network connect --alias "$2-repl" "$NET_REPL" "$c";; wit) docker network connect --alias "$2" "$NET_WIT" "$c";; *) die "repl|wit";; esac ;;
     corrupt)
-      # sudden death, then garbage over data pages of the sales table file (a disk / controller fault); InnoDB must notice it; the standby must not have it
-      local f t; docker kill "$c" >/dev/null 2>&1 || true
+      # garbage over the data pages of the sales table file while the server is down (a disk / controller fault on pages already written out, so the redo log
+      # cannot repair them); InnoDB must notice it; the standby must not have it
+      local f t; docker stop -t 30 "$c" >/dev/null 2>&1 || true
       t=$(mktemp -d)
       f=$(docker run --rm -v "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$c"):/v" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$c")" \
-          -c 'f=$(ls /v/_*/tabSales@0020Invoice.ibd | head -1); s=$(stat -c %s "$f"); dd if=/dev/urandom of="$f" bs=16384 seek=3 count=$(( s / 16384 - 4 )) conv=notrunc 2>/dev/null; echo "$f $s"') || die "corrupt"
+          -c 'f=/v/'"${3:?database}"'/tabSales@0020Invoice.ibd; s=$(stat -c %s "$f"); n=$(( s / 16384 - 1 )); [ $n -ge 1 ] || n=1; dd if=/dev/urandom of="$f" bs=16384 seek=1 count=$n conv=notrunc 2>/dev/null; echo "$f $s"') || die "corrupt"
       rm -rf "$t"; echo "corrupt: $f" ;;
+    wipe)
+      # the node's data directory is emptied and the container started again: MariaDB initialises an empty server (same root login from the container's environment;
+      # the replica settings and TLS files stay in the container). Used to rebuild a node whose data is corrupted.
+      docker stop -t 20 "$c" >/dev/null 2>&1 || true
+      docker run --rm -v "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' "$c"):/v" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$c")" \
+        -c 'find /v -mindepth 1 -delete' || die "wipe"
+      docker start "$c" >/dev/null; for i in $(seq 1 90); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$c")" = healthy ] && break; sleep 2; done ;;
     *) die "unknown" ;;
   esac
   echo "$1 $2 ${3:-}: done"
@@ -300,7 +308,7 @@ ci_agent() {
         id=${f%.req}; [[ "$id" =~ ^[a-z0-9]{1,32}$ ]] || continue
         cmd=$(docker exec "$be" sh -c "cat /tmp/paris_ops/$f; rm -f /tmp/paris_ops/$f" 2>/dev/null | head -1)
         echo "ci-agent: $id: $(echo "$cmd" | sed -E 's/ [0-9]{6}( |$)/ ******\1/')"
-        if [[ "$cmd" =~ ^(status|witness-status|point-app|clone|rebuild|fence|kill|start|stop|pause|unpause|corrupt|init)(\ [a-z0-9-]{1,40}){0,2}$ ]] \
+        if [[ "$cmd" =~ ^(status|witness-status|point-app|clone|rebuild|fence|kill|start|stop|pause|unpause|init|wipe)(\ [a-z0-9-]{1,40}){0,2}$ ]] || [[ "$cmd" =~ ^corrupt\ [a-z0-9-]{1,40}\ _[a-z0-9]{1,64}$ ]] \
            || [[ "$cmd" =~ ^(cut|heal)\ [a-z0-9-]{1,40}\ (repl|wit)$ ]] || [[ "$cmd" =~ ^promote\ [a-z0-9-]{1,40}\ [0-9]{6}(\ FENCED)?$ ]] \
            || [[ "$cmd" =~ ^compose-up$ ]] || [[ "$cmd" =~ ^watchdog-log\ [a-z0-9-]{1,40}$ ]]; then
           if [ "$cmd" = compose-up ]; then
@@ -340,7 +348,7 @@ case "$cmd" in
   rebuild) rebuild "${1:?old}" "${2:?new}" && point_app "$2" "$1" ;;
   compose-up) compose_up "$@" ;;
   watchdog-log) okname "${1:-}"; docker exec "$(cname "$1")" tail -5 /var/lib/mysql/paris_watchdog.log ;;
-  kill|stop|start|pause|unpause|cut|heal|corrupt) okname "${1:-}"; chaos "$cmd" "$@" ;;
+  kill|stop|start|pause|unpause|cut|heal|corrupt|wipe) okname "${1:-}"; chaos "$cmd" "$@" ;;
   ci-agent) ci_agent ;;
   *) sed -n '2,30p' "$0"; exit 2 ;;
 esac
