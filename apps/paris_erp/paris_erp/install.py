@@ -33,7 +33,9 @@ LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
-    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS).items():
+    from paris_erp.margin_logic import DEFAULTS as MARGIN_DEFAULTS      # F24 (D-085): a fresh install stores the documented default (0 = off)
+
+    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **MARGIN_DEFAULTS).items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)
