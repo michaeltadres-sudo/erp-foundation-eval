@@ -1,4 +1,4 @@
-# AGENT STATUS (branch paris-f-seasons)
+# AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 
 ## F1 SEASONS (D-076, owner decisions D-079) — code written, tests green locally (pure logic); runtime CI not yet run
 
@@ -165,3 +165,26 @@ Left (MINOR; one fix task, then a Sonnet re-check at the end of the phase, per D
 - F-3: no fake PI->SI data is seeded, so the owner controls check only `columns`.
 - F-4: D-097 capability ids for season edit and SUP-PL view/export once `capabilities.py` exists.
 - Still open from before: R2-2, R2-3, R2-4, n4, n5, m5 (before any real supplier version), m6, m7, m9.
+
+
+## F19 DEAD / SLOW STOCK ALERT (D-084) — Claude Duet, 12 Dec 2026 — done, paris-features green (run 48983670294 on e29e824)
+
+Done
+- `dead_stock_logic.py` (pure rules) + `dead_stock.py` (get_alerts, mark_action / close_action POST only, weekly alert). See docs/features/F19.md.
+- No sale for N days (default 60) / season sell-through below X % (default 20, stock at least 30 days old); per branch and chain-wide; qty,
+  FIFO value from the lot ledger (cost readers only, never Item.valuation_rate), days since last sale, season, supplier, size / colour;
+  suggested action Transfer (branch where it sells) / Return (owner-listed suppliers) / Bundle / Markdown %. POS invoices not yet consolidated
+  count as sales.
+- Owner marks (PARIS Audit Log rows, append-only): no price / stock / document change; Done / Dropped closes the week's decision.
+- Weekly alert Saturday 06:30: one desk alert + one WhatsApp message queued Pending to the owner, once per week, no figure.
+- D-097 actions DSA-VIEW / DSA-MARK / DSA-COST (permission_rules.py + PARIS Permission Rule copied byte-identical from paris-f-cheques);
+  fixed: branch scope, D-036, staff never see cost, settings owner-only (limits.py reason + log, step-up when an owner is designated).
+- Tests first (commit 1a7b07c before the code): tests/paris/test_dead_stock_logic.py (67), tests/paris/f19_runtime_attacks.py (92 CHECKs, all PASS
+  in CI; f1 13/13, f2 32/32, unit 266 passed).
+
+Left / not tested
+- No phone screen (the mobile owner screens are a separate item); the API returns Arabic labels.
+- Not tested: real volumes (the lot replay reads the whole ledger of the listed items), agreed supplier compensation in the FIFO value,
+  stock entered by a count (valued 0), a real HTTP request (the checks run in bench console), the scheduler actually firing on Saturday
+  (weekly_alert is called directly), the ASK alert delivery itself (only the [ASK_OWNER] refusal is checked).
+- Transfer marks record the decision only; making the D-075 transfer is separate (D-075 is not on this base).
