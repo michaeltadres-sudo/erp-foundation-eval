@@ -35,6 +35,7 @@ EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
                   "POS Opening Entry", "PARIS Cash Move", "PARIS Gift Card Entry", "Payment Entry", "Journal Entry", "GL Entry",
                   "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet"}
+MONEY_DOCTYPES |= {"PARIS Deposit", "PARIS Deposit Item"}     # F21 (D-084): deposits move the shift's cash: no total / count over them for a blind cashier
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {

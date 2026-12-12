@@ -212,6 +212,37 @@ def _owner_changes(doc, before):
     if now_on and not is_owner(frappe.session.user) and (
             not was_on or cint(doc.get("setup_load_mode_days")) > (cint(before.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)):
         _refuse_owner(_("Switching the setup load mode on again or extending it"))
+    out.update(_deposit_changes(doc, before, enforcing))
+    return out
+
+
+DEPOSIT_OWNER_FIELDS = ("deposit_refund_rule", "deposit_keep_percent", "deposit_forfeit_account")
+
+
+def _deposit_changes(doc, before, enforcing):
+    """F21 (D-084): the refund rule of cancelled deposits is the owner's (keeping a customer's money is his decision): the designated owner only,
+    in his own session and with step-up when enforcement is on, a reason, logged before / after (like the cheque settings)."""
+    from paris_erp import access_control as AC
+
+    out = {}
+    for f in DEPOSIT_OWNER_FIELDS:
+        was, value = before.get(f), doc.get(f)
+        if f == "deposit_keep_percent":
+            if abs(flt(was) - flt(value)) < 1e-9:
+                continue
+            was, value = flt(was), flt(value)
+        elif cstr(was or "") == cstr(value or ""):
+            continue
+        out[f] = [None if was == "" else was, None if value == "" else value]
+    if not out:
+        return out
+    if not is_owner(frappe.session.user):
+        _refuse_owner(_("Changing the deposit refund rule"))
+    if enforcing:
+        if not AC._owner_himself():
+            _refuse_owner(_("Changing the deposit refund rule with an API key or another kind of session"))
+        if AC._stepup_needed():
+            AC._refuse_direct("AC-STEPUP", "change of PARIS Settings: deposit refund rule", why="step-up required")
     return out
 
 
@@ -220,7 +251,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required")})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required") + DEPOSIT_OWNER_FIELDS})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:

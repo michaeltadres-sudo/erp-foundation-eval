@@ -118,6 +118,28 @@ def drawer_extras(pos_opening_entry):
                                 fields=["mode_of_payment", "amount"]):
             if e.mode_of_payment:
                 out[e.mode_of_payment] = flt(out.get(e.mode_of_payment)) + flt(e.amount)
+    for d in deposit_moves(pos_opening_entry):
+        out[d["mode_of_payment"]] = flt(out.get(d["mode_of_payment"])) + d["signed"]
+    return out
+
+
+# F21 (D-084): a customer deposit taken, the rest paid at pickup and a refund on cancel move the drawer of the shift they were made in
+# (the deposit's three (shift, mode, amount) triples; the entries behind them are never cancelled on their own: deposits.guard_ledger).
+DEPOSIT_MOVES = (("deposit", "pos_opening_entry", "mode_of_payment", "deposit_amount", "payment_entry", 1),
+                 ("pickup", "pickup_opening_entry", "pickup_mode", "pickup_amount", "pickup_payment_entry", 1),
+                 ("refund", "refund_opening_entry", "refund_mode", "refund_amount", "refund_entry", -1))
+
+
+def deposit_moves(pos_opening_entry):
+    out = []
+    if not pos_opening_entry or not frappe.db.table_exists("PARIS Deposit"):
+        return out
+    for kind, shift_f, mode_f, amount_f, entry_f, sign in DEPOSIT_MOVES:
+        for d in frappe.get_all("PARIS Deposit", filters={shift_f: pos_opening_entry, entry_f: ["is", "set"]},
+                                fields=["name", mode_f, amount_f, entry_f], order_by="creation asc"):
+            if d.get(mode_f) and flt(d.get(amount_f)):
+                out.append({"kind": "deposit", "name": d.name, "entry_type": kind, "mode_of_payment": d.get(mode_f), "amount": flt(d.get(amount_f)),
+                            "signed": sign * flt(d.get(amount_f)), "payment_entry": d.get(entry_f), "posted": True})
     return out
 
 
@@ -137,6 +159,7 @@ def shift_moves(pos_opening_entry):
                                 fields=["name", "gift_card", "entry_type", "amount", "mode_of_payment", "journal_entry"], order_by="creation asc"):
             moves.append({"kind": "gift_card", "name": e.name, "card": e.gift_card, "entry_type": e.entry_type, "amount": flt(e.amount),
                           "mode_of_payment": e.mode_of_payment, "journal_entry": e.journal_entry, "posted": True})
+    moves.extend(deposit_moves(pos_opening_entry))
     return moves
 
 
@@ -154,9 +177,11 @@ def _summary(moves):
             lines.append(f"{m['name']} cash {m['direction'].lower()} {m['amount']:g} - {m['reason']}"
                          + (f" ({m['note']})" if m.get("note") else "")
                          + f" - {m['approval_status']}" + ("" if m["posted"] else " (not posted)"))
+        elif m["kind"] == "deposit":
+            lines.append(f"{m['name']} deposit {m['entry_type']} {m['signed']:g} {m['mode_of_payment']} ({m['payment_entry']})")
         else:
             lines.append(f"{m['name']} gift card {m['entry_type'].lower()} {m['card']} {m['amount']:g} {m['mode_of_payment']}")
-    return "\n".join(lines) or _("No cash moves or gift card sales in this shift.")
+    return "\n".join(lines) or _("No cash moves, gift card sales or deposits in this shift.")
 
 
 def closing_before_submit(doc, method=None):

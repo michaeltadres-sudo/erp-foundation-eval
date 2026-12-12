@@ -241,3 +241,36 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F21 (D-084): customer deposits and reservations (paris_erp.deposits, docs/features/F21.md). Shared keys are APPENDED to, never assigned
+# (the same pattern as F27's online orders, so both merge; the flush_asks line is shared with F10 / F27: keep one copy at merge).
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+permission_query_conditions["PARIS Deposit"] = "paris_erp.deposits.q_deposit"
+has_permission["PARIS Deposit"] = "paris_erp.deposits.deposit_permission"
+permission_query_conditions["PARIS Deposit Item"] = "paris_erp.deposits.q_deposit_item"
+has_permission["PARIS Deposit Item"] = "paris_erp.deposits.deposit_permission"
+for _hk, _fn in ((permission_query_conditions, "paris_erp.deposits.q_version"), (has_permission, "paris_erp.deposits.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.deposits.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# a deposit's money is allocated only by its own pickup; a sale never takes a reserved piece; the deposit's entries change only through it
+for _dt in ("Sales Invoice", "POS Invoice"):
+    # guard_advances also after the controller's validate and at submit: an invoice that fetches its advances itself is checked too
+    for _ev, _fn in (("before_validate", "paris_erp.deposits.guard_advances"), ("validate", "paris_erp.deposits.guard_advances"),
+                     ("validate", "paris_erp.deposits.guard_sale"), ("before_submit", "paris_erp.deposits.guard_advances")):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+for _dt, _evs in (("Sales Invoice", ("before_cancel", "on_trash")), ("Journal Entry", ("before_cancel", "on_trash", "before_update_after_submit")),
+                  ("Payment Entry", ("before_cancel", "on_trash", "before_update_after_submit"))):
+    for _ev in _evs:
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.deposits.guard_ledger"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.deposits.validate_settings"]
+# D-036: Administrator skips has_permission hooks: his routes (and a non-accountant System Manager's) are refused here once an owner is designated
+before_request.append("paris_erp.deposits.before_request")
+auth_hooks.append("paris_erp.deposits.after_auth")
+# overdue pickups: once a day (the schedule mechanism of F7), alerts in the app and reminders queued Pending
+scheduler_events["cron"].setdefault("5 8 * * *", []).append("paris_erp.deposits.scheduled")

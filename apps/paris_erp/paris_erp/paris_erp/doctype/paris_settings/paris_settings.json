@@ -16,7 +16,11 @@
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
-  "stepup_required"
+  "stepup_required",
+  "deposits_section",
+  "deposit_refund_rule",
+  "deposit_keep_percent",
+  "deposit_forfeit_account"
  ],
  "fields": [
   {
@@ -113,6 +117,37 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "deposits_section",
+   "fieldtype": "Section Break",
+   "label": "Customer deposits (F21)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "deposit_refund_rule",
+   "fieldtype": "Select",
+   "label": "Deposit refund rule",
+   "options": "Full refund\nKeep a percentage\nNo refund",
+   "default": "Full refund",
+   "permlevel": 1,
+   "description": "Owner only (step-up, reason, logged). What a cancelled deposit gives back to the customer. Another amount needs DEP-REFUND-OVERRIDE; never more than the deposit."
+  },
+  {
+   "fieldname": "deposit_keep_percent",
+   "fieldtype": "Percent",
+   "label": "Deposit kept (%)",
+   "permlevel": 1,
+   "depends_on": "eval:doc.deposit_refund_rule=='Keep a percentage'",
+   "description": "Owner only. 0 to 100."
+  },
+  {
+   "fieldname": "deposit_forfeit_account",
+   "fieldtype": "Link",
+   "label": "Kept deposits income account",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Owner only. An Income ledger account; needed before any deposit is kept."
   }
  ],
  "hide_toolbar": 0,
