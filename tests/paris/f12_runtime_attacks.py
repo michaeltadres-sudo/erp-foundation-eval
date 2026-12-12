@@ -221,6 +221,7 @@ def run():
     NONE = make_category(OWNER, "NONE", 0, 0, EXP1)
     check("owner_makes_categories_positive_control", lambda: bool(LOW and CAP and NONE))
     check("category_creation_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "expense_category_change", "reference_name": LOW}, limit=1)))
+    frappe.db.commit()          # the refusals below are rolled back; the owner's categories stay
     def raise_limit(user, reason=None):
         def go():
             c = frappe.get_doc(CAT, LOW)
