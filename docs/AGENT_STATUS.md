@@ -145,3 +145,5 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - Red: r4r1 K5 (in-process `get_loyalty_details`) -> fixed in code (not the check): `customer_guard.install_loyalty_guard` wraps the ERPNext function in-process (no core file changed).
 - Red: x41 X41_H1 now runs (N4 fixed) but hit NO_OPEN_SHIFT: fixture hands the open shift to the second cashier (reason: one open shift per profile). Check unchanged.
 - x43, r4r2 I1-I4/I_H, x4r12 C6 were green in that run.
+- Final: the loyalty guard blocked `customer_lookup` itself (grant came after the loyalty read); grant moved before it. CI at head (commit "grant the looked-up customer before..."):
+  paris-features 48908477064, paris-erp 48908479504, paris-pos-api 48908481825 — all success (incl. x43 D98_*, r4r2 I1–I4/I_H, x4r12 C6, r4r1 K5, x41 H1/H2, ruff).
