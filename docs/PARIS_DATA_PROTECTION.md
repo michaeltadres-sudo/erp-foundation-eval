@@ -120,7 +120,7 @@ The old site is kept until the owner decides. **Disaster with only the owner's k
 
 ## 8. Later option: live replica on a second server (D-105, task B4)
 
-PITR always means a restore (RTO hours) and an asynchronous stream (a last-second loss is possible). A **live replica** on a second server in another data centre, kept in step by semi-synchronous replication (`rpl_semi_sync_master_wait_point=AFTER_SYNC`), means a sale is only confirmed after the second server has it (loss ≈ zero), and switch-over takes minutes with an owner-approved split-brain guard. The binary log, GTID and row format set up here are exactly what that replica needs. **It costs a second server every month and needs Michael's approval for that cost at go-live (D-105/D-106).** The design, the comparison with async / semi-sync / Galera / storage-level replication, and the "standby down or slow" policy belong to B4/B5. Nothing is rented and nothing in production changes without Michael's approval.
+PITR always means a restore (RTO hours) and an asynchronous stream (a last-second loss is possible). A **live replica** on a second server in another data centre, kept in step by semi-synchronous replication (`rpl_semi_sync_master_wait_point=AFTER_SYNC`), means a sale is only confirmed after the second server has it (loss ≈ zero), and switch-over takes minutes with an owner-approved split-brain guard. The binary log, GTID and row format set up here are exactly what that replica needs. **It costs a second server every month and needs Michael's approval for that cost at go-live (D-105/D-106).** The design, the comparison with async / semi-sync / Galera / storage-level replication, and the "standby down or slow" policy are in sections 10-17 (B4, built and tested in the CI stack). Nothing is rented and nothing in production changes without Michael's approval.
 
 ## 9. Known limits and open items
 
@@ -157,3 +157,80 @@ The question: when the till says "sale done", where must that sale already exist
 
 **Recommendation: B, semi-synchronous lossless replication (`rpl_semi_sync_master_wait_point = AFTER_SYNC`) to one standby in another data centre, with a small witness in a third place, owner-approved switch-over, and the standby-down policy as an owner setting (default "degrade", D-107).** Reasons: zero loss of confirmed sales while the standby is connected; standard MariaDB that ERPNext already runs on (no compatibility risk); two servers (plus a tiny witness) instead of three full ones; physical corruption is not copied; it reuses the B3 binary-log setup. Galera is rejected for now because of the ERPNext compatibility risks above and the third full node; storage-level replication is rejected because it copies corruption and costs more over a long distance. Asynchronous replication alone is rejected because a confirmed sale can be lost. Nothing in B protects against a wrong action: that is B3's point-in-time recovery (section 15).
 
+
+## 11. What was built (B4, test stack, fake data)
+
+| Piece | Where | What it does |
+|---|---|---|
+| MariaDB settings | `scripts/paris_replica.sh cnf <server_id>` (text from `replica_logic.server_cnf`, unit-tested) | Identical on both servers except `server_id`: binary log ROW / FULL / GTID strict, `log_slave_updates`, `sync_binlog=1`, semi-sync master **and** slave on (either server can be primary), `rpl_semi_sync_master_wait_point=AFTER_SYNC`, wait time from the owner's policy, `relay_log_recovery`, TLS certificate, **boots READ-ONLY** |
+| Encrypted replication | `paris_replica.sh certs` + `clone` | Private CA + server certificate; the replication login is `REQUIRE SSL` (the server refuses it without TLS); the standby connects with `MASTER_SSL=1`, `MASTER_SSL_VERIFY_SERVER_CERT=1` (certificate and host name checked), GTID position (`MASTER_USE_GTID=slave_pos`) |
+| Standby | `paris_replica.sh clone <primary> <standby>` | One consistent dump of the primary with its GTID (users first, then data; the load is not written to the standby's own binary log), replication started, waits until semi-sync is ON |
+| Witness (split-brain guard) | `scripts/paris_witness.py` (rules in `replica_logic.Witness`, unit-tested) | A small service in a **third** place: one primary per epoch, 30-second lease, promotion only with the owner's switch-over code (RFC 6238, each code once) and only after the old primary's lease ended or the owner confirms it is fenced; state survives a restart |
+| Watchdog | `scripts/paris_watchdog.sh` on every database host | While its server is writable: renews the lease every 3 s; on DENY (someone else was promoted) it makes the server read-only **at once**; without an answer for 20 s it makes it read-only (before the 30-second lease can end) and ends the application's sessions |
+| Switch-over | `paris_replica.sh promote / fence / point-app / rebuild` | Section 14 |
+| Application | `paris_erp/replica.py` | Sale guard (before submit of Sales Invoice and POS Invoice) and after-commit check, per-minute monitor and alerts, owner settings (capability `BKP-REPLICA`), switch-over request (`BKP-SWITCHOVER`), "not protected" periods (`PARIS Protection Gap`, owner-only), standby block on the owner's card |
+| Test stack | `paris_replica.sh compose-up` | Second MariaDB container `paris-db2`, witness container, networks `paris_repl` (replication only) and `paris_wit` (witness only) so a link can be cut alone; a CI agent on the runner lets the in-container test kill, pause, stop, cut, corrupt, promote, fence, rebuild |
+
+Logins (bench-only site config, never in the repo, never printed): `paris_replica_host` (standby address), `paris_replica_monitor_user/password` (monitoring login: `SLAVE MONITOR, BINLOG MONITOR, REPLICATION MASTER ADMIN`; it reads no shop data). The replication login's password exists only on the two database servers.
+
+## 12. Standby down or slow: the owner's policy (D-106 (2), D-107)
+
+Owner setting **"When the standby is down or slow"** (capability `BKP-REPLICA`, owner step-up; every change is logged and alerted):
+
+- **degrade (default, Michael's decision D-107)**: the main server waits for the standby's acknowledgement at most `replica_slow_ms` (default 2000 ms) per sale; then it commits without it. **Selling continues.** The owner is alerted **at once** (desk notification + queued WhatsApp + audit row, so it is also in the daily owner report), and a **"not protected" period** is recorded (`PARIS Protection Gap`: from, to, why, sales counted). The period closes only when the standby is back **and caught up**; that is also alerted. It is shown on the owner's card (`standby.not_protected_since`, `recent_gaps`). Sales made in the period are on the main server only until the standby catches up: if the main server is destroyed in that window they are lost (section 15).
+- **strict**: the main server waits for the acknowledgement **without limit** (`rpl_semi_sync_master_timeout` = the MariaDB maximum), so **MariaDB itself never finishes a commit the standby does not have**, and the app refuses a new sale at once while no standby acknowledges ("the sale is not saved"). **Honest consequence:** while the standby is down, EVERY write of the application waits (logins, any save), not only sales: the system stops until the standby is back. The owner sees the alert on his screen at once; its record (audit row, WhatsApp queue) is written when writes resume (it is held in Redis meanwhile, because a database write would wait too). A request that was already committing when the standby died waits; when the standby returns it finishes and is on both servers (tested). A request that timed out at the till (browser / proxy timeout) may still finish later: the till must treat "no answer" as "check before re-entering" (the cashier API's offline queue already uses idempotent ids).
+
+How "the till does not report a sale before the protection level is met" is enforced: **AFTER_SYNC** is a MariaDB rule, not app code: the main server writes the sale to its binary log, waits for the standby to write it to its own disk (relay log) and acknowledge, and only then commits and answers the application, which only then answers the till. Tested: immediately after each sale returned, the standby's received position (`Gtid_IO_Pos`) already contained that sale's GTID (no waiting).
+
+## 13. Split-brain guard
+
+Two primaries writing at once must never happen. Three rules together:
+1. **Every server boots read-only** (`read_only=ON` in its settings). A crashed and restarted old primary can never take writes by itself.
+2. **Lease at the witness**: a server is writable only while its watchdog holds the lease for the current epoch. It makes itself read-only after 20 s without the witness (lease 30 s). The witness promotes another server only after the old lease ended (or with the owner's explicit FENCED confirmation), and raises the epoch, so the old primary can never get a lease back (DENY → read-only at once).
+3. **Owner approval**: a promotion needs the owner's 6-digit switch-over code, checked by the witness (not by the app: it must work when the main server is dead). Nobody, not the programmer either, can promote without him. A planned switch-over is also recorded in the app (`request_switchover`, owner + step-up, alerted).
+
+Honest limits: the witness must be in a **third place** (if it sits with the primary, a data-centre loss takes both and the owner must use FENCED after confirming at the provider that the old server is off). If the primary's data centre loses only its link to the witness, the primary stops taking writes after 20 s even though it works: that is the price of never having two primaries. Clocks: the lease uses each machine's own clock rate over 30 s; a 10-second margin covers normal drift.
+
+## 14. Runbook: switch-over and switch-back (all with the owner's code)
+
+Unplanned (the main server died or is unreachable):
+1. Owner is alerted ("the main database server does not answer"). Programmer confirms with `scripts/paris_replica.sh status db1 db2`.
+2. If the old server still answers: `paris_replica.sh fence db1` (read-only, sessions ended). If it does not: power it off / isolate it at the provider's panel, or wait 30 s for its lease to end.
+3. Owner gives the 6-digit switch-over code from his authenticator app: `paris_replica.sh promote db2 <code>` (add `FENCED` only if he confirms the old server is off). The script first applies everything the standby **received**, then asks the witness, then makes db2 writable, starts its watchdog and points the application at it (`db_host`), and the backups at the remaining server.
+4. Until a new standby exists the shop runs **not protected** (degrade: selling goes on, the period is recorded; strict: selling stops - the owner can switch the policy to degrade for that time).
+5. When the old server is back (it comes up read-only): `paris_replica.sh rebuild db1 db2`. Transactions only the old server has (only possible for sales made without protection) are **saved to a file for the owner's review first**, then it is re-cloned as the new standby. Protection is back when the monitor says so (alert).
+6. Then take a fresh full backup (B1): the binary-log chain (B3) starts again on the new primary.
+
+Planned switch-back: owner records it (`request_switchover`), `fence db2`, `promote db1 <code> FENCED`, `rebuild db2 db1`. Tested with count + hash of every sale before and after: no sale lost, none duplicated.
+
+Backups from the standby (B1-B3): `point-app` sets `paris_binlog_db_host` to the standby, so the consistent base dump and the binary-log stream / segments (B3) read from the standby, not from the main server (tested: the base dump came from server id 2 with its GTID position). Files (attachments) are still read from the application server. After a switch-over the binary-log files have other names: B3 reports a gap and starts a new base (by design).
+
+## 15. RPO / RTO with the standby (honest)
+
+| Failure | Data lost (RPO) | Back to work (RTO) |
+|---|---|---|
+| Main server dies, standby connected (protected) | **0 confirmed sales** (AFTER_SYNC; tested by count + hash) | **Minutes**: about 5-15 min with a person awake (alert, owner code, promote, app restart); the scripted promotion itself is under a minute |
+| Main server dies during a "not protected" period (degrade) | The sales of that period not yet received by the standby (the period is listed; normally seconds to minutes) | Same |
+| Standby down / slow | 0 (nothing lost); degrade: protection reduced, recorded; strict: selling stopped | - |
+| Network partition (primary cut from standby and witness) | 0 confirmed **protected** sales. A sale made in the first seconds without protection (degrade) is on the old server only and is **saved for the owner** by the rebuild (tested) | Minutes |
+| Physical corruption of the main server's data | 0: corrupted pages are not replicated (row-based replication; tested: standby table check OK, count + hash unchanged) | Minutes (switch-over), then rebuild the damaged server |
+| **Wrong action** (deleted invoices, bad import, a bad update) | **Copied to the standby instantly.** The standby does NOT protect against it: use B3 point-in-time recovery to just before that transaction (into a new site) | Hours (B3) |
+| Both data centres lost | B2 off-site backups + B3 logs: about 1-2 min | Hours + new servers |
+| Ransomware / an attacker with admin rights on the main server | May reach the standby (same logins replicate); the off-site backups sealed with the owner's key (B1/B2) are the defence | Hours |
+
+**What is NOT protected by the standby:** a wrong action (above); bugs that write wrong data; attachments/files (they live on the application server; B1/B2 backups cover them every 6 h); the application server itself (only the database is doubled; a second application server is a separate decision); a period marked "not protected"; the time to switch over (sales are not possible for those minutes).
+
+## 16. Tests (CI, fake data) and what they do NOT prove
+
+Unit (`tests/paris/test_b4_replica.py`, no database): policy values and default degrade, wait time per policy, every health problem, sale decision, period open/close, alerts, RFC 6238 code and one-time use, witness (lease, epoch, refusal while the lease runs, FENCED, junk input, restart), watchdog timing, promotion check, GTID compare, errant transactions per server id, count + hash compare (lost / duplicated / changed / unexpected), server settings text.
+
+Runtime (`tests/paris/b4_runtime_attacks.py`, real ERPNext 16.60.0 site, two real MariaDB 11.8 servers and a witness in the CI stack): setup checks (semi-sync AFTER_SYNC on, TLS with verified certificate, replication login REQUIRE SSL, standby read-only and refusing the app's writes), owner-only settings and switch-over request (System Manager and cashier refused), backups from the standby, protected sales (on the standby's disk when "done"), **standby slow** (degrade), **standby down** (strict: sale refused, commits wait, finish on both when back), **sudden primary failure** (kill; promotion refused during the lease; promoted; count + hash; app works; old primary read-only; rebuilt), **switch-back**, **link to the standby lost**, **network partition** (self-fence, no split-brain, unprotected sale saved by the rebuild), **database corruption on the primary**.
+
+Not proven by these tests (D-106: fake data is not proof of production readiness): real distance between data centres (latency per sale over 40-70 ms), a real provider's network failures, real database size (clone time, catch-up time), MariaDB crashes in the middle of a commit under load, long runs (weeks), the owner's real authenticator app, the real application servers' restart. These are go-live checks (section 17).
+
+## 17. Go-live: servers, places, costs to expect (to be priced and approved by Michael; nothing rented before)
+
+- **Standby server**: same size as the main database server, in a **different data centre and a different city/country** from the main one (for example main in Frankfurt, standby in Amsterdam or Paris; or both with an Egyptian provider in two different cities if latency to the branches matters more). The farther apart, the slower each sale (one round trip per sale): measure before choosing.
+- **Witness**: the smallest VPS available, in a **third** place (another provider or region). It only answers one line a few times a minute.
+- **Expected monthly cost (to be priced at go-live, not a quote)**: standby server roughly the same as the main server (for a pilot, a 2-4 vCPU / 4-8 GB VPS is typically in the range of 10-40 USD/month at European VPS providers); witness 3-6 USD/month; traffic between data centres usually included at this volume. Plus setup time of the programmer and a monthly switch-over drill.
+- **Before go-live**: run the full drill of section 14 once on the real servers with a copy of real data; measure clone time, catch-up time, the time per sale with the real distance, and the switch-over time; enrol the owner's switch-over code on the witness in front of him (`paris_replica.sh witness-enrol`, shown as a QR code once); put the certificate authority's private key offline; decide degrade/strict with Michael (default degrade, D-107).
