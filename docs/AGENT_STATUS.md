@@ -147,3 +147,22 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - x43, r4r2 I1-I4/I_H, x4r12 C6 were green in that run.
 - Final: the loyalty guard blocked `customer_lookup` itself (grant came after the loyalty read); grant moved before it. CI at head (commit "grant the looked-up customer before..."):
   paris-features 48908477064, paris-erp 48908479504, paris-pos-api 48908481825 — all success (incl. x43 D98_*, r4r2 I1–I4/I_H, x4r12 C6, r4r1 K5, x41 H1/H2, ruff).
+
+---
+# RX4_3: independent review of OFF-1 after X4_3 against D-098 (12 Dec 2026). Verdict **FAIL**, goes to Michael (docs/reviews/R4_final.md)
+
+## Done
+- No product code changed. Test-only probe: `tests/paris/rx4_3_runtime_attacks.py` (paris-features 48914754968: 56 of 62 PASS).
+- D-098 for cashiers: confirmed. All my R4r2 attacks (I1–I4, I_H1, I_H2) and the new routes are closed for a cashier who has his own open shift on the same branch.
+  The new routes tried: export, print view / print HTML, report builder, group-by count, search_link, global search, validate_link, linked docs, Payment Entry, Loyalty Point Entry, GL / Payment Ledger Entry, Version, Contact, Address, Dynamic Link.
+  Lookup by the full number masks the mobile and hides the customer id.
+- Earlier findings fixed: N4, N6 (C6), N7 (ruff), K5. CI was green on the X4_3 code: paris-features 48908477064, paris-erp 48909615033, paris-pos-api 48909617571.
+
+## Left (fix agent / Michael)
+- **N9 FAIL (branch separation, proven over HTTP):** `hooks.py:158` replaces `branch.has_permission` for Sales Invoice.
+  A branch manager of BR2 opens, reads (REST, desk getdoc) and prints any BR1 sale by number (rx43 B1, B2, B_H1–B_H3).
+  Fix: register both hooks (a list), or call `branch.has_permission` first. Do not edit the rx43 checks.
+- N10: a looked-up customer who has an Address cannot be sold to by the cashier (PermissionError, rx43 F1). Probably older than X4_3; not checked on the base.
+- N11 (owner): `find_invoice_for_return` by full number has no log and no rate limit. Sequential numbers let a cashier step through the branch's sales (masked mobile, name when typed).
+- D-097: F8 lookup capability and the till-user rule as a capability stay with Michael.
+- CI at the branch head is red only through the rx43 FAIL lines (intended evidence).
