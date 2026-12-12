@@ -560,11 +560,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.3465,
    "phase": 1,
-   "task": "OFF-1 round 3 fix. Read docs/reviews/R4_off1_r1_r2.md on this branch (FAIL: cashier lists customers' mobiles and ids through branch Sales Invoices: list, REST, document, partial-phone search, find_invoice_for_return by date; I1–I4, I_H1, I_H2; C6 red; N4 TypeError; ruff red on paris-pos-api and paris-erp). Implement OWNER DECISION D-098 (12 Dec 01:29): the cashier does NOT browse the Sales Invoice list (list view, REST list, report views, global search) beyond what his own open shift needs; returns start from scanning the invoice barcode or typing the full invoice number (find_invoice_for_return by date/partial criteria refused for the cashier); the customer's mobile is shown MASKED to the cashier everywhere (e.g. 0102****567) except right after his own exact, logged, rate-limited lookup of that one customer (D-090); partial-phone search (like '0102%') is refused for the cashier; a lost-receipt return needs the branch manager or an exact full-number lookup. Branch manager and owner unchanged. Keep every runtime attack from the review as a permanent check (tests/paris/t4_runtime_attacks.py or the existing file) and make them pass by fixing CODE; fix C6, N4 and ruff. paris-features, paris-erp and paris-pos-api green at head. Update docs/AGENT_STATUS.md."
+   "task": "OFF-1 round 3 fix. Read docs/reviews/R4_off1_r1_r2.md on this branch (FAIL: cashier lists customers' mobiles and ids through branch Sales Invoices: list, REST, document, partial-phone search, find_invoice_for_return by date; I1–I4, I_H1, I_H2; C6 red; N4 TypeError; ruff red on paris-pos-api and paris-erp). Implement OWNER DECISION D-098 (12 Dec 01:29): the cashier does NOT browse the Sales Invoice list (list view, REST list, report views, global search) beyond what his own open shift needs; returns start from scanning the invoice barcode or typing the full invoice number (find_invoice_for_return by date/partial criteria refused for the cashier); the customer's mobile is shown MASKED to the cashier everywhere (e.g. 0102****567) except right after his own exact, logged, rate-limited lookup of that one customer (D-090); partial-phone search (like '0102%') is refused for the cashier; a lost-receipt return needs the branch manager or an exact full-number lookup. Branch manager and owner unchanged. Keep every runtime attack from the review as a permanent check (tests/paris/t4_runtime_attacks.py or the existing file) and make them pass by fixing CODE; fix C6, N4 and ruff. paris-features, paris-erp and paris-pos-api green at head. Update docs/AGENT_STATUS.md.",
+   "last_run": "2026-12-12T00:58:32Z"
   },
   {
    "id": "RX4_3",
