@@ -6,7 +6,7 @@ PARIS ERP with Duet's weekly promotional credit, in parallel with the GitHub Act
 ## What you build
 Repository: https://github.com/michaeltadres-sudo/erp-foundation-eval (public, TEST ONLY).
 Task list: `agent/queue.json` on `main`. Your tasks are the ones with `"status": "duet"`, in file order:
-F7, F8, F10, F15, F11, F9, F13, F17 (phase 2: money and suppliers), then F18, F23, F14, F31, F30 (phase 3).
+F7, F8, F10, F15, F11, F9, F13, F17 (phase 2: money and suppliers), then F18, F23, F14, F31, F30 (phase 3) — all done 12 Dec. SECOND BATCH (D-108, 12 Dec 14:20), in file order: F4, T3, F25, F12, F5, F37, F19, F22, F29, F35, F36 (phase 1), then F24, F26, F33, F27, F28, F21, F20, F16, F32, F34 (phase 4). The backup set B4/B5 stays with the queue.
 Each task's `task` text is the full specification; `branch` is where you push; `base` is the branch to start it from
 (`git push origin origin/<base>:refs/heads/<branch>` if the branch does not exist yet).
 
