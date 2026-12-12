@@ -615,6 +615,14 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         fail("INSUFFICIENT_STOCK", "; ".join(short))
 
     customer = _resolve_customer(profile, data, phone, name)
+    # F28 (D-085): a campaign discount code is the invoice discount the owner approved for the customers his campaign reached (limits, dates
+    # and the price floor checked on the server; never added to another invoice discount; never offline). paris_erp.campaigns
+    camp = None
+    if cstr(data.get("campaign_code")).strip():
+        from paris_erp import campaigns as CAMP
+
+        camp = CAMP.check_code_for_sale(data.get("campaign_code"), customer, profile, rows, inv_disc, offline=offline)
+        inv_disc = camp["percent"]
 
     payments = []
     for p in _rows(data.get("payments"), "payments"):
@@ -718,6 +726,8 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                                 "manager_cap_percent": None if manager_cap in (None, "") else flt(manager_cap)},
                      "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over, "invoice_discount": inv_disc,
                                "discount_amount": amount, "effective_percent": round(amount * 100.0 / list_total, 2) if list_total else 0.0}})
+    if camp:
+        CAMP.record_use(camp, customer, doc, profile)
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)

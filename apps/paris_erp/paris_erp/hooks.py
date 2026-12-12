@@ -241,3 +241,26 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F28 (D-085): seasonal customer campaigns, prepared and approved by the owner, messages QUEUED only (campaigns.py). Campaigns, their customers, their
+# code uses and their messages: the owner's (a branch viewer the owner allows sees his branches' customers); never shared, exported or re-pointed; an
+# opted-out customer never gets a queued message.
+permission_query_conditions["PARIS Campaign"] = "paris_erp.campaigns.q_campaign"
+permission_query_conditions["PARIS Campaign Recipient"] = "paris_erp.campaigns.q_recipient"
+permission_query_conditions["PARIS Campaign Redemption"] = "paris_erp.campaigns.q_redemption"
+for _dt in ("PARIS Campaign", "PARIS Campaign Recipient", "PARIS Campaign Redemption"):
+    has_permission[_dt] = "paris_erp.campaigns.has_permission"
+_cur = permission_query_conditions.get("PARIS WhatsApp Message")
+permission_query_conditions["PARIS WhatsApp Message"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.campaigns.q_whatsapp"]
+has_permission["PARIS WhatsApp Message"] = "paris_erp.campaigns.whatsapp_permission"
+for _ev in ("before_insert", "validate", "on_trash", "before_rename"):
+    _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
+    doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.campaigns.guard_whatsapp"]
+for _dt, _ev, _fn in (("Customer", "validate", "paris_erp.campaigns.validate_customer"), ("Customer", "on_update", "paris_erp.campaigns.on_update_customer"),
+                      ("DocShare", "before_insert", "paris_erp.campaigns.guard_share"), ("DocShare", "validate", "paris_erp.campaigns.guard_share"),
+                      ("Version", "before_insert", "paris_erp.campaigns.guard_version")):
+    _cur = doc_events.setdefault(_dt, {}).get(_ev)
+    doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+before_request.append("paris_erp.campaigns.before_request")       # D-036: Administrator skips has_permission hooks
+auth_hooks.append("paris_erp.campaigns.after_auth")               # the same for an API key / token request, once authenticated
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
