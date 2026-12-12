@@ -283,7 +283,18 @@ def _run(rules, raw_had):
     WHY = f"TEST F4 stocktake small-difference limits for run {TAG}"
     for who in ("mgr_a", "acc", "sysmgr", "cashier"):
         check(f"limits_refused_{who}", lambda who=who: as_user(U[who], lambda: refused(lambda: S.set_limits(4, 2, WHY), "OWNER_ONLY")))
-    check("limits_settings_doc_refused_accountant", lambda: raises(lambda: save_settings(U["acc"], stocktake_small_max_pieces=9)))
+    def other_settings(who):
+        # Frappe resets a permlevel-1 field the user may not write to its stored value (validate_higher_perm_levels) instead of refusing:
+        # the proof is that the stored value did not change (or the save was refused)
+        try:
+            save_settings(U[who], stocktake_small_max_pieces=9)
+        except Exception as e:  # noqa: BLE001
+            return True, "refused: " + _err(e)[:100]
+        stored = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='stocktake_small_max_pieces'")
+        return cint(stored[0][0]) == 3 if stored else False, f"saved, stored value {stored}"
+    for who in ("acc", "sysmgr"):
+        check(f"limits_settings_doc_refused_{who}", lambda who=who: other_settings(who))
+        frappe.db.rollback()
     frappe.db.rollback()
     check("limits_unchanged_after_refusals", lambda: (S.limits() == (3, 1.0), str(S.limits())))
     check("limits_reason_required", lambda: raises(lambda: as_user(OWNER, lambda: S.set_limits(4, 2, "short")), "REASON_REQUIRED"))
