@@ -241,3 +241,4 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

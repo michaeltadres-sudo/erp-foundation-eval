@@ -291,7 +291,7 @@ def run():
 
     check("drawer_expected_vs_counted_from_the_closing", drawer_matches_closing)
     check("drawer_shortage_is_minus_seven", lambda: (drawer_row() is not None and abs(drawer_row()["difference"] + 7) < 0.02, str(drawer_row())))
-    check("drawer_difference_alert", lambda: (any(a["code"] == "DRAWER_DIFF" and closing in a["text"] for a in after["alerts"]), str(alert_codes(after))))
+    check("drawer_difference_alert", lambda: (any(a["code"] == "DRAWER_DIFF" and (closing or "no-closing") in a["text"] for a in after["alerts"]), str(alert_codes(after))))
     check("closed_shift_no_longer_open", lambda: (not any(s["user"] == U["cashier"] for s in after["drawer"]["open_shifts"]), str(after["drawer"]["open_shifts"])))
     check("returns_alert", lambda: ("RETURNS" in alert_codes(after), ""))
 
@@ -307,7 +307,7 @@ def run():
     check("manager_a_chain_totals_hidden", lambda: (ra.get("chain") is None, str(ra.get("chain"))))
     rb = rep(U["mgr_b"])
     check("manager_b_never_sees_branch_a", lambda: (one(rb, wa) is None and [b["branch"] for b in rb["branches"]] == [wb]
-                                                   and closing not in json.dumps(rb, default=str) and (inv1 or "x") not in json.dumps(rb, default=str),
+                                                   and (closing or "no-closing") not in json.dumps(rb, default=str) and (inv1 or "x") not in json.dumps(rb, default=str),
                                                    str(rb["allowed_branches"])))
     check("manager_b_refused_branch_a", lambda: refused(lambda: rep(U["mgr_b"], wa), "NOT_YOUR_BRANCH"))
     for i, junk in enumerate([[wa], {"name": wa}, f"{wa}' or '1'='1", wa.lower() + " ", "%"]):
@@ -328,7 +328,7 @@ def run():
     check("future_day_refused", lambda: raises(lambda: rep(U["mgr_a"], wa, str(add_days(TODAY, 1))), "BAD_PAYLOAD"))
     check("garbage_day_refused", lambda: raises(lambda: rep(U["mgr_a"], wa, "yesterday"), "BAD_PAYLOAD"))
     y = one(rep(U["mgr_a"], wa, str(add_days(TODAY, -1))), wa)
-    check("yesterday_does_not_hold_todays_sales", lambda: (y is not None and closing not in json.dumps(y, default=str) and y["day"] == str(add_days(TODAY, -1)),
+    check("yesterday_does_not_hold_todays_sales", lambda: (y is not None and (closing or "no-closing") not in json.dumps(y, default=str) and y["day"] == str(add_days(TODAY, -1)),
                                                            str((y or {}).get("sales"))))
 
     # ---------------------------------------------------------------- the desk page: roles
