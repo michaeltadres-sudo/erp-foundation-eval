@@ -241,3 +241,9 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F33 (D-086): monthly branch ranking (branch_rank.py): a read-only whitelisted call (D-097 RANK-VIEW-ALL owner only by default, RANK-VIEW-OWN
+# a branch manager's own card, MARGIN-VIEW for the margin; branch isolation and D-036 fixed); the 1st of each month 08:00 the owner's alert
+# (no figure, WhatsApp queued Pending).
+scheduler_events["cron"].setdefault("0 8 1 * *", []).append("paris_erp.branch_rank.scheduled_monthly")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
