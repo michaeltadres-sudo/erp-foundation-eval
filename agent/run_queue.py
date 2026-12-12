@@ -32,17 +32,20 @@ sh("git", "fetch", "origin", br); sh("git", "worktree", "add", "work", f"origin/
 rules = (f"You are a PARIS ERP agent (decision D-076), task {task['id']}. Repository: ./ (branch {br}). Hard rules: commit and push ONLY to branch {br} "
          "(git push origin HEAD:" + br + "); never touch main or non-paris-* branches; no ERPNext core changes; fake data only; never print or write any secret "
          "or environment variable; never weaken an attack test (D-072); every old-test change records its reason; tests first; commit messages end with "
-         "'Co-Authored-By: Claude <noreply@anthropic.com>'. You cannot edit .github/workflows (no permission): CI finds your tests by name instead (D-092): pure-Python tests in tests/paris/test_*.py run with pytest; tests that need a real site go in tests/paris/<taskid lower case>_runtime_attacks.py, are piped into `bench --site frontend console` (module level runs them), and print one line per check: CHECK <suite> <name>=PASS or =FAIL. The workflow paris-features runs both on every push; read its result with gh run list -b <branch>. Before coding, read the newest owner decisions on main (git show origin/main:docs/PARIS_MASTER_PLAN.md, rows D-088 and later; D-097: every permission a feature checks is configurable per person by the owner) and follow them. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
+         "'Co-Authored-By: Claude <noreply@anthropic.com>'. You cannot edit .github/workflows (no permission): CI finds your tests by name instead (D-092): pure-Python tests in tests/paris/test_*.py run with pytest; tests that need a real site go in tests/paris/<taskid lower case>_runtime_attacks.py, are piped into `bench --site frontend console` (module level runs them), and print one line per check: CHECK <suite> <name>=PASS or =FAIL. The workflow paris-features runs both on every push; read its result with gh run list -b <branch>. Commit and push after every meaningful step (a later attempt continues from the branch). Before coding, read the newest owner decisions on main (git show origin/main:docs/PARIS_MASTER_PLAN.md, rows D-088 and later; D-097: every permission a feature checks is configurable per person by the owner) and follow them. Finish by updating docs/AGENT_STATUS.md on the branch (what is done, what is left).\nTASK:\n")
 from claude_agent_sdk import query, ClaudeAgentOptions, ResultMessage, AssistantMessage, TextBlock
 async def go():
     opts = ClaudeAgentOptions(model=task["model"], max_turns=task["max_turns"], allowed_tools=task.get("tools",["Bash","Read","Edit","Write","Glob","Grep"]),
                               permission_mode="bypassPermissions", cwd=os.path.abspath("work"))
     res = None
-    async for m in query(prompt=rules + task["task"], options=opts):
-        if isinstance(m, AssistantMessage):
-            for b in m.content:
-                if isinstance(b, TextBlock): print("AGENT:", b.text[:1500], flush=True)
-        elif isinstance(m, ResultMessage): res = m
+    try:
+        async for m in query(prompt=rules + task["task"], options=opts):
+            if isinstance(m, AssistantMessage):
+                for b in m.content:
+                    if isinstance(b, TextBlock): print("AGENT:", b.text[:1500], flush=True)
+            elif isinstance(m, ResultMessage): res = m
+    except Exception as e:  # e.g. max turns reached: record the attempt and its cost instead of crashing the chain
+        print("AGENT RUN ENDED WITH ERROR:", str(e)[:300], flush=True)
     return res
 res = asyncio.run(go())
 cost = float(res.total_cost_usd or 0) if res else 0.0
