@@ -447,9 +447,48 @@ def test_f1_protected_base_is_the_newest_surviving_one_before_the_window():
     bases = [{"name": f"n{d}", "at": d * 86400, "file": f"paris-binlog.{d + 1:06d}"} for d in range(0, 30)]
     assert BL.protected_bases(bases, 30 * 86400, 14) == {"n16"}
     assert BL.protected_bases([dict(b, pruned=True) for b in bases], 30 * 86400, 14) == set()
-    assert BL.protected_bases(bases[20:], 30 * 86400, 14) == set()
+    # RB3r1 n1 (old assertion changed, reason recorded): it expected set() when no base is older than the window yet. That is exactly the start-up gap n1 found: the window's
+    # oldest minutes then had no base. Now the OLDEST alive base is protected until a base crosses the cutoff, so nothing in the window loses its base.
+    assert BL.protected_bases(bases[20:], 30 * 86400, 14) == {"n20"}
 
 
 def test_f1_gtid_restore_skips_a_deleted_base():
     bs = [{"name": "a", "gtid": "0-1-10", "at": 1, "file": "x.000001"}, {"name": "b", "gtid": "0-1-50", "at": 2, "file": "x.000002", "pruned": True}]
     assert BL.base_before_gtid(bs, "0-1-90")["name"] == "a"
+
+
+# ---------------------------------------------------------------------------------------------------------------- RB3r1 n1/n2: start-up edge and the owner's "restorable from"
+@pytest.mark.parametrize("keep", [(14, 8, 12), (7, 4, 6)])
+@pytest.mark.parametrize("week_shift", [0, 4 * 86400])
+def test_rb3r1_n1_every_minute_of_the_window_has_a_base_from_day_one_hourly_retention(keep, week_shift):
+    """Hourly retention like the real job (protected base -> intraday prune minus it -> flag -> segment prune), 45 days, random targets in the last 14 days."""
+    day = 86400
+    rows = _chain_rows([f"paris-binlog.{i + 1:06d}" for i in range(45 * 1440)], t0=0, step=60)
+    bases = [{"name": f"b{k:04d}", "at": k * 6 * 3600, "file": f"paris-binlog.{k * 360 + 1:06d}", "pruned": False} for k in range(45 * 4)]
+    t0 = datetime.datetime(2026, 1, 1) + datetime.timedelta(seconds=week_shift)
+    rnd = random.Random(7)
+    dropped, fails = set(), 0
+    for hour in range(6 * 24, 45 * 24 + 1):
+        now = hour * 3600
+        have = [b for b in bases if b["at"] <= now]
+        nd = [(b["name"], t0 + datetime.timedelta(seconds=b["at"])) for b in have if not b["pruned"]]
+        prot = BL.protected_bases(have, now, 14)
+        for n in set(L.to_prune_intraday(nd, t0 + datetime.timedelta(seconds=now), *keep, intraday_hours=48)) - prot:
+            next(b for b in bases if b["name"] == n)["pruned"] = True
+        dropped |= set(BL.prune_seqs([r for r in rows if r["seq"] not in dropped and r["last_ts"] <= now], have, now, 14))
+        if hour % 24 == 0 and now >= 16 * day:
+            kept = [r for r in rows if r["seq"] not in dropped and r["last_ts"] <= now]
+            for _ in range(20):
+                t = now - rnd.randint(60, 14 * day - 60)
+                try:
+                    BL.plan_restore(kept, have, target_ts=t)
+                except BL.PlanError:
+                    fails += 1
+    assert fails == 0
+
+
+def test_rb3r1_n2_restorable_from_ignores_deleted_bases():
+    bs = [{"name": "a", "at": 10, "file": "x.000001", "pruned": True}, {"name": "b", "at": 20, "file": "x.000002"}, {"name": "c", "at": 30, "file": "x.000003"}]
+    assert BL.restorable_from(bs) == 20
+    assert BL.restorable_from([dict(b, pruned=True) for b in bs]) is None
+    assert BL.restorable_from([]) is None

@@ -695,7 +695,9 @@ def prune(target=None, slot=1):
         keep_names = _bl.protected_bases(slot)             # RB3 F1 (b): the full backup that anchors the binary log window is never deleted
     except Exception as exc:  # noqa: BLE001  (point-in-time recovery is optional; without it nothing is protected)
         frappe.log_error(title="PARIS backup prune: anchor", message=cstr(exc)[:300])
-        keep_names = set()
+        alert(_("Backup clean-up skipped"), _("The full backup that anchors the point-in-time window could not be worked out, so no old backup was deleted this time. It will be tried again."),
+              dedupe="prune-anchor-%s" % slot)          # RB3r1 n3: never delete without the protection; pruning can wait an hour
+        return []
     gone = [n for n in gone if n not in keep_names]
     for n in gone:
         target.delete(n + ".enc")

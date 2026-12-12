@@ -466,8 +466,19 @@ try:
     frappe.db.commit()
     res = B3.restore(target_ts=ts_mid, mode="db", keep=True, slot=1)
     kept_dbs.append(res["db"])
-    check("f1_restore_falls_back_to_the_next_older_base_when_one_cannot_be_fetched", res.get("base") not in (n4, n5) and "P0" in marks(res["db"]) and "P1" not in marks(res["db"]))
+    check("f1_restore_falls_back_to_the_next_older_base_when_one_cannot_be_fetched", res.get("base") not in (n4, n5) and "P0" in marks(res["db"]) and "P1" not in marks(res["db"]) and res.get("ok"))      # RB3r1 nit: also asserts ok
     drop_db(res["db"])
+
+    # ---- 13c. RB3r1 n3: if the anchor lookup fails, backup.prune deletes NOTHING (it used to delete without protection)
+    _orig_pb = B3.protected_bases
+    def _boom(slot=1):
+        raise RuntimeError("anchor lookup failed (test)")
+    B3.protected_bases = _boom
+    try:
+        pruned_now = B.prune(tg13[1], 1)
+    finally:
+        B3.protected_bases = _orig_pb
+    check("rb3r1_n3_prune_deletes_nothing_when_the_anchor_lookup_fails", pruned_now == [])
 
     # ---- 14. retention: with the clock 20 days on, segments older than the window AND before the anchoring full backup go; the rest stay
     later = int(time.time()) + 20 * 86400

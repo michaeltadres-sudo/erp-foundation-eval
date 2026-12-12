@@ -712,7 +712,7 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
     priv = L.decode_key(get_decrypted_password(B.SETTINGS, B.SETTINGS, "drill_key", raise_exception=False) or "")
     tg = tg or targets(s)
     rows = seg_rows()
-    bs = [b for b in (bases(slot) or bases(3 - slot)) if b["name"] not in set(_exclude)]       # RB3 F1: never a deleted base; a base that cannot be fetched is skipped on the retry below
+    bs = [b for b in (BL.alive(bases(slot)) or BL.alive(bases(3 - slot))) if b["name"] not in set(_exclude)]       # RB3 F1: never a deleted base; a base that cannot be fetched is skipped on the retry below
     tmp = tempfile.mkdtemp(prefix="paris-pitr-")
     os.chmod(tmp, 0o700)
     res = {"target_ts": target_ts, "stop_gtid": stop_gtid, "mode": mode}
@@ -939,7 +939,7 @@ def run_pitr_drill(at=None, rnd=None, mode="site", slot=None, band=60, tg=None):
     run = B._row("PITR Drill", "Running", target_slot=slot)
     frappe.db.commit()  # nosemgrep
     try:
-        bs = bases(slot)
+        bs = BL.alive(bases(slot))                                  # RB3r1 n2: never a deleted base
         shipped = [r for r in seg_rows() if r[f"t{slot}_status"] == "Shipped"]
         now = int(time.time())
         at = at or BL.drill_minute(now, bs[0]["at"] if bs else None, shipped[-1]["last_ts"] if shipped else None, rnd or random.SystemRandom())
@@ -1041,7 +1041,7 @@ def status_block():
         sh = [r for r in rows if r[f"t{slot}_status"] == "Shipped"]
         bs = bases(slot)
         out[f"location{slot}"] = {"last_segment": sh[-1].seq if sh else None, "restorable_until": BL.from_utc_ts(sh[-1].last_ts, tz) if sh else None,
-                                  "restorable_from": BL.from_utc_ts(bs[0]["at"], tz) if bs else None,
+                                  "restorable_from": BL.from_utc_ts(BL.restorable_from(bs), tz) if BL.restorable_from(bs) is not None else None,
                                   "waiting": len([r for r in rows if r[f"t{slot}_status"] in ("Pending", "Failed")])}
     out["chain_problems"] = BL.chain_problems(rows)[:5]
     d = frappe.db.sql("select finished_at, status from `tabPARIS Backup Run` where kind = 'PITR Drill' and status in ('Success','Failed') order by finished_at desc limit 1")

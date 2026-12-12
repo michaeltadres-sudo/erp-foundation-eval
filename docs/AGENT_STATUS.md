@@ -111,3 +111,11 @@ Left (minor, phase-end fix task + Sonnet re-check, D-093):
 - n2: owner status `restorable_from` (and drill/restore base lists) counts bases flagged pruned.
 - n3: `backup.prune` deletes without the anchor protection (log only, no owner alert) if the anchor lookup fails.
 - RB3 m1–m5 still open; m1 (TLS / plain stream copy) must be closed before any second host or go-live.
+
+## B3 fix round for RB3 round 1 (task XB3r1_2), 12 Dec 2026
+RB3_r1.md has no BLOCKER or MAJOR; all three minors and the test-strength nit are fixed, red first (unit tests: 6 failed before, 39 pass now; runtime not run locally, read paris-features).
+- n1: `protected_bases` protects the oldest alive base while no base is older than the window; new hourly-iterated 45-day unit test (both retentions, two week starts; failed 7-23 targets before, 0 now). DATA_PROTECTION §2.5 updated.
+- n2: `binlog_logic.restorable_from` (alive bases only) used by the owner status block; drill and restore base lists use `alive()` (restore also no longer skips location 2's list when location 1 holds only deleted bases).
+- n3: `backup.prune` skips the run and alerts the owner when the anchor lookup fails (runtime CHECK `rb3r1_n3_prune_deletes_nothing_when_the_anchor_lookup_fails`). Nit: the fallback runtime check now also asserts `ok`.
+- Old-test change, reason recorded: `test_f1_protected_base_is_the_newest_surviving_one_before_the_window` last assertion went from `set()` to `{"n20"}`: the old value encoded the start-up gap n1 itself. Nothing else changed or weakened.
+- Still open (phase-end): RB3 m1-m5; m1 (TLS for the stream) must close before any second host or go-live. Not asserted: the "trying the next older one" alert text in the runtime check.

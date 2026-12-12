@@ -290,7 +290,16 @@ def anchor_base(bases, now, keep_days=14):
 def protected_bases(bases, now, keep_days=14):
     """Names of the full backups the backup retention must NOT delete (RB3 F1 (b)): the one that anchors the binary log window."""
     a = anchor_base(bases, now, keep_days)
+    if not a:                                              # RB3r1 n1: start-up, no surviving base is older than the window yet -> keep the oldest one, so the window's oldest minutes have a base
+        olds = [b for b in alive(bases) if b.get("at") is not None and b.get("file")]
+        a = min(olds, key=lambda b: b["at"]) if olds else None
     return {a["name"]} if a and a.get("name") else set()
+
+
+def restorable_from(bases):
+    """The oldest moment a restore can start from: the oldest full backup that still exists (RB3r1 n2: deleted ones do not count). None if there is none."""
+    ats = [b["at"] for b in alive(bases) if b.get("at") is not None]
+    return min(ats) if ats else None
 
 
 def prune_seqs(rows, bases, now, keep_days=14):
