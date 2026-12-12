@@ -385,11 +385,11 @@ SECOND_DEFAULTS = {"daily": 7, "weekly": 4, "monthly": 6, "quota_gb": 8, "warn_p
 
 
 def scrub(text, secret_values):
-    """Any credential value replaced by <redacted> in a text that may be shown, logged or sent (alerts, error rows)."""
+    """Any credential value replaced by [redacted] (no angle brackets: Frappe strips tags from text fields) in a text that may be shown, logged or sent (alerts, error rows)."""
     out = str(text)
     for v in secret_values:
         if v and len(str(v)) >= 4:
-            out = out.replace(str(v), "<redacted>")
+            out = out.replace(str(v), "[redacted]")
     return out
 
 

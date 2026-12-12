@@ -148,7 +148,7 @@ def test_s3_object_names_cannot_escape_the_prefix(s3):
 def test_scrub_removes_credentials_from_any_text():
     t = f"failed with {FAKE_SECRET} and {FAKE_ACCESS} in it"
     out = L.scrub(t, [FAKE_SECRET, FAKE_ACCESS, "", None])
-    assert FAKE_SECRET not in out and FAKE_ACCESS not in out and "<redacted>" in out
+    assert FAKE_SECRET not in out and FAKE_ACCESS not in out and "[redacted]" in out
     assert L.scrub("nothing here", [FAKE_SECRET]) == "nothing here"
 
 
