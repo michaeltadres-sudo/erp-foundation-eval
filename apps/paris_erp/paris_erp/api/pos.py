@@ -470,6 +470,7 @@ def customer_lookup(pos_profile: str, mobile: str):
         frappe.db.commit()  # nosemgrep: a lookup is logged even though it changes nothing else
         fail("CUSTOMER_NOT_FOUND", "no customer with this mobile number")
     c = row[0]
+    CG.grant(c.name)      # X4_3 N6: the per-customer key AND the per-user list that the Contact / Sales Invoice guards read
     inv = frappe.get_all("Sales Invoice", filters={"customer": c.name, "company": profile.company, "docstatus": 1, "outstanding_amount": [">", 0]},
                          fields=["posting_date", "due_date", "outstanding_amount"])
     debt = CL.debt_summary([(get_datetime(i.posting_date).date(), get_datetime(i.due_date).date() if i.due_date else None, i.outstanding_amount) for i in inv],
@@ -480,7 +481,6 @@ def customer_lookup(pos_profile: str, mobile: str):
     loy = _loyalty(c.name, profile.company)
     points = cint(loy["points"])
     out = CL.shape(c.name, c.customer_name, c.paris_mobile, debt, points, CL.loyalty_value(points, loy["conversion_factor"]), loy["loyalty_program"])
-    CG.grant(c.name)      # X4_3 N6: the per-customer key AND the per-user list that the Contact / Sales Invoice guards read
     log("pos_customer_lookup", "Customer", c.name, pos_profile=profile.name, details={"result": "hit", "mobile": CL.mask_mobile(number)})
     frappe.db.commit()  # nosemgrep: a lookup is logged even though it changes nothing else
     return out
