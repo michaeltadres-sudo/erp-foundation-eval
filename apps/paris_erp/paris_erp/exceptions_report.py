@@ -66,6 +66,7 @@ LABELS = {
     "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
     "integrity_restored": "PARIS protection found changed and restored",
     "backup_download": "A backup file was downloaded",
+    "backup_restore": "A point-in-time restore was requested (B3: into a NEW site)",
     "backup_alert": "BACKUP problem (failed, late, drill failed or settings change refused)",
 }
 URGENT = ("backup_alert", "config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")

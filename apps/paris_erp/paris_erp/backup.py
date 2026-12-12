@@ -40,7 +40,8 @@ NAME_RE = re.compile(r"^paris-[A-Za-z0-9._-]{1,80}-(\d{8})-(\d{6})$")
 METRIC_DOCTYPES = ("Item", "Customer", "Supplier", "Sales Invoice", "Purchase Invoice", "GL Entry", "Stock Ledger Entry", "User")
 EDITABLE = ("enabled", "run_time", "keep_daily", "keep_weekly", "keep_monthly", "target_type", "target_path", "drive_folder_id", "owner_public_key", "drill_enabled",
             "interval_hours", "after_last_shift", "intraday_hours", "target2_type", "target2_path", "s3_endpoint", "s3_bucket", "s3_region", "s3_prefix",
-            "keep2_daily", "keep2_weekly", "keep2_monthly", "quota2_gb")          # the S3 access/secret keys are NOT here: they are owner-only secrets (set_second_target_secrets)
+            "keep2_daily", "keep2_weekly", "keep2_monthly", "quota2_gb",          # the S3 access/secret keys are NOT here: they are owner-only secrets (set_second_target_secrets)
+            "binlog_enabled", "binlog_ship_minutes", "binlog_keep_days")          # B3 (D-104/D-106): point-in-time recovery
 SECRET_FIELDS = ("s3_access_key", "s3_secret_key")
 
 
@@ -206,6 +207,16 @@ def apply_settings(values, by):
             v = cint(v)
             if v < 1 and k in ("keep_daily", "keep2_daily") or v < 0 or v > 3650:
                 frappe.throw(_("[BACKUP_SETTING] {0} is out of range.").format(k), frappe.ValidationError)
+        elif k == "binlog_ship_minutes":
+            v = cint(v)
+            if not 1 <= v <= 15:
+                frappe.throw(_("[BACKUP_SETTING] The binary log is shipped every 1 to 15 minutes (it is late after 15)."), frappe.ValidationError)
+        elif k == "binlog_keep_days":
+            v = cint(v)
+            if not 1 <= v <= 3650:
+                frappe.throw(_("[BACKUP_SETTING] binlog_keep_days is out of range."), frappe.ValidationError)
+        elif k == "binlog_enabled":
+            v = 1 if cint(v) else 0
         elif k == "interval_hours":
             if not L.valid_interval(v):
                 frappe.throw(_("[BACKUP_SETTING] The backup interval is 1 to 24 hours."), frappe.ValidationError)
@@ -250,9 +261,13 @@ def apply_settings(values, by):
     shown = {k: (["(key)", "(key)"] if k == "owner_public_key" else v) for k, v in changed.items()}
     if changed:
         _audit("limit_change", "backup settings changed", details={"control": "backup settings", "changed": shown})
-        shrinks = any(k.startswith(("keep_", "keep2_")) and cint(v[1]) < cint(v[0]) for k, v in changed.items())
-        if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or any(k in changed for k in ("target_type", "target2_type", "s3_endpoint", "s3_bucket", "interval_hours", "after_last_shift", "owner_public_key")):
+        shrinks = any(k.startswith(("keep_", "keep2_", "binlog_keep")) and cint(v[1]) < cint(v[0]) for k, v in changed.items())
+        if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or any(k in changed for k in ("target_type", "target2_type", "s3_endpoint", "s3_bucket", "interval_hours", "after_last_shift", "owner_public_key",
+                                                                                                         "binlog_enabled", "binlog_ship_minutes")):
             alert(f"Backup settings changed by {by}: " + ", ".join(sorted(shown)), detail=json.dumps(shown)[:300])
+    if "binlog_enabled" in changed and cint(clean["binlog_enabled"]) and not frappe.flags.in_test:
+        # B3: a point-in-time chain starts at a full backup with its binary log position: take one now
+        frappe.enqueue("paris_erp.backup.run_backup", queue="long", timeout=7200, enqueue_after_commit=True)
     return {"changed": sorted(shown)}
 
 
@@ -435,7 +450,35 @@ def _dump(tmp):
     new_backup(ignore_files=False, backup_path_db=p["db"], backup_path_files=p["public"], backup_path_private_files=p["private"], backup_path_conf=p["config"], force=True, verbose=False)
     with open(p["config"], "w") as fh:
         json.dump(_site_config_redacted(), fh, indent=1, sort_keys=True)
+    _pitr_base(tmp, p)
     return {k: v for k, v in p.items() if os.path.exists(v)}
+
+
+def _pitr_base(tmp, p):
+    """B3: with point-in-time recovery on, the database part is a consistent dump WITH its binary log position (binlog.base_dump), so this backup is the base a replay
+    starts from. If that dump fails, Frappe's own dump stays (the backup itself is not lost) and the owner is alerted: no new base until it works."""
+    if not cint(frappe.db.get_single_value(SETTINGS, "binlog_enabled")):
+        return
+    from paris_erp import binlog
+
+    try:
+        alt = os.path.join(tmp, "db-pitr.sql.gz")
+        coords = binlog.base_dump(alt)
+        os.replace(alt, p["db"])
+        p["pitr"] = os.path.join(tmp, "pitr.json")
+        with open(p["pitr"], "w") as fh:
+            json.dump(coords, fh)
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS backup: point-in-time base", message=safe(exc))
+        alert("The full backup was made WITHOUT a binary log position (point-in-time restore cannot start from it): " + binlog.safe(exc, 160), dedupe="pitr_base_failed")
+
+
+def _pitr_coords(parts):
+    try:
+        with open(parts["pitr"]) as fh:
+            return json.load(fh)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _secrets_file(tmp):
@@ -500,7 +543,7 @@ def _quota_alert(target, s=None):
     return state
 
 
-def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None):
+def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None, extra=None):
     """The copy on the second target: its own Copy row (Success / Failed), its own verification, its own alert. Never raises: a failure here must not hide the first target's result."""
     if s["target2_type"] == "None" and target2 is None:
         return None
@@ -521,7 +564,7 @@ def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None
         _finish(row, "Failed", error=err, target=kind)
         alert(f"The SECOND backup copy {name} FAILED on {kind}: {err[:200]}", detail=name, dedupe="copy2:" + name)
     else:
-        _finish(row, "Success", size=size, sha256=sha, target=kind, detail=json.dumps({"md5": md5}))
+        _finish(row, "Success", size=size, sha256=sha, target=kind, detail=json.dumps({"md5": md5, **(extra or {})}))
         try:
             _quota_alert(t2, s)
         except Exception as exc:  # noqa: BLE001
@@ -582,10 +625,12 @@ def run_backup(dump=None, target=None, target2=None):
             _put_verified(first, enc, mpath, name, size, sha, tmp)
         except Exception as exc:  # noqa: BLE001
             primary_err = exc
-        _second_copy(s, name, enc, mpath, size, sha, md5, len(man), tmp, target2)          # independent of the first target, whatever happened there
+        coords = _pitr_coords(parts) if "pitr" in parts else None          # B3: the binary log position of this backup (a point-in-time base)
+        extra = {"binlog": coords} if coords else {}
+        _second_copy(s, name, enc, mpath, size, sha, md5, len(man), tmp, target2, extra)          # independent of the first target, whatever happened there
         if primary_err is not None:
             raise primary_err
-        _finish(run, "Success", size=size, sha256=sha, target=first.kind, detail=json.dumps({"parts": sorted(parts), "md5": md5}))
+        _finish(run, "Success", size=size, sha256=sha, target=first.kind, detail=json.dumps({"parts": sorted(parts), "md5": md5, **extra}))
         queue_whatsapp(f"backup OK {name} sha256 {sha} (keep this line: it is the only copy of the checksum that is not on the storage target)")
         frappe.db.set_single_value(SETTINGS, "last_attempt_date", clock.today())
         frappe.db.commit()  # nosemgrep: a finished backup is recorded at once
@@ -927,6 +972,12 @@ def scheduled():
     if s["drill_enabled"] and not failed_today and now.hour >= 4 and L.drill_late(_last("Drill"), now, days=30) and not frappe.db.exists(RUN, {"kind": "Drill", "status": "Running"}) and _last("Backup"):
         frappe.enqueue("paris_erp.backup.run_drill", queue="long", timeout=7200, enqueue_after_commit=False)
     check_late(now)
+    try:
+        from paris_erp import binlog
+
+        binlog.scheduled()          # B3: the deep binary log check and the monthly point-in-time drill
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS binlog scheduled", message=safe(exc))
 
 
 def second_card(s):
@@ -960,7 +1011,17 @@ def status_card():
             "late": bool(s["enabled"] and L.is_late(b[0].finished_at if b else None, now)),
             "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL", "error": d[0].error} if d else None),
             "retention": [s["keep_daily"], s["keep_weekly"], s["keep_monthly"]], "interval_hours": s["interval_hours"], "after_last_shift": s["after_last_shift"],
-            "second": second_card(s)}
+            "second": second_card(s), "pitr": _pitr_card()}
+
+
+def _pitr_card():
+    try:
+        from paris_erp import binlog
+
+        return binlog.status_block() if binlog.settings()["binlog_enabled"] else None
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS backup card: pitr", message=safe(exc))
+        return None
 
 
 @frappe.whitelist()

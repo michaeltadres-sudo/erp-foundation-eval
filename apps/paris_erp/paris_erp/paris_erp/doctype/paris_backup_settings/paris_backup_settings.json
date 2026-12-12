@@ -31,7 +31,11 @@
   "keep2_monthly",
   "quota2_gb",
   "last_attempt_at",
-  "last_shift_backup_for"
+  "last_shift_backup_for",
+  "pitr_section",
+  "binlog_enabled",
+  "binlog_ship_minutes",
+  "binlog_keep_days"
  ],
  "fields": [
   {
@@ -195,11 +199,34 @@
    "fieldtype": "Datetime",
    "label": "Last shift close already backed up",
    "read_only": 1
+  },
+  {
+   "fieldname": "pitr_section",
+   "fieldtype": "Section Break",
+   "label": "Point-in-time recovery (B3, D-104 / D-106)"
+  },
+  {
+   "fieldname": "binlog_enabled",
+   "fieldtype": "Check",
+   "label": "Ship the database's binary log (point-in-time recovery)",
+   "default": "0"
+  },
+  {
+   "fieldname": "binlog_ship_minutes",
+   "fieldtype": "Int",
+   "label": "Close and ship the binary log every (minutes, 1-15)",
+   "default": "1"
+  },
+  {
+   "fieldname": "binlog_keep_days",
+   "fieldtype": "Int",
+   "label": "Point-in-time window (days, extended back to a full backup)",
+   "default": "14"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-12 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Backup Settings",

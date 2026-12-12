@@ -1,0 +1,152 @@
+{
+ "actions": [],
+ "autoname": "format:PBS-{#########}",
+ "naming_rule": "Expression",
+ "creation": "2026-12-12 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "B3 (D-104/D-106): owner-only record of every shipped binary log segment (sequence, chain, checksums, where it is). Written by paris_erp.binlog only; the has_permission hook admits the designated owner.",
+ "field_order": [
+  "seq",
+  "binlog_file",
+  "object_name",
+  "first_ts",
+  "last_ts",
+  "txn_count",
+  "plain_size",
+  "plain_sha256",
+  "enc_size",
+  "enc_sha256",
+  "prev_chain",
+  "chain",
+  "gap_before",
+  "origin",
+  "t1_status",
+  "t1_at",
+  "t1_error",
+  "t2_status",
+  "t2_at",
+  "t2_error"
+ ],
+ "fields": [
+  {
+   "fieldname": "seq",
+   "fieldtype": "Int",
+   "label": "Sequence",
+   "in_list_view": 1,
+   "unique": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "binlog_file",
+   "fieldtype": "Data",
+   "label": "Binary log file",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "object_name",
+   "fieldtype": "Data",
+   "label": "Object name on the locations"
+  },
+  {
+   "fieldname": "first_ts",
+   "fieldtype": "Int",
+   "label": "First event (UTC seconds)"
+  },
+  {
+   "fieldname": "last_ts",
+   "fieldtype": "Int",
+   "label": "Last event (UTC seconds)"
+  },
+  {
+   "fieldname": "txn_count",
+   "fieldtype": "Int",
+   "label": "Transactions"
+  },
+  {
+   "fieldname": "plain_size",
+   "fieldtype": "Int",
+   "label": "Size (plain)"
+  },
+  {
+   "fieldname": "plain_sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 (plain)"
+  },
+  {
+   "fieldname": "enc_size",
+   "fieldtype": "Int",
+   "label": "Size (sealed)"
+  },
+  {
+   "fieldname": "enc_sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256 (sealed)"
+  },
+  {
+   "fieldname": "prev_chain",
+   "fieldtype": "Data",
+   "label": "Previous chain value"
+  },
+  {
+   "fieldname": "chain",
+   "fieldtype": "Data",
+   "label": "Chain value"
+  },
+  {
+   "fieldname": "gap_before",
+   "fieldtype": "Check",
+   "label": "Chain restarted here (a gap before)"
+  },
+  {
+   "fieldname": "origin",
+   "fieldtype": "Data",
+   "label": "Read from (stream / server)"
+  },
+  {
+   "fieldname": "t1_status",
+   "fieldtype": "Select",
+   "label": "Location 1",
+   "options": "Pending\nShipped\nFailed\nMissing\nPruned\nNot used",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "t1_at",
+   "fieldtype": "Datetime",
+   "label": "Location 1 at"
+  },
+  {
+   "fieldname": "t1_error",
+   "fieldtype": "Small Text",
+   "label": "Location 1 error"
+  },
+  {
+   "fieldname": "t2_status",
+   "fieldtype": "Select",
+   "label": "Location 2",
+   "options": "Pending\nShipped\nFailed\nMissing\nPruned\nNot used"
+  },
+  {
+   "fieldname": "t2_at",
+   "fieldtype": "Datetime",
+   "label": "Location 2 at"
+  },
+  {
+   "fieldname": "t2_error",
+   "fieldtype": "Small Text",
+   "label": "Location 2 error"
+  }
+ ],
+ "issingle": 0,
+ "links": [],
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Binlog Segment",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}
