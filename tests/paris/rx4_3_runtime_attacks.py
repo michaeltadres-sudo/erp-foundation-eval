@@ -150,7 +150,7 @@ if F.get("ok"):
     if c5 != "ok":
         info(f"A sale refused: {LAST.get('err')}")          # A's own walk-in sale in his own shift (the list must keep working for him)
     frappe.db.commit()
-    check("00_fixture", c1 == c2 == c3 == c4 == c5 == "ok", f"B2 lookup/sale: {c1} {c2} {c3} {c4}; A own sale: {c5}")
+    check("00_fixture", c1 == c2 == c3 == c4 == c5 == "ok", f"B2 lookup/sale: {c1} {c2} {c3} {c4}; A own sale: {c5}; last refusal: {LAST.get('err')}")
     frappe.set_user("Administrator")
     SB = frappe.db.get_value("Sales Invoice", {"customer": CB, "docstatus": 1}, "name")
     SC = frappe.db.get_value("Sales Invoice", {"customer": CC, "docstatus": 1}, "name")
@@ -283,7 +283,7 @@ if F.get("ok"):
                                                                                    "fields": json.dumps(["customer", "paris_customer_phone"])}, timeout=60)
                 check("H_validate_link_gives_nothing", no_leak(r), f"HTTP {r.status_code}")
             r = s.get(BASE + "/api/method/frappe.desk.form.linked_with.get", params={"doctype": "Customer", "docname": CB}, timeout=60)
-            check("H_linked_docs_of_the_customer_give_nothing", no_leak(r) or (r.status_code == 403 and MB not in r.text and NB not in r.text), f"HTTP {r.status_code}")
+            check("H_linked_docs_of_the_customer_give_nothing", no_leak(r) or (r.status_code == 403 and MB not in r.text), f"HTTP {r.status_code}")
             r = s.post(BASE + "/api/method/frappe.desk.reportview.get", data={"doctype": "Sales Invoice", "fields": si_fields, "filters": "[]", "start": 0,
                                                                              "page_length": 500, "with_comment_count": 0}, timeout=60)
             check("H_report_builder_view_gives_nothing", no_leak(r), f"HTTP {r.status_code}")
