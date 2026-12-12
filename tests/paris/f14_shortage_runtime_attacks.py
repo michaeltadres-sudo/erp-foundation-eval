@@ -332,6 +332,7 @@ def run():
 
 def _run(SC, OW, rules):
     from paris_erp import season_pack as SP
+    from paris_erp import shortage_claim_logic as SCL
     today = getdate(nowdate())
     OWNER = OW.owner_account() or "Administrator"
     season = None
@@ -415,8 +416,14 @@ def _run(SC, OW, rules):
     frappe.db.commit()
     check("approval_recorded", lambda: (a1["status"] == "Approved by supplier" and a1["approved_value"] == 100 and cl(C1).approved_by == OWNER, str(a1)[:200]))
     ev_rows = frappe.get_all("File", filters={"attached_to_doctype": CLAIM, "attached_to_name": C1}, fields=["name", "file_url", "file_name", "is_private"])
-    check("approval_document_private_copy_with_token", lambda: (len(ev_rows) == 2 and all(r.is_private and SC.L.looks_like_claim_file(r.file_url) for r in ev_rows)
-                                                                and cl(C1).approval_document == ev_rows[0].file_url, str([r.file_name for r in ev_rows])))
+    ev_url = cl(C1).approval_document
+    check("approval_document_private_copy_with_token", lambda: (len(ev_rows) == 2 and all(r.is_private and SCL.looks_like_claim_file(r.file_name) for r in ev_rows)
+                                                                and {r.file_url for r in ev_rows} == {ev_url}, str([(r.file_name, r.file_url) for r in ev_rows])))
+    _info(f"evidence url {'its own claim file name' if SCL.looks_like_claim_file(ev_url) else 'the uploaded original (Frappe keeps identical bytes once)'}")
+    check("evidence_url_recognised_by_the_route_guard", lambda: (SC._touches(ev_url, {}) == "read", str(SC._touches(ev_url, {}))))
+    check("ordinary_private_file_url_not_a_claim_file_control", lambda: (SC._touches(frappe.db.get_value("File", upload(OWNER, "plain"), "file_url"), {}) is None, ""))
+    check("uploaded_original_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", ev, ignore_permissions=True), "SHC_LOCKED")
+          if not SCL.looks_like_claim_file(ev_url) else (True, "own url"))
     check("approval_logged", lambda: (bool(frappe.db.exists("PARIS Audit Log", {"event": "shortage_claim_approved", "reference_name": C1})), ""))
     packA = as_user(OWNER, lambda: SP.preview(SUP, season, COMPANY))["pack"]
     check("pack_approved_claim_shown_as_s_not_in_p", lambda: (packA["settlement"]["S"]["amount"] == 100 and packA["settlement"]["S"]["included"] is False

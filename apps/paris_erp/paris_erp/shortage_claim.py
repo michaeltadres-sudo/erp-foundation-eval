@@ -32,6 +32,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt, now_datetime
 
 from paris_erp import season_pack as SP
+from paris_erp import season_pack_logic as SPL
 from paris_erp import shortage_claim_logic as C
 
 CLAIM, CHILD = C.CLAIM, C.CHILD
@@ -192,8 +193,25 @@ def _claim_file(dt, url, file_name=None):
     return dt == CLAIM or C.looks_like_claim_file(url) or C.looks_like_claim_file(file_name)
 
 
+def _shares_claim_url(v):
+    """True when an address is the bytes of a claim's evidence. Frappe keeps identical bytes once: the evidence rows then carry the url of the
+    file the user uploaded (not a claim file name), so that url, and the uploaded row, are the evidence too."""
+    path = SPL.norm_file_path(v)
+    base = SPL.file_basename(v)
+    if not base or "files/" not in path:
+        return False
+    pat = "%/" + base.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return bool(frappe.db.sql("select 1 from `tabFile` where `attached_to_doctype` = %s and lower(`file_url`) like %s limit 1", (CLAIM, pat)))
+
+
+def _claim_file_row(dt, url, file_name=None):
+    """A claim file, or a file that holds the same bytes as a claim's evidence (the uploaded original)."""
+    return _claim_file(dt, url, file_name) or _shares_claim_url(url)
+
+
 NOT_CLAIM_FILE = ("(ifnull(`tabFile`.`attached_to_doctype`, '') != 'PARIS Shortage Claim' and lower(ifnull(`tabFile`.`file_name`, '')) not like "
-                  "'shortage-claim-%%' and lower(ifnull(`tabFile`.`file_url`, '')) not like '%%/shortage-claim-%%')")
+                  "'shortage-claim-%%' and lower(ifnull(`tabFile`.`file_url`, '')) not like '%%/shortage-claim-%%' and lower(ifnull(`tabFile`.`file_url`, '')) "
+                  "not in (select lower(ifnull(`shc_f`.`file_url`, '')) from `tabFile` `shc_f` where `shc_f`.`attached_to_doctype` = 'PARIS Shortage Claim'))")
 
 
 def q_file(user=None, doctype=None):
@@ -215,7 +233,7 @@ def file_permission(doc, ptype=None, user=None, **kwargs):
     any later refusal could run)."""
     if doc is None or not hasattr(doc, "get"):
         return True
-    if not _claim_file(doc.get("attached_to_doctype"), doc.get("file_url"), doc.get("file_name")):
+    if not _claim_file_row(doc.get("attached_to_doctype"), doc.get("file_url"), doc.get("file_name")):
         return True
     if ptype not in READ_TYPES:
         return False
@@ -228,7 +246,7 @@ def guard_file(doc, method=None, *args, **kwargs):
     and is never deleted (by anybody); no other file is attached to a claim."""
     kinds = [_claim_file(doc.get("attached_to_doctype"), doc.get("file_url"), doc.get("file_name"))]
     if method == "on_trash":
-        if kinds[0]:
+        if kinds[0] or _shares_claim_url(doc.get("file_url")):
             _locked(_("Deleting file {0}").format(doc.name))
         return
     if not doc.is_new():
@@ -236,7 +254,7 @@ def guard_file(doc, method=None, *args, **kwargs):
         if old is None:
             old = frappe._dict(frappe.db.get_value("File", doc.name, ["attached_to_doctype", "attached_to_name", "file_url", "file_name", "is_private"],
                                                    as_dict=True) or {})
-        if _claim_file(old.get("attached_to_doctype"), old.get("file_url"), old.get("file_name")):
+        if _claim_file_row(old.get("attached_to_doctype"), old.get("file_url"), old.get("file_name")):
             if (old.get("attached_to_doctype") != doc.get("attached_to_doctype") or cstr(old.get("attached_to_name")) != cstr(doc.get("attached_to_name"))
                     or cstr(old.get("file_url")) != cstr(doc.get("file_url")) or not cint(doc.get("is_private"))):
                 _locked(_("Changing file {0}").format(doc.name))
@@ -258,7 +276,7 @@ def guard_share(doc, method=None, *args, **kwargs):
     hit = dt in (CLAIM, CHILD)
     if not hit and dt == "File" and name:
         row = frappe.db.get_value("File", name, ["attached_to_doctype", "file_url", "file_name"], as_dict=True)
-        hit = bool(row) and _claim_file(row.attached_to_doctype, row.file_url, row.file_name)
+        hit = bool(row) and _claim_file_row(row.attached_to_doctype, row.file_url, row.file_name)
     if hit:
         _locked(_("Sharing {0} {1}").format(dt, name))
 
@@ -266,7 +284,7 @@ def guard_share(doc, method=None, *args, **kwargs):
 # ---------------------------------------------------------------- the route guard (Frappe skips has_permission hooks for Administrator)
 def _file_row_is_claim(name):
     row = frappe.db.get_value("File", name, ["attached_to_doctype", "file_url", "file_name"], as_dict=True)
-    return bool(row) and _claim_file(row.attached_to_doctype, row.file_url, row.file_name)
+    return bool(row) and _claim_file_row(row.attached_to_doctype, row.file_url, row.file_name)
 
 
 def _report_is_claim(name):
@@ -308,7 +326,8 @@ def _touches(path, fd, method=None):
     if fd.get("doctype") == "File":
         file_names += [n for n in (fd.get("name"),) if isinstance(n, str)] + SP._files_param(fd.get("items")) + SP._files_param(fd.get("names"))
     file_names += SP._files_param(fd.get("files")) if fd.get("files") else []
-    claim_file = any(C.looks_like_claim_file(t) for t in texts) or any(_file_row_is_claim(n) for n in set(file_names) if n)
+    claim_file = (any(C.looks_like_claim_file(t) or _shares_claim_url(t) for t in texts if isinstance(t, str))
+                  or any(_file_row_is_claim(n) for n in set(file_names) if n))
     words = f"{path} {cstr(fd.get('cmd'))}".lower()
     if claim_file and (cstr(method).upper() == "DELETE" or any(w in words for w in ("delete", "remove_attach", "remove_file", "trash"))):
         return "file-delete"
