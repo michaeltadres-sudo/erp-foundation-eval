@@ -73,7 +73,7 @@ try:
     from frappe.utils.password import update_password
 
     def user(n, *roles):
-        email = f"rx43.{n}.{TAG}@test.example"
+        email = f"rx43.{n}.{TAG}@test.example".lower()     # Frappe stores user ids in lower case (run 48913035199: NO_OPEN_SHIFT)
         u = frappe.get_doc({"doctype": "User", "email": email, "first_name": "RX43", "last_name": n, "send_welcome_email": 0, "enabled": 1})
         u.insert(ignore_permissions=True)
         u.add_roles("Desk User", *roles)
