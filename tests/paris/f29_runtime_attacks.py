@@ -159,6 +159,33 @@ def state_of(res, key):
     return next((s["state"] for s in res["sources"] if s["key"] == key), None)
 
 
+def refund_checks(A, OWNER, U, wa, si, pp):
+    from paris_erp.pos_guard import cashier_api
+
+    def return_approval(amount):
+        with cashier_api():
+            d = frappe.get_doc({"doctype": "PARIS Return Approval", "status": "Pending", "original_invoice": si, "receiving_branch": wa,
+                                "receiving_pos_profile": pp, "reason": f"TEST F29 refund {TAG}", "requested_by": U["cashier"],
+                                "requested_on": now_datetime(), "amount": amount, "qty": 1, "lines": "[]"})
+            d.flags.ignore_links = d.flags.ignore_mandatory = d.flags.ignore_permissions = True
+            d.insert()
+        return d.name
+
+    R1, R2 = return_approval(777.77), return_approval(333.33)
+    refunds = {x["name"]: x for x in items_of(as_user(OWNER, A.inbox), "refund")}
+    check("refund_listed_with_amount_and_branch", lambda: (R1 in refunds and abs(refunds[R1]["amount"] - 777.77) < 0.01 and refunds[R1]["branch"] == wa,
+                                                          str(refunds.get(R1))))
+    check("refund_approved_by_its_own_method", lambda: (as_user(OWNER, lambda: A.decide("refund", R1, "approve", "TEST ok"))["result"]["status"] == "approved"
+                                                        and frappe.db.get_value("PARIS Return Approval", R1, "status") == "Approved", ""))
+    check("refund_records_who_decided", lambda: (frappe.db.get_value("PARIS Return Approval", R1, "decided_by") == OWNER, ""))
+    check("refund_decided_twice_refused", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("refund", R1, "reject", "TEST second thoughts here"), "NOT_WAITING")))
+    check("refund_reject_needs_reason", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("refund", R2, "reject", ""), "REASON_REQUIRED")))
+    check("refund_rejected_with_reason", lambda: (as_user(OWNER, lambda: A.decide("refund", R2, "reject", "TEST not the same item"))
+                                                  and frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]) == ("Rejected", "TEST not the same item"),
+                                                  str(frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]))))
+    check("granted_manager_sees_no_refund_the_doctype_hides", lambda: not items_of(as_user(U["mgr_a"], A.inbox), "refund"))
+
+
 def run():
     from paris_erp import approvals as A
     from paris_erp import approvals_logic as L
@@ -260,33 +287,16 @@ def run():
 
     frappe.db.commit()
     # ---------------------------------------------------------------- a real source of this base: refunds (PARIS Return Approval)
-    from paris_erp.pos_guard import cashier_api
 
-    def return_approval(amount):
-        with cashier_api():
-            d = frappe.get_doc({"doctype": "PARIS Return Approval", "status": "Pending", "original_invoice": f"TEST-SI-{TAG}", "receiving_branch": wa,
-                                "receiving_pos_profile": f"TEST F29 profile {TAG}", "reason": f"TEST F29 refund {TAG}", "requested_by": U["cashier"],
-                                "requested_on": now_datetime(), "amount": amount, "qty": 1, "lines": "[]"})
-            d.flags.ignore_links = d.flags.ignore_mandatory = d.flags.ignore_permissions = True
-            d.insert()
-        return d.name
-
-    R1, R2 = return_approval(777.77), return_approval(333.33)
+    si = frappe.get_all("Sales Invoice", pluck="name", order_by="creation desc", limit_page_length=1)
+    pp = frappe.get_all("POS Profile", pluck="name", order_by="name asc", limit_page_length=1)
+    if not (si and pp):
+        _info(f"refund decisions skipped: this site has no Sales Invoice ({len(si)}) or POS Profile ({len(pp)}) for the approval's own links")
+        check("refund_source_present", lambda: (states.get("refund") == "ok", str(states.get("refund"))))
+    else:
+        refund_checks(A, OWNER, U, wa, si[0], pp[0])
     frappe.db.commit()
-    refunds = {x["name"]: x for x in items_of(as_user(OWNER, A.inbox), "refund")}
-    check("refund_listed_with_amount_and_branch", lambda: (R1 in refunds and abs(refunds[R1]["amount"] - 777.77) < 0.01 and refunds[R1]["branch"] == wa,
-                                                          str(refunds.get(R1))))
-    check("refund_approved_by_its_own_method", lambda: (as_user(OWNER, lambda: A.decide("refund", R1, "approve", "TEST ok"))["result"]["status"] == "approved"
-                                                        and frappe.db.get_value("PARIS Return Approval", R1, "status") == "Approved", ""))
-    check("refund_records_who_decided", lambda: (frappe.db.get_value("PARIS Return Approval", R1, "decided_by") == OWNER, ""))
-    check("refund_decided_twice_refused", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("refund", R1, "reject", "TEST second thoughts here"), "NOT_WAITING")))
-    check("refund_reject_needs_reason", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("refund", R2, "reject", ""), "REASON_REQUIRED")))
-    check("refund_rejected_with_reason", lambda: (as_user(OWNER, lambda: A.decide("refund", R2, "reject", "TEST not the same item"))
-                                                  and frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]) == ("Rejected", "TEST not the same item"),
-                                                  str(frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]))))
-    check("granted_manager_sees_no_refund_the_doctype_hides", lambda: not items_of(as_user(U["mgr_a"], A.inbox), "refund"))
 
-    frappe.db.commit()
     # ---------------------------------------------------------------- permission requests (D-097 Ask)
     ACT = f"T29-{TAG}".upper()
     owner_rule(OWNER, U["mgr_a"], ACT, "Ask")
