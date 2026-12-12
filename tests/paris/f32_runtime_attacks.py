@@ -164,7 +164,7 @@ def run():
     apps = frappe.get_installed_apps()
     has = {dt: bool(frappe.db.exists("DocType", dt)) for dt in ("Attendance", "Employee Checkin", "Shift Type", "Salary Slip", "Employee Advance", "Employee")}
     _info(f"installed apps={','.join(apps)} doctypes={has} employee_module={frappe.db.get_value('DocType', 'Employee', 'module')}")
-    check("hrms_presence_recorded", lambda: (True, f"hrms_installed={'hrms' in apps} attendance_doctype={has['Attendance']} "
+    check("hrms_presence_recorded", lambda: (True, f"apps={','.join(apps)} hrms_installed={'hrms' in apps} attendance_doctype={has['Attendance']} "
                                                    f"employee_checkin={has['Employee Checkin']} salary_slip={has['Salary Slip']}"))
     check("hrms_absent_so_paris_attendance_is_used", lambda: (("hrms" not in apps and not has["Attendance"]) == (A.hrms_attendance() is None),
                                                               f"hrms_attendance()={A.hrms_attendance()}"))
@@ -250,6 +250,7 @@ def run():
     r1 = {}
     def checkin_ok():
         r1.update(punch(U["emp_a"], "in", **at(NEAR)))
+        frappe.db.commit()                   # a request commits; the refusals checked next roll the console's transaction back
         rec = rec_of(E["emp_a"], TODAY)
         ok = bool(rec) and rec.in_method == "GPS Radius" and 20 <= cint(rec.in_distance_m) <= 80 and abs((get_datetime(rec.check_in) - t0).total_seconds()) < 120
         return ok, f"{rec and rec.name} d={rec and rec.in_distance_m} at={rec and rec.check_in} now={t0}"
@@ -298,9 +299,10 @@ def run():
     def frappe_ip_evidence():
         frappe.db.rollback()
         row = frappe.get_all("Activity Log", filters={"user": U["emp_b"], "operation": "Login"}, fields=["ip_address"], order_by="creation desc", limit=1)
-        _info(f"frappe request_ip of the forged login (Activity Log) = {row and row[0].ip_address} (forged 203.0.113.9; real {my_ip}): "
-              f"{'CLIENT-CONTROLLED' if row and row[0].ip_address == '203.0.113.9' else 'not client-controlled'}")
-        return True, ""
+        msg = (f"frappe request_ip of the forged login (Activity Log) = {row and row[0].ip_address} (forged 203.0.113.9; real {my_ip}): "
+               f"{'CLIENT-CONTROLLED' if row and row[0].ip_address == '203.0.113.9' else 'not client-controlled'}")
+        _info(msg)
+        return True, msg
     check("frappe_request_ip_evidence_recorded", frappe_ip_evidence)
     def real_ip():
         set_loc(OWNER, wb, method="IP Range", ip_ranges=f"{my_ip}/32", latitude=None, longitude=None, radius_m=None)
