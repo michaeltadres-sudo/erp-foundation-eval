@@ -241,3 +241,30 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F25 (D-085): cash handover from a branch to the main treasury / the owner / a bank / a courier (paris_erp.cash_handover). A handover is
+# read through its own rule (the parties, and the branches the D-097 HO-VIEW decision opens); nothing posts until its receiver confirms.
+permission_query_conditions["PARIS Cash Handover"] = "paris_erp.cash_handover.q_handover"
+has_permission["PARIS Cash Handover"] = "paris_erp.cash_handover.handover_permission"
+# the Journal Entry of a confirmed handover is never cancelled, changed or deleted on its own
+for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+    _cur = doc_events.setdefault("Journal Entry", {}).get(_ev)
+    doc_events["Journal Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cash_handover.guard_ledger"]
+# no share of a handover (or of a Version row of one), nothing attached to it, its Version rows the owner's alone
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.cash_handover.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+for _ev in ("before_insert", "before_validate"):
+    _cur = doc_events.setdefault("File", {}).get(_ev)
+    doc_events["File"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cash_handover.guard_file"]
+for _hk, _fn in ((permission_query_conditions, "paris_erp.cash_handover.q_version"), (has_permission, "paris_erp.cash_handover.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+# the owner's handover settings are sane (who may change them: limits.HANDOVER_OWNER_FIELDS, in the controller's validate before this)
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cash_handover.validate_settings"]
+# every morning: the unconfirmed handovers older than the owner's hours (one owner alert, WhatsApp queued Pending, never sent here)
+scheduler_events["cron"].setdefault("0 9 * * *", []).append("paris_erp.cash_handover.scheduled")
+before_request.append("paris_erp.cash_handover.before_request")
+auth_hooks.append("paris_erp.cash_handover.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")

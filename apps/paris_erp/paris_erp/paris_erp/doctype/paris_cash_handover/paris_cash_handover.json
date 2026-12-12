@@ -1,0 +1,220 @@
+{
+ "actions": [],
+ "autoname": "format:PCH-{#####}",
+ "creation": "2026-12-12 15:00:00.000000",
+ "description": "F25 (D-085): cash handed over from a branch to the main treasury, the owner, a bank deposit or a courier. Pending (no ledger) until the named receiver confirms the amount he counted; written only through paris_erp.cash_handover.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "branch",
+  "company",
+  "from_account",
+  "from_user",
+  "sent_on",
+  "column_break_a",
+  "to_kind",
+  "to_user",
+  "to_account",
+  "amount",
+  "note",
+  "section_status",
+  "status",
+  "amount_received",
+  "difference",
+  "confirmed_on",
+  "bank_ref",
+  "receiver_note",
+  "column_break_b",
+  "journal_entry",
+  "closed_by",
+  "closed_on",
+  "closed_reason",
+  "alerted_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch (الفرع)",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "from_account",
+   "fieldtype": "Link",
+   "label": "From branch cash (من نقدية الفرع)",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "from_user",
+   "fieldtype": "Link",
+   "label": "Sent by (المرسل)",
+   "options": "User",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_on",
+   "fieldtype": "Datetime",
+   "label": "Sent on (وقت الإرسال)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "to_kind",
+   "fieldtype": "Select",
+   "label": "To (إلى)",
+   "options": "Main Treasury\nOwner\nBank Deposit\nCourier",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_user",
+   "fieldtype": "Link",
+   "label": "Receiver (المستلم)",
+   "options": "User",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_account",
+   "fieldtype": "Link",
+   "label": "Receiving account",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount sent (المبلغ المرسل)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Sender's note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Confirmation (التأكيد)"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status (الحالة)",
+   "options": "Pending\nConfirmed\nConfirmed with Difference\nRejected\nCancelled",
+   "default": "Pending",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount_received",
+   "fieldtype": "Currency",
+   "label": "Amount counted by the receiver (المبلغ المستلم فعلاً)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "label": "Difference: sent - counted (الفرق)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_on",
+   "fieldtype": "Datetime",
+   "label": "Confirmed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bank_ref",
+   "fieldtype": "Data",
+   "label": "Bank deposit slip no. (رقم إيصال الإيداع)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receiver_note",
+   "fieldtype": "Small Text",
+   "label": "Receiver's note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Journal Entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Rejected / cancelled by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Rejected / cancelled on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alerted_on",
+   "fieldtype": "Date",
+   "label": "Late alert sent on",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Cash Handover",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "All",
+   "read": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "branch",
+ "track_changes": 0
+}

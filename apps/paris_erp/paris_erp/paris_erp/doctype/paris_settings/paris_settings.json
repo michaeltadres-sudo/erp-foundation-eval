@@ -15,6 +15,11 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "handover_section",
+  "handover_treasury_account",
+  "handover_owner_account",
+  "handover_transit_account",
+  "handover_late_hours",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +104,44 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "handover_section",
+   "fieldtype": "Section Break",
+   "label": "Cash handover (D-085, owner only)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "handover_treasury_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Main treasury account",
+   "permlevel": 1,
+   "description": "Where a handover to the main treasury is posted once its receiver confirms (a Cash or Bank ledger, never a branch's cash account)."
+  },
+  {
+   "fieldname": "handover_owner_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Owner's cash account",
+   "permlevel": 1,
+   "description": "Where a handover to the owner himself is posted once he confirms."
+  },
+  {
+   "fieldname": "handover_transit_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash in transit account (courier)",
+   "permlevel": 1,
+   "description": "Where a handover to a courier is posted once the courier confirms."
+  },
+  {
+   "fieldname": "handover_late_hours",
+   "fieldtype": "Int",
+   "label": "Unconfirmed handover is late after (hours)",
+   "default": "24",
+   "permlevel": 1,
+   "description": "1 to 240. Each morning the owner gets one alert listing the handovers still unconfirmed after this many hours."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +162,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
