@@ -234,8 +234,16 @@ def _main(U, CH, audit_log, PR, OW, OWNER, wb, CASH, TREAS, OWNA, TRANS, BANK):
     check("accountant_not_named_cannot_confirm", lambda: refused(lambda: confirm(U["acc"], H1, 1000), "NOT_RECEIVER"))
     check("owner_cannot_confirm_for_the_receiver", lambda: refused(lambda: confirm(OWNER, H1, 1000), "NOT_RECEIVER"))
     check("sender_confirm_attempt_left_it_pending", lambda: (get(H1, "status") == "Pending" and not jes_of(H1), get(H1, "status")))
-    check("receiver_confirm_attempt_logged", lambda: (audit_log.flush_deferred() or True) and bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": H1,
-                                                                                                                                      "event": "handover_refused"}, limit=1)))
+    def refusal_logged():
+        # in bench console there is no request: audit_log.defer hands the row to a worker unless in_test; here we flush by hand (as F10 does)
+        frappe.flags.in_test = True
+        try:
+            refused(lambda: confirm(U["acc"], H1, 1000), "NOT_RECEIVER")
+            audit_log.flush_deferred()
+        finally:
+            frappe.flags.in_test = False
+        return bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": H1, "event": "handover_refused"}, limit=1))
+    check("receiver_confirm_attempt_logged", refusal_logged)
     # ---------------------------------------------------------------- scope
     check("cashier_cannot_read", lambda: as_user(U["cashier"], lambda: refused(lambda: frappe.client.get(DT, H1))))
     check("cashier_list_empty", lambda: as_user(U["cashier"], lambda: (not frappe.get_list(DT, filters={"name": H1}), "")))
