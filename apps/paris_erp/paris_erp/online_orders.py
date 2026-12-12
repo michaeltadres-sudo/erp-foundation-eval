@@ -478,6 +478,12 @@ def _make_invoice(doc, today):
     if not customer or not frappe.db.exists("Customer", customer):
         frappe.throw(_("[OO_SETUP] The owner has not chosen the customer for online orders (PARIS Settings: online_order_customer)."),
                      frappe.ValidationError)
+    # ERPNext's own sale validation (get_party_account) always checks that the person may select the customer's account, whatever the
+    # flags: a person the owner granted OO-DELIVER also needs the selling permissions of a cashier (PARIS Cashier holds Account select).
+    acc = _party_account(customer, doc.company)
+    if not (frappe.has_permission("Account", "select", acc) or frappe.has_permission("Account", "read", acc)):
+        frappe.throw(_("[OO_SETUP] Delivering makes the sale: this person also needs the selling permissions of a cashier (PARIS Cashier)."),
+                     frappe.PermissionError)
     had = frappe.flags.ignore_account_permission
     frappe.flags.ignore_account_permission = True      # the PARIS rules (D-097) decided who may deliver
     try:

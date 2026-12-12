@@ -208,10 +208,12 @@ def _run(rules):
     exp_parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Expense"}, pluck="name", order_by="lft desc", limit=1)
     RECEIPT = make_account("COD Receipts", bank_parent[0], "Bank")
     FEE = make_account("Courier Fees", exp_parent[0])
-    U = {"mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
+    # a branch manager also sells at the counter (PARIS Cashier), as in the other suites: ERPNext's sale validation needs its Account select
+    U = {"mgr_a": make_user("mgra", ["PARIS Cashier", "PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Cashier", "PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "acc": make_user("acc", ["Accounts Manager"]), "acc2": make_user("acc2", ["Accounts Manager"]),
-         "accu": make_user("accu", ["Accounts User"]), "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
-    make_profile("A", WA, [U["cashier"], U["mgr_a"]], pos_cust)
+         "accu": make_user("accu", ["Accounts User"]), "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"]),
+         "mgr_only": make_user("mgro", ["PARIS Branch Manager"])}
+    make_profile("A", WA, [U["cashier"], U["mgr_a"], U["mgr_only"]], pos_cust)
     make_profile("B", WB, [U["mgr_b"]], pos_cust)
     frappe.db.set_single_value("PARIS Settings", "online_order_customer", online_cust, update_modified=False)     # the owner's setup, for this run
     frappe.db.set_single_value("PARIS Settings", "cod_receipt_account", RECEIPT, update_modified=False)
@@ -358,6 +360,11 @@ def _run(rules):
     move(U["mgr_a"], O6, "Delivered")
     check("accountant_may_deliver_by_default", lambda: get(O5, "status") == "Delivered")
     check("stock_after_two_deliveries", lambda: (actual(I3, WA) == 3 and flt(OO.reserved_qty(I3, WA)) == 0, f"{actual(I3, WA)}"))
+    # failing case of the selling-permission check: a manager without PARIS Cashier cannot make the sale, and nothing is written
+    O7 = to_shipped([{"item_code": I3, "qty": 1}], C1, f"T7{TAG}".upper())
+    check("deliver_refused_without_selling_permissions", lambda: refused(lambda: move(U["mgr_only"], O7, "Delivered"), "OO_SETUP"))
+    check("deliver_refused_left_order_shipped", lambda: (get(O7, "status") == "Shipped" and not get(O7, "sales_invoice"), get(O7, "status")))
+    move(U["mgr_a"], O7, "Returned", reason="TEST parcel back after the refused delivery")
 
     # ---------------------------------------------------------------- reports
     def unpaid(user):
