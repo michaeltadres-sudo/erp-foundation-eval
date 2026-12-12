@@ -626,11 +626,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 3.7154,
    "phase": 1,
-   "task": "Backup second location (D-103). Extend B1 so every encrypted backup goes to TWO independent targets: the owner's Google Drive (existing) AND an S3-compatible bucket (Backblaze B2 free tier at go-live: 10 GB, no card; Cloudflare R2 must also work through the same adapter). Credentials are owner-only site secrets, set by the owner at go-live, never in the repo or logs. Separate retention for the second target that stays under 8 GB (owner setting; default 7 daily, 4 weekly, 6 monthly) with an alert at 80% of the quota. Each target is verified independently (checksum after upload); the monthly restore drill alternates targets and proves a restore from the second one; a failure on either target alerts the owner. Tests use two fake local targets (no network, no real account). Keep every B1 check green; add runtime checks: second target missing/tampered -> alert, quota guard, secrets never printed. Update docs/features/B1.md (Arabic phone steps to create the B2 account and paste the keys at go-live) and docs/AGENT_STATUS.md. ALSO (D-104): default schedule = a full encrypted backup every 6 hours plus one right after the last shift of all branches closes (owner can change); intra-day full backups kept 2 days on both targets."
+   "task": "Backup second location (D-103). Extend B1 so every encrypted backup goes to TWO independent targets: the owner's Google Drive (existing) AND an S3-compatible bucket (Backblaze B2 free tier at go-live: 10 GB, no card; Cloudflare R2 must also work through the same adapter). Credentials are owner-only site secrets, set by the owner at go-live, never in the repo or logs. Separate retention for the second target that stays under 8 GB (owner setting; default 7 daily, 4 weekly, 6 monthly) with an alert at 80% of the quota. Each target is verified independently (checksum after upload); the monthly restore drill alternates targets and proves a restore from the second one; a failure on either target alerts the owner. Tests use two fake local targets (no network, no real account). Keep every B1 check green; add runtime checks: second target missing/tampered -> alert, quota guard, secrets never printed. Update docs/features/B1.md (Arabic phone steps to create the B2 account and paste the keys at go-live) and docs/AGENT_STATUS.md. ALSO (D-104): default schedule = a full encrypted backup every 6 hours plus one right after the last shift of all branches closes (owner can change); intra-day full backups kept 2 days on both targets.",
+   "last_run": "2026-12-12T04:31:49Z"
   },
   {
    "id": "RB2",
