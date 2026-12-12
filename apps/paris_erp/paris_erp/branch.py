@@ -259,6 +259,10 @@ def guard_stock_document(doc, method=None):
     Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
+    from paris_erp import stocktake
+
+    if stocktake.sanctioned(doc, method):         # F4: the one Material Issue / Receipt an approved stocktake posts
+        return
     if is_restricted(frappe.session.user):
         frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
                        "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))

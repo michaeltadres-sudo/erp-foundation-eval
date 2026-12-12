@@ -1,0 +1,286 @@
+{
+ "actions": [],
+ "autoname": "format:STK-{#####}",
+ "creation": "2026-12-12 15:00:00.000000",
+ "description": "F4 (D-079): a monthly stocktake (count session) of ONE branch. Counters count blind; the branch manager submits; a small difference is approved by the branch manager, a large one by the owner; the approval posts a Material Issue / Material Receipt (never a Stock Reconciliation: FIFO study O-8 / D-F6). Written by paris_erp.stocktake only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "company",
+  "branch",
+  "item_group",
+  "posting_date",
+  "count_round",
+  "counters",
+  "recount_items",
+  "note",
+  "opened_by",
+  "opened_on",
+  "submitted_by",
+  "submitted_on",
+  "result_section",
+  "tier",
+  "moved_during_count",
+  "counted_pieces",
+  "short_pieces",
+  "over_pieces",
+  "diff_lines",
+  "decision_section",
+  "decided_by",
+  "decided_on",
+  "decision_note",
+  "issue_entry",
+  "receipt_entry",
+  "owner_alerted_on",
+  "values_section",
+  "short_value",
+  "over_value"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Counting\nRecount\nSubmitted\nPosted\nRejected\nCancelled",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_group",
+   "fieldtype": "Link",
+   "label": "Item group counted (empty = everything)",
+   "options": "Item Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "count_round",
+   "fieldtype": "Int",
+   "label": "Count round",
+   "read_only": 1
+  },
+  {
+   "fieldname": "counters",
+   "fieldtype": "Small Text",
+   "label": "Counters",
+   "description": "The people the manager named to count (one user id per line).",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recount_items",
+   "fieldtype": "Small Text",
+   "label": "Items sent to a second count",
+   "description": "Item codes only: never by how much.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "opened_by",
+   "fieldtype": "Link",
+   "label": "Opened by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "opened_on",
+   "fieldtype": "Datetime",
+   "label": "Opened on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_by",
+   "fieldtype": "Link",
+   "label": "Submitted by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Submitted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Result (after submission)"
+  },
+  {
+   "fieldname": "tier",
+   "fieldtype": "Select",
+   "label": "Approval tier",
+   "options": "\nSmall\nLarge",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "moved_during_count",
+   "fieldtype": "Check",
+   "label": "Stock moved in the branch during the count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "counted_pieces",
+   "fieldtype": "Float",
+   "label": "Pieces counted",
+   "read_only": 1
+  },
+  {
+   "fieldname": "short_pieces",
+   "fieldtype": "Float",
+   "label": "Pieces short",
+   "read_only": 1
+  },
+  {
+   "fieldname": "over_pieces",
+   "fieldtype": "Float",
+   "label": "Pieces over",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diff_lines",
+   "fieldtype": "Int",
+   "label": "Items with a difference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Approved / rejected by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Approved / rejected on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "issue_entry",
+   "fieldtype": "Link",
+   "label": "Material Issue (shortages)",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receipt_entry",
+   "fieldtype": "Link",
+   "label": "Material Receipt (surpluses)",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "owner_alerted_on",
+   "fieldtype": "Datetime",
+   "label": "Owner alerted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "values_section",
+   "fieldtype": "Section Break",
+   "label": "Values (cost readers only)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "short_value",
+   "fieldtype": "Currency",
+   "label": "Value short (ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "over_value",
+   "fieldtype": "Currency",
+   "label": "Value over (ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "istable": 0,
+ "links": [],
+ "modified": "2026-12-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Stocktake",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "branch"
+}

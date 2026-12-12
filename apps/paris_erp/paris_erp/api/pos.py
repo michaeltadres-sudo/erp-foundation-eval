@@ -244,6 +244,9 @@ def _item_rows(profile, codes):
     prices = _prices(profile, [i.name for i in items])
     items = [i for i in items if i.name in prices]
     stock = _stock(profile, [i.name for i in items])
+    from paris_erp import stocktake
+
+    blind = stocktake.blind_warehouse(frappe.session.user, profile.warehouse)        # F4: a named counter of an open count sees no stock there
     names = [i.name for i in items]
     templates = {i.variant_of for i in items if i.variant_of}
     t_images = dict(frappe.get_all("Item", filters={"name": ["in", list(templates)]}, fields=["name", "image"], as_list=True)) if templates else {}
@@ -256,7 +259,7 @@ def _item_rows(profile, codes):
             barcodes.setdefault(b.parent, []).append(b.barcode)
     return [{"item_code": i.name, "item_name": i.item_name, "template": i.variant_of, "uom": i.stock_uom,
              "attributes": attrs.get(i.name, {}), "barcodes": barcodes.get(i.name, []), "price": prices[i.name],
-             "stock": stock.get(i.name, 0.0), "image": i.image or t_images.get(i.variant_of) or None}
+             "stock": None if blind else stock.get(i.name, 0.0), "image": i.image or t_images.get(i.variant_of) or None}
             for i in sorted(items, key=lambda x: x.name)]
 
 
@@ -609,7 +612,10 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             fail(bad[0], f"discount above the cashier cap: {bad[1]}")
 
     stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
-    short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
+    from paris_erp import stocktake
+
+    blind = stocktake.blind_warehouse(frappe.session.user, profile.warehouse)        # F4: the refusal names no stock to a counter of an open count
+    short = [(f"{c}: {q:g} wanted, not enough on hand" if blind else f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand") for c, q in need.items()
              if cint(known[c].is_stock_item) and q > stock.get(c, 0.0) + 1e-9]
     if short:
         fail("INSUFFICIENT_STOCK", "; ".join(short))

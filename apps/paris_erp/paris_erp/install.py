@@ -33,7 +33,8 @@ LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
-    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS).items():
+    # F4 (D-079): the small-difference limits of the monthly stocktake (3 pieces per item, 1 % of the pieces counted) until the owner sets them
+    for field, value in dict({FEATURE_FIELD: 1, "stocktake_small_max_pieces": 3, "stocktake_small_max_percent": 1}, **LIMIT_DEFAULTS).items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)

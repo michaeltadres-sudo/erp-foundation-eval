@@ -241,3 +241,29 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# F4 (D-079, D-075): the monthly stocktake per branch (paris_erp.stocktake, docs/features/F4.md). Its documents are read through these hooks only
+# (Administrator skips has_permission hooks: stocktake.before_request / after_auth guard his routes, D-036). Shared keys are APPENDED to.
+permission_query_conditions["PARIS Stocktake"] = "paris_erp.stocktake.q_stocktake"
+has_permission["PARIS Stocktake"] = "paris_erp.stocktake.stocktake_permission"
+permission_query_conditions["PARIS Stocktake Count"] = "paris_erp.stocktake.q_count"
+has_permission["PARIS Stocktake Count"] = "paris_erp.stocktake.count_permission"
+permission_query_conditions["PARIS Stocktake Line"] = "paris_erp.stocktake.q_line"
+has_permission["PARIS Stocktake Line"] = "paris_erp.stocktake.line_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.stocktake.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+# the stocktake keeps no Version rows (track_changes 0); any Version row of it is the owner's alone
+for _hk, _fn in ((permission_query_conditions, "paris_erp.stocktake.q_version"), (has_permission, "paris_erp.stocktake.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+# the issue and the receipt of a stocktake are never cancelled, changed or deleted on their own
+for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+    _cur = doc_events["Stock Entry"].get(_ev)
+    doc_events["Stock Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.stocktake.guard_ledger"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")      # the small-difference limits are the owner's
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.stocktake.validate_settings"]
+before_request.append("paris_erp.stocktake.before_request")
+auth_hooks.append("paris_erp.stocktake.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
