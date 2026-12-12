@@ -513,7 +513,7 @@ def _company_for_user(company=None):
 
 def _pr_lines(supplier, company, as_of):
     return frappe.db.sql("""select i.name, i.parent, p.docstatus, p.supplier, p.company, p.is_return, p.return_against, p.posting_date,
-            i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.purchase_receipt_item,
+            i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.purchase_receipt_item, i.paris_shortage_claim,
             p.base_net_total, p.base_grand_total, p.base_total_taxes_and_charges
         from `tabPurchase Receipt Item` i join `tabPurchase Receipt` p on p.name = i.parent
         where i.parenttype = 'Purchase Receipt' and p.docstatus = 1 and p.supplier = %s and p.company = %s and p.posting_date <= %s""",
@@ -523,7 +523,7 @@ def _pr_lines(supplier, company, as_of):
 def _pi_lines(supplier, company, as_of):
     return frappe.db.sql("""select i.name, i.parent, p.docstatus, p.supplier, p.company, p.is_return, p.return_against, p.update_stock,
             p.posting_date, i.item_code, i.stock_qty, i.base_net_amount, i.paris_season, i.pr_detail, i.purchase_invoice_item,
-            p.base_net_total, p.base_grand_total, p.base_total_taxes_and_charges
+            p.paris_shortage_claim, p.base_net_total, p.base_grand_total, p.base_total_taxes_and_charges
         from `tabPurchase Invoice Item` i join `tabPurchase Invoice` p on p.name = i.parent
         where i.parenttype = 'Purchase Invoice' and p.docstatus = 1 and p.supplier = %s and p.company = %s and p.posting_date <= %s""",
                          (supplier, company, as_of), as_dict=True)
@@ -580,7 +580,11 @@ def compute(supplier, season, company, payments_from=None, payments_to=None, as_
     except ValueError as e:
         frappe.throw(_("[BAD_PAYLOAD] {0}").format(cstr(e)), frappe.ValidationError, title=_(TITLE))
     cfg = settings()
-    purch = L.purchases(_pr_lines(supplier, company, as_of), _pi_lines(supplier, company, as_of), supplier, company, s.name)
+    from paris_erp import shortage_claim as SHC
+
+    short = SHC.pack_data(supplier, company, s.name)            # D-100: the supplier's shortage claims of the season
+    purch = L.purchases(_pr_lines(supplier, company, as_of), _pi_lines(supplier, company, as_of), supplier, company, s.name,
+                        claim_links=short["claim_links"])
     led, pending = _ledger(as_of)
     lg = L.ledger_figures(led, supplier, s.name, purch["stock_vouchers"])
     gl = _gl_rows(supplier, company, as_of)
@@ -588,7 +592,7 @@ def compute(supplier, season, company, payments_from=None, payments_to=None, as_
     bal = L.open_balance(gl, supplier, company, as_of)
     header = {"supplier": supplier, "supplier_name": sup_name, "season": s.name, "season_label": s.label_ar or s.name, "company": company,
               "currency": frappe.get_cached_value("Company", company, "default_currency"), "as_of": str(as_of)}
-    return L.build_pack(header, purch, lg, pay, bal, cfg, pending)
+    return L.build_pack(header, purch, lg, pay, bal, cfg, pending, shortage=short["section"])
 
 
 # ---------------------------------------------------------------- the files

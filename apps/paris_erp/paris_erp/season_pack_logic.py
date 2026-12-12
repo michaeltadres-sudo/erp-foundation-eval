@@ -85,6 +85,9 @@ LABELS_AR = {
     "preview": "معاينة", "status": "الحالة", "Draft": "مسودة", "Approved": "معتمد",
     "estimate_note": "تقدير — الرصيد شامل الضريبة وكل المواسم", "unbilled_value_with_tax": "مستلم بدون فاتورة (شامل الضريبة، تقدير)",
     "awaiting_value_with_tax": "مرتجع بانتظار إشعار دائن (شامل الضريبة، تقدير)",
+    "shortage": "مطالبات البضاعة الناقصة", "shortage_claim_value": "قيمة مطالبات البضاعة الناقصة",
+    "shortage_settled_value": "المخصوم من المورد عن البضاعة الناقصة (داخل الرصيد)",
+    "shortage_open_value": "مطالبات ناقص معتمدة لم تخصم بعد (S، غير محسوبة)", "shortage_open": "مطالبات ناقص معتمدة لم تخصم بعد",
 }
 TERM_AR = {"B": "الرصيد المفتوح", "U": "مستلم بدون فاتورة", "A": "مرتجع بانتظار إشعار دائن", "K": "مطالبات فرق السعر"}
 FORMULA = "P = B + U - A - K"
@@ -206,7 +209,12 @@ def is_taxed(r):
     return abs(_f(r.get("base_total_taxes_and_charges"))) > 0.005
 
 
-def purchases(pr_lines, pi_lines, supplier, company, season):
+def _shortage(r):
+    """A debit-note line that settles a D-100 shortage claim (not the credit of a return)."""
+    return _is_ret(r) and bool(r.get("paris_shortage_claim")) and not int(_f(r.get("update_stock")))
+
+
+def purchases(pr_lines, pi_lines, supplier, company, season, claim_links=None):
     """Purchases and returns of one supplier / company / season from Purchase Receipt Item and Purchase Invoice Item rows (each row carries
     its document's docstatus, supplier, company, posting_date, is_return, return_against, the tax totals and, for invoices, update_stock;
     receipt return lines their purchase_receipt_item, invoice lines their pr_detail and purchase_invoice_item). Returns the lists and totals.
@@ -219,7 +227,14 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
          note (more than was returned) is an unlinked credit, like a debit note linked to nothing.
     A return receipt line's original line is its purchase_receipt_item, else the line of the same item on the receipt it returns against.
     Season: a return line takes the season of the receipt line it returns (the document line, never the item); an invoice / debit-note line
-    linked to a receipt line takes that line's season; a debit note of an invoice line without receipt takes that invoice line's season."""
+    linked to a receipt line takes that line's season; a debit note of an invoice line without receipt takes that invoice line's season.
+
+    D-100 supplier shortage claims (shortage_claim.py): claim_links = {invoice line: receipt line} pairs an invoice line entered without its
+    receipt link with the receipt line its claim names (that invoice line then bills that receipt line). A debit-note line carrying
+    paris_shortage_claim is the deduction of a shortage, not the credit of a return: it is kept out of the return matching, the credits and
+    the unlinked credits, and listed in "shortage_credits" (its value is inside B like any posted document). A receipt line carrying
+    paris_shortage_claim brings goods the invoice already billed (the short goods arriving late): received, never unbilled."""
+    claim_links = dict(claim_links or {})
     prs = [r for r in pr_lines if _in_scope(r, supplier, company)]
     pis = [r for r in pi_lines if _in_scope(r, supplier, company)]
     pr_by = {r["name"]: r for r in prs}
@@ -241,10 +256,13 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
         return pr_by[o].get("paris_season") if o else r.get("paris_season")
 
     def receipt_line_of(r):
-        """The receipt line an invoice / debit-note line points at: its pr_detail, else its invoice line's pr_detail."""
+        """The receipt line an invoice / debit-note line points at: its pr_detail, else its invoice line's pr_detail (or its claim's pair)."""
         t = r.get("pr_detail")
         if t and t in pr_by:
             return t
+        if not _is_ret(r):
+            t = claim_links.get(r.get("name"))
+            return t if t and t in pr_by else None
         src = pi_by.get(r.get("purchase_invoice_item")) if _is_ret(r) else None
         t = src.get("pr_detail") if src else None
         return t if t and t in pr_by else None
@@ -267,7 +285,7 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
             if t:
                 billed_qty[t] = billed_qty.get(t, 0.0) + q
             continue
-        if int(_f(r.get("update_stock"))) or not t:
+        if _shortage(r) or int(_f(r.get("update_stock"))) or not t:
             continue
         if _is_ret(pr_by[t]):
             direct[t] = direct.get(t, 0.0) + q
@@ -295,7 +313,7 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
             leftover[d["name"]] = left
 
     out = {"received": [], "billed": [], "unbilled": [], "billed_without_receipt": [], "returned": [], "credits": [], "awaiting": [],
-           "unlinked_credits": []}
+           "unlinked_credits": [], "shortage_credits": []}
     taxed, with_tax = set(), {"unbilled": 0.0, "awaiting": 0.0}
 
     def ln(r, **kw):
@@ -319,8 +337,8 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
                 with_tax["awaiting"] += left * unit_rate(r) * tax_ratio(r)
         else:
             q = _f(r.get("stock_qty"))
-            out["received"].append(ln(r))
-            left = q - min(q, billed_qty.get(r["name"], 0.0))
+            out["received"].append(ln(r, shortage_claim=r.get("paris_shortage_claim")) if r.get("paris_shortage_claim") else ln(r))
+            left = 0.0 if r.get("paris_shortage_claim") else q - min(q, billed_qty.get(r["name"], 0.0))
             if left > 1e-9:
                 out["unbilled"].append(ln(r, qty=_q(left), value=_m(left * unit_rate(r)), billed_qty=_q(q - left)))
                 with_tax["unbilled"] += left * unit_rate(r) * tax_ratio(r)
@@ -331,6 +349,9 @@ def purchases(pr_lines, pi_lines, supplier, company, season):
             taxed.add(r.get("parent"))
         t = receipt_line_of(r)
         stock = int(_f(r.get("update_stock")))
+        if _is_ret(r) and _shortage(r):
+            out["shortage_credits"].append(ln(r, claim=r.get("paris_shortage_claim"), linked_to=t))
+            continue
         if _is_ret(r):
             out["credits"].append(ln(r, linked_to=t, matched=alloc.get(r["name"], [])))
             if stock:
@@ -475,21 +496,28 @@ def controls(purch, ledger, pending_reposts=0):
     return [dict(c, kind="ledger") for c in out]
 
 
-def settlement_controls(purch, pay, st):
+def settlement_controls(purch, pay, st, shortage=None):
     """Checks on the proposal itself (kind "settlement", review 11 Dec): each one marks P "needs review" when a term may be counted twice.
     - claims_not_already_credited: K is deducted while a credit the supplier may have given for those claims exists in scope (an unlinked
       debit note / allowance of the season, or a journal entry on the supplier in the payments window); nothing records a SUP-PL claim as
       settled, so the claim may already be inside B.
     - no_invoice_without_receipt_link: U is added while a season invoice was entered without its receipt link (update stock off, no
       pr_detail); the receipt then shows as unbilled although B already holds the invoice.
-    - no_tax_mixing: a document of the season carries tax while U, A or K (net of tax) is counted against B (with tax)."""
+    - no_tax_mixing: a document of the season carries tax while U, A or K (net of tax) is counted against B (with tax).
+    D-100 (shortage claims, `shortage` = shortage_claim_logic.pack_section):
+    - claims_not_already_credited ignores the debit notes / journal entries that settle a shortage claim (they credit the shortage, not K).
+    - shortage_claims_resolved: no claim of the season is still open (draft, sent, approved or partly settled): S is shown apart, not in P.
+    - no_goods_after_credited_shortage: no receipt of the claim's item from this supplier came after its value was deducted without being
+      linked to the claim (the short goods may have arrived and been paid for twice)."""
+    sh = shortage or {}
+    sdocs = set(sh.get("settlement_docs") or [])
     terms = {x["key"]: x for x in st["terms"]}
 
     def counted(k):
         return terms[k]["included"] and _f(terms[k]["amount"]) > 0.005
 
     unl = purch.get("unlinked_credits") or []
-    jl = [x for x in pay.get("lines") or [] if x.get("voucher_type") == JOURNAL]
+    jl = [x for x in pay.get("lines") or [] if x.get("voucher_type") == JOURNAL and x.get("voucher_no") not in sdocs]
     bwr = purch.get("billed_without_receipt") or []
     taxed = purch.get("taxed_documents") or []
     out = [
@@ -500,16 +528,32 @@ def settlement_controls(purch, pay, st):
         {"name": "no_tax_mixing", "ok": not (taxed and any(counted(k) for k in ("U", "A", "K"))),
          "detail": f"taxed documents {taxed[:10]}; U with tax {purch['totals'].get('unbilled_value_with_tax')}, "
                    f"A with tax {purch['totals'].get('awaiting_value_with_tax')}"},
+        {"name": "shortage_claims_resolved", "ok": not sh.get("open_claims"),
+         "detail": f"S {_m(sh.get('open_value'))}; open shortage claims {list(sh.get('open_claims') or [])[:10]}"},
+        {"name": "no_goods_after_credited_shortage", "ok": not sh.get("suspects"),
+         "detail": f"receipts after a credited shortage {[x.get('document') for x in sh.get('suspects') or []][:10]}"},
     ]
     return [dict(c, kind="settlement") for c in out]
 
 
 # ---------------------------------------------------------------- the pack
-def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0):
-    """The whole pack as a JSON-able dict (what the PDF and the Excel show, and what the record stores). Deterministic."""
+def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0, shortage=None):
+    """The whole pack as a JSON-able dict (what the PDF and the Excel show, and what the record stores). Deterministic.
+    shortage: the D-100 shortage claims of the season (shortage_claim_logic.pack_section); a settled claim's debit note / journal entry is
+    already inside B and is never deducted again; S (approved, not yet settled) is shown apart and is not in P."""
     t = purch["totals"]
+    sh = dict(shortage or {})
+    sh.setdefault("lines", [])
+    for k in ("claim_value", "settled_value", "open_value", "unapproved_value"):
+        sh[k] = _m(sh.get(k))
+    sh.setdefault("settlement_docs", [])
+    sh.setdefault("open_claims", [])
+    sh.setdefault("suspects", [])
+    sh["credits"] = list(purch.get("shortage_credits") or [])
     st = settlement(balance, t["unbilled_value"], t["awaiting_value"], ledger["claim_total"], cfg)
-    ctl = controls(purch, ledger, pending_reposts) + settlement_controls(purch, pay, st)
+    st["S"] = {"label": "shortage claims approved, not yet settled", "label_ar": LABELS_AR["shortage_open"], "amount": sh["open_value"],
+               "included": False, "after_s": _m(st["value"] - sh["open_value"])}
+    ctl = controls(purch, ledger, pending_reposts) + settlement_controls(purch, pay, st, sh)
     st["needs_review"] = not all(c["ok"] for c in ctl)
     st["review"] = [c["name"] for c in ctl if not c["ok"]]
     st["estimate_note_ar"] = LABELS_AR["estimate_note"]
@@ -521,6 +565,7 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0):
         "claim_total": ledger["claim_total"], "payments_total": pay["payments_total"], "journal_total": pay["journal_total"],
         "open_balance": _m(balance), "proposed_settlement": st["value"],
         "unbilled_value_with_tax": t.get("unbilled_value_with_tax", 0.0), "awaiting_value_with_tax": t.get("awaiting_value_with_tax", 0.0),
+        "shortage_claim_value": sh["claim_value"], "shortage_settled_value": sh["settled_value"], "shortage_open_value": sh["open_value"],
     }
     return {
         "version": VERSION, "header": dict(header),
@@ -531,7 +576,7 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0):
         "stock": {"lots": ledger["lots"], "remaining_qty": ledger["remaining_qty"], "remaining_cost": ledger["remaining_cost"]},
         "claims": {"lines": ledger["claims"], "total": ledger["claim_total"]},
         "payments": pay, "balance": {"open_balance": _m(balance), "as_of": header.get("as_of")},
-        "settlement": st, "controls": ctl, "check_needed": not all(c["ok"] for c in ctl), "problems": ledger["problems"], "totals": totals,
+        "shortage": sh, "settlement": st, "controls": ctl, "check_needed": not all(c["ok"] for c in ctl), "problems": ledger["problems"], "totals": totals,
         "settings": norm_settings(cfg),
     }
 
@@ -606,7 +651,8 @@ def _qty(v):
 SUMMARY = (("received_qty", "q"), ("purchases_value", "m"), ("unbilled_value", "m"), ("returned_qty", "q"), ("credited_value", "m"),
            ("awaiting_value", "m"), ("sold_qty", "q"), ("sold_value", "m"), ("sold_cost", "m"), ("remaining_qty", "q"), ("remaining_cost", "m"),
            ("claim_total", "m"), ("payments_total", "m"), ("journal_total", "m"), ("open_balance", "m"),
-           ("unbilled_value_with_tax", "m"), ("awaiting_value_with_tax", "m"))
+           ("unbilled_value_with_tax", "m"), ("awaiting_value_with_tax", "m"), ("shortage_claim_value", "m"), ("shortage_settled_value", "m"),
+           ("shortage_open_value", "m"))
 
 
 def summary_rows(pack):
@@ -629,6 +675,10 @@ def render_html(pack, name=None, status="Draft"):
     srows = "".join(f"<tr><th>{e(lbl)}</th><td class='n'>{e(v)}</td></tr>" for lbl, _k, v in summary_rows(pack))
     terms = "".join(f"<tr><th>{e(x['key'])} {e(x['label_ar'])}</th><td class='n'>{e(x['sign'])} {_money(x['amount'])}"
                     f"{'' if x['included'] else ' (غير محسوب)'}</td></tr>" for x in st["terms"])
+    s = st.get("S") or {}
+    s_row = (f"<tr><th>S {e(LABELS_AR['shortage_open'])}</th><td class='n'>{_money(s.get('amount'))} (غير محسوب؛ بعد خصمه: {_money(s.get('after_s'))})</td></tr>"
+             if s else "")
+    shortage = pack.get("shortage") or {}
     direction = LABELS_AR["pay_supplier"] if st["value"] > 0 else (LABELS_AR["supplier_owes"] if st["value"] < 0 else "")
     ctl = "".join(f"<li>{'✔' if c['ok'] else '✖'} {e(c['name'])}: {e(c['detail'])}</li>" for c in pack["controls"])
     warn = f"<div class='warn'>{e(LABELS_AR['check_needed'])}</div>" if pack.get("check_needed") else ""
@@ -651,7 +701,7 @@ th {{ background: #eee; }} td.n {{ direction: ltr; text-align: left; }} .muted {
 <h2>{e(LABELS_AR['settlement'])}</h2>
 <div class="big">{_money(st['value'])} &nbsp; {e(direction)} &nbsp; <span class="muted">{e(LABELS_AR['estimate_note'])}</span>{review}</div>
 <div>{e(LABELS_AR['formula'])}: {e(FORMULA_AR)} ({e(FORMULA)})</div>
-<table class="sum">{terms}</table>
+<table class="sum">{terms}{s_row}</table>
 <div class="muted">{e(LABELS_AR['proposal_only'])}. القيم قبل الضريبة؛ الرصيد المفتوح هو كل رصيد المورد من دفتر الأستاذ (كل المواسم). المخزون المتبقي لا يدخل في المبلغ.</div>
 <h2>الملخص</h2><table>{srows}</table>
 {table(LABELS_AR['purchases'], doc_cols, pack['purchases']['received'] + pack['purchases']['billed_without_receipt'])}
@@ -664,6 +714,8 @@ th {{ background: #eee; }} td.n {{ direction: ltr; text-align: left; }} .muted {
 {table(LABELS_AR['remaining_cost'], [('الدفعة', 'lot'), ('المستند', 'document'), ('الصنف', 'item'), ('الكمية', 'qty'), ('السعر', 'price'), ('المتبقي', 'remaining_qty'), ('القيمة', 'remaining_cost')], pack['stock']['lots'])}
 {table(LABELS_AR['claims'], [('المستند', 'invoice'), ('الصنف', 'item'), ('الكمية', 'qty'), ('سعر الشراء', 'purchase_price'), ('سعر البيع', 'sale_price'), ('المطالبة', 'claim')], pack['claims']['lines'])}
 {table(LABELS_AR['payments'], [('النوع', 'voucher_type'), ('المستند', 'voucher_no'), ('التاريخ', 'date'), ('المبلغ', 'amount')], pack['payments']['lines'])}
+{table(LABELS_AR['shortage'], [('المطالبة', 'name'), ('الحالة', 'status'), ('الصنف', 'item'), ('الفاتورة', 'purchase_invoice'), ('الاستلام', 'purchase_receipt'), ('الكمية الناقصة', 'short_qty'), ('القيمة', 'claim_value'), ('المخصوم', 'settled_value'), ('المتبقي', 'remaining_value'), ('مستند الخصم', 'settlement_docs')], shortage.get('lines') or [])}
+<div class="muted">المخصوم بإشعار مدين أو قيد مرتبط بالمطالبة داخل الرصيد المفتوح ولا يخصم مرة أخرى؛ المطالبات المعتمدة غير المخصومة (S) معروضة فقط ولا تدخل في المبلغ.</div>
 <h2>{e(LABELS_AR['controls'])}</h2><ul>{ctl}</ul>
 </body></html>"""
 
@@ -676,6 +728,8 @@ def sheets(pack):
                 [LABELS_AR["estimate_note"], "estimate_note", LABELS_AR["check_needed"] + ": " + ", ".join(st.get("review") or []) if st.get("needs_review") else ""],
                 [LABELS_AR["formula"], "formula", f"{FORMULA_AR} ({FORMULA})"]]
     summary += [[f"{x['key']} {x['label_ar']}", x["label"], f"{x['sign']} {_money(x['amount'])}" + ("" if x["included"] else " (not counted)")] for x in st["terms"]]
+    if st.get("S"):
+        summary += [[f"S {st['S']['label_ar']}", st["S"]["label"], f"{_money(st['S']['amount'])} (not counted; P - S = {_money(st['S']['after_s'])})"]]
     summary += [[LABELS_AR["proposal_only"], "", ""]]
     dcols = ["document", "date", "item", "qty", "rate", "value"]
 
@@ -694,6 +748,9 @@ def sheets(pack):
         ("المخزون Stock", rows(pack["stock"]["lots"], ["lot", "document", "date", "item", "qty", "price", "remaining_qty", "remaining_cost", "returned_qty"])),
         ("المطالبات Claims", rows(pack["claims"]["lines"], ["invoice", "invoice_date", "model", "item", "qty", "purchase_price", "sale_price", "difference", "claim"])),
         ("المدفوعات Payments", rows(pack["payments"]["lines"], ["voucher_type", "voucher_no", "date", "amount"])),
+        ("البضاعة الناقصة Shortage", rows([dict(x, claim=x.get("name")) for x in (pack.get("shortage") or {}).get("lines") or []],
+                                           ["claim", "status", "item", "purchase_invoice", "purchase_receipt", "short_qty", "rate", "claim_value",
+                                            "approved_value", "settled_value", "remaining_value", "received_later_qty", "settlement_docs", "reason"])),
         ("المراجعات Controls", [["name", "ok", "detail", "kind"]] + [[c["name"], "PASS" if c["ok"] else "CHECK", c["detail"], c.get("kind")]
                                                                      for c in pack["controls"]]),
     ]

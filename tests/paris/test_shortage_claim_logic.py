@@ -389,7 +389,7 @@ def test_pack_late_goods_linked_to_the_claim_are_not_unbilled():
 
 def test_pack_explicit_pairing_counts_the_invoice_as_linked():
     pr, pi, gl = shortage_docs()
-    pi[0]["pr_detail"] = None
+    pi[0]["pr_detail"], pi[0]["paris_season"] = None, S          # an invoice entered without its receipt link carries its own season
     plain = build(pr, pi, gl)
     assert plain["totals"]["unbilled_value"] == 900 and plain["purchases"]["billed_without_receipt"]
     paired = build(pr, pi, gl, links={"PIL-1": "PRL-1"})

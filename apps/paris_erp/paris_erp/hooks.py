@@ -275,5 +275,29 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = _as_list(_cur) + ["paris_erp.season_pack.validate_settings"]
 before_request.append("paris_erp.season_pack.before_request")
 auth_hooks.append("paris_erp.season_pack.after_auth")
+# D-100: supplier shortage claims (shortage_claim.py). The claim and its private files are the server's (never deleted, renamed or shared);
+# who sees them is the owner's D-097 rule (SHC-VIEW / CREATE / APPROVE / SETTLE, owner only by default); D-036 at every route. A deduction is
+# a debit note (Update Stock off) or a journal entry carrying the claim, checked on submit and reversed on cancel; a receipt line carrying the
+# claim brings the short goods (refused while a deduction stands). Values are appended as lists so other features' hooks stay.
+permission_query_conditions["PARIS Shortage Claim"] = "paris_erp.shortage_claim.q_claim"
+permission_query_conditions["PARIS Shortage Claim Settlement"] = "paris_erp.shortage_claim.q_child"
+has_permission["PARIS Shortage Claim"] = "paris_erp.shortage_claim.claim_permission"
+permission_query_conditions["File"] = _as_list(permission_query_conditions.get("File")) + ["paris_erp.shortage_claim.q_file"]
+has_permission["File"] = _as_list(has_permission.get("File")) + ["paris_erp.shortage_claim.file_permission"]
+permission_query_conditions["Version"] = _as_list(permission_query_conditions.get("Version")) + ["paris_erp.shortage_claim.q_version"]
+has_permission["Version"] = _as_list(has_permission.get("Version")) + ["paris_erp.shortage_claim.version_permission"]
+for _ev in ("before_insert", "before_validate", "validate", "on_trash"):
+    _cur = doc_events.setdefault("File", {}).get(_ev)
+    doc_events["File"][_ev] = _as_list(_cur) + ["paris_erp.shortage_claim.guard_file"]
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = _as_list(_cur) + ["paris_erp.shortage_claim.guard_share"]
+for _dt, _fn in (("Purchase Invoice", "paris_erp.shortage_claim.on_invoice_event"), ("Journal Entry", "paris_erp.shortage_claim.on_journal_event"),
+                 ("Purchase Receipt", "paris_erp.shortage_claim.on_receipt_event")):
+    for _ev in ("before_validate", "before_submit", "on_submit", "before_cancel", "on_cancel"):
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = _as_list(_cur) + [_fn]
+before_request.append("paris_erp.shortage_claim.before_request")
+auth_hooks.append("paris_erp.shortage_claim.after_auth")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")   # D-097: the owner's Ask alert survives the refusal

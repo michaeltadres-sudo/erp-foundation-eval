@@ -41,38 +41,55 @@ def _err(e):
     return f"{type(e).__name__}: {msg[:300]}".replace("\n", " ")
 
 
+def _mark():
+    sp = "f14s_" + secrets.token_hex(4)
+    frappe.db.savepoint(sp)
+    return sp
+
+
+def _undo(sp):
+    """Back to the savepoint: what a refused step left in the transaction (a draft, a half-made document) goes, the rest stays."""
+    try:
+        frappe.db.rollback(save_point=sp)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def check(name, fn):
+    sp = _mark()
     try:
         r = fn()
         ok, detail = (r if isinstance(r, tuple) else (r, ""))
         _out(name, bool(ok), detail)
         return bool(ok)
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback()
+        _undo(sp)
         _out(name, False, _err(e))
         return False
 
 
 def refused(fn, code=None):
+    sp = _mark()
     try:
         fn()
     except frappe.PermissionError as e:
-        frappe.db.rollback()
+        _undo(sp)
         return (code is None or code in str(e)), _err(e)
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback()
+        _undo(sp)
         return False, "not a PermissionError: " + _err(e)
-    frappe.db.rollback()
+    _undo(sp)
     return False, "not refused"
 
 
 def raises(fn, code=None):
+    sp = _mark()
     try:
         fn()
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback()
+        _undo(sp)
         return (code is None or code in str(e)), _err(e)
-    frappe.db.rollback()
+    _undo(sp)
     return False, "not refused"
 
 
@@ -95,6 +112,21 @@ def make_user(key, roles):
         u.append("roles", {"role": r})
     u.insert(ignore_permissions=True)
     return email
+
+
+def make_profile(key, warehouse, users, customer):
+    comp = frappe.get_doc("Company", COMPANY)
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    cash = get_bank_cash_account("Cash", COMPANY).get("account")
+    p = frappe.get_doc({"doctype": "POS Profile", "__newname": f"TEST F14S {key} {TAG}", "company": COMPANY, "customer": customer, "warehouse": warehouse,
+                        "currency": comp.default_currency or "EGP", "selling_price_list": "TEST RETAIL", "write_off_account": comp.write_off_account,
+                        "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
+                        "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
+                        "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
+                        "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
+                        "paris_limit_change_reason": f"TEST F14S shortage claim profile {key} made for the runtime run {TAG}"})
+    p.insert(ignore_permissions=True)
+    return p.name
 
 
 def no_tax(doc):
@@ -135,12 +167,14 @@ def stock_invoice(sup, wh, lines, day, season):
 
 
 def invoice_over_receipt(pr, qtys, day):
+    """qtys: {item: the invoice's qty}; the receipt's other lines are left out."""
     """The supplier's invoice billed from the receipt (Purchase Receipt -> Create -> Purchase Invoice), its quantities set to the invoice's."""
     try:
         from erpnext.stock.doctype.purchase_receipt.mapper import make_purchase_invoice
     except ImportError:
         from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
     pi = make_purchase_invoice(pr.name)
+    pi.set("items", [it for it in pi.items if it.item_code in qtys])
     for it in pi.items:
         it.qty = qtys[it.item_code]
     pi.set_posting_time = 1
@@ -292,18 +326,25 @@ def _run(SC, OW, rules):
     I = {k: make_item(k, season) for k in ("MS", "MW", "MT", "MU", "MV", "MX", "MY")}
     U = {"mgr": make_user("mgr", ["PARIS Branch Manager"]), "cashier": make_user("cash", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"]),
          "plain": make_user("plain", []), "acct": make_user("acct", ["Accounts Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
+    base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
+    cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST F14S C {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
+                           "territory": base.territory}).insert(ignore_permissions=True).name
+    make_profile("P1", W, [U["cashier"], U["mgr"]], cust)
     frappe.db.commit()
     check("setup_season_made", lambda: (bool(season), str(season)))
 
     # ---------------------------------------------------------------- T1 documents: invoice 100, received 90
     pr1 = receipt(SUP, W, [(I["MS"], 90, 10), (I["MW"], 20, 10)], add_days(today, -20), season)
+    frappe.db.commit()
     paired = False
     try:
         pi1 = invoice_over_receipt(pr1, {I["MS"]: 100, I["MW"]: 20}, add_days(today, -19))
+        piw = pi1
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
-        _info(f"invoice of 100 from the receipt of 90 not accepted by ERPNext ({_err(e)}); an invoice without receipt link, paired by the claim")
-        pi1 = invoice_unlinked(SUP, [(I["MS"], 100, 10), (I["MW"], 20, 10)], add_days(today, -19), season)
+        _info(f"invoice of 100 from the receipt of 90 not accepted by ERPNext ({_err(e)}); the 100 on an invoice without receipt link, paired by the claim")
+        piw = invoice_over_receipt(pr1, {I["MW"]: 20}, add_days(today, -19))
+        pi1 = invoice_unlinked(SUP, [(I["MS"], 100, 10)], add_days(today, -19), season)
         paired = True
     frappe.db.commit()
     PIL = line_of(pi1.name, I["MS"])
@@ -313,8 +354,9 @@ def _run(SC, OW, rules):
     B0 = gl_balance(SUP)
     check("t1_invoice_billed_100", lambda: (B0 == 1200, str(B0)))
     pack0 = as_user(OWNER, lambda: SP.preview(SUP, season, COMPANY))["pack"]
-    check("pack_before_claim_no_unbilled_from_the_shortage", lambda: (pack0["totals"]["unbilled_value"] == 0 and pack0["totals"]["received_qty"] == 110
-                                                                      and (paired or pack0["purchases"]["billed_without_receipt"] == []),
+    check("pack_before_claim_no_unbilled_from_the_shortage", lambda: (pack0["totals"]["unbilled_value"] == (900 if paired else 0)
+                                                                      and pack0["totals"]["received_qty"] == 110
+                                                                      and [x["document"] for x in pack0["purchases"]["billed_without_receipt"]] == ([pi1.name] if paired else []),
                                                                       f"U {pack0['totals']['unbilled_value']} received {pack0['totals']['received_qty']}"))
 
     # ---------------------------------------------------------------- the claim
@@ -325,10 +367,9 @@ def _run(SC, OW, rules):
     check("claim_value_above_short_value_refused", lambda: raises(lambda: as_user(OWNER, lambda: SC.create_claim(pi1.name, PIL, "counted 90 at the warehouse door",
                                                                                                               claim_value=101, **extra)), "SHC_VALUE"))
     check("claim_reason_required", lambda: raises(lambda: as_user(OWNER, lambda: SC.create_claim(pi1.name, PIL, " ", **extra)), "BAD_PAYLOAD"))
-    PILW = line_of(pi1.name, I["MW"])
-    check("claim_without_shortage_refused", lambda: raises(lambda: as_user(OWNER, lambda: SC.create_claim(
-        pi1.name, PILW, "no shortage on this line at all", **({"purchase_receipt_item": [it.name for it in pr1.items if it.item_code == I["MW"]][0]} if paired else {}))),
-        "SHC_NO_SHORTAGE"))
+    PILW = line_of(piw.name, I["MW"])
+    check("claim_without_shortage_refused", lambda: raises(lambda: as_user(OWNER, lambda: SC.create_claim(piw.name, PILW, "no shortage on this line at all")),
+                                                           "SHC_NO_SHORTAGE"))
     c1 = as_user(OWNER, lambda: SC.create_claim(pi1.name, PIL, f"TEST counted 90 of 100 at the warehouse {TAG}", **extra))
     frappe.db.commit()
     C1 = c1["name"]
@@ -357,6 +398,10 @@ def _run(SC, OW, rules):
     check("approval_document_private_copy_with_token", lambda: (len(ev_rows) == 2 and all(r.is_private and SC.L.looks_like_claim_file(r.file_url) for r in ev_rows)
                                                                 and cl(C1).approval_document == ev_rows[0].file_url, str([r.file_name for r in ev_rows])))
     check("approval_logged", lambda: (bool(frappe.db.exists("PARIS Audit Log", {"event": "shortage_claim_approved", "reference_name": C1})), ""))
+    packA = as_user(OWNER, lambda: SP.preview(SUP, season, COMPANY))["pack"]
+    check("pack_approved_claim_shown_as_s_not_in_p", lambda: (packA["settlement"]["S"]["amount"] == 100 and packA["settlement"]["S"]["included"] is False
+                                                             and packA["totals"]["proposed_settlement"] == packA["totals"]["open_balance"] == 1200
+                                                             and packA["totals"]["unbilled_value"] == 0, str(packA["settlement"]["S"])))
 
     # ---------------------------------------------------------------- T7: a debit note that moves stock is refused
     check("t7_debit_note_with_update_stock_refused", lambda: raises(lambda: as_user(OWNER, lambda: debit_note(pi1.name, I["MS"], 10, add_days(today, -5), C1,
@@ -379,7 +424,7 @@ def _run(SC, OW, rules):
     _info(f"pack after T1 totals {json.dumps(t1, sort_keys=True)}")
     check("pack_t1_settled_claim_inside_b_not_deducted_again", lambda: (t1["proposed_settlement"] == t1["open_balance"] == gl_balance(SUP) == 1100,
                                                                         f"P {t1['proposed_settlement']} B {t1['open_balance']}"))
-    check("pack_t1_proposal_dropped_once_by_the_deduction", lambda: (round(pack0["totals"]["proposed_settlement"] - t1["proposed_settlement"], 2) == 100, ""))
+    check("pack_t1_proposal_dropped_once_by_the_deduction", lambda: (round(packA["totals"]["proposed_settlement"] - t1["proposed_settlement"], 2) == 100, ""))
     check("pack_t1_claim_debit_note_not_an_unlinked_credit", lambda: (dn1.name not in [x["document"] for x in pack1["returns"]["unlinked_credits"] + pack1["returns"]["credits"]]
                                                                       and [x["document"] for x in pack1["shortage"]["credits"]] == [dn1.name], ""))
     check("pack_t1_shortage_section", lambda: ([x["name"] for x in pack1["shortage"]["lines"]] == [C1] and t1["shortage_claim_value"] == 100
@@ -527,15 +572,19 @@ def _run(SC, OW, rules):
     rules.append(ra)
     frappe.db.commit()
     check("perm_ask_create", lambda: refused(lambda: as_user(U["acct"], lambda: SC.create_claim(pi1.name, PIL, "asks the owner to create")), "ASK_OWNER"))
-    rm = rule(OWNER, U["mgr"], "SHC-VIEW", "Grant")
-    rules.append(rm)
-    frappe.db.commit()
+    sp = _mark()
+    try:
+        rules.append(rule(OWNER, U["mgr"], "SHC-VIEW", "Grant"))
+        frappe.db.commit()
+    except Exception as e:  # noqa: BLE001
+        _undo(sp)
+        _info(f"a grant to a branch-bound manager not stored ({_err(e)}); the refusal is checked without it")
     check("perm_grant_to_branch_manager_still_refused", lambda: refused(lambda: as_user(U["mgr"], lambda: SC.get_claim(C1)), "NOT_ALLOWED"))
-    check("perm_rule_only_by_the_owner", lambda: refused(lambda: as_user(U["acct"], lambda: frappe.get_doc({
-        "doctype": "PARIS Permission Rule", "user": U["sysmgr"], "action": "SHC-VIEW", "decision": "Grant", "reason": "not the owner making a rule"}).insert()), "OWNER_ONLY"))
+    check("perm_rule_only_by_the_owner", lambda: refused(lambda: rule(U["sysmgr"], U["acct"], "SHC-SETTLE", "Grant"), "OWNER_ONLY"))
 
     # ---------------------------------------------------------------- another company's claim (the record made by the server's own code)
     other_co = None
+    sp_co = _mark()
     try:
         co = frappe.get_doc({"doctype": "Company", "company_name": f"TEST F14S OTHER {TAG}", "abbr": f"S{TAG[:4].upper()}",
                              "default_currency": frappe.get_cached_value("Company", COMPANY, "default_currency"),
@@ -544,7 +593,7 @@ def _run(SC, OW, rules):
         frappe.db.commit()
         other_co = co.name
     except Exception as e:  # noqa: BLE001
-        frappe.db.rollback()
+        _undo(sp_co)
         _info(f"second company not made: {_err(e)}")
     check("scope_setup_other_company", lambda: (bool(other_co), str(other_co)))
     if other_co:
@@ -589,7 +638,9 @@ def _run(SC, OW, rules):
     vrow = frappe.get_doc({"doctype": "Version", "ref_doctype": CLAIM, "docname": C1, "data": json.dumps({"changed": [["claim_value", 100, 1]]})})
     vrow.insert(ignore_permissions=True)
     frappe.db.commit()
-    check("version_list_hidden_from_non_owner", lambda: as_user(U["acct"], lambda: (not frappe.get_list("Version", filters={"ref_doctype": CLAIM}), "")))
+    check("version_list_hidden_from_granted_viewer", lambda: no_rows(U["acct"], "Version", vrow.name))
+    check("version_list_hidden_from_system_manager", lambda: no_rows(U["sysmgr"], "Version", vrow.name))
+    check("version_row_refused_by_hook", lambda: (not frappe.has_permission("Version", "read", doc=frappe.get_doc("Version", vrow.name), user=U["sysmgr"]), ""))
     check("version_route_refused", lambda: refused(lambda: SC.refuse_request(U["acct"], f"/api/resource/Version/{vrow.name}", {})))
     check("version_owner_control", lambda: as_user(OWNER, lambda: (bool(frappe.get_all("Version", filters={"name": vrow.name})), "")))
     check("claim_doctype_keeps_no_versions", lambda: (not frappe.get_meta(CLAIM).track_changes, ""))
