@@ -119,3 +119,11 @@ RB3_r1.md has no BLOCKER or MAJOR; all three minors and the test-strength nit ar
 - n3: `backup.prune` skips the run and alerts the owner when the anchor lookup fails (runtime CHECK `rb3r1_n3_prune_deletes_nothing_when_the_anchor_lookup_fails`). Nit: the fallback runtime check now also asserts `ok`.
 - Old-test change, reason recorded: `test_f1_protected_base_is_the_newest_surviving_one_before_the_window` last assertion went from `set()` to `{"n20"}`: the old value encoded the start-up gap n1 itself. Nothing else changed or weakened.
 - Still open (phase-end): RB3 m1-m5; m1 (TLS for the stream) must close before any second host or go-live. Not asserted: the "trying the next older one" alert text in the runtime check.
+
+## RB3 round 2 — independent re-review of B3 after the RB3r1 fix round (task RB3r1r2, D-072 / D-093), 12 Dec 2026
+Done: docs/reviews/RB3_r1_r2.md, verdict **PASS WITH FIXES**. No code changed. Reviewed 3beb908. paris-features had not run on 3beb908; the reviewer dispatched it: **48979484495 green** (unit 190; b1 58/58, b2 45/45, b3 61/61; no Traceback, no secret in the log); paris-erp 48978458912 / paris-pos-api 48978461350 green. Red first checked locally: the new test file against 2e7b79e gives 6 failed (n1 hourly 7/7/17/23 failures, n2 missing, changed assertion), 39 pass at HEAD.
+- RB3_r1 n1, n2, n3 and the nit: fixed (n3 by reading the code, see r2-1). The changed old assertion (`set()` → `{"n20"}`) is accepted with its recorded reason; it protects more and is not a weakening. RB3 F1 is still fixed.
+Left (minor, phase-end fix task + Sonnet re-check, D-093):
+- r2-1: the runtime CHECK `rb3r1_n3_prune_deletes_nothing_when_the_anchor_lookup_fails` cannot fail: every backup on its location is < 48 h old, so `prune` returns [] with or without the fix, and the alert is not asserted. Plant old dated copies (like b1 section 5), assert they survive and the "Backup clean-up skipped" alert exists, then assert a normal prune deletes them.
+- r2-2 (nit): `restorable_from` ignores segment gaps/damage after the oldest alive base.
+- RB3 m1–m5 still open; m1 (TLS / plain stream copy) must be closed before any second host or go-live. D-106: study/test only; RTO on real data unmeasured.
