@@ -15,6 +15,8 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "section_obligations",
+  "obligation_reminder_days",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +101,21 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "section_obligations",
+   "fieldtype": "Section Break",
+   "label": "Fixed obligations (F34) / الالتزامات الثابتة",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "obligation_reminder_days",
+   "fieldtype": "Int",
+   "label": "Remind me N days before / نبهني قبل الميعاد بكام يوم",
+   "permlevel": 1,
+   "default": "7",
+   "description": "Default number of days before a due date (rent, licence, insurance...) when the owner is reminded (desk + WhatsApp queued). 0: on the day. An obligation may set its own number. Owner only, with a new reason (limit_change_reason), logged."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +136,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

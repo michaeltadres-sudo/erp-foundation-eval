@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<meta name="robots" content="noindex">
+<title>PARIS - الالتزامات الثابتة</title>
+<!-- F34 (D-086) fixed obligations: overdue, due soon, later, recently done. This page holds no figure: it asks the server (which checks who is
+     asking) and writes the answers as text only. Each card opens the desk form, where the buttons are (اتدفع / اتجدد / إلغاء). -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
+header{position:sticky;top:0;background:#0b3d91;color:#fff;padding:12px 14px;z-index:2}
+header h1{font-size:19px;margin:0 0 8px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bar a{background:#fff;color:#0b3d91;border-radius:10px;font-size:15px;padding:7px 12px;font-weight:700;text-decoration:none}
+main{padding:10px;max-width:560px;margin:0 auto}
+h2{font-size:16px;margin:16px 4px 6px;color:#333}
+.card{display:block;background:#fff;border-radius:14px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08);color:inherit;text-decoration:none}
+.card h3{font-size:17px;margin:0 0 4px}
+.sub{font-size:13px;color:#555}
+.x{font-size:18px;font-weight:800;margin-top:4px}
+.late{border-right:5px solid #b3261e}
+.soon{border-right:5px solid #e8a000}
+.tag{display:inline-block;background:#fff4d6;color:#7a5200;border-radius:8px;padding:2px 8px;font-size:13px;margin-top:6px}
+.bad{background:#fde7e7;color:#b3261e}
+.msg{text-align:center;padding:30px 10px;color:#555}
+</style>
+</head>
+<body>
+<header>
+  <h1>الالتزامات الثابتة</h1>
+  <div class="bar"><a href="/app/paris-obligation/new">+ التزام جديد</a><a href="/app/paris-obligation">كل الالتزامات</a></div>
+</header>
+<main id="main"><div class="msg">بيحمّل...</div></main>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var NUM = new Intl.NumberFormat("ar-EG-u-nu-latn", {maximumFractionDigits: 2});
+  var DONE = {"Paid": "اتدفع", "Renewed": "اتجدد", "Done": "خلص"};
+  var main = document.getElementById("main");
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function card(it, done) {
+    var a = el("a", "card" + (!done && it.days_left < 0 ? " late" : (!done && it.days_left <= 7 ? " soon" : "")));
+    a.href = "/app/paris-obligation/" + encodeURIComponent(it.name);
+    a.appendChild(el("h3", null, it.title));
+    a.appendChild(el("div", "sub", it.kind_ar + (it.branch ? " - فرع " + it.branch : " - الشركة كلها") + (it.counterparty ? " - " + it.counterparty : "")));
+    var when = done ? (DONE[it.done_as] || it.done_as) + " " + it.done_on : (it.days_left < 0 ? "متأخر " + (-it.days_left) + " يوم" :
+      (it.days_left === 0 ? "النهارده" : "باقي " + it.days_left + " يوم")) + " (" + it.due_date + ")";
+    a.appendChild(el("div", "sub", when));
+    if (it.amount > 0) { a.appendChild(el("div", "x", NUM.format(it.amount))); }
+    if (done && it.payment) { a.appendChild(el("div", "sub", it.payment)); }
+    if (done && it.amount_mismatch) { a.appendChild(el("span", "tag bad", "المدفوع مختلف: " + NUM.format(it.difference))); }
+    if (it.has_document) { a.appendChild(el("span", "tag", "فيه صورة مستند")); }
+    return a;
+  }
+  function section(title, list, done) {
+    if (!list.length) { return; }
+    main.appendChild(el("h2", null, title + " (" + list.length + ")"));
+    list.forEach(function (it) { main.appendChild(card(it, done)); });
+  }
+  fetch("/api/method/paris_erp.obligations.upcoming?days=60", {credentials: "same-origin", headers: {"Accept": "application/json"}})
+    .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+    .then(function (x) {
+      main.textContent = "";
+      if (!x.ok || !x.j.message) { main.appendChild(el("div", "msg", "مش متاح ليك.")); return; }
+      var m = x.j.message;
+      var late = m.items.filter(function (i) { return i.days_left < 0; });
+      var soon = m.items.filter(function (i) { return i.days_left >= 0 && i.days_left <= m.reminder_days; });
+      var later = m.items.filter(function (i) { return i.days_left > m.reminder_days; });
+      section("متأخر", late, false);
+      section("قرب ميعاده (خلال " + m.reminder_days + " يوم)", soon, false);
+      section("بعد كده (لحد " + m.days + " يوم)", later, false);
+      section("اتدفع أو اتجدد قريب", m.done, true);
+      if (!main.childNodes.length) { main.appendChild(el("div", "msg", "مفيش التزامات قريبة.")); }
+    })
+    .catch(function () { main.textContent = ""; main.appendChild(el("div", "msg", "حصلت مشكلة في التحميل.")); });
+}());
+</script>
+</body>
+</html>

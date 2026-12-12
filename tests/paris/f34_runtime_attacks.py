@@ -413,6 +413,7 @@ def run():
         return frappe.db.get_value(PWA, M_SOON, "status") == "Failed"
     check("reminder_status_may_change_positive_control", mark_sent)
     frappe.db.set_value(PWA, M_SOON, {"status": "Pending", "error": None}, update_modified=False)
+    check("no_version_row_for_the_reminder_change", lambda: (not frappe.get_all("Version", filters={"ref_doctype": PWA, "docname": M_SOON}), ""))
 
     # ---------------------------------------------------------------- the owner's setting
     def set_days(v, reason=True):
