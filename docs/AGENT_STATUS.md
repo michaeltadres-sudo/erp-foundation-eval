@@ -103,3 +103,11 @@ Done (red-first; tests/paris/test_*.py 185 pass locally; runtime not run locally
 - F1 (d): unit tests `test_f1_*` (30 days of 6-hourly backups + per-minute segments, both retentions 14/8/12 and 7/4/6, restore 3 / 5 / 13.9 days ago). (e): runtime CHECKs `b3 f1_*` (delete an intraday base the way prune does, restore to a minute after it; also without the flag). (f): PARIS_DATA_PROTECTION.md §2.5 corrected; §1 wording on the unsealed stream copy corrected (m1 wording only).
 - No old test changed or weakened.
 CI green: paris-features 48975766455 (unit pass, b1 58/58, b2 45/45, b3 60/60). Left: RB3 round 2. Still open (phase-end task, D-093): m1 TLS for the stream (must close before any second host), m2 per-segment fingerprint check, m3 per-restore replay login, m4 test gaps, m5.
+
+## RB3 round 1 — independent re-review of B3 after the F1 fix (D-072 / D-093), 12 Dec 2026
+Done: docs/reviews/RB3_r1.md, verdict **PASS WITH FIXES**. No code changed. Reviewed 77a10c7 (fix commits d044b5a, ce552ac): paris-features 48975766455 green (unit 185; b1 58/58, b2 45/45, b3 60/60; no Traceback, no secret in the log); paris-erp 48976531187 / paris-pos-api 48976533288 green. RB3 F1 (a)–(f) fixed: deleted backups are flagged and never a base or anchor, the anchor base is never deleted, the restore falls back to an older base with an alert; the new unit tests fail on the pre-fix code (checked) and pass now; the ce552ac test change makes the check stricter, not weaker. Day-by-day retention simulation (outside the repo): failures fell from 608/1470 of 5800 to 0 in steady state.
+Left (minor, phase-end fix task + Sonnet re-check, D-093):
+- n1: in the first ~1–3 weeks after PITR is switched on, the oldest minutes of the 14-day window have no surviving base (35–188 of 5800 simulated targets; 0 after that). Fix: `protected_bases` protects the oldest alive base while there is no anchor (tested outside the repo: 0 failures), plus an hourly-iterated unit test; or document it in §2.5.
+- n2: owner status `restorable_from` (and drill/restore base lists) counts bases flagged pruned.
+- n3: `backup.prune` deletes without the anchor protection (log only, no owner alert) if the anchor lookup fails.
+- RB3 m1–m5 still open; m1 (TLS / plain stream copy) must be closed before any second host or go-live.
