@@ -676,6 +676,37 @@
    "task": "INDEPENDENT REVIEW (D-072) of B3 point-in-time recovery. Do not change code. Verify on the CI evidence that a PITR restore really lands at the chosen minute, gaps and tampering are detected and alerted, binlogs are encrypted before leaving the server, the key never appears in logs, restores never overwrite the live site, retention/quota correct, B1/B2 checks still green, and the RPO/RTO statement is honest. Write docs/reviews/RB3.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
   },
   {
+   "id": "B4",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 90,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "RB3",
+   "task": "Live replica and switch-over, built and proven now in the test stack (D-101); the real second server is rented only at go-live with Michael's approval. Add a MariaDB replica (GTID, semi-synchronous replication so a committed sale exists on both before the till says done; encrypted replication channel; replica read-only) as a second container in the test compose and documented deployment scripts for two servers in different data centres. Monitoring: replication lag and broken replication alert the owner within minutes. Switch-over runbook + script: promote the replica, point the app at it, fence the old primary so two primaries can never write (split-brain guard), all with owner step-up; and fail-back. Drill in CI: create sales on the primary, kill it, promote the replica, verify no committed sale is lost and the app works, then rebuild the old primary as the new replica. Backups (B1-B3) keep running from the replica to lower load. Fake data only. Document honestly RPO/RTO, costs to expect at go-live (to be priced and approved by Michael), and what is NOT protected (e.g. a wrong action replicated instantly is fixed by point-in-time recovery B3, not by the replica). Update docs/features/B1.md (Arabic) and docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RB4",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 50,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "B4",
+   "task": "INDEPENDENT REVIEW (D-072) of B4 replica and switch-over. Do not change code. From CI evidence verify no committed sale is lost on primary failure (semi-sync really on), split-brain is impossible, lag/broken replication alerts, switch-over and fail-back need owner step-up, replication channel encrypted, B1-B3 still green, documentation honest. Write docs/reviews/RB4.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
+  },
+  {
    "id": "F6",
    "branch": "paris-f-import",
    "base": "paris-audit",
