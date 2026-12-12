@@ -983,7 +983,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-091 POS DISCOUNTS). EXTEND what already exists on paris-audit, do not rebuild it: api/pos.py already accepts line discount_percentage and an invoice discount_percentage checked by limits/discount caps (paris_max_discount_percent, paris_max_discount_percent_manager on POS Profile, owner-only changes with reason per D-027 B). Missing and to add: fixed-amount discounts (line and invoice), approval above the cap instead of only refusal, reasons list, report. At the cashier screen and in sales invoices: a discount on a single line OR on the invoice total, each as a fixed amount or a percentage. Invoice-total discounts are distributed over lines proportionally so FIFO margin, commission (per-line salesperson, F5) and returns stay correct; a returned piece refunds its net price after discount. Owner settings: maximum discount per role (cashier, branch manager) as % and as amount, per line and per invoice; above the limit the discount needs approval from the branch manager or owner (in the approvals inbox when present, or a manager PIN at the till), with a reason chosen from an owner list. Discounts can never make a line negative or below an owner-set floor (e.g. cost) without owner approval. Every discount records who, why, approved by whom; daily discount report per branch/cashier/salesperson; feeds anomaly detection (F15). Use ERPNext pricing rules / additional discount natively where possible. Work only in apps/paris_erp, fake data only, tests first, attack tests (cashier exceeds limit by splitting lines, by editing after approval, via API directly, approval by himself, discount on a return). Write docs/features/F37.md (Arabic phone steps). Commit and push.",
@@ -1013,7 +1013,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-084 DEAD / SLOW STOCK ALERT. Uses seasons on this base. Weekly list of items (and sizes/colours) with no sale for N days (owner setting, default 60) or sell-through below X% of received qty in the season, per branch and chain-wide: qty, FIFO cost value, days since last sale, season, supplier, and a suggested action (transfer to a branch where it sells using sales history, markdown %, return to supplier if allowed, bundle). Owner can mark an action; markdowns go through the normal price change path (no automatic price change). Included in the alerts and queued WhatsApp summary (pending).) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -1043,7 +1043,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-085 AUTOMATIC PURCHASE ORDER SUGGESTIONS. Weekly (owner day, default Wednesday) per supplier: suggested qty per item/size/colour from sales velocity over N weeks, current stock across branches, open POs and in-transit transfers, season, min/max and supplier lead time; dead stock (if F19 exists) is excluded. Output: draft Purchase Orders per supplier plus an Excel per supplier like Michael's current weekly order; the owner edits and approves; nothing is sent to suppliers automatically.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
