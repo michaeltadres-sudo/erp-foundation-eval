@@ -628,7 +628,7 @@
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
-   "task": "Backup second location (D-099). Extend B1 so every encrypted backup goes to TWO independent targets: the owner's Google Drive (existing) AND an S3-compatible bucket (Backblaze B2 free tier at go-live: 10 GB, no card; Cloudflare R2 must also work through the same adapter). Credentials are owner-only site secrets, set by the owner at go-live, never in the repo or logs. Separate retention for the second target that stays under 8 GB (owner setting; default 7 daily, 4 weekly, 6 monthly) with an alert at 80% of the quota. Each target is verified independently (checksum after upload); the monthly restore drill alternates targets and proves a restore from the second one; a failure on either target alerts the owner. Tests use two fake local targets (no network, no real account). Keep every B1 check green; add runtime checks: second target missing/tampered -> alert, quota guard, secrets never printed. Update docs/features/B1.md (Arabic phone steps to create the B2 account and paste the keys at go-live) and docs/AGENT_STATUS.md."
+   "task": "Backup second location (D-099). Extend B1 so every encrypted backup goes to TWO independent targets: the owner's Google Drive (existing) AND an S3-compatible bucket (Backblaze B2 free tier at go-live: 10 GB, no card; Cloudflare R2 must also work through the same adapter). Credentials are owner-only site secrets, set by the owner at go-live, never in the repo or logs. Separate retention for the second target that stays under 8 GB (owner setting; default 7 daily, 4 weekly, 6 monthly) with an alert at 80% of the quota. Each target is verified independently (checksum after upload); the monthly restore drill alternates targets and proves a restore from the second one; a failure on either target alerts the owner. Tests use two fake local targets (no network, no real account). Keep every B1 check green; add runtime checks: second target missing/tampered -> alert, quota guard, secrets never printed. Update docs/features/B1.md (Arabic phone steps to create the B2 account and paste the keys at go-live) and docs/AGENT_STATUS.md. ALSO (D-100): default schedule = a full encrypted backup every 6 hours plus one right after the last shift of all branches closes (owner can change); intra-day full backups kept 2 days on both targets."
   },
   {
    "id": "RB2",
@@ -643,6 +643,37 @@
    "phase": 1,
    "after": "B2",
    "task": "INDEPENDENT REVIEW (D-072) of B2 (backup second location) on this branch. Do not change code. Check secrets handling (never in repo/logs/error messages, owner-only), independent verification per target, drill restores from the second target, quota guard, alerts, all B1 checks still green. Write docs/reviews/RB2.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
+  },
+  {
+   "id": "B3",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 90,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "RB2",
+   "task": "Point-in-time recovery (D-100): data loss limited to minutes. Enable MariaDB binary logging (row format, server id, expire after N days) in the deployment config used by the test stack and documented for production (scripts/ and docs, not ERPNext core); every 5 minutes (owner setting) the new binlog segments are encrypted with the same owner key and uploaded to BOTH backup targets (B1/B2 adapters), checksummed, with retention covering at least the period back to the oldest kept full backup (default 14 days) inside the quota guard. Restore tool: full backup + replay of binlogs up to a chosen date/time (or just before a chosen bad transaction), into a NEW site, never over the live one. The monthly drill does one point-in-time restore to a random minute of the last 24 h and checks that documents created before that minute exist and later ones do not. Owner alerts if binlog shipping is late by more than 15 minutes or a segment is missing (gap detection). Owner-only, step-up for restore. Tests with fake targets only: shipping, gap detection, tamper detection, PITR correctness on a real site in paris-features (create docs, note time, create more, restore to the time, compare). Document RPO/RTO honestly and the later option of a live replica on a second server (needs Michael's approval for its cost). Update docs/features/B1.md (Arabic) and docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RB3",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-opus-5-5",
+   "max_turns": 50,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "B3",
+   "task": "INDEPENDENT REVIEW (D-072) of B3 point-in-time recovery. Do not change code. Verify on the CI evidence that a PITR restore really lands at the chosen minute, gaps and tampering are detected and alerted, binlogs are encrypted before leaving the server, the key never appears in logs, restores never overwrite the live site, retention/quota correct, B1/B2 checks still green, and the RPO/RTO statement is honest. Write docs/reviews/RB3.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
   },
   {
    "id": "F6",
