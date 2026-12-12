@@ -158,7 +158,7 @@ def owner_rule(owner_user, user, action, decision, branch=None):
     def mk():
         r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
                             "reason": f"TEST F27 rule for run {TAG} ({action} {decision})"})
-        r.insert()
+        r.insert(ignore_permissions=True)      # past the role permissions, so the owner-only guard itself is what refuses (as in F10)
         return r.name
     return as_user(owner_user, mk)
 
@@ -453,6 +453,7 @@ def _run(rules):
 
     # ---------------------------------------------------------------- D-097: per-person rules
     check("rule_only_by_owner", lambda: refused(lambda: owner_rule(U["acc"], U["cashier"], "OO-REGISTER", "Grant"), "OWNER_ONLY"))
+    check("rule_only_by_owner_system_manager", lambda: refused(lambda: owner_rule(U["sysmgr"], U["cashier"], "OO-REGISTER", "Grant"), "OWNER_ONLY"))
     rules.append(owner_rule(OWNER, U["cashier"], "OO-REGISTER", "Grant"))
     rules.append(owner_rule(OWNER, U["cashier"], "OO-VIEW", "Grant"))
     check("rule_grant_cashier_registers_own_branch", lambda: as_user(U["cashier"], lambda: (bool(OO.register(
