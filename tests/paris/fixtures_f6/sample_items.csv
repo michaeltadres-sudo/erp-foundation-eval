@@ -1,0 +1,4 @@
+Item Code,Item Name,Barcode,Selling Price,Season,Size,Color,Parent Code
+TS-01-S,Fake Tee S,6220000000011,150,Summer 2026,S,Red,TS-01
+TS-01-M,Fake Tee M,6220000000028,150,Summer 2026,M,Red,TS-01
+JK-02,Fake Jacket,6220000000035,900,Winter 2026,,,
