@@ -293,7 +293,16 @@ def _run(M, OW, rules):
         doc.set(FIELD, 5)
         return as_user(U["sysmgr"], lambda: refused(lambda: M.validate_settings(doc), "OWNER_ONLY"))
     check("minimum_refused_by_the_margin_guard_itself", sysmgr_direct)
-    check("minimum_by_accountant_refused", lambda: raises(lambda: save_settings(U["acct"], **{FIELD: 5})))
+    def acct_change():
+        # Frappe drops a permission-level-1 value written by a user without level-1 write (CI 48996056439: the save went through, the value
+        # did not): either outcome is accepted, the stored minimum must stay unchanged
+        try:
+            save_settings(U["acct"], **{FIELD: 5})
+            how = "save accepted, level-1 value dropped by Frappe"
+        except Exception as e:  # noqa: BLE001
+            how = "refused: " + _err(e)[:120]
+        return flt(M.threshold()) == 0, how
+    check("minimum_by_accountant_not_changed", acct_change)
     check("minimum_out_of_range_refused", lambda: raises(lambda: save_settings(OWNER, **{FIELD: 150}), "BAD_PAYLOAD"))
     check("minimum_unchanged_after_refusals", lambda: (flt(M.threshold()) == 0, str(M.threshold())))
     check("minimum_set_by_owner", lambda: (save_settings(OWNER, **{FIELD: 20}) and flt(M.threshold()) == 20, str(M.threshold())))
