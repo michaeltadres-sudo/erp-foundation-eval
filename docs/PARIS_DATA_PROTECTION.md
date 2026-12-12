@@ -131,3 +131,29 @@ PITR always means a restore (RTO hours) and an asynchronous stream (a last-secon
 - Segments are not compressed (MariaDB `log_bin_compress` would change the event types the checker reads; not built, not tested).
 - `bench new-site` takes the database admin password as an argument (visible in the container's process list while it runs; same as B1 RB1 M2).
 - Owner screens (status card, restore form) belong to F35; only the API exists.
+
+---
+
+# B4: live standby server (D-105, owner conditions D-106, policy D-107)
+
+Status: **study / design / test build only (D-106).** Built and tested in the CI test stack with fake data. The real second server is rented only at go-live, priced and approved by Michael. Nothing here is approval to operate or merge.
+
+## 10. Comparison of replication methods (written BEFORE building, D-106 (2))
+
+The question: when the till says "sale done", where must that sale already exist, and what happens when the second copy is down, slow or unreachable?
+
+| | **A. Asynchronous replication** | **B. Semi-synchronous, lossless (`AFTER_SYNC`)** | **C. Galera (virtually synchronous cluster)** | **D. Storage-level replication** (DRBD, provider block replication) |
+|---|---|---|---|---|
+| How it works | The primary commits, answers the till, and sends the change to the standby afterwards | The primary writes the sale to its binary log, **waits until the standby has received and saved it to disk** (ack), only then commits and answers the till | Every commit is certified by all nodes of a cluster (at least **3**: 2 data + 1 arbitrator, or 3 data) before it is accepted; a node that loses the majority (quorum) stops accepting writes | The disk blocks are copied to a second disk (synchronously with DRBD protocol C); the database does not know |
+| Data lost if the primary dies (RPO) | The last moments (normally < 1 s, after a network hiccup minutes) of **already confirmed** sales | **0 confirmed sales** while the standby is connected (a sale the till saw as done is on the standby's disk). While the standby is down: as A (see policy, section 12) | 0 confirmed sales while a majority is up | 0 with synchronous mode, but only if the copy is not corrupted with the original (see "corruption") |
+| Speed cost per sale | None | One network round trip to the standby per commit (Cairo ↔ European data centre about 40–70 ms; same country 5–20 ms). A shop does a few sales a minute per till: not noticeable | Round trip to the furthest node **on every commit**, plus certification conflicts on hot rows | One round trip per disk write (many per sale): heavier than B over a long distance |
+| Standby down / slow | No effect, no protection, often nobody notices | Configurable: the primary waits up to a timeout, then continues without protection (our "degrade" mode, alerted and marked) or we refuse to sell (our "strict" mode) | With 3 nodes one may fail; a 2-site setup without a third site **stops all writes** when the link breaks (no quorum) | DRBD over a long-distance link is slow or falls back to asynchronous |
+| Split-brain (two primaries) | Must be prevented outside (fencing) | Must be prevented outside (fencing): **we add a witness + lease + boot-read-only** (section 13) | Built in by quorum (if the 3 nodes are in 3 places) | Must be prevented outside (DRBD fencing, STONITH) |
+| Corruption on the primary | Not copied (the standby re-executes row changes; a broken data page is not replicated) | Not copied (same) | Not copied | **Copied** (broken blocks are copied as they are): a corrupted disk is corrupted on both |
+| Wrong action (deleted invoices, bad import) | Copied instantly | Copied instantly | Copied instantly | Copied instantly |
+| ERPNext / Frappe compatibility | Full (standard MariaDB) | Full (standard MariaDB; built into MariaDB since 10.3, no plugin; our binary-log settings from B3 already fit) | **Risky**: Galera needs a primary key on every table and works best with InnoDB only (Frappe 16 has 3 MyISAM tables, B3 section 3: they are not replicated by Galera); `LOCK TABLES`, `GET_LOCK` and large transactions (stock reposting, big imports, patches during `bench migrate`) can fail or be rolled back by certification conflicts; DDL during migrate blocks the whole cluster (TOI); ERPNext is not tested or supported on Galera by Frappe | Full (the database does not know) |
+| Servers | 2 | 2 (+ a very small witness, section 13) | **3** (third can be a small arbitrator `garbd`, but in a third location) | 2 + special disk setup the provider must allow |
+| Operation complexity | Low | Medium | High (cluster bootstrap, state transfers, conflict handling) | High (kernel module, block devices, one-way at a time) |
+
+**Recommendation: B, semi-synchronous lossless replication (`rpl_semi_sync_master_wait_point = AFTER_SYNC`) to one standby in another data centre, with a small witness in a third place, owner-approved switch-over, and the standby-down policy as an owner setting (default "degrade", D-107).** Reasons: zero loss of confirmed sales while the standby is connected; standard MariaDB that ERPNext already runs on (no compatibility risk); two servers (plus a tiny witness) instead of three full ones; physical corruption is not copied; it reuses the B3 binary-log setup. Galera is rejected for now because of the ERPNext compatibility risks above and the third full node; storage-level replication is rejected because it copies corruption and costs more over a long distance. Asynchronous replication alone is rejected because a confirmed sale can be lost. Nothing in B protects against a wrong action: that is B3's point-in-time recovery (section 15).
+
