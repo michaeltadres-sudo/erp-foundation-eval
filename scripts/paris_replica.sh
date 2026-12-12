@@ -181,8 +181,8 @@ rebuild() {  # old new
   okname "$old"; okname "$new"
   [ "$(q "$new" 'SELECT @@read_only')" = 0 ] || die "$new is not the writable primary"
   q "$old" "SET GLOBAL read_only = 1" || die "$old unreachable"
-  ob=$(q "$old" "SELECT @@gtid_binlog_pos"); nb=$(q "$new" "SELECT @@gtid_binlog_pos")
-  if ! py "sys.exit(0 if m.gtid_ge('$nb', '$ob') else 1)"; then
+  ob=$(q "$old" "SELECT @@gtid_binlog_pos"); nb=$(q "$new" "SELECT @@gtid_binlog_state")
+  if ! py "sys.exit(1 if m.errant('$ob', '$nb') else 0)"; then
     # the old primary holds transactions the new one never got (only possible for a sale committed WITHOUT protection: degrade mode, the 'not protected' period)
     tmp="${PARIS_ERRANT_DIR:-/var/lib/paris-errant}"; mkdir -p "$tmp" && chmod 0700 "$tmp"
     dumpx "$old" --single-transaction --all-databases --no-create-info --skip-triggers > "$tmp/errant-$old-$(date -u +%Y%m%dT%H%M%SZ).sql" 2>/dev/null || true

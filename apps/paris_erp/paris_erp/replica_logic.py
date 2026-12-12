@@ -248,6 +248,24 @@ def gtid_ge(a, b):
     return all(ga.get(d, -1) >= n for d, n in gb.items())
 
 
+def errant(old_pos, new_state):
+    """GTIDs the OLD primary committed that the new primary never got. `old_pos` = the old node's @@gtid_binlog_pos; `new_state` = the new primary's
+    @@gtid_binlog_state (the last GTID per domain AND server id). A plain per-domain sequence compare is not enough: after a switch-over the new primary goes on with
+    the same domain's sequence numbers under its own server id."""
+    have = {}
+    for part in str(new_state or "").replace(" ", "").split(","):
+        m = GTID_RE.match(part)
+        if m:
+            k = (int(m.group(1)), int(m.group(2)))
+            have[k] = max(have.get(k, -1), int(m.group(3)))
+    out = []
+    for part in str(old_pos or "").replace(" ", "").split(","):
+        m = GTID_RE.match(part)
+        if m and have.get((int(m.group(1)), int(m.group(2))), -1) < int(m.group(3)):
+            out.append(part)
+    return out
+
+
 def promotion_ready(st):
     """The standby may be promoted only when everything it RECEIVED (gtid_io_pos) is APPLIED (gtid_slave_pos), with no SQL error."""
     why = []
@@ -292,7 +310,7 @@ def server_cnf(server_id, ssl_dir, slow_ms=2000, keep_days=14):
     rows = [("server_id", int(server_id)), ("log_bin", "paris-binlog"), ("log_bin_index", "paris-binlog.index"), ("binlog_format", "ROW"), ("binlog_row_image", "FULL"),
             ("binlog_annotate_row_events", "ON"), ("binlog_checksum", "CRC32"), ("binlog_expire_logs_seconds", int(keep_days) * 86400), ("sync_binlog", 1),
             ("innodb_flush_log_at_trx_commit", 1), ("max_binlog_size", "256M"), ("gtid_strict_mode", "ON"), ("log_slave_updates", "ON"),
-            ("relay_log", "paris-relay"), ("relay_log_recovery", "ON"), ("skip_slave_start", "ON"), ("read_only", "ON"),
+            ("relay_log", "paris-relay"), ("relay_log_recovery", "ON"), ("read_only", "ON"),
             ("rpl_semi_sync_master_enabled", "ON"), ("rpl_semi_sync_slave_enabled", "ON"), ("rpl_semi_sync_master_wait_point", "AFTER_SYNC"),
             ("rpl_semi_sync_master_timeout", int(slow_ms)), ("rpl_semi_sync_master_wait_no_slave", "ON"),
             ("ssl_ca", f"{ssl_dir}/ca.pem"), ("ssl_cert", f"{ssl_dir}/server-cert.pem"), ("ssl_key", f"{ssl_dir}/server-key.pem"), ("tls_version", "TLSv1.2,TLSv1.3")]

@@ -271,8 +271,9 @@ def test_server_cnf():
                  "rpl_semi_sync_slave_enabled     = ON", "rpl_semi_sync_master_wait_point = AFTER_SYNC", "rpl_semi_sync_master_timeout    = 2000",
                  "log_slave_updates               = ON", "gtid_strict_mode                = ON", "binlog_format                   = ROW",
                  "ssl_ca                          = /etc/mysql/paris-tls/ca.pem", "sync_binlog                     = 1",
-                 "relay_log_recovery              = ON", "skip_slave_start                = ON"):
+                 "relay_log_recovery              = ON"):
         assert line in t, line
+    assert "skip_slave_start" not in t          # a restarted standby resumes replicating by itself (else a strict-mode commit would wait forever)
     with pytest.raises(ValueError):
         R.server_cnf(0, "/x")
 

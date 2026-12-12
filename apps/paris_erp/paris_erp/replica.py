@@ -166,10 +166,10 @@ def guard_sale(doc, method=None):
     protected = _primary_protected(p)
     decision, unprotected = R.sale_decision(s["replica_policy"], protected)
     if decision == "refuse":
-        B._audit("backup_alert", f"sale {doc.name} refused: standby not protecting (strict)", details={"doctype": doc.doctype}, outcome="refused")
-        B.alert("STRICT mode: a sale was refused because the standby server is not protecting sales. Selling stays stopped until the standby is back.",
-                detail="replica strict", dedupe=f"strict_refused:{int(time.time()) // 600}")
-        frappe.db.commit()  # nosemgrep: the record of the refusal must survive it
+        # strict + standby down: the main server finishes NO commit without the standby (that is the point of strict), so the refusal cannot be written to the
+        # database now: it is kept in Redis, shown to the owner on screen at once, and written (alert + audit + WhatsApp queue) as soon as writes resume.
+        hold("STRICT mode: a sale was refused because the standby server is not protecting sales. Selling stays stopped until the standby is back.",
+             f"sale {doc.name} refused ({doc.doctype}, by {frappe.session.user})")
         frappe.throw(_("[STANDBY_DOWN] The standby server is not protecting sales (strict mode): the sale is not saved. Try again when it is back, or ask the owner."),
                      frappe.ValidationError)
     if unprotected:
@@ -215,6 +215,47 @@ def apply_policy(cfg=None):
     return done
 
 
+def hold(text, detail=""):
+    """An owner alert while writes cannot be committed (strict mode, standby down): kept in Redis, pushed to the owner's screen now, written by flush_pending later."""
+    from paris_erp.owner import owner_account
+
+    pend = _cache_get("pending") or []
+    if not isinstance(pend, list):
+        pend = []
+    if not any(p.get("text") == text for p in pend):
+        pend.append({"text": cstr(text)[:300], "detail": cstr(detail)[:200], "at": int(time.time())})
+    _cache_set("pending", pend[-50:])
+    if not _cache_get("strict_since"):
+        _cache_set("strict_since", int(time.time()))
+    try:
+        owner = owner_account()
+        if owner and owner != "UNRESOLVED":
+            frappe.publish_realtime("msgprint", {"message": cstr(text), "title": "PARIS standby", "indicator": "red"}, user=owner, after_commit=False)
+    except Exception:  # noqa: BLE001
+        pass
+    frappe.logger("paris_replica").warning(cstr(text)[:300])
+
+
+def flush_pending():
+    """Writes resumed: the alerts held in Redis become real alerts (audit row, desk notification, WhatsApp queue) and the strict stop is recorded as a period."""
+    pend = _cache_get("pending") or []
+    since = _cache_get("strict_since")
+    if not pend and not since:
+        return 0
+    for p in pend if isinstance(pend, list) else []:
+        B._audit("backup_alert", p.get("detail") or p.get("text"), details={"held_since": p.get("at")}, outcome="refused")
+        B.alert(p.get("text"), detail="replica strict (held while writes were stopped)", audit=False)
+    if since:
+        doc = _write(frappe.get_doc({"doctype": GAP, "started": clock.from_ts(int(since)),
+                                     "ended": clock.now(), "policy": "strict", "unprotected_sales": 0,
+                                     "reason": "strict mode: selling was stopped because the standby server was not protecting sales"}))
+        doc.insert()
+    frappe.cache.delete_value(CACHE + "pending")
+    frappe.cache.delete_value(CACHE + "strict_since")
+    frappe.db.commit()  # nosemgrep: scheduler / test
+    return len(pend) if isinstance(pend, list) else 0
+
+
 def monitor(now=None):
     cfg = settings()
     if not cfg["replica_enabled"]:
@@ -223,6 +264,16 @@ def monitor(now=None):
     if "policy_not_applied" in ev["problems"] and ev["primary"].get("reachable"):
         apply_policy(cfg)
         ev = evaluate_now(cfg)
+    if cfg["replica_policy"] == "strict" and not ev["protected"]:
+        # no database write now (it would wait for the standby): hold the alerts, show them on the owner's screen
+        prev = _cache_get("problems") or ""
+        raised, _cleared = R.alert_diff([x for x in cstr(prev).split(",") if x], ev["problems"])
+        for code in raised:
+            hold(f"Standby server: {R.PROBLEM_TEXT[code]} (STRICT mode: selling is stopped until it is back)", f"replica {code}")
+        _cache_set("problems", ",".join(ev["problems"]))
+        _cache_set("last", {"at": int(time.time()), "state": ev["state"], "problems": ev["problems"], "lag": ev["lag"]})
+        return ev
+    flush_pending()
     step = R.gap_step(bool(open_gap()), ev)
     if step == "open":
         start_gap("; ".join(R.PROBLEM_TEXT[c] for c in ev["problems"] if c in R.PROTECTION_PROBLEMS) or "not protected", problems=ev["problems"], policy=cfg["replica_policy"])
