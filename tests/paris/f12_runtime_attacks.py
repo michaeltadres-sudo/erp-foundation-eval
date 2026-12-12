@@ -480,10 +480,15 @@ def run():
         rules.append(owner_rule(OWNER, U["mgr_a2"], "EXP-RECORD", "Block"))
         frappe.db.commit()
         check("blocked_manager_cannot_record", lambda: refused(lambda: rec(U["mgr_a2"], branch=wa, category=LOW), "NOT_ALLOWED"))
+        rules.append(owner_rule(OWNER, U["mgr_b"], "EXP-RECORD", "Block"))
+        rules.append(owner_rule(OWNER, U["mgr_b"], "EXP-RECORD", "Grant", branch=wb))
+        frappe.db.commit()
+        check("branch_grant_beats_general_block", lambda: rec(U["mgr_b"], branch=wb, category=NONE, amount=15)["status"] == "Pending Approval")
+        check("grant_never_opens_another_branch", lambda: refused(lambda: rec(U["mgr_b"], branch=wa, category=NONE, amount=15)))
         rules.append(owner_rule(OWNER, U["cashier"], "EXP-RECORD", "Grant", branch=wa))
         frappe.db.commit()
-        check("granted_cashier_records_own_branch", lambda: rec(U["cashier"], branch=wa, category=NONE, amount=15)["status"] == "Pending Approval")
-        check("grant_never_opens_another_branch", lambda: refused(lambda: rec(U["cashier"], branch=wb, category=NONE, amount=15)))
+        # known limit (docs/features/F12.md): a grant does not give a person without one of the doctype's roles the expense screen itself
+        check("grant_to_role_less_cashier_still_refused", lambda: refused(lambda: rec(U["cashier"], branch=wa, category=NONE, amount=15)))
         frappe.db.rollback()
         check("rule_by_non_owner_refused", lambda: refused(lambda: owner_rule(U["acc"], U["mgr_a"], "EXP-APPROVE", "Grant"), "OWNER_ONLY"))
     finally:

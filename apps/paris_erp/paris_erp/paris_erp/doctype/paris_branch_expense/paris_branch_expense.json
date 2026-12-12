@@ -1,0 +1,229 @@
+{
+ "actions": [],
+ "autoname": "format:PX-{YY}{MM}-{#####}",
+ "creation": "2026-12-12 12:00:00.000000",
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "description": "F12 (D-083): a branch expense paid from the branch cash, with its receipt photo. Recorded once; approved (auto below the owner's limit), rejected, withdrawn or cancelled only through paris_erp.expenses.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "branch",
+  "category",
+  "amount",
+  "expense_date",
+  "column_break_a",
+  "cash_account",
+  "receipt",
+  "note",
+  "section_status",
+  "status",
+  "approval_kind",
+  "recorded_by",
+  "recorded_on",
+  "approved_by",
+  "approved_on",
+  "column_break_b",
+  "company",
+  "journal_entry",
+  "reverse_journal",
+  "closed_by",
+  "closed_on",
+  "closed_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Link",
+   "label": "Category / البند",
+   "options": "PARIS Expense Category",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount / المبلغ",
+   "reqd": 1,
+   "in_list_view": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "expense_date",
+   "fieldtype": "Date",
+   "label": "Paid on / تاريخ الصرف",
+   "reqd": 1,
+   "default": "Today"
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "cash_account",
+   "fieldtype": "Link",
+   "label": "Paid from (branch cash) / الخزينة",
+   "options": "Account",
+   "description": "The branch's own cash account; filled by itself when the branch has one."
+  },
+  {
+   "fieldname": "receipt",
+   "fieldtype": "Attach Image",
+   "label": "Receipt photo / صورة الإيصال",
+   "reqd": 1,
+   "description": "Take a photo of the receipt with the phone camera (kept private)."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note / ملاحظة"
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Approval / الاعتماد"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Pending Approval\nPosted\nRejected\nWithdrawn\nCancelled",
+   "default": "Pending Approval",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "approval_kind",
+   "fieldtype": "Select",
+   "label": "Approved by rule / نوع الاعتماد",
+   "options": "\nAuto\nOwner\nGranted",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_by",
+   "fieldtype": "Link",
+   "label": "Recorded by / سجله",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_on",
+   "fieldtype": "Datetime",
+   "label": "Recorded on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by / اعتمده",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Journal Entry / القيد",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverse_journal",
+   "fieldtype": "Link",
+   "label": "Reversing entry / قيد العكس",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Closed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Closed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason / السبب",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Branch Expense",
+ "naming_rule": "Expression",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "category",
+ "image_field": "receipt",
+ "make_attachments_public": 0,
+ "permissions": [
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "create": 1,
+   "print": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 1,
+   "print": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "create": 1,
+   "print": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 1,
+   "print": 1,
+   "report": 1
+  }
+ ]
+}

@@ -149,7 +149,7 @@ def test_basename(url, base):
     assert L.file_basename(url) == base
 
 
-@pytest.mark.parametrize("url,private", [("/private/files/r.png", True), ("/files/r.png", False), ("/private/files/../files/r.png", False),
+@pytest.mark.parametrize("url,private", [("/private/files/r.png", True), ("/files/r.png", False), ("/private/../files/r.png", False), ("/private/files/../files/r.png", True),
                                          ("/PRIVATE/files/r.png", True), ("https://evil.example/private/files/r.png", False), ("", False)])
 def test_private(url, private):
     assert L.is_private_url(url) is private

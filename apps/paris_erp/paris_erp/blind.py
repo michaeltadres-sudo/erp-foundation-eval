@@ -34,7 +34,8 @@ from paris_erp import owner_guard
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
                   "POS Opening Entry", "PARIS Cash Move", "PARIS Gift Card Entry", "Payment Entry", "Journal Entry", "GL Entry",
-                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet"}
+                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet",
+                  "PARIS Branch Expense"}      # F12 (D-083): branch expenses are money
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {
@@ -459,7 +460,7 @@ def guard_aggregate_query(doctype):
 
 # Review 2 #11 (Q03, Sales Analytics / Item-wise Sales History / Stock Ledger): a branch user (cashier or branch
 # manager) runs no query / script report except these. Empty: the cashier works on the cashier screen only.
-REPORT_ALLOW = set()
+REPORT_ALLOW = {"PARIS Monthly Branch Expenses"}      # F12 (D-083): scoped to his own branches by paris_erp.expenses.monthly_report
 
 # Review 2 #4 (Q02): ERPNext's whitelisted closing helpers read any shift; a branch user may use them only for a POS
 # Profile of his own branch (a blind cashier gets none of them at all, BLOCKED_METHODS).

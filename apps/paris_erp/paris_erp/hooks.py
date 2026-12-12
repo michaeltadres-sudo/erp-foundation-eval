@@ -241,3 +241,31 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+
+# D-097 (Michael, 11 Dec): every permission is the owner's per-person choice (permission_rules); the owner's alert of an [ASK_OWNER] refusal survives it
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+
+# F12 / D-083: branch expenses with a receipt photo. A branch manager his own branches' expenses only (D-097 rules on top); the receipt files only
+# for who may view their expense (list, permission, every route; Administrator too), never deleted, moved, made public or shared; the expense's
+# Journal Entries change only through the expense; the Version rows of the expenses and categories are the owner's.
+permission_query_conditions["PARIS Branch Expense"] = "paris_erp.expenses.q_expense"
+has_permission["PARIS Branch Expense"] = "paris_erp.expenses.expense_permission"
+permission_query_conditions["File"] = "paris_erp.expenses.q_file"          # wraps paris_erp.branch.q_file (review 2, Q04)
+has_permission["File"] = "paris_erp.expenses.file_permission"
+permission_query_conditions["Version"] = "paris_erp.expenses.q_version"
+has_permission["Version"] = "paris_erp.expenses.version_permission"
+before_request.append("paris_erp.expenses.before_request")
+auth_hooks.append("paris_erp.expenses.after_auth")
+_file_ev = doc_events.setdefault("File", {})
+for _ev in ("before_insert", "before_validate", "on_trash"):     # before_validate: ahead of File.validate, which moves a file whose privacy changed
+    _cur = _file_ev.get(_ev)
+    _file_ev[_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.expenses.guard_file"]
+# a DocShare opens a document even when its has_permission hook refuses (proven by f9 / f12 runtime attacks): no share of an expense or a receipt
+_share_ev = doc_events.setdefault("DocShare", {})
+for _ev in ("before_insert", "validate"):
+    _cur = _share_ev.get(_ev)
+    _share_ev[_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.expenses.guard_share"]
+for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+    _cur = doc_events.setdefault("Journal Entry", {}).get(_ev)
+    doc_events["Journal Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.expenses.guard_ledger"]
