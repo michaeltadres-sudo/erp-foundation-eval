@@ -834,7 +834,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature: MONTHLY STOCKTAKE per branch (top-15 #7). A count session per branch: counters enter quantities BLIND (they never see system stock), by scanning barcodes or by item grid; a second count for big differences; the branch manager submits; the owner (or a role the owner grants) approves; on approval a stock adjustment is posted with a reason per line (theft, damage, error, unknown) and a shrinkage-by-reason and by-season report. Read the FIFO study O-8 / D-F6 first: do not use Stock Reconciliation in a way that breaks FIFO lot cost; follow the study's proposal and note any decision needed. Branch scope (D-075 stock keeper can count only his branch). Tests first, including attacks: counter sees system qty; one branch counts another; approving own count without the right role. OWNER DECISION (D-079): approval is tiered: the branch manager may approve a count whose difference is SMALL; a LARGE difference needs the owner. 'Small' is an owner setting (default: total difference at most 3 pieces per item and at most 1% of pieces counted; managers never see cost); anything above goes to the owner.",
@@ -863,7 +863,7 @@
    "ci": [
     "paris-erp.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Daily branch report inside PARIS ERP (no WhatsApp sending yet; official WhatsApp API is a separate decision). A server-side report per branch and per day: sales total and count, returns, discounts, payment methods, cash drawer expected vs counted, top items, items out of stock, alerts. Strict branch scope: a branch manager sees only his branch, the owner sees all; cashiers see nothing. Tests first, including scope attack tests (manager reads another branch, cashier reads any). Put the report where the owner can open it from the desk on a phone.",
