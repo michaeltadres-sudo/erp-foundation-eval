@@ -370,7 +370,8 @@ def run():
                 home(U["sysmgr"])
             except frappe.PermissionError as e:
                 total = str(int(after["sales"]["t"])) if after["sales"]["t"] >= 1000 else "<no big total>"
-                return total not in str(e) and not frappe.local.message_log, str(e)[:120]
+                msgs = [str(m) for m in (frappe.local.message_log or [])]       # only the refusal itself (frappe.throw keeps its own message)
+                return (total not in str(e) and len(msgs) <= 1 and all("OWNER_ONLY" in m and total not in m for m in msgs)), str(e)[:120]
             return False, "not refused"
         check("refusal_carries_no_figure", no_figure_in_refusal)
 
