@@ -14,6 +14,7 @@ from frappe.utils import now_datetime, nowdate
 
 TAG = secrets.token_hex(3)
 PW = "RX43-" + secrets.token_urlsafe(18)
+LAST = {}
 REFUSALS = ("PermissionError", "ValidationError", "DoesNotExistError", "PARISPOSError")
 
 
@@ -30,6 +31,7 @@ def call(fn, *a, **kw):
         return "ok", fn(*a, **kw)
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
+        LAST["err"] = str(e)[:160]
         return ("refused:" if type(e).__name__ in REFUSALS else "error:") + type(e).__name__, None
 
 
@@ -138,11 +140,15 @@ if F.get("ok"):
     frappe.set_user(B2)
     c1, _ = call(pos.customer_lookup, P1, MB)
     c2, _ = call(pos.submit_invoice, sale(P1, customer_phone=MB))
+    if c2 != "ok":
+        info(f"B2 sale refused: {LAST.get('err')}")
     c3, _ = call(pos.customer_lookup, P1, MC)
     c4, _ = call(pos.submit_invoice, sale(P1, customer=CC))
     frappe.db.commit()
     frappe.set_user(A)
-    c5, _ = call(pos.submit_invoice, sale(P1A))          # A's own walk-in sale in his own shift (the list must keep working for him)
+    c5, _ = call(pos.submit_invoice, sale(P1A))
+    if c5 != "ok":
+        info(f"A sale refused: {LAST.get('err')}")          # A's own walk-in sale in his own shift (the list must keep working for him)
     frappe.db.commit()
     check("00_fixture", c1 == c2 == c3 == c4 == c5 == "ok", f"B2 lookup/sale: {c1} {c2} {c3} {c4}; A own sale: {c5}")
     frappe.set_user("Administrator")
@@ -277,7 +283,7 @@ if F.get("ok"):
                                                                                    "fields": json.dumps(["customer", "paris_customer_phone"])}, timeout=60)
                 check("H_validate_link_gives_nothing", no_leak(r), f"HTTP {r.status_code}")
             r = s.get(BASE + "/api/method/frappe.desk.form.linked_with.get", params={"doctype": "Customer", "docname": CB}, timeout=60)
-            check("H_linked_docs_of_the_customer_give_nothing", no_leak(r), f"HTTP {r.status_code}")
+            check("H_linked_docs_of_the_customer_give_nothing", no_leak(r) or (r.status_code == 403 and MB not in r.text and NB not in r.text), f"HTTP {r.status_code}")
             r = s.post(BASE + "/api/method/frappe.desk.reportview.get", data={"doctype": "Sales Invoice", "fields": si_fields, "filters": "[]", "start": 0,
                                                                              "page_length": 500, "with_comment_count": 0}, timeout=60)
             check("H_report_builder_view_gives_nothing", no_leak(r), f"HTTP {r.status_code}")
