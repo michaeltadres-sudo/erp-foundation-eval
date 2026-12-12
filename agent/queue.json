@@ -640,12 +640,13 @@
    "model": "claude-opus-5-5",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
-   "attempts": 0,
-   "cost_usd": 0,
+   "status": "done",
+   "attempts": 1,
+   "cost_usd": 1.6721,
    "phase": 1,
    "after": "B2",
-   "task": "INDEPENDENT REVIEW (D-072) of B2 (backup second location) on this branch. Do not change code. Check secrets handling (never in repo/logs/error messages, owner-only), independent verification per target, drill restores from the second target, quota guard, alerts, all B1 checks still green. Write docs/reviews/RB2.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push."
+   "task": "INDEPENDENT REVIEW (D-072) of B2 (backup second location) on this branch. Do not change code. Check secrets handling (never in repo/logs/error messages, owner-only), independent verification per target, drill restores from the second target, quota guard, alerts, all B1 checks still green. Write docs/reviews/RB2.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push.",
+   "last_run": "2026-12-12T04:47:11Z"
   },
   {
    "id": "B3",
@@ -1086,6 +1087,38 @@
    "cost_usd": 0,
    "task": "Feature (D-082): OVERDUE RECEIVABLES ALERTS. Each customer (retail credit and wholesale) has credit days (default from a company setting, e.g. 30, overridable per customer) so every credit invoice gets a due date. A scheduled job builds an overdue list (customer, invoices, amount, days overdue, aging buckets 1-30/31-60/61-90/90+, last payment date) and raises alerts on a schedule the owner chooses (weekly, monthly, or every N days; per-customer override). Alerts appear in the app for the owner (and the branch manager for his branch's customers only) and are queued as PARIS WhatsApp Message (pending; no sending, official WhatsApp is a separate decision). Optional: block new credit sales above a configurable overdue threshold (owner setting, default OFF). Use ERPNext Accounts Receivable/payment terms natively where possible. Tests first, incl. scope attacks (manager sees another branch's customers; cashier sees any).",
    "phase": 2
+  },
+  {
+   "id": "XB2_1",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 80,
+   "phase": 1,
+   "ci": [
+    "paris-erp.yml",
+    "paris-pos-api.yml"
+   ],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "round": 1,
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RB2.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+  },
+  {
+   "id": "RB2r1",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-sonnet-5-5",
+   "max_turns": 45,
+   "ci": [],
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "after": "B2",
+   "task": "INDEPENDENT REVIEW (D-072) of B2 (backup second location) on this branch. Do not change code. Check secrets handling (never in repo/logs/error messages, owner-only), independent verification per target, drill restores from the second target, quota guard, alerts, all B1 checks still green. Write docs/reviews/RB2_r1.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push. This is re-review round 1: also confirm each finding of docs/reviews/RB2.md is fixed.",
+   "round": 1
   },
   {
    "id": "RF7",
