@@ -68,6 +68,13 @@ def go(target, name, rows, preset="Sahl", mapping=None, **setkw):
     return up
 
 
+def _listed():
+    try:
+        return frappe.get_list(RUN, limit_page_length=5)
+    except frappe.PermissionError:
+        return []
+
+
 def section(name, fn):
     try:
         fn()
@@ -133,6 +140,7 @@ try:
         check("preview_shows_rows_and_warns_missing_barcode", len(pv["records"]) == 4 and any(w["code"] == "MISSING_BARCODE" for w in pv["report"]["warnings"]) and pv["report"]["ok"])
         check("commit_without_dry_run_refused", refused(DI.commit, r) == "IMPORT_NO_DRY_RUN")
         d = DI.dry_run(r)
+        info(f"items dry run errors: {json.dumps(d['report']['errors'][:4], ensure_ascii=False)[:600]}")
         check("dry_run_ok_and_says_what_it_would_create", d["ok"] and d["would_create"].get("Item", 0) == 5)
         check("dry_run_on_a_copy_leaves_nothing", count("Item") == before and not frappe.db.exists("Item", ic("J2")) and not frappe.db.exists("Item Barcode", {"barcode": bc(3)}))
         c = DI.commit(r)
@@ -193,6 +201,7 @@ try:
         code = ic("J2")
         lines = go("purchase_lines", "lines.xlsx", [["Item Code", "Supplier", "Invoice No", "Invoice Date", "Qty", "Rate"], [code, "F6 Supp", "I1", "2026-01-01", 8, 50], [code, "F6 Supp", "I2", "2026-02-01", 9, 60]])
         d = DI.dry_run(lines["run"])
+        info(f"lines dry run errors: {json.dumps(d['report']['errors'][:4])[:500]}")
         check("invoice_lines_dry_run_ok", d["ok"])
         DI.commit(lines["run"])
         bad = go("opening_stock", "bad_stock.xlsx", [["Item Code", "Branch", "Qty", "Cost"], [code, "F6 Branch 1", -3, 80], [code, "Nowhere", 1, 80], [code, "F6 Branch 1", 2, 80], [ic("T1-S"), "F6 Branch 1", 1.5, 1]])
@@ -225,7 +234,7 @@ try:
             frappe.set_user(who)
             check(f"{label}_cannot_upload", refused(DI.upload, "customer", "a.csv", base64.b64encode(b"Customer Name\nX\n").decode(), None) is not None)
             check(f"{label}_cannot_dry_run_or_commit", refused(DI.dry_run, r) is not None and refused(DI.commit, r) is not None)
-            check(f"{label}_cannot_read_import_records", not frappe.has_permission(RUN, "read", doc=r, user=who) and not frappe.get_list(RUN, limit_page_length=5))
+            check(f"{label}_cannot_read_import_records", not frappe.has_permission(RUN, "read", doc=r, user=who) and not _listed())
         frappe.set_user(OWNER)
         check("owner_can_read_import_records", frappe.has_permission(RUN, "read", doc=r, user=OWNER) and bool(frappe.get_list(RUN, limit_page_length=5)))
         frappe.db.set_single_value(SETTINGS, "setup_load_mode", 0)
