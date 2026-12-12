@@ -1615,7 +1615,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-085 30-DAY CASH FLOW FORECAST. Per company: expected outflows (supplier dues by payment terms, issued cheques F10 if present, payroll and advances, recurring expenses) vs expected inflows (customer dues and overdue collection rate F7, received cheques, average daily branch sales by weekday) for the next 30 days, day by day, with the lowest projected balance and a warning when it goes below an owner threshold. Owner-only. Read-only.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any customer or supplier message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -1645,7 +1645,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-086 MONTHLY BRANCH RANKING. Per branch: sales and growth vs last month and same month last year, gross margin, average ticket and pieces per invoice, returns %, stocktake differences, cash differences, expenses % of sales, dead stock value (F19 if present), staff attendance (F32 if present); a ranking with each figure shown and a short Arabic summary of what improved or worsened. Owner sees all; each branch manager sees only his branch's card and rank position, not other branches' figures.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
