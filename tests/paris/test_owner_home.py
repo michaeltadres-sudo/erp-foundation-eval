@@ -2,7 +2,6 @@
 (no Frappe needed). The runtime attacks are in tests/paris/f35_runtime_attacks.py."""
 import ast
 import importlib.util
-import json
 import pathlib
 import re
 

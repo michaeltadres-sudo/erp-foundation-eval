@@ -140,7 +140,7 @@ has_permission.update({dt: "paris_erp.branch.has_permission_by_warehouse" for dt
                        ("Stock Ledger Entry", "Bin", "Stock Entry", "Delivery Note", "Sales Order", "Stock Reconciliation")})
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
-page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
+page_renderer = ["paris_erp.sw.ServiceWorkerPage", "paris_erp.owner_home.OwnerHomePage"]       # F35 (D-089): /paris-home, its manifest and icons
 
 # D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
@@ -202,7 +202,7 @@ override_whitelisted_methods["erpnext.stock.doctype.stock_entry.stock_entry.get_
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.DISPATCHER_METHODS})     # review 12 R12-2
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.ACCESS_WRAPPED})         # D-046 WP3: identity methods are the owner's
-on_login = ["paris_erp.access_control.on_login"]
+on_login = ["paris_erp.access_control.on_login", "paris_erp.owner_home.on_login"]      # F35: the owner lands on /paris-home (after the access check)
 app_include_js = ["/assets/paris_erp/js/paris_stepup.js"]        # D-047 WP3b: the dialog that answers [STEP_UP_REQUIRED] (the control is the server check)
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
