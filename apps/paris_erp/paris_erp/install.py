@@ -178,6 +178,9 @@ def after_install():
     switch_on_at_install()      # review 8 R8-4: logged, with an end date (setup_load_mode_days, default 14)
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
+    from paris_erp import role_screens
+
+    role_screens.ensure_roles()               # F36: PARIS Stock Keeper (D-075), PARIS Salesperson
     ensure_role_perms()
     ensure_company_figures()
     from paris_erp.cost_guard import ensure_cost_fields
@@ -190,6 +193,9 @@ def after_install():
 
 def after_migrate():
     ensure_roles()
+    from paris_erp import role_screens
+
+    role_screens.ensure_roles()               # F36: PARIS Stock Keeper (D-075), PARIS Salesperson
     ensure_role_perms()
     ensure_company_figures()
     ensure_settings_default()

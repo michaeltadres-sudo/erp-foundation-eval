@@ -241,3 +241,15 @@ _cur = doc_events.setdefault("User", {}).get("validate_reset_password")
 doc_events["User"]["validate_reset_password"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.access_control.validate_reset_password"]
 # Review 8 R8-2: a POS Profile User row (a listing) applies the allow-list and the cashier-is-never-an-accountant rule itself
 doc_events["POS Profile User"] = {"before_insert": "paris_erp.roles.validate_pos_profile_user", "validate": "paris_erp.roles.validate_pos_profile_user"}
+# F36 (D-089) simple screens per role (paris_erp.role_screens): what a staff screen does not show is refused on the server too, by every
+# route: documents and lists of every doctype ("*" hooks: they only narrow, a doctype outside ERPNext's business modules is left to its own
+# rules), desk URLs / REST / /api/method / reports / pages / workspaces at the request (appended LAST, so that the older, more specific
+# refusals answer first), the same after authentication for API key / token requests, global search and the workspace sidebar.
+has_permission["*"] = "paris_erp.role_screens.has_permission"
+permission_query_conditions["*"] = "paris_erp.role_screens.query_conditions"
+before_request.append("paris_erp.role_screens.before_request")
+auth_hooks.append("paris_erp.role_screens.after_auth")
+override_whitelisted_methods["frappe.utils.global_search.search"] = "paris_erp.role_screens.global_search"
+override_whitelisted_methods["frappe.desk.desktop.get_workspace_sidebar_items"] = "paris_erp.role_screens.workspace_sidebar"
+boot_session = "paris_erp.role_screens.boot_session"
+app_include_js.append("/assets/paris_erp/js/paris_role_screens.js")
