@@ -1795,7 +1795,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-083 EMPLOYEE ADVANCES DEDUCTED FROM PAY. First check whether HRMS (Employee Advance / Salary Slip) is installed in this repo's test site; prove it in the status doc. If yes use it natively; if not, build a small PARIS Employee Advance (employee, branch, amount, date, paid from treasury, repayment plan: one-time or N monthly instalments) linked to the monthly payroll sheet: each month shows the instalment due, amount deducted, remaining balance. Owner approves advances above a limit; nobody can delete an advance with deductions. Report: open advances per employee and branch. Payroll here is the existing monthly payroll sheet approach (office payroll), not a full payroll engine.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
@@ -1825,7 +1825,7 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "Feature (D-086 STAFF ATTENDANCE FROM THE PHONE. Check-in / check-out at the branch from the employee's phone with branch verification (branch Wi-Fi/IP or location within a radius, owner chooses; no continuous tracking), shift schedule per branch, late/absent/overtime calculation, manager can correct with a reason (logged). Monthly sheet feeding the payroll sheet, advances (F16) and commissions (F5) where present. Attack tests: check-in for another employee, check-in from outside the branch, editing past days without reason. Check whether HRMS attendance exists and reuse it if so.) Work only in apps/paris_erp (no ERPNext/Frappe core changes), fake data only, tests first (write failing tests, then code), include scope attack tests (branch manager sees another branch's data; cashier or ordinary user sees owner-only data; edits after approval). Never weaken an approved security decision or an existing attack test; if a test must change, record why. Owner-only settings follow the existing owner/step-up rules. Any message is queued as PARIS WhatsApp Message (pending; no sending until the official WhatsApp decision). Nothing posts or changes prices automatically. Write docs/features/<id>.md: what it does, how Michael uses it from his phone (Arabic screen labels), settings, tests and known limits. Commit and push.",
