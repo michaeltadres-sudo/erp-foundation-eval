@@ -458,6 +458,9 @@ try:
     check("f1_restore_after_a_deleted_base_uses_the_older_surviving_one_and_gives_the_right_documents",
           res.get("base") not in (n4, n5) and "P0" in marks(res["db"]) and "P1" not in marks(res["db"]) and res.get("ok"))
     drop_db(res["db"])
+    for ext in (".enc", ".json"):
+        if tg13.get(2) not in (None, "down"):
+            tg13[2].delete(n4 + ext)                              # gone from the second location too (otherwise the restore rightly takes it from there)
     # the same when the flag is missing (a copy that is simply gone from the location): the fetch fails, the next older base is tried
     frappe.db.set_value(B.RUN, r4, "detail", json.dumps({k: v for k, v in json.loads(frappe.db.get_value(B.RUN, r4, "detail") or "{}").items() if k != "pruned"}), update_modified=False)
     frappe.db.commit()
