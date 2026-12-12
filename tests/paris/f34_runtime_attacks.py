@@ -394,6 +394,7 @@ def run():
     check("reminders_queued_count", lambda: (frappe.db.count(PWA) - n0 == 3, str(frappe.db.count(PWA) - n0)))
     M_SOON = frappe.get_all(PWA, filters={"message": ["like", f"%{O_SOON}%"]}, pluck="name")[0]
     plain = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": "000", "customer_name": "TEST", "message": f"TEST F34 ordinary {TAG}"})
+    plain.flags.ignore_mandatory = True     # no sales invoice: the doctype's link is for receipts
     plain.insert(ignore_permissions=True)
     frappe.db.commit()
     check("accountant_cannot_read_the_owner_reminder", lambda: refused(lambda: as_user(U["acc"], lambda: frappe.client.get(PWA, M_SOON))))
@@ -414,6 +415,7 @@ def run():
         m = frappe.get_doc(PWA, M_SOON)
         m.status = "Failed"
         m.error = "TEST no sender yet"
+        m.flags.ignore_mandatory = True     # the reminder has no sales invoice (the doctype's field is for receipts); a sender saves it the same way
         m.save(ignore_permissions=True)
         return frappe.db.get_value(PWA, M_SOON, "status") == "Failed"
     check("reminder_status_may_change_positive_control", mark_sent)
