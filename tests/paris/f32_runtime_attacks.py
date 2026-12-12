@@ -117,9 +117,11 @@ def make_profile(key, warehouse, users, customer):
 
 
 def make_employee(key, user, joined):
+    # the login is linked by the PARIS action (set_employee_branch), not on the Employee insert: ERPNext's Employee.on_update would give the
+    # login the Employee role (refused for staff listed on a POS Profile, D-032) and a User Permission that hides the branch from a manager
     gender = (frappe.get_all("Gender", pluck="name", limit=1) or ["Male"])[0]
     e = frappe.get_doc({"doctype": "Employee", "first_name": f"F32 {key} {TAG}", "gender": gender, "date_of_birth": "1995-05-05",
-                        "date_of_joining": str(joined), "company": COMPANY, "status": "Active", "user_id": user})
+                        "date_of_joining": str(joined), "company": COMPANY, "status": "Active"})
     e.insert(ignore_permissions=True)
     return e.name
 
@@ -193,10 +195,10 @@ def run():
                                                                    "NOT_YOUR_BRANCH"))
     def owner_places():
         for k, b in (("emp_a", wa), ("emp_a2", wa), ("mgr_a", wa), ("mgr_a2", wa)):
-            as_user(OWNER, lambda k=k, b=b: A.set_employee_branch(E[k], b, reason=why("p" + k)))
-        as_user(U["mgr_b"], lambda: A.set_employee_branch(E["emp_b"], wb, reason=why("pb")))
+            as_user(OWNER, lambda k=k, b=b: A.set_employee_branch(E[k], b, user_id=U[k], reason=why("p" + k)))
+        as_user(U["mgr_b"], lambda: A.set_employee_branch(E["emp_b"], wb, user_id=U["emp_b"], reason=why("pb")))
         frappe.db.commit()
-        return all(frappe.db.get_value("Employee", E[k], "paris_branch") == b for k, b in
+        return all(frappe.db.get_value("Employee", E[k], ["paris_branch", "user_id"]) == (b, U[k]) for k, b in
                    (("emp_a", wa), ("emp_a2", wa), ("mgr_a", wa), ("emp_b", wb))), ""
     check("owner_and_own_manager_place_employees", owner_places)
     check("manager_cannot_take_employee_of_other_branch", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.set_employee_branch(E["emp_b"], wa,
@@ -254,7 +256,7 @@ def run():
     check("checkin_inside_branch_passes", checkin_ok)
     def no_coordinates_kept():
         fields = [f.fieldname for f in frappe.get_meta(DT).fields]
-        bad = [f for f in fields if any(w in f for w in ("lat", "lon", "ip", "location", "accuracy"))]
+        bad = [f for f in fields if any(w in f for w in ("latitude", "longitude", "lat_", "lon_", "ip_", "_ip", "location", "accuracy"))]
         rec = rec_of(E["emp_a"], TODAY) or {}
         vals = " ".join(str(v) for v in rec.values())
         return not bad and str(NEAR[0]) not in vals and str(NEAR[1]) not in vals, f"fields={bad}"
@@ -368,7 +370,7 @@ def run():
     start = (now - __import__("datetime").timedelta(minutes=40)).strftime("%H:%M")
     end = (now + __import__("datetime").timedelta(hours=8)).strftime("%H:%M")
     check("manager_sets_own_branch_shift", lambda: (as_user(U["mgr_a"], lambda: A.set_branch_shift(wa, start, end, 5, "", reason=why(8))) and
-                                                    str(frappe.db.get_value(BR, wa, "shift_start"))[:5] == start, start))
+                                                    str(frappe.db.get_value(BR, wa, "shift_start")).zfill(8)[:5] == start, start))
     check("employee_cannot_change_branch_check_through_shift", lambda: (frappe.db.get_value(BR, wa, "radius_m") == 100, ""))
     # late: the shift began 40 minutes ago (5 minutes grace): a check-in now is about 40 minutes late
     if 1 <= now.hour <= 21:

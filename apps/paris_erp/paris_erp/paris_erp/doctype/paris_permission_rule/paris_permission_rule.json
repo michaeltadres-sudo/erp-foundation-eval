@@ -1,0 +1,115 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "D-097: the owner decides per person who may do what (Grant / Ask / Block). Only the designated owner account writes these rows; every change is logged. | المالك يحدد لكل شخص: مسموح / يطلب موافقة / ممنوع.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "action",
+  "decision",
+  "branch",
+  "valid_until",
+  "reason",
+  "set_by",
+  "set_on",
+  "user_creation"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Person (الشخص)",
+   "options": "User",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Data",
+   "label": "Action (الإجراء)",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The id the feature checks, e.g. CHQ-CONFIRM. Each feature lists its actions in docs/features."
+  },
+  {
+   "fieldname": "decision",
+   "fieldtype": "Select",
+   "label": "Decision (القرار)",
+   "options": "Grant\nAsk\nBlock",
+   "default": "Block",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Grant = allowed (مسموح), Ask = needs the owner's approval (يطلب موافقتك), Block = refused (ممنوع)."
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch (الفرع)",
+   "options": "Warehouse",
+   "description": "Empty: every branch the person already works in. A rule never opens another branch."
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "Valid until (لغاية)"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason (السبب)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "set_by",
+   "fieldtype": "Link",
+   "label": "Set by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "set_on",
+   "fieldtype": "Datetime",
+   "label": "Set on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "user_creation",
+   "fieldtype": "Datetime",
+   "label": "User record created",
+   "read_only": 1,
+   "description": "Set by the server: the rule counts only for the user record it was made for."
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Permission Rule",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "title_field": "user"
+}
