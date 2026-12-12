@@ -107,7 +107,8 @@ def _is_manager(user):
 
 
 def _cap_value(v):
-    return None if v in (None, "") else flt(v)
+    """An unset cap. Frappe stores an empty Percent / Currency field as 0, so 0 also means unset (the fallback rule applies)."""
+    return None if v in (None, "") or flt(v) <= 0 else flt(v)
 
 
 def caps(profile, user):
