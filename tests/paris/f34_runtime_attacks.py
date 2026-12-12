@@ -214,7 +214,7 @@ def run():
     O_B = reg(OWNER, kind="Electricity", branch=wb, amount=800, due_date=add_days(TODAY, 20))
     O_TAX = reg(OWNER, kind="Tax (via accountant)", amount=0, recurrence="Quarterly", due_date=add_days(TODAY, 40))
     check("owner_registers_obligations_open", lambda: (all(get(n, "status") == "Open" for n in (O_RENT, O_LIC, O_B, O_TAX)), f"{O_RENT} {O_LIC} {O_B} {O_TAX}"))
-    O_FORGE = reg(OWNER, due_date=add_days(TODAY, 25), status="Done", done_as="Paid", payment_doctype="Journal Entry", payment_document="JV-FAKE", payment_key="x::y", reminded_for=str(TODAY),
+    O_FORGE = reg(OWNER, due_date=add_days(TODAY, 25), status="Done", done_as="Paid", payment_key="x::y", reminded_for=str(TODAY),
                   next_obligation=O_RENT, done_by=U["acc"])
     check("client_cannot_write_controlled_fields_on_insert", lambda: (lambda r: (r.status == "Open" and not r.payment_document and not r.payment_key
                                                                                  and not r.reminded_for and not r.next_obligation and not r.done_by, str(r)))(
@@ -281,6 +281,11 @@ def run():
     JE_750 = make_je(EXP, CASH, 750)
     frappe.db.commit()
     gl0 = frappe.db.count("GL Entry")
+    # a forged link to a REAL submitted payment on insert is wiped too (a non-existent one is refused earlier by Frappe's link check)
+    O_FORGE2 = reg(OWNER, due_date=add_days(TODAY, 26), payment_doctype="Journal Entry", payment_document=JE_750, payment_amount=750)
+    check("client_cannot_forge_a_payment_link_on_insert", lambda: (lambda r: (not r.payment_document and not r.payment_key and not r.payment_amount, str(r)))(
+        frappe.db.get_value(DT, O_FORGE2, ["payment_document", "payment_key", "payment_amount"], as_dict=True)))
+    frappe.db.set_value(DT, O_FORGE2, {"status": "Cancelled", "cancel_reason": "TEST forge check"}, update_modified=False)
 
     def mark(user, name, **kw):
         return as_user(user, lambda: OB.mark_done(name, **kw))
