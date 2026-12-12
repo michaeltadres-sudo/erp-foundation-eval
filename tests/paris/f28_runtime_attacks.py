@@ -370,7 +370,12 @@ def _run(rules):
     check("opted_out_customer_stays_withdrawn_after_refusals", lambda: frappe.db.get_value(PWA, m1, "status") == "Failed")
     # ---------------------------------------------------------------- branch scope of the customers
     def rows_seen(user):
-        return as_user(user, lambda: {r.customer for r in frappe.get_list(REC, filters={"campaign": E}, fields=["customer"])})
+        def go():
+            try:
+                return {r.customer for r in frappe.get_list(REC, filters={"campaign": E}, fields=["customer"])}
+            except frappe.PermissionError:
+                return set()                   # no read right on the rows at all (the cashier): nothing seen
+        return as_user(user, go)
     check("manager_without_grant_sees_no_customer", lambda: (rows_seen(U["mgr_a"]) == set(), ""))
     check("manager_without_grant_no_report", lambda: as_user(U["mgr_a"], lambda: refused(lambda: CA.campaign_report(E))))
     rules.append(rule(OWNER, U["mgr_a"], "CAMP-VIEW-BRANCH", "Grant"))
