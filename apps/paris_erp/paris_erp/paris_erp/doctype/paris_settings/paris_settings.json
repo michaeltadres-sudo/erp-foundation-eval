@@ -16,7 +16,20 @@
   "owner_account",
   "access_guard_mode",
   "limit_change_reason",
-  "stepup_required"
+  "stepup_required",
+  "morning_summary_section",
+  "morning_summary_on",
+  "morning_summary_hour",
+  "morning_summary_minute",
+  "morning_summary_column",
+  "morning_summary_sales",
+  "morning_summary_cash_diff",
+  "morning_summary_anomalies",
+  "morning_summary_overdue",
+  "morning_summary_cheques",
+  "morning_summary_dead_stock",
+  "morning_summary_stocktake",
+  "morning_summary_expenses"
  ],
  "fields": [
   {
@@ -113,13 +126,103 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "morning_summary_section",
+   "fieldtype": "Section Break",
+   "label": "ملخص الصباح على واتساب (المالك فقط)",
+   "permlevel": 1,
+   "collapsible": 1,
+   "description": "رسالة واحدة كل صباح للمالك بالأرقام التي يختارها (5 على الأكثر). تُحفظ في طابور واتساب ولا تُرسل حتى قرار واتساب الرسمي."
+  },
+  {
+   "fieldname": "morning_summary_on",
+   "fieldtype": "Check",
+   "label": "تشغيل ملخص الصباح",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_hour",
+   "fieldtype": "Int",
+   "label": "الساعة (0 إلى 23، بتوقيت القاهرة)",
+   "default": "8",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_minute",
+   "fieldtype": "Int",
+   "label": "الدقيقة (0 إلى 59)",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_column",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_sales",
+   "fieldtype": "Check",
+   "label": "مبيعات أمس لكل فرع مقابل نفس اليوم الأسبوع الماضي",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_cash_diff",
+   "fieldtype": "Check",
+   "label": "فروق النقدية",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_anomalies",
+   "fieldtype": "Check",
+   "label": "أهم الحالات غير المعتادة",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_overdue",
+   "fieldtype": "Check",
+   "label": "إجمالي المديونيات المتأخرة",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_cheques",
+   "fieldtype": "Check",
+   "label": "شيكات تستحق اليوم",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_dead_stock",
+   "fieldtype": "Check",
+   "label": "قيمة البضاعة الراكدة",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_stocktake",
+   "fieldtype": "Check",
+   "label": "فروق الجرد",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_expenses",
+   "fieldtype": "Check",
+   "label": "مصروفات تنتظر الموافقة",
+   "default": "1",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
