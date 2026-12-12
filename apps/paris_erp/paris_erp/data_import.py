@@ -421,13 +421,16 @@ def _lots(doc, recs):
 
 def _create_stock(created, doc, recs, company, date):
     lots = _lots(doc, recs)
+    temp = frappe.db.get_value("Account", {"company": company, "account_name": "Temporary Opening", "is_group": 0}, "name")
+    if not temp:
+        frappe.throw(_("[IMPORT_NO_ACCOUNT] the company has no 'Temporary Opening' account"), frappe.ValidationError)
     by_branch = {}
     for lot in lots:
         by_branch.setdefault(lot["branch"], []).append(lot)
     for branch, ls in sorted(by_branch.items()):
         rows = []
         for lot in ls:
-            row = {"item_code": lot["item_code"], "qty": lot["qty"], "basic_rate": lot["rate"], "t_warehouse": branch}
+            row = {"item_code": lot["item_code"], "qty": lot["qty"], "basic_rate": lot["rate"], "t_warehouse": branch, "expense_account": temp}
             if not lot["rate"]:
                 row["allow_zero_valuation_rate"] = 1
             rows.append(row)
