@@ -23,6 +23,9 @@ CAPABILITIES = {
     "STK-VIEW": "view stock records (and stock valuation)",
     "STK-SHARE": "share a stock record read-only",
     "STK-EXPORT": "export stock records",
+    "IMP-RUN": "run the data import wizard: upload, map, preview, dry run, commit (setup mode only, D-032 (5))",
+    "IMP-REVERSE": "reverse a committed data import before go-live",
+    "IMP-PRESET": "save a data import column mapping as a reusable preset",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",
