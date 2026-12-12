@@ -138,7 +138,7 @@ try:
         check("xlsx_arabic_headings_auto_mapped_by_sahl_preset", up["mapping"].get("item_code") == "كود الصنف" and up["mapping"].get("variant_of") == "كود الموديل" and not up["problems"])
         pv = DI.preview(r)
         check("preview_shows_rows_and_warns_missing_barcode", len(pv["records"]) == 4 and any(w["code"] == "MISSING_BARCODE" for w in pv["report"]["warnings"]) and pv["report"]["ok"])
-        check("commit_without_dry_run_refused", refused(DI.commit, r) == "IMPORT_NO_DRY_RUN")
+        check("commit_without_dry_run_refused", refused(DI.commit, r) == "IMPORT_NOT_DRY_RUN")
         d = DI.dry_run(r)
         info(f"items dry run errors: {json.dumps(d['report']['errors'][:4], ensure_ascii=False)[:600]}")
         check("dry_run_ok_and_says_what_it_would_create", d["ok"] and d["would_create"].get("Item", 0) == 5)

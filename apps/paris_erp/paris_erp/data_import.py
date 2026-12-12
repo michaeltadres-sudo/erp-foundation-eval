@@ -486,7 +486,9 @@ def dry_run(run):
             created, lots = _create_all(doc, recs)
             would = _summary(created)
         except Exception as e:  # noqa: BLE001
-            failure = f"{type(e).__name__}: {str(e)[:500]}"
+            import traceback
+
+            failure = f"{type(e).__name__}: {str(e)[:300]} @ " + " <- ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_tb(e.__traceback__)[-6:]))
         finally:
             frappe.db.rollback(save_point=sp)
             _forget(created)
