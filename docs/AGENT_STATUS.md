@@ -223,3 +223,35 @@ Merge notes
   route guards: keep all of them (they only deny) and one `flush_asks`.
 - `permission_rules.py` and the PARIS Permission Rule doctype are byte-identical to the F10 (w10) / F23 copies.
 - `install.ensure_settings_default` now merges `LIMIT_DEFAULTS` and `season_pack_logic.DEFAULTS`; merge with F23's `szc_*` defaults by adding both.
+
+## D-100: supplier shortage claims (البضاعة الناقصة من المورد) in the F14 pack (paris-f-season-pack)
+Done (tests first: red commit f682783, then 48230ea; details in docs/features/F14.md, section D-100)
+- `shortage_claim_logic.py` (pure) + `shortage_claim.py` + doctypes PARIS Shortage Claim / PARIS Shortage Claim Settlement + custom field
+  `paris_shortage_claim` on Purchase Invoice, Journal Entry and Purchase Receipt Item. A claim is made from a submitted invoice line billed
+  above the received qty; it goes Draft -> Submitted -> Approved (with the supplier's document, private, token, sha256) / Rejected ->
+  Partly settled -> Settled; Goods received; Reversed. Settlement only by a debit note with update_stock 0 or a Journal Entry linked to the
+  claim; no Stock Ledger on the claim path (checked on every step); repeated / excess / rejected / unapproved settlement refused; cancelling
+  the settlement restores the claim.
+- Late goods: a receipt linked to the claim is refused while a deduction stands ([SHORT_CREDITED]); after the deduction is reversed it closes
+  the claim (Goods received). An unlinked receipt after a credit is flagged in the pack.
+- F14: section "مطالبات البضاعة الناقصة" (PDF + Excel sheet), S on its own line and not in P, no double deduction (claim debit notes and
+  journals stay inside B only), U not raised by an invoice above the receipt, controls `shortage_claims_resolved` and
+  `no_goods_after_credited_shortage`. P = B + U - A - K unchanged.
+- D-097: SHC-VIEW / SHC-CREATE / SHC-APPROVE / SHC-SETTLE owner only by default; fixed rules (owner, no self grant, branch, D-036, log);
+  route guard, File / Version / DocShare guards, child query condition.
+- Tests: 43 pure tests (local: all 308 pure tests pass) + `tests/paris/f14_shortage_runtime_attacks.py` (143 checks, suite paris_f14_shortage).
+- Test-file changes after the red commit (own new files only, reasons in commit 48230ea, D-072): pairing fixture season; Version list checks;
+  savepoints; paired fallback (ERPNext refuses invoice 100 on receipt 90: "Over Billing Allowance exceeded", so CI used an invoice without
+  receipt link paired by the claim); a real PDF upload; the evidence url check. No existing test changed.
+- CI (paris-features): run 48922465855 on 48230ea red (stopped at the evidence upload: fake PDF bytes, a test setup error);
+  run 48923257994 on a3a70f9 red (140 checks, 2 failed: a wrong module alias in a test, and a real finding: Frappe keeps identical
+  bytes once, so the evidence carried the uploaded file's url and the route guard did not refuse Administrator on it; fixed in 2109dca);
+  run 48924261410 on 2109dca **green**: f14_shortage 143 checks, 0 failed; f14 187, F1 13, F2 32 still pass; unit 308 passed.
+
+Left / not tested
+- No desk page or phone screen for claims (API + read-only record). No WhatsApp to the supplier.
+- Not tested: tax on the debit note (the claim value is net; a taxed debit note is compared by its net), multi-currency, a claim over several
+  receipt lines of one invoice line, a supplier credit by Payment Entry (only debit note / journal are accepted).
+- The receipt link (`paris_shortage_claim` on a receipt line) has no permission gate of its own: it can only reduce the claim.
+- Open for Michael: refuse unlinked receipts of a credited item (alternative 3)?; tax on the deduction; keep or delete the uploaded original
+  of the evidence (two private copies are kept now); still open from F14: how an already credited SUP-PL claim is recorded.
