@@ -19,7 +19,7 @@ There is no proven security, permission, data-leak or money/stock defect. Two mi
 | paris-features 48922792851 | `f016de1` (X4_4 code) | success: unit 129 passed; rx43 62/62, x44 15/15, all older suites PASS |
 | paris-erp 48923713973 / paris-pos-api 48923715884 | `798eccf` | success (static ruff, integration) |
 | **paris-features 48925059696** | `d0b1ca6` (= `798eccf` code + my probe) | **success**: unit PASS; off1 23/23, r4 11/11, r4r1 16/16, r4r2 9/9, **rx43 62/62**, **rx44 117/117**, x41 17/17, x43 17/17, x44 15/15, x4r12 20/20, erpnext 13/13 |
-| paris-erp 48925825878 | `d0b1ca6` | dispatched to lint my probe. My file passes `ruff check --isolated --select E,F,W --ignore E501` locally |
+| paris-erp 48925825878 | `d0b1ca6` | **success** (static ruff incl. my probe, integration) |
 
 ## Hooks: paris-off1 compared with paris-audit
 I loaded both `hooks.py` files and compared the dictionaries.
