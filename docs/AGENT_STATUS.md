@@ -173,3 +173,18 @@ Earlier CI runs failed only because of the unit import (module not yet written) 
 - Tests: `tests/paris/test_x4_4_hooks.py` (pure Python, hook registration) and `tests/paris/x4_4_runtime_attacks.py` (N9 as a permanent check: another branch's manager vs read/print/email/get/list/print html/report view of Sales Invoice, POS Invoice, Payment Entry; cashier D-098 and Administrator controls). No old test changed or weakened.
 - Left: read the CI result of paris-features at head (I could not run pytest or the site locally). N10 (cashier sale to a customer with an Address refused) is NOT fixed here; it is a separate finding.
 - paris-features run 48922792851 at head: success, all suites PASS incl. rx43 62/62 and x44 15/15. N10 fixed (also in X4_4): cashier gets Address read/select (`install.CASHIER_PERMS`) limited by `customer_guard.address_query_conditions` / `address_has_permission` (only customers he may read; no write). Verified by rx43 F1. Payment Entry fixture in x4_4 fixed (paid amount).
+
+---
+# RX4_4: independent review of OFF-1 after X4_4 (12 Dec 2026). Verdict **PASS WITH FIXES** (docs/reviews/R4_final2.md)
+
+## Done
+- No product code changed. Test-only probe: `tests/paris/rx4_4_runtime_attacks.py`.
+  It pits a branch manager of BR2 against a BR1 document of EVERY doctype that `branch.has_permission` / `has_permission_by_warehouse` guarded on paris-audit (17), plus Payment Entry and a non-POS Sales Invoice.
+  It checks in-process (read, print, client.get) and over HTTP (REST document, desk getdoc, REST list, printview, print html, get_value, report view, find_invoice_for_return). A BR1 manager is the control.
+- paris-features 48925059696 (head code `798eccf` + probe): success. rx44 117/117, rx43 62/62 (N9 B1/B2/B_H1–B_H3 green unedited; N10 F1 green), x43 17/17, r4r2 9/9, all other suites PASS. paris-erp/paris-pos-api green at `798eccf`.
+- hooks.py compared with paris-audit: only Sales Invoice changed (now both hooks, and Frappe 16 refuses if any hook refuses). Customer, Contact, Address and Payment Entry hooks were added. No branch hook was dropped.
+
+## Left
+- Minor fix task (D-093): N12 (an Address shared by several customers shows the other customers' ids to a cashier who may read one of them; require all links readable), N13 (x44 D98 own-shift check asserts nothing).
+- Owner: N11 (lookup by invoice number has no log or rate limit) and the D-097 capability items.
+- Full paris-audit regression before the batch merge into paris-lab (D-093).
