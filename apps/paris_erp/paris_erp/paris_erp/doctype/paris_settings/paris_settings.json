@@ -15,6 +15,8 @@
   "mutual_approval_window_days",
   "owner_account",
   "access_guard_mode",
+  "section_cashflow",
+  "cashflow_min_balance",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -99,6 +101,19 @@
    "description": "enforce: only the designated owner changes users, roles, profiles, permissions, sensitive shares, keys and passwords (D-041 WP3). audit: the same checks are logged as would_refuse and nothing is refused. Rollback: docs/PARIS_WP3_ROLLBACK.md."
   },
   {
+   "fieldname": "section_cashflow",
+   "fieldtype": "Section Break",
+   "label": "30-day cash flow forecast (F26) / توقع الكاش ٣٠ يوم"
+  },
+  {
+   "fieldname": "cashflow_min_balance",
+   "fieldtype": "Currency",
+   "label": "Minimum cash balance (الحد الأدنى للرصيد)",
+   "permlevel": 1,
+   "default": "0",
+   "description": "F26 (D-085): the forecast warns when a company's projected Cash + Bank balance goes under this amount in the next 30 days. 0 = warn only under zero. Owner only; a change needs a reason and is logged."
+  },
+  {
    "fieldname": "limit_change_reason",
    "fieldtype": "Small Text",
    "label": "Reason for the limit change",
@@ -119,7 +134,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<meta name="robots" content="noindex">
+<title>PARIS - توقع الكاش ٣٠ يوم</title>
+<!-- F26 (D-085) the 30-day cash flow forecast. This page holds no figure: it asks one server call and writes the answer as text only. -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
+header{position:sticky;top:0;background:#0b3d91;color:#fff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;z-index:2}
+header h1{font-size:19px;margin:0}
+header small{display:block;opacity:.85;font-size:13px}
+button.refresh{background:#fff;color:#0b3d91;border:0;border-radius:10px;font-size:16px;padding:8px 14px;font-weight:700}
+main{padding:10px;max-width:560px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h2{font-size:18px;margin:0 0 8px}
+.warn{background:#fdecea;color:#b3261e;border-radius:10px;padding:10px;font-weight:700;margin-bottom:8px}
+.good{background:#e7f5ec;color:#0a7a2f;border-radius:10px;padding:10px;font-weight:700;margin-bottom:8px}
+.pair{display:flex;gap:8px;margin-bottom:8px}
+.pair>div{flex:1;background:#f6f8fc;border-radius:10px;padding:8px}
+.pair .l{font-size:13px;color:#555}
+.pair .x{font-size:20px;font-weight:800}
+.neg{color:#b3261e}
+details{border-top:1px solid #eee;padding:7px 0}
+summary{display:flex;justify-content:space-between;gap:6px;list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary .d{flex:1}
+summary .b{font-weight:800;white-space:nowrap}
+details.below summary .b{color:#b3261e}
+.line{display:flex;justify-content:space-between;font-size:15px;color:#333;padding:2px 10px 2px 0}
+.notes{font-size:14px;color:#555;margin:6px 0 0;padding-right:18px}
+.msg{text-align:center;padding:30px 10px;color:#555}
+</style>
+</head>
+<body>
+<header><div><h1>توقع الكاش ٣٠ يوم</h1><small id="when">بيحمّل...</small></div><button class="refresh" id="refresh" type="button">تحديث</button></header>
+<main id="main"><div class="msg">بيحمّل...</div></main>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var NUM = new Intl.NumberFormat("ar-EG-u-nu-latn", {maximumFractionDigits: 0});
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function money(v) { return NUM.format(Number(v || 0)); }
+  function pair(parent, items) {
+    var p = el("div", "pair");
+    items.forEach(function (it) {
+      var b = el("div");
+      b.appendChild(el("div", "l", it[0]));
+      b.appendChild(el("div", "x" + (Number(it[1]) < 0 ? " neg" : ""), it[2] || money(it[1])));
+      p.appendChild(b);
+    });
+    parent.appendChild(p);
+  }
+  function company(c, L) {
+    var card = el("div", "card");
+    card.appendChild(el("h2", null, c.company));
+    if (c.below) { card.appendChild(el("div", "warn", L.warning + ": " + c.warning)); }
+    else { card.appendChild(el("div", "good", L.ok)); }
+    pair(card, [[L.opening, c.opening], [L.lowest + " (" + c.lowest.date + ")", c.lowest.balance]]);
+    pair(card, [[L.end_balance, c.end_balance], [L.threshold, c.threshold]]);
+    c.days.forEach(function (d) {
+      var det = el("details", d.below ? "below" : null);
+      var s = el("summary");
+      s.appendChild(el("span", "d", d.weekday + " " + d.date.slice(5)));
+      s.appendChild(el("span", null, "+" + money(d.inflow) + " / -" + money(d.outflow)));
+      s.appendChild(el("span", "b", money(d.balance)));
+      det.appendChild(s);
+      Object.keys(d["in"]).forEach(function (k) {
+        if (Number(d["in"][k])) { var r = el("div", "line"); r.appendChild(el("span", null, L[k] || k)); r.appendChild(el("span", null, "+" + money(d["in"][k]))); det.appendChild(r); }
+      });
+      Object.keys(d.out).forEach(function (k) {
+        if (Number(d.out[k])) { var r = el("div", "line"); r.appendChild(el("span", null, L[k] || k)); r.appendChild(el("span", null, "-" + money(d.out[k]))); det.appendChild(r); }
+      });
+      card.appendChild(det);
+    });
+    var ul = el("ul", "notes");
+    (c.notes || []).forEach(function (n) { ul.appendChild(el("li", null, L[n] || n)); });
+    ul.appendChild(el("li", null, L.on_time_rate + ": " + Math.round(c.rates.on_time * 100) + "٪ — " + L.overdue_rate + ": " + Math.round(c.rates.overdue * 100) + "٪"));
+    if (Number(c.beyond)) { ul.appendChild(el("li", null, L.beyond + ": " + money(c.beyond))); }
+    card.appendChild(ul);
+    return card;
+  }
+  function load() {
+    var main = document.getElementById("main");
+    fetch("/api/method/paris_erp.cashflow.get_forecast", {credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}})
+      .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+      .then(function (res) {
+        main.textContent = "";
+        if (!res.ok || !res.j.message) { main.appendChild(el("div", "msg", "مش متاح دلوقتي.")); return; }
+        var m = res.j.message, L = m.labels || {};
+        document.getElementById("when").textContent = m.today;
+        m.companies.forEach(function (c) { main.appendChild(company(c, L)); });
+        var src = el("div", "card"), ul = el("ul", "notes");
+        Object.keys(m.sources).forEach(function (k) {
+          if (m.sources[k] !== "read") { ul.appendChild(el("li", null, k + ": " + (L[m.sources[k] === "absent" ? "SOURCE_NOT_INSTALLED" : "SOURCE_PRESENT_NOT_READ"] || m.sources[k]))); }
+        });
+        src.appendChild(ul);
+        main.appendChild(src);
+      })
+      .catch(function () { main.textContent = ""; main.appendChild(el("div", "msg", "مش متاح دلوقتي.")); });
+  }
+  document.getElementById("refresh").addEventListener("click", load);
+  load();
+})();
+</script>
+</body>
+</html>
