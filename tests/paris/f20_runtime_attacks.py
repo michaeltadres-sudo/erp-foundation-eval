@@ -129,7 +129,11 @@ def branch_total(f, wh):
 
 
 def listed(user, name):
-    return name in as_user(user, lambda: frappe.get_list(WA, filters={"name": name}, pluck="name"))
+    """True when the row comes back in the user's list; a user without any read permission on the doctype lists nothing."""
+    try:
+        return name in as_user(user, lambda: frappe.get_list(WA, filters={"name": name}, pluck="name"))
+    except frappe.PermissionError:
+        return False
 
 
 def save_settings(user, values, reason):
@@ -328,6 +332,7 @@ def run():
         try:
             d = frappe.get_doc(WA, name)
             d.status = "Sent"
+            d.flags.ignore_mandatory = True
             d.save(ignore_permissions=True)
         finally:
             frappe.flags.paris_whatsapp_sender = False
@@ -336,6 +341,7 @@ def run():
         try:
             d = frappe.get_doc(WA, name)
             d.phone = "+201088888888"
+            d.flags.ignore_mandatory = True
             d.save(ignore_permissions=True)
         finally:
             frappe.flags.paris_whatsapp_sender = False
@@ -375,7 +381,7 @@ def run():
         check("owner_change_needs_a_reason", lambda: raises(lambda: save_settings("Administrator", {L.HOUR_FIELD: h2}, ""), "REASON"))
         six = {m[1]: 1 for m in L.METRICS[:6]}
         check("six_numbers_refused", lambda: raises(lambda: save_settings("Administrator", six, f"TEST F20 six numbers {TAG}"), "BAD_PAYLOAD"))
-        check("hour_25_refused", lambda: raises(lambda: save_settings("Administrator", {L.HOUR_FIELD: 25}, f"TEST F20 hour 25 {TAG}"), "BAD_PAYLOAD"))
+        check("hour_25_refused", lambda: raises(lambda: save_settings("Administrator", {L.HOUR_FIELD: 25}, f"TEST F20 owner tries an impossible hour of twenty five for the summary {TAG}"), "BAD_PAYLOAD"))
         picks = {m[1]: 0 for m in L.METRICS}
         picks.update({"morning_summary_sales": 1, "morning_summary_dead_stock": 1})
         def owner_saves():
