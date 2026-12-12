@@ -101,7 +101,7 @@ def seed_copy(src_dir, dst_dir, name, new_name):
 
 # ---- an in-process fake S3 on loopback (only a request signed with the fake access key is served) -------------------------------------------------
 class FakeS3(http.server.BaseHTTPRequestHandler):
-    store, seen_auth = {}, []
+    store, seen_auth, log = {}, [], []
 
     def log_message(self, *a):
         pass
@@ -119,6 +119,7 @@ class FakeS3(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else b""
         a = self.headers.get("Authorization", "")
+        FakeS3.log.append(f"{self.command} {urllib.parse.urlsplit(self.path).path[:60]}")
         FakeS3.seen_auth.append(("Credential=" + FAKE_ACCESS + "/") in a)
         if ("Credential=" + FAKE_ACCESS + "/") not in a or FAKE_SECRET in a:
             return self._send(403, b"<Error><Code>InvalidAccessKeyId</Code></Error>")
@@ -324,13 +325,15 @@ try:
     a, b = fresh("s3")
     B.apply_settings({"target2_type": "S3", "s3_endpoint": f"http://127.0.0.1:{srv.server_port}", "s3_bucket": "paris-bk", "s3_region": "auto", "s3_prefix": "paris/", "target2_path": ""}, OWNER)
     r = bk()
+    print("INFO S3 copy:", last_row("Copy", "status"), (last_row("Copy", "error") or "")[:300], "| requests:", FakeS3.log[:12])
     check("S3_second_target_takes_the_backup_through_the_adapter_and_it_is_verified", r is not None and last_row("Copy", "status") == "Success" and any(k.endswith(".enc") for k in FakeS3.store) and all(FakeS3.seen_auth))
     check("S3_objects_are_the_same_encrypted_bytes", all(v[:8] == L.MAGIC for k, v in FakeS3.store.items() if k.endswith(".enc")))
     StandIn.opened.clear()
     check("drill_from_the_S3_second_target_passes", B.run_drill(runner=StandIn(), slot=2) is True and len(StandIn.opened) == 1)
     clear_alert_cache()
     check("S3_check_is_clean", not [p for p in B.check_late() if p.startswith("backup2") or p.startswith("quota")])
-    nm = [k for k in FakeS3.store if k.endswith(".enc")][0]
+    nm = ([k for k in FakeS3.store if k.endswith(".enc")] or ["none"])[0]
+    FakeS3.store.setdefault(nm, bytes(200))
     FakeS3.store[nm] = FakeS3.store[nm][:100] + bytes([FakeS3.store[nm][100] ^ 1]) + FakeS3.store[nm][101:]
     clear_alert_cache()
     check("S3_tampered_object_is_found_by_its_fingerprint_without_a_download", "backup2_tampered" in B.check_late())
