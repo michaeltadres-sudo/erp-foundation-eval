@@ -22,6 +22,7 @@ Done
   STK-VIEW, STK-REVIEW, STK-REPORT, STK-APPROVE-SMALL, STK-APPROVE-LARGE.
 - `docs/features/F4.md`.
 - CI paris-features on 71473ae (run 48976006874): f4_runtime_attacks 171 checks, 1 failed (the test issue above), unit PASS.
+- CI paris-features GREEN on 7f6db73 (run 48976545732): f4_runtime_attacks 172 checks, 0 failed, 0 tracebacks; unit PASS.
 
 Left
 - Open for Michael (F4.md "Known limits"): selling by a named counter during an open count; four-eyes on a manager's own SMALL count;
