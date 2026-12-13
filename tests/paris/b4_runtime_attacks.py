@@ -87,11 +87,13 @@ def host(node):
     return "db" if node == "db1" else node
 
 
+ROOT = (frappe.conf.get("paris_backup_drill_db_root_user") or "root", frappe.conf.get("paris_backup_drill_db_root_password") or "admin")          # read once: also used from a thread
+
+
 def root(node, sql, args=None, db=None, read_timeout=30):
     import pymysql
 
-    conn = pymysql.connect(host=host(node), user=frappe.conf.get("paris_backup_drill_db_root_user") or "root",
-                           password=frappe.conf.get("paris_backup_drill_db_root_password") or "admin", database=db, autocommit=True, connect_timeout=5, read_timeout=read_timeout)
+    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], database=db, autocommit=True, connect_timeout=5, read_timeout=read_timeout)
     try:
         with conn.cursor() as c:
             c.execute(sql, args)
@@ -171,7 +173,10 @@ def sale(rate=100, expect_ok=True):
         STATE["ok"].add(key)
         return key, si.name, time.time() - t0
     except Exception as exc:  # noqa: BLE001
-        frappe.db.rollback()
+        try:
+            frappe.db.rollback()
+        except Exception:  # noqa: BLE001  (the watchdog ended this session when it fenced the server: connect again)
+            reconnect()
         if expect_ok:
             info(f"sale failed: {str(exc)[:300]}")
         return key, None, str(exc)
