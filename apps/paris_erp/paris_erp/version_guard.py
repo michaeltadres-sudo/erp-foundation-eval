@@ -12,7 +12,10 @@ FIELD = {"Version": "ref_doctype", "Deleted Document": "deleted_doctype"}
 
 
 def _readable_doctypes(user):
-    cache = frappe.local.__dict__.setdefault("paris_version_guard_can_read", {})
+    cache = getattr(frappe.local, "paris_version_guard_can_read", None)
+    if cache is None:
+        cache = {}
+        frappe.local.paris_version_guard_can_read = cache
     if user not in cache:
         from frappe.utils.user import UserPermissions
 
