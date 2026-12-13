@@ -41,7 +41,8 @@ METRIC_DOCTYPES = ("Item", "Customer", "Supplier", "Sales Invoice", "Purchase In
 EDITABLE = ("enabled", "run_time", "keep_daily", "keep_weekly", "keep_monthly", "target_type", "target_path", "drive_folder_id", "owner_public_key", "drill_enabled",
             "interval_hours", "after_last_shift", "intraday_hours", "target2_type", "target2_path", "s3_endpoint", "s3_bucket", "s3_region", "s3_prefix",
             "keep2_daily", "keep2_weekly", "keep2_monthly", "quota2_gb",          # the S3 access/secret keys are NOT here: they are owner-only secrets (set_second_target_secrets)
-            "binlog_enabled", "binlog_ship_minutes", "binlog_keep_days")          # B3 (D-104/D-106): point-in-time recovery
+            "binlog_enabled", "binlog_ship_minutes", "binlog_keep_days",          # B3 (D-104/D-106): point-in-time recovery
+            "files_sync_minutes")          # H2 (D-112): attachments in point-in-time recovery
 SECRET_FIELDS = ("s3_access_key", "s3_secret_key")
 
 
@@ -211,6 +212,10 @@ def apply_settings(values, by):
             v = cint(v)
             if not 1 <= v <= 15:
                 frappe.throw(_("[BACKUP_SETTING] The binary log is shipped every 1 to 15 minutes (it is late after 15)."), frappe.ValidationError)
+        elif k == "files_sync_minutes":
+            v = cint(v) if re.fullmatch(r"\s*\d{1,3}\s*", cstr(v)) else 0
+            if not 1 <= v <= 5:
+                frappe.throw(_("[BACKUP_SETTING] New attachments are synced every 1 to 5 minutes."), frappe.ValidationError)
         elif k == "binlog_keep_days":
             v = cint(v)
             if not 1 <= v <= 3650:
@@ -263,7 +268,7 @@ def apply_settings(values, by):
         _audit("limit_change", "backup settings changed", details={"control": "backup settings", "changed": shown})
         shrinks = any(k.startswith(("keep_", "keep2_", "binlog_keep")) and cint(v[1]) < cint(v[0]) for k, v in changed.items())
         if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or any(k in changed for k in ("target_type", "target2_type", "s3_endpoint", "s3_bucket", "interval_hours", "after_last_shift", "owner_public_key",
-                                                                                                         "binlog_enabled", "binlog_ship_minutes")):
+                                                                                                         "binlog_enabled", "binlog_ship_minutes", "files_sync_minutes")):
             alert(f"Backup settings changed by {by}: " + ", ".join(sorted(shown)), detail=json.dumps(shown)[:300])
     if "binlog_enabled" in changed and cint(clean["binlog_enabled"]) and not frappe.flags.in_test:
         # B3: a point-in-time chain starts at a full backup with its binary log position: take one now
@@ -447,14 +452,15 @@ def _dump(tmp):
     from frappe.utils.backups import new_backup
 
     p = {k: os.path.join(tmp, v) for k, v in (("db", "db.sql.gz"), ("public", "public-files.tar"), ("private", "private-files.tar"), ("config", "frappe-conf.json"))}
+    files_from = int(time.time()) - 1          # H2: every file written before this second is in the files tars below (they are made after it)
     new_backup(ignore_files=False, backup_path_db=p["db"], backup_path_files=p["public"], backup_path_private_files=p["private"], backup_path_conf=p["config"], force=True, verbose=False)
     with open(p["config"], "w") as fh:
         json.dump(_site_config_redacted(), fh, indent=1, sort_keys=True)
-    _pitr_base(tmp, p)
+    _pitr_base(tmp, p, files_from)
     return {k: v for k, v in p.items() if os.path.exists(v)}
 
 
-def _pitr_base(tmp, p):
+def _pitr_base(tmp, p, files_from=None):
     """B3: with point-in-time recovery on, the database part is a consistent dump WITH its binary log position (binlog.base_dump), so this backup is the base a replay
     starts from. If that dump fails, Frappe's own dump stays (the backup itself is not lost) and the owner is alerted: no new base until it works."""
     if not cint(frappe.db.get_single_value(SETTINGS, "binlog_enabled")):
@@ -464,6 +470,8 @@ def _pitr_base(tmp, p):
     try:
         alt = os.path.join(tmp, "db-pitr.sql.gz")
         coords = binlog.base_dump(alt)
+        if files_from:
+            coords["files_from"] = int(files_from)          # H2: the file sync for point-in-time recovery starts here
         os.replace(alt, p["db"])
         p["pitr"] = os.path.join(tmp, "pitr.json")
         with open(p["pitr"], "w") as fh:

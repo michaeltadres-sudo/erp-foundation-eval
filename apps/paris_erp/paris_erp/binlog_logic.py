@@ -177,8 +177,60 @@ def chain_next(prev, seq, binlog_file, plain_sha):
     return hashlib.sha256(f"{prev}|{int(seq)}|{binlog_file}|{plain_sha}".encode()).hexdigest()
 
 
-def segment_context(site, seq, binlog_file, prev, chain, plain_sha):
-    return json.dumps({"kind": "binlog", "site": site, "seq": int(seq), "file": binlog_file, "prev": prev, "chain": chain, "plain_sha256": plain_sha}, sort_keys=True).encode()
+COMPRESSIONS = ("gzip",)
+MAX_PLAIN = 4 << 30          # a binary log file is at most max_binlog_size (1 GiB by default): a "segment" that opens to more is refused (gzip bomb)
+
+
+def segment_context(site, seq, binlog_file, prev, chain, plain_sha, compression=None, plain_size=None):
+    """The MAC-covered header of a segment. H2: `compression` ("gzip") and the plain size are in it when the payload is compressed, so a payload compressed without
+    saying so (or the other way round) is refused. Without them the context is byte for byte the B3 one (old segments keep opening)."""
+    d = {"kind": "binlog", "site": site, "seq": int(seq), "file": binlog_file, "prev": prev, "chain": chain, "plain_sha256": plain_sha}
+    if compression:
+        d["compression"] = compression
+    if plain_size is not None:
+        d["plain_size"] = int(plain_size)
+    return json.dumps(d, sort_keys=True).encode()
+
+
+def gunzip_capped(src, dst, cap):
+    """Decompress a gzip file to dst, refusing (IntegrityError, nothing left at dst) a payload that is not gzip or opens to more than `cap` bytes."""
+    import gzip
+    import zlib as _z
+
+    part, n = dst + ".gz-part", 0
+    try:
+        with gzip.open(src, "rb") as fi, open(part, "wb") as fo:
+            while True:
+                b = fi.read(1 << 20)
+                if not b:
+                    break
+                n += len(b)
+                if n > cap:
+                    raise L.IntegrityError("the compressed segment opens to more than it may (refused)")
+                fo.write(b)
+        os.replace(part, dst)
+    except (OSError, EOFError, _z.error) as exc:
+        raise L.IntegrityError(f"the segment payload is not valid gzip: {type(exc).__name__}") from None
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def seal_segment(plain, enc, recipients, site, seq, binlog_file, prev, chain, plain_sha, level=6):
+    """H2: gzip the closed binary log file, then seal it (owner + drill key) with a header that says so. Returns the sealed file's SHA-256. The chain and the
+    checksums stay those of the PLAIN file, so the records, the chain check and the restore do not change."""
+    import gzip
+    import shutil
+
+    gz = enc + ".gz-tmp"
+    try:
+        with open(plain, "rb") as fi, gzip.open(gz, "wb", compresslevel=level) as fo:
+            shutil.copyfileobj(fi, fo, 1 << 20)
+        return L.seal_file(gz, enc, recipients, segment_context(site, seq, binlog_file, prev, chain, plain_sha, compression="gzip",
+                                                                plain_size=os.path.getsize(plain)))
+    finally:
+        if os.path.exists(gz):
+            os.remove(gz)
 
 
 def open_segment(src, dst, priv, row=None):
@@ -193,13 +245,20 @@ def open_segment(src, dst, priv, row=None):
         if row is not None and (int(row["seq"]) != ctx["seq"] or row["binlog_file"] != ctx["file"] or row["prev_chain"] != ctx["prev"] or row["chain"] != ctx["chain"]
                                 or row["plain_sha256"] != ctx["plain_sha256"]):
             raise L.IntegrityError("the segment is not the one recorded (swapped, renamed or forged)")
+        comp = ctx.get("compression")
+        if comp is not None:
+            if comp not in COMPRESSIONS:
+                raise L.IntegrityError("the segment uses a compression this version does not know")
+            gunzip_capped(part, part + ".plain", min(MAX_PLAIN, int(ctx.get("plain_size") or MAX_PLAIN)))
+            os.replace(part + ".plain", part)
         if L.sha256_file(part) != ctx["plain_sha256"]:
             raise L.IntegrityError("the opened segment does not match its checksum")
         os.replace(part, dst)
         return ctx
     finally:
-        if os.path.exists(part):
-            os.remove(part)
+        for p in (part, part + ".plain"):
+            if os.path.exists(p):
+                os.remove(p)
 
 
 def chain_problems(rows):

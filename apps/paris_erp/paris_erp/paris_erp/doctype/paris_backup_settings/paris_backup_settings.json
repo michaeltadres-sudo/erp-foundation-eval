@@ -36,6 +36,7 @@
   "binlog_enabled",
   "binlog_ship_minutes",
   "binlog_keep_days",
+  "files_sync_minutes",
   "replica_section",
   "replica_enabled",
   "replica_policy",
@@ -229,6 +230,12 @@
    "default": "14"
   },
   {
+   "fieldname": "files_sync_minutes",
+   "fieldtype": "Int",
+   "label": "Sync new attachments (receipt photos) every (minutes, 1-5; H2)",
+   "default": "1"
+  },
+  {
    "fieldname": "replica_section",
    "fieldtype": "Section Break",
    "label": "Standby server (B4, D-105/D-106/D-107)"
@@ -262,7 +269,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-12 18:00:00.000000",
+ "modified": "2026-12-13 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Backup Settings",

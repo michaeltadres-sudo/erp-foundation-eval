@@ -227,8 +227,9 @@ def _fetch(name, size, dst_dir, df):
     return dst, "server"
 
 
-def _upload(slot, t, row, enc):
-    """One segment to ONE location, verified there on its own (size, fetched back, SHA-256). The second location keeps its quota."""
+def _upload(slot, t, row, enc, dt=SEG, what="Binary log segment", key="binlog"):
+    """One sealed object (a binary log segment, or an H2 batch of files) to ONE location, verified there on its own (size, fetched back, SHA-256). The second location
+    keeps its quota: refused BEFORE the upload when it would pass it, and the early warning (80 %) after an upload that takes it there, as for a full backup copy (H2)."""
     field = f"t{slot}_status"
     try:
         if t == "down":
@@ -236,23 +237,29 @@ def _upload(slot, t, row, enc):
         if slot == 2:
             used, quota, _st = B.quota_report(t)
             if not L.quota_allows(used, cint(row.enc_size), quota):
-                raise RuntimeError("quota guard: this segment would pass the second location's quota: not uploaded")
+                raise RuntimeError(f"quota guard: this {what.split()[-1].lower()} ({round(cint(row.enc_size) / 10 ** 6, 1)} MB) would pass the second location's quota "
+                                   f"({round(used / 10 ** 6, 1)} of {round(quota / 10 ** 6, 1)} MB used): not uploaded")
         t.put(enc, row.object_name)
         if cint(t.size(row.object_name)) != cint(row.enc_size):
-            raise RuntimeError("the uploaded segment has a different size")
+            raise RuntimeError("the uploaded object has a different size")
         chk = enc + f".chk{slot}"
         try:
             t.get(row.object_name, chk)
             if L.sha256_file(chk) != row.enc_sha256:
-                raise RuntimeError("the uploaded segment does not match its checksum")
+                raise RuntimeError("the uploaded object does not match its checksum")
         finally:
             if os.path.exists(chk):
                 os.remove(chk)
-        frappe.db.set_value(SEG, row.name, {field: "Shipped", f"t{slot}_error": "", f"t{slot}_at": frappe.utils.now_datetime()}, update_modified=False)
+        frappe.db.set_value(dt, row.name, {field: "Shipped", f"t{slot}_error": "", f"t{slot}_at": frappe.utils.now_datetime()}, update_modified=False)
+        if slot == 2:
+            try:
+                B._quota_alert(t)
+            except Exception as exc:  # noqa: BLE001
+                frappe.log_error(title="PARIS binlog quota", message=safe(exc))
         return True
     except Exception as exc:  # noqa: BLE001
-        frappe.db.set_value(SEG, row.name, {field: "Failed", f"t{slot}_error": safe(exc, 300)}, update_modified=False)
-        B.alert(f"Binary log segment {row.seq} could not be put on backup location {slot}: {safe(exc, 160)}", detail=row.object_name, dedupe=f"binlog_copy{slot}_failed")
+        frappe.db.set_value(dt, row.name, {field: "Failed", f"t{slot}_error": safe(exc, 300)}, update_modified=False)
+        B.alert(f"{what} {row.seq} could not be put on backup location {slot}: {safe(exc, 160)}", detail=row.object_name, dedupe=f"{key}_copy{slot}_failed")
         return False
 
 
@@ -265,7 +272,7 @@ def _seal_and_record(path, name, s, prev, gap_before, origin):
     chain = BL.chain_next(prev_chain, seq, name, plain_sha)
     obj = BL.object_name(frappe.local.site, seq, name)
     enc = os.path.join(spool_dir(), obj)
-    enc_sha = L.seal_file(path, enc, B._recipients(s), BL.segment_context(frappe.local.site, seq, name, prev_chain, chain, plain_sha))
+    enc_sha = BL.seal_segment(path, enc, B._recipients(s), frappe.local.site, seq, name, prev_chain, chain, plain_sha)          # H2: gzip before sealing
     doc = _seg_write(frappe.get_doc({"doctype": SEG, "seq": seq, "binlog_file": name, "plain_size": len(data), "plain_sha256": plain_sha, "prev_chain": prev_chain,
                                      "chain": chain, "enc_size": os.path.getsize(enc), "enc_sha256": enc_sha, "object_name": obj, "first_ts": p["first_ts"],
                                      "last_ts": p["last_ts"], "txn_count": len(p["txns"]), "gap_before": 1 if gap_before else 0, "origin": origin,
@@ -275,20 +282,21 @@ def _seal_and_record(path, name, s, prev, gap_before, origin):
     return doc
 
 
-def _retry(s, tg):
-    """Upload what is still Pending / Failed on a location, from the spool."""
+def _retry(s, tg, dt=SEG, spool=None, what="Binary log segment", key="binlog"):
+    """Upload what is still Pending / Failed on a location, from the spool (binary log segments, or H2 batches of files)."""
+    spool = spool or spool_dir()
     for slot in sorted(tg):
-        for r in frappe.get_all(SEG, filters={f"t{slot}_status": ["in", ["Pending", "Failed"]]}, fields=["name", "seq", "object_name", "enc_size", "enc_sha256"],
+        for r in frappe.get_all(dt, filters={f"t{slot}_status": ["in", ["Pending", "Failed"]]}, fields=["name", "seq", "object_name", "enc_size", "enc_sha256"],
                                 order_by="seq asc", limit_page_length=500):
-            enc = os.path.join(spool_dir(), r.object_name)
+            enc = os.path.join(spool, r.object_name)
             if not os.path.exists(enc):
-                frappe.db.set_value(SEG, r.name, {f"t{slot}_status": "Failed", f"t{slot}_error": "the sealed segment is no longer in the spool"}, update_modified=False)
+                frappe.db.set_value(dt, r.name, {f"t{slot}_status": "Failed", f"t{slot}_error": "the sealed object is no longer in the spool"}, update_modified=False)
                 continue
-            if not _upload(slot, tg[slot], r, enc):
+            if not _upload(slot, tg[slot], r, enc, dt, what, key):
                 break                                   # keep the order; try again next minute
-    # a segment that is on every location in use leaves the spool
-    for r in frappe.get_all(SEG, filters={"t1_status": "Shipped", "t2_status": ["in", ["Shipped", "Not used"]]}, fields=["object_name"], limit_page_length=0):
-        p = os.path.join(spool_dir(), r.object_name)
+    # an object that is on every location in use leaves the spool
+    for r in frappe.get_all(dt, filters={"t1_status": "Shipped", "t2_status": ["in", ["Shipped", "Not used"]]}, fields=["object_name"], limit_page_length=0):
+        p = os.path.join(spool, r.object_name)
         if os.path.exists(p):
             os.remove(p)
 
@@ -494,6 +502,12 @@ def scheduled(now=None):
     if not (s["enabled"] and s["binlog_enabled"]):
         return
     check(deep=True)
+    try:
+        from paris_erp import filesync
+
+        filesync.check(deep=True)                           # H2: the attachments' sync, same deep check
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS file sync deep check", message=safe(exc))
     last = frappe.db.sql("select finished_at from `tabPARIS Backup Run` where kind = 'PITR Drill' and status = 'Success' order by finished_at desc limit 1")
     failed = frappe.db.sql("select 1 from `tabPARIS Backup Run` where kind = 'PITR Drill' and status = 'Failed' and finished_at > %s limit 1",
                            (frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-24),))
@@ -777,6 +791,25 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
             raise RuntimeError("the first segment is not the full backup's binary log")
         runner.replay(files, base.get("db") or frappe.conf.db_name, base["pos"], plan["stop"], tmp)
         runner.finish(parts, tmp)
+        # ---- H2: the attachments written after the full backup's files were taken, up to the same moment as the database (the binary log does not hold files)
+        from paris_erp import filesync
+
+        if runner.mode == "site":
+            froot = os.path.join(runner.bench, "sites", runner.site)
+        else:
+            froot = os.path.join(tmp, "files_root")
+            for part in ("public", "private"):
+                if part in parts:
+                    _extract_files(parts[part], os.path.join(froot, part))
+        if stop_gtid:
+            flimit = res.get("stop_ts")
+        elif target_ts is not None and not plan["partial"]:
+            flimit = target_ts
+        elif plan["partial"] and plan.get("until_ts") is not None:
+            flimit = int(plan["until_ts"]) + 1
+        else:
+            flimit = None                                    # the last available point: every synced file
+        res["files"] = filesync.restore_files(froot, base, slot, tg, priv, tmp, flimit)
         # ---- the checks (D-106): consistency of the restore, compared with the live data; documents before / after the restore time
         point = int(res["until_ts"] or base["at"])
         tz = frappe.utils.get_system_timezone()
@@ -788,6 +821,12 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
         crow.append(trez)
         if trez["result"] == "FAIL":
             verdict = "FAIL"
+        fc = files_check(runner.db, froot, frappe.get_site_path() if live_compare else None)
+        crow.append(fc)
+        if fc["result"] == "FAIL":
+            verdict = "FAIL"
+        elif fc["result"] == "WARN" and verdict == "PASS":
+            verdict = "WARN"
         res["consistency"] = {"verdict": verdict, "checks": crow}
         if live_compare and (target_ts is not None or stop_gtid):
             pp = presence(runner.db, BL.from_utc_ts(point, tz), cutoff)
@@ -862,6 +901,22 @@ def consistency(db, cutoff=None):
     return out
 
 
+def files_check(db, root, live_root=None):
+    """H2: every File row of the restored database `db` (a file of this site: /files/... or /private/files/...) must have its bytes under `root`, with the recorded
+    size. FAIL when the restore misses a file that the live site has (or there is no live site to compare with); WARN when the live site misses it too."""
+    from paris_erp import filesync_logic as FL
+
+    try:
+        rows = _qdb(db, "select name, file_url, file_size from `tabFile` where coalesce(is_folder, 0) = 0 and (file_url like %s or file_url like %s)",
+                    ("/files/%", "/private/files/%"))
+        miss = FL.missing(rows, root)
+        live = FL.missing([r for r in rows if r[0] in set(miss)], os.path.abspath(live_root)) if live_root else None
+        result, bad = FL.verdict(miss, live)
+        return {"check": "files", "result": result, "bad": bad[:200], "count": len(bad), "files": len(rows), "missing_live_too": len(live or [])}
+    except Exception as exc:  # noqa: BLE001
+        return {"check": "files", "result": "FAIL", "bad": [], "count": 0, "error": safe(exc, 160)}
+
+
 def treasury_compare(db, live_db, cutoff):
     """Cash and bank accounts: the balance from every GL row made before the cut-off (cancelled ones too: a cancellation adds rows, it never changes amounts) must be the
     same in the restore and in the live data."""
@@ -898,6 +953,8 @@ def _record(kind, res, run, slot):
     detail = {k: res.get(k) for k in ("target_ts", "stop_gtid", "until_ts", "base", "segments", "partial", "problem", "site", "mode", "stream_files", "presence")}
     detail["consistency"] = (res.get("consistency") or {}).get("verdict")
     detail["checks"] = [(c["check"], c["result"]) for c in (res.get("consistency") or {}).get("checks", [])]
+    f = res.get("files") or {}
+    detail["files"] = {"restored": f.get("count"), "batches": (f.get("batches") or [])[:50], "problems": (f.get("problems") or [])[:5]}
     B._finish(run, "Success" if ok else "Failed", backup_name=res.get("base"), target_slot=slot, detail=json.dumps(detail, default=str)[:4000],
               error="" if ok else safe("; ".join(res.get("presence") or []) or "consistency " + cstr(detail["consistency"]), 500))
     return ok
@@ -1046,4 +1103,10 @@ def status_block():
     out["chain_problems"] = BL.chain_problems(rows)[:5]
     d = frappe.db.sql("select finished_at, status from `tabPARIS Backup Run` where kind = 'PITR Drill' and status in ('Success','Failed') order by finished_at desc limit 1")
     out["last_drill"] = {"at": d[0][0], "result": "PASS" if d[0][1] == "Success" else "FAIL"} if d else None
+    try:
+        from paris_erp import filesync
+
+        out["files"] = filesync.status_block()              # H2
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS file sync status", message=safe(exc))
     return out
