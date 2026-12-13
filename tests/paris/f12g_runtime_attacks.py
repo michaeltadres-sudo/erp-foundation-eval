@@ -39,6 +39,7 @@ TAG = secrets.token_hex(3)
 PW = {}
 TODAY = None
 HTTP = {}
+CASH = {}
 
 
 def _out(name, ok, detail=""):
@@ -265,7 +266,8 @@ def shown(r, markers):
 
 
 def record_http(w, **kw):
-    args = {"expense_date": str(TODAY), "note": f"TEST F12G {TAG}"}
+    # the branch's cash account of this run: a branch with the POS Profiles of other runs has several, and the expense names the one it is paid from
+    args = {"expense_date": str(TODAY), "note": f"TEST F12G {TAG}", "cash_account": CASH.get(kw.get("branch"))}
     args.update(kw)
     return w.post("/api/method/paris_erp.expenses.record", **args)
 
@@ -313,6 +315,7 @@ def run():
                    or frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Asset"}, pluck="name", order_by="lft desc", limit=1))
     exp_parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Expense"}, pluck="name", order_by="lft desc", limit=1)
     CASH_A, CASH_B = make_account("Cash A", cash_parent[0], "Cash"), make_account("Cash B", cash_parent[0], "Cash")
+    CASH.update({wa: CASH_A, wb: CASH_B})
     EXP1 = make_account("Branch costs", exp_parent[0])
     U = {"acc": make_user("acc", ["Accounts Manager"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "owner_t": make_user("ownr", ["System Manager"])}
@@ -591,8 +594,9 @@ def _main(U, OW, wa, wb, cust, CASH_A, EXP1, had_owner, left, rules):
         fresh()
         return r.status_code == 200 and get(CR["name"], "status") == "Withdrawn", _short(r)
     check("c3_http_granted_cashier_withdraws_his_own", granted_withdraw)
-    r_screen = C.get(f"/api/resource/{DT}/{PA}")
-    _info(f"c3 the desk screen for the granted cashier (known limit, docs/features/F12.md): GET /api/resource/{DT}/<his branch expense> -> {r_screen.status_code}")
+    # evidence of the limit left to Michael (docs/features/F12.md): the PARIS Branch Expense screen itself still needs one of the doctype's roles
+    check("c3_known_limit_granted_cashier_desk_screen_still_refused_by_the_role_table", lambda: (lambda r: (r.status_code == 403, _short(r)[:120]))(
+        C.get(f"/api/resource/{DT}/{PA}")))
     block = owner_rule(OWN, U["mgr_a"], "EXP-REPORT", "Block")
     rules.append(block)
     fresh()
