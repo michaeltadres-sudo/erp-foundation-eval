@@ -155,6 +155,33 @@ def expense_permission(doc, ptype=None, user=None, **kwargs):
     return allowed(user, "EXP-VIEW", doc.get("branch"))
 
 
+def has_permission(action, branch=None, doc=None):
+    """The permission gate of the expense methods (D-097, V12 claim 3): the person's PARIS rule decides, not the DocType's role table, which only
+    knows the default roles (so the owner's Grant to a person without them, a cashier for instance, never worked). With a document: may this
+    person view it (EXP-VIEW, exactly as the has_permission hook decides). With a branch: may he do the action there (branch isolation stays fixed).
+    Without either: does he hold the action for at least one branch (the method then checks the branch itself)."""
+    user = frappe.session.user
+    if doc is not None:
+        if not allowed(user, "EXP-VIEW", doc.get("branch")):
+            _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT["EXP-VIEW"])))
+        return True
+    if _fixed_out(user):
+        _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT[action])))
+    if _owner_view(user):
+        return True
+    if branch:
+        if B.is_restricted(user) and branch not in B.user_branches(user):
+            _refuse("NOT_YOUR_BRANCH", _("An expense of another branch."))
+        if not allowed(user, action, branch):
+            _require(action, branch=branch)
+        return True
+    branches = _visible_branches(user, action)
+    if branches is None or branches:
+        return True
+    _require(action)            # Ask / Block: the owner's own answer (logged; Ask alerts him)
+    _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT[action])))
+
+
 def _can_view(user, name):
     branch = frappe.db.get_value(DT, name, "branch")
     return branch is not None and allowed(user, "EXP-VIEW", branch)
@@ -248,13 +275,20 @@ def _check_receipt(doc, user):
         _refuse("RECEIPT_PRIVATE", _("The receipt photo must be a private file."), frappe.ValidationError)
     if not L.receipt_type_ok(url):
         _refuse("RECEIPT_TYPE", _("The receipt must be a photo (jpg, png, webp, heic)."), frappe.ValidationError)
-    rows = frappe.get_all("File", filters={"file_url": url}, fields=["name", "owner", "is_private", "attached_to_doctype", "attached_to_name"])
-    if not rows:
+    names = frappe.get_all("File", filters={"file_url": url}, pluck="name", order_by="name asc")
+    if not names:
         _refuse("RECEIPT_REQUIRED", _("The receipt photo was not found: upload it again."), frappe.ValidationError)
-    used = frappe.db.get_value(DT, {"receipt": url}, "name") or _expenses_of_url(url)
+    # V12 claim 1: two expenses recorded at the same moment with the same photo. The photo's File rows are locked (by their primary key, in a
+    # fixed order: no other row is locked) until this expense is committed, and read again under the lock: a locking read sees what the other
+    # request committed, not this transaction's snapshot. The second request waits here, then finds the rows attached to the first expense.
+    rows = frappe.db.sql("""select `name`, `owner`, `is_private`, `attached_to_doctype`, `attached_to_name` from `tabFile`
+                            where `name` in %(n)s order by `name` for update""", {"n": tuple(names)}, as_dict=True)
+    temp = cstr(doc.get("__temporary_name"))
+    taken = [r.attached_to_name for r in rows if r.attached_to_doctype == DT and r.attached_to_name and r.attached_to_name != temp
+             and frappe.db.sql("select `name` from `tabPARIS Branch Expense` where `name` = %(n)s lock in share mode", {"n": r.attached_to_name})]
+    used = taken or frappe.db.get_value(DT, {"receipt": url}, "name") or _expenses_of_url(url)
     if used:
         _refuse("RECEIPT_USED", _("This receipt photo belongs to another expense."), frappe.ValidationError)
-    temp = cstr(doc.get("__temporary_name"))
     for r in rows:
         mine = same_user(r.owner, user) and cint(r.is_private)
         free = not r.attached_to_doctype or (r.attached_to_doctype == DT and (r.attached_to_name == temp or not frappe.db.exists(DT, r.attached_to_name)))
@@ -385,7 +419,7 @@ def record(branch: str, category: str, amount: float, receipt: str | None = None
     owner's limit; otherwise it waits for the owner."""
     if not _owner_view(frappe.session.user):
         _require("EXP-RECORD", branch=branch)          # the owner's rule first, with its own answer (D-097)
-    frappe.has_permission(DT, "create", throw=True)
+    has_permission("EXP-RECORD", branch=branch)        # the PARIS rule, not the role table (D-097); _validate_new checks the rest
     doc = frappe.get_doc({"doctype": DT, "branch": branch, "category": category, "amount": amount, "receipt": receipt, "expense_date": expense_date or None,
                           "cash_account": cash_account or None, "note": note})
     doc.flags.ignore_permissions = True
@@ -443,7 +477,7 @@ def approve(name: str, note: str | None = None):
     if not owner and same_user(doc.recorded_by, user):
         _refuse("FOUR_EYES", _("The person who recorded an expense does not approve it."))
     _owner_session(f"approval of branch expense {doc.name}")
-    frappe.has_permission(DT, "read", doc=doc, throw=True)
+    has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     _post(doc, "Owner" if owner else "Granted", user)
     return _answer(doc.name)
 
@@ -459,7 +493,7 @@ def reject(name: str, reason: str | None = None):
     _require("EXP-APPROVE", branch=doc.branch, name=doc.name, what=_("Rejecting branch expense {0}").format(doc.name))
     reason = _reason(reason)
     _owner_session(f"rejection of branch expense {doc.name}")
-    frappe.has_permission(DT, "read", doc=doc, throw=True)
+    has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     _set(doc, status="Rejected", closed_by=user, closed_on=now_datetime(), closed_reason=reason)
     audit_log.log("expense_rejected", DT, doc.name, reason=reason, branch=doc.branch, details={"amount": flt(doc.amount), "category": doc.category})
     if doc.recorded_by and doc.recorded_by != user:
@@ -480,7 +514,7 @@ def withdraw(name: str, reason: str | None = None):
         _refuse("NOT_ALLOWED", _("Only the person who recorded an expense withdraws it."))
     _move_check(doc, "Withdrawn")
     reason = _reason(reason)
-    frappe.has_permission(DT, "read", doc=doc, throw=True)
+    has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     _set(doc, status="Withdrawn", closed_by=user, closed_on=now_datetime(), closed_reason=reason)
     audit_log.log("expense_withdrawn", DT, doc.name, reason=reason, branch=doc.branch, details={"amount": flt(doc.amount), "category": doc.category})
     return _answer(doc.name)
@@ -501,7 +535,7 @@ def cancel(name: str, reason: str | None = None):
         _refuse("FOUR_EYES", _("The person who recorded an expense does not cancel it."))
     reason = _reason(reason)
     _owner_session(f"cancel of branch expense {doc.name}", step_up=True)
-    frappe.has_permission(DT, "read", doc=doc, throw=True)
+    has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     rev = _journal(doc, getdate(clock.today()), reverse=True, remark=f"cancelled: {reason}")
     _set(doc, status="Cancelled", reverse_journal=rev, closed_by=user, closed_on=now_datetime(), closed_reason=reason)
     audit_log.log("expense_cancelled", DT, doc.name, reason=reason, branch=doc.branch,
@@ -612,7 +646,7 @@ def monthly_report(month: str | None = None, branch: str | None = None):
         _refuse("NOT_ALLOWED", _("The monthly branch expenses report: not open to you."))
     if blind.owner_only_figures(user):
         blind._closed(_("The monthly branch expenses of the whole chain"))
-    frappe.has_permission(DT, "read", throw=True)
+    has_permission("EXP-REPORT", branch=branch)
     try:
         y, m = L.parse_month(month) if month else L.month_of(getdate(clock.today()))
     except (TypeError, ValueError):
@@ -689,6 +723,13 @@ def q_file(user=None, doctype=None):
                 f"(select `tabPARIS Branch Expense`.`name` from `tabPARIS Branch Expense` where {own}))")
     else:
         mine = ""
+    # V12 claim 2: a File row that is not attached to the expense (unattached, attached elsewhere) but points at its receipt (same file name, any
+    # case: as _expenses_of_url and file_permission match it) is listed only to who may view that expense
+    if own:
+        others = "" if own == "1=0" else f" and not ({own})"
+        mine = " and ".join(x for x in (mine, (
+            "lower(substring_index(ifnull(`tabFile`.`file_url`, ''), '/', -1)) not in (select lower(substring_index(`tabPARIS Branch Expense`.`receipt`, '/', -1)) "
+            f"from `tabPARIS Branch Expense` where ifnull(`tabPARIS Branch Expense`.`receipt`, '') != ''{others})")) if x)
     return " and ".join(f"({x})" for x in (base, mine) if x)
 
 
