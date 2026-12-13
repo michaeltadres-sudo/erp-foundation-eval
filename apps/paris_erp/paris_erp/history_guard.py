@@ -5,6 +5,9 @@ Invoice read an invoice's history and a deleted invoice draft in full (run 49168
 The rule: a Version / Deleted Document row is readable only by a user who may read the doctype it records; for a Version row of a
 document that still exists, only by a user who may read that document (branch rules included). The designated owner reads them all.
 Administrator reads every doctype, so nothing changes for him. A row with no recorded doctype records nothing and stays as it is.
+
+Named history_guard (not version_guard) because paris-f-version-guard (DVG, D-098) adds its own version_guard.py: both register their hooks by
+appending, so after a merge Frappe applies both (query conditions joined by AND, either has_permission hook refuses).
 """
 import frappe
 
