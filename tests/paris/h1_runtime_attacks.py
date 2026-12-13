@@ -186,6 +186,17 @@ def shown(r, markers):
     return r.status_code == 200 and any(m and m in (r.text or "") for m in markers), _short(r)
 
 
+def _why(r):
+    """The server's reason for a refusal, for the detail of a failed positive control."""
+    try:
+        j = r.json()
+    except ValueError:
+        return ""
+    if not isinstance(j, dict):
+        return ""
+    return (str(j.get("exception") or "")[:160] + " " + str(j.get("_server_messages") or "")[:200]).strip()
+
+
 def shown_any(fn, sessions, markers):
     """Positive control: at least one of the users who may read the document gets it through this route (so the route works)."""
     seen = []
@@ -196,7 +207,7 @@ def shown_any(fn, sessions, markers):
         ok, d = (pdf_allowed(r) if markers is None else shown(r, markers))
         if ok:
             return True, f"{k}: {d}"
-        seen.append(f"{k}: {d[:70]}")
+        seen.append(f"{k}: {d[:70]} {_why(r)}")
     return False, " | ".join(seen)
 
 
@@ -612,7 +623,18 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                                                                                                     filters=[["name", "=", D["IP_SELL"]]]), ["8800.11"]))
         check("item_price_buying_list_cost_reader_positive_control", lambda: shown_any(lambda w: w.get("/api/resource/Item Price", fields=["name", "price_list_rate"],
                                                                                                          filters=[["name", "=", D["IP_BUY"]]]),
-                                                                                    [("ctl", W["ctl"]), ("buyer", W["buyer"]), ("owner", OWN)], ["3391.73"]))
+                                                                                    [("ctl", W["ctl"]), ("buyer", W["buyer"]), ("accm", W["accm"]), ("owner", OWN)],
+                                                                                    ["3391.73"]))
+        def ip_readers():
+            out = []
+            for k in ("ctl", "buyer", "accm", "sysmgr"):
+                frappe.set_user(U[k])
+                try:
+                    out.append(f"{k}:read={int(bool(frappe.has_permission('Item Price', 'read')))}")
+                finally:
+                    frappe.set_user("Administrator")
+            return True, "INFO in-process Item Price read " + " ".join(out)
+        check("observe_item_price_readers", ip_readers)
     for who in (BR if PART == "core" else ()):
         check(f"item_valuation_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item/{ITEM}"), ["1357.91", "3391.73", "4471.17"], empty=False))
         def no_cost_keys(r):
@@ -690,7 +712,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             check(f"r1_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden(fn(W["sysmgr"]), vm))
             if OWN is not None:
                 check(f"r1_{rk}_owner_positive_control", lambda fn=fn: shown(fn(OWN), vm))
-        vname = frappe.db.get_value("Version", {"ref_doctype": SI, "docname": D["SI_B"]}, "name")
+        vname = frappe.db.get_value("Version", {"ref_doctype": SI, "docname": D["SI_B"], "data": ["like", f"%H1SIB{TAG}%"]}, "name")
         dname = frappe.db.get_value("Deleted Document", {"deleted_doctype": SI, "deleted_name": D.get("SI_DEL") or "-"}, "name")
         for label, dt, nm in (("version", "Version", vname), ("deleted", "Deleted Document", dname)):
             for rk, fn in (("resource_document", lambda w, dt=dt, nm=nm: w.get(f"/api/resource/{dt}/{nm}")),
