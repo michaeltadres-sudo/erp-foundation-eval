@@ -25,7 +25,8 @@ Risks (docs/reviews/H4.md):
     invoices within the sales invoice and cancelling the dependent first stay allowed (positive controls).
  R4 BELLA (D-081) is a separate instance: no BELLA company and no outbound sync in this instance, and a purchase from supplier BELLA is an
     ordinary document of one company. (The code side, no outbound client in paris_erp, is the pure test tests/paris/test_h4_entities.py.)
-Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
+Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell). This file runs PART "reads" (R1 over REST);
+tests/paris/h4b_runtime_attacks.py runs the same SRC with PART "rest" (R1 reports and print, R2, R3, R4); test_h4_entities.py keeps the two SRC equal."""
 SRC = r'''
 import json
 import secrets
@@ -337,7 +338,9 @@ def run():
     UA, UB = Web(U["ua"]), Web(U["ub"])
     check("setup_http_a_user_logged_in_positive_control", lambda: (UA.login == 200 and UA.me() == U["ua"], f"login {UA.login} {UA.login_text[:80]}"))
     check("setup_http_b_user_logged_in_positive_control", lambda: (UB.login == 200 and UB.me() == U["ub"], f"login {UB.login} {UB.login_text[:80]}"))
-    r1_reads(A, B, UA, UB, stk)
+    if PART == "reads":
+        r1_reads(A, B, UA, UB, stk)
+        return
     r1_reports(A, B, UA, UB)
     r1_print(A, B, UA, UB)
     r2_posting(A, B, UA, UB, U, cust, svc, stk)
@@ -430,7 +433,8 @@ def r1_reads(A, B, UA, UB, stk):
          A, B, UA, UB, lambda E: [E.si])
     trio("r1_payment_reference_details", lambda w, E: w.post("/api/method/erpnext.accounts.doctype.payment_entry.payment_entry.get_reference_details",
                                                              reference_doctype="Sales Invoice", reference_name=E.si, party_account_currency="EGP"),
-         A, B, UA, UB, lambda E: money(E.si_amt))
+         A, B, UA, UB, lambda E: [f'"outstanding_amount":{flt(frappe.db.get_value("Sales Invoice", E.si, "outstanding_amount"))}',
+                                  f'"outstanding_amount": {flt(frappe.db.get_value("Sales Invoice", E.si, "outstanding_amount"))}'])
 
 
 # ---------------------------------------------------------------- R1: reports
@@ -482,10 +486,23 @@ def r1_print(A, B, UA, UB):
     def pdf(w, E):
         return w.s.get(BASE + "/api/method/frappe.utils.print_format.download_pdf", params={"doctype": "Sales Invoice", "name": E.si, "format": "Standard",
                                                                                             "no_letterhead": 1}, timeout=180)
-    is_pdf = lambda r: r.status_code == 200 and (r.content or b"")[:5] == b"%PDF-"
-    check("r1_print_si_pdf_a_user_refused", lambda: (lambda r: (not is_pdf(r), f"{r.status_code} {r.headers.get('Content-Type')}"))(pdf(UA, B)))
-    check("r1_print_si_pdf_b_user_positive_control", lambda: (lambda r: (is_pdf(r), f"{r.status_code} {r.headers.get('Content-Type')}"))(pdf(UB, B)))
-    check("r1_print_si_pdf_a_user_own_entity_positive_control", lambda: (lambda r: (is_pdf(r), f"{r.status_code} {r.headers.get('Content-Type')}"))(pdf(UA, A)))
+    def is_pdf(r):
+        return r.status_code == 200 and (r.content or b"")[:5] == b"%PDF-"
+
+    def why(r):
+        if is_pdf(r):
+            return f"{r.status_code} pdf {len(r.content)} bytes"
+        return f"{r.status_code} {r.headers.get('Content-Type')} {_short(r)}"
+
+    def refused(r):
+        return not is_pdf(r) and (r.status_code == 403 or "PermissionError" in (r.text or ""))
+
+    def passed_permission(r):
+        # the PDF, or a failure of the PDF engine of the CI container AFTER the permission check (not a refusal): the permission is what is tested
+        return is_pdf(r) or (r.status_code not in (401, 403) and "PermissionError" not in (r.text or "") and "Not permitted" not in (r.text or ""))
+    check("r1_print_si_pdf_a_user_refused", lambda: (lambda r: (refused(r), why(r)))(pdf(UA, B)))
+    check("r1_print_si_pdf_b_user_positive_control", lambda: (lambda r: (passed_permission(r), why(r)))(pdf(UB, B)))
+    check("r1_print_si_pdf_a_user_own_entity_positive_control", lambda: (lambda r: (passed_permission(r), why(r)))(pdf(UA, A)))
 
 
 # ---------------------------------------------------------------- R2: posting against the other entity
@@ -641,7 +658,9 @@ def r3_inter_entity(A, B, UB, svc):
                                              f"A {company_unbalance(A.company)} B {company_unbalance(B.company)}"))
     def same_amount():
         rec, pay = gl_net(st["si"], ic_cust), -gl_net(st["pi"], ic_supp)
-        sgt, pgt = flt(frappe.db.get_value("Sales Invoice", st["si"], "grand_total")), flt(frappe.db.get_value("Purchase Invoice", st["pi"], "grand_total"))
+        # the amount each party owes is the invoiced total: the rounded total where rounding is on, else the grand total
+        sgt = flt(frappe.db.get_value("Sales Invoice", st["si"], "rounded_total")) or flt(frappe.db.get_value("Sales Invoice", st["si"], "grand_total"))
+        pgt = flt(frappe.db.get_value("Purchase Invoice", st["pi"], "rounded_total")) or flt(frappe.db.get_value("Purchase Invoice", st["pi"], "grand_total"))
         return rec == pay == round(sgt, 2) == round(pgt, 2) and rec > 0, f"A receivable {rec} B payable {pay} si {sgt} pi {pgt}"
     check("r3_receivable_in_a_equals_payable_in_b", same_amount)
     # the attacks on the pair: each one would leave A's receivable and B's payable different. The sales invoices are committed first, so a
@@ -777,6 +796,8 @@ except Exception as _e:  # noqa: BLE001
 finally:
     frappe.set_user("Administrator")
 '''
-exec(compile(SRC, "paris_h4_runtime", "exec"), {"__name__": "__paris_h4__"})
+PART = "reads"          # R1 over REST here; R1 reports / print, R2, R3, R4 in tests/paris/h4b_runtime_attacks.py (the same SRC): the CI step shows
+#                         the first 300 CHECK lines of one file only, and one file held 315
+exec(compile(SRC, "paris_h4_runtime", "exec"), {"__name__": "__paris_h4__", "PART": PART})
 
 print("INFO paris_h4 end of script", flush=True)

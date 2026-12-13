@@ -74,3 +74,15 @@ def test_d081_no_bella_link_in_paris_erp():
             if hits := bella_links(p.read_text(encoding="utf-8", errors="ignore")):
                 bad[str(p.relative_to(ROOT))] = len(hits)
     assert not bad, f"D-081: BELLA belongs to its own instance; PARIS code names it: {bad}"
+
+
+def _src(name):
+    text = (ROOT / "tests/paris" / name).read_text()
+    return text[text.index("SRC = r'''"):text.rindex("'''")]
+
+
+def test_h4_runtime_halves_run_one_script():
+    """h4_runtime_attacks.py (PART reads) and h4b_runtime_attacks.py (PART rest) are one script split for the CI's 300-line view: same SRC."""
+    assert _src("h4_runtime_attacks.py") == _src("h4b_runtime_attacks.py")
+    assert 'PART = "reads"' in (ROOT / "tests/paris/h4_runtime_attacks.py").read_text()
+    assert 'PART = "rest"' in (ROOT / "tests/paris/h4b_runtime_attacks.py").read_text()
