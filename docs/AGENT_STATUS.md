@@ -27,5 +27,29 @@ Left
 Not tested
 - The desk page in a browser (static check only: method names, RTL).
 - The 09:00 scheduler job itself (run_alerts is tested directly).
-- Real HTTP requests through before_request / after_auth (the route guard is tested by calling refuse_request).
-- Concurrent double confirmation from two sessions (guarded by a row lock; tested sequentially only).
+- Real HTTP requests through before_request / after_auth (the route guard is tested by calling refuse_request). [V25: now tested over real
+  HTTP for a non-owner System Manager, see below; Administrator over HTTP still not.]
+- Concurrent double confirmation from two sessions (guarded by a row lock; tested sequentially only). [V25: now tested with two HTTP sessions.]
+
+## V25 — Gemini's second-opinion review of F25 (13 Dec), each claim proven or disproven by real tests
+
+Done
+- `tests/paris/f25g_runtime_attacks.py` (85 checks) over **real HTTP** to the site's gunicorn (password login per user), written first
+  (red run 49158286750 on 7671cd2). Results and check names: `docs/reviews/V25_gemini_claims.md`.
+- Claim 1 (D-036 leak through HTTP routes, handover and its Journal Entry / GL rows): DISPROVEN, no change.
+- Claim 2 (difference is a silent loss): DISPROVEN (books balanced, difference on the document, owner sees it, logged, desk + WhatsApp Pending).
+- Claim 3: two sessions confirming at once DISPROVEN (one confirmation, one Journal Entry); two sends over the branch cash PROVEN, fixed
+  (dd5a90f): `OVER_BRANCH_CASH` under a lock of the cash account.
+- Claim 4: `pending_list(branch=None)` was already right; `pending_list(branch=<other>)` gave an empty list: PROVEN, fixed (dd5a90f):
+  refused `NOT_YOUR_BRANCH`.
+- f25 runtime setup funds the branch cash with a TEST entry (ec18e80, D-072: setup only, no check changed), because the CI branch cash book is 0.
+- CI green on ec18e80: paris-features 49159666201 (f25 110/110, f25g 85/85, unit PASS), paris-erp 49160570274, paris-pos-api 49160572301.
+
+Left
+- Michael: is a send limit by the **book** cash what he wants (open-shift sales are not in the books until the shift closes; the limit could
+  also be an owner alert instead of a refusal)? Someone allowed to send can narrow the book balance down by trying amounts (each try logged).
+- Owner decision D-014 (unchanged): where a confirmed shortage is booked.
+
+Not tested
+- The desk page in a browser; Administrator over real HTTP (route guard tested by direct call in f25).
+- Concurrency on more than one backend server (CI: one container, gunicorn workers and threads).
