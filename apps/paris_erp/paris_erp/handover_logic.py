@@ -56,6 +56,18 @@ def amount(v):
     return round(x, 2)
 
 
+def over_cash(book, pending, amount):
+    """V25 (claim 3): a new handover may not take more than the branch cash the books show, less what is already handed over and still
+    pending: True when pending + amount exceeds the book balance (a balance at or below zero takes nothing)."""
+    try:
+        b, p, a = float(book or 0), float(pending or 0), float(amount or 0)
+    except (TypeError, ValueError):
+        return True
+    if any(math.isnan(x) or math.isinf(x) for x in (b, p, a)):
+        return True
+    return round(p + a, 2) > round(b, 2) + TOL
+
+
 def outcome(sent, counted):
     """(status, difference) of a confirmation: difference = sent - counted, rounded to the piastre."""
     diff = round(float(sent) - float(counted), 2)

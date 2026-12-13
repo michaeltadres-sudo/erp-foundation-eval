@@ -318,6 +318,7 @@ def send(branch: str, amount, to_kind: str, to_user: str, to_account: str | None
     to_user = _check_receiver(user, to_user, to_kind, branch)
     cash = _branch_cash(branch, company, cstr(from_account).strip() or None)
     acc = _receiving_account(to_kind, company, cstr(to_account).strip() or None, cash)
+    _branch_cash_left(cash, value, branch, user)
     doc = frappe.get_doc({"doctype": DT, "branch": branch, "company": company, "from_account": cash, "from_user": user, "sent_on": now_datetime(),
                           "to_kind": to_kind, "to_user": to_user, "to_account": acc, "amount": value, "note": cstr(note).strip()[:500] or None,
                           "status": "Pending"})
@@ -330,6 +331,25 @@ def send(branch: str, amount, to_kind: str, to_user: str, to_account: str | None
                   details={"amount": value, "to_kind": to_kind, "to_user": to_user, "from_account": cash, "to_account": acc})
     _notify(to_user, f"تسليم نقدية ينتظر تأكيدك: {doc.name} من {branch} - {value:,.2f}", doc.name)
     return {"name": doc.name, "status": doc.status}
+
+
+def _branch_cash_left(cash, value, branch, user):
+    """V25 (claim 3): the handovers of a cash account still pending, with this one, never exceed the cash its books show. One send per
+    cash account at a time (the account row is locked until the send commits), and every figure is read with a locking read, so it is
+    the latest committed one: two sends at the same moment cannot both pass. The refusal shows no balance (D-035) and is logged."""
+    frappe.db.sql("select `name` from `tabAccount` where `name` = %(a)s for update", {"a": cash})
+    pending = frappe.db.sql("select coalesce(sum(`amount`), 0) from `tabPARIS Cash Handover` where `from_account` = %(a)s and `status` = 'Pending' "
+                            "for update", {"a": cash})[0][0]
+    book = frappe.db.sql("select coalesce(sum(`debit`), 0) - coalesce(sum(`credit`), 0) from `tabGL Entry` where `account` = %(a)s and `is_cancelled` = 0 "
+                         "and `posting_date` <= %(d)s lock in share mode", {"a": cash, "d": clock.today()})[0][0]
+    if not H.over_cash(book, pending, value):
+        return
+    from paris_erp import audit_log
+
+    audit_log.defer("handover_over_cash", DT, None, reason="more than the branch cash", branch=branch,
+                    details={"user": user, "amount": value, "from_account": cash})
+    _deny(_("This handover, with those of {0} still waiting for confirmation, is more than the cash the books show for it: "
+            "record the cash first, or wait for the pending handovers to be confirmed.").format(cash), "OVER_BRANCH_CASH")
 
 
 def _lock(name):
@@ -521,7 +541,10 @@ def pending_list(branch: str | None = None):
     user = frappe.session.user
     _not_blind(user, "The unconfirmed cash handovers")
     frappe.has_permission(DT, "read", throw=True)
-    has_permission("HO-VIEW", branch=cstr(branch) or None)
+    branch = cstr(branch).strip() or None
+    if branch and B.is_restricted(user) and not _owner_view(user) and branch not in B.user_branches(user):       # V25 claim 4: refused, not an empty list
+        _deny(_("The handovers of another branch."), "NOT_YOUR_BRANCH")
+    has_permission("HO-VIEW", branch=branch)
     filters = {"status": "Pending"}
     if B.is_restricted(user):
         mine = [b for b in B.user_branches(user) if _allowed("HO-VIEW", user, b)]
