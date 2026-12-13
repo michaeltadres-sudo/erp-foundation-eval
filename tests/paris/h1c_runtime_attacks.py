@@ -320,7 +320,7 @@ def run():
          "cashB": make_user("cashb", ["PARIS Cashier"]), "mgrB": make_user("mgrb", ["PARIS Branch Manager", "PARIS Cashier"]),
          "sysmgr": make_user("sys", ["System Manager"]), "accm": make_user("accm", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]),
          "ctl": make_user("ctl", ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager"]),
-         "buyer": make_user("buyer", ["Item Manager", "Purchase User", "Purchase Manager", "Stock User", "Sales User"]),
+         "buyer": make_user("buyer", ["Item Manager", "Purchase User", "Purchase Manager", "Stock User", "Sales User", "Purchase Master Manager"]),
          "owner_t": make_user("ownr", ["System Manager"])}
     PA = make_profile("A", wa, [U["cashA"], U["mgrA"]], walkin)
     PB = make_profile("B", wb, [U["cashB"], U["mgrB"]], walkin)
@@ -630,6 +630,9 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         # No back-office user reads Item Price on this site (observe_item_price_readers): the route is proven by the selling positive controls above,
         # and the buying row is proven to exist, so the refusals are not empty by accident
         check("item_price_buying_row_exists_positive_control", lambda: (bool(frappe.db.get_value("Item Price", D["IP_BUY"], "buying")), D["IP_BUY"]))
+        # a buyer with ERPNext's Purchase Master Manager role (the role that reads Item Price here) and a PUR-VIEW role reads the buying row over HTTP
+        check("item_price_buying_list_buyer_positive_control", lambda: shown(W["buyer"].get("/api/resource/Item Price", fields=["name", "price_list_rate"],
+                                                                                              filters=[["name", "=", D["IP_BUY"]]]), ["3391.73"]))
         def ip_readers():
             out = []
             for k in ("ctl", "buyer", "accm", "sysmgr"):
