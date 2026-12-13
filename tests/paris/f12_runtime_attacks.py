@@ -488,8 +488,9 @@ def run():
         check("grant_never_opens_another_branch", lambda: refused(lambda: rec(U["mgr_b"], branch=wa, category=NONE, amount=15)))
         rules.append(owner_rule(OWNER, U["cashier"], "EXP-RECORD", "Grant", branch=wa))
         frappe.db.commit()
-        # known limit (docs/features/F12.md): a grant does not give a person without one of the doctype's roles the expense screen itself
-        check("grant_to_role_less_cashier_still_refused", lambda: refused(lambda: rec(U["cashier"], branch=wa, category=NONE, amount=15)))
+        # D-097 (V12 claim 3, D-072): the owner's grant works for a person without the expense roles; branch isolation stays fixed
+        check("grant_to_role_less_cashier_records_own_branch_d097", lambda: rec(U["cashier"], branch=wa, category=NONE, amount=15)["status"] == "Pending Approval")
+        check("grant_to_role_less_cashier_other_branch_still_refused", lambda: refused(lambda: rec(U["cashier"], branch=wb, category=NONE, amount=15)))
         frappe.db.rollback()
         check("rule_by_accountant_refused", lambda: refused(lambda: owner_rule(U["acc"], U["mgr_a"], "EXP-APPROVE", "Grant")))
         check("rule_by_non_owner_system_manager_refused", lambda: refused(lambda: owner_rule(U["sysmgr"], U["mgr_a"], "EXP-APPROVE", "Grant"), "OWNER_ONLY"))

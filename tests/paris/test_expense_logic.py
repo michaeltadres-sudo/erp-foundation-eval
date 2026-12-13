@@ -227,3 +227,24 @@ def test_actions_named():
     src = (PKG / "expenses.py").read_text(encoding="utf-8")
     for a in ("EXP-VIEW", "EXP-RECORD", "EXP-APPROVE", "EXP-CANCEL", "EXP-REPORT"):
         assert f'"{a}"' in src, a
+
+
+# ---------------------------------------------------------------- V12 (Gemini's second opinion, claim 5): double-encoded traversal and the limit
+@pytest.mark.parametrize("url,path", [
+    ("/files/%252e%252e/private/files/r-1.png", "/private/files/r-1.png"),            # double-encoded dot segments, from the public folder
+    ("/files/%2e%2e/private/files/r-1.png", "/private/files/r-1.png"),
+    ("/files/%25252e%25252e/private/files/r-1.png", "/private/files/r-1.png"),        # three times
+    ("/private/files/x/%252E%252E/R-1.png", "/private/files/r-1.png"),
+    ("/files/%252e%252e%252fprivate%252ffiles%252fr-1.png", "/private/files/r-1.png"),  # double-encoded slashes too
+    ("/private/files/%252e%252e/%252e%252e/private/files/r-1.png", "/private/files/r-1.png"),
+    ("/private/files/%252e%252e/%252e%252e/%252e%252e/etc/passwd", "/etc/passwd"),     # out of the files folders: not a file path at all
+])
+def test_double_encoded_traversal_is_resolved(url, path):
+    assert L.norm_file_path(url) == path
+    assert L.file_basename(url) == path.rsplit("/", 1)[-1]
+    assert L.is_file_path(L.norm_file_path(url)) is (path != "/etc/passwd")
+
+
+@pytest.mark.parametrize("amount,want", [("500.00", True), ("500.004", True), ("500.01", False), ("500.006", False), ("499.99", True)])
+def test_exactly_the_auto_approve_limit(amount, want):
+    assert L.auto_approved(L.money(amount), 500, 0, 0) is want
