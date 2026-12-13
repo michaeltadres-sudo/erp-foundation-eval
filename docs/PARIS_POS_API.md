@@ -750,7 +750,10 @@ time (every Item Price rate change is logged by paris_erp, Item Price on_update)
 | Not marked offline / no uuid / caller not a cashier of the profile | `refused` (`NOT_OFFLINE` / `BAD_PAYLOAD` / `PERMISSION`) | nothing |
 | UUID already synced and submitted | `duplicate` + invoice | nothing new |
 | UUID already kept as a Draft under review | `review` + the same draft + the code of its issue | nothing new |
-| Same uuid being saved by another request right now | `retry` (send it again) | nothing |
+| Same uuid being saved by another request right now, or posted by it while this one waited (H3) | `retry` (send it again; then `duplicate`) | nothing |
+| UUID already kept for review with no draft (H3) | `review` + its issue, not judged again | nothing new |
+| Database deadlock (H3) | the whole request fails (the database rolled the batch back): send the batch again | nothing |
+| Lock wait timeout on a stock row (H3) | `retry`, code `BUSY` | nothing |
 | Plausible, in the caller's open shift, all checks pass | `created` | invoice |
 | Credit sale above the limit, or customer without a limit (owner decisions) | `created`, code `CREDIT_LIMIT_EXCEEDED` | Sync Issue `credit_limit_exceeded` |
 | Redemption (`LOYALTY_OFFLINE` / `GIFT_CARD_OFFLINE`) | `review`, Draft without the redemption | Sync Issue `Offline Redemption` |
@@ -762,6 +765,12 @@ time (every Item Price rate change is logged by paris_erp, Item Price on_update)
 
 Response: `{"results": [{"client_uuid", "status", "invoice", "code", "issue"}]}`. A retried batch returns the same
 invoices and never adds a second Sync Issue for the same uuid and type.
+
+**Owner alert (H3 R7).** Every new Sync Issue (each review above and each `credit_limit_exceeded`) writes a PARIS Audit Log row,
+event `sync_issue` ("Offline sale flagged at sync (to review)" in the owner's daily exceptions report and digest), and a desk
+notification (Notification Log) to the designated owner, in the same transaction as the issue. **Stock (H3 R4):** the stock check
+reads the Bin rows with a locking read, so two tills selling the last pieces at the same moment give one sale and one `Stock`
+review (never an `Error`). Evidence: `docs/reviews/H3.md`.
 
 ### `queue_whatsapp_invoice(invoice)` (stub)
 Creates (once per invoice) a **PARIS WhatsApp Message** with `status = Pending`. **No message is sent**: no external
