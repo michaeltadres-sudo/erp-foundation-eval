@@ -44,6 +44,9 @@ def _guarded_original(original, kwargs):
 
     access_control.method_rule(original, fd)      # D-046 WP3: the identity methods are the owner's, at the method, whatever route reached it
     blind.guard_dispatch(original, fd)      # review 12 R12-2: a dispatcher runs the method it is told to under that method's rules
+    from paris_erp import entity
+
+    entity.check_method_company(original, fd)      # H4 (D-112): a company argument outside the user's entity scope is refused
     fn = frappe.get_attr(original)
     frappe.is_whitelisted(fn)
     allowed = getattr(frappe, "allowed_http_methods_for_whitelisted_func", {}).get(fn)

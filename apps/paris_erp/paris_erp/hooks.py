@@ -56,11 +56,16 @@ doc_events = {
     "Sales Invoice": {
         "validate": "paris_erp.pos_guard.validate",
         "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
-                          "paris_erp.returns.before_submit"],
-        "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
+                          "paris_erp.returns.before_submit", "paris_erp.entity.sales_invoice_before_submit"],
+        "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel", "paris_erp.entity.sales_invoice_before_cancel"],
         "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",
         "on_cancel": ["paris_erp.gift_card.reverse_on_cancel", "paris_erp.returns.on_cancel"],
+    },
+    # H4 (D-112, D-069): an inter-entity purchase invoice matches the sales invoice it was made from; the origin is cancelled after its counterpart
+    "Purchase Invoice": {
+        "before_submit": "paris_erp.entity.purchase_invoice_before_submit",
+        "before_cancel": "paris_erp.entity.purchase_invoice_before_cancel",
     },
     "POS Invoice": {
         "validate": "paris_erp.pos_guard.validate",

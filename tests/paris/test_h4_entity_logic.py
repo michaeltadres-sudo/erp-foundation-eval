@@ -69,3 +69,16 @@ def test_one_to_one_counterpart_with_another_amount_or_quantity_is_a_problem():
 def test_made_from_is_decided_by_the_older_document():
     assert EL.made_from("2026-12-13 10:00:01.5", "2026-12-13 10:00:00.1") is True      # the counterpart is newer: made from the origin
     assert EL.made_from("2026-12-13 10:00:00.1", "2026-12-13 10:00:01.5") is False
+
+
+def test_companies_named_reads_every_place_a_method_takes_a_company():
+    assert EL.companies_named({"company": "B"}) == ["B"]
+    assert EL.companies_named({"args": '{"company": "B", "party": "X"}'}) == ["B"]
+    assert EL.companies_named({"args": {"company": "B"}}) == ["B"]
+    assert EL.companies_named({"filters": '{"company": "B", "from_date": "2026-01-01"}'}) == ["B"]
+    assert EL.companies_named({"filters": '{"company": ["A", "B"]}'}) == ["A", "B"]
+    assert EL.companies_named({"filters": [["company", "=", "B"]]}) == ["B"]
+    assert EL.companies_named({"filters": [["GL Entry", "company", "in", ["A", "B"]]]}) == ["A", "B"]
+    assert EL.companies_named({"company": "A", "filters": {"company": "A"}}) == ["A"]
+    assert EL.companies_named({"filters": "not json", "args": None}) == []
+    assert EL.companies_named(None) == []
