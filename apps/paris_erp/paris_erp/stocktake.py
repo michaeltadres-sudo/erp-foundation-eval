@@ -530,6 +530,9 @@ def count_items(name: str, search: str | None = None, start: int = 0):
     has_permission("STK-VIEW")
     st = _lock(name, lock=False)
     filters = {"is_stock_item": 1, "has_variants": 0, "disabled": 0}
+    recount = set(_recount(st.recount_items)) if st.status == "Recount" else None
+    if recount is not None:
+        filters["name"] = ["in", sorted(recount) or ["-"]]      # V4 claim 1: the second-count list is searched, not the first page of the master
     groups = _scope_items(st.item_group)
     if groups:
         filters["item_group"] = ["in", groups]
@@ -544,7 +547,6 @@ def count_items(name: str, search: str | None = None, start: int = 0):
                            start=max(0, cint(start)), limit_page_length=50)
     rnd = cint(st.count_round) or 1
     mine = L.totals_by_item(_entries(st.name, rnd), rnd)
-    recount = set(_recount(st.recount_items)) if st.status == "Recount" else None
     return {"items": [{"item_code": i.name, "item_name": i.item_name, "counted": mine.get(i.name, 0)} for i in items
                       if recount is None or i.name in recount], "round": rnd, "status": st.status}
 

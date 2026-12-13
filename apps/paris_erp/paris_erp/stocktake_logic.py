@@ -24,7 +24,10 @@ NO_SEASON = "(no season)"
 
 
 def check_qty(qty):
-    """A counted quantity: a whole number of pieces, 0 or more (0 = "I looked, there is none")."""
+    """A counted quantity: a whole number of pieces, 0 or more (0 = "I looked, there is none"). A JSON true / false is no number (V4 claim 3:
+    Python's bool is an int, so it would be read as 1 / 0)."""
+    if isinstance(qty, bool):
+        raise ValueError("The quantity must be a whole number of pieces.")
     try:
         f = float(qty)
     except (TypeError, ValueError):
@@ -49,7 +52,9 @@ def check_text(text, minimum=10):
 
 
 def thresholds(max_pieces=None, max_percent=None):
-    """The owner's setting, its defaults for a missing value. Refuses nonsense (negative, not a number, above the caps)."""
+    """The owner's setting, its defaults for a missing value. Refuses nonsense (negative, not a number, above the caps, a JSON true / false)."""
+    if isinstance(max_pieces, bool) or isinstance(max_percent, bool):
+        raise ValueError("The small-difference limits must be numbers.")
     p = DEFAULT_MAX_PIECES if max_pieces in (None, "") else max_pieces
     c = DEFAULT_MAX_PERCENT if max_percent in (None, "") else max_percent
     try:
