@@ -100,6 +100,26 @@ def owner_rule(owner_user, user, action, decision, branch=None):
     return as_user(owner_user, mk)
 
 
+def make_profile(key, warehouse, users):
+    """A TEST POS Profile of the warehouse listing the users (a branch-restricted person works in the branches of his profiles)."""
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    company = frappe.db.get_value("Warehouse", warehouse, "company")
+    comp = frappe.get_doc("Company", company)
+    base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
+    cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST F29 C {key} {TAG}", "customer_type": "Individual",
+                           "customer_group": base.customer_group, "territory": base.territory}).insert(ignore_permissions=True).name
+    plist = "TEST RETAIL" if frappe.db.exists("Price List", "TEST RETAIL") else frappe.get_all("Price List", filters={"selling": 1, "enabled": 1}, pluck="name", limit=1)[0]
+    p = frappe.get_doc({"doctype": "POS Profile", "__newname": f"TEST F29 {key} {TAG}", "company": company, "customer": cust, "warehouse": warehouse,
+                        "currency": comp.default_currency or "EGP", "selling_price_list": plist, "write_off_account": comp.write_off_account,
+                        "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
+                        "account_for_change_amount": get_bank_cash_account("Cash", company).get("account"), "payments": [{"mode_of_payment": "Cash", "default": 1}],
+                        "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
+                        "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
+                        "paris_limit_change_reason": f"TEST F29 inbox profile {key} made for the runtime run {TAG}"})
+    p.insert(ignore_permissions=True)
+    return p.name
+
+
 def todo(user, label, hours_ago=0):
     t = frappe.get_doc({"doctype": "ToDo", "description": f"TEST F29 {label} {TAG}", "allocated_to": user, "status": "Open"})
     t.insert(ignore_permissions=True)
@@ -299,6 +319,10 @@ def run():
 
     # ---------------------------------------------------------------- permission requests (D-097 Ask)
     ACT = f"T29-{TAG}".upper()
+    # V29 (D-072): an Ask is approved from the inbox only for a branch the person works in (claim 2, f29g); this manager is listed on a
+    # TEST POS Profile of branch A here, so the approval of his branch A request below tests what it tested before
+    _info(f"manager A works in {wa}: profile {make_profile('A', wa, [U['mgr_a']])}")
+    frappe.db.commit()
     owner_rule(OWNER, U["mgr_a"], ACT, "Ask")
 
     def ask(branch):
