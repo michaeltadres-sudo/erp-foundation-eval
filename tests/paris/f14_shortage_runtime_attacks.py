@@ -576,6 +576,13 @@ def _run(SC, OW, rules):
     pk_s = as_user(OWNER, lambda: SP.preview(SUP2, season, COMPANY))["pack"]
     check("pack_goods_after_a_credited_claim_flagged", lambda: ({x["name"]: x["ok"] for x in pk_s["controls"]}["no_goods_after_credited_shortage"] is False
                                                                 and sus.name in json.dumps(pk_s["shortage"]["suspects"]), str(pk_s["shortage"].get("suspects"))[:200]))
+    # D-109 (Michael, 13 Dec): an unlinked receipt of a claimed item after the credit is ACCEPTED (goods enter stock) and the file is
+    # marked for review; it is never refused.
+    check("d109_unlinked_late_receipt_accepted_not_refused", lambda: (frappe.db.get_value("Purchase Receipt", sus.name, "docstatus") == 1
+                                                                      and sle_count(I["MU"]) >= 2, f"docstatus={frappe.db.get_value('Purchase Receipt', sus.name, 'docstatus')}"))
+    check("d109_pack_marked_needs_review", lambda: (pk_s.get("check_needed") is True
+                                                    and "no_goods_after_credited_shortage" in (pk_s.get("settlement") or {}).get("review", []),
+                                                    f"check_needed={pk_s.get('check_needed')} review={(pk_s.get('settlement') or {}).get('review')}"))
     check("pack_second_supplier_settled_claim_not_deducted_twice", lambda: (abs(pk_s["totals"]["open_balance"] - gl_balance(SUP2)) < 0.005
                                                                             and pk_s["totals"]["shortage_settled_value"] == 100 and c_cu.status == "Settled", ""))
 
