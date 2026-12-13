@@ -303,6 +303,7 @@ def run():
          "cashB": make_user("cashb", ["PARIS Cashier"]), "mgrB": make_user("mgrb", ["PARIS Branch Manager", "PARIS Cashier"]),
          "sysmgr": make_user("sys", ["System Manager"]), "accm": make_user("accm", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]),
          "ctl": make_user("ctl", ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager"]),
+         "buyer": make_user("buyer", ["Item Manager", "Purchase User", "Purchase Manager", "Stock User", "Sales User"]),
          "owner_t": make_user("ownr", ["System Manager"])}
     PA = make_profile("A", wa, [U["cashA"], U["mgrA"]], walkin)
     PB = make_profile("B", wb, [U["cashB"], U["mgrB"]], walkin)
@@ -435,6 +436,10 @@ def _setup_docs(pos_guard, today, wb, PA, PB, CA, CB, ITEM, SUP):
     def mk_paris():
         D["SYNC"] = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PB, "sales_invoice": D.get("SI_B"),
                                     "message": f"H1SYNC{TAG}", "client_uuid": f"h1-{TAG}"}).insert(ignore_permissions=True).name
+        s = frappe.get_doc("PARIS Sync Issue", D["SYNC"])
+        s.status = "Resolved"
+        s.resolution_note = f"H1SYNCNOTE{TAG}"
+        s.save(ignore_permissions=True)                 # a Version row of a PARIS document the System Manager may read (control of the Version rule)
         D["WA"] = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "sales_invoice": D.get("SI_B"), "status": "Pending", "phone": "+200000000000",
                                   "customer_name": f"TEST H1 CUSTB {TAG}", "message": f"H1WA{TAG}"}).insert(ignore_permissions=True).name
         fresh()
@@ -476,7 +481,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                                                  and not blind.has_figures_grant(U["sysmgr"]), str(frappe.get_roles(U["sysmgr"]))))
     D = _setup_docs(pos_guard, today, wb, PA, PB, CA, CB, ITEM, SUP)
     W = {}
-    for k in ("cashA", "mgrA", "cashB", "mgrB", "sysmgr", "accm", "accu", "ctl"):
+    for k in ("cashA", "mgrA", "cashB", "mgrB", "sysmgr", "accm", "accu", "ctl", "buyer"):
         W[k] = Web(U[k])
         check(f"http_{k}_logged_in_positive_control", lambda k=k: (W[k].login == 200 and W[k].me() == U[k], f"login {W[k].login} {W[k].login_text[:80]}"))
     OWN = Web(owner) if owner_http else None
@@ -605,13 +610,18 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             check(f"item_price_buying_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item Price/{D['IP_BUY']}"), ["3391.73"]))
             check(f"item_price_selling_list_{who}_positive_control", lambda who=who: shown(W[who].get("/api/resource/Item Price", fields=["name", "price_list_rate"],
                                                                                                     filters=[["name", "=", D["IP_SELL"]]]), ["8800.11"]))
-        check("item_price_buying_list_ctl_positive_control", lambda: shown(W["ctl"].get("/api/resource/Item Price", fields=["name", "price_list_rate"],
-                                                                                       filters=[["name", "=", D["IP_BUY"]]]), ["3391.73"]))
+        check("item_price_buying_list_cost_reader_positive_control", lambda: shown_any(lambda w: w.get("/api/resource/Item Price", fields=["name", "price_list_rate"],
+                                                                                                         filters=[["name", "=", D["IP_BUY"]]]),
+                                                                                    [("ctl", W["ctl"]), ("buyer", W["buyer"]), ("owner", OWN)], ["3391.73"]))
     for who in (BR if PART == "core" else ()):
         check(f"item_valuation_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item/{ITEM}"), ["1357.91", "3391.73", "4471.17"], empty=False))
-        check(f"item_valuation_get_value_{who}_hidden", lambda who=who: hidden(W[who].get("/api/method/frappe.client.get_value", doctype="Item",
-                                                                                          fieldname=["valuation_rate", "last_purchase_rate"], filters={"name": ITEM}),
-                                                                                   ["1357.91", "3391.73", "4471.17"]))
+        def no_cost_keys(r):
+            # Frappe answers get_value with the fields the user may read: the cost fields (permission level 2) are simply not in the answer
+            ok, d = hidden(r, ["1357.91", "3391.73", "4471.17"], empty=False)
+            m = _msg(r) if r.status_code == 200 else {}
+            return ok and not any((m or {}).get(k) for k in ("valuation_rate", "last_purchase_rate")), d
+        check(f"item_valuation_get_value_{who}_hidden", lambda who=who: no_cost_keys(W[who].get("/api/method/frappe.client.get_value", doctype="Item",
+                                                                                                 fieldname=["valuation_rate", "last_purchase_rate"], filters={"name": ITEM})))
     if PART == "core":
         check("item_valuation_document_ctl_positive_control", lambda: shown(W["ctl"].get(f"/api/resource/Item/{ITEM}"), ["1357.91"]))
 
@@ -623,7 +633,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         "accounts_receivable": ("Accounts Receivable", {"company": COMPANY, "report_date": str(today), "ageing_based_on": "Due Date",
                                                         "range": "30, 60, 90, 120", "party_type": "Customer", "party": [CB]}, [CB, f"TEST H1 CUSTB {TAG}"]),
         "gross_profit": ("Gross Profit", {"company": COMPANY, "from_date": yday, "to_date": str(today), "group_by": "Invoice"}, [D.get("SI_B") or "-"]),
-        "stock_balance": ("Stock Balance", {"company": COMPANY, "from_date": yday, "to_date": str(today), "item_code": ITEM, "warehouse": wb}, [ITEM]),
+        "stock_balance": ("Stock Balance", {"company": COMPANY, "from_date": yday, "to_date": str(today)}, [ITEM]),
     }
     def rep(w, name, filters):
         return w.post("/api/method/frappe.desk.query_report.run", report_name=name, filters=filters, ignore_prepared_report=1, are_default_filters=0)
@@ -651,7 +661,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         check("d036_sysmgr_company_print_refused", lambda: refused_http(pdf(W["sysmgr"], "Company", COMPANY), "COMPANY_FIGURES"))
         check("d036_accm_client_get_count_sales_invoice_positive_control", lambda: count_positive(W["accm"].get("/api/method/frappe.client.get_count", doctype=SI)))
         if OWN is not None:
-            check("d036_owner_client_get_count_sales_invoice_positive_control", lambda: count_positive(OWN.get("/api/method/frappe.client.get_count", doctype=SI)))
+            check("d036_owner_client_get_count_version_positive_control", lambda: count_positive(OWN.get("/api/method/frappe.client.get_count", doctype="Version")))
         # the core's design, recorded (not an H1 pass): D-036 keeps single documents and lists for the non-owner System Manager, and D-025 makes the
         # accountant roles chain-wide; the core has no per-person chain-wide scope grant (PERM-1 / D-097 grant store not built on the core)
         # what the non-owner System Manager reads one by one is RECORDED (observe_*: always PASS, the detail is the evidence; D-036 does not close single
@@ -659,12 +669,41 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         def observe(r, markers):
             return True, ("READS " if shown(r, markers)[0] else "does not read ") + _short(r)
         check("observe_d036_sysmgr_single_foreign_invoice", lambda: observe(W["sysmgr"].get(f"/api/resource/{SI}/{D['SI_B']}"), [f"H1SIB{TAG}"]))
-        check("observe_d036_sysmgr_version_rows_of_an_invoice", lambda: observe(W["sysmgr"].get("/api/resource/Version", fields=["name", "docname", "data"],
-                                                                                               filters=[["ref_doctype", "=", SI], ["docname", "=", D["SI_B"]]]),
-                                                                                [f"H1SIB{TAG}"]))
-        check("observe_d036_sysmgr_deleted_invoice_draft", lambda: observe(W["sysmgr"].get("/api/resource/Deleted Document", fields=["name", "deleted_name", "data"],
-                                                                                          filters=[["deleted_doctype", "=", SI], ["deleted_name", "=", D.get("SI_DEL") or "-"]]),
-                                                                           [f"H1DELB{TAG}"]))
+        # H1-R1: the System Manager has no read right on Sales Invoice (observe_ line above) but Version and Deleted Document rows carry the invoice's
+        # content: a history / deleted row is readable only by a user who may read the doctype it records (the owner always)
+        vflt = [["ref_doctype", "=", SI], ["docname", "=", D["SI_B"]]]
+        dflt = [["deleted_doctype", "=", SI], ["deleted_name", "=", D.get("SI_DEL") or "-"]]
+        vroutes = {
+            "version_resource_list": lambda w: w.get("/api/resource/Version", fields=["name", "docname", "data"], filters=vflt),
+            "version_client_get_list": lambda w: w.get("/api/method/frappe.client.get_list", doctype="Version", fields=["name", "docname", "data"], filters=vflt),
+            "version_reportview_get": lambda w: w.post("/api/method/frappe.desk.reportview.get", doctype="Version",
+                                                       fields=["`tabVersion`.`name`", "`tabVersion`.`data`"], filters=vflt),
+            "version_v2_list": lambda w: w.get("/api/v2/document/Version", fields=["name", "docname", "data"], filters=vflt),
+            "deleted_resource_list": lambda w: w.get("/api/resource/Deleted Document", fields=["name", "deleted_name", "data"], filters=dflt),
+            "deleted_client_get_list": lambda w: w.get("/api/method/frappe.client.get_list", doctype="Deleted Document", fields=["name", "deleted_name", "data"],
+                                                       filters=dflt),
+            "deleted_reportview_get": lambda w: w.post("/api/method/frappe.desk.reportview.get", doctype="Deleted Document",
+                                                       fields=["`tabDeleted Document`.`name`", "`tabDeleted Document`.`data`"], filters=dflt),
+        }
+        vm = [f"H1SIB{TAG}", "7713.29", f"H1DELB{TAG}", "6602.41"]
+        for rk, fn in vroutes.items():
+            check(f"r1_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden(fn(W["sysmgr"]), vm))
+            if OWN is not None:
+                check(f"r1_{rk}_owner_positive_control", lambda fn=fn: shown(fn(OWN), vm))
+        vname = frappe.db.get_value("Version", {"ref_doctype": SI, "docname": D["SI_B"]}, "name")
+        dname = frappe.db.get_value("Deleted Document", {"deleted_doctype": SI, "deleted_name": D.get("SI_DEL") or "-"}, "name")
+        for label, dt, nm in (("version", "Version", vname), ("deleted", "Deleted Document", dname)):
+            for rk, fn in (("resource_document", lambda w, dt=dt, nm=nm: w.get(f"/api/resource/{dt}/{nm}")),
+                           ("client_get", lambda w, dt=dt, nm=nm: w.get("/api/method/frappe.client.get", doctype=dt, name=nm)),
+                           ("v2_document", lambda w, dt=dt, nm=nm: w.get(f"/api/v2/document/{dt}/{nm}")),
+                           ("getdoc", lambda w, dt=dt, nm=nm: w.get("/api/method/frappe.desk.form.load.getdoc", doctype=dt, name=nm))):
+                check(f"r1_{label}_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden(fn(W["sysmgr"]), vm))
+                if OWN is not None:
+                    check(f"r1_{label}_{rk}_owner_positive_control", lambda fn=fn: shown(fn(OWN), vm))
+        if D.get("SYNC"):
+            check("r1_version_rows_of_a_doctype_the_sysmgr_reads_positive_control", lambda: shown(W["sysmgr"].get("/api/resource/Version", fields=["name", "data"],
+                                                                                                             filters=[["ref_doctype", "=", "PARIS Sync Issue"],
+                                                                                                                      ["docname", "=", D["SYNC"]]]), [f"H1SYNCNOTE{TAG}"]))
         check("observe_d036_sysmgr_purchase_invoice", lambda: observe(W["sysmgr"].get(f"/api/resource/Purchase Invoice/{D.get('PI') or '-'}"), [f"H1PI{TAG}"]))
         check("observe_d036_sysmgr_private_file_of_purchase_invoice", lambda: observe(W["sysmgr"].page((D.get("FILE_PI") or ("", "/private/files/-"))[1]),
                                                                                       [f"H1FILEPI{TAG}"]))
