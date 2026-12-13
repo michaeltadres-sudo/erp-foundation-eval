@@ -495,9 +495,26 @@ def _main(U, CH, OW, wa, wb, cash, treas, had_owner):
             out.append((h, codes, len(jes_of(h)), get(h, "status"), ok))
         return all(x[-1] for x in out), str([x[:4] for x in out])
     check("c3_two_sessions_confirm_the_same_handover_once_one_journal_entry", race_confirm)
-    # ---------------------------------------------------------------- claim 3b: two sends that together exceed the branch cash
+    # ---------------------------------------------------------------- claim 3b: sends that together exceed the branch cash
+    # D-113 (Michael, 13 Dec 2026, "اختار التنبيه"): a send over the branch cash the books show (less the pending handovers) is KEPT and the
+    # owner is ALERTED, no longer refused. D-072: the V25 checks c3_two_simultaneous_sends_over_the_branch_cash_second_refused and
+    # c3_send_over_what_is_left_of_the_branch_cash_refused are replaced by the checks below, because the owner changed the rule; the lock
+    # that makes the figure exact stays, and is now checked by "exactly one of two simultaneous over-sends raises the alert".
     fresh()
     left = []
+    def over_marks(n):
+        audit = frappe.get_all("PARIS Audit Log", filters={"reference_name": n, "event": "handover_over_cash"}, pluck="name")
+        desk = frappe.get_all("Notification Log", filters={"for_user": owner, "document_name": n}, pluck="subject")
+        wa_ = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", f"%{n}%"]}, fields=["status"])
+        return audit, desk, wa_
+    def within():
+        r = send(U["mgr_a"], wa, 1, U["accu"])
+        left.append(r["name"])
+        fresh()
+        audit, desk, wa_ = over_marks(r["name"])
+        ok = get(r["name"], "status") == "Pending" and not r.get("over_branch_cash") and not audit and not desk and not wa_
+        return ok, f"{r} audit {len(audit)} desk {len(desk)} whatsapp {len(wa_)}"
+    check("c3_send_within_the_branch_cash_positive_control_no_over_cash_alert", within)
     def race_send():
         avail = round(book(cash) - pending_sum(cash), 2)
         amt = round(avail * 0.6, 2)
@@ -512,26 +529,40 @@ def _main(U, CH, OW, wa, wb, cash, treas, had_owner):
         [t.start() for t in ts]
         [t.join(180) for t in ts]
         fresh()
+        names = []
         for r in res:
             if r is not None and r.status_code == 200:
-                left.append((_msg(r) or {}).get("name"))
+                names.append((_msg(r) or {}).get("name"))
+        left.extend(names)
         codes = [r.status_code if r is not None else None for r in res]
-        loser = [r for r in res if r is not None and r.status_code != 200]
-        ok = codes.count(200) == 1 and loser and "OVER_BRANCH_CASH" in loser[0].text and pending_sum(cash) <= book(cash) + 0.005
-        return ok, f"available {avail} two sends of {amt}: {codes} {(_short(loser[0]) if loser else '')[:140]} pending {pending_sum(cash)} book {book(cash)}"
-    check("c3_two_simultaneous_sends_over_the_branch_cash_second_refused", race_send)
+        marks = {n: over_marks(n) for n in names}
+        alerted = [n for n in names if marks[n][0] and marks[n][1]]
+        flagged = [(_msg(r) or {}).get("over_branch_cash") for r in res if r is not None and r.status_code == 200]
+        ok = (codes.count(200) == 2 and len(names) == 2 and all(get(n, "status") == "Pending" for n in names)
+              and len(alerted) == 1 and sum(1 for n in names if marks[n][0]) == 1 and flagged.count(True) == 1)
+        return ok, f"available {avail} two sends of {amt}: {codes} alerted {len(alerted)} flags {flagged} pending {pending_sum(cash)} book {book(cash)}"
+    check("c3_two_simultaneous_sends_over_the_branch_cash_both_kept_exactly_one_owner_alert", race_send)
     def sequential():
         avail = round(book(cash) - pending_sum(cash), 2)
-        def over():
-            left.append(send(U["mgr_a"], wa, round(avail + 1, 2), U["accu"])["name"])          # kept for the cleanup if it was not refused
-        ok, detail = refused(over, "OVER_BRANCH_CASH")
-        return ok, f"available {avail}: {detail}"
-    check("c3_send_over_what_is_left_of_the_branch_cash_refused", sequential)
-    def within():
-        r = send(U["mgr_a"], wa, 1, U["accu"])
+        r = send(U["mgr_a"], wa, round(max(avail, 0) + 1, 2), U["accu"])
         left.append(r["name"])
-        return get(r["name"], "status") == "Pending", str(r)
-    check("c3_send_within_the_branch_cash_positive_control", within)
+        fresh()
+        audit, desk, wa_ = over_marks(r["name"])
+        ok = (get(r["name"], "status") == "Pending" and r.get("over_branch_cash") is True and len(audit) == 1 and len(desk) == 1
+              and len(wa_) == 1 and wa_[0]["status"] == "Pending")
+        return ok, f"available {avail}: {r} audit {len(audit)} desk {desk[:1]} whatsapp {wa_}"
+    check("c3_send_over_what_is_left_of_the_branch_cash_kept_pending_and_owner_alerted", sequential)
+    def no_balance_to_sender():
+        r = send(U["mgr_a"], wa, round(max(book(cash) - pending_sum(cash), 0) + 2, 2), U["accu"])
+        left.append(r["name"])
+        fresh()
+        figures = {f"{book(cash):,.2f}", f"{round(book(cash), 2)}", f"{round(book(cash) - pending_sum(cash), 2)}"}
+        return set(r) <= {"name", "status", "over_branch_cash"} and not any(x in str(r) for x in figures), str(r)
+    check("c3_over_cash_answer_to_the_sender_shows_no_book_balance_d035", no_balance_to_sender)
+    def sender_not_alerted_as_owner():
+        n = left[-1]
+        return not frappe.get_all("Notification Log", filters={"for_user": U["mgr_a"], "document_name": n, "subject": ["like", "%over%"]}, limit=1), n
+    check("c3_over_cash_alert_goes_to_the_owner_not_the_sender", sender_not_alerted_as_owner)
     # ---------------------------------------------------------------- cleanup: the pending ones of this run are withdrawn (no ledger)
     for n in left + [HA, HB]:
         try:

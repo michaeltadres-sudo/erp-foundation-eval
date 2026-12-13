@@ -227,8 +227,19 @@ def test_blind_counts_the_handover_as_money():
 def test_v25_send_checks_the_branch_cash_under_a_lock_and_pending_list_refuses_another_branch():
     src = (PKG / "cash_handover.py").read_text(encoding="utf-8")
     send = src.split("def send(", 1)[1].split("\ndef ", 1)[0]
-    assert "_branch_cash_left(" in send and "OVER_BRANCH_CASH" in src
+    assert "_branch_cash_left(" in send
     guard = src.split("def _branch_cash_left(", 1)[1].split("\ndef ", 1)[0]
     assert "for update" in guard and "H.over_cash(" in guard and "lock in share mode" in guard
     pl = src.split("def pending_list(", 1)[1].split("\ndef ", 1)[0]
     assert "NOT_YOUR_BRANCH" in pl and pl.index("NOT_YOUR_BRANCH") < pl.index('has_permission("HO-VIEW"')
+
+
+def test_d113_over_cash_send_is_kept_and_the_owner_alerted_not_refused():
+    """D-113 (Michael, 13 Dec 2026): a send over the branch cash is kept and the owner is alerted. D-072: replaces the V25 refusal."""
+    src = (PKG / "cash_handover.py").read_text(encoding="utf-8")
+    guard = src.split("def _branch_cash_left(", 1)[1].split("\ndef ", 1)[0]
+    assert "_deny(" not in guard and "OVER_BRANCH_CASH" not in guard
+    send = src.split("def send(", 1)[1].split("\ndef ", 1)[0]
+    assert "over_branch_cash" in send and "_alert_over_cash(" in send and '"handover_over_cash"' in send
+    alert = src.split("def _alert_over_cash(", 1)[1].split("\ndef ", 1)[0]
+    assert "_owner_user()" in alert and "_notify(" in alert and "_safe_whatsapp(" in alert
