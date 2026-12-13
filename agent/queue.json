@@ -856,7 +856,7 @@
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of the monthly stocktake feature (F4) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF4_stocktake.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F4"
+   "after": "V4"
   },
   {
    "id": "T3",
@@ -916,6 +916,30 @@
    "task": "PROVE OR DISPROVE BY REAL TESTS a second-opinion review of F25 (Gemini, 13 Dec, verdict FAIL). Do not argue: add runtime checks to tests/paris/f25_runtime_attacks.py (or a new tests/paris/f25g_runtime_attacks.py) that run on the real site in paris-features, then fix the CODE only for checks that fail, never weakening a check. (1) FAIL claim: after the owner is designated (D-036), a non-owner System Manager (not accountant) can read PARIS Cash Handover through HTTP routes not caught by refuse_request/has_permission: test over real HTTP as that user (login with a password) GET /api/resource/PARIS Cash Handover, GET /api/resource/PARIS Cash Handover/<name>, GET /api/v2/document/PARIS Cash Handover/<name>, /api/method/frappe.desk.reportview.get and frappe.client.get_list/get_value/get_count, the print view (/printview and frappe.www.printview.get_html_and_style), and global search; each must be refused or return no rows/fields; add the same for paris_cash_handover_ledger/journal entries it links. (2) minor: the 'difference' of a confirmed handover (sent 1000, counted 900) posts only the counted amount and keeps the difference in the document: check the books stay balanced and the difference is visible to the owner and alerted (no silent loss). (3) minor: concurrency: two sessions confirm the same handover at the same moment: only one confirmation and one journal entry; and two sends that together exceed the branch cash: the second is refused. (4) minor: pending_list(branch=None) for a branch-restricted manager returns only his branch, and pending_list(branch=<other branch>) is refused explicitly. Record the result of each claim (PROVEN / DISPROVEN, with the check names) in docs/reviews/V25_gemini_claims.md, push, and set this task to done in agent/queue.json on main."
   },
   {
+   "id": "V4",
+   "branch": "paris-f-stocktake",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PROVE OR DISPROVE Gemini's second-opinion notes on F4 stocktake (13 Dec, verdict PASS WITH FIXES, all minor): (1) count_items(start=0) during Recount only searches the first 50 items: an item in recount beyond the first page is not found (test with >50 items, recount item #60); (2) STK_BLIND: read routes missing from STOCK_LEVEL_METHODS (frappe.client.get_value / get_single_value, erpnext.controllers.queries.item_query, frappe.desk.reportview.get/get_count) let a blind counter see expected quantities during an open count; (3) check_qty/thresholds accept JSON true/false as 1/0 (bool is int); (4) two identical PARIS Permission Rules can be inserted concurrently (no lock before the duplicate check); (5) missing runtime tests: Stock Keeper D-075 scope, percent cap 1% making a count Large, recount grid beyond the first 50. Do not argue: add real checks (runtime in tests/paris/<id>g_runtime_attacks.py or unit tests), run them in paris-features, fix CODE only where a check fails, never weaken a check; record PROVEN/DISPROVEN per claim with check names in docs/reviews/<id>_gemini_claims.md; push; set this task done in agent/queue.json on main."
+  },
+  {
+   "id": "V12",
+   "branch": "paris-f-expenses",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PROVE OR DISPROVE Gemini's second-opinion notes on F12 branch expenses (13 Dec, verdict PASS WITH FIXES, all minor): (1) the same receipt photo can be used by two expenses if both requests arrive at once (check_receipt has no row lock on tabFile) — concurrency test expecting RECEIPT_USED for the second; (2) q_file: a branch-restricted user can list File rows of expenses of other branches when attached_to_doctype/name is empty or the file_url is shared; (3) D-097: a role grant on EXP-REPORT/EXP-RECORD to an employee without the PARIS Branch Manager role does not work because the DocType role permissions still refuse (grant_to_role_less_cashier_still_refused fused?) — decide against D-097 and prove; (4) duplicate PARIS Permission Rule race (same as V4 #4); (5) missing tests: double-encoded path traversal (%252e%252e) to private files, and an expense of exactly the auto-approve limit (500.00) vs 500.01. Do not argue: add real checks (runtime in tests/paris/<id>g_runtime_attacks.py or unit tests), run them in paris-features, fix CODE only where a check fails, never weaken a check; record PROVEN/DISPROVEN per claim with check names in docs/reviews/<id>_gemini_claims.md; push; set this task done in agent/queue.json on main."
+  },
+  {
    "id": "RF25",
    "branch": "paris-f-cash-handover",
    "base": "paris-audit",
@@ -957,7 +981,7 @@
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F12 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF12.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F12"
+   "after": "V12"
   },
   {
    "id": "F5",
