@@ -272,3 +272,22 @@ def test_hooks_wired():
 def test_pos_hides_stock_from_a_counter():
     src = (PKG / "api" / "pos.py").read_text()
     assert "stocktake" in src and "blind_warehouse" in src
+
+
+# ---------------------------------------------------------------- V4 (Gemini claim 3, 13 Dec): a JSON true / false is not a number of pieces
+# Python's bool is an int (True == 1): a request body {"qty": true} or {"max_pieces": true} must be refused, never read as 1 / 0.
+@pytest.mark.parametrize("q", [True, False])
+def test_v4_qty_refuses_json_booleans(q):
+    with pytest.raises(ValueError):
+        L.check_qty(q)
+
+
+@pytest.mark.parametrize("p,c", [(True, 1), (False, 1), (3, True), (3, False), (True, False)])
+def test_v4_thresholds_refuse_json_booleans(p, c):
+    with pytest.raises(ValueError):
+        L.thresholds(p, c)
+
+
+def test_v4_numbers_still_accepted_control():
+    assert L.check_qty(1) == 1 and L.check_qty(0) == 0 and L.check_qty("1") == 1
+    assert L.thresholds(1, 0) == (1, 0.0) and L.thresholds("1", "0") == (1, 0.0)
