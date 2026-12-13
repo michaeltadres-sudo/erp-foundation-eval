@@ -56,6 +56,14 @@ def test_bad_amounts(v):
         H.amount(v)
 
 
+# ---- V25 claim 3: the pending handovers of a cash account never exceed its book balance
+@pytest.mark.parametrize("book,pending,amount,over", [
+    (1000, 0, 1000, False), (1000, 0, 1000.01, True), (1000, 600, 600, True), (1000, 400, 600, False), (1000, 400, 600.01, True),
+    (0, 0, 1, True), (-50, 0, 1, True), (None, None, 1, True), ("1000", "0", "999.99", False), (float("nan"), 0, 1, True), (1000, "x", 1, True)])
+def test_over_cash(book, pending, amount, over):
+    assert H.over_cash(book, pending, amount) is over
+
+
 def test_outcome_exact():
     assert H.outcome(1000, 1000) == ("Confirmed", 0.0)
 
@@ -214,3 +222,13 @@ def test_page_is_arabic_and_calls_the_server_only():
 
 def test_blind_counts_the_handover_as_money():
     assert '"PARIS Cash Handover"' in (PKG / "blind.py").read_text(encoding="utf-8")
+
+
+def test_v25_send_checks_the_branch_cash_under_a_lock_and_pending_list_refuses_another_branch():
+    src = (PKG / "cash_handover.py").read_text(encoding="utf-8")
+    send = src.split("def send(", 1)[1].split("\ndef ", 1)[0]
+    assert "_branch_cash_left(" in send and "OVER_BRANCH_CASH" in src
+    guard = src.split("def _branch_cash_left(", 1)[1].split("\ndef ", 1)[0]
+    assert "for update" in guard and "H.over_cash(" in guard and "lock in share mode" in guard
+    pl = src.split("def pending_list(", 1)[1].split("\ndef ", 1)[0]
+    assert "NOT_YOUR_BRANCH" in pl and pl.index("NOT_YOUR_BRANCH") < pl.index('has_permission("HO-VIEW"')
