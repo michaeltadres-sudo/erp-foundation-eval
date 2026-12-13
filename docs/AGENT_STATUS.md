@@ -38,3 +38,22 @@ Merge notes (additive)
 Not tested
 - The D-075 keeper path (doctype not on paris-audit); `Item.paris_season` buckets (F1 not merged); the INSUFFICIENT_STOCK text of a
   real sale by a counter (code path only); API-key requests through `after_auth` (same guard as before_request, tested directly).
+
+## V4 — Gemini's second opinion on F4 (13 Dec), proven or disproven by real tests (docs/reviews/V4_gemini_claims.md)
+
+Done
+- Checks first (red ea0e61b; setup-only fixes of the new file d27353a, 980662d, D-072): `tests/paris/f4g_runtime_attacks.py` (63 checks,
+  real HTTP for the routes, two DB connections for the race) and `test_v4_*` pure tests in `tests/paris/test_stocktake_logic.py`.
+- Claim 1 (recount grid beyond 50 items) PROVEN, fixed in 794c68a. Claim 2 (STK_BLIND routes) DISPROVEN (every route 403 [STK_BLIND]).
+  Claim 3 (JSON true / false) PROVEN, fixed in 794c68a. Claim 4 (concurrent duplicate permission rules) PROVEN, fixed in 6404782
+  (`permission_rules:`; shared files permission_rules.py AND the PARIS Permission Rule controller). Claim 5 (missing runtime tests)
+  added: keeper scope, 1 % cap LARGE, recount grid.
+- Red evidence run 49163340578; green paris-features 49164247522 (f4 172/172, f4g 63/63, unit PASS); paris-erp 49164929484 green and
+  paris-pos-api 49164931691 green (both on 794c68a).
+
+Left
+- Other feature branches must copy BOTH shared files of 6404782 to get the claim 4 fix.
+
+Not tested
+- The D-075 `PARIS Stock Keeper` row path (paris-d075 not merged); claim 4 over the owner's HTTP sessions (password unknown on CI); stock
+  figures copied onto other documents (sales invoice line "Available Qty", Stock Entry Detail) read by a counting manager.
