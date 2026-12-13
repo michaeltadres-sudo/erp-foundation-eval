@@ -184,9 +184,14 @@ rebuild() {  # old new
   ob=$(q "$old" "SELECT @@gtid_binlog_pos"); nb=$(q "$new" "SELECT @@gtid_binlog_state")
   if ! py "sys.exit(1 if m.errant('$ob', '$nb') else 0)"; then
     # the old primary holds transactions the new one never got (only possible for a sale committed WITHOUT protection: degrade mode, the 'not protected' period)
-    tmp="${PARIS_ERRANT_DIR:-/var/lib/paris-errant}"; mkdir -p "$tmp" && chmod 0700 "$tmp"
-    dumpx "$old" --single-transaction --all-databases --no-create-info --skip-triggers > "$tmp/errant-$old-$(date -u +%Y%m%dT%H%M%SZ).sql" 2>/dev/null || true
-    echo "rebuild: WARNING $old has transactions $new does not have (old $ob, new $nb): its full data was saved to $tmp for the owner's review BEFORE the re-clone"
+    local f errs
+    errs=$(py "print(','.join(m.errant('$ob', '$nb')))")
+    tmp="${PARIS_ERRANT_DIR:-$([ "$MODE" = compose ] && echo /tmp/paris-errant || echo /var/lib/paris-errant)}"
+    mkdir -p "$tmp" && chmod 0700 "$tmp" || die "cannot create $tmp: NOTHING was wiped on $old"
+    f="$tmp/errant-$old-$(date -u +%Y%m%dT%H%M%SZ).sql"
+    ( umask 077; dumpx "$old" --single-transaction --all-databases --no-create-info --skip-triggers > "$f" ) || die "could not save $old's data: NOTHING was wiped on $old"
+    [ -s "$f" ] || die "the saved file is empty: NOTHING was wiped on $old"
+    echo "rebuild: WARNING $old has transactions $new never got ($errs): its full data was saved to $f ($(stat -c %s "$f") bytes) for the owner's review BEFORE the re-clone"
   fi
   clone "$new" "$old"
 }
