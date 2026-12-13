@@ -357,9 +357,10 @@ def run():
         t_after = int(time.time())
         time.sleep(2.2)
         todo("Z0")
+        # run 49173618909: Frappe stores a re-encoded (smaller) JPEG, so the stored file is not the 2 MB that was sent: it must be a JPEG with content, written after the base
         check("the_receipt_is_on_the_live_site_after_the_last_full_backup",
-              lambda: (bool(fdoc) and os.path.exists(live_path) and len(ref) > 10 ** 6 and t_before > int(base1.get("at") or 0),
-                       f"{fdoc} {furl}"))
+              lambda: (bool(fdoc) and len(ref) > 10 ** 4 and ref[:2] == b"\xff\xd8" and t_before > int(base1.get("at") or 0),
+                       f"{fdoc} {furl} sent {len(receipt)} stored {len(ref)} t_before {t_before} base {base1.get('at')}"))
 
         # ======================================================== 4. R5: the file sync (sealed, both locations, its own chain)
         sync_out = step("file sync", lambda: FS.sync(now=int(time.time()), force=True))
@@ -449,27 +450,33 @@ def run():
         check("drill_restores_the_receipt_uploaded_after_the_last_full_backup_and_checks_it_from_location_2", drill_ok)
 
         # ======================================================== 8. the file sync keeps the quota guard and the late alert of location 2
-        second = os.urandom(1500000)
-        sname = f"second-{TAG}.pdf"          # a PDF receipt (Frappe does not read PDFs with PIL)
+        # run 49173618909: the second file, a PDF written in-process, never reached a batch (no INFO line in the CI log says why); it is now uploaded over real
+        # HTTP exactly like the receipt (the path proven above), and the reason is printed in the check if it still fails
+        buf2 = io.BytesIO()
+        Image.frombytes("RGB", (700, 700), os.urandom(700 * 700 * 3)).save(buf2, "JPEG", quality=95)
+        sname = f"second-{TAG}.jpg"
+        why = []
 
         def save_second():
-            f = frappe.get_doc({"doctype": "File", "file_name": sname, "is_private": 1, "content": b"%PDF-1.4\n" + second})
-            f.flags.ignore_permissions = True
-            f.insert()
-            frappe.db.commit()
-            return f.file_url
+            w_ = Web(ACC)
+            r = w_.s.post(BASE + "/api/method/upload_file", files={"file": (sname, buf2.getvalue(), "image/jpeg")}, data={"is_private": "1", "file_name": sname},
+                          timeout=120)
+            why.append(f"upload {_short(r)[:120]}")
+            msg = r.json().get("message") if r.status_code == 200 else None
+            return msg.get("file_url") if isinstance(msg, dict) else None
         surl = step("second photo", save_second) or ""
         srel = "private/" + surl[len("/private/"):] if surl.startswith("/private/files/") else "x"
-        quota = used(loc2) + 500000
+        quota = used(loc2) + 1000          # no room for a photo
         B.apply_settings({"quota2_gb": quota / 10 ** 9}, OWNER)
+        frappe.db.commit()
         clear_alert_cache()
         w = n_wa("quota guard")
         time.sleep(2.2)
-        step("file sync 2", lambda: FS.sync(now=int(time.time()), force=True))
+        why.append(str(step("file sync 2", lambda: FS.sync(now=int(time.time()), force=True)))[:160])
         r2 = [r for r in frappe.get_all(FSEG, fields=["*"], order_by="seq asc", limit_page_length=0) if srel in (r.files or "")]
         check("file_batch_over_the_quota_is_refused_on_location_2_kept_on_location_1_and_alerted",
               lambda: (bool(r2) and r2[0].t1_status == "Shipped" and r2[0].t2_status != "Shipped" and used(loc2) <= quota and n_wa("quota guard") > w,
-                       f"{[(r.t1_status, r.t2_status) for r in r2]} used {used(loc2)} quota {quota}"))
+                       f"{[(r.t1_status, r.t2_status) for r in r2]} used {used(loc2)} quota {quota} {srel} {why}"))
         clear_alert_cache()
         w = n_wa("sync to backup location 2")
         probs = step("late check", lambda: FS.check(now=int(time.time()) + 16 * 60)) or []
