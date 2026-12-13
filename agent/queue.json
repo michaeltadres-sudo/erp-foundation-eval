@@ -904,6 +904,18 @@
    "phase": 1
   },
   {
+   "id": "V25",
+   "branch": "paris-f-cash-handover",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PROVE OR DISPROVE BY REAL TESTS a second-opinion review of F25 (Gemini, 13 Dec, verdict FAIL). Do not argue: add runtime checks to tests/paris/f25_runtime_attacks.py (or a new tests/paris/f25g_runtime_attacks.py) that run on the real site in paris-features, then fix the CODE only for checks that fail, never weakening a check. (1) FAIL claim: after the owner is designated (D-036), a non-owner System Manager (not accountant) can read PARIS Cash Handover through HTTP routes not caught by refuse_request/has_permission: test over real HTTP as that user (login with a password) GET /api/resource/PARIS Cash Handover, GET /api/resource/PARIS Cash Handover/<name>, GET /api/v2/document/PARIS Cash Handover/<name>, /api/method/frappe.desk.reportview.get and frappe.client.get_list/get_value/get_count, the print view (/printview and frappe.www.printview.get_html_and_style), and global search; each must be refused or return no rows/fields; add the same for paris_cash_handover_ledger/journal entries it links. (2) minor: the 'difference' of a confirmed handover (sent 1000, counted 900) posts only the counted amount and keeps the difference in the document: check the books stay balanced and the difference is visible to the owner and alerted (no silent loss). (3) minor: concurrency: two sessions confirm the same handover at the same moment: only one confirmation and one journal entry; and two sends that together exceed the branch cash: the second is refused. (4) minor: pending_list(branch=None) for a branch-restricted manager returns only his branch, and pending_list(branch=<other branch>) is refused explicitly. Record the result of each claim (PROVEN / DISPROVEN, with the check names) in docs/reviews/V25_gemini_claims.md, push, and set this task to done in agent/queue.json on main."
+  },
+  {
    "id": "RF25",
    "branch": "paris-f-cash-handover",
    "base": "paris-audit",
@@ -915,7 +927,7 @@
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F25 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF25.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F25"
+   "after": "V25"
   },
   {
    "id": "F12",

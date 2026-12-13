@@ -43,3 +43,6 @@ done and what is waiting for review. Spend only this week's promotional credit; 
 
 ## Third batch (13 Dec 2026, D-111): independent reviews of work you did NOT build
 The API credit of the GitHub queue is used up. Review these two items, which the queue's agents built (not you), so the review is independent: RB4 (live replica and switch-over on paris-f-backup; task text in agent/queue.json) and then B5 (the whole data-protection review required by D-106). Do not change code in a review; write the review file the task names, set the status to done. Do NOT review features you built yourself (F4–F37 set): those wait for Claude or the queue.
+
+## Fourth batch (13 Dec 2026): prove or disprove outside review claims
+V25 (status duet): Gemini's second-opinion review of F25 cash handover says FAIL. Prove or disprove each claim with real runtime/HTTP checks as the task text says, fix code only where a check fails, record PROVEN/DISPROVEN per claim. This comes BEFORE RB4/B5.
