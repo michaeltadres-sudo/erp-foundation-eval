@@ -332,7 +332,8 @@ def decide(source: str, name: str, decision: str, reason: str | None = None):
         text = L.check_text(decision, reason)
     except ValueError as e:
         _refuse("REASON_REQUIRED" if "reason" in str(e) else "BAD_PAYLOAD", str(e), frappe.ValidationError)
-    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+    if not isinstance(name, str) or not name.strip() or len(name) > 200 or name != name.strip():
+        # V29 claim 4: MariaDB compares 'X ' (and 'x') equal to 'X': only the exact stored name is decided and logged
         _refuse("BAD_PAYLOAD", _("Unknown item."), frappe.ValidationError)
     if not present(src):
         _refuse("SOURCE_MISSING", _("This kind of request is not installed on this site."), frappe.ValidationError)
@@ -345,8 +346,14 @@ def decide(source: str, name: str, decision: str, reason: str | None = None):
         _guard(src, user, name)
         if not _visible(src, name, user):
             _refuse("NOT_FOUND", _("This request is not in your inbox."))
-    elif src.kind == "doc" and not frappe.db.exists(src.doctype, dict(src.pending, name=name)):
-        _refuse("NOT_WAITING", _("This request is no longer waiting (decided, changed or unknown)."), frappe.ValidationError)
+    if src.kind == "doc":
+        # V29 claim 3: a locking read (latest committed row, locked until the end of the request): two taps at the same instant are
+        # serialised and the second finds the item no longer waiting. Claim 4: the stored name must be exactly the name asked for.
+        stored = frappe.db.get_value(src.doctype, dict(src.pending, name=name), "name", for_update=True)
+        if not stored:
+            _refuse("NOT_WAITING", _("This request is no longer waiting (decided, changed or unknown)."), frappe.ValidationError)
+        if stored != name:
+            _refuse("BAD_PAYLOAD", _("Unknown item."), frappe.ValidationError)
     branch = None
     if src.kind == "doc" and src.branch:
         branch = frappe.db.get_value(src.doctype, name, src.branch)
@@ -383,18 +390,30 @@ def _decide_ask(name, decision, text):
     if not is_owner(frappe.session.user):
         _refuse("OWNER_ONLY", _("Only the owner answers a permission request."))
     row = frappe.get_all("PARIS Audit Log", filters={"name": name, "event": ASK_EVENT}, fields=["name", "user", "reason", "details", "logged_at"])
-    if not row:
+    if not row or row[0].name != name:
         _refuse("NOT_FOUND", _("Unknown permission request."), frappe.ValidationError)
     row = row[0]
     key = _ask_key(row)
     same = [r.name for r in _asks() if _ask_key(r) == key]
     if name not in same:
         _refuse("ALREADY_ANSWERED", _("This permission request was already answered."), frappe.ValidationError)
+    # V29 claim 3 (double tap): the request rows are locked (in key order) and their answers read again with a locking read (the latest
+    # committed rows, not this request's snapshot): of two taps at the same instant the second waits, then finds the request answered.
+    frappe.db.sql("select name from `tabPARIS Audit Log` where name in %s order by name for update", (tuple(same),))
+    done = {d[0] for d in frappe.db.sql("select reference_name from `tabPARIS Audit Log` where event = %s and reference_doctype = 'PARIS Audit Log' "
+                                        "and reference_name in %s for update", (ANSWERED_EVENT, tuple(same)))}
+    if name in done:
+        _refuse("ALREADY_ANSWERED", _("This permission request was already answered."), frappe.ValidationError)
+    same = [n for n in same if n not in done]
     who, action, branch = key[0], key[1], key[2] or None
     if not who or not action or not frappe.db.exists("User", who):
         _refuse("BAD_PAYLOAD", _("This permission request names no person or action."), frappe.ValidationError)
     rule = None
     if decision == "approve":
+        if branch and B.is_restricted(who) and branch not in B.user_branches(who):
+            # V29 claim 2: branch isolation is fixed (D-097): a branch-restricted person is never given a Grant for a branch he does not work in
+            _refuse("NOT_HIS_BRANCH", _("{0} does not work in {1}: a permission for another branch is not given from the inbox (reject the "
+                                        "request, or change the person's branches first).").format(who, branch), frappe.ValidationError)
         rules = frappe.get_all(PR.DT, filters={"user": who, "action": action},
                                fields=["name", "decision", "branch", "valid_until", "user_creation"])
         live = [r for r in rules if PR._live(r, who)]
