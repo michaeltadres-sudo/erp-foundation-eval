@@ -318,7 +318,7 @@ def send(branch: str, amount, to_kind: str, to_user: str, to_account: str | None
     to_user = _check_receiver(user, to_user, to_kind, branch)
     cash = _branch_cash(branch, company, cstr(from_account).strip() or None)
     acc = _receiving_account(to_kind, company, cstr(to_account).strip() or None, cash)
-    _branch_cash_left(cash, value, branch, user)
+    over = _branch_cash_left(cash, value, branch, user)
     doc = frappe.get_doc({"doctype": DT, "branch": branch, "company": company, "from_account": cash, "from_user": user, "sent_on": now_datetime(),
                           "to_kind": to_kind, "to_user": to_user, "to_account": acc, "amount": value, "note": cstr(note).strip()[:500] or None,
                           "status": "Pending"})
@@ -330,27 +330,35 @@ def send(branch: str, amount, to_kind: str, to_user: str, to_account: str | None
     audit_log.log("handover_sent", DT, doc.name, branch=branch, target_user=to_user,
                   details={"amount": value, "to_kind": to_kind, "to_user": to_user, "from_account": cash, "to_account": acc})
     _notify(to_user, f"تسليم نقدية ينتظر تأكيدك: {doc.name} من {branch} - {value:,.2f}", doc.name)
-    return {"name": doc.name, "status": doc.status}
+    if not over:
+        return {"name": doc.name, "status": doc.status}
+    # D-113 (Michael, 13 Dec 2026): kept, and the owner is alerted; the sender is told it is over, never the balance (D-035)
+    audit_log.log("handover_over_cash", DT, doc.name, reason="more than the branch cash in the books (D-113: alert)", branch=branch,
+                  details={"user": user, "amount": value, "from_account": cash})
+    _alert_over_cash(doc)
+    return {"name": doc.name, "status": doc.status, "over_branch_cash": True}
 
 
 def _branch_cash_left(cash, value, branch, user):
-    """V25 (claim 3): the handovers of a cash account still pending, with this one, never exceed the cash its books show. One send per
-    cash account at a time (the account row is locked until the send commits), and every figure is read with a locking read, so it is
-    the latest committed one: two sends at the same moment cannot both pass. The refusal shows no balance (D-035) and is logged."""
+    """V25 (claim 3) and D-113: True when the handovers of a cash account still pending, with this one, exceed the cash its books show.
+    Since D-113 such a send is kept and the owner is alerted (no refusal). One send per cash account at a time (the account row is locked
+    until the send commits) and every figure is read with a locking read, so of two sends at the same moment the second sees the first:
+    the alert is exact."""
     frappe.db.sql("select `name` from `tabAccount` where `name` = %(a)s for update", {"a": cash})
     pending = frappe.db.sql("select coalesce(sum(`amount`), 0) from `tabPARIS Cash Handover` where `from_account` = %(a)s and `status` = 'Pending' "
                             "for update", {"a": cash})[0][0]
     book = frappe.db.sql("select coalesce(sum(`debit`), 0) - coalesce(sum(`credit`), 0) from `tabGL Entry` where `account` = %(a)s and `is_cancelled` = 0 "
                          "and `posting_date` <= %(d)s lock in share mode", {"a": cash, "d": clock.today()})[0][0]
-    if not H.over_cash(book, pending, value):
-        return
-    from paris_erp import audit_log
+    return bool(H.over_cash(book, pending, value))
 
-    audit_log.defer("handover_over_cash", DT, None, reason="more than the branch cash", branch=branch,
-                    details={"user": user, "amount": value, "from_account": cash})
-    _deny(_("This handover, with those of {0} still waiting for confirmation, is more than the cash the books show for it: "
-            "record the cash first, or wait for the pending handovers to be confirmed.").format(cash), "OVER_BRANCH_CASH")
 
+def _alert_over_cash(doc):
+    """D-113: desk alert to the owner and a WhatsApp message queued for him (Pending, never sent)."""
+    owner_user = _owner_user()
+    text = (f"تسليم نقدية أكتر من نقدية الفرع في الدفاتر: {doc.name} من {doc.branch} بمبلغ {flt(doc.amount):,.2f}، "
+            f"المرسل {doc.from_user} والمستلم {doc.to_user}.")
+    _notify(owner_user, f"Over branch cash {doc.name}: {doc.branch} {flt(doc.amount):,.2f}", doc.name)
+    _safe_whatsapp(owner_user, text)
 
 def _lock(name):
     frappe.db.sql("select `name` from `tabPARIS Cash Handover` where `name` = %(n)s for update", {"n": name})     # one action at a time
