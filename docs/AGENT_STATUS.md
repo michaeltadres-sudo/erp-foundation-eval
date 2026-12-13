@@ -60,10 +60,7 @@ Left (for the F1 fix task, then a new review)
 - D-F13 agreed compensation: the next N pieces of that lot carry the new price (the supplier view shows that price as purchase price); pieces sold earlier keep the old price. Agree / reject are events; no desk screen or doctype to record them yet.
 - Also assumed: a Purchase Receipt's own number is the lot "invoice" when the stock came in by receipt (a later Purchase Invoice that bills it is not linked); inter-company purchases take the sold lots via `inter_company_invoice_reference`; a Delivery Note out counts as a sale at its net rate.
 
-#- D-109 (13 Dec): an unlinked late receipt after a credited shortage is accepted and the season file marked for review (already the behaviour);
-  locked by runtime checks d109_unlinked_late_receipt_accepted_not_refused and d109_pack_marked_needs_review (green in run 49070202052).
-
-## Left
+### Left
 - Run everything on a bench / CI. Add `test_season_logic.py`, `test_season_fixes_rf1.py`, `test_supplier_claim_logic.py` to the pytest line of `.github/workflows/paris-erp.yml` and call `f1_runtime_attacks.py` (the token has no `workflows` permission; Michael or a token with it).
 - `supplier_claim.py` SQL and `cost_census` with the new words are unverified: the census may list new unclassified ERPNext functions (A2_I09) that need classifying.
 - Not built: claim snapshots (owner-only record), compensation Agreed/Rejected doctype and screen, count-as-Stock-Entry screen, opening-lot reconstruction, tie-out check (FT-27), runtime FT tests, supplier-claim access tests by every route (FT-26), FIFO/negative-stock checks (FT-01, FT-02, FT-12).
@@ -258,3 +255,7 @@ Left / not tested
 - The receipt link (`paris_shortage_claim` on a receipt line) has no permission gate of its own: it can only reduce the claim.
 - Open for Michael: refuse unlinked receipts of a credited item (alternative 3)?; tax on the deduction; keep or delete the uploaded original
   of the evidence (two private copies are kept now); still open from F14: how an already credited SUP-PL claim is recorded.
+
+## F14 D-109 (13 Dec 2026, Michael)
+- D-109 (13 Dec): an unlinked late receipt after a credited shortage is accepted and the season file marked for review (already the behaviour);
+  locked by runtime checks d109_unlinked_late_receipt_accepted_not_refused and d109_pack_marked_needs_review (green in run 49070202052).
