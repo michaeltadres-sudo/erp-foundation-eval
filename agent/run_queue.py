@@ -10,6 +10,8 @@ if datetime.datetime.utcnow().strftime("%Y%m%d") > "20261222" and not q.get("ext
     print("STOP: D-076 window ended"); out("ran", "no"); sys.exit(0)
 if spend.get(today, 0) >= q["daily_cap_usd"]:
     print(f"STOP: daily cap reached ({spend.get(today)} USD)"); out("ran", "no"); sys.exit(0)
+if q.get("paused"):
+    print("STOP: queue paused:", q["paused"]); out("ran", "no"); sys.exit(0)
 if any(t["status"] == "blocked" for t in q["tasks"]):
     print("STOP: a task is blocked (failed twice); waiting for Michael/Claude"); out("ran", "no"); sys.exit(0)
 done_ids = {t["id"] for t in q["tasks"] if t["status"] == "done"}
