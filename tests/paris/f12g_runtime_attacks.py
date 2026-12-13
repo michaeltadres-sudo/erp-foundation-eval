@@ -147,7 +147,9 @@ def upload(user, marker=None):
         f = frappe.get_doc({"doctype": "File", "file_name": f"f12g-{TAG}-{secrets.token_hex(4)}.png", "is_private": 1, "content": png(marker.encode())})
         f.insert(ignore_permissions=True)
         return f.file_url
-    return as_user(user, go)
+    url = as_user(user, go)
+    fresh()                     # the server sees only committed rows: the photo is there before the HTTP call that names it
+    return url
 
 
 def get(name, f):
