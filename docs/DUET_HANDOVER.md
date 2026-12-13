@@ -47,3 +47,4 @@ The API credit of the GitHub queue is used up. Review these two items, which the
 ## Fourth batch (13 Dec 2026): prove or disprove outside review claims
 V25 (status duet): Gemini's second-opinion review of F25 cash handover says FAIL. Prove or disprove each claim with real runtime/HTTP checks as the task text says, fix code only where a check fails, record PROVEN/DISPROVEN per claim. This comes BEFORE RB4/B5.
 Also V4 and V12 (Gemini notes on F4 stocktake and F12 expenses, all minor): same method, after V25.
+Also V29 (Gemini notes on F29 approvals inbox; claim 1 is a possible security defect): right after V25.

@@ -11,7 +11,7 @@ sh("git", "fetch", "-q", "origin", f"+refs/heads/{br}:refs/remotes/origin/{br}",
 plan = open("docs/PARIS_MASTER_PLAN.md").read()
 ids = sorted(set(re.findall(r"D-\d{3}", t["task"])) | {"D-072", "D-093"})
 rows = [r for r in plan.splitlines() if any(r.startswith(f"| {i} |") for i in ids)]
-diff = sh("git", "diff", f"origin/{base}...origin/{br}", "--", "apps", "tests")
+diff = sh("git", "diff", f"origin/{base}...origin/{br}", "--", "apps", "tests", "docs/features")
 stat = sh("git", "diff", "--stat", f"origin/{base}...origin/{br}", "--", "apps", "tests")
 rid = sh("gh", "run", "list", "-w", "paris-features.yml", "-b", br, "-L", "1", "--json", "databaseId,conclusion,headSha", "--jq", '.[0]|"\\(.databaseId) \\(.conclusion) \\(.headSha)"').strip()
 log = sh("gh", "run", "view", rid.split()[0], "--log") if rid else ""
