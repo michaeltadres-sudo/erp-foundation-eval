@@ -278,3 +278,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 12 Dec 2026 14:15 | D-107 recorded: standby-down policy = degrade (keep selling, immediate owner alert, period marked not protected); default of the owner setting |
 | 12 Dec 2026 14:20 | D-108: remaining 21 features moved to Claude Duet; queue keeps B4/B5 and all reviews/fixes. Duet's first 13 features done (F7–F18 set), reviews pending in the queue |
 | 13 Dec 2026 07:06 | D-109 recorded: F14 unlinked late receipt after a credited shortage is accepted and the season file marked for review (Michael); runtime checks added on paris-f-season-pack |
+| 13 Dec 2026 07:14 | D-110 recorded: F28 campaigns reach every customer until he says stop (Michael, after the PDPL warning); every queued message ends with a stop line; legal review before real customers; tests on paris-f-occasions |
