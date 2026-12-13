@@ -182,6 +182,12 @@ def hidden(r, markers, empty=True):
     return True, _short(r)
 
 
+def hidden_clean(r, markers):
+    """hidden(), and the refusal is a refusal, not a server error (a crash would hide the leak only by accident)."""
+    ok, d = hidden(r, markers)
+    return ok and r.status_code < 500, d
+
+
 def shown(r, markers):
     return r.status_code == 200 and any(m and m in (r.text or "") for m in markers), _short(r)
 
@@ -621,10 +627,9 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             check(f"item_price_buying_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item Price/{D['IP_BUY']}"), ["3391.73"]))
             check(f"item_price_selling_list_{who}_positive_control", lambda who=who: shown(W[who].get("/api/resource/Item Price", fields=["name", "price_list_rate"],
                                                                                                     filters=[["name", "=", D["IP_SELL"]]]), ["8800.11"]))
-        check("item_price_buying_list_cost_reader_positive_control", lambda: shown_any(lambda w: w.get("/api/resource/Item Price", fields=["name", "price_list_rate"],
-                                                                                                         filters=[["name", "=", D["IP_BUY"]]]),
-                                                                                    [("ctl", W["ctl"]), ("buyer", W["buyer"]), ("accm", W["accm"]), ("owner", OWN)],
-                                                                                    ["3391.73"]))
+        # No back-office user reads Item Price on this site (observe_item_price_readers): the route is proven by the selling positive controls above,
+        # and the buying row is proven to exist, so the refusals are not empty by accident
+        check("item_price_buying_row_exists_positive_control", lambda: (bool(frappe.db.get_value("Item Price", D["IP_BUY"], "buying")), D["IP_BUY"]))
         def ip_readers():
             out = []
             for k in ("ctl", "buyer", "accm", "sysmgr"):
@@ -633,7 +638,8 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                     out.append(f"{k}:read={int(bool(frappe.has_permission('Item Price', 'read')))}")
                 finally:
                     frappe.set_user("Administrator")
-            return True, "INFO in-process Item Price read " + " ".join(out)
+            roles = sorted(set(frappe.get_all("Custom DocPerm", filters={"parent": "Item Price", "read": 1, "permlevel": 0}, pluck="role")))
+            return True, "INFO in-process Item Price read " + " ".join(out) + f" roles with read (Custom DocPerm): {roles}"
         check("observe_item_price_readers", ip_readers)
     for who in (BR if PART == "core" else ()):
         check(f"item_valuation_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item/{ITEM}"), ["1357.91", "3391.73", "4471.17"], empty=False))
@@ -709,7 +715,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         }
         vm = [f"H1SIB{TAG}", "7713.29", f"H1DELB{TAG}", "6602.41"]
         for rk, fn in vroutes.items():
-            check(f"r1_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden(fn(W["sysmgr"]), vm))
+            check(f"r1_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden_clean(fn(W["sysmgr"]), vm))
             if OWN is not None:
                 check(f"r1_{rk}_owner_positive_control", lambda fn=fn: shown(fn(OWN), vm))
         vname = frappe.db.get_value("Version", {"ref_doctype": SI, "docname": D["SI_B"], "data": ["like", f"%H1SIB{TAG}%"]}, "name")
@@ -719,7 +725,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                            ("client_get", lambda w, dt=dt, nm=nm: w.get("/api/method/frappe.client.get", doctype=dt, name=nm)),
                            ("v2_document", lambda w, dt=dt, nm=nm: w.get(f"/api/v2/document/{dt}/{nm}")),
                            ("getdoc", lambda w, dt=dt, nm=nm: w.get("/api/method/frappe.desk.form.load.getdoc", doctype=dt, name=nm))):
-                check(f"r1_{label}_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden(fn(W["sysmgr"]), vm))
+                check(f"r1_{label}_{rk}_sysmgr_without_invoice_read_hidden", lambda fn=fn: hidden_clean(fn(W["sysmgr"]), vm))
                 if OWN is not None:
                     check(f"r1_{label}_{rk}_owner_positive_control", lambda fn=fn: shown(fn(OWN), vm))
         if D.get("SYNC"):
