@@ -1662,11 +1662,20 @@ def _review_draft(entry, profile):
             "paris_invoice_note": cstr(entry.get("note")).strip() or None, "paris_offline_created_at": when})
         doc.insert()
         return doc.name
+    except frappe.UniqueValidationError:
+        # H3 R1/R2: another request (the same batch sent again after a cut connection, or from a second session) posted this
+        # uuid while this one waited: the sale is not a conflict, it is there. The caller answers 'retry' (then 'duplicate').
+        frappe.db.rollback(save_point=sp)
+        frappe.local.message_log = []
+        return POSTED_MEANWHILE
     except Exception as e:
         frappe.db.rollback(save_point=sp)
         frappe.local.message_log = []
         frappe.log_error(title="PARIS sync review draft", message=str(e)[:2000])
         return None
+
+
+POSTED_MEANWHILE = object()
 
 
 def _sync_one(entry):
@@ -1726,6 +1735,8 @@ def _sync_one(entry):
             # not a fault of the sale; tell the client to send it again instead of keeping it for review.
             return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": code if code != "ERROR" else "BUSY", "issue": None}
         draft = _review_draft(entry, profile)
+        if draft is POSTED_MEANWHILE:
+            return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": "DUPLICATE_IN_PROGRESS", "issue": None}
         issue = _issue(uuid, _KIND.get(code, "Error"), str(e), entry, invoice=draft, details={"code": code, "exception": type(e).__name__})
         return {"client_uuid": uuid, "status": "review", "invoice": draft, "code": code, "issue": issue}
     issue, code = None, None
