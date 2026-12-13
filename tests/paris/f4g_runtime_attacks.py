@@ -139,7 +139,7 @@ def make_warehouse(key):
     return w.name
 
 
-def make_profile(key, warehouse, users, customer):
+def make_profile(key, warehouse, users, customer, default=1):
     comp = frappe.get_doc("Company", COMPANY)
     from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
     cash = get_bank_cash_account("Cash", COMPANY).get("account")
@@ -147,7 +147,7 @@ def make_profile(key, warehouse, users, customer):
                         "currency": comp.default_currency or "EGP", "selling_price_list": "TEST RETAIL", "write_off_account": comp.write_off_account,
                         "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
                         "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
-                        "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
+                        "applicable_for_users": [{"user": u, "default": default if i == 0 else 0} for i, u in enumerate(users)],
                         "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
                         "paris_limit_change_reason": f"TEST F4G stocktake profile {key} made for the runtime run {TAG}"})
     p.insert(ignore_permissions=True)
@@ -284,7 +284,7 @@ def _run(tidy):
     U = {"mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "keeper": make_user("keep", [KEEPER]), "stk": make_user("stk", ["System Manager", "Stock Manager"])}
     for k, w in (("PA", WA), ("PC", WC), ("PD", WD), ("PE", WE)):
-        make_profile(k, w, [U["mgr_a"]], cust)
+        make_profile(k, w, [U["mgr_a"]], cust, default=1 if k == "PA" else 0)          # one default POS profile per user (ERPNext)
     make_profile("PB", WB, [U["mgr_b"]], cust)
     group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", order_by="name asc", limit=1)[0]
     root = frappe.get_all("Item Group", filters={"is_group": 1}, pluck="name", order_by="lft asc", limit=1)[0]
