@@ -234,6 +234,7 @@ def run():
         loc1, loc2 = os.path.join(tmp, "loc1"), os.path.join(tmp, "loc2")
         B.apply_settings({"enabled": 1, "owner_public_key": pub_text, "drill_enabled": 1, "target_type": "Local", "target_path": loc1, "target2_type": "Local",
                           "target2_path": loc2, "quota2_gb": 8, "binlog_enabled": 1, "binlog_ship_minutes": 1, "binlog_keep_days": 14}, OWNER)
+        frappe.db.commit()          # run 49170705677: a refused setting below rolls back the transaction; the setup must not go with it
         _info(f"binary log on: {B3.binlog_on()}")
 
         # ======================================================== 0. the owner setting: files are synced every 1 to 5 minutes
@@ -248,6 +249,7 @@ def run():
             B.apply_settings({"files_sync_minutes": 2}, OWNER)
             got = FS.settings()["files_sync_minutes"]
             B.apply_settings({"files_sync_minutes": 1}, OWNER)
+            frappe.db.commit()
             return not bad and got == 2 and FS.settings()["files_sync_minutes"] == 1, f"accepted bad values {bad}, read back {got}"
         check("files_sync_interval_is_1_to_5_minutes_bad_values_refused", interval)
 
