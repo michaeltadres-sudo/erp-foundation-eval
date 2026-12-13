@@ -87,11 +87,11 @@ def host(node):
     return "db" if node == "db1" else node
 
 
-def root(node, sql, args=None, db=None):
+def root(node, sql, args=None, db=None, read_timeout=30):
     import pymysql
 
     conn = pymysql.connect(host=host(node), user=frappe.conf.get("paris_backup_drill_db_root_user") or "root",
-                           password=frappe.conf.get("paris_backup_drill_db_root_password") or "admin", database=db, autocommit=True, connect_timeout=5, read_timeout=30)
+                           password=frappe.conf.get("paris_backup_drill_db_root_password") or "admin", database=db, autocommit=True, connect_timeout=5, read_timeout=read_timeout)
     try:
         with conn.cursor() as c:
             c.execute(sql, args)
@@ -386,6 +386,7 @@ try:
     as_owner(lambda: RP.save_replica_settings(replica_policy="strict"))
     frappe.db.commit()
     check("strict_policy_applied_to_the_server_wait_time_max", int(root("db1", "select @@rpl_semi_sync_master_timeout")[0][0]) == R.STRICT_TIMEOUT_MS)
+    root("db1", "CREATE TABLE IF NOT EXISTS paris_ha.probe (id VARCHAR(40) PRIMARY KEY) ENGINE=InnoDB")          # before the stop: DDL waits for the standby too
     ops("stop db2")
     t0 = time.time()
     while time.time() - t0 < 30 and int(dict(root("db1", "show global status like 'Rpl_semi_sync_master_clients'")).get("Rpl_semi_sync_master_clients", 0)) > 0:
@@ -393,15 +394,21 @@ try:
     k, name, err = sale(301, expect_ok=False)
     check("strict_standby_down_the_sale_is_REFUSED_before_anything_is_saved", name is None and "STANDBY_DOWN" in str(err), str(err)[:150])
     check("strict_refused_sale_does_not_exist", not fp("db1")["items"].get(k))
-    root("db1", "CREATE TABLE IF NOT EXISTS paris_ha.probe (id VARCHAR(40) PRIMARY KEY) ENGINE=InnoDB")
     done = {}
-    th = threading.Thread(target=lambda: done.setdefault("r", root("db1", "INSERT INTO paris_ha.probe VALUES (%s)", ("strict-" + RUNID,))), daemon=True)
+
+    def probe():
+        try:
+            done["r"] = root("db1", "INSERT INTO paris_ha.probe VALUES (%s)", ("strict-" + RUNID,), read_timeout=900)
+        except Exception as exc:  # noqa: BLE001
+            done["err"] = str(exc)[:200]
+
+    th = threading.Thread(target=probe, daemon=True)
     th.start()
     th.join(8)
     check("strict_the_main_server_does_not_finish_a_commit_without_the_standby", th.is_alive())
     ops("start db2")
     th.join(120)
-    check("strict_the_waiting_commit_finishes_when_the_standby_is_back", not th.is_alive())
+    check("strict_the_waiting_commit_finishes_when_the_standby_is_back", not th.is_alive() and "err" not in done, done.get("err"))
     t0 = time.time()
     while time.time() - t0 < 30 and not root("db2", "select 1 from paris_ha.probe where id = %s", ("strict-" + RUNID,)):
         time.sleep(1)
