@@ -29,7 +29,7 @@ from datetime import timedelta
 
 import frappe
 import requests
-from frappe.utils import flt, get_datetime, now_datetime, nowdate
+from frappe.utils import add_days, flt, get_datetime, getdate, now_datetime, nowdate
 
 SYS = "paris_h3"
 SI = "Sales Invoice"
@@ -281,6 +281,10 @@ def run():
     from paris_erp import owner as OW
     frappe.set_user("Administrator")
     _info(f"run {TAG}")          # the console prompt hides the first printed line: never a CHECK line
+    t = now_datetime()
+    if t.hour == 23 and t.minute >= 50:
+        # the scenario's device times (up to 4 minutes ahead) and the late syncs must stay on one site day: start after midnight
+        time.sleep(max(0, (get_datetime(str(add_days(getdate(t), 1)) + " 00:00:20") - t).total_seconds()))
     T0 = now_datetime()
     start = max(T0 - timedelta(hours=1), get_datetime(nowdate() + " 00:00:01"))
     base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
@@ -302,9 +306,11 @@ def run():
     I2M, _p3 = make_item("I2M", group, 200, since)
     I3, _p4 = make_item("I3", group, 50, since)
     I4, P4 = make_item("I4", group, 100, since)
-    ITEMS = [I1, I2S, I2M, I3, I4]
-    RECEIVED = {(I1, WA): 20, (I2S, WA): 5, (I2M, WA): 5, (I3, WA): 3, (I4, WA): 5, (I1, WB): 10, (I3, WB): 1}
-    receive(WA, [(I1, 20), (I2S, 5), (I2M, 5), (I3, 3), (I4, 5)])
+    I5, _p5 = make_item("I5", group, 70, since)
+    I6, _p6 = make_item("I6", group, 80, since)
+    ITEMS = [I1, I2S, I2M, I3, I4, I5, I6]
+    RECEIVED = {(I1, WA): 20, (I2S, WA): 5, (I2M, WA): 5, (I3, WA): 3, (I4, WA): 5, (I5, WA): 10, (I6, WA): 10, (I1, WB): 10, (I3, WB): 1}
+    receive(WA, [(I1, 20), (I2S, 5), (I2M, 5), (I3, 3), (I4, 5), (I5, 10), (I6, 10)])
     receive(WB, [(I1, 10), (I3, 1)])
     SH = {"A1": open_shift(U["ca1"], PA1, ts(start)), "A2": open_shift(U["ca2"], PA2, ts(start)), "B": open_shift(U["cb"], PB, ts(start))}
     fresh()
@@ -337,7 +343,8 @@ def run():
     sale("b_last", "B", [(I3, 1, 50)], 50)
     sale("b_over", "B", [(I3, 1, 50)], 50, expect="Stock")
     phone = "010" + "".join(secrets.choice("0123456789") for _ in range(8))
-    sale("b_credit", "B", [(I1, 1, 100)], 0, expect="credit", customer_name=f"TEST H3 credit {TAG}", customer_phone=phone)
+    sale("b_credit", "B", [(I1, 1, 100)], 0, expect="credit", customer_name=f"TEST H3 credit {TAG}", customer_phone=phone,
+         payments=[{"mode_of_payment": "Cash", "amount": 0}])     # as the POS screen sends a sale with nothing paid (paris_pos.js buildPayload)
     fresh()
     BASE = _find_base()
     check("setup_real_http_server_reachable", lambda: (BASE is not None, f"base={BASE}"))
@@ -349,7 +356,7 @@ def run():
         frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
     fresh()
     try:
-        _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4, had_owner, T0)
+        _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4, had_owner, T0, I5, I6)
     finally:
         if not had_owner:
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
@@ -357,7 +364,7 @@ def run():
         fresh()
 
 
-def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4, had_owner, T0):
+def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4, had_owner, T0, I5, I6):
     owner = OW.owner_account()
     owner_http = not had_owner
     W = {k: Web(U[k]) for k in ("ca1", "ca2", "cb", "mgr_a", "mgr_b", "acc")}
@@ -394,6 +401,28 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
     # the B device later sends an entry carrying the uuid A1's sale was synced with (a reused / colliding uuid)
     collide = dict(SALES["b_sale"]["entry"], client_uuid=SALES["a1_sale"]["entry"]["client_uuid"])
     rc = W["cb"].post(API + "sync_offline", batch=[collide])
+    # two tills of one branch reconnect at the same moment with batches that hold the same two items in the opposite order
+    # (the classic lock-order crossing): every sale a device was told is created must really be there
+    crossed_said, crossed_log = [], []
+    for n in range(3):
+        xa = [sale(f"x{n}_a1_i5", "A1", [(I5, 1, 70)], 70), sale(f"x{n}_a1_i6", "A1", [(I6, 1, 80)], 80)]
+        xb = [sale(f"x{n}_a2_i6", "A2", [(I6, 1, 80)], 80), sale(f"x{n}_a2_i5", "A2", [(I5, 1, 70)], 70)]
+        gate, xr = threading.Barrier(2), [None, None]
+        def gx(k, w, b):
+            gate.wait()
+            try:
+                xr[k] = w.post(API + "sync_offline", batch=b)
+            except Exception as ex:  # noqa: BLE001
+                xr[k] = ex
+        th = [threading.Thread(target=gx, args=(0, W["ca1"], xa)), threading.Thread(target=gx, args=(1, W["ca2"], xb))]
+        [t.start() for t in th]
+        [t.join(300) for t in th]
+        for r in xr:
+            crossed_log.append(first_answer(r))
+            if r is not None and not isinstance(r, Exception) and r.status_code == 200:
+                crossed_said += [x for x in (_msg(r) or {}).get("results", []) if x.get("status") in ("created", "duplicate")]
+        settle(W["ca1"], xa)
+        settle(W["ca2"], xb)
     fresh()
     check("sync_every_entry_has_a_final_answer", lambda: (not left_a1 and not left_a2 and not left_b, f"left A1 {len(left_a1)} A2 {len(left_a2)} B {len(left_b)}"))
     status = {k: (FINAL.get(v["entry"]["client_uuid"]) or {}).get("status") for k, v in SALES.items()}
@@ -416,6 +445,12 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
         return not bad, f"device answers that differ from the server's state: {bad}"
     check("r2_device_answer_matches_the_server_state", answers_true)
     winner = [k for k in ("a1_overlap", "a2_overlap") if k in posted]
+    def crossed():
+        gone = [x for x in crossed_said if frappe.db.get_value(SI, {"paris_client_uuid": x.get("client_uuid"), "docstatus": 1}, "name") != x.get("invoice")]
+        keys = [k for k in SALES if k.startswith("x")]
+        notposted = [k for k in keys if k not in posted]
+        return not gone and not notposted, f"first answers {crossed_log}; told created but not there {gone[:3]}; not posted after resend {notposted}"
+    check("r2_crossed_batches_same_moment_every_answered_sale_is_there", crossed)
     # ---------------------------------------------------------------- R1 no duplicate invoice
     def one_per_uuid():
         bad = {k: len(sis(v["entry"]["client_uuid"])) for k, v in SALES.items() if len(sis(v["entry"]["client_uuid"])) > 1}
@@ -505,7 +540,7 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
         loser = [k for k in ("a1_overlap", "a2_overlap") if k not in posted]
         li = issues_of(SALES[loser[0]]["entry"]["client_uuid"]) if len(loser) == 1 else []
         return (len(winner) == 1 and len(loser) == 1 and status[loser[0]] == "review" and any(i.issue_type == "Stock" for i in li),
-                f"two tills sold 2 + 2 of the last 3 offline: posted {winner}, review {loser} {[i.issue_type for i in li]}")
+                f"two tills sold 2 + 2 of the last 3 offline: posted {winner}, review {loser} {[(i.issue_type, (i.details or '')[:160]) for i in li]}")
     check("r4_two_tills_last_pieces_one_posted_other_stock_review", overlap)
     def b_seq():
         bi = issues_of(SALES["b_over"]["entry"]["client_uuid"])
@@ -623,7 +658,9 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
         m = _msg(cr["B"]) or {}
         c = frappe.get_doc("POS Closing Entry", m["closing"]) if m.get("closing") else None
         want = sum(flt(frappe.db.get_value(SI, n, "grand_total")) for n in own_posted("B"))
-        return c is not None and abs(flt(c.grand_total) - want) < 0.01 and abs(want - 450) < 0.01, f"closing {c.grand_total if c else None} posted {want} (300 + 50 + credit 100)"
+        bc = FINAL.get(SALES["b_credit"]["entry"]["client_uuid"]) or {}
+        return (c is not None and abs(flt(c.grand_total) - want) < 0.01 and abs(want - 450) < 0.01,
+                f"closing {c.grand_total if c else None} posted {want} (300 + 50 + credit 100); credit sale {bc.get('status')} {bc.get('code')}")
     check("r8_b_closing_total_includes_the_credit_sale_cash_excludes_it", b_total)
     # a sale made during the closed shift and synced after it: never added to the next shift
     late = sale("a1_late", "A1", [(I1, 1, 100)], 100, when=ts(now_datetime() - timedelta(minutes=2)), expect="Session")
