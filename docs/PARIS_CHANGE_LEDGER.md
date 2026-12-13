@@ -280,3 +280,4 @@ Commit = the commit where the item became green on `paris-audit` (all are ancest
 | 13 Dec 2026 07:06 | D-109 recorded: F14 unlinked late receipt after a credited shortage is accepted and the season file marked for review (Michael); runtime checks added on paris-f-season-pack |
 | 13 Dec 2026 07:14 | D-110 recorded: F28 campaigns reach every customer until he says stop (Michael, after the PDPL warning); every queued message ends with a stop line; legal review before real customers; tests on paris-f-occasions |
 | 13 Dec 2026 18:15 | D-111: API credit used up; queue paused; RB4 and B5 handed to Claude Duet (independent: it did not build B1–B4); Duet's own features await Claude/next credit for review |
+| 13 Dec 2026 22:25 | D-112: Gemini whole-system review (not ready for real use; top-10 risks) turned into hardening tasks H1–H4 for Claude Duet; merge + full regression + production rehearsal (approval) before any pilot |

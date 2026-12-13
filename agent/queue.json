@@ -952,6 +952,54 @@
    "task": "PROVE OR DISPROVE Gemini's second-opinion notes on F12 branch expenses (13 Dec, verdict PASS WITH FIXES, all minor): (1) the same receipt photo can be used by two expenses if both requests arrive at once (check_receipt has no row lock on tabFile) — concurrency test expecting RECEIPT_USED for the second; (2) q_file: a branch-restricted user can list File rows of expenses of other branches when attached_to_doctype/name is empty or the file_url is shared; (3) D-097: a role grant on EXP-REPORT/EXP-RECORD to an employee without the PARIS Branch Manager role does not work because the DocType role permissions still refuse (grant_to_role_less_cashier_still_refused fused?) — decide against D-097 and prove; (4) duplicate PARIS Permission Rule race (same as V4 #4); (5) missing tests: double-encoded path traversal (%252e%252e) to private files, and an expense of exactly the auto-approve limit (500.00) vs 500.01. Do not argue: add real checks (runtime in tests/paris/<id>g_runtime_attacks.py or unit tests), run them in paris-features, fix CODE only where a check fails, never weaken a check; record PROVEN/DISPROVEN per claim with check names in docs/reviews/<id>_gemini_claims.md; push; set this task done in agent/queue.json on main."
   },
   {
+   "id": "H1",
+   "branch": "paris-h-cross-surface",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PRE-PILOT HARDENING (D-112). Cross-cutting leak test (Gemini whole-system risks 2, 4, 5, 8): for EVERY doctype a branch-restricted or role-restricted user must not see (Sales/Purchase Invoice, Payment Entry, Journal Entry, Stock Entry/Ledger, Item Price/valuation, PARIS docs of each feature), try over real HTTP as that user: /api/resource list and get, /api/v2/document, frappe.desk.reportview.get/get_count/export_query, frappe.desk.query_report.run on standard reports (General Ledger, Stock Balance, Accounts Receivable, Gross Profit), print view and download_pdf, global search, Version and Deleted Document, DocShare/share keys, File rows of attachments; and the same with chain-wide roles (System Manager, Accounts Manager, Accounts User) when the owner has NOT granted them chain-wide scope. Expected per D-097/PERM-1: refused or zero foreign rows. Build it on paris-audit (core) first; list which feature branches must re-run it after merge. Real checks only (runtime/HTTP in tests/paris/*_runtime_attacks.py, run by paris-features); fix CODE where a check fails, never weaken one; record PROVEN/DISPROVEN per risk in docs/reviews/<id>.md; push; set done in agent/queue.json on main."
+  },
+  {
+   "id": "H2",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PRE-PILOT HARDENING (D-112). Files in point-in-time recovery (Gemini risk 7): receipt photos and other attachments live on disk, not in the MariaDB binlog, so a PITR restore to a minute after the last full backup loses files uploaded since then. Add continuous encrypted sync of new private/public files (every 1–5 minutes, same targets and key as B1–B3, quota guard), restore files up to the chosen minute together with the database, and a drill check that a receipt uploaded after the last full backup is present after a PITR restore. Also compress binlog segments before upload and test the location-2 quota guard with multi-MB segments. Real checks only (runtime/HTTP in tests/paris/*_runtime_attacks.py, run by paris-features); fix CODE where a check fails, never weaken one; record PROVEN/DISPROVEN per risk in docs/reviews/<id>.md; push; set done in agent/queue.json on main."
+  },
+  {
+   "id": "H3",
+   "branch": "paris-h-offline",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PRE-PILOT HARDENING (D-112). Offline end-to-end (Gemini risk 3): two branches sell, return, exchange and close shifts while offline with skewed device clocks and overlapping stock, then reconnect: assert no duplicate or lost invoice (client_uuid idempotency), GL and stock ledger balanced, returns linked to the right originals, conflicts flagged to the owner, shift totals right. Real checks only (runtime/HTTP in tests/paris/*_runtime_attacks.py, run by paris-features); fix CODE where a check fails, never weaken one; record PROVEN/DISPROVEN per risk in docs/reviews/<id>.md; push; set done in agent/queue.json on main."
+  },
+  {
+   "id": "H4",
+   "branch": "paris-h-entities",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "PRE-PILOT HARDENING (D-112). Multi-entity boundaries (Gemini risk 9, D-069/D-081): users scoped to one company/legal entity cannot read or post against another entity's invoices, stock, accounts or payments (REST, reports, print); inter-entity purchase/sales invoices keep both books balanced; BELLA as a separate instance has no link to PARIS data. Real checks only (runtime/HTTP in tests/paris/*_runtime_attacks.py, run by paris-features); fix CODE where a check fails, never weaken one; record PROVEN/DISPROVEN per risk in docs/reviews/<id>.md; push; set done in agent/queue.json on main."
+  },
+  {
    "id": "RF25",
    "branch": "paris-f-cash-handover",
    "base": "paris-audit",

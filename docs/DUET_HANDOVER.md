@@ -48,3 +48,5 @@ The API credit of the GitHub queue is used up. Review these two items, which the
 V25 (status duet): Gemini's second-opinion review of F25 cash handover says FAIL. Prove or disprove each claim with real runtime/HTTP checks as the task text says, fix code only where a check fails, record PROVEN/DISPROVEN per claim. This comes BEFORE RB4/B5.
 Also V4 and V12 (Gemini notes on F4 stocktake and F12 expenses, all minor): same method, after V25.
 Also V29 (Gemini notes on F29 approvals inbox; claim 1 is a possible security defect): right after V25.
+
+## Fifth batch (D-112): pre-pilot hardening H1–H4 (after V25, V29, V4, V12; before RB4/B5)
