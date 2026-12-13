@@ -150,6 +150,11 @@ has_permission["PARIS Audit Log"] = "paris_erp.audit_access.has_permission"
 permission_query_conditions["Item Price"] = "paris_erp.cost_guard.q_item_price"
 has_permission["Item Price"] = "paris_erp.cost_guard.item_price_permission"
 permission_query_conditions["PARIS Owner Recovery"] = "paris_erp.recovery.query_conditions"          # review C RC_R01: the owner's alone
+# H1-R1 (D-112): Version / Deleted Document rows only of the doctypes (and for Version the documents) the user may read; the owner reads them all
+permission_query_conditions["Version"] = "paris_erp.version_guard.q_version"
+permission_query_conditions["Deleted Document"] = "paris_erp.version_guard.q_deleted_document"
+has_permission["Version"] = "paris_erp.version_guard.has_permission"
+has_permission["Deleted Document"] = "paris_erp.version_guard.has_permission"
 has_permission["PARIS Owner Recovery"] = "paris_erp.recovery.has_permission"
 # D-057 NF-1: the capture tools (Recorder: nobody; RQ Job / Console Log / System Console: the owner) and the scrub of the logs a non-owner can read
 has_permission.update({dt: "paris_erp.capture_tools.no_permission" for dt in ("Recorder", "Recorder Query", "Recorder Suggested Index")})
