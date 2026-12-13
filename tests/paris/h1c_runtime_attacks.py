@@ -644,6 +644,16 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             roles = sorted(set(frappe.get_all("Custom DocPerm", filters={"parent": "Item Price", "read": 1, "permlevel": 0}, pluck="role")))
             return True, "INFO in-process Item Price read " + " ".join(out) + f" roles with read (Custom DocPerm): {roles}"
         check("observe_item_price_readers", ip_readers)
+
+        def sysmgr_reads_customer():
+            # for the merge with paris-f-version-guard: its positive controls read Customer history as a System-Manager-only user; under H1-R1 that
+            # history is readable only if he may read Customer
+            frappe.set_user(U["sysmgr"])
+            try:
+                return True, f"INFO a System-Manager-only user may read Customer: {bool(frappe.has_permission('Customer', 'read'))}"
+            finally:
+                frappe.set_user("Administrator")
+        check("observe_sysmgr_reads_customer", sysmgr_reads_customer)
     for who in (BR if PART == "core" else ()):
         check(f"item_valuation_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item/{ITEM}"), ["1357.91", "3391.73", "4471.17"], empty=False))
         def no_cost_keys(r):
