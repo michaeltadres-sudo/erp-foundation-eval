@@ -41,8 +41,9 @@ class PARISPermissionRule(Document):
             self.set_by, self.set_on = frappe.session.user, now_datetime()
         else:
             self.user_creation, self.set_by, self.set_on = before.user_creation, before.set_by, before.set_on
-        dup = frappe.db.get_value(self.doctype, {"user": self.user, "action": self.action, "branch": self.branch or ["is", "not set"],
-                                                 "name": ["!=", self.name or ""]}, "name")
+        from paris_erp import permission_rules
+
+        dup = permission_rules.duplicate_rule(self.user, self.action, self.branch, self.name)      # locked: two saves at once keep one rule (V4)
         if dup:
             frappe.throw(_("[DUPLICATE] {0} already has a rule for this action and branch ({1}): change that one.").format(self.user, dup))
 

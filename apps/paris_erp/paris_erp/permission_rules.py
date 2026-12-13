@@ -55,6 +55,16 @@ def decide(user, action, default_roles, branch=None):
     return "Grant" if set(frappe.get_roles(user)) & set(default_roles) else "Block"
 
 
+def duplicate_rule(user, action, branch=None, name=None):
+    """The rule already kept for this person, action and branch (None when there is none), read under a lock (V4 claim 4: two identical rules
+    saved at the same moment). The person's User row is locked first, so two saves of rules for the same person run one after the other; the
+    look-up is a locking read, which sees the rule the other save has just committed (a plain read keeps the transaction's older snapshot)."""
+    frappe.db.sql("select name from `tabUser` where name = %s for update", (user,))
+    rows = frappe.db.sql("select name from `tabPARIS Permission Rule` where user = %s and action = %s and ifnull(branch, '') = %s and name != %s "
+                         "for update", (user, action, branch or "", name or ""))
+    return rows[0][0] if rows else None
+
+
 def require(action, default_roles, what, branch=None, reference=None, user=None, code="NOT_ALLOWED"):
     user = user or frappe.session.user
     d = decide(user, action, default_roles, branch)
