@@ -163,3 +163,27 @@ def test_report_reached_vs_bought():
     assert br["BR1"]["reached"] == 2 and br["BR1"]["bought"] == 1 and br["BR1"]["sales"] == 150.0
     assert br["BR2"]["reached"] == 1 and br["BR2"]["conversion"] == 100.0
     assert C.report([], [], [])["total"]["conversion"] == 0.0
+
+
+# ---------------------------------------------------------------- D-110: every campaign message carries a way to stop
+def test_d110_every_message_ends_with_the_stop_line():
+    out = C.message_text("عيد سعيد يا {name}", {"name": "منى"})
+    assert out.startswith("عيد سعيد يا منى")
+    assert out.endswith(C.STOP_LINE)
+    assert "وقف" in C.STOP_LINE
+
+
+def test_d110_stop_line_kept_even_when_the_text_is_at_its_longest():
+    out = C.message_text("x" * 5000, {})
+    assert len(out) <= 1000
+    assert out.endswith(C.STOP_LINE)
+
+
+def test_d110_stop_line_not_doubled_when_the_owner_already_wrote_it():
+    out = C.message_text("خصم 10% \n" + C.STOP_LINE, {})
+    assert out.count(C.STOP_LINE) == 1
+
+
+def test_d110_every_default_template_message_has_the_stop_line():
+    for occ, t in C.DEFAULT_TEMPLATES.items():
+        assert C.message_text(t, {"name": "x", "branch": "y", "code": "C", "percent": "10", "until": "2027-01-01"}).endswith(C.STOP_LINE), occ

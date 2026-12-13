@@ -544,7 +544,7 @@ def preview(name: str):
         by_branch[b] = by_branch.get(b, 0) + 1
     for _c, r in exc:
         why[r] = why.get(r, 0) + 1
-    sample = L.render(doc.template, _ctx(doc, inc[0] if (inc and v["owner"]) else {"name": "(اسم العميل)", "branch": doc.seg_branch}))
+    sample = L.message_text(doc.template, _ctx(doc, inc[0] if (inc and v["owner"]) else {"name": "(اسم العميل)", "branch": doc.seg_branch}))
     return {"name": doc.name, "status": doc.status, "count": len(inc), "by_branch": [{"branch": b, "count": n} for b, n in sorted(by_branch.items())],
             "left_out": why, "sample": sample, "problems": L.campaign_problems(doc.as_dict()), "fingerprint": L.fingerprint(doc.as_dict())}
 
@@ -652,7 +652,7 @@ def _queue(doc, customers):
                 skipped += 1
                 continue
             m = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": c["phone"], "customer_name": c.get("name"),
-                                "message": L.render(doc.template, _ctx(doc, c)), "paris_campaign": doc.name, "paris_campaign_customer": c["customer"]})
+                                "message": L.message_text(doc.template, _ctx(doc, c)), "paris_campaign": doc.name, "paris_campaign_customer": c["customer"]})
             m.flags.ignore_permissions = m.flags.ignore_links = m.flags.ignore_mandatory = True     # no sale behind a campaign message (as emergency.py)
             m.insert()
             frappe.db.set_value(RECIPIENT, r.name, "whatsapp_message", m.name, update_modified=False)

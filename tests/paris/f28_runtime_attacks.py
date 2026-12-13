@@ -213,6 +213,7 @@ def run():
 def _run(rules):
     from paris_erp import access_control as AC
     from paris_erp import campaigns as CA
+    from paris_erp import campaign_logic as CL
     from paris_erp import owner as OW
     from paris_erp.api import pos as P
     frappe.set_user("Administrator")
@@ -322,6 +323,9 @@ def _run(rules):
     check("same_phone_as_opted_out_gets_no_message", lambda: (C["c4"] not in got, ""))
     check("message_text_rendered", lambda: (lambda m: (f"EID{TAG}".upper() in m.message and "TEST F28 C2" in m.message and "{" not in m.message, m.message[:90]))(
         [m for m in msgs if m.paris_campaign_customer == C["c2"]][0]))
+    # D-110 (Michael, 13 Dec): every customer is reached until he says stop, so every queued message tells him how to stop.
+    check("d110_every_queued_message_ends_with_the_stop_line", lambda: (all((m.message or "").endswith(CL.STOP_LINE) for m in msgs) and bool(msgs),
+                                                                         str([(m.message or "")[-40:] for m in msgs][:2])))
     check("queue_again_refused", lambda: raises(lambda: as_user(OWNER, lambda: CA.queue_messages(E)), "CAMPAIGN_STATE"))
     def forced_rerun():
         frappe.db.set_value(DT, E, "status", "Approved", update_modified=False)          # an attacker with database access re-opens the run

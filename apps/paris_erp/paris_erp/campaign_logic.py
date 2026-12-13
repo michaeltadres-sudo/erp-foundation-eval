@@ -118,6 +118,19 @@ def render(template, ctx):
     return _BRACES.sub(one, str(template or ""))[:1000]
 
 
+# D-110 (Michael, 13 Dec 2026): campaigns reach every customer until he asks to stop, so every message tells him how to stop.
+STOP_LINE = "لو مش عايز توصلك عروض تاني، ابعت كلمة «وقف» أو قول لأي فرع من فروع باريس."
+
+
+def message_text(template, ctx):
+    """The message as queued: the owner's text rendered, then the stop line, never cut off and never doubled (at most 1000 characters)."""
+    body = render(template, ctx)
+    if body.rstrip().endswith(STOP_LINE):
+        body = body.rstrip()[: -len(STOP_LINE)]
+    body = body.rstrip()[: 1000 - len(STOP_LINE) - 1].rstrip()
+    return (body + "\n" + STOP_LINE) if body else STOP_LINE
+
+
 # ---------------------------------------------------------------- the campaign as approved
 def fingerprint(values):
     """sha256 of the content fields: the owner approves exactly this; queueing checks it is still the same."""

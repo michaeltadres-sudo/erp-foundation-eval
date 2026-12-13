@@ -10,10 +10,13 @@
 - D-097 actions CAMP-PREPARE / CAMP-VIEW-BRANCH / CAMP-OPTOUT / CAMP-OPTIN (permission_rules.py copied byte-identical from w10); branch scope;
   no export / print / share; D-036 route guard; audit log.
 - Phone page /desk/paris-campaigns (Arabic RTL). Docs: docs/features/F28.md.
+- D-110 (13 Dec): opt-out kept for every customer (Michael's choice); every queued message and the preview end with the stop line
+  (`campaign_logic.message_text`), never cut or doubled. Tests: 4 pure `test_d110_*`, runtime `d110_every_queued_message_ends_with_the_stop_line`.
 
 ## Left
 - Code field on the cashier screen; birthday entry at the till.
 - After F37: route the campaign % through F37's discount spread and caps.
+- Before real customers (D-110): legal review of reaching everyone without prior consent; a way to read «وقف» replies and tick the opt-out.
 
 ## Merge notes
 - api/pos.py `_build_and_submit`: one block after `_resolve_customer` and one `record_use` after submit (F37 changes the same function).
