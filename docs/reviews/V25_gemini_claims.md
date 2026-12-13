@@ -97,3 +97,12 @@ the pending ones exceeds the book balance is refused `OVER_BRANCH_CASH` (no bala
 
 - The `/desk/paris-cash-handover` page in a browser; Administrator over HTTP (not in this review; the route guard is tested by call in f25).
 - Concurrency on a real multi-server deployment (CI has one backend container with gunicorn workers/threads).
+
+
+## After the review: D-113 (14 Dec 2026)
+
+Michael chose an alert instead of the refusal. A send over the branch cash is now kept (Pending) and the owner is alerted (desk alert,
+WhatsApp queued Pending, audit `handover_over_cash`); the lock stays. The refusal checks of claim 3b are replaced (D-072) by
+`c3_two_simultaneous_sends_over_the_branch_cash_both_kept_exactly_one_owner_alert`, `c3_send_over_what_is_left_of_the_branch_cash_kept_pending_and_owner_alerted`,
+`c3_over_cash_answer_to_the_sender_shows_no_book_balance_d035`, `c3_over_cash_alert_goes_to_the_owner_not_the_sender` and the control
+`c3_send_within_the_branch_cash_positive_control_no_over_cash_alert`. Green: paris-features 49180548467 (commit 7aebb4c).

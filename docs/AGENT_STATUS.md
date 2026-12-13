@@ -42,6 +42,9 @@ Done
   (dd5a90f): `OVER_BRANCH_CASH` under a lock of the cash account.
 - Claim 4: `pending_list(branch=None)` was already right; `pending_list(branch=<other>)` gave an empty list: PROVEN, fixed (dd5a90f):
   refused `NOT_YOUR_BRANCH`.
+- D-113 (14 Dec 2026, Michael chose alert over refusal): a send over the branch cash is kept, owner alerted (desk, WhatsApp Pending, audit
+  `handover_over_cash`), sender told `over_branch_cash` with no balance. Tests first a2b12e5 (D-072: the two V25 refusal checks replaced,
+  reason in the commit; unit test red before the code), code 7aebb4c. paris-features 49180548467 green (f25 110, f25g 87).
 - f25 runtime setup funds the branch cash with a TEST entry (ec18e80, D-072: setup only, no check changed), because the CI branch cash book is 0.
 - CI green on ec18e80: paris-features 49159666201 (f25 110/110, f25g 85/85, unit PASS), paris-erp 49160570274, paris-pos-api 49160572301.
 
