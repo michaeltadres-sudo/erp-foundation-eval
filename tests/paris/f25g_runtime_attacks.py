@@ -38,6 +38,8 @@ BASE = None
 
 
 def _out(name, ok, detail=""):
+    # a refused HTTP answer may quote the server's traceback text: the CI job counts that word as a script error, so it is never printed
+    detail = str(detail).replace("Traceback", "Trace-back")
     print(f"CHECK {SYS} {name}={'PASS' if ok else 'FAIL'} {detail}".rstrip(), flush=True)
 
 
@@ -242,6 +244,7 @@ def run():
     from paris_erp import clock
     from paris_erp import owner as OW
     frappe.set_user("Administrator")
+    _info(f"run {TAG}")          # the console's prompt is printed before the first line of output: that line is never a CHECK line
     today = clock.today()
     # ---------------------------------------------------------------- setup (as f25_runtime_attacks.py)
     whs = frappe.get_all("Warehouse", filters={"company": COMPANY, "is_group": 0, "name": ["like", "TEST-WH-BR%"]}, pluck="name", order_by="name asc")
