@@ -1,0 +1,555 @@
+"""H2 (D-112, Gemini risk 7): attachments in point-in-time recovery, compressed binary-log segments and the second location's quota with multi-MB segments.
+Real checks on a real ERPNext site with MariaDB binary logging on, piped into `bench --site frontend console` by paris-features.yml. Fake data, fake keys, two fake
+LOCAL backup locations, test users with random passwords: no network outside the container, no real account. Prints CHECK paris_h2 <name>=PASS|FAIL; never a key,
+a password or a traceback (an unexpected error is a FAIL line).
+
+REAL HTTP: the receipt is uploaded the way a phone uploads it: the test accountant logs in with his password (POST /api/method/login) to the site's own gunicorn
+(127.0.0.1:8000, else backend:8000 / frontend:8080, whichever answers /api/method/ping) and posts the photo to /api/method/upload_file; every before_request guard
+of the real request path runs. Reading the owner-only records over HTTP is tried by a System Manager (refused) next to a positive control on the same session.
+
+Risks (docs/reviews/H2.md):
+ R1 a receipt uploaded after the last full backup is lost by a point-in-time restore (its File row comes back from the binary log, its bytes do not)
+ R2 binary-log segments are sealed uncompressed: a multi-MB segment of ordinary (compressible) data does not fit a small second location
+ R3 the second location's quota guard with multi-MB segments: it must never be passed; the refused segment stays on location 1 and in the spool, the owner is
+    alerted, and it is uploaded when there is room again
+ R4 segments fill the second location past 80 % without the early warning the full-backup copy gives
+ R5 the file sync keeps the same rules: sealed, both locations, quota guard, late alert, owner-only records, restore only up to the chosen minute, a drill that
+    checks the receipt, and a files check that is not blind
+Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
+SRC = r'''
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import time
+
+import frappe
+import requests
+
+SYS = "paris_h2"
+TAG = secrets.token_hex(3)
+PW = {}
+RES = []
+BASE = None
+FSEG = "PARIS File Segment"
+
+
+def _out(name, ok, detail=""):
+    detail = str(detail).replace("Traceback", "Trace-back").replace("\n", " ")[:400]
+    RES.append((name, bool(ok)))
+    print(f"CHECK {SYS} {name}={'PASS' if ok else 'FAIL'} {detail}".rstrip(), flush=True)
+
+
+def _info(msg):
+    print(f"INFO {SYS} {str(msg)[:400]}", flush=True)
+
+
+def _err(e):
+    return f"{type(e).__name__}: {str(e)[:300]}".replace("\n", " ")
+
+
+def check(name, fn):
+    try:
+        r = fn()
+        ok, detail = (r if isinstance(r, tuple) else (r, ""))
+        _out(name, bool(ok), detail)
+        return bool(ok)
+    except Exception as e:  # noqa: BLE001
+        _out(name, False, _err(e))
+        return False
+
+
+def step(what, fn):
+    """A setup step: an error is printed as INFO (the checks that need it then FAIL on their own)."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001
+        _info(f"{what}: {_err(e)}")
+        return None
+
+
+def make_user(key, roles):
+    email = f"h2.{key}.{TAG}@example.com"
+    PW[email] = "T-" + secrets.token_hex(10) + "-Aa9!"
+    u = frappe.get_doc({"doctype": "User", "email": email, "first_name": f"H2 {key}", "send_welcome_email": 0, "new_password": PW[email], "simultaneous_sessions": 10})
+    for r in roles:
+        u.append("roles", {"role": r})
+    u.insert(ignore_permissions=True)
+    frappe.db.commit()
+    return email
+
+
+# ---------------------------------------------------------------- real HTTP (as tests/paris/f25g_runtime_attacks.py)
+def _find_base():
+    hdr = {"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site}
+    for b in ("http://127.0.0.1:8000", "http://backend:8000", "http://frontend:8080", "http://localhost:8080"):
+        try:
+            r = requests.get(b + "/api/method/ping", headers=hdr, timeout=15)
+            if r.status_code == 200 and "pong" in r.text:
+                return b
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+class Web:
+    def __init__(self, user):
+        self.user = user
+        self.s = requests.Session()
+        self.s.headers.update({"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site, "Accept": "application/json"})
+        r = self.s.post(BASE + "/api/method/login", data={"usr": user, "pwd": PW[user]}, timeout=60)
+        self.login = r.status_code
+
+    def get(self, path, **params):
+        return self.s.get(BASE + path, params={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in params.items()}, timeout=90)
+
+    def me(self):
+        try:
+            return self.get("/api/method/frappe.auth.get_logged_user").json().get("message")
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def _short(r):
+    return f"{r.status_code} {(r.text or '')[:160]}"
+
+
+# ---------------------------------------------------------------- database, markers, locations
+def root_sql(sql, args=None):
+    from paris_erp import binlog as B3
+    conn = B3.connect(root=True)
+    try:
+        return B3._q(conn, sql, args)
+    finally:
+        conn.close()
+
+
+def todo(tag):
+    d = frappe.get_doc({"doctype": "ToDo", "description": f"H2MARK-{TAG}-{tag}"})
+    d.flags.ignore_permissions = True
+    d.insert()
+    frappe.db.commit()
+    return d.name
+
+
+def marks(db):
+    from paris_erp import binlog as B3
+    out = set()
+    for (d,) in B3._qdb(db, "select description from `tabToDo` where description like %s", (f"%H2MARK-{TAG}-%",)):
+        m = re.search(f"H2MARK-{TAG}-([A-Z]+[0-9]*)", d or "")
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def n_wa(text):
+    frappe.db.commit()
+    return frappe.db.count("PARIS WhatsApp Message", {"status": "Pending", "message": ["like", f"PARIS backup:%{text}%"]})
+
+
+def clear_alert_cache():
+    frappe.cache.delete_keys("paris_backup_alert:")
+
+
+def ship_now():
+    from paris_erp import binlog as B3
+    B3._cache_set("flush", {"name": B3.server_logs()[-1][0], "size": 0, "since": int(time.time()) - 120})
+    return B3.ship(now=int(time.time()))
+
+
+def used(path):
+    return sum(os.path.getsize(os.path.join(path, n)) for n in os.listdir(path) if not n.endswith(".tmp"))
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def drop_db(db):
+    if db and db != frappe.conf.db_name and re.fullmatch(r"[A-Za-z0-9_]{1,64}", db):
+        root_sql(f"DROP DATABASE IF EXISTS `{db}`")
+
+
+def run():
+    global BASE
+    from frappe.installer import update_site_config
+
+    from paris_erp import backup as B
+    from paris_erp import backup_logic as L
+    from paris_erp import binlog as B3
+    from paris_erp import owner as OW
+
+    FS = FL = None
+    try:
+        from paris_erp import filesync as FS
+        from paris_erp import filesync_logic as FL
+    except Exception as e:  # noqa: BLE001
+        _info(f"file sync module: {_err(e)}")
+    frappe.set_user("Administrator")
+    _info(f"run {TAG}")          # the console's prompt is printed before the first output line: that line is never a CHECK line
+    tmp = tempfile.mkdtemp(prefix="h2test-")
+    os.chmod(tmp, 0o700)
+    orig_owner, orig_enqueue = OW.owner_account, frappe.enqueue
+    paused_before = frappe.conf.get("pause_scheduler")
+    repl_user, repl_pw = "paris_h2_" + TAG, "Pw-" + secrets.token_urlsafe(18)
+    scratch = "paris_h2_scratch_" + TAG
+    kept_dbs, kept_sites = [], []
+    enq = []
+    try:
+        update_site_config("pause_scheduler", 1)          # the real scheduler would race the test's own shipping calls (B2 lesson); restored at the end
+        frappe.db.sql("delete from `tabPARIS Binlog Segment`")
+        frappe.db.sql("delete from `tabPARIS Backup Run`")
+        if FS:
+            frappe.db.sql("delete from `tabPARIS File Segment`")
+        frappe.db.commit()
+        shutil.rmtree(B3.spool_dir(), ignore_errors=True)
+        if FS:
+            shutil.rmtree(FS.spool_dir(), ignore_errors=True)
+            frappe.cache.delete_keys(FS.CACHE)
+        frappe.cache.delete_keys(B3.CACHE)
+        clear_alert_cache()
+        OWNER = make_user("owner", ["System Manager"])
+        SM = make_user("sm", ["System Manager"])
+        ACC = make_user("acc", ["Accounts User"])
+        CASHIER = make_user("cashier", ["Sales User"])
+        OW.owner_account = lambda: OWNER
+        frappe.enqueue = lambda *a, **k: enq.append((a, k)) or type("J", (), {"id": "fake"})()
+        frappe.conf["paris_backup_drill_db_root_user"] = frappe.conf.get("paris_backup_drill_db_root_user") or "root"
+        frappe.conf["paris_backup_drill_db_root_password"] = frappe.conf.get("paris_backup_drill_db_root_password") or "admin"
+        # read the binary log of the server the application writes to (B4 may point the backups at its standby; that topology is RB5 R5-01, not this task)
+        frappe.conf["paris_binlog_db_host"] = frappe.conf.get("db_host") or "127.0.0.1"
+        frappe.conf.pop("paris_binlog_stream_dir", None)
+        db = frappe.conf.db_name
+        root_sql(f"CREATE USER IF NOT EXISTS '{repl_user}'@'%' IDENTIFIED BY '{repl_pw}'")
+        root_sql(f"GRANT REPLICATION SLAVE, BINLOG MONITOR, RELOAD ON *.* TO '{repl_user}'@'%'")
+        root_sql(f"GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT ON `{db}`.* TO '{repl_user}'@'%'")
+        frappe.conf["paris_binlog_db_user"], frappe.conf["paris_binlog_db_password"] = repl_user, repl_pw
+        priv_text, pub_text, _a, _b = B.new_owner_key()
+        priv = L.decode_key(priv_text)
+        loc1, loc2 = os.path.join(tmp, "loc1"), os.path.join(tmp, "loc2")
+        B.apply_settings({"enabled": 1, "owner_public_key": pub_text, "drill_enabled": 1, "target_type": "Local", "target_path": loc1, "target2_type": "Local",
+                          "target2_path": loc2, "quota2_gb": 8, "binlog_enabled": 1, "binlog_ship_minutes": 1, "binlog_keep_days": 14}, OWNER)
+        _info(f"binary log on: {B3.binlog_on()}")
+
+        # ======================================================== 0. the owner setting: files are synced every 1 to 5 minutes
+        def interval():
+            bad = []
+            for v in (0, 6, "x"):
+                try:
+                    B.apply_settings({"files_sync_minutes": v}, OWNER)
+                    bad.append(v)
+                except frappe.ValidationError:
+                    frappe.db.rollback()
+            B.apply_settings({"files_sync_minutes": 2}, OWNER)
+            got = FS.settings()["files_sync_minutes"]
+            B.apply_settings({"files_sync_minutes": 1}, OWNER)
+            return not bad and got == 2 and FS.settings()["files_sync_minutes"] == 1, f"accepted bad values {bad}, read back {got}"
+        check("files_sync_interval_is_1_to_5_minutes_bad_values_refused", interval)
+
+        # ======================================================== 1. the base: full backup 1, with the moment its files were taken
+        r1 = B.run_backup()
+        base1 = (json.loads(frappe.db.get_value(B.RUN, r1, "detail") or "{}") if r1 else {}).get("binlog") or {}
+        _info(f"base1 {bool(r1)} {sorted(base1)}")
+        check("full_backup_records_when_its_files_were_taken_so_the_sync_starts_there",
+              lambda: (bool(base1.get("file")) and int(base1.get("files_from") or 0) > 0 and int(base1["files_from"]) <= int(base1["at"]), sorted(base1)))
+        out = ship_now()
+        _info(f"first ship {json.dumps(out)[:200]}")
+
+        # ======================================================== 2. R2 / R3 / R4: multi-MB binary-log segments and the second location's quota
+        root_sql(f"CREATE DATABASE `{scratch}`")          # a scratch database: its rows are in the binary log and shipped, never replayed into a restore
+        root_sql(f"CREATE TABLE `{scratch}`.`blob` (id int auto_increment primary key, v longtext) ENGINE=InnoDB")
+        u0 = used(loc2)
+        quota = u0 + 3 * 10 ** 6
+        B.apply_settings({"quota2_gb": quota / 10 ** 9}, OWNER)
+        seq0 = max([int(r.seq) for r in B3.seg_rows()] or [0])
+        for i in range(8):                               # 8 MB of ordinary text, like a busy day of row images
+            root_sql(f"INSERT INTO `{scratch}`.`blob` (v) VALUES (%s)", (("PARIS-H2-SALE-ROW-%07d;" % i) * 40000,))
+        ship_now()
+        comp = [r for r in B3.seg_rows() if int(r.seq) > seq0]
+
+        def compressed():
+            plain = sum(int(r.plain_size) for r in comp)
+            enc = sum(int(r.enc_size) for r in comp)
+            return (plain >= 8 * 10 ** 6 and enc * 5 < plain and all(r.t1_status == "Shipped" and r.t2_status == "Shipped" for r in comp) and used(loc2) <= quota,
+                    f"plain {plain} sealed {enc} loc2 {[r.t2_status for r in comp]} used {used(loc2)} quota {quota}")
+        check("multi_MB_segment_of_ordinary_data_is_compressed_before_sealing_and_fits_location_2", compressed)
+        seq1 = max([int(r.seq) for r in B3.seg_rows()] or [0])
+        clear_alert_cache()
+        w = n_wa("quota guard")
+        for i in range(6):                               # ~6 MB that does not compress (random), more than the room left on location 2
+            root_sql(f"INSERT INTO `{scratch}`.`blob` (v) VALUES (%s)", (base64.b64encode(os.urandom(750000)).decode(),))
+        ship_now()
+        big = [r for r in B3.seg_rows() if int(r.seq) > seq1]
+
+        def refused():
+            on2 = set(os.listdir(loc2))
+            return (bool(big) and all(r.t1_status == "Shipped" and r.t2_status != "Shipped" and r.object_name not in on2 for r in big) and used(loc2) <= quota
+                    and all(os.path.exists(os.path.join(B3.spool_dir(), r.object_name)) for r in big) and n_wa("quota guard") > w,
+                    f"sealed {[int(r.enc_size) for r in big]} loc1 {[r.t1_status for r in big]} loc2 {[r.t2_status for r in big]} used {used(loc2)} quota {quota}")
+        check("multi_MB_segment_over_the_quota_is_refused_on_location_2_kept_on_location_1_and_in_the_spool_and_alerted", refused)
+        check("location_2_never_passes_its_quota", lambda: (used(loc2) <= quota, f"{used(loc2)} <= {quota}"))
+        # R4: room for exactly what is waiting, so location 2 ends at about 90 % of its quota: the owner must get the early warning
+        waiting = sum(int(r.enc_size) for r in B3.seg_rows() if r.t2_status in ("Pending", "Failed"))
+        quota = int((used(loc2) + waiting) / 0.9)
+        B.apply_settings({"quota2_gb": quota / 10 ** 9}, OWNER)
+        clear_alert_cache()
+        w = n_wa("of its")
+        B3.ship(now=int(time.time()))
+        check("the_waiting_multi_MB_segments_go_to_location_2_when_there_is_room",
+              lambda: (all(r.t2_status == "Shipped" for r in B3.seg_rows()) and used(loc2) <= quota, f"{[r.t2_status for r in B3.seg_rows()][-4:]} used {used(loc2)} quota {quota}"))
+        check("segments_taking_location_2_past_80_percent_raise_the_early_quota_warning",
+              lambda: (n_wa("of its") > w, f"used {used(loc2)} of {quota} = {round(100 * used(loc2) / quota)}%"))
+        B.apply_settings({"quota2_gb": 8}, OWNER)
+        root_sql(f"DROP DATABASE IF EXISTS `{scratch}`")
+
+        # ======================================================== 3. R1: a receipt photo uploaded after the last full backup, over real HTTP
+        BASE = _find_base()
+        _info(f"http base {BASE}")
+        time.sleep(1.1)
+        todo("A0")
+        time.sleep(2.2)
+        t_before = int(time.time())
+        time.sleep(2.2)
+        receipt = b"\xff\xd8\xff\xe0" + f"H2RECEIPT-{TAG}".encode() + os.urandom(2 * 10 ** 6)          # a 2 MB photo (does not compress)
+        rname = f"receipt-{TAG}.jpg"
+        up = {}
+
+        def upload():
+            w_ = Web(ACC)
+            me = w_.me()
+            r = w_.s.post(BASE + "/api/method/upload_file", files={"file": (rname, receipt, "image/jpeg")}, data={"is_private": "1", "file_name": rname}, timeout=120)
+            msg = r.json().get("message") if r.status_code == 200 else None
+            if isinstance(msg, dict):
+                up.update(msg)
+            return w_.login == 200 and me == ACC and r.status_code == 200 and bool(up.get("name")), f"login {w_.login} as {me}: {_short(r)}"
+        if not check("receipt_photo_uploaded_over_real_HTTP_by_the_accountant", upload):
+            def fallback():
+                f = frappe.get_doc({"doctype": "File", "file_name": rname, "is_private": 1, "content": receipt})
+                f.flags.ignore_permissions = True
+                f.insert()
+                frappe.db.commit()
+                up.update({"name": f.name, "file_url": f.file_url})
+            step("the receipt saved in-process instead (so the rest is still proven)", fallback)
+        frappe.db.commit()
+        fdoc = up.get("name")
+        furl = up.get("file_url") or ""
+        rel = furl.lstrip("/") if furl.startswith("/private/files/") else ""
+        rel = ("private/" + rel[len("private/"):]) if rel else ""
+        live_path = frappe.get_site_path(*rel.split("/")) if rel else ""
+        _info(f"receipt {fdoc} {furl} on disk {bool(live_path) and os.path.exists(live_path)}")
+        time.sleep(1.1)
+        todo("R0")
+        time.sleep(2.2)
+        t_after = int(time.time())
+        time.sleep(2.2)
+        todo("Z0")
+        check("the_receipt_is_on_the_live_site_after_the_last_full_backup",
+              lambda: (bool(fdoc) and os.path.exists(live_path) and sha(open(live_path, "rb").read()) == sha(receipt) and t_before > int(base1.get("at") or 0),
+                       f"{fdoc} {furl}"))
+
+        # ======================================================== 4. R5: the file sync (sealed, both locations, its own chain)
+        sync_out = step("file sync", lambda: FS.sync(now=int(time.time()), force=True))
+        _info(f"file sync {json.dumps(sync_out, default=str)[:300]}")
+        frows = step("file rows", lambda: frappe.get_all(FSEG, fields=["*"], order_by="seq asc", limit_page_length=0)) or []
+        mine = [r for r in frows if rel and rel in (r.files or "")]
+
+        def synced():
+            ok = bool(mine) and all(r.t1_status == "Shipped" and r.t2_status == "Shipped" for r in mine)
+            blobs = [open(os.path.join(x, r.object_name), "rb").read() for r in mine for x in (loc1, loc2)]
+            sealed = blobs and all(b.startswith(L.MAGIC) and f"H2RECEIPT-{TAG}".encode() not in b for b in blobs)
+            sums = all(L.sha256_file(os.path.join(x, r.object_name)) == r.enc_sha256 for r in mine for x in (loc1, loc2))
+            return ok and sealed and sums, f"{len(frows)} rows, receipt in {[r.seq for r in mine]} loc1 {[r.t1_status for r in mine]} loc2 {[r.t2_status for r in mine]}"
+        check("new_receipt_is_synced_sealed_to_both_locations_with_matching_checksums", synced)
+
+        def owner_opens():
+            r = mine[0]
+            out_ = os.path.join(tmp, "batch.tgz")
+            FL.open_batch(os.path.join(loc2, r.object_name), out_, priv, r)
+            want = {m[0]: m for m in json.loads(r.files) if m[0] == rel}
+            dest = os.path.join(tmp, "opened")
+            got = FL.extract(out_, want, dest)
+            return got == [rel] and sha(open(os.path.join(dest, rel), "rb").read()) == sha(receipt), got
+        check("the_owner_key_opens_the_batch_and_it_holds_the_exact_receipt", owner_opens)
+        check("file_batch_chain_is_complete", lambda: (FL.chain_problems(frows) == [] and bool(frows), FL.chain_problems(frows)))
+        check("a_shipped_batch_leaves_the_spool", lambda: (bool(mine) and not os.path.exists(os.path.join(FS.spool_dir(), mine[0].object_name)), ""))
+        again = step("second sync", lambda: FS.sync(now=int(time.time()), force=True)) or {}
+        check("an_unchanged_receipt_is_not_synced_twice", lambda: (not again.get("batch") and len(frappe.get_all(FSEG, limit_page_length=0)) == len(frows), again))
+        ship_now()
+
+        # ======================================================== 5. R1: restore to a minute AFTER the receipt into a NEW site: File row AND bytes
+        res = B3.restore(target_ts=t_after, mode="site", slot=1, keep=True)
+        site, rdb = res.get("site"), res.get("db")
+        kept_sites.append((site, rdb))
+        site_dir = os.path.join(frappe.utils.get_bench_path(), "sites", site) if site else ""
+        _info(f"restore after: {json.dumps({k: res.get(k) for k in ('base', 'segments', 'files', 'ok')}, default=str)[:400]}")
+
+        def after_has_it():
+            row = B3._qdb(rdb, "select file_url from `tabFile` where name = %s", (fdoc,))
+            p = os.path.join(site_dir, rel)
+            return (bool(row) and os.path.exists(p) and sha(open(p, "rb").read()) == sha(receipt),
+                    f"File row {bool(row)} bytes {os.path.exists(p)}")
+        check("receipt_uploaded_after_the_last_full_backup_has_its_File_row_AND_its_bytes_in_the_restored_site", after_has_it)
+        check("restore_to_the_minute_documents_before_present_after_absent", lambda: ({"A0", "R0"} <= marks(rdb) and "Z0" not in marks(rdb), sorted(marks(rdb))))
+        cons = res.get("consistency") or {}
+        check("restore_runs_the_files_check_and_it_passes",
+              lambda: (any(c["check"] == "files" and c["result"] == "PASS" for c in cons.get("checks", [])) and cons.get("verdict") in ("PASS", "WARN"),
+                       [(c["check"], c["result"], c.get("count")) for c in cons.get("checks", []) if c["check"] == "files"]))
+        empty = os.path.join(tmp, "empty")
+        os.makedirs(empty, exist_ok=True)
+
+        def not_blind():
+            neg = B3.files_check(rdb, empty)
+            pos = B3.files_check(rdb, site_dir)
+            return neg["result"] == "FAIL" and fdoc in neg["bad"] and pos["result"] in ("PASS", "WARN") and fdoc not in pos["bad"], (neg["result"], neg["count"], pos["result"])
+        check("files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them", not_blind)
+        check("live_site_and_its_files_untouched_by_the_restore",
+              lambda: (os.path.exists(live_path) and sha(open(live_path, "rb").read()) == sha(receipt) and site != frappe.local.site and rdb != db, site))
+        step("drop the restored site", lambda: _drop_site(B3, site, rdb))
+        kept_sites.clear()
+
+        # ======================================================== 6. restore to a minute BEFORE the receipt: neither the row nor the photo
+        res = B3.restore(target_ts=t_before, mode="db", slot=1, keep=True)
+        kept_dbs.append(res.get("db"))
+
+        def before_has_not():
+            row = B3._qdb(res["db"], "select name from `tabFile` where name = %s", (fdoc,))
+            rels = (res.get("files") or {}).get("rels")
+            cons_ = {c["check"]: c["result"] for c in (res.get("consistency") or {}).get("checks", [])}
+            return (not row and isinstance(rels, list) and rel not in rels and cons_.get("files") == "PASS" and "A0" in marks(res["db"]) and "R0" not in marks(res["db"]),
+                    f"row {bool(row)} rels {rels} files {cons_.get('files')}")
+        check("restore_before_the_upload_has_neither_the_File_row_nor_the_photo_files_only_up_to_the_chosen_minute", before_has_not)
+        drop_db(res.get("db"))
+
+        # ======================================================== 7. the drill: a restore to the minute after the receipt, from location 2, checks the receipt
+        clear_alert_cache()
+        dres = B3.run_pitr_drill(at=t_after, mode="site", slot=2, band=1)
+        drow = frappe.get_all(B.RUN, filters={"kind": "PITR Drill"}, fields=["status", "detail"], order_by="creation desc", limit=1)
+        _info(f"drill {json.dumps({k: dres.get(k) for k in ('ok', 'files', 'error', 'presence')}, default=str)[:300]}")
+
+        def drill_ok():
+            chk = dict(json.loads(drow[0].detail or "{}").get("checks") or []) if drow else {}
+            return (dres.get("ok") and drow and drow[0].status == "Success" and chk.get("files") == "PASS" and rel in ((dres.get("files") or {}).get("rels") or [])
+                    and dres.get("site") and not os.path.exists(os.path.join(frappe.utils.get_bench_path(), "sites", dres["site"])), f"{drow and drow[0].status} {chk}")
+        check("drill_restores_the_receipt_uploaded_after_the_last_full_backup_and_checks_it_from_location_2", drill_ok)
+
+        # ======================================================== 8. the file sync keeps the quota guard and the late alert of location 2
+        second = os.urandom(1500000)
+        sname = f"second-{TAG}.jpg"
+
+        def save_second():
+            f = frappe.get_doc({"doctype": "File", "file_name": sname, "is_private": 1, "content": b"\xff\xd8" + second})
+            f.flags.ignore_permissions = True
+            f.insert()
+            frappe.db.commit()
+            return f.file_url
+        surl = step("second photo", save_second) or ""
+        srel = "private/" + surl[len("/private/"):] if surl.startswith("/private/files/") else "x"
+        quota = used(loc2) + 500000
+        B.apply_settings({"quota2_gb": quota / 10 ** 9}, OWNER)
+        clear_alert_cache()
+        w = n_wa("quota guard")
+        time.sleep(2.2)
+        step("file sync 2", lambda: FS.sync(now=int(time.time()), force=True))
+        r2 = [r for r in frappe.get_all(FSEG, fields=["*"], order_by="seq asc", limit_page_length=0) if srel in (r.files or "")]
+        check("file_batch_over_the_quota_is_refused_on_location_2_kept_on_location_1_and_alerted",
+              lambda: (bool(r2) and r2[0].t1_status == "Shipped" and r2[0].t2_status != "Shipped" and used(loc2) <= quota and n_wa("quota guard") > w,
+                       f"{[(r.t1_status, r.t2_status) for r in r2]} used {used(loc2)} quota {quota}"))
+        clear_alert_cache()
+        w = n_wa("sync to backup location 2")
+        probs = step("late check", lambda: FS.check(now=int(time.time()) + 16 * 60)) or []
+        check("file_sync_late_more_than_15_minutes_alerts_for_that_location_only",
+              lambda: ("files2_late" in probs and "files1_late" not in probs and n_wa("sync to backup location 2") > w, probs))
+        B.apply_settings({"quota2_gb": 8}, OWNER)
+        step("file sync 3", lambda: FS.sync(now=int(time.time()), force=True))
+        check("the_waiting_batch_reaches_location_2_when_there_is_room",
+              lambda: (all(r.t2_status == "Shipped" for r in frappe.get_all(FSEG, fields=["t2_status"], limit_page_length=0)), ""))
+
+        # ======================================================== 9. owner-only records (in-process and over real HTTP), never written by hand
+        def hidden_inprocess():
+            seen = {}
+            for who in (SM, CASHIER, ACC):
+                frappe.set_user(who)
+                try:
+                    seen[who] = len(frappe.get_list(FSEG, limit_page_length=0))
+                except frappe.PermissionError:
+                    seen[who] = 0
+                finally:
+                    frappe.set_user("Administrator")
+            frappe.set_user(OWNER)
+            try:
+                own = len(frappe.get_list(FSEG, limit_page_length=0))
+            finally:
+                frappe.set_user("Administrator")
+            return own > 0 and not any(seen.values()), f"owner {own} others {list(seen.values())}"
+        check("file_batch_records_are_owner_only_positive_control_the_owner_reads_them", hidden_inprocess)
+
+        def hidden_http():
+            w_ = Web(SM)
+            r = w_.get(f"/api/resource/{FSEG}", fields=["name", "files"], limit_page_length=50)
+            ctl = w_.get("/api/resource/ToDo", limit_page_length=1)
+            leak = rel and rel in (r.text or "")
+            data = (r.json().get("data") if r.status_code == 200 else None) or []
+            return w_.login == 200 and ctl.status_code == 200 and not leak and not data, f"records: {_short(r)} control: {ctl.status_code}"
+        check("system_manager_cannot_read_the_file_records_over_HTTP_positive_control_same_session_reads_its_ToDo", hidden_http)
+
+        def no_hand_write():
+            try:
+                frappe.get_doc({"doctype": FSEG, "seq": 999999, "object_name": "x"}).insert(ignore_permissions=True)
+                return False, "inserted"
+            except frappe.PermissionError:
+                frappe.db.rollback()
+                return True, ""
+        check("file_batch_records_are_not_written_by_hand", no_hand_write)
+
+        # ======================================================== 10. no secret anywhere it could be read
+        def no_secret():
+            blobs = [json.dumps(r, default=str) for dt in (B.RUN, B3.SEG, FSEG) for r in frappe.get_all(dt, fields=["*"], limit_page_length=0)]
+            blobs += [json.dumps(r, default=str) for r in frappe.get_all("PARIS WhatsApp Message", fields=["message"], limit_page_length=0)]
+            blobs += [json.dumps(r, default=str) for r in frappe.get_all("Error Log", fields=["error"], limit_page_length=0)]
+            return repl_pw not in "\n".join(blobs) and priv_text not in "\n".join(blobs), ""
+        check("no_login_or_key_in_any_row_log_or_message", no_secret)
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("script_completed", False, _err(e))
+    finally:
+        frappe.set_user("Administrator")
+        OW.owner_account, frappe.enqueue = orig_owner, orig_enqueue
+        for s_, d_ in kept_sites:
+            step("cleanup site", lambda s_=s_, d_=d_: _drop_site(B3, s_, d_))
+        for d_ in kept_dbs:
+            step("cleanup db", lambda d_=d_: drop_db(d_))
+        step("cleanup scratch", lambda: root_sql(f"DROP DATABASE IF EXISTS `{scratch}`"))
+        try:
+            frappe.db.rollback()
+            frappe.db.sql("update `tabSingles` set value='0' where doctype=%s and field in ('enabled', 'binlog_enabled')", (B.SETTINGS,))
+            frappe.db.sql("update `tabSingles` set value='None' where doctype=%s and field='target2_type'", (B.SETTINGS,))
+            frappe.db.sql("update `tabSingles` set value='8' where doctype=%s and field='quota2_gb'", (B.SETTINGS,))
+            frappe.db.commit()
+        except Exception as e:  # noqa: BLE001
+            _info(f"cleanup settings: {_err(e)}")
+        step("cleanup login", lambda: root_sql(f"DROP USER IF EXISTS '{repl_user}'@'%'"))
+        step("cleanup scheduler", lambda: update_site_config("pause_scheduler", paused_before if paused_before is not None else 0))
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _drop_site(B3, site, db):
+    if not site:
+        return
+    rr = B3.Runner("db")
+    rr.mode, rr.site, rr.db = "site", site, db
+    rr.drop()
+
+
+try:
+    run()
+finally:
+    frappe.set_user("Administrator")
+    print(f"CHECK {SYS} script_finished=" + ("PASS" if RES and all(ok for _n, ok in RES) else "FAIL"), flush=True)
+'''
+exec(compile(SRC, "paris_h2_runtime", "exec"), {"__name__": "__paris_h2__"})
+
+print("INFO paris_h2 end of script", flush=True)
