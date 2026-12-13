@@ -791,7 +791,7 @@
    "model": "claude-duet",
    "max_turns": 60,
    "ci": [],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
