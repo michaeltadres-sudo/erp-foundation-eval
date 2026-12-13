@@ -185,6 +185,20 @@ def run():
         frappe.db.set_single_value("PARIS Settings", f, v, update_modified=False)          # the owner's setup, for this run
     frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
     frappe.db.commit()
+    # V25 (D-072): a send is now refused when it, with the pending handovers, exceeds the branch cash the books show (OVER_BRANCH_CASH);
+    # the CI site's branch cash book is 0 (run 49158899482), so this run funds it with a TEST entry first. No check is changed.
+    pend = flt(frappe.db.sql("select coalesce(sum(amount), 0) from `tabPARIS Cash Handover` where from_account = %s and status = 'Pending'", CASH)[0][0])
+    if bal(CASH) - pend < 20000:
+        eq = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Equity"}, pluck="name", limit=1) \
+            or frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Liability"}, pluck="name", limit=1)
+        src, amt, cc = make_account("Funding", eq[0], ""), round(50000 - (bal(CASH) - pend), 2), frappe.get_cached_value("Company", COMPANY, "cost_center")
+        je = frappe.get_doc({"doctype": "Journal Entry", "voucher_type": "Journal Entry", "company": COMPANY, "posting_date": TODAY,
+                             "user_remark": f"TEST F25 funding of the branch cash for run {TAG}",
+                             "accounts": [{"account": CASH, "debit_in_account_currency": amt, "cost_center": cc},
+                                          {"account": src, "credit_in_account_currency": amt, "cost_center": cc}]})
+        je.insert(ignore_permissions=True)
+        je.submit()
+        frappe.db.commit()
     OWNER = OW.owner_account() or "Administrator"
     _info(f"branches A={WA} B={wb} cash={CASH} accounts={TREAS},{OWNA},{TRANS},{BANK} owner={'designated' if OW.owner_account() else 'Administrator'}")
     try:
