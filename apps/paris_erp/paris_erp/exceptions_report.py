@@ -65,6 +65,8 @@ LABELS = {
     "emergency_approver": "Emergency approver changed",
     "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
     "integrity_restored": "PARIS protection found changed and restored",
+    # H3 R7: an offline sale that could not be posted as it was (kept for review), or an offline credit sale over the limit
+    "sync_issue": "Offline sale flagged at sync (to review)",
 }
 URGENT = ("config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
 

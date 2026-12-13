@@ -227,9 +227,17 @@ def _prices(profile, codes):
     return out
 
 
-def _stock(profile, codes):
+def _stock(profile, codes, lock=False):
+    """On-hand quantity per item in the profile's warehouse. lock=True (the sale itself, H3 R4): the Bin rows are read with a
+    locking read, in item order, so a sale of the last pieces made at the same moment on another till of the same branch
+    waits for this one and then sees what is really left (a plain read sees the transaction's old snapshot: both sales
+    passed this check and the second failed later inside ERPNext as an 'Error' instead of a clean INSUFFICIENT_STOCK)."""
     if not codes:
         return {}
+    if lock:
+        rows = frappe.db.sql("select item_code, actual_qty from `tabBin` where warehouse = %s and item_code in %s order by item_code for update",
+                             (profile.warehouse, tuple(sorted(set(codes)))), as_dict=True)
+        return {b.item_code: flt(b.actual_qty) for b in rows}
     return {b.item_code: flt(b.actual_qty) for b in frappe.get_all(
         "Bin", filters={"warehouse": profile.warehouse, "item_code": ["in", list(codes)]}, fields=["item_code", "actual_qty"])}
 
@@ -608,7 +616,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         if bad:
             fail(bad[0], f"discount above the cashier cap: {bad[1]}")
 
-    stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
+    stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)], lock=True)
     short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
              if cint(known[c].is_stock_item) and q > stock.get(c, 0.0) + 1e-9]
     if short:
@@ -1549,7 +1557,38 @@ def _issue(uuid, kind, message, entry, invoice=None, details=None):
                           "payload": json.dumps(entry, default=str, ensure_ascii=False, indent=1)})
     doc.flags.ignore_permissions = True
     doc.insert()
+    _flag_to_owner(doc)
     return doc.name
+
+
+def _flag_to_owner(issue):
+    """H3 R7: a conflict found at sync is flagged to the owner the moment it is recorded: a row in the PARIS Audit Log (so it
+    is in the owner's daily exceptions report and digest) and a desk alert (Notification Log) to the owner's account.
+    Inside the sync's own transaction: the issue, its row and its alert are kept or lost together."""
+    from paris_erp import owner as OW
+    from paris_erp.audit_log import log
+
+    log("sync_issue", "PARIS Sync Issue", issue.name, reason=f"{issue.issue_type}: {issue.message}"[:2000], pos_profile=issue.pos_profile,
+        details={"action": issue.issue_type, "client_uuid": issue.client_uuid, "sales_invoice": issue.sales_invoice,
+                 "offline_created_at": str(issue.offline_created_at or "") or None, "code": (_json_or_empty(issue.details)).get("code")})
+    owner = OW.owner_account()
+    if not owner:
+        return
+    branch = frappe.db.get_value("POS Profile", issue.pos_profile, "warehouse") if issue.pos_profile else None
+    subject = f"Offline sale to review ({issue.issue_type}) - {branch or issue.pos_profile or 'unknown till'}: {issue.message}"
+    n = frappe.get_doc({"doctype": "Notification Log", "for_user": owner, "type": "Alert", "document_type": "PARIS Sync Issue",
+                        "document_name": issue.name, "subject": frappe.utils.escape_html(subject)[:140],
+                        "email_content": frappe.utils.escape_html(subject)})
+    n.flags.ignore_permissions = True
+    n.insert()
+
+
+def _json_or_empty(text):
+    try:
+        v = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return v if isinstance(v, dict) else {}
 
 
 _KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline Redemption",
@@ -1565,6 +1604,8 @@ def _code_of(exc):
     import re
 
     m = re.search(r"\[([A-Z_]+)\]", str(exc))
+    if not m and type(exc).__name__ == "NegativeStockError":
+        return "INSUFFICIENT_STOCK"         # H3 R4: ERPNext's own stock check (last line of defence) is a stock conflict, not an error
     return m.group(1) if m else "ERROR"
 
 
@@ -1645,6 +1686,16 @@ def _sync_one(entry):
     except PARISPOSError as e:
         frappe.local.message_log = []
         return {"client_uuid": uuid, "status": "refused", "code": _code_of(e), "invoice": None, "issue": None}
+    if not found:
+        # H3 R1: a sale already kept for review with no draft (nothing could be saved) stays in review when the device sends it
+        # again: it is not judged a second time (a later try could post it, or file another issue, after the owner was told).
+        held = frappe.get_all("PARIS Sync Issue", filters={"client_uuid": uuid}, fields=["name", "pos_profile", "details", "status"],
+                              order_by="creation asc", limit_page_length=0)
+        if held:
+            if any(h.pos_profile and h.pos_profile != profile.name for h in held):
+                return {"client_uuid": uuid, "status": "refused", "code": "BAD_PAYLOAD", "invoice": None, "issue": None}
+            first = next((h for h in held if h.status == "Open"), held[0])
+            return {"client_uuid": uuid, "status": "review", "invoice": None, "issue": first.name, "code": _json_or_empty(first.details).get("code")}
     if found:
         if found.docstatus == 1:
             return {"client_uuid": uuid, "status": "duplicate", "invoice": found.name, "code": None, "issue": None}
@@ -1662,12 +1713,18 @@ def _sync_one(entry):
     try:
         name = _build_and_submit(entry, profile, offline=True, credit_notes=credit)
     except Exception as e:
+        if isinstance(e, frappe.QueryDeadlockError):
+            # H3 R1/R2: the database chose this request as a deadlock victim and rolled back its WHOLE transaction, the sales
+            # already answered 'created' in this batch included. Answering per entry would report sales that are not there:
+            # the whole request fails and the device sends the batch again (each uuid is posted once).
+            raise
         frappe.db.rollback(save_point=sp)
         frappe.local.message_log = []
         code = _code_of(e)
-        if code == "DUPLICATE_IN_PROGRESS":
-            # Another request is saving the same sale right now: tell the client to send it again (finding 12).
-            return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": code, "issue": None}
+        if code == "DUPLICATE_IN_PROGRESS" or isinstance(e, frappe.QueryTimeoutError):
+            # Another request is saving the same sale (finding 12), or holds the same stock rows, right now: a passing state,
+            # not a fault of the sale; tell the client to send it again instead of keeping it for review.
+            return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": code if code != "ERROR" else "BUSY", "issue": None}
         draft = _review_draft(entry, profile)
         issue = _issue(uuid, _KIND.get(code, "Error"), str(e), entry, invoice=draft, details={"code": code, "exception": type(e).__name__})
         return {"client_uuid": uuid, "status": "review", "invoice": draft, "code": code, "issue": issue}
