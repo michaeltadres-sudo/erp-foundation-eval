@@ -147,3 +147,18 @@ Left / open:
 - The monitoring login reaches the standby without TLS (fine inside one data centre, NOT across data centres: require TLS before go-live); the B3 continuous stream is still plain (RB3 m1, open). The application server itself is not doubled.
 - The owner screens (settings, standby block, switch-over request) belong to F35; only the API exists. `point-app` reloads gunicorn by HUP to PID 1 in the test stack (production: `bench restart`); not separately verified (the drill uses the console's own reconnect).
 - A user created on the primary between the data dump and the users dump of a clone would break replication (rare; documented in the script's order). B3 after a switch-over starts a new chain (gap alert by design), not exercised in CI.
+
+## H2 — attachments in point-in-time recovery, compressed binlog segments, location-2 quota with multi-MB segments (D-112, Gemini risk 7), branch paris-f-backup, 13 Dec 2026
+Study / test build only (D-106): fake data, fake locations. Started from 92457f3. RB4 / RB5 findings read, not fixed here, not made worse. Review with per-risk result: docs/reviews/H2.md.
+Done (tests first: red checks committed in 9cd62e4 before the code in 1779c89):
+- R1 PROVEN then fixed: a receipt uploaded after the last full backup lost its bytes in a point-in-time restore (only the full backup's files were written back). New `filesync_logic.py` / `filesync.py` + owner-only doctype PARIS File Segment: new public / private files synced every 1-5 minutes (owner setting `files_sync_minutes`, default 1), sealed with the same keys, uploaded to both locations through the B3 upload path (same checks, spool, quota guard), own chain, late > 15 min alert per location, deep check, pruning with the window. The restore (and the drill) writes the synced files up to the chosen minute and runs a new `files` check (every File row has its bytes).
+- R2 PROVEN then fixed: segments are gzip-compressed before sealing (header declares it; old segments still open; gzip bomb refused). A 16.6 MB segment of ordinary data now seals to about 45 KB.
+- R3 DISPROVEN: the location-2 quota guard already held with multi-MB segments (refused, kept on location 1 and in the spool, alerted, uploaded when room came back).
+- R4 PROVEN then fixed: segments (and now file batches) taking location 2 past 80 % raise the early quota warning.
+- 16 unit tests (`tests/paris/test_h2_files.py`) and the runtime suite `tests/paris/h2_runtime_attacks.py` (real HTTP upload by an Accounts User, real restores to a new site and to a database, drill from location 2, owner-only over HTTP with a positive control).
+- Old tests: none changed. Test-side fixes to H2's own new runtime test before its first full pass are recorded in 5715136 and 0090da8.
+- CI: **paris-features 49176417105 green** (b1 58/58, b2 45/45, b3 61/61, b4 72/72, h2 29/29, no Traceback); paris-erp 49178745845 and paris-pos-api 49178747736 green. Earlier runs 49168420166 (red, by design), 49170705677, 49173618909 failed on H2 test-setup only (reasons in 5715136 and 0090da8).
+Left / open:
+- Independent review of H2 (D-093: backup = sensitive).
+- Decisions for Michael: the 1-minute default (location-2 quota use by photos); a pre-H2 full backup has no files time, so the sync starts from the oldest later full backup with one (only until the first full backup after H2).
+Not tested: real Drive / Backblaze; real photo volumes and quota use per day; a file changed in place (unit only); restore from a base older than the anchor after pruning; pruning and the deep "batch missing on a location" check at runtime; the real scheduler entry (CI calls the sync in-process); an offline tool for file batches (not built: segments have one, batches open with the owner key through the app).
