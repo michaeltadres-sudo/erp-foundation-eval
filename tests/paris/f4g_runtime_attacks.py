@@ -282,7 +282,7 @@ def _run(tidy):
                            "territory": base.territory}).insert(ignore_permissions=True).name
     WA, WB, WC, WD, WE = (make_warehouse(k) for k in ("WA", "WB", "WC", "WD", "WE"))
     U = {"mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
-         "keeper": make_user("keep", [KEEPER]), "stk": make_user("stk", ["System Manager", "Stock Manager"])}
+         "keeper": make_user("keep", [KEEPER]), "stk": make_user("stk", ["System Manager", "Stock Manager", "Stock User", "Accounts Manager"])}
     for k, w in (("PA", WA), ("PC", WC), ("PD", WD), ("PE", WE)):
         make_profile(k, w, [U["mgr_a"]], cust, default=1 if k == "PA" else 0)          # one default POS profile per user (ERPNext)
     make_profile("PB", WB, [U["mgr_b"]], cust)
