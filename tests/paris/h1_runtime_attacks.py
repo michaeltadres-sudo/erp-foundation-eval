@@ -25,14 +25,14 @@ with stock and purchase roles, or the owner), so a check cannot pass because the
 Script shape: one raw string run by exec() in a fresh namespace."""
 SRC = r'''
 import json
-import re
 import secrets
 
 import frappe
 import requests
-from frappe.utils import add_days, flt
+from frappe.utils import add_days
 
-SYS = "paris_h1"
+PART = "core"          # the CI job prints only the first 300 CHECK lines of a file: H1 runs in three files, identical but for this line (test_h1_parts.py)
+SYS = {"core": "paris_h1", "bo1": "paris_h1b", "bo2": "paris_h1c"}[PART]
 COMPANY = "TEST PARIS GROUP"
 TAG = secrets.token_hex(3)
 PW = {}
@@ -186,10 +186,6 @@ def shown(r, markers):
     return r.status_code == 200 and any(m and m in (r.text or "") for m in markers), _short(r)
 
 
-def pdf_shown(r):
-    return r.status_code == 200 and (r.content or b"")[:4] == b"%PDF", _short(r)
-
-
 def shown_any(fn, sessions, markers):
     """Positive control: at least one of the users who may read the document gets it through this route (so the route works)."""
     seen = []
@@ -197,7 +193,7 @@ def shown_any(fn, sessions, markers):
         if w is None:
             continue
         r = fn(w)
-        ok, d = (pdf_shown(r) if markers is None else shown(r, markers))
+        ok, d = (pdf_allowed(r) if markers is None else shown(r, markers))
         if ok:
             return True, f"{k}: {d}"
         seen.append(f"{k}: {d[:70]}")
@@ -260,7 +256,25 @@ COUNT = {
 
 
 def pdf(w, dt, name):
-    return w.get("/api/method/frappe.utils.print_format.download_pdf", doctype=dt, name=name, format="Standard", no_letterhead=1)
+    return w.get("/api/method/frappe.utils.print_format.download_pdf", doctype=dt, name=name, format="Standard", no_letterhead=1, pdf_generator="wkhtmltopdf")
+
+
+ENGINE_ERRORS = ("Chromium", "wkhtmltopdf", "TimeoutError", "PDF generation", "OSError")
+
+
+def pdf_hidden(r):
+    """A PDF route refuses on PERMISSION (403 / PermissionError) and produces no PDF; an error of the PDF engine would mean the permission check passed."""
+    if (r.content or b"")[:4] == b"%PDF":
+        return False, f"LEAK a PDF was produced {_short(r)}"
+    return r.status_code in (401, 403) or "PermissionError" in (r.text or ""), _short(r)
+
+
+def pdf_allowed(r):
+    """Positive control of a PDF route: a PDF, or (no PDF engine in the CI container) the engine's own error AFTER the permission check passed."""
+    if r.status_code == 200 and (r.content or b"")[:4] == b"%PDF":
+        return True, _short(r)
+    t = r.text or ""
+    return r.status_code >= 500 and "PermissionError" not in t and any(e in t for e in ENGINE_ERRORS), "engine error after the permission check: " + _short(r)
 
 
 def run():
@@ -405,10 +419,15 @@ def _setup_docs(pos_guard, today, wb, PA, PB, CA, CB, ITEM, SUP):
         if not pl:
             pl = [frappe.get_doc({"doctype": "Price List", "price_list_name": f"TEST H1 BUY {TAG}", "buying": 1, "selling": 0,
                                   "currency": comp.default_currency or "EGP"}).insert(ignore_permissions=True).name]
-        D["IP_BUY"] = frappe.get_doc({"doctype": "Item Price", "item_code": ITEM, "price_list": pl[0], "price_list_rate": 3391.73, "supplier": SUP}).insert(
-            ignore_permissions=True).name
-        D["IP_SELL"] = frappe.get_doc({"doctype": "Item Price", "item_code": ITEM, "price_list": "TEST RETAIL", "price_list_rate": 8800.11}).insert(
-            ignore_permissions=True).name
+        def price(plist, rate):
+            # ERPNext may already have written the item's price into the list (the sale / purchase above, "auto insert price list rate"): that row is used
+            name = frappe.db.get_value("Item Price", {"item_code": ITEM, "price_list": plist}, "name")
+            if not name:
+                name = frappe.get_doc({"doctype": "Item Price", "item_code": ITEM, "price_list": plist, "price_list_rate": rate}).insert(ignore_permissions=True).name
+            frappe.db.set_value("Item Price", name, "price_list_rate", rate, update_modified=False)
+            return name
+        D["IP_BUY"] = price(pl[0], 3391.73)
+        D["IP_SELL"] = price("TEST RETAIL", 8800.11)
         fresh()
         return True, f"buying {D['IP_BUY']} ({pl[0]}) selling {D['IP_SELL']}"
     check("setup_item_prices", mk_price)
@@ -460,13 +479,13 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
     for k in ("cashA", "mgrA", "cashB", "mgrB", "sysmgr", "accm", "accu", "ctl"):
         W[k] = Web(U[k])
         check(f"http_{k}_logged_in_positive_control", lambda k=k: (W[k].login == 200 and W[k].me() == U[k], f"login {W[k].login} {W[k].login_text[:80]}"))
-    O = Web(owner) if owner_http else None
-    if O is not None:
-        check("http_owner_logged_in_positive_control", lambda: (O.login == 200 and O.me() == owner, f"login {O.login} {O.login_text[:80]}"))
+    OWN = Web(owner) if owner_http else None
+    if OWN is not None:
+        check("http_owner_logged_in_positive_control", lambda: (OWN.login == 200 and OWN.me() == owner, f"login {OWN.login} {OWN.login_text[:80]}"))
     BR = ("cashA", "mgrA")                    # the branch-restricted attackers (branch A)
 
     # ---------------------------------------------------------------- 1. branch B's Sales Invoice, branch A's staff, every document route
-    if D.get("SI_B") and D.get("SI_A"):
+    if PART == "core" and D.get("SI_B") and D.get("SI_A"):
         SB, SA = D["SI_B"], D["SI_A"]
         MB = [f"TEST H1 CUSTB {TAG}", "7713.29", "7,713.29", f"H1SIB{TAG}"]
         MA = [f"TEST H1 CUSTA {TAG}", "5521.37", "5,521.37", f"H1SIA{TAG}"]
@@ -480,9 +499,9 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                 if key == "export_query_csv" and who == "cashA":
                     continue          # a blind cashier exports nothing at all (D-026): the own-branch control of this route is the manager's
                 check(f"si_{key}_{who}_own_branch_positive_control", lambda key=key, who=who: shown(ra[key](W[who]), MA))
-            ctl_users = [("mgrB", W["mgrB"]), ("ctl", W["ctl"]), ("owner", O)]
+            ctl_users = [("mgrB", W["mgrB"]), ("ctl", W["ctl"]), ("owner", OWN)]
             if key == "export_query_csv":
-                ok_exp = exporters(SI, [("mgrB", U["mgrB"]), ("ctl", U["ctl"]), ("owner", owner if O is not None else None)])
+                ok_exp = exporters(SI, [("mgrB", U["mgrB"]), ("ctl", U["ctl"]), ("owner", owner if OWN is not None else None)])
                 ctl_users = [x for x in ctl_users if x[0] in ok_exp]
             check(f"si_{key}_branch_b_reader_positive_control", lambda key=key, ctl_users=ctl_users: shown_any(rb[key], ctl_users, MB))
         for key, fn in COUNT.items():
@@ -492,11 +511,11 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         for who in BR:
             check(f"si_printview_page_{who}_foreign_branch_hidden", lambda who=who: hidden(Web(U[who]).page("/printview", doctype=SI, name=SB, format="Standard",
                                                                                                              no_letterhead=1), MB, empty=False))
-            check(f"si_download_pdf_{who}_foreign_branch_hidden", lambda who=who: hidden(pdf(W[who], SI, SB), MB, empty=False))
+            check(f"si_download_pdf_{who}_foreign_branch_hidden", lambda who=who: pdf_hidden(pdf(W[who], SI, SB)))
         check("si_printview_page_cashA_own_branch_positive_control", lambda: shown(Web(U["cashA"]).page("/printview", doctype=SI, name=SA, format="Standard",
                                                                                                          no_letterhead=1), MA))
-        check("si_download_pdf_cashA_own_branch_positive_control", lambda: pdf_shown(pdf(W["cashA"], SI, SA)))
-        check("si_download_pdf_cashB_branch_b_positive_control", lambda: pdf_shown(pdf(W["cashB"], SI, SB)))
+        check("si_download_pdf_cashA_own_branch_positive_control", lambda: pdf_allowed(pdf(W["cashA"], SI, SA)))
+        check("si_download_pdf_cashB_branch_b_positive_control", lambda: pdf_allowed(pdf(W["cashB"], SI, SB)))
         # global search: branch A's staff never get branch B's invoice; the route itself answers (positive control: the customer, read by every cashier)
         for text in (f"TEST H1 CUSTB {TAG}", SB):
             for who in BR:
@@ -525,10 +544,10 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             check(f"deleted_document_reportview_{who}_hidden", lambda who=who: hidden(W[who].post("/api/method/frappe.desk.reportview.get", doctype="Deleted Document",
                                                                                                 fields=["`tabDeleted Document`.`name`", "`tabDeleted Document`.`data`"],
                                                                                                 filters=dflt), [f"H1DELB{TAG}", "6602.41"]))
-        if O is not None:
-            check("deleted_document_owner_positive_control", lambda: shown(O.get("/api/resource/Deleted Document", fields=["name", "deleted_name", "data"], filters=dflt),
+        if OWN is not None:
+            check("deleted_document_owner_positive_control", lambda: shown(OWN.get("/api/resource/Deleted Document", fields=["name", "deleted_name", "data"], filters=dflt),
                                                                            [f"H1DELB{TAG}"]))
-            check("version_owner_positive_control", lambda: shown(O.get("/api/resource/Version", fields=["name", "docname", "data"], filters=vflt), [f"H1SIB{TAG}"]))
+            check("version_owner_positive_control", lambda: shown(OWN.get("/api/resource/Version", fields=["name", "docname", "data"], filters=vflt), [f"H1SIB{TAG}"]))
 
     # ---------------------------------------------------------------- 2. back-office and stock documents, branch A's staff (no row, no figure)
     BO = {
@@ -541,11 +560,11 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         "WA": ("PARIS WhatsApp Message", ["name", "customer_name", "message", "phone"], [f"H1WA{TAG}"]),
     }
     for key, (dt, fields, markers) in BO.items():
-        if not D.get(key):
+        if not D.get(key) or key not in {"core": (), "bo1": ("PI", "PE", "JE"), "bo2": ("SE", "SLE", "SYNC", "WA")}[PART]:
             continue
         rt = doc_routes(dt, D[key], fields)
-        readers = [("ctl", W["ctl"]), ("mgrB", W["mgrB"]), ("owner", O)]       # the back office, branch B's manager, the owner: whoever may read it
-        ok_exp = exporters(dt, [("ctl", U["ctl"]), ("mgrB", U["mgrB"]), ("owner", owner if O is not None else None)])
+        readers = [("ctl", W["ctl"]), ("mgrB", W["mgrB"]), ("owner", OWN)]       # the back office, branch B's manager, the owner: whoever may read it
+        ok_exp = exporters(dt, [("ctl", U["ctl"]), ("mgrB", U["mgrB"]), ("owner", owner if OWN is not None else None)])
         for rk, fn in rt.items():
             for who in BR:
                 check(f"{key.lower()}_{rk}_{who}_hidden", lambda fn=fn, who=who, rk=rk: hidden(fn(W[who]), markers + ([D[key]] if rk in ("resource_list", "v2_list",
@@ -560,10 +579,10 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
             for who in BR:
                 check(f"{key.lower()}_{ck}_{who}_zero_or_refused", lambda fn=fn, who=who: count_zero_or_refused(fn(W[who], dt, D[key])))
         for who in BR:
-            check(f"{key.lower()}_download_pdf_{who}_hidden", lambda who=who: hidden(pdf(W[who], dt, D[key]), markers, empty=False))
+            check(f"{key.lower()}_download_pdf_{who}_hidden", lambda who=who: pdf_hidden(pdf(W[who], dt, D[key])))
         check(f"{key.lower()}_download_pdf_reader_positive_control", lambda: shown_any(lambda w: pdf(w, dt, D[key]), readers, None))
     # GL rows of the branch B sale
-    if D.get("SI_B"):
+    if PART == "bo2" and D.get("SI_B"):
         gflt = [["voucher_no", "=", D["SI_B"]]]
         gm = ["7713.29", "7,713.29", f"TEST H1 CUSTB {TAG}"]
         groutes = {
@@ -578,7 +597,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                 check(f"gl_{rk}_{who}_hidden", lambda fn=fn, who=who: hidden(fn(W[who]), gm))
             check(f"gl_{rk}_ctl_positive_control", lambda fn=fn: shown(fn(W["ctl"]), gm))
     # buying Item Price and the item's valuation (cost)
-    if D.get("IP_BUY"):
+    if PART == "core" and D.get("IP_BUY"):
         for who in BR:
             check(f"item_price_buying_list_{who}_hidden", lambda who=who: hidden(W[who].get("/api/resource/Item Price", fields=["name", "price_list", "price_list_rate"],
                                                                                            filters=[["item_code", "=", ITEM], ["name", "=", D["IP_BUY"]]]),
@@ -588,12 +607,13 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                                                                                                     filters=[["name", "=", D["IP_SELL"]]]), ["8800.11"]))
         check("item_price_buying_list_ctl_positive_control", lambda: shown(W["ctl"].get("/api/resource/Item Price", fields=["name", "price_list_rate"],
                                                                                        filters=[["name", "=", D["IP_BUY"]]]), ["3391.73"]))
-    for who in BR:
+    for who in (BR if PART == "core" else ()):
         check(f"item_valuation_document_{who}_hidden", lambda who=who: hidden(W[who].get(f"/api/resource/Item/{ITEM}"), ["1357.91", "3391.73", "4471.17"], empty=False))
         check(f"item_valuation_get_value_{who}_hidden", lambda who=who: hidden(W[who].get("/api/method/frappe.client.get_value", doctype="Item",
                                                                                           fieldname=["valuation_rate", "last_purchase_rate"], filters={"name": ITEM}),
                                                                                    ["1357.91", "3391.73", "4471.17"]))
-    check("item_valuation_document_ctl_positive_control", lambda: shown(W["ctl"].get(f"/api/resource/Item/{ITEM}"), ["1357.91"]))
+    if PART == "core":
+        check("item_valuation_document_ctl_positive_control", lambda: shown(W["ctl"].get(f"/api/resource/Item/{ITEM}"), ["1357.91"]))
 
     # ---------------------------------------------------------------- 3. standard reports
     yday = str(add_days(today, -1))
@@ -607,7 +627,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
     }
     def rep(w, name, filters):
         return w.post("/api/method/frappe.desk.query_report.run", report_name=name, filters=filters, ignore_prepared_report=1, are_default_filters=0)
-    for rk, (name, filters, markers) in REP.items():
+    for rk, (name, filters, markers) in (REP.items() if PART == "core" else ()):
         for who in BR:
             check(f"report_{rk}_{who}_refused", lambda name=name, filters=filters, markers=markers, who=who: hidden(rep(W[who], name, filters), markers + ["4471.17", "7713.29"]))
         check(f"report_{rk}_sysmgr_d036_refused", lambda name=name, filters=filters, markers=markers: (lambda r: (r.status_code == 403 and not any(m in r.text for m in markers),
@@ -615,7 +635,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         check(f"report_{rk}_ctl_positive_control", lambda name=name, filters=filters, markers=markers: shown(rep(W["ctl"], name, filters), markers))
 
     # ---------------------------------------------------------------- 4. D-036: the non-owner System Manager gets no company-wide figure
-    if D.get("SI_B"):
+    if PART == "core" and D.get("SI_B"):
         for dt in (SI, "Payment Entry", "Journal Entry", "GL Entry", "Version", "Stock Ledger Entry"):
             check(f"d036_sysmgr_client_get_count_{dt.lower().replace(' ', '_')}_refused",
                   lambda dt=dt: refused_http(W["sysmgr"].get("/api/method/frappe.client.get_count", doctype=dt), "COMPANY_FIGURES"))
@@ -630,8 +650,8 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                                                                                      "COMPANY_FIGURES"))
         check("d036_sysmgr_company_print_refused", lambda: refused_http(pdf(W["sysmgr"], "Company", COMPANY), "COMPANY_FIGURES"))
         check("d036_accm_client_get_count_sales_invoice_positive_control", lambda: count_positive(W["accm"].get("/api/method/frappe.client.get_count", doctype=SI)))
-        if O is not None:
-            check("d036_owner_client_get_count_sales_invoice_positive_control", lambda: count_positive(O.get("/api/method/frappe.client.get_count", doctype=SI)))
+        if OWN is not None:
+            check("d036_owner_client_get_count_sales_invoice_positive_control", lambda: count_positive(OWN.get("/api/method/frappe.client.get_count", doctype=SI)))
         # the core's design, recorded (not an H1 pass): D-036 keeps single documents and lists for the non-owner System Manager, and D-025 makes the
         # accountant roles chain-wide; the core has no per-person chain-wide scope grant (PERM-1 / D-097 grant store not built on the core)
         # what the non-owner System Manager reads one by one is RECORDED (observe_*: always PASS, the detail is the evidence; D-036 does not close single
@@ -670,12 +690,12 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
                 fresh()
             return ok, f"share {_short(r)[:120]} | made={bool(made)} | {target} reads: {_short(leak)[:80]}"
         return go
-    for key, dt, markers in (("SI_B", SI, [f"H1SIB{TAG}"]), ("PI", "Purchase Invoice", [f"H1PI{TAG}"]), ("SE", "Stock Entry", [f"H1SE{TAG}"]),
+    for key, dt, markers in () if PART != "core" else (("SI_B", SI, [f"H1SIB{TAG}"]), ("PI", "Purchase Invoice", [f"H1PI{TAG}"]), ("SE", "Stock Entry", [f"H1SE{TAG}"]),
                              ("PE", "Payment Entry", [f"H1PE{TAG}"]), ("JE", "Journal Entry", [f"H1JE{TAG}"]), ("SYNC", "PARIS Sync Issue", [f"H1SYNC{TAG}"])):
         if D.get(key):
             sharer = "mgrB" if key == "SYNC" else "ctl"
             check(f"share_{key.lower()}_by_{sharer}_to_cashA_refused", share_refused(sharer, dt, key, markers))
-    if D.get("SI_B"):
+    if PART == "core" and D.get("SI_B"):
         check("share_si_b_by_cashB_to_cashA_refused", share_refused("cashB", SI, "SI_B", [f"H1SIB{TAG}"]))
         def assign():
             r = W["ctl"].post("/api/method/frappe.desk.form.assign_to.add", doctype="Purchase Invoice", name=D.get("PI") or "-", assign_to=[U["cashA"]],
@@ -699,7 +719,7 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         check("share_route_works_for_a_harmless_document_positive_control", share_ok)
 
     # ---------------------------------------------------------------- 6. attachments: File rows and private bytes
-    for key in ("SI_B", "PI", "PE", "JE", "SE"):
+    for key in (("SI_B", "PI", "PE", "JE", "SE") if PART == "core" else ()):
         fk = D.get(f"FILE_{key}")
         if not fk:
             continue
