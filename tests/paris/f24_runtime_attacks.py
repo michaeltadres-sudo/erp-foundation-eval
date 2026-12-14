@@ -306,6 +306,35 @@ def _run(M, OW, rules):
     check("minimum_out_of_range_refused", lambda: raises(lambda: save_settings(OWNER, **{FIELD: 150}), "BAD_PAYLOAD"))
     check("minimum_unchanged_after_refusals", lambda: (flt(M.threshold()) == 0, str(M.threshold())))
     check("minimum_set_by_owner", lambda: (save_settings(OWNER, **{FIELD: 20}) and flt(M.threshold()) == 20, str(M.threshold())))
+    # Gemini trial (RF24, 14 Dec 2026), claim 1: "a non-numeric margin_min_percent, when the stored value is not 0, raises an uncaught
+    # ValueError from flt() in validate_settings instead of [BAD_PAYLOAD]". Proven or disproven here; the stored minimum is 20 at this point.
+    def outcome(fn):
+        try:
+            fn()
+            return "accepted", ""
+        except Exception as e:  # noqa: BLE001
+            return type(e).__name__, _err(e)[:160]
+    def g1_guard_non_owner():
+        doc = frappe.get_doc("PARIS Settings")
+        doc.set(FIELD, "not_a_number")
+        kind, msg = as_user(U["sysmgr"], lambda: outcome(lambda: M.validate_settings(doc)))
+        return kind != "ValueError" and "OWNER_ONLY" in msg, f"{kind} {msg}"
+    check("gemini_c1_non_numeric_minimum_by_non_owner_guard_refuses_owner_only_no_valueerror", g1_guard_non_owner)
+    def g1_guard_owner():
+        doc = frappe.get_doc("PARIS Settings")
+        doc.set(FIELD, "not_a_number")
+        kind, msg = as_user(OWNER, lambda: outcome(lambda: M.validate_settings(doc)))
+        return kind != "ValueError" and "BAD_PAYLOAD" in msg, f"{kind} {msg}"
+    check("gemini_c1_non_numeric_minimum_by_owner_guard_answers_bad_payload_no_valueerror", g1_guard_owner)
+    def g1_save_owner():
+        kind, msg = outcome(lambda: save_settings(OWNER, **{FIELD: "not_a_number"}))
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        after = flt(M.threshold())
+        _info(f"gemini_c1 owner save of a non-numeric minimum: {kind} {msg} stored after {after}")
+        return kind != "ValueError" and after == 20, f"{kind} {msg} stored after {after}"
+    check("gemini_c1_non_numeric_minimum_saved_by_owner_no_valueerror_minimum_unchanged", g1_save_owner)
+    if flt(M.threshold()) != 20:
+        save_settings(OWNER, **{FIELD: 20})          # put back for the checks below, whatever the outcome above
     frappe.db.commit()
     check("minimum_change_logged_with_reason", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "limit_change", "details": ["like", f"%{FIELD}%"],
                                                                                                        "reason": ["like", f"%{TAG}%"]}, limit=1)))
