@@ -486,6 +486,10 @@ def _main(U, wa, wb, PA, PB, cust, OWNER0, had_owner):
     check("c1_http_manager_a_own_branch_cash_move_reaches_the_documents_own_method_positive_control",
           lambda: (ra_.status_code != 200 and not any(c in ra_.text for c in ("NOT_FOUND", "NOT_ALLOWED", "NOT_WAITING")) and "cash move" in ra_.text, _short(ra_)))
 
+    # R29 claim 8.3: the daily reminder (it commits) is a scheduler job only, never callable over HTTP; the inbox itself is (positive control above)
+    rs8 = MA.post("/api/method/paris_erp.approvals.scheduled")
+    check("c83_http_scheduled_not_callable", lambda: (rs8.status_code == 403, _short(rs8)[:160]))
+
     # ---------------------------------------------------------------- the owner over HTTP (claims 3 and 4): this run's TEST owner
     owner_http = not had_owner
     if owner_http:

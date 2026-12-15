@@ -16,7 +16,7 @@ import sys
 import types
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, getdate, now_datetime
 
 SYS = "paris_f29"
 TAG = secrets.token_hex(3)
@@ -206,6 +206,7 @@ def refund_checks(A, OWNER, U, wa, si, pp):
                                                   and frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]) == ("Rejected", "TEST not the same item"),
                                                   str(frappe.db.get_value("PARIS Return Approval", R2, ["status", "decision_note"]))))
     check("granted_manager_sees_no_refund_the_doctype_hides", lambda: not items_of(as_user(U["mgr_a"], A.inbox), "refund"))
+    return R1          # R29 claim 6: its inbox decision row is the positive control of the logged branch
 
 
 def run():
@@ -315,8 +316,9 @@ def run():
     if not (si and pp):
         _info(f"refund decisions skipped: this site has no Sales Invoice ({len(si)}) or POS Profile ({len(pp)}) for the approval's own links")
         check("refund_source_present", lambda: (states.get("refund") == "ok", str(states.get("refund"))))
+        R1 = None
     else:
-        refund_checks(A, OWNER, U, wa, si[0], pp[0])
+        R1 = refund_checks(A, OWNER, U, wa, si[0], pp[0])
     frappe.db.commit()
 
     # ---------------------------------------------------------------- permission requests (D-097 Ask)
@@ -423,6 +425,149 @@ def run():
     check("d118_rule_of_a_branch_he_left_can_be_deleted_positive_control", delete_left)
 
     frappe.db.commit()
+    # ================================================================ R29: free Gemini's claims on the pre-fix F29 code, tested on the CURRENT code
+    # (docs/reviews/R29_free_gemini_calibration.md). Each check proves or disproves one claim; a positive control beside every refusal.
+    import time
+    from frappe.utils import add_days, get_datetime
+
+    def rule_full(user, action, decision, branch=None, valid_until=None):
+        def mk():
+            r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
+                                "valid_until": valid_until, "reason": f"TEST F29 R29 {decision} rule for run {TAG}"})
+            r.insert()
+            return r.name
+        name = as_user(OWNER, mk)
+        frappe.db.commit()
+        return name
+
+    def ask2(user, action, branch):
+        name = as_user(user, lambda: audit_log.log("permission_ask", None, None, reason=f"TEST F29 R29 doing {action}",
+                                                   details={"action": action, "branch": branch, "user": user}, outcome="refused"))
+        frappe.db.commit()
+        return name
+
+    def attempt(fn):
+        """The call's answer, or {"error": ...} (rolled back): one unexpected refusal never stops the checks after it."""
+        try:
+            r = fn()
+            frappe.db.commit()
+            return r
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            return {"error": _err(e), "result": {}, "decision": None}
+
+    def rule_rows(rule):
+        out = []
+        for r in frappe.get_all("PARIS Audit Log", filters={"event": "permission_rule", "reference_name": rule}, fields=["reason", "details"], order_by="logged_at asc"):
+            try:
+                d = frappe.parse_json(r.details or "{}")
+            except Exception:  # noqa: BLE001
+                d = {}
+            out.append((d.get("before"), d.get("after"), r.reason, d.get("valid_until")))
+        return out
+
+    # ---------------------------------------------------------------- claim 4.2: approving an Ask when an expired / non-live rule of that branch exists
+    yesterday = add_days(clock.today(), -1)
+    ACT_E = f"T29E-{TAG}".upper()
+    rule_full(U["mgr_a"], ACT_E, "Ask")
+    BLK = rule_full(U["mgr_a"], ACT_E, "Block", wa, yesterday)
+    check("c42_setup_an_expired_block_counts_as_none", lambda: PR.decide(U["mgr_a"], ACT_E, (), wa) == "Ask")
+    KE = ask2(U["mgr_a"], ACT_E, wa)
+    re_ = attempt(lambda: as_user(OWNER, lambda: A.decide("grant", KE, "approve", "TEST R29 ok for today")))
+    check("c42_fact_approving_renews_the_owners_expired_block_as_a_grant_for_today",
+          lambda: (re_["result"].get("rule") == BLK and frappe.db.get_value("PARIS Permission Rule", BLK, ["decision", "valid_until"]) == ("Grant", getdate(clock.today()))
+                   and PR.decide(U["mgr_a"], ACT_E, (), wa) == "Grant", str(re_)))
+    check("c42_the_old_block_stays_in_the_audit_log", lambda: (
+        [x[:2] for x in rule_rows(BLK)] == [(None, "Block"), ("Block", "Grant")] and rule_rows(BLK)[0][2] == f"TEST F29 R29 Block rule for run {TAG}"
+        and rule_rows(BLK)[0][3] == str(yesterday), str(rule_rows(BLK))))
+    ACT_L = f"T29L-{TAG}".upper()
+    rule_full(U["mgr_a"], ACT_L, "Ask")
+    KL = ask2(U["mgr_a"], ACT_L, wa)          # asked while the general Ask rule applied; the owner then blocked branch A
+    LBLK = rule_full(U["mgr_a"], ACT_L, "Block", wa)
+    check("c42_live_block_stops_the_approval", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("grant", KL, "approve", "TEST R29 ok for today"), "ASK_RULE_EDIT")))
+    frappe.db.rollback()
+    check("c42_live_block_unchanged", lambda: (frappe.db.get_value("PARIS Permission Rule", LBLK, ["decision", "valid_until"]) == ("Block", None)
+                                               and PR.decide(U["mgr_a"], ACT_L, (), wa) == "Block", ""))
+    check("c42_request_under_a_live_block_can_be_rejected_positive_control",
+          lambda: as_user(OWNER, lambda: A.decide("grant", KL, "reject", "TEST R29 this branch is blocked"))["decision"] == "reject")
+    frappe.db.commit()
+    ACT_S = f"T29S-{TAG}".upper()
+    rule_full(U["mgr_a"], ACT_S, "Ask")
+    SBLK = rule_full(U["mgr_a"], ACT_S, "Block", wa)
+    # the state of a rule made for an EARLIER User record with the same id (R9-3: it never applies to the new record); written directly here
+    frappe.db.set_value("PARIS Permission Rule", SBLK, "user_creation", "2001-01-01 00:00:00", update_modified=False)
+    frappe.db.commit()
+    check("c42_setup_a_rule_of_an_earlier_user_record_counts_as_none", lambda: PR.decide(U["mgr_a"], ACT_S, (), wa) == "Ask")
+    KS = ask2(U["mgr_a"], ACT_S, wa)
+
+    def stale_approve():
+        try:
+            r = as_user(OWNER, lambda: A.decide("grant", KS, "approve", "TEST R29 ok for today"))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            return ("ASK_RULE_EDIT" in str(e)), "refused: " + _err(e)
+        frappe.db.commit()
+        return PR.decide(U["mgr_a"], ACT_S, (), wa) == "Grant", f"approved {r} but the person's decision for branch A is {PR.decide(U['mgr_a'], ACT_S, (), wa)}"
+    check("c42_approval_never_reports_a_grant_that_does_not_apply", stale_approve)
+    check("c42_rule_of_an_earlier_user_record_not_renewed", lambda: (frappe.db.get_value("PARIS Permission Rule", SBLK, "decision") == "Block",
+                                                                      str(frappe.db.get_value("PARIS Permission Rule", SBLK, ["decision", "valid_until"]))))
+
+    # ---------------------------------------------------------------- claims 4.1 / 4.3: several open asks of the same person, action and branch
+    ACT_D = f"T29D-{TAG}".upper()
+    rule_full(U["mgr_a"], ACT_D, "Ask")
+    KD1 = ask2(U["mgr_a"], ACT_D, wa)
+    time.sleep(1.2)
+    KD2 = ask2(U["mgr_a"], ACT_D, wa)
+    gd = {x["name"] for x in items_of(as_user(OWNER, A.inbox), "grant")}
+    check("c41_only_the_newest_of_duplicate_asks_is_listed", lambda: (KD2 in gd and KD1 not in gd, f"{KD1 in gd} {KD2 in gd}"))
+    rd = attempt(lambda: as_user(OWNER, lambda: A.decide("grant", KD2, "approve", "TEST R29 ok for today")))
+
+    def answered(k):
+        return len(frappe.get_all("PARIS Audit Log", filters={"event": "approval_ask_answered", "reference_doctype": "PARIS Audit Log", "reference_name": k}))
+    check("c43_one_answer_covers_every_duplicate", lambda: ((answered(KD1), answered(KD2)) == (1, 1), f"{answered(KD1)} {answered(KD2)} {rd}"))
+    check("c43_one_rule_for_the_duplicates", lambda: len(frappe.get_all("PARIS Permission Rule", filters={"user": U["mgr_a"], "action": ACT_D, "branch": wa})) == 1)
+    check("c43_one_notice_to_the_person", lambda: (len(frappe.get_all("Notification Log", filters={"for_user": U["mgr_a"], "subject": ["like", f"%{ACT_D}%"]})) == 1,
+                                                   str(len(frappe.get_all("Notification Log", filters={"for_user": U["mgr_a"], "subject": ["like", f"%{ACT_D}%"]})))))
+    check("c43_the_older_duplicate_cannot_be_answered_again", lambda: as_user(OWNER, lambda: raises(lambda: A.decide("grant", KD1, "approve"), "ALREADY_ANSWERED")))
+    frappe.db.rollback()
+
+    # ---------------------------------------------------------------- claim 6: the audit branch of a source whose branch comes from its POS Profile
+    PA_ = as_user(U["mgr_a"], lambda: B.profiles_of_user(U["mgr_a"]))[0]
+    company = frappe.db.get_value("POS Profile", PA_, "company")
+    cm = frappe.get_doc({"doctype": "PARIS Cash Move", "direction": "Out", "amount": 611, "approval_status": "Pending", "company": company, "pos_profile": PA_,
+                         "posting_date": str(frappe.utils.today()), "note": f"TEST F29 CM {TAG}"})
+    cm.flags.ignore_validate = cm.flags.ignore_links = cm.flags.ignore_mandatory = cm.flags.ignore_permissions = True
+    cm.insert()          # TEST row (the controller's own validate needs an open shift; the fake source below never writes it)
+    frappe.db.commit()
+    real_cm = L.by_key()["cash_move"]
+    check("c6_fact_the_cash_move_source_takes_its_branch_from_the_pos_profile", lambda: (real_cm.branch is None and real_cm.branch_from_profile == "pos_profile",
+                                                                                         f"{real_cm.branch} {real_cm.branch_from_profile}"))
+    sys.modules[FAKE].approve_cm = lambda cash_move, approve=1: {"status": "fake decision, nothing written", "cash_move": cash_move}
+    A.TEST_SOURCES.append(L._src("f29_cm", "TEST cash move source", FAKE, "PARIS Cash Move", {"approval_status": "Pending", "docstatus": 0,
+                                 "note": ["like", f"%F29 CM {TAG}%"]}, amount="amount", branch_from_profile="pos_profile", by="owner", on="creation",
+                                 approve=L.call(FAKE + ".approve_cm", "cash_move", None, {"approve": 1})))
+    cmi = {x["name"]: x for x in items_of(as_user(OWNER, A.inbox), "f29_cm")}
+    check("c6_listing_gives_the_cash_move_its_branch_positive_control", lambda: (cm.name in cmi and cmi[cm.name]["branch"] == wa, str(cmi.get(cm.name))))
+    rc6 = attempt(lambda: as_user(OWNER, lambda: A.decide("f29_cm", cm.name, "approve", "TEST R29 cash move")))
+    _info(f"c6 decide answer: {str(rc6)[:200]}")
+    cmlog = frappe.get_all("PARIS Audit Log", filters={"event": "approval_inbox_decision", "reference_name": cm.name}, fields=["branch"])
+    check("c6_decision_logged_with_the_branch_of_its_pos_profile", lambda: (len(cmlog) == 1 and cmlog[0].branch == wa, str(cmlog)))
+    if R1:
+        rlog = frappe.get_all("PARIS Audit Log", filters={"event": "approval_inbox_decision", "reference_name": R1}, fields=["branch"])
+        check("c6_refund_decision_logged_with_its_branch_positive_control", lambda: (len(rlog) == 1 and rlog[0].branch == wa, str(rlog)))
+    A.TEST_SOURCES[:] = [s for s in A.TEST_SOURCES if s.key != "f29_cm"]
+
+    # ---------------------------------------------------------------- claim 10: naive / aware datetimes in age_hours
+    check("c10_now_datetime_is_naive", lambda: (now_datetime().tzinfo is None, str(now_datetime())))
+    check("c10_stored_datetimes_are_read_back_naive", lambda: (get_datetime(frappe.db.get_value("ToDo", TA2, "creation")).tzinfo is None
+                                                               and get_datetime(str(frappe.db.get_value("ToDo", TA2, "creation"))).tzinfo is None, ""))
+    check("c10_every_inbox_item_has_an_age_positive_control", lambda: all(isinstance(x["age_hours"], float) for x in as_user(OWNER, A.inbox)["items"]))
+
+    # ---------------------------------------------------------------- claim 8.3: scheduled() is a scheduler job only (its commit is the job's own)
+    check("c83_scheduled_is_not_whitelisted", lambda: refused(lambda: frappe.is_whitelisted(A.scheduled)))
+    check("c83_inbox_is_whitelisted_positive_control", lambda: frappe.is_whitelisted(A.inbox) is None)
+
+    frappe.db.commit()
     # ---------------------------------------------------------------- the daily reminder (queued Pending, once a day, counts only)
     old = todo(U["mgr_a"], "OLD", hours_ago=3)
     had_h = frappe.db.get_single_value("PARIS Settings", "approvals_reminder_hours")
@@ -430,6 +575,18 @@ def run():
     frappe.db.commit()
     try:
         flt_today = str(clock.today())
+        # R29 claim 5 (added; no existing check changed, D-072): another source's message starting with the same words as the reminder
+        # must not suppress the inbox's own reminder of the day; the once-a-day guard still holds (positive control)
+        pre = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]}, pluck="name")
+        check("c5_setup_no_reminder_yet_today", lambda: (not pre, str(pre)))
+        fm = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "status": "Pending", "phone": "(TEST)", "customer_name": "TEST another source",
+                             "message": f"{L.MARKER} (TEST another source's own message {secrets.token_hex(3)})"})
+        fm.flags.ignore_permissions = fm.flags.ignore_mandatory = fm.flags.ignore_links = True
+        fm.insert()
+        frappe.db.commit()
+        got5 = A.scheduled()
+        check("c5_another_sources_message_with_the_same_words_does_not_suppress_the_reminder", lambda: (bool(got5) and got5 != fm.name, f"scheduled() returned {got5}"))
+        check("c5_the_reminder_is_still_once_a_day_positive_control", lambda: A.scheduled() is None)
         before = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]}, pluck="name")
         A.scheduled()
         after = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]},

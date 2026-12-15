@@ -119,3 +119,22 @@ def test_grant_plan_keeps_the_owners_ask_rule():
     assert L.grant_plan("BR-A", [{"branch": "BR-A", "decision": "Ask"}]) == "edit_rule"
     assert L.grant_plan(None, general_ask) == "edit_rule"
     assert L.grant_plan("BR-A", general_ask + [{"branch": "BR-B", "decision": "Ask"}]) == "branch_grant_today"
+
+
+def test_r29_claim10_age_hours_naive_values_work():
+    """R29 claim 10: what the inbox passes (Frappe 16 now_datetime() and stored datetimes are naive; checked on the real site by
+    c10_now_datetime_is_naive / c10_stored_datetimes_are_read_back_naive in f29_runtime_attacks.py)."""
+    assert L.age_hours(NOW - timedelta(hours=5), NOW) == 5.0
+    assert L.age_hours("2026-12-12 09:00:00.123456", NOW) == 3.0
+    assert L.age_hours("2026-12-12T09:00:00+02:00", NOW) == 3.0         # a string is cut to its first 19 characters: always naive
+
+
+def test_r29_claim10_mixed_naive_and_aware_is_a_typeerror_no_path_gives_it():
+    """R29 claim 10, the behaviour itself: mixing an aware and a naive datetime raises TypeError (both ways). No inbox path passes an aware
+    datetime (see above), so this is documented, not fixed (no defensive change without a real path)."""
+    from datetime import timezone
+    aware = NOW.replace(tzinfo=timezone.utc)
+    with pytest.raises(TypeError):
+        L.age_hours(NOW - timedelta(hours=1), aware)
+    with pytest.raises(TypeError):
+        L.age_hours(aware - timedelta(hours=1), NOW)
