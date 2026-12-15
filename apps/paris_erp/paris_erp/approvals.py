@@ -410,7 +410,7 @@ def _decide_ask(name, decision, text):
         _refuse("BAD_PAYLOAD", _("This permission request names no person or action."), frappe.ValidationError)
     rule = None
     if decision == "approve":
-        if branch and B.is_restricted(who) and branch not in B.user_branches(who):
+        if not PR.works_in_branch(who, branch):     # the one definition, shared with the rule itself (D-118)
             # V29 claim 2: branch isolation is fixed (D-097): a branch-restricted person is never given a Grant for a branch he does not work in
             _refuse("NOT_HIS_BRANCH", _("{0} does not work in {1}: a permission for another branch is not given from the inbox (reject the "
                                         "request, or change the person's branches first).").format(who, branch), frappe.ValidationError)
