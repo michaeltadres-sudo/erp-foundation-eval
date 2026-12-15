@@ -166,6 +166,31 @@ def _gift_card_max():
     return _settings_number("gift_card_max_balance", DEFAULT_GIFT_CARD_MAX)
 
 
+def _clock_tolerance_seconds():
+    """D-115: how far the device's clock may be from the server's at sync (PARIS Settings offline_clock_tolerance_minutes,
+    owner only, a logged limit; 0 or empty = the default 5 minutes)."""
+    return int(_settings_number("offline_clock_tolerance_minutes", L.DEVICE_CLOCK_TOLERANCE_SECONDS / 60.0) * 60)
+
+
+def _check_device_clock(data, when, received_at):
+    """D-115 (owner decision 15 Dec 2026): a sale whose device clock, sent with it at sync (device_now), is far from the
+    server's clock when the request arrived is not posted with a time that cannot be trusted. Raises; the sync keeps it for
+    review (Timestamp) with one owner alert, like every sync issue (D-116)."""
+    tol = _clock_tolerance_seconds()
+    recv = str(received_at or now_datetime())[:19]
+    raw = data.get("device_now")
+    problem, skew = L.device_clock_problem(raw, recv, when, tol)
+    shown = cstr(raw)[:40] if isinstance(raw, str) else type(raw).__name__
+    if problem == "missing":
+        fail("DEVICE_CLOCK_MISSING", f"the device sent no readable clock with the sale (device_now {shown!r}); its time {when} cannot be checked")
+    if problem == "skew":
+        fail("DEVICE_CLOCK_SKEW", f"device clock {abs(skew)} s {'ahead of' if skew > 0 else 'behind'} the server at sync (device {shown}, "
+                                  f"server {recv}, tolerance {tol} s): the sale's time {when} cannot be trusted")
+    if problem == "backwards":
+        fail("DEVICE_CLOCK_BACKWARDS", f"the sale's time {when} is later than the device clock at sync ({shown}, server {recv}, tolerance "
+                                       f"{tol} s): the device clock was changed between the sale and the sync")
+
+
 def _discount_cap(profile):
     """Owner decision 28 Nov: a PARIS Branch Manager gets the manager cap. Sales Manager does NOT count as a manager here:
     ERPNext 16 lets only Sales Manager open and close a POS shift, so every cashier holds that role."""
@@ -522,7 +547,7 @@ def _price_at(profile, codes, when):
     return price_at(profile.selling_price_list, codes, when)
 
 
-def _build_and_submit(data, profile, offline=False, credit_notes=None):
+def _build_and_submit(data, profile, offline=False, credit_notes=None, received_at=None):
     """The whole sale, rules in the contract's order; raises PARISPOSError on any refusal. Returns the invoice name.
     offline=True is the sync path: redemptions refused, the time and shift checked, prices at the offline time, an
     over-limit credit posted and noted in credit_notes (owner decision)."""
@@ -549,6 +574,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         problem = L.offline_time_problem(when, str(now_datetime())[:19], str(shift.period_start_date)[:19] if shift else None)
         if problem in ("missing", "future"):
             fail("OFFLINE_TIME", f"offline_created_at {when!r} is {problem}")
+        _check_device_clock(data, when, received_at)           # D-115, before the day / shift checks: a wrong clock explains them
         if not shift:
             fail("NO_OPEN_SHIFT", f"no open shift on {profile.name} to post the offline sale of {when}")
         if problem == "other_day":
@@ -1595,6 +1621,7 @@ _KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline 
          "CREDIT_LIMIT": "Credit", "CREDIT_PHONE_REQUIRED": "Credit", "CREDIT_NOT_ALLOWED": "Credit", "BAD_PHONE": "Credit",
          "NO_OPEN_SHIFT": "Session", "OTHER_DAY": "Session", "OTHER_USER": "Session", "BEFORE_SHIFT": "Session",
          "OFFLINE_TIME": "Timestamp", "INSUFFICIENT_STOCK": "Stock",
+         "DEVICE_CLOCK_MISSING": "Timestamp", "DEVICE_CLOCK_SKEW": "Timestamp", "DEVICE_CLOCK_BACKWARDS": "Timestamp",     # D-115
          "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "DISCOUNT_REASON_REQUIRED": "Price",
          "REASON_QUALITY": "Price", "REASON_REPEATED": "Price", "PAYMENT_TOO_HIGH": "Payment",
          "UNKNOWN_ITEM": "Item", "NO_PRICE": "Item"}
@@ -1678,7 +1705,7 @@ def _review_draft(entry, profile):
 POSTED_MEANWHILE = object()
 
 
-def _sync_one(entry):
+def _sync_one(entry, received_at=None):
     uuid = cstr(entry.get("client_uuid")).strip()
     if not uuid:
         return {"client_uuid": None, "status": "refused", "code": "BAD_PAYLOAD", "invoice": None, "issue": None}
@@ -1720,7 +1747,7 @@ def _sync_one(entry):
     frappe.db.savepoint(sp)
     credit = []
     try:
-        name = _build_and_submit(entry, profile, offline=True, credit_notes=credit)
+        name = _build_and_submit(entry, profile, offline=True, credit_notes=credit, received_at=received_at)
     except Exception as e:
         if isinstance(e, frappe.QueryDeadlockError):
             # H3 R1/R2: the database chose this request as a deadlock victim and rolled back its WHOLE transaction, the sales
@@ -1737,7 +1764,10 @@ def _sync_one(entry):
         draft = _review_draft(entry, profile)
         if draft is POSTED_MEANWHILE:
             return {"client_uuid": uuid, "status": "retry", "invoice": None, "code": "DUPLICATE_IN_PROGRESS", "issue": None}
-        issue = _issue(uuid, _KIND.get(code, "Error"), str(e), entry, invoice=draft, details={"code": code, "exception": type(e).__name__})
+        details = {"code": code, "exception": type(e).__name__}
+        if code.startswith("DEVICE_CLOCK"):
+            details.update(device_now=cstr(entry.get("device_now"))[:40] or None, server_received_at=str(received_at or "")[:19] or None)
+        issue = _issue(uuid, _KIND.get(code, "Error"), str(e), entry, invoice=draft, details=details)
         return {"client_uuid": uuid, "status": "review", "invoice": draft, "code": code, "issue": issue}
     issue, code = None, None
     if credit:
@@ -1749,15 +1779,17 @@ def _sync_one(entry):
 
 @frappe.whitelist(methods=["POST"])
 def sync_offline(batch: str):
-    """Offline sales (each marked offline, with its client_uuid and offline_created_at). Never drops one: anything
+    """Offline sales (each marked offline, with its client_uuid, offline_created_at and the device's clock at sending, device_now,
+    D-115). Never drops one: anything
     that cannot be posted as it is becomes a Draft + a PARIS Sync Issue for review (owner rule, finding 4)."""
+    received_at = now_datetime()           # D-115: the server's clock when the request arrived (lock waits do not count as clock skew)
     entries = _json(batch, "batch")
     if not isinstance(entries, list):
         fail("BAD_PAYLOAD", "batch must be a JSON list")
     if len(entries) > 200:
         fail("BAD_PAYLOAD", "at most 200 invoices per batch")
     with cashier_api():        # D-025 #1 (paris_erp.pos_guard)
-        return {"results": [_sync_one(e if isinstance(e, dict) else {}) for e in entries]}
+        return {"results": [_sync_one(e if isinstance(e, dict) else {}, received_at) for e in entries]}
 
 
 # ---------------------------------------------------------------- WhatsApp (stub)

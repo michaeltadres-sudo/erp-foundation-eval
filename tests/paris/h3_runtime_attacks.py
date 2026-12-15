@@ -423,11 +423,13 @@ D115 = {}         # evidence of the D-115 phase
 
 
 def _tolerance_stored():
+    """The stored value read from the table itself (no cache of this console's connection), as an int when it is one."""
+    r = frappe.db.sql("select value from `tabSingles` where doctype = 'PARIS Settings' and field = %s", (TOL_FIELD,))
+    v = r[0][0] if r else None
     try:
-        return frappe.db.get_single_value("PARIS Settings", TOL_FIELD)
-    except Exception as e:  # noqa: BLE001
-        frappe.db.rollback()
-        return f"error {_err(e)}"
+        return int(float(v)) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return v
 
 
 def _set_tolerance(OWN, value, why):
@@ -440,6 +442,7 @@ def _set_tolerance(OWN, value, why):
         return r
     try:
         frappe.db.set_single_value("PARIS Settings", TOL_FIELD, value)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
     except Exception:  # noqa: BLE001
         frappe.db.rollback()
     fresh()
@@ -485,7 +488,7 @@ def _d115_phase(W, OWN, I1):
     CLOCK[within["client_uuid"]] = -30
     p, _log = settle(W["ca1"], [over, within])
     left.update(p)
-    D115["restore_put"] = _set_tolerance(OWN, D115["before"] if isinstance(D115["before"], (int, float)) and D115["before"] else 5,
+    D115["restore_put"] = _set_tolerance(OWN, D115["before"] if isinstance(D115["before"], int) and D115["before"] > 0 else 5,
                                          "owner puts the device clock tolerance back after the test")
     D115["restored"] = _tolerance_stored()
     back = sale("d115_default_gap_2min_control", "A1", [(I1, 1, 100)], 100)
@@ -725,19 +728,19 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
                                                                         f"{_short(ap) if ap is not None else None}; stored {D115.get('before')} -> {D115.get('after_acc')}"))
     def default_five():
         from paris_erp.api import pos as P
-        return D115.get("before") in (5, "5") and P._clock_tolerance_seconds() == 300, f"stored {D115.get('before')} effective {P._clock_tolerance_seconds()} s"
+        return D115.get("before") == 5 and P._clock_tolerance_seconds() == 300, f"stored {D115.get('before')} effective {P._clock_tolerance_seconds()} s"
     check("d115_default_tolerance_is_5_minutes", default_five)
     if OWN is not None:
         def owner_changes():
             r = D115.get("owner_put")
             lg = D115.get("logs_after") or []
             det = json.loads(lg[0].details or "{}") if lg else {}
-            return (r is not None and r.status_code == 200 and D115.get("at_one") in (1, "1") and TOL_FIELD in (det.get("fields") or [])
+            return (r is not None and r.status_code == 200 and D115.get("at_one") == 1 and TOL_FIELD in (det.get("fields") or [])
                     and (det.get("after") or {}).get(TOL_FIELD) in (1, 1.0)), f"{_short(r) if r is not None else None}; stored {D115.get('at_one')}; log {det}"
         check("d115_owner_changes_the_tolerance_with_a_reason_logged_positive_control", owner_changes)
     check("d115_tolerance_1_min_sends_a_2_min_gap_to_review", lambda: to_review("d115_tol1_gap_2min", SKEW))
     check("d115_tolerance_1_min_30s_gap_posted_positive_control", lambda: ("d115_tol1_gap_30s_control" in posted, f"{status.get('d115_tol1_gap_30s_control')} {code_of('d115_tol1_gap_30s_control')}"))
-    check("d115_tolerance_back_to_default_2_min_gap_posted", lambda: ("d115_default_gap_2min_control" in posted and D115.get("restored") in (5, "5", D115.get("before")),
+    check("d115_tolerance_back_to_default_2_min_gap_posted", lambda: ("d115_default_gap_2min_control" in posted and D115.get("restored") == 5,
                                                                        f"{status.get('d115_default_gap_2min_control')} {code_of('d115_default_gap_2min_control')} stored {D115.get('restored')}"))
     # ---------------------------------------------------------------- R4 overlapping stock
     def overlap():

@@ -9,6 +9,7 @@
   "limits_section",
   "cash_out_shift_limit",
   "gift_card_max_balance",
+  "offline_clock_tolerance_minutes",
   "setup_load_mode",
   "setup_load_mode_days",
   "setup_load_mode_expires",
@@ -48,6 +49,14 @@
    "default": "5000",
    "permlevel": 1,
    "description": "Largest amount a gift card may hold: an issue above it, or a top-up that would take the balance above it, is refused. Default 5,000 EGP."
+  },
+  {
+   "fieldname": "offline_clock_tolerance_minutes",
+   "fieldtype": "Int",
+   "label": "Offline sales: device clock tolerance (minutes)",
+   "default": "5",
+   "permlevel": 1,
+   "description": "D-115: the POS device sends its own clock with each offline sale when it syncs. When that clock is further than this from the server's clock, the sale is not posted; it is kept for review (Timestamp) and the owner is alerted. Default 5 minutes; 0 or empty means the default."
   },
   {
    "fieldname": "setup_load_mode",
@@ -119,7 +128,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-15 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

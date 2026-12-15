@@ -1972,7 +1972,10 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				chunk.forEach((e) => (e.attempts = (e.attempts || 0) + 1));
 				let res;
 				try {
-					res = await pos("sync_offline", { batch: JSON.stringify(chunk.map((e) => e.payload)) });
+					// D-115: each sale carries this device's clock at the moment of sending; the server compares it with its own
+					// clock and keeps the sale for review when they are too far apart (the stored payload itself is not changed)
+					const sentAt = nowStr();
+					res = await pos("sync_offline", { batch: JSON.stringify(chunk.map((e) => Object.assign({}, e.payload, { device_now: sentAt }))) });
 				} catch (err) {
 					if (err.network) break;
 					chunk.forEach((e) => {

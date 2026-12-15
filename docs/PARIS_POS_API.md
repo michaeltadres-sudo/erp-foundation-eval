@@ -587,6 +587,7 @@ the brackets. Codes:
 | `APPROVAL_REQUIRED` / `APPROVAL_PENDING` | cash move above the cap submitted without approval / closing while a move waits |
 | `DUPLICATE_IN_PROGRESS` | another request is saving the same `client_uuid` right now: send it again (sync answers `retry`) |
 | `NOT_OFFLINE` / `OFFLINE_TIME` / `OTHER_DAY` / `OTHER_USER` / `BEFORE_SHIFT` / `PRICE_MISMATCH` | sync only: see `sync_offline` |
+| `DEVICE_CLOCK_MISSING` / `DEVICE_CLOCK_SKEW` / `DEVICE_CLOCK_BACKWARDS` | a sale marked offline whose `device_now` is missing or too far from the server's clock (D-115): see `sync_offline` |
 
 ### `bootstrap(pos_profile, since=None)` → offline cache
 ```json
@@ -734,7 +735,9 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
 
 ### `sync_offline(batch)` (review findings 2, 4 and 12)
 `batch` = JSON list of `submit_invoice` payloads made offline. Each must carry `"offline": 1`, its `client_uuid` and
-`offline_created_at` (site time, `YYYY-MM-DD HH:MM:SS`). Each entry is processed independently in its own savepoint.
+`offline_created_at` (site time, `YYYY-MM-DD HH:MM:SS`) and, since D-115, `device_now`: the device's own clock at the moment it
+sends the batch (same format; the screen stamps it on every send, `paris_pos.js syncNow`, without changing the stored payload).
+Each entry is processed independently in its own savepoint.
 - **Prices**: a client `price` is ignored. The server uses the price that was valid at `offline_created_at`: the current
   Item Price if it has not changed since, else the old rate from the first **PARIS Price Change** logged after that
 time (every Item Price rate change is logged by paris_erp, Item Price on_update). When no
@@ -744,6 +747,25 @@ time (every Item Price rate change is logged by paris_erp, Item Price on_update)
   → `OTHER_DAY`; before the open shift started → `BEFORE_SHIFT`; the open shift belongs to another cashier →
   `OTHER_USER`; no open shift → `NO_OPEN_SHIFT`. All of these are kept for review (owner rule), never posted into
   today's shift.
+- **Device clock (D-115, owner decision 15 Dec 2026)**: checked right after the two `OFFLINE_TIME` cases and before the day and
+  shift checks. The server compares `device_now` with **its own clock when the request arrived** (taken once per request, so
+  waiting for locks inside a long batch is not counted as clock error):
+  - `device_now` missing, `null`, not a string, or not exactly `YYYY-MM-DD HH:MM:SS` (a `T` and fractional seconds accepted)
+    → `DEVICE_CLOCK_MISSING`;
+  - |device_now − server clock| above the tolerance → `DEVICE_CLOCK_SKEW` (the device's clock is wrong now, so the times it gave
+    its sales cannot be trusted; the message gives the gap in seconds, ahead or behind);
+  - `offline_created_at` later than `device_now` by more than the tolerance → `DEVICE_CLOCK_BACKWARDS` (the clock was changed
+    between the sale and the sync).
+  All three are kept for review as Sync Issue `Timestamp` (Draft with the time the device gave, outside any shift; the issue's
+  details hold `device_now` and `server_received_at`), with the one owner alert every sync issue gets (D-116: one alert per
+  problem during the pilot). **The rule measures the device's clock, not the sale's age**: a sale made at 10:00 on a device with
+  a right clock and synced at 15:00 sends `device_now` 15:00, gap 0, and is posted (if its shift is still open and it is the same
+  day). Tolerance: PARIS Settings `offline_clock_tolerance_minutes`, **default 5 minutes** (0 or empty = default), permission
+  level 1, a logged limit (owner only, fresh reason, PARIS Audit Log `limit_change`). The same rule applies to an online
+  `submit_invoice` that says `"offline": 1` (refused there, so the online route cannot skip it).
+  Limit: a device whose clock is set wrong for a sale and set right again before it syncs is not detected by this rule
+  (`device_now` is right at sync); the day and shift checks still bound the sale's time, and a request crafted by hand can
+  send any `device_now` (this rule guards against wrong device clocks, not against a forged payload).
 
 | Case | Result | Stored |
 |---|---|---|
@@ -760,6 +782,7 @@ time (every Item Price rate change is logged by paris_erp, Item Price on_update)
 | Stock short | `review`, Draft | Sync Issue `Stock` |
 | Client price differs and the payments do not balance at the server price (`PRICE_MISMATCH`), discount over the cap, price unknown | `review`, Draft at the server price | Sync Issue `Price` |
 | Time or shift problem (see above) | `review`, Draft with the original date, outside any shift | Sync Issue `Timestamp` / `Session` |
+| Device clock missing / too far from the server's / ran backwards (D-115) | `review`, code `DEVICE_CLOCK_MISSING` / `DEVICE_CLOCK_SKEW` / `DEVICE_CLOCK_BACKWARDS`, Draft | Sync Issue `Timestamp` |
 | Credit without name / valid mobile, any other check | `review`, Draft | Sync Issue `Credit` / `Item` / `Payment` / `Error` |
 | Even a Draft cannot be made (e.g. no known item) | `review`, no invoice | Sync Issue with the full payload |
 

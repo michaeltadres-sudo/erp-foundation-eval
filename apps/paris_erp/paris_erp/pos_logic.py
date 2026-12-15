@@ -127,6 +127,50 @@ def offline_time_problem(offline_created_at, now, shift_start, future_tolerance_
     return None
 
 
+DEVICE_CLOCK_TOLERANCE_SECONDS = 300      # D-115 default (PARIS Settings offline_clock_tolerance_minutes = 5)
+
+
+def device_clock_problem(device_now, received_at, offline_created_at, tolerance_seconds=DEVICE_CLOCK_TOLERANCE_SECONDS):
+    """D-115 (owner decision 15 Dec 2026). The POS device sends its own clock (device_now) with each sale every time it syncs;
+    the server compares it with its own clock when the request arrived (received_at). Returns (problem, skew_seconds):
+      ("missing", None)    device_now absent or not a 'YYYY-MM-DD HH:MM:SS' time (a 'T' and fractional seconds are accepted)
+      ("skew", s)          |device clock - server clock| > tolerance: the device's clock is wrong now, so the time it gave its
+                           sales cannot be trusted (s > 0: device fast, s < 0: device slow)
+      ("backwards", s)     the sale's own time is later than the device clock at sync by more than the tolerance: the device's
+                           clock ran backwards since the sale, so it was wrong at one of the two moments
+      (None, s)            the device clock is right
+    The rule measures the device CLOCK, not the sale's age: an honest sale made hours ago on a device with a right clock and
+    synced late has device_now == server time, so it is not a clock problem (the day and shift checks still apply to it).
+    A missing / non-positive / garbage tolerance means the default, never "no check"."""
+    import math
+    import re
+    from datetime import datetime
+
+    def parse(v):
+        if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d{1,6})?", v):
+            return None
+        try:
+            return datetime.strptime(v[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+    try:
+        tol = float(tolerance_seconds)
+    except (TypeError, ValueError):
+        tol = 0
+    if math.isnan(tol) or math.isinf(tol) or tol <= 0:
+        tol = DEVICE_CLOCK_TOLERANCE_SECONDS
+    d, r = parse(device_now), parse(received_at if isinstance(received_at, str) else (str(received_at)[:19] if received_at else None))
+    if d is None or r is None:
+        return "missing", None
+    skew = int(round((d - r).total_seconds()))
+    if abs(skew) > tol:
+        return "skew", skew
+    t = parse(offline_created_at)
+    if t is not None and (t - d).total_seconds() > tol:
+        return "backwards", skew
+    return None, skew
+
+
 def refund_by_mode(net_paid, refunded, amount, precision=2):
     """Owner decision D-025 #4: a refund goes back to the payment methods the sale was paid with.
     net_paid: {mode: what the sale was paid in that mode (cash net of change)}; refunded: {mode: given back so far};
