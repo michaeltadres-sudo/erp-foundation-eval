@@ -18,7 +18,7 @@
   recorded and the person is told.
 - badge(): the count only. scheduled(): every morning one desk alert and one WhatsApp message to the owner (QUEUED as PARIS WhatsApp Message,
   Pending; nothing is sent here) when items wait longer than the owner's hours (PARIS Settings approvals_reminder_hours, owner only), counts
-  per source only, at most once a day. Nothing posts or changes a price by itself."""
+  per source only, at most once a day (the day's approval_inbox_reminder audit row). Nothing posts or changes a price by itself."""
 import importlib
 import importlib.util
 import json
@@ -39,6 +39,7 @@ SETTING = "approvals_reminder_hours"
 OWNER_ONLY_KINDS = ("grant", "month_close", "emergency")
 LIMIT = 200
 ASK_EVENT, ANSWERED_EVENT = "permission_ask", "approval_ask_answered"
+REMINDER_EVENT = "approval_inbox_reminder"           # the once-a-day guard of the owner's reminder (R29 claim 5)
 ASK_DAYS = 7
 TEST_SOURCES = []           # runtime tests only (read while frappe.flags.paris_f29_test_sources is set by Python code): fake sources
 
@@ -355,8 +356,13 @@ def decide(source: str, name: str, decision: str, reason: str | None = None):
         if stored != name:
             _refuse("BAD_PAYLOAD", _("Unknown item."), frappe.ValidationError)
     branch = None
-    if src.kind == "doc" and src.branch:
-        branch = frappe.db.get_value(src.doctype, name, src.branch)
+    if src.kind == "doc":
+        # R29 claim 6: the branch is resolved as the listing does (a source whose branch is its POS Profile's warehouse, e.g. cash moves)
+        if src.branch:
+            branch = frappe.db.get_value(src.doctype, name, src.branch)
+        elif src.branch_from_profile:
+            profile = frappe.db.get_value(src.doctype, name, src.branch_from_profile)
+            branch = B.branch_of_profile(profile) if profile else None
     result = _run(src, c, name, decision, text)
     audit_log.log("approval_inbox_decision", src.doctype if src.kind == "doc" else "PARIS Audit Log", name, reason=text, branch=branch,
                   details={"source": src.key, "decision": decision, "method": c.method, "viewer": mode})
@@ -422,6 +428,11 @@ def _decide_ask(name, decision, text):
                                        "change it there."), frappe.ValidationError)
         note = f"F29 inbox: approved for today only ({clock.today()}). {text or ''}".strip()
         old = [r for r in rules if (r.branch or None) == branch]
+        if old and not PR._live(frappe._dict(old[0], valid_until=None), who):
+            # R29 claim 4.2: a rule made for an EARLIER User record with the same id never applies to this person (R9-3) and keeps that
+            # binding when it is saved again: renewing it would report a Grant that does not apply. The owner deletes it on its own screen.
+            _refuse("ASK_RULE_EDIT", _("An old rule of this branch belongs to an earlier account with the same id: delete it on the rule screen, "
+                                       "then approve again."), frappe.ValidationError)
         if old:         # an expired rule of that branch (a live one would have stopped above): renewed for today, through the rule's own checks
             doc = frappe.get_doc(PR.DT, old[0].name)
             doc.decision, doc.valid_until, doc.reason = "Grant", clock.today(), note[:500]
@@ -472,6 +483,7 @@ def validate_settings(doc, method=None):
 
 def scheduled():
     """Every morning: one reminder to the owner of the items waiting longer than his hours (desk alert, WhatsApp QUEUED Pending; once a day)."""
+    from paris_erp import audit_log
     from paris_erp.owner import owner_account
 
     hours = _hours()
@@ -480,8 +492,8 @@ def scheduled():
     if not text:
         return None
     today = getdate(clock.today())
-    if frappe.db.exists("PARIS WhatsApp Message", {"message": ["like", L.MARKER + "%"], "creation": [">=", str(today)]}):
-        return None          # already reminded today
+    if frappe.db.exists("PARIS Audit Log", {"event": REMINDER_EVENT, "logged_at": [">=", str(today)]}):
+        return None          # already reminded today (R29 claim 5: the inbox's own audit row, never the text of a message of another source)
     owner = owner_account() or "Administrator"
     _notify(owner, text)
     try:
@@ -490,6 +502,8 @@ def scheduled():
         m = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "status": "Pending", "phone": phone, "customer_name": owner, "message": text[:1000]})
         m.flags.ignore_permissions = m.flags.ignore_mandatory = m.flags.ignore_links = True
         m.insert()
+        audit_log.log(REMINDER_EVENT, "PARIS WhatsApp Message", m.name, reason=f"{len(L.stale(items, hours))} waiting longer than {hours} hours",
+                      target_user=owner, details={"hours": hours})
     except Exception as exc:  # noqa: BLE001
         frappe.db.rollback(save_point="paris_approvals_whatsapp")
         frappe.log_error(title="paris_erp approvals reminder", message=str(exc)[:300])
