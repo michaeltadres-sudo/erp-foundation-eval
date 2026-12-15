@@ -372,6 +372,9 @@ def sale(lines, payments, profile=P1, **extra):
 
 def offline(lines, payments, **extra):
     extra.setdefault("offline_created_at", now())
+    # D-115 (changed test, D-072): the screen now also sends its own clock at sync (device_now); without it the server keeps the sale
+    # for review. The device clock here is right; every expectation is unchanged.
+    extra.setdefault("device_now", now())
     return sale(lines, payments, offline=1, **extra)
 
 

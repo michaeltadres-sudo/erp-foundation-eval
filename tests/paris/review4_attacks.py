@@ -149,7 +149,7 @@ def D01_discount_reason_rule():
                                                                                        profile=PC)))
     # offline path: the manager's offline sale above the cashier cap, without a reason
     s7, _ = take()
-    x = sale([(s7, 1, 20)], offline=1, offline_created_at=now(-60))
+    x = sale([(s7, 1, 20)], offline=1, offline_created_at=now(-60), device_now=now())    # D-115 (D-072): the screen sends its clock at sync
     ok, r = api("sync_offline", m, batch=[x])
     res = (r or {}).get("results", [{}])[0] if ok else {"status": r}
     inv = get_list("Sales Invoice", ["name", "docstatus"], {"paris_client_uuid": x["client_uuid"]})

@@ -14,6 +14,9 @@ tills return and exchange offline sales (online, the only way the server allows)
  R6 returns and exchanges linked to the right originals; a review draft and another branch's sale cannot be returned
  R7 conflicts flagged to the owner: every sync issue reaches the owner (desk alert and his daily exceptions report); branch managers see
     their own branch's issues only
+ D-115 the device sends its own clock with each sale at sync (device_now): a gap to the server's clock beyond the tolerance (PARIS Settings,
+    default 5 minutes, owner only) keeps the sale for review (Timestamp), with one owner alert like every sync issue; an honest late sync with
+    a right clock is posted; a missing or garbage clock is kept for review, never a crash; the online route cannot skip the rule
  R8 shift totals right: each till's closing counts exactly its own posted invoices, the expected cash equals an independent sum, and a sale
     synced after its shift closed goes to review instead of into the next shift
 Real HTTP: logs in with each test user's password at /api/method/login on the site's own gunicorn (127.0.0.1:8000, else backend:8000 /
@@ -173,7 +176,12 @@ class Web:
         return self.s.get(BASE + path, params={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in params.items()}, timeout=180)
 
     def post(self, path, _timeout=240, **data):
+        if path.endswith("sync_offline") and isinstance(data.get("batch"), list):
+            data["batch"] = _stamp(data["batch"])
         return self.s.post(BASE + path, data={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in data.items()}, timeout=_timeout)
+
+    def put(self, path, **data):
+        return self.s.put(BASE + path, json=data, timeout=180)
 
     def me(self):
         try:
@@ -195,6 +203,32 @@ def _msg(r):
 
 
 # ---------------------------------------------------------------- the offline devices
+# D-115 (owner decision 15 Dec 2026): the POS screen sends its own clock (device_now) with each sale every time it syncs, and the
+# server sends a sale to review when that clock is far from its own. Changed test (D-072): every sync this file sends now carries
+# device_now, stamped at the moment of sending, as the updated screen does (paris_pos.js syncNow); before D-115 nothing was
+# stamped. Every earlier expectation is unchanged: a device's clock is right (offset 0) unless CLOCK says otherwise for a sale.
+CLOCK = {}        # client_uuid -> the device clock's offset from the server's in seconds when it sends, or ("raw", value) / ("absent",)
+
+
+def _stamp(batch):
+    out = []
+    for e in batch:
+        if not isinstance(e, dict):
+            out.append(e)
+            continue
+        e = dict(e)
+        c = CLOCK.get(e.get("client_uuid"), 0)
+        if isinstance(c, tuple):
+            if c[0] == "absent":
+                e.pop("device_now", None)
+            else:
+                e["device_now"] = c[1]
+        else:
+            e["device_now"] = ts(now_datetime() + timedelta(seconds=c))
+        out.append(e)
+    return out
+
+
 SALES = {}        # key -> {"till", "entry", "expect"}
 TILL = {}         # till -> {"profile", "user", "warehouse"}
 FINAL = {}        # uuid -> last final result of the sync
@@ -337,8 +371,28 @@ def run():
     ipd = frappe.get_doc("Item Price", P4)
     ipd.price_list_rate = 130
     ipd.save(ignore_permissions=True)
+    ch_at = now_datetime()
     time.sleep(1.2)
     sale("a2_newprice", "A2", [(I4, 1, 130)], 130, when=ts(now_datetime() + timedelta(seconds=2)))
+    # D-115: the device clock at the moment of sending (CLOCK) against the server's clock when the sync arrives. A sale made after the
+    # price change on a device whose clock was set back 10 minutes carries a time before the change (the old price): to review. The same
+    # sale time from a device whose clock is right is an honest late sync of a sale made 10 minutes ago: posted at the price of its time.
+    now2 = now_datetime()
+    back10 = now2 - timedelta(minutes=10)
+    CLOCK[sale("d115_back_old_price", "A1", [(I4, 1, 100)], 100, when=ts(back10), expect="Timestamp")["client_uuid"]] = -600
+    ctl_when = back10 if back10 >= start else now2
+    sale("d115_back_control", "A1", [(I4, 1, 100 if ctl_when < ch_at else 130)], 100 if ctl_when < ch_at else 130, when=ts(ctl_when))
+    # a device 10 minutes fast: a sale made 30 minutes ago carries "20 minutes ago" (10 minutes later than the truth): to review
+    CLOCK[sale("d115_forward_old_sale", "A1", [(I1, 1, 100)], 100, when=ts(now2 - timedelta(minutes=20)), expect="Timestamp")["client_uuid"]] = 600
+    # a device 2 hours fast: the sale's own time is in the future too
+    CLOCK[sale("d115_forward_2h", "A1", [(I1, 1, 100)], 100, when=ts(now2 + timedelta(hours=2) - timedelta(minutes=1)), expect="Timestamp")["client_uuid"]] = 7200
+    # the device's clock ran backwards between the sale and the sync (4.5 min slow now, the sale stamped 4 min ahead of the server)
+    CLOCK[sale("d115_backwards", "A1", [(I1, 1, 100)], 100, when=ts(now2 + timedelta(minutes=4)), expect="Timestamp")["client_uuid"]] = -270
+    # positive controls: a clock 2 minutes slow (inside the 5-minute default), and an honest late sync of a sale made 40 minutes ago
+    w5 = now2 - timedelta(minutes=5)
+    CLOCK[sale("d115_small_skew_control", "A1", [(I1, 1, 100)], 100, when=ts(w5 if w5 >= start else now2))["client_uuid"]] = -120
+    w40 = now2 - timedelta(minutes=40)
+    sale("d115_late_honest_control", "A1", [(I1, 1, 100)], 100, when=ts(w40 if w40 >= start else now2))
     sale("b_sale", "B", [(I1, 3, 100)], 300)
     sale("b_last", "B", [(I3, 1, 50)], 50)
     sale("b_over", "B", [(I3, 1, 50)], 50, expect="Stock")
@@ -362,6 +416,83 @@ def run():
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         fresh()
+
+
+TOL_FIELD = "offline_clock_tolerance_minutes"
+D115 = {}         # evidence of the D-115 phase
+
+
+def _tolerance_stored():
+    try:
+        return frappe.db.get_single_value("PARIS Settings", TOL_FIELD)
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        return f"error {_err(e)}"
+
+
+def _set_tolerance(OWN, value, why):
+    """The owner changes the tolerance over HTTP with a fresh reason (the positive control of the refusals); without an owner session
+    (a site that already had its owner) the test sets the stored value directly."""
+    if OWN is not None:
+        r = OWN.put("/api/resource/PARIS Settings/PARIS Settings", **{TOL_FIELD: value,
+                                                                     "limit_change_reason": f"TEST H3 D-115 {why} run {TAG} {secrets.token_hex(2)}"})
+        fresh()
+        return r
+    try:
+        frappe.db.set_single_value("PARIS Settings", TOL_FIELD, value)
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    fresh()
+    return None
+
+
+def _d115_phase(W, OWN, I1):
+    """D-115 with A1's shift open: (1) a batch holding only sales whose device clock is missing or garbage gets an answer (HTTP 200, each
+    kept for review), never a crash; (2) the tolerance is a setting only the owner changes (with a reason, logged): a cashier and an
+    accountant are refused; (3) at 1 minute a 2-minute gap goes to review and a 30-second gap is posted; back at the default (5 minutes)
+    a 2-minute gap is posted again."""
+    left = {}
+    g = []
+    for key, val in (("d115_missing", ("absent",)), ("d115_garbage_text", ("raw", "around noon")), ("d115_garbage_number", ("raw", 1734270000000)),
+                     ("d115_garbage_object", ("raw", {"t": ts(now_datetime())})), ("d115_garbage_null", ("raw", None)),
+                     ("d115_garbage_bad_date", ("raw", "2026-13-45 99:99:99")), ("d115_garbage_empty", ("raw", ""))):
+        e = sale(key, "A1", [(I1, 1, 100)], 100, expect="Timestamp")
+        CLOCK[e["client_uuid"]] = val
+        g.append(e)
+    try:
+        r = W["ca1"].post(API + "sync_offline", batch=g)
+        D115["garbage_first"] = (r.status_code, [(x.get("status"), x.get("code")) for x in (_msg(r) or {}).get("results", [])] if r.status_code == 200 else _short(r))
+    except Exception as ex:  # noqa: BLE001
+        D115["garbage_first"] = (None, f"lost:{type(ex).__name__}")
+    p, _log = settle(W["ca1"], g)
+    left.update(p)
+    # (2) who may change the tolerance
+    D115["before"] = _tolerance_stored()
+    D115["cashier_put"] = W["ca1"].put("/api/resource/PARIS Settings/PARIS Settings", **{TOL_FIELD: 1000, "limit_change_reason": f"TEST H3 cashier {TAG}"})
+    fresh()
+    D115["after_cashier"] = _tolerance_stored()
+    D115["acc_put"] = W["acc"].put("/api/resource/PARIS Settings/PARIS Settings", **{TOL_FIELD: 1000, "limit_change_reason": f"TEST H3 accountant {TAG}"})
+    fresh()
+    D115["after_acc"] = _tolerance_stored()
+    D115["logs_before"] = frappe.db.count("PARIS Audit Log", {"event": "limit_change", "reference_doctype": "PARIS Settings"})
+    D115["owner_put"] = _set_tolerance(OWN, 1, "owner sets the device clock tolerance to 1 minute to test the setting")
+    D115["at_one"] = _tolerance_stored()
+    D115["logs_after"] = frappe.get_all("PARIS Audit Log", filters={"event": "limit_change", "reference_doctype": "PARIS Settings"},
+                                        fields=["name", "details"], order_by="creation desc", limit=1)
+    over = sale("d115_tol1_gap_2min", "A1", [(I1, 1, 100)], 100, expect="Timestamp")
+    CLOCK[over["client_uuid"]] = -120
+    within = sale("d115_tol1_gap_30s_control", "A1", [(I1, 1, 100)], 100)
+    CLOCK[within["client_uuid"]] = -30
+    p, _log = settle(W["ca1"], [over, within])
+    left.update(p)
+    D115["restore_put"] = _set_tolerance(OWN, D115["before"] if isinstance(D115["before"], (int, float)) and D115["before"] else 5,
+                                         "owner puts the device clock tolerance back after the test")
+    D115["restored"] = _tolerance_stored()
+    back = sale("d115_default_gap_2min_control", "A1", [(I1, 1, 100)], 100)
+    CLOCK[back["client_uuid"]] = -120
+    p, _log = settle(W["ca1"], [back])
+    left.update(p)
+    return left
 
 
 def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4, had_owner, T0, I5, I6):
@@ -423,7 +554,9 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
                 crossed_said += [x for x in (_msg(r) or {}).get("results", []) if x.get("status") in ("created", "duplicate")]
         settle(W["ca1"], xa)
         settle(W["ca2"], xb)
+    d115_left = _d115_phase(W, OWN, I1)
     fresh()
+    check("d115_phase_every_entry_has_a_final_answer", lambda: (not d115_left, f"left {len(d115_left)}"))
     check("sync_every_entry_has_a_final_answer", lambda: (not left_a1 and not left_a2 and not left_b, f"left A1 {len(left_a1)} A2 {len(left_a2)} B {len(left_b)}"))
     status = {k: (FINAL.get(v["entry"]["client_uuid"]) or {}).get("status") for k, v in SALES.items()}
     _info("final statuses " + json.dumps(status))
@@ -535,6 +668,77 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
         return (a is not None and b is not None and abs(flt(a.items[0].price_list_rate) - 100) < 0.01 and abs(flt(b.items[0].price_list_rate) - 130) < 0.01,
                 f"before the change {a.items[0].price_list_rate if a else status['a1_oldprice']} after {b.items[0].price_list_rate if b else status['a2_newprice']}")
     check("r3_price_at_the_device_time_before_and_after_a_price_change", price_history)
+    # ---------------------------------------------------------------- D-115 device clock against the server clock at sync
+    def code_of(k):
+        return (FINAL.get(SALES[k]["entry"]["client_uuid"]) or {}).get("code")
+    def to_review(k, codes):
+        u = SALES[k]["entry"]["client_uuid"]
+        iss = issues_of(u)
+        return (status.get(k) == "review" and k not in posted and code_of(k) in codes and any(i.issue_type == "Timestamp" for i in iss)
+                and not frappe.get_all(SI, filters={"paris_client_uuid": u, "docstatus": 1}),
+                f"{status.get(k)} {code_of(k)} issues {[(i.issue_type, json.loads(i.details or '{}').get('code')) for i in iss]} "
+                f"msg {[(i.name and frappe.db.get_value(ISSUE, i.name, 'message') or '')[:140] for i in iss][:1]}")
+    SKEW = ("DEVICE_CLOCK_SKEW",)
+    check("d115_clock_set_back_10_min_after_a_price_change_to_review", lambda: to_review("d115_back_old_price", SKEW))
+    def back_control():
+        k = "d115_back_control"
+        d = frappe.get_doc(SI, inv[k]) if k in posted else None
+        want = SALES[k]["lines"][0][2]
+        return d is not None and abs(flt(d.items[0].price_list_rate) - want) < 0.01, f"{status.get(k)} {code_of(k)} price {d.items[0].price_list_rate if d else None} want {want}"
+    check("d115_same_sale_time_with_a_right_clock_posted_at_the_price_of_its_time_positive_control", back_control)
+    check("d115_clock_set_forward_10_min_old_sale_to_review", lambda: to_review("d115_forward_old_sale", SKEW))
+    check("d115_clock_set_forward_2h_to_review", lambda: to_review("d115_forward_2h", SKEW + ("OFFLINE_TIME",)))
+    check("d115_clock_ran_backwards_since_the_sale_to_review", lambda: to_review("d115_backwards", ("DEVICE_CLOCK_BACKWARDS",)))
+    check("d115_clock_2_min_slow_inside_the_default_posted_positive_control", lambda: ("d115_small_skew_control" in posted,
+                                                                                       f"{status.get('d115_small_skew_control')} {code_of('d115_small_skew_control')}"))
+    check("d115_honest_late_sync_40_min_with_a_right_clock_posted", lambda: ("d115_late_honest_control" in posted,
+                                                                               f"{status.get('d115_late_honest_control')} {code_of('d115_late_honest_control')} "
+                                                                               f"at {SALES['d115_late_honest_control']['entry'].get('offline_created_at')}"))
+    GARB = [k for k in SALES if k == "d115_missing" or k.startswith("d115_garbage_")]
+    def garbage_answered():
+        code, res = D115.get("garbage_first", (None, None))
+        return code == 200 and isinstance(res, list) and len(res) == len(GARB) and all(x[0] == "review" for x in res), f"first answer {code} {res}"
+    check("d115_missing_or_garbage_clock_batch_answered_200_not_a_crash", garbage_answered)
+    def garbage_review():
+        bad = [(k, to_review(k, ("DEVICE_CLOCK_MISSING",))[1]) for k in GARB if not to_review(k, ("DEVICE_CLOCK_MISSING",))[0]]
+        return len(GARB) == 7 and not bad, f"{len(GARB)} entries; not kept for review as Timestamp / DEVICE_CLOCK_MISSING: {bad[:3]}"
+    check("d115_missing_or_garbage_clock_each_kept_for_review_as_timestamp", garbage_review)
+    CLK = [k for k in SALES if k.startswith("d115_") and SALES[k]["expect"] == "Timestamp"]
+    def clock_alerts():
+        from paris_erp import owner as OW2
+        own = OW2.owner_account()
+        bad = []
+        for k in CLK:
+            for i in issues_of(SALES[k]["entry"]["client_uuid"]):
+                n = frappe.db.count("Notification Log", {"for_user": own, "document_type": ISSUE, "document_name": i.name})
+                a = frappe.db.count("PARIS Audit Log", {"event": "sync_issue", "reference_name": i.name})
+                if n != 1 or a != 1:
+                    bad.append((k, i.name, n, a))
+        none = [k for k in CLK if not issues_of(SALES[k]["entry"]["client_uuid"])]
+        return bool(own) and not bad and not none, f"{len(CLK)} clock reviews; (sale, issue, owner alerts, audit rows) not exactly one: {bad[:4]}; no issue: {none}"
+    check("d115_every_clock_review_alerts_the_owner_once_like_other_sync_issues", clock_alerts)
+    # the tolerance is a setting: only the owner changes it (with a fresh reason, logged); a cashier and an accountant cannot
+    cp, ap = D115.get("cashier_put"), D115.get("acc_put")
+    check("d115_cashier_cannot_change_the_clock_tolerance", lambda: (cp is not None and cp.status_code != 200 and D115.get("after_cashier") == D115.get("before"),
+                                                                     f"{_short(cp) if cp is not None else None}; stored {D115.get('before')} -> {D115.get('after_cashier')}"))
+    check("d115_accountant_cannot_change_the_clock_tolerance", lambda: (ap is not None and ap.status_code != 200 and D115.get("after_acc") == D115.get("before"),
+                                                                        f"{_short(ap) if ap is not None else None}; stored {D115.get('before')} -> {D115.get('after_acc')}"))
+    def default_five():
+        from paris_erp.api import pos as P
+        return D115.get("before") in (5, "5") and P._clock_tolerance_seconds() == 300, f"stored {D115.get('before')} effective {P._clock_tolerance_seconds()} s"
+    check("d115_default_tolerance_is_5_minutes", default_five)
+    if OWN is not None:
+        def owner_changes():
+            r = D115.get("owner_put")
+            lg = D115.get("logs_after") or []
+            det = json.loads(lg[0].details or "{}") if lg else {}
+            return (r is not None and r.status_code == 200 and D115.get("at_one") in (1, "1") and TOL_FIELD in (det.get("fields") or [])
+                    and (det.get("after") or {}).get(TOL_FIELD) in (1, 1.0)), f"{_short(r) if r is not None else None}; stored {D115.get('at_one')}; log {det}"
+        check("d115_owner_changes_the_tolerance_with_a_reason_logged_positive_control", owner_changes)
+    check("d115_tolerance_1_min_sends_a_2_min_gap_to_review", lambda: to_review("d115_tol1_gap_2min", SKEW))
+    check("d115_tolerance_1_min_30s_gap_posted_positive_control", lambda: ("d115_tol1_gap_30s_control" in posted, f"{status.get('d115_tol1_gap_30s_control')} {code_of('d115_tol1_gap_30s_control')}"))
+    check("d115_tolerance_back_to_default_2_min_gap_posted", lambda: ("d115_default_gap_2min_control" in posted and D115.get("restored") in (5, "5", D115.get("before")),
+                                                                       f"{status.get('d115_default_gap_2min_control')} {code_of('d115_default_gap_2min_control')} stored {D115.get('restored')}"))
     # ---------------------------------------------------------------- R4 overlapping stock
     def overlap():
         loser = [k for k in ("a1_overlap", "a2_overlap") if k not in posted]
@@ -605,6 +809,21 @@ def _main(U, OW, WA, WB, PA1, PA2, PB, SH, ITEMS, RECEIVED, I1, I2S, I2M, I3, I4
     if rn.status_code == 200:
         RET.append(("A1", mn.get("invoice"), 200))
     check("r6_exchange_return_linked_to_the_offline_original", lambda: (re_.status_code == 200 and me.get("return_against") == inv["a1_exch_orig"], _short(re_)))
+    # D-115 attack: the online route with a sale marked offline cannot skip the clock rule (refused; a right clock posts, positive control)
+    def online_marked_offline(offset):
+        when = ts(max(now_datetime() - timedelta(minutes=3), get_datetime(nowdate() + " 00:00:01")))
+        pl = {"client_uuid": str(_uuid.uuid4()), "pos_profile": PA1, "offline": 1, "offline_created_at": when, "device_now": ts(now_datetime() + timedelta(seconds=offset)),
+              "items": [{"item_code": I1, "qty": 1}], "payments": [{"mode_of_payment": "Cash", "amount": 100}]}
+        r = W["ca1"].post(API + "submit_invoice", payload=pl)
+        if r.status_code == 200 and (_msg(r) or {}).get("invoice"):
+            RET.append(("A1", (_msg(r) or {}).get("invoice"), 100))
+        return r, pl["client_uuid"]
+    ro, uo = online_marked_offline(-1800)
+    check("d115_online_submit_marked_offline_with_a_clock_30_min_slow_refused", lambda: (ro.status_code != 200 and "DEVICE_CLOCK_SKEW" in ro.text
+                                                                                         and not frappe.get_all(SI, filters={"paris_client_uuid": uo, "docstatus": 1}), _short(ro)))
+    rk, uk = online_marked_offline(0)
+    check("d115_online_submit_marked_offline_with_a_right_clock_posted_positive_control", lambda: (rk.status_code == 200 and (_msg(rk) or {}).get("status") == "created",
+                                                                                                    _short(rk)))
     check("r6_exchange_new_size_sold", lambda: (rn.status_code == 200 and mn.get("status") == "created" and abs(flt(mn.get("grand_total")) - 200) < 0.01, _short(rn)))
     # a sale kept for review (draft) cannot be returned: it was never posted
     dn = inv.get("a1_ahead_bad") or (sis(SALES["a1_ahead_bad"]["entry"]["client_uuid"]) or [{}])[0].get("name")

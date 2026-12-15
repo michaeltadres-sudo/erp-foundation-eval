@@ -261,6 +261,9 @@ def offline(lines, payments, **extra):
     # now(), not a few seconds back: on a fast runner the shift may have opened less than 5 s earlier, and a sale from
     # before the shift opened is (correctly) kept for review as BEFORE_SHIFT. The future tolerance is 5 minutes.
     extra.setdefault("offline_created_at", now())
+    # D-115 (changed test, D-072): the screen now also sends its own clock at sync (device_now); without it the server keeps the sale
+    # for review. The device clock here is right; every expectation is unchanged.
+    extra.setdefault("device_now", now())
     return sale(lines, payments, offline=1, **extra)
 
 

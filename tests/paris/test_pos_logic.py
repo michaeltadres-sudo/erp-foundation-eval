@@ -224,3 +224,54 @@ def test_PU28_tatweel_and_diacritics_do_not_hide_a_filler(text):
     R = _rules()
     assert R.problem(text, 5)[0] == "REASON_QUALITY", text
     assert "ـ" not in R.normalize(text) and not any("ً" <= c <= "ٟ" or c == "ٰ" for c in R.normalize(text))
+
+
+# ---- D-115 (owner decision 15 Dec 2026): the device sends its own clock at sync; a large gap to the server's clock means review ----
+RECV = "2026-12-15 15:00:00"        # server clock when the sync request arrived
+
+
+def test_PU29_honest_late_sync_with_a_correct_clock_is_not_a_clock_problem():
+    """A sale made at 10:00 on a device with a correct clock and synced at 15:00: the gap is the sale's age, not a clock error."""
+    assert L.device_clock_problem("2026-12-15 15:00:02", RECV, "2026-12-15 10:00:00") == (None, 2)
+    assert L.device_clock_problem("2026-12-15 14:59:30", RECV, "2026-12-14 10:00:00") == (None, -30)   # the day check is not this rule's
+
+
+def test_PU29b_clock_set_back_or_forward_beyond_the_tolerance_is_skew():
+    assert L.device_clock_problem("2026-12-15 14:50:00", RECV, "2026-12-15 14:45:00") == ("skew", -600)      # set back 10 min
+    assert L.device_clock_problem("2026-12-15 17:00:00", RECV, "2026-12-15 16:30:00") == ("skew", 7200)      # set forward 2 h
+    assert L.device_clock_problem("2026-12-15 13:00:00", RECV, None) == ("skew", -7200)                      # the sale time is not needed
+
+
+def test_PU29c_tolerance_is_inclusive_and_configurable():
+    assert L.device_clock_problem("2026-12-15 14:55:00", RECV, "2026-12-15 14:00:00") == (None, -300)       # exactly 5 min: kept
+    assert L.device_clock_problem("2026-12-15 14:54:59", RECV, "2026-12-15 14:00:00") == ("skew", -301)
+    assert L.device_clock_problem("2026-12-15 15:02:00", RECV, "2026-12-15 14:00:00", 60) == ("skew", 120)
+    assert L.device_clock_problem("2026-12-15 15:02:00", RECV, "2026-12-15 14:00:00", 180) == (None, 120)
+    # a missing / zero / negative / garbage tolerance falls back to the safe default (5 minutes), never to "no check"
+    for tol in (None, 0, -5, "x", float("nan")):
+        assert L.device_clock_problem("2026-12-15 15:06:00", RECV, "2026-12-15 14:00:00", tol) == ("skew", 360)
+        assert L.device_clock_problem("2026-12-15 15:04:00", RECV, "2026-12-15 14:00:00", tol) == (None, 240)
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "not a time", "2026-13-45 99:99:99", "2026-12-15", "15:00:00", 12345, 1734270000000,
+                                   1.5, True, ["2026-12-15 15:00:00"], {"t": "2026-12-15 15:00:00"}, "2026-12-15 15:00:00 junk",
+                                   "2026-12-15 15:00:00\n", "0000-00-00 00:00:00", "nan", "inf", float("nan")])
+def test_PU29d_missing_or_garbage_device_clock_is_missing_never_an_exception(value):
+    assert L.device_clock_problem(value, RECV, "2026-12-15 14:00:00") == ("missing", None)
+
+
+def test_PU29e_iso_t_and_fractional_seconds_are_accepted():
+    assert L.device_clock_problem("2026-12-15T15:00:01", RECV, "2026-12-15 14:00:00") == (None, 1)
+    assert L.device_clock_problem("2026-12-15 15:00:01.250", RECV, "2026-12-15 14:00:00") == (None, 1)
+
+
+def test_PU29f_device_clock_that_ran_backwards_since_the_sale_is_review():
+    """The device's clock at sync is earlier than the time it gave the sale, by more than the tolerance: its clock was wrong at
+    one of the two moments (set forward at the sale, or set back since), even though the gap to the server is small now."""
+    assert L.device_clock_problem("2026-12-15 14:56:00", RECV, "2026-12-15 15:02:00") == ("backwards", -240)
+    assert L.device_clock_problem("2026-12-15 15:00:00", RECV, "2026-12-15 15:04:00") == (None, 0)          # 4 min: within
+    assert L.device_clock_problem("2026-12-15 15:00:00", RECV, "not a time") == (None, 0)                   # the sale's own time: other rule
+
+
+def test_PU29g_unreadable_server_time_is_missing_not_an_exception():
+    assert L.device_clock_problem("2026-12-15 15:00:00", None, "2026-12-15 14:00:00") == ("missing", None)
