@@ -575,6 +575,11 @@ def _d114_docs(D, U, today, wa, wb, ITEM, SUP):
 
 def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
     """D-114 (Michael, 15 Dec 2026): seeing every branch is the owner's per-person permission ACC-ALL-BRANCHES, not the accountant's role."""
+    def nm(key, name):
+        # D-072 (run 49550724322): the document's name is a leak marker only where the caller did not send it; a single-document route
+        # (/api/resource/<doctype>/<name>) is refused with a 403 whose message repeats the name the caller typed, which tells him nothing new.
+        # The content markers (remarks, amounts, customer) stay on every route.
+        return [] if key == "resource_document" else [name]
     from paris_erp import blind
     from paris_erp import branch as B
     _d114_docs(D, U, today, wa, wb, ITEM, SUP)
@@ -638,8 +643,8 @@ def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
         check(f"d114_si_{key}_accu_granted_branch_a_positive_control", lambda key=key: shown(ra[key](W["accu"]), MA))
     mg_exp = exporters(SI, [("accmg", U["accmg"])])
     for key in ("resource_document", "client_get_list", "reportview_get", "export_query_csv"):
-        check(f"d114_si_{key}_accm_no_grant_hidden", lambda key=key: hidden(rb[key](W["accm"]), MB + [SB], empty=key != "export_query_csv"))
-        check(f"d114_si_{key}_accu0_no_grant_sees_no_branch_hidden", lambda key=key: hidden(ra[key](W["accu0"]), MA + [SA], empty=key != "export_query_csv"))
+        check(f"d114_si_{key}_accm_no_grant_hidden", lambda key=key: hidden(rb[key](W["accm"]), MB + nm(key, SB), empty=key != "export_query_csv"))
+        check(f"d114_si_{key}_accu0_no_grant_sees_no_branch_hidden", lambda key=key: hidden(ra[key](W["accu0"]), MA + nm(key, SA), empty=key != "export_query_csv"))
         if key == "export_query_csv" and "accmg" not in mg_exp:
             continue
         check(f"d114_si_{key}_accmg_every_branch_positive_control", lambda key=key: shown(rb[key](W["accmg"]), MB))
@@ -673,7 +678,7 @@ def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
                 continue
             check(f"d114_pi_{key}_accu_granted_branch_a_positive_control", lambda key=key: shown(pa[key](W["accu"]), MPA))
         for key in ("resource_document", "client_get_list"):
-            check(f"d114_pi_{key}_accm_no_grant_hidden", lambda key=key: hidden(pa[key](W["accm"]), MPA + [D["PI_A"]]))
+            check(f"d114_pi_{key}_accm_no_grant_hidden", lambda key=key: hidden(pa[key](W["accm"]), MPA + nm(key, D["PI_A"])))
             check(f"d114_pi_{key}_accmg_every_branch_positive_control", lambda key=key: shown(pb[key](W["accmg"]), MPB))
         check("d114_pi_download_pdf_accu_branch_b_hidden", lambda: pdf_hidden(pdf(W["accu"], "Purchase Invoice", D["PI_WB"])))
         check("d114_pi_download_pdf_accu_branch_a_positive_control", lambda: pdf_allowed(pdf(W["accu"], "Purchase Invoice", D["PI_A"])))
@@ -692,7 +697,7 @@ def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
         MPC = [f"H1PI{TAG}", "3391.73", "3,391.73"]
         pc = doc_routes("Purchase Invoice", D["PI"], pf)
         for key in ("resource_document", "client_get_list"):
-            check(f"d114_pi_chain_level_{key}_accu_hidden", lambda key=key: hidden(pc[key](W["accu"]), MPC + [D["PI"]]))
+            check(f"d114_pi_chain_level_{key}_accu_hidden", lambda key=key: hidden(pc[key](W["accu"]), MPC + nm(key, D["PI"])))
             check(f"d114_pi_chain_level_{key}_accmg_positive_control", lambda key=key: shown(pc[key](W["accmg"]), MPC))
 
     # -- Payment Entry (by the invoices it pays), Journal Entry (chain level), GL Entry (by its voucher)
@@ -700,19 +705,22 @@ def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
     if D.get("PE") and D.get("PE_A"):
         peb, pea = doc_routes("Payment Entry", D["PE"], pef), doc_routes("Payment Entry", D["PE_A"], pef)
         for key in ("resource_document", "client_get_list", "reportview_get"):
-            check(f"d114_pe_{key}_accu_branch_b_hidden", lambda key=key: hidden(peb[key](W["accu"]), [f"H1PE{TAG}", D["PE"]]))
+            check(f"d114_pe_{key}_accu_branch_b_hidden", lambda key=key: hidden(peb[key](W["accu"]), [f"H1PE{TAG}"] + nm(key, D["PE"])))
             check(f"d114_pe_{key}_accu_branch_a_positive_control", lambda key=key: shown(pea[key](W["accu"]), [f"H1PEA{TAG}"]))
     if D.get("JE"):
         jer = doc_routes("Journal Entry", D["JE"], ["name", "user_remark", "total_debit", "company"])
         for key in ("resource_document", "client_get_list"):
-            check(f"d114_je_chain_level_{key}_accu_hidden", lambda key=key: hidden(jer[key](W["accu"]), [f"H1JE{TAG}", "2468.13", "2,468.13", D["JE"]]))
+            check(f"d114_je_chain_level_{key}_accu_hidden", lambda key=key: hidden(jer[key](W["accu"]), [f"H1JE{TAG}", "2468.13", "2,468.13"] + nm(key, D["JE"])))
             check(f"d114_je_chain_level_{key}_accmg_positive_control", lambda key=key: shown(jer[key](W["accmg"]), [f"H1JE{TAG}"]))
-    for label, inv, marks, test in (("branch_b", SB, ["7713.29", "7,713.29"], "hidden"), ("branch_a", SA, ["5521.37", "5,521.37"], "shown")):
+    # D-072 (run 49550724322): the ledger rows of a rounded invoice carry 5521.0 and a 0.37 round-off, never 5521.37: the positive control now looks
+    # for the voucher's name in the rows (and reportview returns voucher_no too); the refusals keep the amounts and the empty-answer rule.
+    for label, inv, marks, test in (("branch_b", SB, ["7713.29", "7,713.29", SB], "hidden"), ("branch_a", SA, [SA], "shown")):
         gflt = [["voucher_no", "=", inv]]
         for key, fn in (("client_get_list", lambda w, gflt=gflt: w.get("/api/method/frappe.client.get_list", doctype="GL Entry", fields=["account", "debit", "voucher_no"],
                                                                       filters=gflt)),
                         ("reportview_get", lambda w, gflt=gflt: w.post("/api/method/frappe.desk.reportview.get", doctype="GL Entry",
-                                                                     fields=["`tabGL Entry`.`account`", "`tabGL Entry`.`debit`"], filters=gflt))):
+                                                                     fields=["`tabGL Entry`.`account`", "`tabGL Entry`.`debit`", "`tabGL Entry`.`voucher_no`"],
+                                                                     filters=gflt))):
             if test == "hidden":
                 check(f"d114_gl_{key}_accu_{label}_hidden", lambda fn=fn, marks=marks: hidden(fn(W["accu"]), marks))
             else:
