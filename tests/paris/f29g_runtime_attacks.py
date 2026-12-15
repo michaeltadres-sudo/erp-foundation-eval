@@ -541,6 +541,9 @@ def _main(U, wa, wb, PA, PB, cust, OWNER0, had_owner):
         fresh()
         check("c4_http_exact_refund_name_decided_positive_control", lambda: (rx.status_code == 200 and frappe.db.get_value("PARIS Return Approval", RS, "status") == "Approved"
                                                                              and logged_refs(RS) == [RS], _short(rx)[:160]))
+        # R29 claim 6 positive control: a source with a branch field (refund: receiving_branch) is logged with its branch
+        rlog = frappe.get_all("PARIS Audit Log", filters={"event": DECISION, "reference_name": RS}, fields=["branch"])
+        check("c6_http_refund_decision_logged_with_its_branch_positive_control", lambda: (len(rlog) == 1 and rlog[0].branch == wa, str(rlog)))
     else:
         _info("c4 refund over HTTP NOT TESTED: no draft TEST Sales Invoice could be made on this site")
 
