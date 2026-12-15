@@ -6,6 +6,8 @@ cannot be decided again; only what the inbox lists is decided; the real sources 
 (an ordinary user, a cashier even with a Grant, a branch manager without a grant, a granted manager sees only his own items and never the
 owner-only sources, never decides another's item); D-097 Grant / Ask rules of the inbox itself; D-036; the badge; the daily reminder (queued
 Pending, once a day, counts only); the owner-only setting.
+D-118 (Michael, 15 Dec): a PARIS Permission Rule only for a branch the person works in (Grant / Ask / Block; refused NOT_HIS_BRANCH;
+no branch and a chain-wide person unchanged; a rule of a branch he left cannot be changed, only deleted).
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import importlib.machinery
@@ -345,6 +347,80 @@ def run():
                                                and PR.decide(U["mgr_a"], ACT, (), wb) == "Ask", ""))
     check("ask_reject_positive_control_no_branch", lambda: as_user(OWNER, lambda: A.decide("grant", K3, "reject", "TEST ask me another day"))["decision"] == "reject")
     check("answered_asks_leave_the_inbox", lambda: not ({K1, K2, K3} & {x["name"] for x in items_of(as_user(OWNER, A.inbox), "grant")}))
+
+    frappe.db.commit()
+    # ---------------------------------------------------------------- D-118 (Michael, 15 Dec): a PARIS Permission Rule (Grant / Ask / Block) is
+    # set only for a branch the person works in (the same "works in" as the F29 NOT_HIS_BRANCH fix: a branch-restricted person's branches are
+    # the warehouses of his POS Profiles; a chain-wide person, e.g. an accountant, is not limited here, D-114 is built on its own branch).
+    # A rule with no branch (chain-wide) is unchanged. The check sits on the rule itself (every route); the owner makes these rules.
+    from paris_erp import branch as B
+    ACT8 = f"T29R-{TAG}".upper()
+
+    def rule_by_owner(user, decision, branch, action=ACT8):
+        return as_user(OWNER, lambda: frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision,
+                                                      "branch": branch, "reason": f"TEST F29 D-118 rule for run {TAG}"}).insert().name)
+
+    def refused_rule(fn):
+        """Refused with NOT_HIS_BRANCH (rolled back); a rule that is NOT refused is committed, as a real request would, so the checks after it see it."""
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            return ("NOT_HIS_BRANCH" in str(e)), _err(e)
+        frappe.db.commit()
+        return False, "not refused"
+
+    def allowed_rule(fn):
+        try:
+            name = fn()
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            return False, _err(e)
+        frappe.db.commit()
+        return bool(name), str(name)
+
+    U["acc"] = make_user("acc", ["Accounts User"])
+    U["left"] = make_user("left", ["PARIS Branch Manager"])
+    frappe.db.commit()
+    PL = make_profile("L", wb, [U["left"]])
+    frappe.db.commit()
+    check("d118_setup_manager_a_works_in_branch_a_only", lambda: (as_user(U["mgr_a"], lambda: B.user_branches(U["mgr_a"])) == [wa] and B.is_restricted(U["mgr_a"]),
+                                                                  str(as_user(U["mgr_a"], lambda: B.user_branches(U["mgr_a"])))))
+    check("d118_setup_manager_b_works_in_no_branch", lambda: (as_user(U["mgr_b"], lambda: B.user_branches(U["mgr_b"])) == [] and B.is_restricted(U["mgr_b"]), ""))
+    check("d118_setup_accountant_is_chain_wide", lambda: not B.is_restricted(U["acc"]))
+    for dec in ("Grant", "Ask", "Block"):
+        check(f"d118_{dec.lower()}_rule_for_a_branch_he_does_not_work_in_refused",
+              lambda dec=dec: refused_rule(lambda: rule_by_owner(U["mgr_a"], dec, wb)))
+    check("d118_no_rule_stored_for_the_other_branch", lambda: (not frappe.get_all("PARIS Permission Rule", filters={"user": U["mgr_a"], "action": ACT8, "branch": wb}),
+                                                               str(frappe.get_all("PARIS Permission Rule", filters={"user": U["mgr_a"], "action": ACT8}, fields=["branch", "decision"]))))
+    check("d118_rule_for_his_own_branch_positive_control", lambda: allowed_rule(lambda: rule_by_owner(U["mgr_a"], "Grant", wa)))
+    check("d118_rule_for_his_own_branch_applies_positive_control", lambda: PR.decide(U["mgr_a"], ACT8, (), wa) == "Grant")
+    check("d118_rule_without_branch_unchanged_positive_control", lambda: allowed_rule(lambda: rule_by_owner(U["mgr_a"], "Ask", None)))
+    check("d118_rule_without_branch_applies_elsewhere_positive_control", lambda: PR.decide(U["mgr_a"], ACT8, (), wb) == "Ask")
+    check("d118_person_on_no_branch_refused_a_branch_rule", lambda: refused_rule(lambda: rule_by_owner(U["mgr_b"], "Grant", wa)))
+    check("d118_person_on_no_branch_rule_without_branch_positive_control", lambda: allowed_rule(lambda: rule_by_owner(U["mgr_b"], "Grant", None)))
+    check("d118_chain_wide_accountant_rule_for_any_branch_control", lambda: allowed_rule(lambda: rule_by_owner(U["acc"], "Grant", wb)))
+    check("d118_rule_for_the_branch_he_works_in_positive_control", lambda: allowed_rule(lambda: rule_by_owner(U["left"], "Grant", wb)))
+    LR = frappe.db.get_value("PARIS Permission Rule", {"user": U["left"], "action": ACT8, "branch": wb}, "name")
+    frappe.db.set_value("POS Profile", PL, "disabled", 1, update_modified=False)      # he no longer works in branch B
+    frappe.db.commit()
+
+    def change_left(decision):
+        def go():
+            d = frappe.get_doc("PARIS Permission Rule", LR)
+            d.decision = decision
+            d.save()
+            return d.name
+        return as_user(OWNER, go)
+    check("d118_setup_he_left_the_branch", lambda: (bool(LR) and as_user(U["left"], lambda: B.user_branches(U["left"])) == [], str(LR)))
+    check("d118_rule_of_a_branch_he_left_cannot_be_changed", lambda: refused_rule(lambda: change_left("Ask")))
+    check("d118_rule_of_a_branch_he_left_unchanged", lambda: frappe.db.get_value("PARIS Permission Rule", LR, "decision") == "Grant")
+
+    def delete_left():
+        as_user(OWNER, lambda: frappe.delete_doc("PARIS Permission Rule", LR))
+        frappe.db.commit()
+        return not frappe.db.exists("PARIS Permission Rule", LR)
+    check("d118_rule_of_a_branch_he_left_can_be_deleted_positive_control", delete_left)
 
     frappe.db.commit()
     # ---------------------------------------------------------------- the daily reminder (queued Pending, once a day, counts only)

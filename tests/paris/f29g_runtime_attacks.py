@@ -540,6 +540,23 @@ def _main(U, wa, wb, PA, PB, cust, OWNER0, had_owner):
     else:
         _info("c4 refund over HTTP NOT TESTED: no draft TEST Sales Invoice could be made on this site")
 
+    # ================================================================ D-118 over real HTTP (Michael, 15 Dec): the owner's rule for a branch the person
+    # does not work in is refused by the rule itself on the real request path (/api/resource); his own branch is the positive control
+    ACT8 = f"T29GR-{TAG}".upper()
+
+    def rule_http(branch):
+        return O1.post("/api/resource/PARIS Permission Rule", data={"user": U["mgr_a"], "action": ACT8, "decision": "Grant", "branch": branch,
+                                                                    "reason": f"TEST F29G D-118 rule over HTTP {TAG}"})
+    rx8 = rule_http(wb)
+    fresh()
+    check("d118_http_owner_rule_for_a_branch_he_does_not_work_in_refused", lambda: (rx8.status_code != 200 and "NOT_HIS_BRANCH" in rx8.text, _short(rx8)))
+    check("d118_http_no_rule_stored_for_the_other_branch", lambda: (not frappe.get_all(PR_DT, filters={"user": U["mgr_a"], "action": ACT8, "branch": wb}),
+                                                                    str(frappe.get_all(PR_DT, filters={"user": U["mgr_a"], "action": ACT8}, fields=["branch", "decision"]))))
+    ro8 = rule_http(wa)
+    fresh()
+    check("d118_http_owner_rule_for_his_own_branch_positive_control",
+          lambda: (ro8.status_code == 200 and bool(frappe.get_all(PR_DT, filters={"user": U["mgr_a"], "action": ACT8, "branch": wa})), _short(ro8)[:160]))
+
 
 try:
     run()
