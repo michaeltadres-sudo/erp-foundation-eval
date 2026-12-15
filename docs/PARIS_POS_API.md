@@ -437,6 +437,15 @@ Test environment only; nothing merged, deployed or run on real data.
   Accounts User and Administrator is branch-restricted; a user on no POS Profile reads no branch document.
   **Rule for the future**: any new stock / warehouse role that must work across branches has to be added to
   `branch.CHAIN_WIDE_ROLES` explicitly (an owner decision); otherwise it is restricted.
+  **D-114 (Michael, 15 Dec 2026)** replaces the chain-wide part for the accountants: `CHAIN_WIDE_ROLES` is System Manager
+  only. An Accounts Manager / Accounts User is chain-wide only with the owner's per-person permission **ACC-ALL-BRANCHES**
+  (a D-097 PARIS Permission Rule, Grant for every branch; default not granted). A rule for one branch adds that branch;
+  Block, Ask (refused, no alert yet) or an expired rule removes it; deleting the rule removes it. Without it an accountant
+  reads the branch documents of his branches only, the Purchase Invoice / Receipt / Order whose warehouses are all his
+  branches', the Payment Entries that pay only invoices of his branches, the GL / Payment Ledger rows of those vouchers, no
+  Journal Entry or other chain-level accounting document (`branch_scope_logic.CHAIN_LEVEL_DOCTYPES`), and runs no standard
+  report or data export (`[ACC_ALL_BRANCHES]`). Only the owner writes the rule; nobody writes one for himself. The owner
+  and System Manager (D-036) are unchanged; the stock guard (`[BRANCH_STOCK_GUARD]`) still applies to branch staff only.
 - **#4** POS Profile and ERPNext's closing helpers are branch-scoped. **#9** File lists hide other branches'
   attachments. **#11** branch users run no report unless allow-listed (`blind.REPORT_ALLOW`, empty).
 - **#7** POS Profile limits (shift cap, move cap, cashier and manager discount caps) are permission level 1,
@@ -503,7 +512,8 @@ Test environment only; nothing merged, deployed or run on real data.
    A branch-restricted user (below) also cannot create a Sales Invoice without a POS Profile outside the API.
 2. **Branch separation** (`paris_erp/branch.py`). Branch = the POS Profile's warehouse; a user's branches = the
    warehouses of the POS Profiles that list him. Branch-restricted users (listed on a profile or PARIS Branch Manager,
-   and none of System Manager / Accounts Manager / Accounts User) read only their branches' Sales Invoice, POS Invoice,
+   and none of System Manager / Accounts Manager / Accounts User; since D-114 an accountant without the owner's
+   ACC-ALL-BRANCHES rule is branch-restricted too) read only their branches' Sales Invoice, POS Invoice,
    POS Opening/Closing Entry, PARIS Cash Move, PARIS Sync Issue, PARIS Gift Card, PARIS WhatsApp Message and PARIS
    Return Approval: Frappe `permission_query_conditions` (every list, get_value, get_count) and `has_permission` (every
    single document) hooks. ERPNext User Permission rows (allow POS Profile, applicable for POS Opening Entry, POS
