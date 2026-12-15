@@ -32,5 +32,6 @@ def test_each_file_runs_its_own_part():
 
 def test_every_part_selects_its_sections():
     t = (HERE / "h1_runtime_attacks.py").read_text()
-    for marker in ('"bo1": ("PI", "PE", "JE")', '"bo2": ("SE", "SLE", "SYNC", "WA")', 'PART == "bo2" and D.get("SI_B")', 'PART == "core" and D.get("SI_B") and D.get("SI_A")'):
+    for marker in ('"bo1": ("PI", "PE", "JE")', '"bo2": ("SE", "SLE", "SYNC", "WA")', 'PART == "bo2" and D.get("SI_B")', 'PART == "core" and D.get("SI_B") and D.get("SI_A")',
+                   'PART == "bo1" and D.get("SI_B") and D.get("SI_A"):\n        _d114('):     # D-114: the accountants' checks run in part bo1
         assert marker in t, marker

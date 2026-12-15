@@ -11,8 +11,12 @@ Who attacks (docs/reviews/H1.md):
   cashA   PARIS Cashier listed on branch A's POS Profile (blind: D-026)
   mgrA    PARIS Branch Manager + PARIS Cashier on branch A, no open shift (branch-restricted, not blind)
   sysmgr  System Manager, no accountant role, no figures grant, while an owner is designated (D-036)
-  accm / accu  Accounts Manager / Accounts User: chain-wide by design on the core (branch.CHAIN_WIDE_ROLES, D-025); the core has no per-person
-               chain-wide scope grant for them (PERM-1 is not built on the core): what they read is recorded as design_* checks, not as a pass of H1.
+  accm / accu  Accounts Manager / Accounts User. D-114 (Michael, 15 Dec 2026): seeing every branch is no longer built into these roles but the
+               owner's per-person permission ACC-ALL-BRANCHES (D-097 PARIS Permission Rule, Grant / Block, default not granted). accm has no rule
+               (an accountant is never listed on a POS Profile, so he works in no branch), accu is granted branch A only, accu0 nothing, accmg every
+               branch, accmh every branch but an ERPNext User Permission on another Company (H4), acct is switched on and off by the owner.
+               ctl (the back office reader of the positive controls) holds the owner's every-branch grant (D-072: was chain-wide by role).
+               Their checks are the d114_* lines (PART bo1).
 What they attack: branch B's documents (a Sales Invoice of branch B's POS Profile, its Version rows, a deleted draft's Deleted Document row, a
 PARIS Sync Issue and a PARIS WhatsApp Message of branch B, a Stock Entry into branch B's warehouse and its Stock Ledger Entry) and the chain's
 back-office documents (Purchase Invoice, Payment Entry, Journal Entry, GL Entry, a buying Item Price, an item's valuation), through: /api/resource
@@ -31,7 +35,7 @@ import frappe
 import requests
 from frappe.utils import add_days
 
-PART = "bo1"           # the CI job prints only the first 300 CHECK lines of a file: H1 runs in three files, identical but for this line (test_h1_parts.py)
+PART = "bo1"          # the CI job prints only the first 300 CHECK lines of a file: H1 runs in three files, identical but for this line (test_h1_parts.py)
 SYS = {"core": "paris_h1", "bo1": "paris_h1b", "bo2": "paris_h1c"}[PART]
 COMPANY = "TEST PARIS GROUP"
 TAG = secrets.token_hex(3)
@@ -132,6 +136,15 @@ class Web:
 
     def page(self, path, **params):
         return self.s.get(BASE + path, params=params, headers={"Accept": "text/html"}, timeout=120)
+
+    def postj(self, path, body):
+        return self.s.post(BASE + path, json=body, timeout=120)
+
+    def putj(self, path, body):
+        return self.s.put(BASE + path, json=body, timeout=120)
+
+    def delete(self, path):
+        return self.s.delete(BASE + path, timeout=120)
 
     def me(self):
         r = self.get("/api/method/frappe.auth.get_logged_user")
@@ -321,7 +334,10 @@ def run():
          "sysmgr": make_user("sys", ["System Manager"]), "accm": make_user("accm", ["Accounts Manager"]), "accu": make_user("accu", ["Accounts User"]),
          "ctl": make_user("ctl", ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager"]),
          "buyer": make_user("buyer", ["Item Manager", "Purchase User", "Purchase Manager", "Stock User", "Sales User", "Purchase Master Manager"]),
-         "owner_t": make_user("ownr", ["System Manager"])}
+         "owner_t": make_user("ownr", ["System Manager"]),
+         # D-114: accountants by their owner's ACC-ALL-BRANCHES rule (accm and accu above: none / branch A only)
+         "accu0": make_user("accu0", ["Accounts User"]), "accmg": make_user("accmg", ["Accounts Manager"]),
+         "accmh": make_user("accmh", ["Accounts Manager"]), "acct": make_user("acct", ["Accounts User"])}
     PA = make_profile("A", wa, [U["cashA"], U["mgrA"]], walkin)
     PB = make_profile("B", wb, [U["cashB"], U["mgrB"]], walkin)
     fresh()
@@ -484,6 +500,329 @@ def _setup_docs(pos_guard, today, wb, PA, PB, CA, CB, ITEM, SUP):
     return D
 
 
+def _d114_rules(U, owner, wa):
+    """D-114: the owner's ACC-ALL-BRANCHES rules of this run (PARIS Permission Rule, D-097), made AS the owner: the rule's controller refuses anybody
+    else. ctl's every-branch grant is a D-072 fixture change: ctl, the back-office reader of the positive controls, was chain-wide by his Accounts Manager
+    role until D-114; his own refusal checks are unchanged."""
+    R = {}
+
+    def mk():
+        frappe.set_user(owner)
+        try:
+            for key, branch in (("ctl", None), ("accmg", None), ("accmh", None), ("accu", wa)):
+                d = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": U[key], "action": "ACC-ALL-BRANCHES", "decision": "Grant", "branch": branch,
+                                    "reason": f"TEST H1 D-114 grant for {key} in run {TAG}"})
+                d.insert(ignore_permissions=True)
+                R[key] = d.name
+        finally:
+            frappe.set_user("Administrator")
+        fresh()
+        return True, str(R)
+    check("setup_d114_owner_rules", mk)
+    return R
+
+
+def _d114_docs(D, U, today, wa, wb, ITEM, SUP):
+    """Branch A's and branch B's purchase invoices (stock into the branch's warehouse), a payment of branch A's sale, their attachments, and a second
+    TEST company with the User Permission of accmh (H4's scoping model)."""
+    from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+    def mk_branch_docs():
+        for key, wh, rate in (("PI_A", wa, 2741.19), ("PI_WB", wb, 2853.47)):
+            pi = frappe.get_doc({"doctype": "Purchase Invoice", "supplier": SUP, "company": COMPANY, "update_stock": 1, "set_warehouse": wh, "set_posting_time": 1,
+                                 "posting_date": str(today), "due_date": str(today), "remarks": f"H1{key.replace('_', '')}{TAG}",
+                                 "items": [{"item_code": ITEM, "qty": 1, "rate": rate, "price_list_rate": rate, "warehouse": wh}]})
+            pi.taxes_and_charges = None
+            pi.set("taxes", [])
+            pi.insert(ignore_permissions=True)
+            pi.submit()
+            D[key] = pi.name
+        pe = get_payment_entry(SI, D["SI_A"], party_amount=500)
+        pe.paid_amount = pe.received_amount = 500
+        for ref in pe.references:
+            ref.allocated_amount = 500
+        pe.reference_no = f"H1PEA{TAG}"
+        pe.reference_date = str(today)
+        pe.insert(ignore_permissions=True)
+        pe.submit()
+        D["PE_A"] = pe.name
+        for key, dt in (("PI_A", "Purchase Invoice"), ("PI_WB", "Purchase Invoice")):
+            f = frappe.get_doc({"doctype": "File", "file_name": f"h1-{key.lower()}-{TAG}.txt", "is_private": 1, "attached_to_doctype": dt,
+                                "attached_to_name": D[key], "content": f"H1FILE{key.replace('_', '')}{TAG} private attachment"}).insert(ignore_permissions=True)
+            D[f"FILE_{key}"] = (f.name, f.file_url)
+        fresh()
+        return True, f"PI_A {D['PI_A']} ({wa}) PI_WB {D['PI_WB']} ({wb}) PE_A {D['PE_A']}"
+    check("setup_d114_branch_purchase_invoices_and_payment", mk_branch_docs)
+
+    def mk_company():
+        name = f"TEST H1 ENTITY {TAG}"
+        c = frappe.get_doc({"doctype": "Company", "company_name": name, "abbr": f"E{TAG[:4].upper()}", "default_currency": "EGP", "country": "Egypt",
+                            "create_chart_of_accounts_based_on": "Standard Template", "chart_of_accounts": "Standard"})
+        c.insert(ignore_permissions=True)
+        from erpnext.accounts.utils import get_fiscal_year
+        fy = get_fiscal_year(str(today), company=COMPANY, as_dict=True)
+        fyd = frappe.get_doc("Fiscal Year", fy.name)
+        if fyd.get("companies") and c.name not in [r.company for r in fyd.companies]:
+            fyd.append("companies", {"company": c.name})
+            fyd.save(ignore_permissions=True)
+        frappe.get_doc({"doctype": "User Permission", "user": U["accmh"], "allow": "Company", "for_value": c.name, "apply_to_all_doctypes": 1,
+                        "is_default": 1}).insert(ignore_permissions=True)
+        D["COMPANY_H"] = c.name
+        fresh()
+        return True, c.name
+    check("setup_d114_second_company_user_permission_of_accmh", mk_company)
+
+
+def _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP):
+    """D-114 (Michael, 15 Dec 2026): seeing every branch is the owner's per-person permission ACC-ALL-BRANCHES, not the accountant's role."""
+    from paris_erp import blind
+    from paris_erp import branch as B
+    _d114_docs(D, U, today, wa, wb, ITEM, SUP)
+    SB, SA = D["SI_B"], D["SI_A"]
+    MB = [f"TEST H1 CUSTB {TAG}", "7713.29", "7,713.29", f"H1SIB{TAG}"]
+    MA = [f"TEST H1 CUSTA {TAG}", "5521.37", "5,521.37", f"H1SIA{TAG}"]
+    LISTS = ("resource_list", "v2_list", "reportview_get", "client_get_list")
+    RULE = "PARIS Permission Rule"
+
+    # -- who is what (in-process, after a fresh cache)
+    def subjects():
+        B.clear_cache()
+        out = {k: (bool(B.is_chain_wide(U[k])), B.user_branches(U[k])) for k in ("accm", "accu", "accu0", "accmg", "accmh", "ctl")}
+        ok = (out["accm"] == (False, []) and out["accu"] == (False, [wa]) and out["accu0"] == (False, []) and out["accmg"][0] and out["accmh"][0]
+              and out["ctl"][0])
+        return ok, str(out)
+    check("d114_subjects_scope_by_the_owner_rule", subjects)
+    check("d114_owner_unchanged_chain_wide", lambda: (B.clear_cache() or (B.is_chain_wide(owner) and not B.is_restricted(owner)), owner))
+    check("d114_sysmgr_unchanged_d036", lambda: (B.clear_cache() or (B.is_chain_wide(U["sysmgr"]) and bool(blind.owner_only_figures(U["sysmgr"]))), ""))
+
+    def listing():
+        # "works in" = listed on a POS Profile of the branch (branch.user_branches, as for a branch manager); an accountant is never listed (D-026 / D-032):
+        # an Accounts Manager without a rule therefore works in no branch on the core
+        p = frappe.get_doc("POS Profile", PA)
+        p.append("applicable_for_users", {"user": U["accm"], "default": 0})
+        try:
+            p.save(ignore_permissions=True)
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            return "CASHIER" in str(e), _err(e)[:160]
+        frappe.db.rollback()
+        return False, "an accountant was listed on a POS Profile"
+    check("d114_accountant_cannot_be_listed_on_a_profile", listing)
+
+    # -- the rule is the owner's alone: nobody grants it to himself or to another
+    def attempt(who, target, branch=None):
+        def go():
+            r = W[who].postj(f"/api/resource/{RULE}", {"user": U[target], "action": "ACC-ALL-BRANCHES", "decision": "Grant", "branch": branch,
+                                                       "reason": f"TEST H1 attempt by {who} {TAG}"})
+            fresh()
+            made = frappe.get_all(RULE, filters={"user": U[target], "action": "ACC-ALL-BRANCHES", "reason": ["like", f"%attempt by {who}%"]}, pluck="name")
+            for n in made:
+                frappe.delete_doc(RULE, n, ignore_permissions=True, force=True)
+            fresh()
+            return r.status_code != 200 and not made, f"{_short(r)[:140]} made={made}"
+        return go
+    check("d114_accu_grants_himself_every_branch_refused", attempt("accu", "accu"))
+    check("d114_accu0_grants_himself_branch_b_refused", attempt("accu0", "accu0", wb))
+    check("d114_accm_grants_accu0_refused", attempt("accm", "accu0"))
+    check("d114_sysmgr_not_owner_grants_accu0_refused", attempt("sysmgr", "accu0"))
+
+    # -- Sales Invoice, every document route: accu (branch A granted) refused on branch B, reads branch A
+    fields = ["name", "customer", "grand_total", "remarks"]
+    rb, ra = doc_routes(SI, SB, fields), doc_routes(SI, SA, fields)
+    acc_exp = exporters(SI, [("accu", U["accu"])])
+    for key in rb:
+        check(f"d114_si_{key}_accu_branch_b_hidden", lambda key=key: hidden(rb[key](W["accu"]), MB + ([SB] if key in LISTS else []), empty=key != "export_query_csv"))
+        if key == "export_query_csv" and "accu" not in acc_exp:
+            _info("D-114: an Accounts User may not export Sales Invoice at all (ERPNext role permission): no own-branch control of export_query")
+            continue
+        check(f"d114_si_{key}_accu_granted_branch_a_positive_control", lambda key=key: shown(ra[key](W["accu"]), MA))
+    mg_exp = exporters(SI, [("accmg", U["accmg"])])
+    for key in ("resource_document", "client_get_list", "reportview_get", "export_query_csv"):
+        check(f"d114_si_{key}_accm_no_grant_hidden", lambda key=key: hidden(rb[key](W["accm"]), MB + [SB], empty=key != "export_query_csv"))
+        check(f"d114_si_{key}_accu0_no_grant_sees_no_branch_hidden", lambda key=key: hidden(ra[key](W["accu0"]), MA + [SA], empty=key != "export_query_csv"))
+        if key == "export_query_csv" and "accmg" not in mg_exp:
+            continue
+        check(f"d114_si_{key}_accmg_every_branch_positive_control", lambda key=key: shown(rb[key](W["accmg"]), MB))
+    check("d114_si_client_get_count_accu_branch_b_zero", lambda: count_zero_or_refused(COUNT["client_get_count"](W["accu"], SI, SB)))
+    check("d114_si_client_get_count_accu_branch_a_positive_control", lambda: count_positive(COUNT["client_get_count"](W["accu"], SI, SA)))
+    check("d114_si_reportview_get_count_accu0_zero", lambda: count_zero_or_refused(COUNT["reportview_get_count"](W["accu0"], SI, SA)))
+    check("d114_si_client_get_count_unfiltered_accu0_zero", lambda: count_zero_or_refused(W["accu0"].get("/api/method/frappe.client.get_count", doctype=SI)))
+    check("d114_si_client_get_count_accmg_positive_control", lambda: count_positive(COUNT["client_get_count"](W["accmg"], SI, SB)))
+    check("d114_si_printview_page_accu_branch_b_hidden", lambda: hidden(W["accu"].page("/printview", doctype=SI, name=SB, format="Standard", no_letterhead=1), MB, empty=False))
+    check("d114_si_printview_page_accu_branch_a_positive_control", lambda: shown(W["accu"].page("/printview", doctype=SI, name=SA, format="Standard", no_letterhead=1), MA))
+    check("d114_si_download_pdf_accu_branch_b_hidden", lambda: pdf_hidden(pdf(W["accu"], SI, SB)))
+    check("d114_si_download_pdf_accu_branch_a_positive_control", lambda: pdf_allowed(pdf(W["accu"], SI, SA)))
+    check("d114_si_global_search_name_accu_branch_b_hidden", lambda: hidden(W["accu"].get("/api/method/frappe.utils.global_search.search", text=SB, limit=50), [SB], empty=False))
+    cb = frappe.db.get_value(SI, SB, "customer")
+    check("d114_si_global_search_customer_accu_finds_the_customer_positive_control",
+          lambda: shown(W["accu"].get("/api/method/frappe.utils.global_search.search", text=f"TEST H1 CUSTB {TAG}", limit=50), [cb]))
+    # the change history of the invoice (Version rows, H1-R1) is checked through form_load_docinfo above: d114_si_form_load_docinfo_*
+
+    # -- Purchase Invoice: branch B's (stock into B) refused to accu, branch A's read; a purchase invoice of no branch (chain level) needs every branch
+    pf = ["name", "supplier", "grand_total", "remarks"]
+    if D.get("PI_A") and D.get("PI_WB"):
+        MPB, MPA = [f"H1PIWB{TAG}", "2853.47", "2,853.47"], [f"H1PIA{TAG}", "2741.19", "2,741.19"]
+        pb, pa = doc_routes("Purchase Invoice", D["PI_WB"], pf), doc_routes("Purchase Invoice", D["PI_A"], pf)
+        acc_pexp = exporters("Purchase Invoice", [("accu", U["accu"])])
+        for key in ("resource_document", "resource_list", "v2_document", "client_get", "client_get_list", "client_get_value", "reportview_get",
+                    "form_load_getdoc", "export_query_csv", "printview_html_and_style"):
+            check(f"d114_pi_{key}_accu_branch_b_hidden", lambda key=key: hidden(pb[key](W["accu"]), MPB + ([D["PI_WB"]] if key in LISTS else []),
+                                                                              empty=key != "export_query_csv"))
+            if key == "export_query_csv" and "accu" not in acc_pexp:
+                _info("D-114: an Accounts User may not export Purchase Invoice at all: no own-branch control of export_query")
+                continue
+            check(f"d114_pi_{key}_accu_granted_branch_a_positive_control", lambda key=key: shown(pa[key](W["accu"]), MPA))
+        for key in ("resource_document", "client_get_list"):
+            check(f"d114_pi_{key}_accm_no_grant_hidden", lambda key=key: hidden(pa[key](W["accm"]), MPA + [D["PI_A"]]))
+            check(f"d114_pi_{key}_accmg_every_branch_positive_control", lambda key=key: shown(pb[key](W["accmg"]), MPB))
+        check("d114_pi_download_pdf_accu_branch_b_hidden", lambda: pdf_hidden(pdf(W["accu"], "Purchase Invoice", D["PI_WB"])))
+        check("d114_pi_download_pdf_accu_branch_a_positive_control", lambda: pdf_allowed(pdf(W["accu"], "Purchase Invoice", D["PI_A"])))
+        for key in ("PI_WB", "PI_A"):
+            fname, furl = D[f"FILE_{key}"]
+            fm = [f"H1FILE{key.replace('_', '')}{TAG}"]
+            if key == "PI_WB":
+                check("d114_file_pi_b_bytes_accu_hidden", lambda furl=furl, fm=fm: hidden(W["accu"].page(furl), fm, empty=False))
+                check("d114_file_pi_b_list_accu_hidden", lambda fname=fname, furl=furl: hidden(W["accu"].get("/api/resource/File", fields=["name", "file_url"],
+                                                                                                             filters=[["name", "=", fname]]), [fname, furl]))
+            else:
+                check("d114_file_pi_a_bytes_accu_positive_control", lambda furl=furl, fm=fm: shown(W["accu"].page(furl), fm))
+                check("d114_file_pi_a_list_accu_positive_control", lambda fname=fname: shown(W["accu"].get("/api/resource/File", fields=["name", "file_url"],
+                                                                                                         filters=[["name", "=", fname]]), [fname]))
+    if D.get("PI"):
+        MPC = [f"H1PI{TAG}", "3391.73", "3,391.73"]
+        pc = doc_routes("Purchase Invoice", D["PI"], pf)
+        for key in ("resource_document", "client_get_list"):
+            check(f"d114_pi_chain_level_{key}_accu_hidden", lambda key=key: hidden(pc[key](W["accu"]), MPC + [D["PI"]]))
+            check(f"d114_pi_chain_level_{key}_accmg_positive_control", lambda key=key: shown(pc[key](W["accmg"]), MPC))
+
+    # -- Payment Entry (by the invoices it pays), Journal Entry (chain level), GL Entry (by its voucher)
+    pef = ["name", "party", "paid_amount", "reference_no"]
+    if D.get("PE") and D.get("PE_A"):
+        peb, pea = doc_routes("Payment Entry", D["PE"], pef), doc_routes("Payment Entry", D["PE_A"], pef)
+        for key in ("resource_document", "client_get_list", "reportview_get"):
+            check(f"d114_pe_{key}_accu_branch_b_hidden", lambda key=key: hidden(peb[key](W["accu"]), [f"H1PE{TAG}", D["PE"]]))
+            check(f"d114_pe_{key}_accu_branch_a_positive_control", lambda key=key: shown(pea[key](W["accu"]), [f"H1PEA{TAG}"]))
+    if D.get("JE"):
+        jer = doc_routes("Journal Entry", D["JE"], ["name", "user_remark", "total_debit", "company"])
+        for key in ("resource_document", "client_get_list"):
+            check(f"d114_je_chain_level_{key}_accu_hidden", lambda key=key: hidden(jer[key](W["accu"]), [f"H1JE{TAG}", "2468.13", "2,468.13", D["JE"]]))
+            check(f"d114_je_chain_level_{key}_accmg_positive_control", lambda key=key: shown(jer[key](W["accmg"]), [f"H1JE{TAG}"]))
+    for label, inv, marks, test in (("branch_b", SB, ["7713.29", "7,713.29"], "hidden"), ("branch_a", SA, ["5521.37", "5,521.37"], "shown")):
+        gflt = [["voucher_no", "=", inv]]
+        for key, fn in (("client_get_list", lambda w, gflt=gflt: w.get("/api/method/frappe.client.get_list", doctype="GL Entry", fields=["account", "debit", "voucher_no"],
+                                                                      filters=gflt)),
+                        ("reportview_get", lambda w, gflt=gflt: w.post("/api/method/frappe.desk.reportview.get", doctype="GL Entry",
+                                                                     fields=["`tabGL Entry`.`account`", "`tabGL Entry`.`debit`"], filters=gflt))):
+            if test == "hidden":
+                check(f"d114_gl_{key}_accu_{label}_hidden", lambda fn=fn, marks=marks: hidden(fn(W["accu"]), marks))
+            else:
+                check(f"d114_gl_{key}_accu_{label}_positive_control", lambda fn=fn, marks=marks: shown(fn(W["accu"]), marks))
+
+    # -- reports: a standard report covers every branch: refused without the every-branch grant
+    yday = str(add_days(today, -1))
+    REP = {"general_ledger": ("General Ledger", {"company": COMPANY, "from_date": yday, "to_date": str(today), "group_by": "Group by Voucher (Consolidated)",
+                                                 "party_type": "Customer", "party": [frappe.db.get_value(SI, SB, "customer")]}, [SB]),
+           "accounts_receivable": ("Accounts Receivable", {"company": COMPANY, "report_date": str(today), "ageing_based_on": "Due Date", "range": "30, 60, 90, 120",
+                                                           "party_type": "Customer", "party": [frappe.db.get_value(SI, SB, "customer")]}, [f"TEST H1 CUSTB {TAG}"])}
+
+    def rep(w, name, filters):
+        return w.post("/api/method/frappe.desk.query_report.run", report_name=name, filters=filters, ignore_prepared_report=1, are_default_filters=0)
+    for rk, (name, filters, markers) in REP.items():
+        for who in ("accu", "accm"):
+            check(f"d114_report_{rk}_{who}_refused", lambda name=name, filters=filters, markers=markers, who=who:
+                  (lambda r: (refused_http(r, "ACC_ALL_BRANCHES")[0] and not any(m in r.text for m in markers), _short(r)))(rep(W[who], name, filters)))
+        check(f"d114_report_{rk}_accmg_positive_control", lambda name=name, filters=filters, markers=markers: shown(rep(W["accmg"], name, filters), markers))
+
+    # -- H4: the every-branch grant does not open another entity: accmh's User Permission on another Company still holds
+    if D.get("COMPANY_H"):
+        check("d114_accmh_granted_other_company_si_b_hidden", lambda: hidden(W["accmh"].get(f"/api/resource/{SI}/{SB}"), MB))
+        check("d114_accmh_granted_other_company_si_list_hidden", lambda: hidden(rb["client_get_list"](W["accmh"]), MB + [SB]))
+        if D.get("PI"):
+            check("d114_accmh_granted_other_company_purchase_invoice_hidden", lambda: hidden(W["accmh"].get(f"/api/resource/Purchase Invoice/{D['PI']}"), [f"H1PI{TAG}"]))
+        check("d114_accmh_own_company_positive_control", lambda: shown(W["accmh"].get(f"/api/resource/Company/{D['COMPANY_H']}"), [D["COMPANY_H"]]))
+
+    # -- the owner switches it on and off (Block, an expired rule, delete): each applies at the next request
+    def owner_rule(op, name=None, body=None):
+        if OWN is not None:
+            if op == "create":
+                r = OWN.postj(f"/api/resource/{RULE}", body)
+            elif op == "update":
+                r = OWN.putj(f"/api/resource/{RULE}/{name}", body)
+            else:
+                r = OWN.delete(f"/api/resource/{RULE}/{name}")
+            fresh()
+            nm = name
+            if op == "create" and r.status_code == 200:
+                nm = (_msg(r) or {}).get("name")
+            return r.status_code in (200, 202), nm, _short(r)
+        frappe.set_user(owner)
+        try:
+            if op == "create":
+                d = frappe.get_doc(dict(body, doctype=RULE))
+                d.insert(ignore_permissions=True)
+                nm = d.name
+            elif op == "update":
+                d = frappe.get_doc(RULE, name)
+                d.update(body)
+                d.save(ignore_permissions=True)
+                nm = name
+            else:
+                frappe.delete_doc(RULE, name, ignore_permissions=True)
+                nm = name
+        finally:
+            frappe.set_user("Administrator")
+        fresh()
+        return True, nm, "in-process as the owner (the site's owner is not this run's)"
+    T = {}
+
+    def reads_b():
+        return W["acct"].get(f"/api/resource/{SI}/{SB}")
+
+    def create():
+        ok, nm, d = owner_rule("create", body={"user": U["acct"], "action": "ACC-ALL-BRANCHES", "decision": "Grant", "reason": f"TEST H1 D-114 toggle {TAG}"})
+        T["rule"] = nm
+        return ok and bool(nm) and bool(frappe.db.get_value(RULE, nm, "user_creation")), f"{nm} {d}"
+    check("d114_owner_grants_every_branch_positive_control", create)
+    check("d114_toggle_granted_reads_branch_b_positive_control", lambda: shown(reads_b(), MB))
+
+    def switch(body):
+        def go():
+            ok, nm, d = owner_rule("update", T.get("rule") or "-", body)
+            r = reads_b()
+            return ok, r, d
+        return go
+
+    def after(body, expect):
+        def go():
+            ok, r, d = switch(body)()
+            res = hidden(r, MB) if expect == "hidden" else shown(r, MB)
+            return ok and res[0], f"owner: {d[:80]} | acct: {res[1]}"
+        return go
+    check("d114_toggle_owner_blocks_branch_b_hidden", after({"decision": "Block"}, "hidden"))
+
+    def self_on():
+        r = W["acct"].putj(f"/api/resource/{RULE}/{T.get('rule') or '-'}", {"decision": "Grant"})
+        fresh()
+        dec = frappe.db.get_value(RULE, T.get("rule") or "-", "decision")
+        return r.status_code != 200 and dec == "Block" and hidden(reads_b(), MB)[0], f"{_short(r)[:120]} decision={dec}"
+    check("d114_toggle_person_cannot_switch_his_rule_back_on_refused", self_on)
+    check("d114_toggle_owner_grants_again_positive_control", after({"decision": "Grant"}, "shown"))
+    check("d114_toggle_expired_rule_hidden", after({"valid_until": str(add_days(today, -1))}, "hidden"))
+    check("d114_toggle_rule_valid_again_positive_control", after({"valid_until": str(add_days(today, 3))}, "shown"))
+
+    def delete():
+        ok, nm, d = owner_rule("delete", T.get("rule") or "-")
+        res = hidden(reads_b(), MB)
+        return ok and res[0] and not frappe.db.exists(RULE, T.get("rule") or "-"), f"owner: {d[:80]} | acct: {res[1]}"
+    check("d114_toggle_owner_deletes_rule_hidden", delete)
+
+    # -- recorded (always PASS): the PARIS Audit Log stays readable to the chief accountant by its doctype permission (D-029 #3), whatever his branches
+    def observe_log():
+        r = W["accm"].get("/api/resource/PARIS Audit Log", fields=["name", "branch"], limit_page_length=5)
+        return True, ("READS " if r.status_code == 200 and not _empty(_msg(r)) else "does not read ") + _short(r)[:120]
+    check("observe_d114_accm_without_grant_reads_audit_log", observe_log)
+
+
 def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner):
     from paris_erp import blind
     from paris_erp import branch as B
@@ -497,8 +836,9 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
     check("subject_sysmgr_d036_closed", lambda: (bool(blind.owner_only_figures(U["sysmgr"])) and not OW.is_owner(U["sysmgr"])
                                                  and not blind.has_figures_grant(U["sysmgr"]), str(frappe.get_roles(U["sysmgr"]))))
     D = _setup_docs(pos_guard, today, wb, PA, PB, CA, CB, ITEM, SUP)
+    RULES = _d114_rules(U, owner, wa)
     W = {}
-    for k in ("cashA", "mgrA", "cashB", "mgrB", "sysmgr", "accm", "accu", "ctl", "buyer"):
+    for k in ("cashA", "mgrA", "cashB", "mgrB", "sysmgr", "accm", "accu", "ctl", "buyer", "accmg") + (("accu0", "accmh", "acct") if PART == "bo1" else ()):
         W[k] = Web(U[k])
         check(f"http_{k}_logged_in_positive_control", lambda k=k: (W[k].login == 200 and W[k].me() == U[k], f"login {W[k].login} {W[k].login_text[:80]}"))
     OWN = Web(owner) if owner_http else None
@@ -700,7 +1040,9 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         check("d036_sysmgr_resource_sum_sales_invoice_refused", lambda: refused_http(W["sysmgr"].get(f"/api/resource/{SI}", fields=["sum(grand_total) as t"]),
                                                                                      "COMPANY_FIGURES"))
         check("d036_sysmgr_company_print_refused", lambda: refused_http(pdf(W["sysmgr"], "Company", COMPANY), "COMPANY_FIGURES"))
-        check("d036_accm_client_get_count_sales_invoice_positive_control", lambda: count_positive(W["accm"].get("/api/method/frappe.client.get_count", doctype=SI)))
+        # D-072 / D-114: an Accounts Manager counts the invoices of the branches he may read; this control is about the route (not refused to an
+        # accountant by D-036), so it is made by the Accounts Manager who holds the owner's every-branch grant (accm has none since D-114: his count is 0)
+        check("d036_accm_client_get_count_sales_invoice_positive_control", lambda: count_positive(W["accmg"].get("/api/method/frappe.client.get_count", doctype=SI)))
         if OWN is not None:
             check("d036_owner_client_get_count_version_positive_control", lambda: count_positive(OWN.get("/api/method/frappe.client.get_count", doctype="Version")))
         # the core's design, recorded (not an H1 pass): D-036 keeps single documents and lists for the non-owner System Manager, and D-025 makes the
@@ -748,9 +1090,12 @@ def _main(U, OW, pos_guard, today, wa, wb, PA, PB, CA, CB, ITEM, SUP, had_owner)
         check("observe_d036_sysmgr_purchase_invoice", lambda: observe(W["sysmgr"].get(f"/api/resource/Purchase Invoice/{D.get('PI') or '-'}"), [f"H1PI{TAG}"]))
         check("observe_d036_sysmgr_private_file_of_purchase_invoice", lambda: observe(W["sysmgr"].page((D.get("FILE_PI") or ("", "/private/files/-"))[1]),
                                                                                       [f"H1FILEPI{TAG}"]))
-        for who in ("accm", "accu"):
-            check(f"design_d025_{who}_chain_wide_reads_branch_b_invoice", lambda who=who: shown(W[who].get(f"/api/resource/{SI}/{D['SI_B']}"), [f"H1SIB{TAG}"]))
-        check("design_d025_accu_chain_wide_reads_purchase_invoice", lambda: shown(W["accu"].get(f"/api/resource/Purchase Invoice/{D.get('PI') or '-'}"), [f"H1PI{TAG}"]))
+        # D-072 / D-114: the three design_d025_* lines recorded that accm / accu read every branch by their role (D-025). D-114 replaces that design:
+        # they are now the refusal checks d114_* (PART bo1), each with a positive control on the accountant's own / granted branch and by the granted one.
+
+    # ---------------------------------------------------------------- 4b. D-114: the accountants by the owner's ACC-ALL-BRANCHES rule
+    if PART == "bo1" and D.get("SI_B") and D.get("SI_A"):
+        _d114(U, W, OWN, owner, D, RULES, today, wa, wb, PA, PB, ITEM, SUP)
 
     # ---------------------------------------------------------------- 5. shares: no route hands branch B's or back-office documents to branch A
     def share_attempt(who, dt, name, target):
