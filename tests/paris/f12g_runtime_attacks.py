@@ -706,6 +706,10 @@ def _d119(U, OWN, owner_http, wa, wb, NONE, PA, PB, C, MA, MB, month, rules, lef
             got = []
         return (not X.expense_permission(doc, "read", user=U["cashier"]) and not got), f"listed {got}"
     check("d119_in_process_cashier_with_branch_grants_no_desk_read", in_process_hidden)
+    check("d119_in_process_cashier_with_branch_grants_desk_report_gate_refused", lambda: refused(
+        lambda: as_user(U["cashier"], lambda: X.desk_report(month=month)), "NOT_ALLOWED"))
+    check("d119_in_process_branch_manager_desk_report_gate_positive_control", lambda: (lambda r: (all(x.get("branch") == wb for x in r["rows"]), str(len(r["rows"]))))(
+        as_user(U["mgr_b"], lambda: X.desk_report(month=month))))
     # positive controls: the same cashier still does branch expenses through the methods (his grants work, D-097 / V12)
     def still_records():
         r = record_http(C, branch=wa, category=NONE, amount=18, receipt=upload(U["cashier"]))
@@ -749,13 +753,20 @@ def _d119(U, OWN, owner_http, wa, wb, NONE, PA, PB, C, MA, MB, month, rules, lef
         r.status_code == 200 and [x.get("name") for x in (_msg(r) or [])] == [PA], _short(r)[:120]))(routes["resource_list"](C)))
     check("d119_http_desk_granted_cashier_other_branch_form_refused", lambda: no_desk(C.get(f"/api/resource/{DT}/{PB}"), []))
     check("d119_http_desk_granted_cashier_other_branch_v2_refused", lambda: no_desk(C.get(f"/api/v2/document/{DT}/{PB}"), []))
-    def desk_report_granted():
-        rows = _rows(qr(C, month=month))
-        bs = sorted({x.get("branch") for x in rows or [] if isinstance(x, dict) and x.get("branch")})
-        return rows is not None and bs == [wa], f"branches {bs}"
-    check("d119_http_desk_report_granted_cashier_runs_it_his_branch_only", desk_report_granted)
-    check("d119_http_desk_report_granted_cashier_other_branch_refused", lambda: (lambda r: (r.status_code == 403 and "NOT_YOUR_BRANCH" in r.text, _short(r)[:120]))(
-        qr(C, month=month, branch=wb)))
+    # D-072 (own new checks, corrected after the red run 49547934067): over HTTP the desk report stays closed to a cashier even with the owner's
+    # EXP-DESK-REPORT grant: he is a blind user (D-032 blind count: no report on a money doctype for him), a fixed guard a D-097 grant does not
+    # lift (reported to the owner, not decided here). The report's own gate (expenses.desk_report) is checked in process: it opens for the
+    # granted cashier, in his branch only.
+    check("d119_http_desk_report_granted_cashier_still_refused_by_the_blind_count_d032", lambda: (lambda r: (
+        r.status_code == 403 and "BLIND_COUNT" in r.text and _rows(r) is None, _short(r)[:120]))(qr(C, month=month)))
+    check("d119_http_desk_report_granted_cashier_other_branch_refused", lambda: no_desk(qr(C, month=month, branch=wb), []))
+    def desk_report_gate_granted():
+        r = as_user(U["cashier"], lambda: X.desk_report(month=month))
+        bs = sorted({x.get("branch") for x in r["rows"]})
+        return bs == [wa], f"branches {bs}"
+    check("d119_in_process_desk_report_gate_opens_for_the_granted_cashier_his_branch_only", desk_report_gate_granted)
+    check("d119_in_process_desk_report_gate_granted_cashier_other_branch_refused", lambda: refused(
+        lambda: as_user(U["cashier"], lambda: X.desk_report(month=month, branch=wb)), "NOT_YOUR_BRANCH"))
     def in_process_granted():
         doc = frappe.get_doc(DT, PA)
         got = as_user(U["cashier"], lambda: frappe.get_list(DT, filters={"name": ["in", MARK]}, pluck="name"))
@@ -771,6 +782,8 @@ def _d119(U, OWN, owner_http, wa, wb, NONE, PA, PB, C, MA, MB, month, rules, lef
     check("d119_http_block_closes_the_desk_form_for_the_cashier", lambda: no_desk(C.get(f"/api/resource/{DT}/{PA}")))
     check("d119_http_block_closes_the_desk_list_for_the_cashier", lambda: no_desk(routes["resource_list"](C)))
     check("d119_http_block_closes_the_desk_report_for_the_cashier", lambda: no_desk(qr(C, month=month), []))
+    check("d119_in_process_block_closes_the_desk_report_gate_for_the_cashier", lambda: refused(
+        lambda: as_user(U["cashier"], lambda: X.desk_report(month=month)), "NOT_ALLOWED"))
     check("d119_http_block_closes_the_desk_form_for_a_branch_manager", lambda: no_desk(MB.get(f"/api/resource/{DT}/{PB}")))
     check("d119_http_block_closes_the_desk_report_for_a_branch_manager", lambda: no_desk(qr(MB, month=month), []))
     check("d119_http_blocked_manager_still_reports_by_method_positive_control", lambda: (lambda r: (r.status_code == 200, _short(r)[:100]))(
