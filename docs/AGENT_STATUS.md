@@ -44,3 +44,34 @@ Not tested
   after each merge; the purchase-order source has no PARIS branch query condition.
 - A cash move decided for real through the inbox (needs an open shift); more than two taps at once; a deadlock between answers to two
   different requests at the same instant; Administrator over HTTP; the page in a browser.
+
+## D-118 (Michael, 15 Dec) and R29 (free Gemini on the pre-fix F29 packet), 15 Dec — Claude Duet
+
+Done
+- D-118: a PARIS Permission Rule (Grant / Ask / Block) naming a branch is set only for a branch the person works in (`[NOT_HIS_BRANCH]`, on
+  insert and on change; deleting stays possible); a rule with no branch and a chain-wide person (accountant) unchanged. One definition,
+  `permission_rules.works_in_branch`, shared with the inbox's `_decide_ask` (same as cab583c). Tests first: red 49547453589 (0dac2aa), code
+  0b65a5a. Checks `d118_*` (f29, in process) and `d118_http_*` (f29g, real HTTP).
+- R29: each claim tested on the current code; results, check names and the calibration score (1 of 3 known bugs found, plus 2 new minor
+  defects) in `docs/reviews/R29_free_gemini_calibration.md`. Proven and fixed (559ffe1, red first in 49548959857): claim 5 (the reminder's
+  once-a-day guard is now its own audit row `approval_inbox_reminder`, not message text), claim 6 (decide logs the POS-Profile branch of a
+  cash move), claim 4.2 edge (a rule of an earlier User record is not renewed into a Grant that never applies: `ASK_RULE_EDIT`). By design:
+  4.2 for an expired rule (history kept in the audit log), 4.1/4.3. Disproven: 10 (no aware datetime path), 8.3 (no unintended commit).
+- Green: paris-features 49550756837 (3b276e6: f29 114/114, f29g 62/62, unit PASS); paris-erp 49552603906 and paris-pos-api 49552608256 green (3b276e6).
+- No existing check changed; refund_checks now returns its refund (for a positive control); the claim 5 checks run inside the reminder block,
+  before its own checks.
+
+Left
+- **Carry D-118 to every branch's permission_rules at merge**: `permission_rules.py` (`works_in_branch`) AND the PARIS Permission Rule
+  controller (`paris_permission_rule.py`, its NOT_HIS_BRANCH check) are copied across feature branches; take this branch's versions, and
+  re-run each branch's runtime tests: any fixture that makes a rule for a branch its person does not work in must list him on that branch first
+  (D-072, with the reason in the test).
+- R29 claims 1, 2, 3, 7, 9, 11: their text was not available here; the review lists the checks covering each F29 dependency; match them
+  when the text is given.
+- Open for Michael: D-118 as built also refuses CHANGING an old rule of a branch the person left (he can delete it).
+- D-114 (accounts roles' all-branch view as a permission, paris-h-cross-surface) may change who is "chain-wide"; works_in_branch follows
+  branch.is_restricted, so it follows D-114 once merged; re-run d118_chain_wide_accountant_rule_for_any_branch_control then.
+
+Not tested
+- A real cash move decided through the inbox (needs an open shift; claim 6 uses a TEST source of the same shape); the earlier-User-record
+  state reached for real (written directly); two reminder runs at the same instant.

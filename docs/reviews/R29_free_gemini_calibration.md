@@ -15,7 +15,9 @@ Test files: `tests/paris/f29_runtime_attacks.py` (`CHECK paris_f29 c*` in proces
 |---|---|---|
 | 49547453589 | 0dac2aa (D-118 tests only) | red: the D-118 refusals FAIL (rules for another branch stored), every other check PASS |
 | 49548959857 | d6c45c7 (D-118 code + R29 tests, no R29 fix) | D-118 all PASS (in process and HTTP); R29: **4 FAIL** (claims 5, 6 and the 4.2 edge) -> PROVEN; unit PASS |
-| RUN_FINAL | 559ffe1 (R29 fixes) | see the end of this file |
+| 49550473422 | 559ffe1 (R29 fixes) | cancelled by the next push (one more positive control, no code change) |
+| 49550756837 | 3b276e6 (fixes + the claim 6 HTTP control) | **green**: f29 114/114, f29g 62/62, unit PASS (181 checks, 0 FAIL) |
+| paris-erp 49552603906 / paris-pos-api 49552608256 | 3b276e6 | **green** / **green** |
 
 ## Calibration score
 
