@@ -596,7 +596,9 @@ def _main(U, OW, wa, wb, cust, CASH_A, EXP1, had_owner, left, rules):
         fresh()
         return r.status_code == 200 and get(CR["name"], "status") == "Withdrawn", _short(r)
     check("c3_http_granted_cashier_withdraws_his_own", granted_withdraw)
-    # evidence of the limit left to Michael (docs/features/F12.md): the PARIS Branch Expense screen itself still needs one of the doctype's roles
+    # evidence of the limit left to Michael (docs/features/F12.md): the PARIS Branch Expense screen itself still needs one of the doctype's roles.
+    # D-119 (15 Dec) answered it: the screen is an action of its own (EXP-DESK) that the cashier's branch-expense grants do not carry, so the
+    # same refusal stands (unchanged check); after the code it comes from the PARIS rule instead of the role table.
     check("c3_known_limit_granted_cashier_desk_screen_still_refused_by_the_role_table", lambda: (lambda r: (r.status_code == 403, _short(r)[:120]))(
         C.get(f"/api/resource/{DT}/{PA}")))
     block = owner_rule(OWN, U["mgr_a"], "EXP-REPORT", "Block")
@@ -604,6 +606,12 @@ def _main(U, OW, wa, wb, cust, CASH_A, EXP1, had_owner, left, rules):
     fresh()
     check("c3_http_block_rule_still_refuses_a_branch_manager_control", lambda: (lambda r: (r.status_code == 403, _short(r)))(
         MA.get("/api/method/paris_erp.expenses.monthly_report", month=month)))
+
+    # ---------------------------------------------------------------- D-119 (Michael, 15 Dec): the desk screen and the desk report are actions of their own
+    try:
+        _d119(U, OWN, owner_http, wa, wb, NONE, PA, PB, C, MA, MB, month, rules, left)
+    except Exception as e:  # noqa: BLE001
+        _out("d119_section_completed", False, _err(e))
 
     # ---------------------------------------------------------------- claim 4: two identical permission rules at the same moment
     if not owner_http:
@@ -638,6 +646,171 @@ def _main(U, OW, wa, wb, cust, CASH_A, EXP1, had_owner, left, rules):
             out.append((codes, len(got), (_text(loser[0])[:80] if loser else ""), ok))
         return all(x[-1] for x in out), str([x[:3] for x in out]).replace("\n", " ")
     check("c4_two_owner_sessions_same_rule_at_once_one_rule_only", race_rules)
+
+
+REP = "PARIS Monthly Branch Expenses"
+
+
+def _rows(r):
+    m = _msg(r) if r.status_code == 200 else None
+    return (m or {}).get("result") if isinstance(m, dict) else None
+
+
+def _d119(U, OWN, owner_http, wa, wb, NONE, PA, PB, C, MA, MB, month, rules, left):
+    """D-119: a grant of the branch-expense actions (EXP-RECORD / VIEW / REPORT / APPROVE, given to the cashier in claim 3) does not open the desk
+    screen of PARIS Branch Expense nor the desk script report: they are EXP-DESK and EXP-DESK-REPORT, the owner's per-person choice (D-097); a
+    grant of them opens them in the person's branches only; a Block closes them; nobody grants himself; the owner always has them; D-036 unchanged.
+    Every refusal has a positive control."""
+    from paris_erp import expenses as X
+    from paris_erp import permission_rules as PR
+    MARK = [PA, PB]
+    def qr(w, **filters):
+        return w.post("/api/method/frappe.desk.query_report.run", report_name=REP, filters=filters)
+    def no_desk(r, markers=MARK):
+        # markers: the other expenses' names; [] where the person named the document himself (Frappe's refusal may repeat that name)
+        ok, detail = hidden(r, markers)
+        return ok and r.status_code != 200, detail          # a refusal (403), not an empty answer
+    # ---- the cashier holds the branch-expense grants, not the desk ones
+    routes = {
+        "resource_list": lambda w: w.get(f"/api/resource/{DT}", fields=["name", "amount", "branch"], filters=[["name", "in", MARK]]),
+        "resource_form": lambda w: w.get(f"/api/resource/{DT}/{PA}"),
+        "v2_document": lambda w: w.get(f"/api/v2/document/{DT}/{PA}"),
+        "v2_list": lambda w: w.get(f"/api/v2/document/{DT}", fields=["name", "amount"], filters=[["name", "in", MARK]]),
+        "form_load_getdoc": lambda w: w.get("/api/method/frappe.desk.form.load.getdoc", doctype=DT, name=PA),
+        "client_get_list": lambda w: w.get("/api/method/frappe.client.get_list", doctype=DT, fields=["name", "amount"], filters=[["name", "in", MARK]]),
+        "client_get": lambda w: w.get("/api/method/frappe.client.get", doctype=DT, name=PA),
+        "reportview_get": lambda w: w.post("/api/method/frappe.desk.reportview.get", doctype=DT, fields=[f"`tab{DT}`.`name`", f"`tab{DT}`.`amount`"],
+                                           filters=[[DT, "name", "in", MARK]]),
+        "printview": lambda w: w.get("/api/method/frappe.www.printview.get_html_and_style", doc=DT, name=PA),
+    }
+    for key, fn in routes.items():
+        check(f"d119_http_cashier_with_branch_grants_desk_{key}_refused", lambda fn=fn: no_desk(fn(C)))
+    def desk_insert():
+        before = frappe.db.count(DT, {"recorded_by": U["cashier"]})
+        r = C.post(f"/api/resource/{DT}", data={"branch": wa, "category": NONE, "amount": 17, "expense_date": str(TODAY), "receipt": upload(U["cashier"]),
+                                               "cash_account": CASH.get(wa)})
+        fresh()
+        after = frappe.db.count(DT, {"recorded_by": U["cashier"]})
+        if r.status_code == 200:
+            left.append((_msg(r) or {}).get("name"))
+        return r.status_code != 200 and after == before, f"{_short(r)[:120]} rows {before}->{after}"
+    check("d119_http_cashier_with_branch_grants_desk_new_expense_refused", desk_insert)
+    check("d119_http_cashier_with_branch_grants_desk_report_refused", lambda: no_desk(qr(C, month=month), []))
+    check("d119_http_cashier_with_branch_grants_desk_report_v2_refused", lambda: no_desk(
+        C.post("/api/v2/method/frappe.desk.query_report.run", report_name=REP, filters={"month": month}), []))
+    def in_process_hidden():
+        doc = frappe.get_doc(DT, PA)
+        try:
+            got = as_user(U["cashier"], lambda: frappe.get_list(DT, filters={"name": ["in", MARK]}, pluck="name"))
+        except frappe.PermissionError:
+            got = []
+        return (not X.expense_permission(doc, "read", user=U["cashier"]) and not got), f"listed {got}"
+    check("d119_in_process_cashier_with_branch_grants_no_desk_read", in_process_hidden)
+    # positive controls: the same cashier still does branch expenses through the methods (his grants work, D-097 / V12)
+    def still_records():
+        r = record_http(C, branch=wa, category=NONE, amount=18, receipt=upload(U["cashier"]))
+        fresh()
+        n = (_msg(r) or {}).get("name") if r.status_code == 200 else None
+        left.append(n)
+        return r.status_code == 200 and get(n, "status") == "Pending Approval", _short(r)
+    check("d119_http_same_cashier_still_records_by_method_positive_control", still_records)
+    check("d119_http_same_cashier_still_monthly_report_by_method_positive_control", lambda: (lambda r: (
+        r.status_code == 200 and all(x.get("branch") == wa for x in (_msg(r) or {}).get("rows") or []), _short(r)[:100]))(
+        C.get("/api/method/paris_erp.expenses.monthly_report", month=month)))
+    # positive controls: a branch manager keeps the desk screen and the desk report by default (the roles that had them before D-119)
+    check("d119_http_branch_manager_desk_form_positive_control", lambda: shown(MA.get(f"/api/resource/{DT}/{PA}"), [PA]))
+    check("d119_http_branch_manager_desk_list_own_branch_positive_control", lambda: (lambda r: (
+        r.status_code == 200 and [x.get("name") for x in (_msg(r) or [])] == [PA], _short(r)[:120]))(routes["resource_list"](MA)))
+    check("d119_http_branch_manager_desk_report_positive_control", lambda: (lambda r: (_rows(r) is not None, _short(r)[:100]))(qr(MB, month=month)))
+    # ---- nobody grants himself the desk (nor gives it to a colleague): only the owner writes a rule
+    def self_grant(w, who, target, action):
+        n0 = frappe.db.count(RULE, {"user": target, "action": action})
+        r = w.post(f"/api/resource/{RULE}", data={"user": target, "action": action, "decision": "Grant", "reason": f"TEST F12G self grant attempt {TAG}"})
+        fresh()
+        got = frappe.get_all(RULE, filters={"user": target, "action": action}, pluck="name")
+        rules.extend(x for x in got if x not in rules)
+        return r.status_code != 200 and len(got) == n0, f"{who}: {_short(r)[:120]} rules {n0}->{len(got)}"
+    check("d119_http_cashier_grants_himself_desk_refused", lambda: self_grant(C, "cashier", U["cashier"], "EXP-DESK"))
+    check("d119_http_cashier_grants_himself_desk_report_refused", lambda: self_grant(C, "cashier", U["cashier"], "EXP-DESK-REPORT"))
+    check("d119_http_manager_grants_himself_desk_report_refused", lambda: self_grant(MB, "manager", U["mgr_b"], "EXP-DESK-REPORT"))
+    check("d119_http_manager_grants_the_cashier_desk_refused", lambda: self_grant(MA, "manager", U["cashier"], "EXP-DESK"))
+    check("d119_in_process_cashier_grants_himself_desk_refused", lambda: refused(lambda: owner_rule(U["cashier"], U["cashier"], "EXP-DESK", "Grant")))
+    check("d119_cashier_still_without_desk_after_the_attempts", lambda: (
+        PR.decide(U["cashier"], "EXP-DESK", X.ACTIONS.get("EXP-DESK", ()), wa) != "Grant", ""))
+    # ---- the owner grants the desk actions to the cashier (his decision, D-097): screen and report open, in his own branch only
+    g_desk = owner_rule(OWN, U["cashier"], "EXP-DESK", "Grant")
+    g_rep = owner_rule(OWN, U["cashier"], "EXP-DESK-REPORT", "Grant")
+    rules.extend([g_desk, g_rep])
+    fresh()
+    check("d119_owner_grant_of_the_desk_actions_made_positive_control", lambda: (bool(g_desk and g_rep), f"{g_desk} {g_rep}"))
+    check("d119_http_desk_granted_cashier_opens_the_form", lambda: shown(C.get(f"/api/resource/{DT}/{PA}"), [PA]))
+    check("d119_http_desk_granted_cashier_form_load_getdoc", lambda: shown(routes["form_load_getdoc"](C), [PA]))
+    check("d119_http_desk_granted_cashier_list_his_branch_only", lambda: (lambda r: (
+        r.status_code == 200 and [x.get("name") for x in (_msg(r) or [])] == [PA], _short(r)[:120]))(routes["resource_list"](C)))
+    check("d119_http_desk_granted_cashier_other_branch_form_refused", lambda: no_desk(C.get(f"/api/resource/{DT}/{PB}"), []))
+    check("d119_http_desk_granted_cashier_other_branch_v2_refused", lambda: no_desk(C.get(f"/api/v2/document/{DT}/{PB}"), []))
+    def desk_report_granted():
+        rows = _rows(qr(C, month=month))
+        bs = sorted({x.get("branch") for x in rows or [] if isinstance(x, dict) and x.get("branch")})
+        return rows is not None and bs == [wa], f"branches {bs}"
+    check("d119_http_desk_report_granted_cashier_runs_it_his_branch_only", desk_report_granted)
+    check("d119_http_desk_report_granted_cashier_other_branch_refused", lambda: (lambda r: (r.status_code == 403 and "NOT_YOUR_BRANCH" in r.text, _short(r)[:120]))(
+        qr(C, month=month, branch=wb)))
+    def in_process_granted():
+        doc = frappe.get_doc(DT, PA)
+        got = as_user(U["cashier"], lambda: frappe.get_list(DT, filters={"name": ["in", MARK]}, pluck="name"))
+        return X.expense_permission(doc, "read", user=U["cashier"]) and got == [PA], f"listed {got}"
+    check("d119_in_process_desk_granted_cashier_reads_his_branch_only", in_process_granted)
+    # ---- a Block closes them again: a Block for his branch beats the general Grant (the cashier); a Block of a default holder (a manager)
+    b_desk = owner_rule(OWN, U["cashier"], "EXP-DESK", "Block", branch=wa)
+    b_rep = owner_rule(OWN, U["cashier"], "EXP-DESK-REPORT", "Block", branch=wa)
+    m_desk = owner_rule(OWN, U["mgr_b"], "EXP-DESK", "Block")
+    m_rep = owner_rule(OWN, U["mgr_b"], "EXP-DESK-REPORT", "Block")
+    rules.extend([b_desk, b_rep, m_desk, m_rep])
+    fresh()
+    check("d119_http_block_closes_the_desk_form_for_the_cashier", lambda: no_desk(C.get(f"/api/resource/{DT}/{PA}")))
+    check("d119_http_block_closes_the_desk_list_for_the_cashier", lambda: no_desk(routes["resource_list"](C)))
+    check("d119_http_block_closes_the_desk_report_for_the_cashier", lambda: no_desk(qr(C, month=month), []))
+    check("d119_http_block_closes_the_desk_form_for_a_branch_manager", lambda: no_desk(MB.get(f"/api/resource/{DT}/{PB}")))
+    check("d119_http_block_closes_the_desk_report_for_a_branch_manager", lambda: no_desk(qr(MB, month=month), []))
+    check("d119_http_blocked_manager_still_reports_by_method_positive_control", lambda: (lambda r: (r.status_code == 200, _short(r)[:100]))(
+        MB.get("/api/method/paris_erp.expenses.monthly_report", month=month)))
+    def blocked_cashier_still_records():
+        r = record_http(C, branch=wa, category=NONE, amount=19, receipt=upload(U["cashier"]))
+        fresh()
+        n = (_msg(r) or {}).get("name") if r.status_code == 200 else None
+        left.append(n)
+        return r.status_code == 200, _short(r)
+    check("d119_http_blocked_cashier_still_records_by_method_positive_control", blocked_cashier_still_records)
+    # ---- the owner always has them (no rule is ever made for him)
+    def owner_in_process():
+        doc = frappe.get_doc(DT, PB)
+        got = as_user(OWN, lambda: frappe.get_list(DT, filters={"name": ["in", MARK]}, pluck="name"))
+        rep = as_user(OWN, lambda: X.desk_report(month=month)) if hasattr(X, "desk_report") else None
+        return (X.allowed(OWN, "EXP-DESK", wb) and X.allowed(OWN, "EXP-DESK-REPORT", wb) and X.expense_permission(doc, "read", user=OWN)
+                and sorted(got) == sorted(MARK) and rep is not None), f"listed {len(got)} report {'yes' if rep is not None else 'none'}"
+    check("d119_owner_always_has_the_desk_and_the_desk_report", owner_in_process)
+    if owner_http:
+        O = Web(OWN)
+        check("d119_http_owner_opens_the_desk_form_positive_control", lambda: shown(O.get(f"/api/resource/{DT}/{PB}"), [PB]))
+        check("d119_http_owner_runs_the_desk_report_positive_control", lambda: (lambda r: (_rows(r) is not None, _short(r)[:100]))(qr(O, month=month)))
+    # ---- D-036 unchanged: a System Manager who is not the owner gets neither, even with the owner's grants
+    sm = make_user("sysm", ["System Manager"])
+    fresh()
+    made = []
+    for action in ("EXP-VIEW", "EXP-DESK", "EXP-REPORT", "EXP-DESK-REPORT"):
+        try:
+            made.append(owner_rule(OWN, sm, action, "Grant"))
+        except Exception as e:  # noqa: BLE001
+            _info(f"grant {action} to the system manager not made: {_err(e)}")
+    rules.extend(made)
+    fresh()
+    S = Web(sm)
+    check("http_system_manager_logged_in_positive_control", lambda: (S.login == 200 and S.me() == sm, f"login {S.login} grants {len(made)}"))
+    check("d119_http_d036_system_manager_desk_form_refused", lambda: no_desk(S.get(f"/api/resource/{DT}/{PA}")))
+    check("d119_http_d036_system_manager_desk_list_refused", lambda: no_desk(routes["resource_list"](S)))
+    check("d119_http_d036_system_manager_desk_report_refused", lambda: no_desk(qr(S, month=month), []))
+    check("d119_d036_system_manager_never_holds_the_desk", lambda: (not X.allowed(sm, "EXP-DESK" , wa) and not X.allowed(sm, "EXP-DESK-REPORT", wa), ""))
 
 
 try:

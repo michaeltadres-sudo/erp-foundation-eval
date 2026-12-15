@@ -248,3 +248,66 @@ def test_double_encoded_traversal_is_resolved(url, path):
 @pytest.mark.parametrize("amount,want", [("500.00", True), ("500.004", True), ("500.01", False), ("500.006", False), ("499.99", True)])
 def test_exactly_the_auto_approve_limit(amount, want):
     assert L.auto_approved(L.money(amount), 500, 0, 0) is want
+
+
+# ---------------------------------------------------------------- D-119 (Michael, 15 Dec): the desk screen and the desk report have their own actions
+def _actions():
+    """ACTIONS of paris_erp/expenses.py, read from the source (no Frappe here): {action: (role names, as written)}."""
+    import ast
+
+    tree = ast.parse((PKG / "expenses.py").read_text(encoding="utf-8"))
+    names = {"ACCOUNTANTS": ("Accounts Manager", "Accounts User"), "B.MANAGER_ROLE": ("PARIS Branch Manager",), "DESK_ROLES": None}
+
+    def val(node):
+        if isinstance(node, ast.Tuple):
+            out = ()
+            for e in node.elts:
+                out += val(e)
+            return out
+        if isinstance(node, ast.Constant):
+            return (node.value,)
+        if isinstance(node, ast.BinOp):
+            return val(node.left) + val(node.right)
+        key = ast.unparse(node)
+        assert names.get(key) is not None, key
+        return names[key]
+
+    out = {}
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            if n.targets[0].id == "DESK_ROLES":
+                names["DESK_ROLES"] = val(n.value)
+            if n.targets[0].id == "ACTIONS":
+                out = {k.value: val(v) for k, v in zip(n.value.keys, n.value.values)}
+    return out
+
+
+def test_d119_desk_actions_named_apart_from_the_branch_actions():
+    a = _actions()
+    assert "EXP-DESK" in a and "EXP-DESK-REPORT" in a                          # the desk screen / the desk script report: actions of their own
+    for k in ("EXP-DESK", "EXP-DESK-REPORT"):
+        assert "PARIS Cashier" not in a[k], k                                   # a cashier never has them by default (only by the owner's Grant)
+        assert "System Manager" not in a[k], k                                  # D-036 stays fixed
+    # the branch-expense actions are unchanged by D-119
+    assert set(a["EXP-VIEW"]) == set(a["EXP-RECORD"]) == set(a["EXP-REPORT"]) == {"PARIS Branch Manager", "Accounts Manager", "Accounts User"}
+    assert a["EXP-APPROVE"] == () and a["EXP-CANCEL"] == ()
+
+
+def test_d119_desk_gate_wired():
+    src = (PKG / "expenses.py").read_text(encoding="utf-8")
+    assert "def desk_report(" in src                                            # the desk report's own gate
+    assert src.count('"EXP-DESK"') >= 3                                         # the action, the document hook / list condition, the route guard
+    assert src.count('"EXP-DESK-REPORT"') >= 3
+    rep = (PKG / "paris_erp" / "report" / "paris_monthly_branch_expenses" / "paris_monthly_branch_expenses.py").read_text(encoding="utf-8")
+    assert "expenses.desk_report(" in rep and "expenses.monthly_report(" not in rep
+
+
+def test_d119_role_table_leaves_the_decision_to_the_paris_rule():
+    # a person the owner grants the desk (a cashier: no expense role) must pass Frappe's role table; the PARIS rule then decides alone.
+    # Desk User = every desk (system) user, never a website user; read / create / print / report only, never write / delete / share / export.
+    d = _json("paris_branch_expense")
+    rows = [p for p in d["permissions"] if p["role"] == "Desk User"]
+    assert len(rows) == 1 and rows[0].get("read") and rows[0].get("create"), rows
+    assert not any(p["role"] in ("All", "Guest") for p in d["permissions"])
+    r = json.loads((PKG / "paris_erp" / "report" / "paris_monthly_branch_expenses" / "paris_monthly_branch_expenses.json").read_text(encoding="utf-8"))
+    assert {"Desk User"} <= {x["role"] for x in r["roles"]} and not {"All", "Guest"} & {x["role"] for x in r["roles"]}
