@@ -158,6 +158,15 @@ for _hk, _dt, _fn in ((permission_query_conditions, "Version", "paris_erp.histor
                       (has_permission, "Deleted Document", "paris_erp.history_guard.has_permission")):
     _cur = _hk.get(_dt)
     _hk[_dt] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+# D-114 (Michael, 15 Dec 2026): seeing every branch is the owner's per-person permission ACC-ALL-BRANCHES, no longer the accountant roles' own:
+# an accountant without it reads the purchases, payments and ledger rows of his branches only and no chain-level accounting document.
+# APPENDED to any hook another feature sets on these doctypes (F10 cheques, DVG, ...), none replaced.
+from paris_erp.branch_scope_logic import ACCOUNTS_SCOPED_DOCTYPES  # noqa: E402
+
+for _dt in ACCOUNTS_SCOPED_DOCTYPES:
+    for _hk, _fn in ((permission_query_conditions, "paris_erp.branch.q_accounts"), (has_permission, "paris_erp.branch.has_permission_accounts")):
+        _cur = _hk.get(_dt)
+        _hk[_dt] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
 has_permission["PARIS Owner Recovery"] = "paris_erp.recovery.has_permission"
 # D-057 NF-1: the capture tools (Recorder: nobody; RQ Job / Console Log / System Console: the owner) and the scrub of the logs a non-owner can read
 has_permission.update({dt: "paris_erp.capture_tools.no_permission" for dt in ("Recorder", "Recorder Query", "Recorder Suggested Index")})

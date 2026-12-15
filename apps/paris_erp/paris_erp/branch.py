@@ -5,8 +5,12 @@ so a branch. A user's branches are the warehouses of the POS Profiles that list 
 Users). A branch manager is a user with the PARIS Branch Manager role; he manages the branches he is listed on, and only
 those. Any other branch needs an explicit PARIS Branch Authority (System Manager only, logged, off unless enabled).
 
-Who is branch-restricted: a user listed on a POS Profile or holding PARIS Branch Manager, unless they hold a chain-wide
-role (System Manager, Accounts Manager, Accounts User) or are Administrator. A branch-restricted user reads only the
+Who is branch-restricted: every signed-in user, unless he holds the chain-wide role (System Manager), is Administrator or the
+designated owner, or (D-114, Michael 15 Dec 2026) holds an accountant role (Accounts Manager / Accounts User) AND the owner's
+ACC-ALL-BRANCHES permission for every branch (a PARIS Permission Rule, D-097). Seeing every branch is no longer built into the
+accountant roles (it was, D-025): without the owner's grant an accountant reads only the branches he works in (listed on a
+POS Profile, as a branch manager; an accountant is never listed, D-026 / D-032) and the branches the owner granted him one by
+one; his accounting documents are limited by q_accounts / has_permission_accounts (paris_erp.branch_scope_logic). A branch-restricted user reads only the
 documents of their own branches (Sales Invoice, POS Opening / Closing Entry, PARIS Cash Move, PARIS Sync Issue, PARIS
 Gift Card, PARIS WhatsApp Message), through two official Frappe extension points:
 - permission_query_conditions: every list (frappe.client.get_list / get_value / get_count, /api/resource lists, desk);
@@ -22,10 +26,13 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
+from paris_erp import branch_scope_logic as L
 from paris_erp import clock
 
 MANAGER_ROLE = "PARIS Branch Manager"
-CHAIN_WIDE_ROLES = ("System Manager", "Accounts Manager", "Accounts User")
+CHAIN_WIDE_ROLES = ("System Manager",)          # D-114: the accountant roles are chain-wide only with the owner's ACC-ALL-BRANCHES rule
+ACCOUNTS_ROLES = L.ACCOUNTS_ROLES
+ACC_ALL_BRANCHES = L.ACC_ALL_BRANCHES
 UP_DOCTYPES = ("POS Opening Entry", "POS Closing Entry", "PARIS Cash Move", "PARIS Sync Issue")
 SI = "Sales Invoice"
 
@@ -61,9 +68,42 @@ def branch_of_profile(pos_profile):
     return c[key]
 
 
+def _listed_branches(user):
+    """The branches the user works in: the warehouses of the enabled POS Profiles that list him."""
+    return {b for b in (branch_of_profile(p) for p in profiles_of_user(user)) if b}
+
+
+def all_branches():
+    key = ("all_branches",)
+    c = _cache()
+    if key not in c:
+        c[key] = sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w})
+    return c[key]
+
+
+def holds_accounts_role(user):
+    return bool(_roles(user) & set(ACCOUNTS_ROLES))
+
+
+def accounts_scope(user):
+    """D-114: (chain_wide, branches) of an accountant from the owner's live ACC-ALL-BRANCHES rules (paris_erp.branch_scope_logic)."""
+    key = ("acc_scope", user)
+    c = _cache()
+    if key not in c:
+        from paris_erp import permission_rules as PR
+
+        rules = [{"decision": r.decision, "branch": r.branch} for r in PR._rules(user, ACC_ALL_BRANCHES) if PR._live(r, user)]
+        general_grant = any(not r["branch"] and r["decision"] == "Grant" for r in rules)
+        c[key] = L.accounts_scope(rules, _listed_branches(user), all_branches() if general_grant else ())
+    return c[key]
+
+
 def user_branches(user=None):
     user = user or frappe.session.user
-    return sorted({b for b in (branch_of_profile(p) for p in profiles_of_user(user)) if b})
+    out = _listed_branches(user)
+    if user not in ("Administrator", "Guest") and holds_accounts_role(user):
+        out |= set(accounts_scope(user)[1])
+    return sorted(out)
 
 
 def profiles_of_branches(branches):
@@ -81,13 +121,35 @@ def _roles(user):
 
 
 def is_chain_wide(user=None):
+    """Administrator, the designated owner, a System Manager, or (D-114) an accountant with the owner's ACC-ALL-BRANCHES rule for every branch."""
     user = user or frappe.session.user
-    return user == "Administrator" or bool(_roles(user) & set(CHAIN_WIDE_ROLES))
+    if user == "Administrator" or bool(_roles(user) & set(CHAIN_WIDE_ROLES)):
+        return True
+    if user == "Guest" or not holds_accounts_role(user):
+        return False
+    from paris_erp.owner import is_designated
+
+    return is_designated(user) or accounts_scope(user)[0]
+
+
+def accounts_limited(user=None):
+    """D-114: an accountant who has not the owner's every-branch permission: his accounting documents and reports are limited."""
+    user = user or frappe.session.user
+    return user not in ("Administrator", "Guest") and holds_accounts_role(user) and not is_chain_wide(user)
+
+
+def is_branch_staff(user=None):
+    """The staff of a branch, as before D-114: not an accountant, System Manager or Administrator. Only they are refused stock documents
+    (guard_stock_document); an accountant's stock documents are still limited to his branches by the permission conditions."""
+    user = user or frappe.session.user
+    if user == "Guest":
+        return True
+    return not (user == "Administrator" or bool(_roles(user) & set(CHAIN_WIDE_ROLES)) or holds_accounts_role(user) or is_chain_wide(user))
 
 
 def is_restricted(user=None):
-    """Deny by default (review 2, Q06): every signed-in user is branch-restricted except the explicit chain-wide roles
-    (System Manager, Accounts Manager, Accounts User) and Administrator. A user on no POS Profile has no branch, so he
+    """Deny by default (review 2, Q06): every signed-in user is branch-restricted except the explicit chain-wide role
+    (System Manager), Administrator, the designated owner and an accountant with the owner's every-branch rule (D-114). A user on no POS Profile has no branch, so he
     reads no branch document at all and makes no stock document (guard_stock_document). Any future stock / warehouse
     role that must work across branches has to be added to CHAIN_WIDE_ROLES explicitly (an owner decision)."""
     user = user or frappe.session.user
@@ -105,7 +167,7 @@ def allowed_profiles(user=None):
 def manages_branch(branch, user=None):
     """True when the user is a PARIS Branch Manager listed on a profile of that branch (no other way, D-025 #3)."""
     user = user or frappe.session.user
-    return bool(branch) and MANAGER_ROLE in _roles(user) and branch in user_branches(user)
+    return bool(branch) and MANAGER_ROLE in _roles(user) and branch in _listed_branches(user)
 
 
 MAX_AUTHORITY_DAYS = 7         # D-058 (OD-A2-5): the longest a branch authority may run after the owner enabled it; renewal = a new enabling change by the owner
@@ -259,7 +321,7 @@ def guard_stock_document(doc, method=None):
     Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
-    if is_restricted(frappe.session.user):
+    if is_branch_staff(frappe.session.user):
         frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
                        "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
 
@@ -303,11 +365,76 @@ def q_file(user=None, doctype=None):
     user = user or frappe.session.user
     if not is_restricted(user):
         return ""
-    guarded = _in_list(GUARDED_FILE_DOCTYPES)
     allowed = _in_list(allowed_profiles(user))
     own = (f" or (`tabFile`.`attached_to_doctype` = 'Sales Invoice' and `tabFile`.`attached_to_name` in "
            f"(select si.name from `tabSales Invoice` si where si.pos_profile in ({allowed})))") if allowed else ""
+    doctypes = GUARDED_FILE_DOCTYPES
+    if accounts_limited(user):
+        # D-114: an accountant without the every-branch rule lists the attachments of the accounting documents of his branches only
+        doctypes = tuple(dict.fromkeys(GUARDED_FILE_DOCTYPES + L.ACCOUNTS_SCOPED_DOCTYPES))
+        branches, profiles = _accounts_sql(user)
+        for dt in ("Purchase Invoice", "Purchase Receipt", "Purchase Order", "Payment Entry"):
+            cond = L.condition(dt, f"`tab{dt}`", branches, profiles)
+            if cond != "1=0":
+                own += (f" or (`tabFile`.`attached_to_doctype` = '{dt}' and `tabFile`.`attached_to_name` in "
+                        f"(select `tab{dt}`.`name` from `tab{dt}` where {cond}))")
+    guarded = _in_list(doctypes)
     return f"(ifnull(`tabFile`.`attached_to_doctype`, '') not in ({guarded}){own})"
+
+
+# ---------------------------------------------------------------- D-114: the accounting documents of an accountant without the every-branch rule
+def _accounts_sql(user):
+    branches = user_branches(user)
+    return _in_list(branches), _in_list(profiles_of_branches(branches))
+
+
+def q_accounts(user=None, doctype=None):
+    """permission_query_conditions of the accounting doctypes (branch_scope_logic.ACCOUNTS_SCOPED_DOCTYPES), APPENDED to any other feature's.
+    Nothing for anyone but an accountant without the owner's ACC-ALL-BRANCHES rule for every branch."""
+    user = user or frappe.session.user
+    if not doctype or not accounts_limited(user):
+        return ""
+    branches, profiles = _accounts_sql(user)
+    return L.condition(doctype, f"`tab{doctype}`", branches, profiles)
+
+
+def _stored_in_scope(doctype, name, user):
+    if not doctype or not name or doctype not in (SI, "POS Invoice", *L.ACCOUNTS_SCOPED_DOCTYPES):
+        return False
+    branches, profiles = _accounts_sql(user)
+    if doctype in (SI, "POS Invoice"):
+        cond = f"`tab{doctype}`.pos_profile in ({profiles})" if profiles else "1=0"
+    else:
+        cond = L.condition(doctype, f"`tab{doctype}`", branches, profiles)
+    return bool(frappe.db.sql(f"select 1 from `tab{doctype}` where `tab{doctype}`.`name` = %s and ({cond}) limit 1", [name]))  # nosemgrep: cond is built from escaped values
+
+
+def _warehouses(doc):
+    pf, _child, cf = L.WAREHOUSE_SCOPED[doc.doctype]
+    out = {doc.get(f) for f in pf}
+    for row in doc.get("items") or []:
+        out.update(row.get(f) for f in cf)
+    return {w for w in out if w}
+
+
+def has_permission_accounts(doc, ptype=None, user=None, **kwargs):
+    """has_permission of the accounting doctypes (D-114), every ptype: an accountant without the every-branch rule touches a purchase only
+    when all its warehouses are his branches, a payment only when every invoice it pays is of his branches, a ledger row only of such a
+    voucher, and no chain-level accounting document. Can only deny."""
+    user = user or frappe.session.user
+    if not accounts_limited(user):
+        return True
+    dt = doc.doctype
+    if dt in L.CHAIN_LEVEL_DOCTYPES:
+        return False
+    if dt in L.WAREHOUSE_SCOPED:
+        return L.warehouses_in_scope(_warehouses(doc), user_branches(user))
+    if dt == "Payment Entry":
+        refs = [(r.get("reference_doctype"), r.get("reference_name")) for r in (doc.get("references") or [])]
+        return bool(refs) and all(_stored_in_scope(rd, rn, user) for rd, rn in refs)
+    if dt in L.LEDGER_SCOPED:
+        return _stored_in_scope(doc.get("voucher_type"), doc.get("voucher_no"), user)
+    return True
 
 
 def has_permission(doc, ptype=None, user=None, **kwargs):

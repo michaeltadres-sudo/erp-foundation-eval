@@ -552,6 +552,13 @@ def check_method(cmd, fd, user=None):
         frappe.local.message_log = []
         frappe.throw(_("[COMPANY_FIGURES] The company-wide transaction counts are for the owner only; a branch user sees counts "
                        "within his own branch / shift."), frappe.PermissionError)
+    if B.accounts_limited(user) and (cmd in REPORT_METHODS or (cmd == DATA_EXPORT and fd.get("export_records") != "blank_template")):
+        # D-114: a standard report (General Ledger, Accounts Receivable, ...) and a data export cover every branch: an accountant runs them only
+        # with the owner's every-branch permission; his own branches' documents stay open in the lists and forms
+        frappe.local.message_log = []
+        frappe.throw(_("[ACC_ALL_BRANCHES] {0} covers every branch: it needs the owner's every-branch permission (ACC-ALL-BRANCHES). Your "
+                       "branches' documents are open in their lists.").format(_("Report {0}").format(fd.get("report_name")) if cmd in REPORT_METHODS
+                                                                              else _("A data export")), frappe.PermissionError, title=_("PARIS"))
     if cmd in REPORT_METHODS and fd.get("report_name") not in REPORT_ALLOW:
         _refuse(_("Report {0}").format(fd.get("report_name")))
     if cmd == DATA_EXPORT and fd.get("export_records") != "blank_template":     # review 10 R10-7: Frappe exports data for ANY other value (omitted, empty, odd case)
