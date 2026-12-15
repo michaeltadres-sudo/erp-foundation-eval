@@ -1,5 +1,27 @@
 # AGENT STATUS (branch paris-h-offline)
 
+## D-115 DEVICE CLOCK AT SYNC (owner decision 15 Dec 2026; design and test only), built by Claude Duet on top of H3
+
+Done
+- Tests first 5eaae70 (pure PU29*, runtime d115_* in `tests/paris/h3_runtime_attacks.py`; test devices now stamp device_now on every
+  sync, D-072 reason in each changed helper: h3, pos_api_test, audit_pos, review4_attacks): red run 49548138103 (25 pure + 11 runtime FAIL,
+  every older H3 check PASS).
+- Code 37621ce: `pos_logic.device_clock_problem`, `api/pos.py _check_device_clock` (DEVICE_CLOCK_MISSING / SKEW / BACKWARDS -> review,
+  Sync Issue Timestamp, the existing one owner alert per issue, D-116 unchanged), PARIS Settings `offline_clock_tolerance_minutes`
+  (default 5, permission level 1, a logged limit), `paris_pos.js syncNow` stamps device_now.
+- Green on 37621ce: paris-features 49549705207 (93/93, unit PASS), paris-erp 49549787983, paris-pos-api 49549791927 (132, 0 FAIL),
+  paris-pos-ui 49549796111 (45, 0 FAIL).
+- Docs: `docs/reviews/H3.md` (question 1 answered by D-115, D-116 noted, "D-115 follow-up" with the rule, threshold reasons, before /
+  after table), `docs/PARIS_POS_API.md` sync section and error table.
+
+Left
+- Merge / production: not approved (D-115 is design and test only). Independent review of this change.
+
+Not tested
+- A clock set wrong for a sale and set right again before the sync (not detectable by this rule; documented limit); a forged payload;
+  a wrong browser clock in the real screen (U17 runs with a right clock); device and server in different time zones.
+
+
 ## H3 OFFLINE END-TO-END (Gemini risk 3, pre-pilot hardening D-112), built by Claude Duet from paris-audit d51a473
 
 Done
