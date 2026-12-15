@@ -81,6 +81,11 @@ person who may, or on his own data, succeeds), so no check can pass vacuously. D
   Branch Expense (list / form) and the script report still need one of the doctype's roles. A granted cashier uses the methods (record,
   report, approve, withdraw) but does not open the screen. Opening it would mean adding a role row to the doctype and the report so that only
   the PARIS rule decides; that widens the doctype for everyone the rule refuses, so it is his decision, not taken here.
+- **Answered by D-119** (15 Dec 2026: proposal 7 "الكاشير ومصروفات المكتب: لأ، مصروفات المكتب وتقريرها يبقى ليهم صلاحية لوحدها", accepted by
+  Michael with the other proposals, "موافق علي الكل"): no, a cashier granted the branch-expense actions does not get the desk screen nor the desk report; they are actions of
+  their own, **EXP-DESK** and **EXP-DESK-REPORT** (D-097: the owner's Grant / Ask / Block per person; defaults = the roles that had them before;
+  a cashier never by default). Built tests first on this branch (see docs/features/F12.md and the `d119_*` checks of `f12g_runtime_attacks.py`);
+  the check above is unchanged and still PASS (the refusal now comes from the PARIS rule, not the role table).
 - What a user notices: a person the owner granted an expense action now can do it (before, a refusal); nothing changes for anyone without a grant.
   A branch-restricted person naming a branch that is not his now gets [NOT_YOUR_BRANCH] at once (an unknown branch name included, before [BAD_PAYLOAD]).
 

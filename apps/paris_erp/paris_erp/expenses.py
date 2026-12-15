@@ -33,6 +33,12 @@ from paris_erp import permission_rules as PR
 DT = "PARIS Branch Expense"
 CAT = "PARIS Expense Category"
 ACCOUNTANTS = ("Accounts Manager", "Accounts User")
+# D-119 (Michael, 15 Dec): the desk screen of PARIS Branch Expense (list, form, new, print: every REST / client / reportview route of the doctype)
+# and the desk script report are actions of their own, so a grant of the branch-expense actions (record, view, report, approve...) to a person
+# outside the default roles (a cashier) never opens them; the owner grants them per person (D-097). Their defaults are the roles that had the
+# screen and the report before D-119 (no change for a branch manager or an accountant); a cashier never by default.
+DESK_ROLES = (B.MANAGER_ROLE,) + ACCOUNTANTS
+REPORT = "PARIS Monthly Branch Expenses"
 # D-097: the actions of this feature and their DEFAULT roles; the owner changes them per person (PARIS Permission Rule). Approving and
 # cancelling are the owner's unless he grants them; the categories and limits are the owner's alone (not configurable).
 ACTIONS = {
@@ -41,9 +47,12 @@ ACTIONS = {
     "EXP-APPROVE": (),
     "EXP-CANCEL": (),
     "EXP-REPORT": (B.MANAGER_ROLE,) + ACCOUNTANTS,
+    "EXP-DESK": DESK_ROLES,
+    "EXP-DESK-REPORT": DESK_ROLES,
 }
 WHAT = {"EXP-VIEW": "Viewing branch expenses", "EXP-RECORD": "Recording a branch expense", "EXP-APPROVE": "Approving a branch expense",
-        "EXP-CANCEL": "Cancelling a posted branch expense", "EXP-REPORT": "The monthly branch expenses report"}
+        "EXP-CANCEL": "Cancelling a posted branch expense", "EXP-REPORT": "The monthly branch expenses report",
+        "EXP-DESK": "The branch expenses screen in the desk", "EXP-DESK-REPORT": "The monthly branch expenses report in the desk"}
 LOCKED = ("branch", "category", "amount", "expense_date", "cash_account", "receipt", "note", "company")
 CONTROLLED = ("status", "approval_kind", "recorded_by", "recorded_on", "approved_by", "approved_on", "journal_entry", "reverse_journal",
               "closed_by", "closed_on", "closed_reason")
@@ -120,6 +129,23 @@ def _visible_branches(user, action="EXP-VIEW"):
     return [b for b in pool if PR.decide(user, action, ACTIONS[action], b) == "Grant"]
 
 
+def _holds(user, action):
+    """Does the person hold the action for at least one branch (the owner always; D-036 never)?"""
+    if _fixed_out(user):
+        return False
+    branches = _visible_branches(user, action)
+    return branches is None or bool(branches)
+
+
+def _both(a, b):
+    """The branches in both lists (None = every branch)."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return [x for x in a if x in b]
+
+
 def _rule_branches(user, action):
     return [b for b in frappe.get_all("PARIS Permission Rule", filters={"user": user, "action": action, "branch": ["is", "set"]}, pluck="branch") if b]
 
@@ -128,8 +154,10 @@ def _all_branches():
     return [b for b in frappe.db.sql_list("select distinct `branch` from `tabPARIS Branch Expense` where ifnull(`branch`, '') != ''")]
 
 
-def _scope_condition(user):
+def _scope_condition(user, desk=False):
     branches = _visible_branches(user)
+    if desk:            # D-119: the desk screen shows the expenses the person may view AND where he holds the desk
+        branches = _both(branches, _visible_branches(user, "EXP-DESK"))
     if branches is None:
         return ""
     allowed_list = B._in_list(branches)
@@ -140,7 +168,7 @@ def q_expense(user=None, doctype=None):
     from paris_erp import blind
 
     blind.guard_aggregate_query(DT)
-    return _scope_condition(user or frappe.session.user)
+    return _scope_condition(user or frappe.session.user, desk=True)       # the list condition: the desk screen (D-119)
 
 
 def expense_permission(doc, ptype=None, user=None, **kwargs):
@@ -150,9 +178,11 @@ def expense_permission(doc, ptype=None, user=None, **kwargs):
         return False                 # an expense changes only through its actions (they save with the PARIS rules, not the role table)
     if doc is None or not hasattr(doc, "get"):
         return not _fixed_out(user)
+    # D-119: this hook judges the desk screen and its routes (the expense methods do not use it): the person's EXP-DESK as well
     if ptype == "create":
-        return not _fixed_out(user)  # the insert itself checks the person, the branch, the cash account and the receipt (_validate_new)
-    return allowed(user, "EXP-VIEW", doc.get("branch"))
+        # the insert itself checks the person, the branch, the cash account and the receipt (_validate_new)
+        return not _fixed_out(user) and (allowed(user, "EXP-DESK", doc.get("branch")) if doc.get("branch") else _holds(user, "EXP-DESK"))
+    return allowed(user, "EXP-VIEW", doc.get("branch")) and allowed(user, "EXP-DESK", doc.get("branch"))
 
 
 def has_permission(action, branch=None, doc=None):
@@ -665,6 +695,25 @@ def monthly_report(month: str | None = None, branch: str | None = None):
     return L.report(_totals(y, m, branches), _totals(py, pm, branches))
 
 
+def desk_report(month=None, branch=None):
+    """D-119: the script report in the desk (PARIS Monthly Branch Expenses). Its own action EXP-DESK-REPORT (a grant of EXP-REPORT, the
+    method, does not open it), on top of the same scope as the method (EXP-REPORT, branch isolation, D-036): the rows of the branches where
+    the person holds both."""
+    from paris_erp import blind
+
+    user = frappe.session.user
+    if not user or user == "Guest":
+        _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT["EXP-DESK-REPORT"])))
+    if blind.owner_only_figures(user):
+        blind._closed(_("The monthly branch expenses of the whole chain"))
+    has_permission("EXP-DESK-REPORT", branch=branch)
+    r = monthly_report(month=month, branch=branch)
+    shown = _visible_branches(user, "EXP-DESK-REPORT")
+    if shown is None:
+        return r
+    return {"rows": [x for x in r["rows"] if x.get("branch") in shown]}
+
+
 def _totals(y, m, branches):
     start, end = L.month_bounds(y, m)
     if branches is None:
@@ -870,6 +919,12 @@ def refuse_request(user, path, fd, method=None):
         named.add(DT)
     if DT in named and blind.owner_only_figures(user):
         _refuse("COMPANY_FIGURES", _("The branch expenses are for the designated owner account only."))
+    # D-119: the desk screen (every route that names the doctype) and the desk report are actions of their own; a grant of the branch-expense
+    # actions does not carry them (the methods paris_erp.expenses.* name no doctype and stay open to such a grant)
+    if DT in named and not _holds(user, "EXP-DESK"):
+        _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT["EXP-DESK"])))
+    if REPORT in {cstr(fd.get(k)) for k in ("report_name", "report")} and not _holds(user, "EXP-DESK-REPORT"):
+        _refuse("NOT_ALLOWED", _("{0}: not open to you.").format(_(WHAT["EXP-DESK-REPORT"])))
     _refuse_version(path, fd, named)
     candidates = [path] + [v for v in fd.values() if isinstance(v, str)]
     if fd.get("files"):
