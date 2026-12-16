@@ -9,7 +9,8 @@ The decision: the designated owner always Grant (D-033); else the owner's PARIS 
 branch beats one for every branch; it is bound to the User record it was made for, like a figures grant, R9-3; an expired rule counts as
 none); else the default: Grant when the person holds one of the default roles, else Block.
 What is NEVER configurable here (D-097, the owner's own protection): only the owner writes a rule and nobody gives himself a rule; a rule
-never opens another branch (each feature still checks branch isolation on its own); the D-036 company figures, logging and the owner /
+never opens another branch (each feature still checks branch isolation on its own), and (D-118) a rule naming a branch is set
+only for a branch the person works in (works_in_branch; refused NOT_HIS_BRANCH); the D-036 company figures, logging and the owner /
 Administrator exemptions are outside these rules. "Ask" refuses the act with [ASK_OWNER], logs the request and alerts the owner (desk, and
 a WhatsApp message queued Pending); the owner answers by changing the rule (an approve-by-tap flow comes with the owner permissions screen)."""
 import frappe
@@ -36,6 +37,28 @@ def _live(r, user):
         return False
     created = frappe.db.get_value("User", user, "creation")
     return bool(created) and str(r.user_creation or "")[:19] == str(created)[:19]
+
+
+def works_in_branch(user, branch):
+    """D-118 (Michael, 15 Dec) and the F29 NOT_HIS_BRANCH fix: ONE definition of "the person works in this branch". No branch (a chain-wide
+    rule) always passes; a chain-wide person (branch.is_restricted False: System Manager, Accounts Manager, Accounts User, Administrator) is not
+    limited here (D-114, the accounts roles' all-branch view as a permission, is built on its own branch); a branch-restricted person works
+    only in the warehouses of his POS Profiles (branch.user_branches). A PARIS Branch Authority does not count."""
+    from paris_erp import branch as B
+
+    if not branch:
+        return True
+    return not B.is_restricted(user) or branch in B.user_branches(user)
+
+
+def duplicate_rule(user, action, branch=None, name=None):
+    """The rule already kept for this person, action and branch (None when there is none), read under a lock (V4 claim 4: two identical rules
+    saved at the same moment). The person's User row is locked first, so two saves of rules for the same person run one after the other; the
+    look-up is a locking read, which sees the rule the other save has just committed (a plain read keeps the transaction's older snapshot)."""
+    frappe.db.sql("select name from `tabUser` where name = %s for update", (user,))
+    rows = frappe.db.sql("select name from `tabPARIS Permission Rule` where user = %s and action = %s and ifnull(branch, '') = %s and name != %s "
+                         "for update", (user, action, branch or "", name or ""))
+    return rows[0][0] if rows else None
 
 
 def decide(user, action, default_roles, branch=None):

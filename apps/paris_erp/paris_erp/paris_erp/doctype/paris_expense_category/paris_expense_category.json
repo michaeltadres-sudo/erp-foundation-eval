@@ -1,0 +1,132 @@
+{
+ "actions": [],
+ "autoname": "field:category_name",
+ "creation": "2026-12-12 12:00:00.000000",
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "description": "F12 (D-083): the owner's list of branch expense categories, with his auto-approve limits. Only the designated owner changes it (paris_erp.expenses). An accountant or System Manager may open the form; any save by a non-owner is refused [OWNER_ONLY].",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "category_name",
+  "enabled",
+  "description",
+  "section_owner",
+  "expense_account",
+  "auto_approve_limit",
+  "monthly_auto_cap",
+  "change_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "category_name",
+   "fieldtype": "Data",
+   "label": "Category / البند",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled / مفعل",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description / وصف"
+  },
+  {
+   "fieldname": "section_owner",
+   "fieldtype": "Section Break",
+   "label": "Owner settings / إعدادات المالك"
+  },
+  {
+   "fieldname": "expense_account",
+   "fieldtype": "Link",
+   "label": "Expense account / حساب المصروف",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "The ledger account (Expense) the branch expenses of this category are posted to."
+  },
+  {
+   "fieldname": "auto_approve_limit",
+   "fieldtype": "Currency",
+   "label": "Auto-approve up to / اعتماد تلقائي حتى",
+   "permlevel": 1,
+   "default": "0",
+   "non_negative": 1,
+   "description": "An expense of this category at or below this amount is approved and posted at once; above it the owner approves. 0 = the owner approves every expense."
+  },
+  {
+   "fieldname": "monthly_auto_cap",
+   "fieldtype": "Currency",
+   "label": "Monthly auto-approve cap per branch / حد شهري للاعتماد التلقائي لكل فرع",
+   "permlevel": 1,
+   "default": "0",
+   "non_negative": 1,
+   "description": "Optional: the most that can be auto-approved per branch in a month for this category (so one expense is not split into small ones). 0 = no monthly cap."
+  },
+  {
+   "fieldname": "change_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for this change / سبب التعديل",
+   "description": "Required for every change by the owner; logged with the values before and after."
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Expense Category",
+ "naming_rule": "By fieldname",
+ "sort_field": "category_name",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "category_name",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Accounts User",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  }
+ ]
+}

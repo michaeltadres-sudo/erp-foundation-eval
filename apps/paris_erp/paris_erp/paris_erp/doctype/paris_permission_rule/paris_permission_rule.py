@@ -2,7 +2,7 @@
 
 ONLY the designated owner account creates, changes or deletes a rule (the check sits on the document, so every route is covered); nobody makes a
 rule for himself or for the owner; every change and every refused attempt is a PARIS Audit Log row. A rule is bound to the User record it was
-made for (a renamed or re-created user id never inherits it)."""
+made for (a renamed or re-created user id never inherits it). D-118: a rule naming a branch is set only for a branch the person works in."""
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -10,6 +10,7 @@ from frappe.utils import now_datetime
 
 from paris_erp import audit_log
 from paris_erp.owner import is_owner, same_user
+from paris_erp.permission_rules import works_in_branch
 
 
 def _only_owner(doc, what):
@@ -31,6 +32,12 @@ class PARISPermissionRule(Document):
             frappe.throw(_("[BAD_PAYLOAD] The owner needs no rule, and nobody sets a rule for himself."), frappe.PermissionError)
         if before is not None and (not same_user(before.user, self.user) or before.action != self.action or (before.branch or "") != (self.branch or "")):
             frappe.throw(_("[BAD_PAYLOAD] The person, action and branch of a rule cannot be changed: delete it and make a new one."))
+        if self.branch and not works_in_branch(self.user, self.branch):
+            # D-118 (Michael, 15 Dec): Grant, Ask or Block only for a branch the person works in (the F29 NOT_HIS_BRANCH definition); a rule of a
+            # branch he no longer works in is not changed (it can be deleted). A rule with no branch is unchanged.
+            frappe.throw(_("[NOT_HIS_BRANCH] {0} does not work in {1}: a permission rule is set only for a branch the person works in (D-118). "
+                           "Make the rule without a branch, or change the person's branches first.").format(self.user, self.branch),
+                         frappe.ValidationError)
         if len((self.reason or "").strip()) < 10:
             frappe.throw(_("[BAD_PAYLOAD] Give the reason for this rule (at least 10 characters)."))
         self.action = (self.action or "").strip().upper()
@@ -41,8 +48,9 @@ class PARISPermissionRule(Document):
             self.set_by, self.set_on = frappe.session.user, now_datetime()
         else:
             self.user_creation, self.set_by, self.set_on = before.user_creation, before.set_by, before.set_on
-        dup = frappe.db.get_value(self.doctype, {"user": self.user, "action": self.action, "branch": self.branch or ["is", "not set"],
-                                                 "name": ["!=", self.name or ""]}, "name")
+        from paris_erp import permission_rules
+
+        dup = permission_rules.duplicate_rule(self.user, self.action, self.branch, self.name)      # locked: two saves at once keep one rule (V4)
         if dup:
             frappe.throw(_("[DUPLICATE] {0} already has a rule for this action and branch ({1}): change that one.").format(self.user, dup))
 
