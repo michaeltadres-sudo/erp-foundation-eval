@@ -1,5 +1,42 @@
 # AGENT STATUS (branch paris-f-cash-handover)
 
+## X25 — booking cash handover differences (D-121, fix for RF25 Q1), built by Claude Duet from 4858173
+
+Done
+- Tests first (34a40c7): `tests/paris/test_handover_difference_logic.py` (56 pure / static tests) and an X25 block in
+  `tests/paris/f25_runtime_attacks.py` (`CHECK paris_f25 x25_*`). Red run 49716977172: unit 56 failed, the runtime X25 block did not run
+  (`script_completed=FAIL`, the settings fields did not exist); the old f25 (110) and f25g (87) checks stayed green.
+- Code (3ec5055, 7d6482d): on confirm with a difference, in the same transaction: shortage -> Journal Entry Dr staff-shortage account with the
+  sender as Employee party / Cr branch cash; excess -> Dr branch cash / Cr cash over; linked to the handover (`difference_entry`,
+  `difference_status`, remark). If it cannot be booked (no single Active employee record of the sender in the handover's company, an account
+  not set, ERPNext refused) the confirmation stands, `difference_status = Not Booked` with the reason, logged, owner desk alert.
+  `book_difference` (action HO-BOOK, Accounts Manager by default, never the sender, own branches) books it later. `waive_difference`: owner
+  only (D-036 blind, own session, step-up, no API key), reason, never twice, refused if already deducted; books the shortage to the
+  cash-shortage expense (from the employee, or from the branch cash when it was Not Booked); logged and the sender notified. The new entries
+  are as final as the handover's (ledger guard). F16 link `payroll_deductions`, F17 link `unbooked_differences` (scoped like the handover
+  lists); desk page section فروق التسليم; three owner-only settings (permlevel 1, `HANDOVER_OWNER_FIELDS`, account-type checks).
+- Finding (proven, run 49717929954): an employee record linked by its User field gives the user ERPNext's Employee role, which D-032's
+  sales-screen allow-list refuses. The sender's record is therefore also found by its company email (7d6482d); D-032 not changed; check
+  `x25_d032_employee_user_link_refused_for_a_sales_screen_user` keeps the proof.
+- d025dda: my own new runtime checks commit each confirmed handover before their refusal checks roll back (run 49719115398 lost the
+  shortage handover to a rollback: 13 x25 checks failed for that test reason). No check weakened; none was ever green before.
+- paris-features 49720250215 green on d025dda: f25 207 checks (97 x25) 0 failed 0 tracebacks, f25g 87/87, unit 216 passed.
+- `docs/features/F25.md`: Differences section, settings, permissions, tests, known limits, merge points for F16 / F17.
+
+Left
+- Owner questions (in the X25 report): Employee role on sales screens vs the company-email link; staff employed by another company of the
+  group; HO-BOOK default (Accounts Manager); the staff-shortage account type (follows ERPNext's Party Type Employee, Payable in the standard
+  setup).
+- Owner setup before use: the three X25 accounts in PARIS Settings, and an employee record (company email) for each sender.
+- F16 / F17 are not merged into this branch (established practice: documented merge points, see F25.md); their screens must call the links.
+- Review RX25.
+
+Not tested
+- The desk page section in a browser (static checks only).
+- `waive_difference` / `book_difference` over real HTTP (tested by direct calls as each user; the Administrator route guard by refuse_request).
+- Two waivers at the same moment from two sessions (row lock; tested sequentially).
+- The account type ERPNext gives Party Type Employee on CI is read at run time, but the INFO line is not shown in the CI log.
+
 ## F25 CASH HANDOVER FROM BRANCHES TO THE MAIN TREASURY (D-085), built by Claude Duet from paris-audit d51a473
 
 Done
