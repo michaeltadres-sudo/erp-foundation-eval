@@ -238,3 +238,52 @@ Not proven by these tests (D-106: fake data is not proof of production readiness
 - **Witness**: the smallest VPS available, in a **third** place (another provider or region). It only answers one line a few times a minute.
 - **Expected monthly cost (to be priced at go-live, not a quote)**: standby server roughly the same as the main server (for a pilot, a 2-4 vCPU / 4-8 GB VPS is typically in the range of 10-40 USD/month at European VPS providers); witness 3-6 USD/month; traffic between data centres usually included at this volume. Plus setup time of the programmer and a monthly switch-over drill.
 - **Before go-live**: run the full drill of section 14 once on the real servers with a copy of real data; measure clone time, catch-up time, the time per sale with the real distance, and the switch-over time; enrol the owner's switch-over code on the witness in front of him (`paris_replica.sh witness-enrol`, shown as a QR code once); put the certificate authority's private key offline; decide degrade/strict with Michael (default degrade, D-107).
+
+# B6 (16 Dec 2026): part NET — authenticated witness, a watchdog that fails closed, every database link encrypted (RB4 F2, F3, F8, F11; RB3 m1)
+
+Study / test build (D-106): fake data, fake keys, test stack only. Tests were committed red first (f82e20c), then the code.
+
+## B6.1 The witness only listens to enrolled keys (RB4 F3)
+- **Every message is signed.** A request is `V1 <sender> <time> <nonce> <command...> <HMAC-SHA256>` with the sender's own enrolled key (32 random bytes, file mode 0600). Each database host has its own node key (`/etc/mysql/paris-wit.key`); the switch-over tool has an operator key. **No key or code ever goes over the wire** (only the HMAC), so the witness link needs no TLS: an eavesdropper learns nothing it can reuse. The owner's 6-digit code travels only as an HMAC proof bound to the request's nonce.
+- The witness refuses: an unsigned or forged message, a tampered one, an unknown sender, a replayed nonce (also after a witness restart: nonces are kept), a message more than 60 s off its clock; a node renewing another node's lease; a node asking to promote (operator key only); a target that is not enrolled.
+- **Its answers are signed too** (`A1 <the request's nonce> <answer> <HMAC>`). The watchdog and the tool ignore an answer that is not signed for their own request, so an on-path attacker cannot hand a cut-off primary a forged "OK, keep writing".
+- **Wrong codes lock promotion**: 5 wrong switch-over codes within 10 minutes lock PROMOTE (even the right code is refused) for 10 minutes (test stack: 60 s), the lock survives a witness restart, and the witness prints one alert line (`ALERT witness: promotion locked ...`) without any code.
+- The lease is measured on a monotonic clock (a wall-clock jump cannot stretch it); after a witness restart the lease starts again in full.
+- Enrolment (production): on the witness host `paris_replica.sh witness-key <state dir> db1 node` (and `db2 node`, `op operator`), copy each key over a secure channel to its one host only, restart the witness. Keys are never printed.
+
+## B6.2 The watchdog fails closed and is watched (RB4 F2)
+- An **unknown** read-only state (its database login fails) is no longer taken as "already read-only": the watchdog keeps renewing, and if the witness is lost it still fences, through its own login, then the local socket as root (unix_socket; in the official MariaDB container image root has a password only, so there the container's own root password from its environment is used), reads the state up to 3 times before calling it unknown, and as a last resort stops the database server (`PARIS_WD_STOP_LAST_RESORT`, default on; it boots read-only). Found in CI (run 49693935058): with a socket fallback that could not log in, one failed read through the watchdog's own login stopped a healthy standby; fixed in 3d4d9bd. Whether the last resort stays on in production is a question for Michael.
+- Every database query and witness call has a timeout; time is measured on the monotonic clock (`/proc/uptime`).
+- Its own login `paris_wd@localhost` (password only, not binary-logged, per host): `SELECT, INSERT, DELETE, CREATE ON paris_ha.*` and `READ_ONLY ADMIN, CONNECTION ADMIN, BINLOG ADMIN, PROCESS ON *.*`; option file `/etc/mysql/paris-wd.cnf` (0600).
+- **Heartbeat**: each round writes `paris_watchdog.hb` and, on the writable primary, the row `paris_ha.watchdog` (not binary-logged). The app's monitor reads its age with the monitoring login (`GRANT SELECT ON paris_ha.* TO paris_mon`) and raises **`watchdog_silent`** after 30 s (owner alerted; not a "not protected" state: sales are still on the standby).
+- **Restarted when it dies**: in the test stack a supervisor loop restarts it; in production run it as a systemd service:
+  ```
+  [Unit]
+  Description=PARIS database watchdog
+  After=mariadb.service
+  [Service]
+  Environment=PARIS_WD_DEFAULTS=/etc/mysql/paris-wd.cnf
+  ExecStart=/opt/paris/scripts/paris_watchdog.sh db1 <witness host> 7070
+  Restart=always
+  RestartSec=1
+  [Install]
+  WantedBy=multi-user.target
+  ```
+
+## B6.3 Every database link is encrypted (RB4 F8, RB3 m1)
+- Both servers run with `require_secure_transport = ON`: **the server itself refuses** any plain TCP login (the local socket stays allowed for the watchdog and the admin).
+- The application (Frappe) uses TLS and verifies the server certificate: `bench set-config -g db_ssl_ca <CA file>` and `-g -p db_ssl_check_hostname True`. The app's monitoring login (`replica.py`), the binary-log reader (`binlog.py`: connection, base dump, segment copy and continuous stream) use the same CA through `replica_logic.client_tls` (with no CA they still encrypt, without verification; never plain).
+- Replication: `REQUIRE SSL` login and verified certificate (B4), now also proven by a real plain attempt from the standby that the server refuses (the F11 check keeps its name; its reason is recorded in the test).
+- Host mode: every `mariadb` / `mariadb-dump` call of `paris_replica.sh` (status, clone, rebuild dumps) adds `--ssl --ssl-verify-server-cert`. Certificates now pass strict X.509 checks (CA key usage, key identifiers).
+- Test stack only: at the end of the B4 drill `require_secure_transport` is switched OFF again so that later test scripts (whose plain `bench backup` calls are Frappe's own) keep working. In production it stays ON; Frappe's own `bench backup` / `bench mariadb` then need a client option file with `ssl-ca` on the application server (see "not tested").
+
+## B6.4 Checks (CI, `tests/paris/b4_runtime_attacks.py`, `b3_runtime_attacks.py`) and unit tests (`tests/paris/test_b4_replica.py`)
+Witness: `witness_refuses_{plain_renew, plain_promote, forged_renew, forged_promote, tampered_promote, unknown_sender, replay, cross_renew, node_promote, unknown_node}`, positive control `witness_positive_control_signed_renew_by_the_primary_works`, `witness_state_unchanged_by_the_refused_messages`, `witness_five_wrong_codes_are_refused`, `witness_locks_promotion_after_five_wrong_codes_even_the_right_code_is_refused`, `witness_lock_is_alerted_in_its_log_without_any_code`, `witness_lock_survives_a_witness_restart`, `witness_lock_ends_after_its_time`, `witness_after_the_lock_a_signed_promote_is_judged_again_not_locked`, `forged_witness_answers_are_ignored_the_primary_fences_itself_before_the_lease_ends` (+ sales refused, standby promoted, rebuilt).
+Watchdog: `watchdog_runs_under_a_supervisor_with_a_fresh_heartbeat`, `killed_watchdog_is_restarted_by_its_supervisor`, `stopped_watchdog_is_noticed_by_the_monitor_and_the_owner_alerted`, `restarted_watchdog_clears_the_problem`, `watchdog_login_broken_witness_reachable_the_primary_keeps_its_lease_and_stays_writable` (positive control), `watchdog_login_broken_and_witness_cut_the_primary_still_fences_itself_before_the_lease_ends` (measured from the cut), `watchdog_login_broken_the_fenced_primary_refuses_sales`.
+TLS: `both_database_servers_require_secure_transport`, `application_connection_uses_tls_with_the_server_certificate_verified`, `{application_login, monitoring_login, monitoring_login_on_the_standby, admin_login, binlog_reader_login_on_the_standby}_plain_connection_REFUSED_by_the_server_tls_works`, `app_monitor_connection_to_the_standby_uses_tls`, `replication_login_REQUIRES_tls_a_plain_connection_is_refused_by_the_server`, `binlog_reader_connection_and_binlog_copy_use_tls_verified_plain_copy_refused`, `stream_login_file_asks_for_tls_a_login_that_requires_tls_streams_and_a_plain_stream_is_refused` (b3).
+
+## B6.5 Not tested / open
+- Host (production) mode of `paris_replica.sh`, the systemd unit, and the watchdog's last resort (stopping the server) are not run in CI (the test stack fences through the login or the socket).
+- Production handling of the CA private key and the witness keys (where kept, who holds a copy, rotation) is a decision for Michael and the programmer; keys are never printed by the scripts.
+- Frappe's own `bench backup` / `bench mariadb` with `require_secure_transport = ON` need a client option file with `ssl-ca` on the application server; not exercised (the B1 runtime suite runs before the servers require TLS).
+- The witness's alert line is printed in its log; sending it to the owner out of band is part ALERT (not this part).
