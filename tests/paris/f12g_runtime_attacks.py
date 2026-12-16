@@ -523,6 +523,12 @@ def _main(U, OW, wa, wb, cust, CASH_A, EXP1, had_owner, left, rules):
     check("c2_http_pointer_row_to_his_own_file_positive_control", own_pointer_insert)
     check("c2_http_manager_b_lists_his_receipt_positive_control", lambda: shown(MB.get("/api/resource/File", fields=["name", "file_url"],
                                                                                          filters=[["file_url", "=", R_B], ["attached_to_name", "=", EB]]), [T]))
+    # changed (INT-H2, D-072): the three forged pointer rows above (made by db_insert, outside every route) were left on the site; the case_variant one
+    # points at a path that never had bytes (a case-sensitive disk), so every later restore check (h2 `files` check, paris-integ runs 49840846835 /
+    # 49908636778) counted a File row without bytes live. The checks above are unchanged; the fixture now removes its own forged rows (database only:
+    # no Frappe hook runs, the real receipt R_B and its bytes are untouched).
+    frappe.db.delete("File", {"name": ["in", names]})
+    fresh()
 
     # ---------------------------------------------------------------- claim 3: D-097 grants to a person without the expense roles (a cashier)
     C = Web(U["cashier"])

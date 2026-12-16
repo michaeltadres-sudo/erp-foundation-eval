@@ -515,9 +515,19 @@ def run():
                             f"by {d.get('owner')} at {d.get('creation')} size {d.get('file_size')} in-base {rel_ in BASE_RELS} in-batch {rel_ in synced}")
             never = all(FL.rel_of_url(r[1]) not in BASE_RELS and FL.rel_of_url(r[1]) not in synced for r in lm)
             blamed = [r[0] for r in lm if fc_["result"] == "FAIL" and r[0] in fc_["bad"]]
-            return (never and not blamed and fc_.get("missing_live_too") == len(lm),
+            # positive control: a File row with no bytes anywhere, put into the RESTORED database only (never the live one), is reported live-missing (WARN), not lost
+            ghost = "inth2ghost" + TAG
+            B3._qdb(rdb, "insert into `tabFile` (name, file_name, file_url, file_size, is_private, is_folder, creation, modified) values (%s, %s, %s, 10, 1, 0, now(), now())",
+                    (ghost, ghost + ".txt", f"/private/files/{ghost}.txt"))
+            try:
+                fg = B3.files_check(rdb, site_dir, live)
+            finally:
+                B3._qdb(rdb, "delete from `tabFile` where name = %s", (ghost,))
+            ctl = fg["result"] == "WARN" and ghost in fg["bad"] and fg.get("missing_live_too") == len(lm) + 1
+            return (never and not blamed and fc_.get("missing_live_too") == len(lm) and ctl,
                     f"{len(lm)} File rows without bytes on the live site (base at {base1.get('at')}, files from {base1.get('files_from')}); counted live-missing "
-                    f"{fc_.get('missing_live_too')}, blamed on the restore {blamed}: " + " | ".join(info[:6]))
+                    f"{fc_.get('missing_live_too')}, blamed on the restore {blamed}; control row with no bytes: {fg['result']} live-missing {fg.get('missing_live_too')}: "
+                    + " | ".join(info[:6]))
         check("file_rows_with_no_bytes_on_the_live_site_are_listed_as_live_missing_never_as_a_restore_loss", live_missing, limit=1800)
         check("live_site_and_its_files_untouched_by_the_restore",
               lambda: (os.path.exists(live_path) and sha(open(live_path, "rb").read()) == sha(ref) and site != frappe.local.site and rdb != db, site))

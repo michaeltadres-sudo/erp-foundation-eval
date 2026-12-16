@@ -394,9 +394,16 @@ def run():
     check("statement_file_delete_refused", lambda: refused(lambda: frappe.delete_doc("File", xdoc.name, ignore_permissions=True), "BANK_FILE_PRIVATE"))
     xpath = frappe.get_doc("File", xdoc.name).get_full_path()
     kept = os.path.exists(xpath)
+    xbytes = open(xpath, "rb").read() if kept else None          # INT-H2: the throwaway file's own bytes, put back below
     frappe.db.commit()      # a delete of the bytes queued for after the commit survives a rollback to a savepoint (console only)
     print(f"CHECK {SYS} statement_file_bytes_after_a_refused_server_delete_info=PASS bytes_kept={int(kept)} after_commit={int(os.path.exists(xpath))}",
           flush=True)
+    # changed (INT-H2, D-072): the commit above runs Frappe's after-commit delete of the bytes, so the throwaway statement's File row was left with no
+    # bytes on the site; every later restore check (h2 `files` check, paris-integ runs 49840846835 / 49908636778) then counted it as a File row whose bytes
+    # are missing live. The info line above still records what Frappe did; the fixture now puts the exact bytes back, so it leaves no byte-less row.
+    if xbytes is not None and not os.path.exists(xpath):
+        with open(xpath, "wb") as fh:
+            fh.write(xbytes)
     for who in ("acc", "owner"):
         user = U["acc"] if who == "acc" else OWNER
         for label, path, fd, method in (("client_delete", "/api/method/frappe.client.delete", {"doctype": "File", "name": fdoc.name}, "POST"),
