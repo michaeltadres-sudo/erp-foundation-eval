@@ -753,3 +753,9 @@ auth_hooks.append("paris_erp.attendance.after_auth")
 # D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+# F33 (D-086): monthly branch ranking (branch_rank.py): a read-only whitelisted call (D-097 RANK-VIEW-ALL owner only by default, RANK-VIEW-OWN
+# a branch manager's own card, MARGIN-VIEW for the margin; branch isolation and D-036 fixed); the 1st of each month 08:00 the owner's alert
+# (no figure, WhatsApp queued Pending).
+scheduler_events["cron"].setdefault("0 8 1 * *", []).append("paris_erp.branch_rank.scheduled_monthly")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
