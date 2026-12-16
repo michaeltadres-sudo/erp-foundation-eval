@@ -9,9 +9,16 @@ D-097 Grant / Ask / Block rules by the owner only); no cost / price / margin in 
 Fable review (11 Dec): a separate group in W3 for a customer return, a cancelled invoice, a delivery note, a stock reconciliation, a stock-out
 per model, a same-day stock-out, the Item Group tree, paging, disabled items, list / dict arguments, the pending POS read; a Grant for a
 branch that is not his; D-036 Grants to Administrator / a non-accountant System Manager; the settings step-up and an impersonated owner.
+T23 (paris-integ, Claude round 3, 16 Dec): the approval WITH D-075 installed, end to end (the t23_ checks, at the end of the run so that no
+earlier check sees their data): a receipt landed in a BRANCH, split and approved by the owner, makes the D-075 drafts (items, sizes, quantities,
+source and target as planned); nothing moves before the sending keeper submits, then the stock moves as planned and the receiving branch
+confirms; another branch's manager (also with the owner's Grant), the receipt branch's manager and keeper are refused; a plan_hash of a plan that
+changed after it was shown, and a forged one, are refused; a second approval (same hash, fresh hash, after the submit, two at the same moment
+on two connections) makes no second set; a chain-wide stock grant holder may approve. Nothing above was changed for T23 (only added).
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import secrets
+import threading
 
 import frappe
 import frappe.client  # noqa: F401
@@ -379,6 +386,7 @@ def _run(Z, OW, rules):
     # paris-lab merge (D-072 reason): on the merged site D-075 IS installed. Without it the approval is refused NOT_AVAILABLE (as before); with it,
     # this test's receipt lands in a warehouse that is not a branch, so D-075's source rule refuses it (SZC_SOURCE). Either way nothing moves
     # (checked below, unchanged). The approval that really makes D-075 drafts is not covered here: task T23 (Duet).
+    # T23 (16 Dec): it is now covered by the t23_ checks at the end of the run (a receipt landed in a branch); the lines above are unchanged.
     has_d075 = Z._draft_maker() is not None
     check("d075_state_known", lambda: (True, f"D-075 installed: {has_d075}"))
     se_before = frappe.db.count("Stock Entry")
@@ -632,6 +640,263 @@ def _run(Z, OW, rules):
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         frappe.db.commit()
+
+    # ---------------------------------------------------------------- T23 (paris-integ, Claude round 3): the approval WITH D-075 installed
+    t23(Z, OW, rules, {"W1": W1, "W2": W2, "W3": W3, "I": I, "sup": sup, "season": season, "U": U, "OWNER": OW.owner_account() or "Administrator",
+                       "has_d075": has_d075})
+
+
+# ==================================================================== T23: a split of a receipt landed in a BRANCH, approved with D-075 installed
+def t23_receipt(sup, wh, lines, season):
+    pr = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": sup, "company": COMPANY, "set_warehouse": wh, "set_posting_time": 1,
+                         "posting_date": str(getdate(nowdate())), "items": [{"item_code": i, "qty": q, "rate": 50, "price_list_rate": 50, "warehouse": wh,
+                                                                             "paris_season": season} for i, q in lines]})
+    pr.insert(ignore_permissions=True)
+    pr.submit()
+    return pr.name
+
+
+def t23_drafts(pr):
+    """The Stock Entries an approval of this receipt made (run_approval writes the receipt's name in their remarks)."""
+    return sorted(frappe.get_all("Stock Entry", filters={"remarks": ["like", f"%split (F23) of {pr} approved%"]}, pluck="name"))
+
+
+def t23_approvals(pr):
+    return frappe.db.count("PARIS Audit Log", {"event": "size_split_approved", "reference_doctype": "Purchase Receipt", "reference_name": pr})
+
+
+def t23_stock(items, whs):
+    bins = {(i, w): flt(frappe.db.get_value("Bin", {"item_code": i, "warehouse": w}, "actual_qty")) for i in items for w in whs}
+    sle = frappe.db.count("Stock Ledger Entry", {"item_code": ["in", sorted(items)], "is_cancelled": 0})
+    return bins, sle
+
+
+def t23_rows(names):
+    out = []
+    for n in names:
+        out += [(r.item_code, r.s_warehouse, r.t_warehouse, flt(r.qty)) for r in
+                frappe.get_all("Stock Entry Detail", filters={"parent": n, "parenttype": "Stock Entry"}, fields=["item_code", "s_warehouse", "t_warehouse", "qty"])]
+    return sorted(out)
+
+
+def t23_planned(plan):
+    return sorted((it["item_code"], t["from"], t["to"], flt(it["qty"])) for t in plan["transfers"] for it in t["items"])
+
+
+def t23_submit(user, name):
+    def go():
+        frappe.get_doc("Stock Entry", name).submit()
+    return as_user(user, go)
+
+
+def t23(Z, OW, rules, X):
+    """Task T23: the F23 approval of a split of a receipt that landed in a BRANCH makes the D-075 drafts (items, sizes, quantities, source and
+    target as planned); nothing moves before the sending branch's keeper submits; after his submit the stock moves as planned; another branch's
+    manager (also with the owner's SZC-APPROVE Grant) and the receipt branch's own manager are refused and nothing is made; a plan that changed
+    after it was shown (its plan_hash) and a forged hash are refused and nothing is made; a second approval (the same hash, a fresh hash, after
+    the submit, two at the same moment) makes no second set of drafts; a holder of the chain-wide stock grant (D-075 part 2) may approve.
+    Every refusal has its positive control (the owner's, then the holder's approval)."""
+    W1, W2, W3, I, U, OWNER = X["W1"], X["W2"], X["W3"], X["I"], X["U"], X["OWNER"]
+    items, whs = sorted(I.values()), [W1, W2, W3]
+    frappe.set_user("Administrator")
+    check("t23_d075_installed_on_this_site", lambda: (X["has_d075"], f"make_draft_transfer present: {X['has_d075']}"))
+    # keepers (D-075): W1 sends, W2 receives; a W3 keeper holding the owner's chain-wide stock grant (D-075 part 2)
+    K = {"k1": make_user("t23k1", ["PARIS Stock Keeper"]), "k2": make_user("t23k2", ["PARIS Stock Keeper"]), "hold": make_user("t23hold", ["PARIS Stock Keeper"])}
+    for user, wh in ((K["k1"], W1), (K["k2"], W2), (K["hold"], W3)):
+        as_user(OWNER, lambda user=user, wh=wh: frappe.get_doc({"doctype": "PARIS Stock Keeper", "user": user, "warehouse": wh}).insert(ignore_permissions=True))
+    as_user(OWNER, lambda: frappe.get_doc({"doctype": "PARIS Stock Chain Grant", "user": K["hold"], "duration": "No end date",
+                                           "reason": f"TEST F23 T23 chain-wide stock for the run {TAG}"}).insert(ignore_permissions=True))
+    # the receipt lands in the BRANCH W1 (not a central warehouse): S, M and L of the model, enough for W2 to get a share of each size
+    PRB = t23_receipt(X["sup"], W1, [(I["SBLK"], 9), (I["MBLK"], 22), (I["LBLK"], 10)], X["season"])
+    frappe.db.commit()
+    _info(f"T23 receipt {PRB} into branch {W1}; keepers {K['k1']} (W1) {K['k2']} (W2) {K['hold']} (W3, chain grant)")
+    sp = as_user(OWNER, lambda: Z.get_split(PRB))
+    plan, hb = sp["plan"], sp["plan_hash"]
+    size_of = {ln["item_code"]: ln["size"] for ln in plan["lines"]}
+    _info(f"T23 plan transfers {[(t['from'][-12:], t['to'][-12:], [(size_of.get(i['item_code']), i['qty']) for i in t['items']]) for t in plan['transfers']]}")
+
+    def plan_ok():
+        ts = plan["transfers"]
+        sizes = {size_of.get(it["item_code"]) for t in ts for it in t["items"]}
+        ok = (bool(ts) and all(t["from"] == W1 and t["source_is_branch"] is True and t["to"] in (W2, W3) for t in ts)
+              and "SZC_SOURCE_NOT_BRANCH" not in plan.get("notes", []) and len(sizes) >= 2 and sp.get("approval_available") is True)
+        return ok, f"transfers {len(ts)} sizes {sorted(sizes)} notes {plan.get('notes')}"
+    check("t23_split_of_a_branch_receipt_leaves_the_branch_in_several_sizes", plan_ok)
+    check("t23_split_keeps_the_receipt_branch_share", lambda: (all(ln["alloc"].get(W1, 0) + sum(n for b, n in ln["alloc"].items() if b != W1) + ln["kept"]
+                                                                   == ln["qty"] for ln in plan["lines"])
+                                                               and t23_planned(plan) == sorted((ln["item_code"], W1, b, flt(n)) for ln in plan["lines"]
+                                                                                              for b, n in ln["alloc"].items() if b != W1), ""))
+    se0 = frappe.db.count("Stock Entry")
+    st0 = t23_stock(items, whs)
+
+    def nothing_made(tag=""):
+        return (frappe.db.count("Stock Entry") == se0 and not t23_drafts(PRB) and t23_approvals(PRB) == 0 and t23_stock(items, whs) == st0,
+                f"{tag} SE {frappe.db.count('Stock Entry')}/{se0} drafts {t23_drafts(PRB)} approvals {t23_approvals(PRB)}")
+
+    # ---------------------------------------------------------------- who: another branch's manager, the receipt branch's manager
+    check("t23_other_branch_manager_refused", lambda: as_user(U["mgr2"], lambda: refused(lambda: Z.approve_split(PRB, hb), "NOT_ALLOWED")))
+    frappe.db.rollback()
+    check("t23_other_branch_manager_made_nothing", lambda: nothing_made("mgr2"))
+    rg = rule(OWNER, U["mgr2"], "SZC-APPROVE", "Grant")
+    rules.append(rg)
+    check("t23_other_branch_manager_with_owner_grant_still_refused", lambda: as_user(U["mgr2"], lambda: refused(lambda: Z.approve_split(PRB, hb), "NOT_ALLOWED")))
+    frappe.db.rollback()
+    drop_rule(OWNER, rg)
+    rules.remove(rg)
+    check("t23_receipt_branch_manager_refused_chain_only", lambda: as_user(U["mgr1"], lambda: refused(lambda: Z.approve_split(PRB, hb), "NOT_ALLOWED")))
+    frappe.db.rollback()
+    check("t23_keeper_of_the_receipt_branch_refused", lambda: as_user(K["k1"], lambda: refused(lambda: Z.approve_split(PRB, hb), "NOT_ALLOWED")))
+    frappe.db.rollback()
+    check("t23_refusals_made_nothing", lambda: nothing_made("managers/keeper"))
+
+    # ---------------------------------------------------------------- plan_hash: the plan changed after it was shown; a forged hash
+    frappe.db.set_single_value("PARIS Settings", "szc_excluded_branches", W2, update_modified=False)
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    try:
+        h_changed = as_user(OWNER, lambda: Z.get_split(PRB))["plan_hash"]
+        check("t23_plan_changed_positive_control", lambda: (h_changed != hb, "the hash moved with the plan"))
+        check("t23_stale_plan_hash_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PRB, hb)), "SZC_STALE"))
+        frappe.db.rollback()
+    finally:
+        frappe.db.set_single_value("PARIS Settings", "szc_excluded_branches", "", update_modified=False)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+    check("t23_stale_plan_hash_made_nothing", lambda: nothing_made("stale"))
+    check("t23_forged_plan_hash_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PRB, "0" * 64)), "SZC_STALE"))
+    frappe.db.rollback()
+    check("t23_forged_plan_hash_made_nothing", lambda: nothing_made("forged"))
+    check("t23_same_plan_same_hash_again", lambda: (as_user(OWNER, lambda: Z.get_split(PRB))["plan_hash"] == hb, "restored settings give the shown plan"))
+
+    # ---------------------------------------------------------------- the owner approves the plan he saw (positive control of every refusal above)
+    res = as_user(OWNER, lambda: Z.approve_split(PRB, hb, note=f"TEST F23 T23 approval {TAG}"))
+    frappe.db.commit()
+    drafts = t23_drafts(PRB)
+    _info(f"T23 approval {res.get('approved')} drafts {drafts}")
+    check("t23_owner_approval_makes_one_draft_per_branch", lambda: (len(drafts) == len(plan["transfers"]) == len(res["transfers"])
+                                                                    and sorted(t["stock_entry"] for t in res["transfers"]) == drafts, str(drafts)))
+
+    def drafts_match():
+        got, want = t23_rows(drafts), t23_planned(plan)
+        heads = [frappe.db.get_value("Stock Entry", n, ["docstatus", "purpose", "from_warehouse", "to_warehouse"], as_dict=True) for n in drafts]
+        ok = (got == want and all(h.docstatus == 0 and h.purpose == "Material Transfer" and h.from_warehouse == W1 and h.to_warehouse in (W2, W3)
+                                  for h in heads))
+        return ok, f"got {[(r[0][-14:], r[2][-12:], r[3]) for r in got]} want {[(r[0][-14:], r[2][-12:], r[3]) for r in want]}"
+    check("t23_drafts_have_the_planned_items_qtys_source_target", drafts_match)
+
+    def sizes_match():
+        by = {}
+        for it, _s, tgt, q in t23_rows(drafts):
+            by[(size_of.get(it), tgt)] = by.get((size_of.get(it), tgt), 0) + q
+        want = {}
+        for ln in plan["lines"]:
+            for b, n in ln["alloc"].items():
+                if b != W1:
+                    want[(ln["size"], b)] = want.get((ln["size"], b), 0) + n
+        return by == want and len({k[0] for k in by}) >= 2, f"{sorted(by.items())}"
+    check("t23_drafts_carry_each_size_share_of_the_plan", sizes_match)
+    check("t23_approval_logged_once", lambda: (t23_approvals(PRB) == 1, str(t23_approvals(PRB))))
+    check("t23_no_cost_or_price_in_the_approval", lambda: (not money_keys(res), str(money_keys(res))))
+    check("t23_drafts_not_pending_before_submit", lambda: (all(not frappe.db.get_value("Stock Entry", n, "paris_receipt_status") for n in drafts), ""))
+    check("t23_nothing_moves_before_the_sender_submits", lambda: (t23_stock(items, whs) == st0, f"{t23_stock(items, whs)[1]} vs {st0[1]} ledger rows"))
+
+    # ---------------------------------------------------------------- a second approval makes no second set of drafts
+    check("t23_second_approval_same_hash_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PRB, hb)), "SZC_DONE"))
+    frappe.db.rollback()
+    check("t23_second_approval_fresh_hash_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PRB, Z.get_split(PRB)["plan_hash"])), "SZC_DONE"))
+    frappe.db.rollback()
+    check("t23_second_approval_made_no_second_set", lambda: (t23_drafts(PRB) == drafts and t23_approvals(PRB) == 1, str(t23_drafts(PRB))))
+
+    # ---------------------------------------------------------------- D-075: only the SENDING keeper submits; then the stock moves as planned
+    w2_draft = [n for n in drafts if frappe.db.get_value("Stock Entry", n, "to_warehouse") == W2]
+    check("t23_receiving_keeper_cannot_submit", lambda: (bool(w2_draft), "no draft to W2") if not w2_draft else refused(lambda: t23_submit(K["k2"], w2_draft[0])))
+    frappe.db.rollback()
+    check("t23_receipt_branch_manager_cannot_submit", lambda: refused(lambda: t23_submit(U["mgr1"], drafts[0])))
+    frappe.db.rollback()
+    check("t23_refused_submits_moved_nothing", lambda: (t23_stock(items, whs) == st0 and all(frappe.db.get_value("Stock Entry", n, "docstatus") == 0 for n in drafts), ""))
+
+    def sender_submits():
+        for n in drafts:
+            t23_submit(K["k1"], n)
+        frappe.db.commit()
+        st = [frappe.db.get_value("Stock Entry", n, ["docstatus", "paris_receipt_status"]) for n in drafts]
+        return all(tuple(x) == (1, "Pending") for x in st), str(st)
+    check("t23_sending_keeper_submits_and_receipt_is_pending", sender_submits)
+
+    def moved_as_planned():
+        bins, sle = t23_stock(items, whs)
+        want = dict(st0[0])
+        rows = t23_planned(plan)
+        for it, src, tgt, q in rows:
+            want[(it, src)] -= q
+            want[(it, tgt)] += q
+        return bins == want and sle == st0[1] + 2 * len(rows), f"{[(k[0][-14:], k[1][-12:], v) for k, v in sorted(bins.items()) if v != st0[0][k]]} sle {sle - st0[1]}"
+    check("t23_stock_moves_as_planned_after_the_submit", moved_as_planned)
+
+    def receiver_confirms():
+        from paris_erp import stock_transfer
+        if not w2_draft:
+            return False, "no draft to W2"
+        r = as_user(U["mgr2"], lambda: stock_transfer.confirm_receipt(w2_draft[0]))
+        frappe.db.commit()
+        return r["status"] == "Received", str(r)[:200]
+    check("t23_receiving_branch_confirms", receiver_confirms)
+    check("t23_approval_after_the_submit_still_refused", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PRB, Z.get_split(PRB)["plan_hash"])), "SZC_DONE"))
+    frappe.db.rollback()
+    check("t23_no_new_drafts_after_the_submit", lambda: (t23_drafts(PRB) == drafts and t23_approvals(PRB) == 1, str(t23_drafts(PRB))))
+
+    # ---------------------------------------------------------------- two approvals of one receipt at the same moment (two connections)
+    PRC = t23_receipt(X["sup"], W1, [(I["SBLK"], 9), (I["MBLK"], 22), (I["LBLK"], 10)], X["season"])
+    frappe.db.commit()
+    spc = as_user(OWNER, lambda: Z.get_split(PRC))
+    frappe.db.commit()
+    site, sites_path = frappe.local.site, frappe.local.sites_path
+    gate, res2 = threading.Barrier(2), [None, None]
+
+    def go(k):
+        frappe.init(site=site, sites_path=sites_path)
+        frappe.connect()
+        try:
+            from paris_erp import size_curve as Zt
+            frappe.set_user(OWNER)
+            frappe.db.sql("select count(*) from `tabPARIS Audit Log` where event = 'size_split_approved'")    # read before the race, as a request does
+            gate.wait(60)
+            r = Zt.approve_split(PRC, spc["plan_hash"])
+            frappe.db.commit()
+            res2[k] = ("ok", len(r["transfers"]))
+        except Exception as e:  # noqa: BLE001
+            try:
+                frappe.db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            res2[k] = ("refused", _err(e)[:200])
+        finally:
+            frappe.destroy()
+    ts = [threading.Thread(target=go, args=(k,)) for k in (0, 1)]
+    [t.start() for t in ts]
+    [t.join(240) for t in ts]
+    frappe.db.commit()          # a fresh snapshot for the main connection
+
+    def one_set():
+        oks = [x for x in res2 if x and x[0] == "ok"]
+        dc = t23_drafts(PRC)
+        return (len(oks) == 1 and t23_approvals(PRC) == 1 and len(dc) == len(spc["plan"]["transfers"]) and t23_rows(dc) == t23_planned(spc["plan"]),
+                f"results {res2} drafts {len(dc)} approvals {t23_approvals(PRC)}")
+    check("t23_two_approvals_at_once_make_one_set", one_set)
+
+    # ---------------------------------------------------------------- an allowed approver other than the owner: the chain-wide stock grant holder
+    PRD = t23_receipt(X["sup"], W1, [(I["SBLK"], 9), (I["LBLK"], 10)], X["season"])
+    frappe.db.commit()
+    spd = as_user(K["hold"], lambda: Z.get_split(PRD))
+
+    def holder_approves():
+        r = as_user(K["hold"], lambda: Z.approve_split(PRD, spd["plan_hash"]))
+        frappe.db.commit()
+        dd = t23_drafts(PRD)
+        return (len(dd) == len(spd["plan"]["transfers"]) == len(r["transfers"]) and t23_rows(dd) == t23_planned(spd["plan"])
+                and all(frappe.db.get_value("Stock Entry", n, "docstatus") == 0 for n in dd)), str(dd)
+    check("t23_chain_grant_holder_approval_makes_the_drafts", holder_approves)
+    check("t23_holder_cannot_submit_another_branch_transfer", lambda: refused(lambda: t23_submit(K["hold"], t23_drafts(PRD)[0])) if t23_drafts(PRD) else (False, "no draft"))
+    frappe.db.rollback()
 
 
 try:
