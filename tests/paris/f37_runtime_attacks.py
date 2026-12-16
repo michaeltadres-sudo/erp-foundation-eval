@@ -15,6 +15,7 @@ import secrets
 import uuid
 
 import frappe
+import requests
 from frappe.utils import flt, now_datetime, nowdate
 
 SYS = "paris_f37"
@@ -601,11 +602,423 @@ def _run(rules):
     _info(f"spread sale {SPREAD} return {rr['return_invoice']} approval {Q}; started {T0}")
 
 
+# ====================================================================================================================================
+# F37b (owner decision D-120): discount caps for Sales Invoices made OUTSIDE the cashier API (desk, REST, back office, wholesale), per person
+# through D-097 (DISC-BO-GIVE Grant within caps / Ask / Block; DISC-BO-APPROVE owner only unless granted) and the owner's PARIS Discount Cap
+# rows (person beats role). Above the cap the invoice is not submitted without an approval with a reason (request -> owner / granted approver
+# decides -> the same requester submits the SAME invoice content). REAL HTTP: each test user logs in with his password at /api/method/login on
+# the site's own gunicorn (127.0.0.1:8000, else backend:8000 / frontend:8080) and uses the desk save (savedocs), REST insert with docstatus 1,
+# frappe.client.submit and REST PUT, so every route guard, hook and permission of a real request runs. An owner is designated for this block
+# (a TEST System Manager) when the site has none, and the designation is removed again at the end.
+
+BO = "paris_f37b"
+BO_PW = {}
+
+
+def _bo_out(name, ok, detail=""):
+    print(f"CHECK {BO} {name}={'PASS' if ok else 'FAIL'} {detail}".rstrip(), flush=True)
+
+
+def bo_check(name, fn):
+    try:
+        frappe.db.rollback()        # a fresh snapshot: the HTTP requests commit in other processes
+        r = fn()
+        ok, detail = (r if isinstance(r, tuple) else (r, ""))
+        _bo_out(name, bool(ok), detail)
+        return bool(ok)
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _bo_out(name, False, _err(e))
+        return False
+
+
+def bo_user(key, roles):
+    email = f"f37b.{key}.{TAG}@example.com"
+    BO_PW[email] = "T-" + secrets.token_hex(10) + "-Aa9!"
+    u = frappe.get_doc({"doctype": "User", "email": email, "first_name": f"F37B {key}", "send_welcome_email": 0, "new_password": BO_PW[email],
+                        "simultaneous_sessions": 10})
+    for r in roles:
+        u.append("roles", {"role": r})
+    u.insert(ignore_permissions=True)
+    return email
+
+
+def _find_base():
+    hdr = {"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site}
+    for b in ("http://127.0.0.1:8000", "http://backend:8000", "http://frontend:8080", "http://localhost:8080"):
+        try:
+            r = requests.get(b + "/api/method/ping", headers=hdr, timeout=15)
+            if r.status_code == 200 and "pong" in r.text:
+                return b
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+class Web:
+    """One browser-like HTTP session of a user, logged in with his password at /api/method/login (no desk page, so no CSRF token)."""
+
+    def __init__(self, base, user):
+        self.base, self.user = base, user
+        self.s = requests.Session()
+        self.s.headers.update({"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site, "Accept": "application/json"})
+        r = self.s.post(base + "/api/method/login", data={"usr": user, "pwd": BO_PW[user]}, timeout=60)
+        self.login = r.status_code
+
+    def method(self, name, **data):
+        return self.s.post(self.base + "/api/method/" + name, data={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in data.items()},
+                           timeout=180)
+
+    def insert(self, doc):
+        return self.s.post(self.base + "/api/resource/Sales Invoice", json=doc, timeout=180)
+
+    def get(self, name):
+        return self.s.get(self.base + "/api/resource/Sales Invoice/" + name, timeout=90)
+
+    def put(self, name, data):
+        return self.s.put(self.base + "/api/resource/Sales Invoice/" + name, json=data, timeout=180)
+
+    def desk_submit(self, name):
+        """What the desk form's Submit button sends: the whole document to frappe.desk.form.save.savedocs."""
+        doc = self.get(name).json().get("data") or {}
+        return self.method("frappe.desk.form.save.savedocs", doc=doc, action="Submit")
+
+    def client_submit(self, name):
+        doc = self.get(name).json().get("data") or {}
+        return self.method("frappe.client.submit", doc=doc)
+
+
+def _short(r):
+    return f"{r.status_code} {(r.text or '')[:220]}".replace("\n", " ")
+
+
+def _data(r):
+    try:
+        j = r.json()
+    except ValueError:
+        return {}
+    return j.get("data", j.get("message")) or {}
+
+
+def http_refused(r, code):
+    return (r.status_code >= 400 and code in (r.text or "")), _short(r)
+
+
+def http_ok(r):
+    return r.status_code == 200, _short(r)
+
+
+def run_backoffice():
+    from paris_erp import owner as OW
+    frappe.set_user("Administrator")
+    raw_owner = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='owner_account'")
+    raw_floor = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='discount_floor_cost_percent'")
+    made = {"rules": [], "caps": []}
+    try:
+        _bo(made)
+    finally:
+        frappe.db.rollback()
+        own = OW.owner_account() or "Administrator"
+        for n in made["rules"]:
+            try:
+                drop_rule(own, n)
+            except Exception as e:  # noqa: BLE001
+                _info(f"F37b rule {n} not removed: {_err(e)}")
+        for n in made["caps"]:
+            try:
+                as_user(own, lambda n=n: frappe.delete_doc("PARIS Discount Cap", n, ignore_permissions=True))
+                frappe.db.commit()
+            except Exception as e:  # noqa: BLE001
+                frappe.db.rollback()
+                _info(f"F37b cap {n} not removed: {_err(e)}")
+        for field, raw in (("owner_account", raw_owner), ("discount_floor_cost_percent", raw_floor)):
+            if raw:
+                frappe.db.set_single_value("PARIS Settings", field, raw[0][0], update_modified=False)
+            else:
+                frappe.db.sql("delete from `tabSingles` where doctype='PARIS Settings' and field=%s", (field,))
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+        _info("F37b owner and floor settings restored")
+
+
+def _bo(made):
+    from paris_erp import discounts as DS
+    from paris_erp import owner as OW
+    T0 = now_datetime()
+    comp = frappe.get_doc("Company", COMPANY)
+    CUR = comp.default_currency or "EGP"
+    base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
+    CUST = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST F37B C {TAG}", "customer_type": "Company", "customer_group": base.customer_group,
+                           "territory": base.territory}).insert(ignore_permissions=True).name
+    WBO = make_warehouse("BO")                     # a back-office / wholesale warehouse: no POS Profile, so no branch
+    group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
+    I1, I2 = make_item("BO1", group), make_item("BO2", group)
+    IF = make_item("BOF", group, price=100, cost=95)
+    receive(WBO, [(IF, 5)], cost=95)               # the floor is the stock's cost in the invoice's warehouse
+    U = {"acc1": bo_user("acc1", ["Accounts User"]), "acc2": bo_user("acc2", ["Accounts User"]), "whs": bo_user("whs", ["Accounts User"]),
+         "whr": bo_user("whr", ["Accounts User", "Sales Manager"]), "blk": bo_user("blk", ["Accounts User"]),
+         "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager"])}
+    frappe.db.set_single_value("PARIS Settings", "discount_floor_cost_percent", 100, update_modified=False)
+    frappe.db.commit()
+    seq = {"n": 0}
+
+    def it(code, qty=1, disc=0, plr=100, rate=None):
+        return {"item_code": code, "qty": qty, "price_list_rate": plr, "discount_percentage": disc,
+                "rate": rate if rate is not None else round(plr * (1 - disc / 100.0), 2), "warehouse": WBO}
+
+    def body(items, **extra):
+        seq["n"] += 1
+        d = {"doctype": "Sales Invoice", "company": COMPANY, "customer": CUST, "posting_date": nowdate(), "due_date": nowdate(),
+             "selling_price_list": "TEST RETAIL", "currency": CUR, "update_stock": 0, "set_warehouse": WBO, "items": items,
+             "remarks": f"TEST F37B {TAG} #{seq['n']}"}
+        d.update(extra)
+        return d
+
+    def tagged(remark_no):
+        return frappe.get_all("Sales Invoice", filters={"remarks": f"TEST F37B {TAG} #{remark_no}"}, pluck="name")
+
+    def status(name):
+        frappe.db.rollback()
+        return frappe.db.get_value("Sales Invoice", name, "docstatus")
+
+    # ---------------------------------------------------------------- environment (no owner yet: Administrator is the owner, D-033)
+    def plain():
+        d = frappe.get_doc(body([it(I1, 1)]))
+        d.insert(ignore_permissions=True)
+        d.submit()
+        frappe.db.commit()
+        return d.docstatus == 1, d.name
+    bo_check("bo_setup_plain_desk_invoice_positive", plain)
+    had_owner = OW.owner_account()
+    if not had_owner:
+        frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+    OWNER = OW.owner_account()
+    bo_check("bo_owner_designated_for_this_block", lambda: (bool(OWNER) and OWNER != "Administrator", str(OWNER == U["owner_t"])))
+    PWO = dict(BO_PW)
+    if OWNER not in BO_PW:
+        _info("F37b: the site's own owner has no TEST password here: the owner's HTTP steps run as the designated account in process")
+    R1 = as_user(OWNER, lambda: frappe.get_doc({"doctype": REASON, "reason_name": f"TEST F37B wholesale deal {TAG}"}).insert(ignore_permissions=True).name)
+    frappe.db.commit()
+
+    def cap(key, value, line_pct=0, inv_pct=0, line_amt=0, inv_amt=0, who=None):
+        def mk():
+            d = {"doctype": "PARIS Discount Cap", "applies_to": key, "line_pct": line_pct, "inv_pct": inv_pct, "line_amt": line_amt, "inv_amt": inv_amt,
+                 "reason": f"TEST F37B cap for run {TAG} ({value})"}
+            d["user" if key == "Person" else "role"] = value
+            return frappe.get_doc(d).insert(ignore_permissions=True).name
+        n = as_user(who or OWNER, mk)
+        frappe.db.commit()
+        made["caps"].append(n)
+        return n
+
+    # ---------------------------------------------------------------- the owner's caps (owner only, logged)
+    bo_check("bo_cap_write_refused_system_manager", lambda: refused(lambda: cap("Person", U["acc1"], 50, who=U["sysmgr"]), "OWNER_ONLY"))
+    bo_check("bo_cap_write_refused_accountant_for_himself", lambda: refused(lambda: cap("Person", U["acc1"], 50, who=U["acc1"]), "OWNER_ONLY"))
+    bo_check("bo_cap_for_the_owner_refused", lambda: raises(lambda: cap("Person", OWNER, 50), "BAD_PAYLOAD"))
+    bo_check("bo_cap_without_reason_refused", lambda: raises(lambda: as_user(OWNER, lambda: frappe.get_doc(
+        {"doctype": "PARIS Discount Cap", "applies_to": "Person", "user": U["acc1"], "line_pct": 5, "reason": "x"}).insert(ignore_permissions=True)), "BAD_PAYLOAD"))
+    C_WHS = cap("Person", U["whs"], 10, line_pct=10, inv_pct=10, inv_amt=500)
+    bo_check("bo_cap_owner_positive_and_logged", lambda: (bool(C_WHS) and bool(frappe.db.exists("PARIS Audit Log", {"event": "limit_change", "reference_name": C_WHS})), C_WHS))
+    cap("Role", "Sales Manager", 6, line_pct=6, inv_pct=6)
+    cap("Person", U["acc2"], 20, line_pct=20, inv_pct=20)
+    made["rules"].append(rule(OWNER, U["acc2"], "DISC-BO-APPROVE", "Grant"))
+    made["rules"].append(rule(OWNER, U["acc1"], "DISC-BO-APPROVE", "Grant"))     # so that only the self rule stops him on his own request
+    bo_check("bo_caps_default_none", lambda: (DS.backoffice_caps_for(U["acc1"]) == {"line_pct": 0.0, "inv_pct": 0.0, "line_amt": None, "inv_amt": None},
+                                              str(DS.backoffice_caps_for(U["acc1"]))))
+    bo_check("bo_caps_person_row", lambda: (DS.backoffice_caps_for(U["whs"])["line_pct"] == 10 and DS.backoffice_caps_for(U["whs"])["inv_amt"] == 500, ""))
+    bo_check("bo_caps_role_row", lambda: (DS.backoffice_caps_for(U["whr"])["line_pct"] == 6, str(DS.backoffice_caps_for(U["whr"]))))
+    bo_check("bo_caps_owner_unlimited", lambda: (DS.backoffice_caps_for(OWNER) is None, ""))
+
+    # ---------------------------------------------------------------- real HTTP sessions
+    BASE = _find_base()
+    bo_check("bo_http_site_reachable", lambda: (bool(BASE), str(BASE)))
+    if not BASE:
+        return
+    W = {k: Web(BASE, U[k]) for k in ("acc1", "acc2", "whs", "whr", "blk")}
+    WO = Web(BASE, OWNER) if OWNER in PWO else None
+    bo_check("bo_http_logins_positive", lambda: (all(w.login == 200 for w in W.values()) and (WO is None or WO.login == 200),
+                                                 str({k: w.login for k, w in W.items()})))
+
+    def owner_decide(name, approve=1):
+        if WO is not None:
+            return WO.method("paris_erp.discounts.decide_discount_approval", approval=name, approve=approve, note="TEST F37B owner decision")
+        res = as_user(OWNER, lambda: DS.decide_discount_approval(name, approve, "TEST F37B owner decision"))
+        frappe.db.commit()
+        return frappe._dict(status_code=200, text=json.dumps(res), json=lambda: {"message": res})
+
+    def draft(w, items, **extra):
+        r = w.insert(body(items, **extra))
+        return (_data(r) or {}).get("name"), r
+
+    # ---------------------------------------------------------------- desk / REST over the cap: refused (default caps: none)
+    D1, r = draft(W["acc1"], [it(I1, 2, disc=5)])
+    bo_check("bo_draft_with_discount_saved_positive", lambda: (bool(D1) and r.status_code == 200, _short(r)))
+    bo_check("bo_desk_submit_over_cap_refused", lambda: http_refused(W["acc1"].desk_submit(D1), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_desk_submit_over_cap_still_draft", lambda: (status(D1) == 0, str(status(D1))))
+    bo_check("bo_client_submit_over_cap_refused", lambda: http_refused(W["acc1"].client_submit(D1), "DISCOUNT_OVER_LIMIT"))
+    n_before = seq["n"] + 1
+    bo_check("bo_rest_insert_submit_over_cap_refused", lambda: http_refused(W["acc1"].insert(body([it(I1, 2, disc=5)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_rest_insert_submit_left_nothing", lambda: (tagged(n_before) == [], str(tagged(n_before))))
+    D2, r = draft(W["acc1"], [it(I1, 1, disc=0, plr=95, rate=95)])          # the price typed lower than the price list: still a discount
+    bo_check("bo_price_typed_lower_than_price_list_refused", lambda: http_refused(W["acc1"].desk_submit(D2), "DISCOUNT_OVER_LIMIT"))
+    D3, r = draft(W["acc1"], [it(I1, 2)], additional_discount_percentage=3, apply_discount_on="Net Total")
+    bo_check("bo_document_discount_refused", lambda: http_refused(W["acc1"].desk_submit(D3), "DISCOUNT_OVER_LIMIT"))
+    D4, r = draft(W["acc1"], [it(I1, 2)])
+    bo_check("bo_no_discount_control_positive", lambda: (http_ok(W["acc1"].desk_submit(D4))[0] and status(D4) == 1, str(status(D4))))
+    bo_check("bo_administrator_capped_once_owner_designated", lambda: raises(lambda: frappe.get_doc(body([it(I1, 1, disc=5)], docstatus=1)).insert(), "DISCOUNT_OVER_LIMIT"))
+
+    # ---------------------------------------------------------------- the approval: request -> decision -> the same invoice
+    req = "paris_erp.discounts.request_invoice_discount_approval"
+    bo_check("bo_request_without_reason_refused", lambda: http_refused(W["acc1"].method(req, invoice=D1), "DISCOUNT_REASON_REQUIRED"))
+    bo_check("bo_request_on_submitted_invoice_refused", lambda: http_refused(W["acc1"].method(req, invoice=D4, reason_code=R1), "BAD_PAYLOAD"))
+    r = W["acc1"].method(req, invoice=D1, reason_code=R1, reason="TEST F37B regular wholesale customer")
+    Q1 = (_data(r) or {}).get("approval")
+    bo_check("bo_request_positive", lambda: (bool(Q1) and frappe.db.get_value(APPROVAL, Q1, ["status", "method", "sales_invoice", "requested_by"])
+                                             == ("Pending", "Invoice", D1, U["acc1"]), _short(r)))
+    bo_check("bo_submit_while_pending_refused", lambda: http_refused(W["acc1"].desk_submit(D1), "APPROVAL_REQUIRED"))
+    dec = "paris_erp.discounts.decide_discount_approval"
+    bo_check("bo_self_approval_refused", lambda: http_refused(W["acc1"].method(dec, approval=Q1, approve=1, note="x"), "APPROVAL_SELF"))
+    bo_check("bo_approver_not_granted_refused", lambda: http_refused(W["whs"].method(dec, approval=Q1, approve=1, note="x"), "NOT_ALLOWED"))
+    bo_check("bo_inbox_owner_lists_the_request", lambda: (Q1 in [x["approval"] for x in as_user(OWNER, lambda: DS.discount_approvals("Pending"))], ""))
+    def inbox_acc2():
+        rows = _data(W["acc2"].method("paris_erp.discounts.discount_approvals"))
+        return (isinstance(rows, list) and Q1 in [x.get("approval") for x in rows]), str(rows)[:200]
+    bo_check("bo_inbox_granted_approver_lists_the_request", inbox_acc2)
+    bo_check("bo_inbox_not_granted_refused", lambda: http_refused(W["whs"].method("paris_erp.discounts.discount_approvals"), "NOT_ALLOWED"))
+    r = owner_decide(Q1)
+    bo_check("bo_owner_approves_positive", lambda: (r.status_code == 200 and frappe.db.get_value(APPROVAL, Q1, "decided_by") == OWNER, _short(r)))
+    bo_check("bo_decided_twice_refused", lambda: http_refused(W["acc2"].method(dec, approval=Q1, approve=0, note="TEST F37B no"), "APPROVAL_DECIDED"))
+    bo_check("bo_other_user_cannot_use_the_approval", lambda: http_refused(W["acc2"].desk_submit(D1), "APPROVAL_INVALID"))
+    doc = _data(W["acc1"].get(D1))
+    doc["items"][0].update({"discount_percentage": 8, "rate": 92})
+    r = W["acc1"].put(D1, {"items": doc["items"]})
+    bo_check("bo_edit_after_approval_saved_as_draft", lambda: (r.status_code == 200, _short(r)))
+    bo_check("bo_edit_after_approval_refused", lambda: http_refused(W["acc1"].desk_submit(D1), "APPROVAL_MISMATCH"))
+    doc = _data(W["acc1"].get(D1))
+    doc["items"][0].update({"discount_percentage": 5, "rate": 95})
+    W["acc1"].put(D1, {"items": doc["items"]})
+    r = W["acc1"].desk_submit(D1)
+    frappe.db.rollback()
+    bo_check("bo_approved_submit_positive", lambda: (r.status_code == 200 and status(D1) == 1
+                                                     and frappe.db.get_value("Sales Invoice", D1, "paris_discount_approved_by") == OWNER, _short(r)))
+    bo_check("bo_approval_used", lambda: (frappe.db.get_value(APPROVAL, Q1, ["status", "sales_invoice"]) == ("Used", D1), ""))
+    bo_check("bo_approved_logged", lambda: bool(frappe.db.exists("PARIS Audit Log", {"event": "discount_approved", "reference_name": D1})))
+    bo_check("bo_reason_code_recorded", lambda: (frappe.db.get_value("Sales Invoice", D1, "paris_discount_reason_code") == R1, ""))
+
+    # amend after approval: the approved invoice is cancelled and amended; the amended copy has no approval
+    def cancel_d1():
+        d = frappe.get_doc("Sales Invoice", D1)
+        d.flags.ignore_permissions = True
+        d.cancel()
+        frappe.db.commit()
+        return d.docstatus == 2
+    bo_check("bo_cancel_for_amend_setup", cancel_d1)
+    am = _data(W["acc1"].get(D1))
+    for k in ("name", "docstatus", "creation", "modified", "amended_from", "paris_discount_approval", "paris_discount_approved_by", "paris_discount_reason_code"):
+        am.pop(k, None)
+    am["items"] = [{k: v for k, v in x.items() if k not in ("name", "parent", "creation", "modified")} for x in am.get("items") or []]
+    am.update({"amended_from": D1, "docstatus": 0, "payments": [], "remarks": f"TEST F37B {TAG} amended"})
+    r = W["acc1"].insert(am)
+    DA = (_data(r) or {}).get("name")
+    bo_check("bo_amended_copy_saved_as_draft", lambda: (bool(DA), _short(r)))
+    bo_check("bo_amend_after_approval_refused", lambda: http_refused(W["acc1"].desk_submit(DA), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_used_approval_not_reused", lambda: (frappe.db.get_value(APPROVAL, Q1, ["status", "sales_invoice"]) == ("Used", D1), ""))
+
+    # the approver's own caps and a granted approver
+    D5, r = draft(W["acc1"], [it(I2, 1, disc=30)])
+    Q5 = (_data(W["acc1"].method(req, invoice=D5, reason_code=R1)) or {}).get("approval")
+    bo_check("bo_granted_approver_above_his_cap_refused", lambda: http_refused(W["acc2"].method(dec, approval=Q5, approve=1, note="x"), "APPROVER_CAP"))
+    D6, r = draft(W["acc1"], [it(I2, 1, disc=15)])
+    Q6 = (_data(W["acc1"].method(req, invoice=D6, reason_code=R1)) or {}).get("approval")
+    bo_check("bo_granted_approver_within_his_cap_positive", lambda: http_ok(W["acc2"].method(dec, approval=Q6, approve=1, note="TEST F37B ok")))
+    bo_check("bo_granted_approver_submit_positive", lambda: (http_ok(W["acc1"].desk_submit(D6))[0] and status(D6) == 1, str(status(D6))))
+    D7, r = draft(W["acc1"], [it(I2, 1, disc=12)])
+    Q7 = (_data(W["acc1"].method(req, invoice=D7, reason_code=R1)) or {}).get("approval")
+    bo_check("bo_reject_positive", lambda: http_ok(W["acc2"].method(dec, approval=Q7, approve=0, note="TEST F37B too much")))
+    bo_check("bo_rejected_submit_refused", lambda: http_refused(W["acc1"].desk_submit(D7), "APPROVAL_REQUIRED"))
+    D8, r = draft(W["acc1"], [it(I2, 1, disc=12)])
+    Q8 = (_data(W["acc1"].method(req, invoice=D8, reason_code=R1)) or {}).get("approval")
+    doc = _data(W["acc1"].get(D8))
+    doc["items"][0].update({"qty": 3})
+    W["acc1"].put(D8, {"items": doc["items"]})
+    bo_check("bo_decision_on_a_changed_invoice_refused", lambda: http_refused(W["acc2"].method(dec, approval=Q8, approve=1, note="x"), "APPROVAL_MISMATCH"))
+
+    # ---------------------------------------------------------------- Block: no discount at all, even approved
+    DB, r = draft(W["blk"], [it(I1, 1, disc=2)])
+    QB = (_data(W["blk"].method(req, invoice=DB, reason_code=R1)) or {}).get("approval")
+    owner_decide(QB)
+    rb = rule(OWNER, U["blk"], "DISC-BO-GIVE", "Block")
+    made["rules"].append(rb)
+    bo_check("bo_block_user_any_discount_refused", lambda: http_refused(W["blk"].insert(body([it(I1, 1, disc=1)], docstatus=1)), "DISCOUNT_NOT_ALLOWED"))
+    bo_check("bo_block_user_even_approved_refused", lambda: http_refused(W["blk"].desk_submit(DB), "DISCOUNT_NOT_ALLOWED"))
+    DB2, r = draft(W["blk"], [it(I1, 1, disc=1)])
+    bo_check("bo_block_user_request_refused", lambda: http_refused(W["blk"].method(req, invoice=DB2, reason_code=R1), "DISCOUNT_NOT_ALLOWED"))
+    bo_check("bo_block_control_no_discount_positive", lambda: (http_ok(W["blk"].insert(body([it(I1, 1)], docstatus=1)))[0], ""))
+
+    # ---------------------------------------------------------------- wholesale within the caps passes; over them refused
+    r = W["whs"].insert(body([it(I1, 3, disc=8)], docstatus=1))
+    DW = (_data(r) or {}).get("name")
+    bo_check("bo_wholesale_within_cap_passes", lambda: (r.status_code == 200 and status(DW) == 1, _short(r)))
+    bo_check("bo_wholesale_line_fields_recorded", lambda: ([flt(x) for x in frappe.get_all("Sales Invoice Item", filters={"parent": DW}, pluck="paris_line_discount")]
+                                                            == [8.0], ""))
+    bo_check("bo_wholesale_logged", lambda: bool(frappe.db.exists("PARIS Audit Log", {"event": "backoffice_discount", "reference_name": DW})))
+    bo_check("bo_wholesale_over_percent_cap_refused", lambda: http_refused(W["whs"].insert(body([it(I1, 1, disc=12)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_wholesale_over_amount_cap_refused", lambda: http_refused(W["whs"].insert(body([it(I1, 70, disc=8)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_wholesale_split_lines_refused", lambda: http_refused(W["whs"].insert(body([it(I1, 1, disc=8), it(I1, 1, disc=8)],
+                                                                                           additional_discount_percentage=4, apply_discount_on="Net Total",
+                                                                                           docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    bo_check("bo_wholesale_below_floor_refused", lambda: http_refused(W["whs"].insert(body([it(IF, 1, disc=8)], docstatus=1)), "DISCOUNT_BELOW_FLOOR"))
+    def floor_text():
+        r = W["whs"].insert(body([it(IF, 1, disc=8)], docstatus=1))
+        try:
+            j = r.json()
+        except ValueError:
+            j = {}
+        msg = str(j.get("exception") or "") + str(j.get("_server_messages") or "")
+        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]), msg[:200]
+    bo_check("bo_floor_refusal_shows_no_cost", floor_text)
+    bo_check("bo_role_cap_within_positive", lambda: (http_ok(W["whr"].insert(body([it(I1, 1, disc=5)], docstatus=1)))[0], ""))
+    bo_check("bo_role_cap_over_refused", lambda: http_refused(W["whr"].insert(body([it(I1, 1, disc=7)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    ra = rule(OWNER, U["whs"], "DISC-BO-GIVE", "Ask")
+    made["rules"].append(ra)
+    bo_check("bo_ask_within_cap_needs_approval", lambda: http_refused(W["whs"].insert(body([it(I1, 1, disc=2)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
+    drop_rule(OWNER, ra)
+    made["rules"].remove(ra)
+
+    # ---------------------------------------------------------------- the owner is not capped; the report and the F15 feed see the desk discounts
+    def owner_sale():
+        d = frappe.get_doc(body([it(I2, 1, disc=40)]))
+        d.insert(ignore_permissions=True)
+        d.submit()
+        frappe.db.commit()
+        return d.docstatus == 1, d.name
+    bo_check("bo_owner_desk_discount_positive", lambda: as_user(OWNER, owner_sale))
+    frappe.db.rollback()
+    rep = as_user(OWNER, lambda: DS.discount_report(nowdate()))
+    bo_check("bo_report_lists_the_wholesale_discount", lambda: (any(x.get("cashier") == U["whs"] and x.get("branch") == DS.BACK_OFFICE and x.get("discount", 0) >= 24
+                                                                    for x in rep["rows"]), str([x for x in rep["rows"] if x.get("cashier") == U["whs"]])[:200]))
+    feed = DS.backoffice_feed(T0, now_datetime())
+    fw = [x for x in feed if x["name"] == DW]
+    bo_check("bo_anomaly_feed_lists_the_invoice", lambda: (len(fw) == 1 and fw[0]["list_total"] == 300 and fw[0]["after_discount"] == 276, str(fw)[:200]))
+    bo_check("bo_cashier_api_sales_not_in_the_feed", lambda: (all(not x.get("pos_profile") for x in feed), ""))
+    _info(f"F37b drafts {D1} {DA} {DW}; approvals {Q1} {Q6}; started {T0}")
+
+
 try:
     run()
 except Exception as _e:  # noqa: BLE001
     frappe.db.rollback()
     _out("script_completed", False, _err(_e))
+finally:
+    frappe.set_user("Administrator")
+
+try:
+    run_backoffice()
+except Exception as _e:  # noqa: BLE001
+    frappe.db.rollback()
+    _bo_out("script_completed", False, _err(_e))
 finally:
     frappe.set_user("Administrator")
 '''
