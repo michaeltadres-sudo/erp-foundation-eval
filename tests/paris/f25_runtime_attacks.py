@@ -203,6 +203,7 @@ def run():
     _info(f"branches A={WA} B={wb} cash={CASH} accounts={TREAS},{OWNA},{TRANS},{BANK} owner={'designated' if OW.owner_account() else 'Administrator'}")
     try:
         _main(U, CH, audit_log, PR, OW, OWNER, wb, CASH, TREAS, OWNA, TRANS, BANK)
+        _x25(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS)
     finally:
         for f, v in had.items():
             frappe.db.set_single_value("PARIS Settings", f, v, update_modified=False)
@@ -473,6 +474,323 @@ def _main(U, CH, audit_log, PR, OW, OWNER, wb, CASH, TREAS, OWNA, TRANS, BANK):
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         frappe.db.commit()
+
+
+# ==================================================================================================================================== X25
+# X25 (owner decision D-121, fix for RF25 Q1): a confirmed difference is BOOKED. Shortage: Journal Entry debit the employee receivable account
+# (party type Employee = the sender) credit the branch cash, linked to the handover, read by F16 as an amount to deduct; excess: branch cash debit,
+# cash-over credit; the owner alone (step-up, a reason, logged) waives a shortage to a cash-shortage expense, never twice; a difference that could
+# not be booked stays 'Not Booked' and F17 month close lists it. The accounts are TEST accounts made here and set in the owner's settings for this
+# run only (restored after): no real chart of accounts is assumed. "Branch cash equals counted cash": the branch cash in the books equals the cash
+# physically left in the branch (what it had, less what the sender took out), and the receiving account equals what the receiver counted.
+X25_SETTINGS = ("handover_shortage_account", "handover_cash_over_account", "handover_shortage_expense_account")
+
+
+def party_bal(account, employee):
+    return flt(frappe.db.sql("select coalesce(sum(debit), 0) - coalesce(sum(credit), 0) from `tabGL Entry` where account = %s and party_type = 'Employee' "
+                             "and party = %s and is_cancelled = 0", (account, employee))[0][0])
+
+
+def gl_balanced(*vouchers):
+    out = []
+    for v in vouchers:
+        d, c, n = frappe.db.sql("select coalesce(sum(debit), 0), coalesce(sum(credit), 0), count(*) from `tabGL Entry` where voucher_type = 'Journal Entry' "
+                                "and voucher_no = %s and is_cancelled = 0", v)[0]
+        out.append(bool(v) and n >= 2 and abs(flt(d) - flt(c)) < 0.005)
+    return all(out) and bool(out)
+
+
+def company_books_balanced():
+    d, c = frappe.db.sql("select coalesce(sum(debit), 0), coalesce(sum(credit), 0) from `tabGL Entry` where company = %s and is_cancelled = 0", COMPANY)[0]
+    return abs(flt(d) - flt(c)) < 0.01, f"{flt(d):.2f} / {flt(c):.2f}"
+
+
+def je_lines(je):
+    doc = frappe.get_doc("Journal Entry", je)
+    return doc.docstatus, doc.company, {(a.account, round(flt(a.debit), 2), round(flt(a.credit), 2), a.party_type or None, a.party or None) for a in doc.accounts}
+
+
+def make_employee(key, user):
+    gender = frappe.get_all("Gender", pluck="name", limit=1)
+    e = frappe.get_doc({"doctype": "Employee", "first_name": f"TEST X25 {key} {TAG}", "gender": gender[0] if gender else "Male", "date_of_birth": "1990-01-01",
+                        "date_of_joining": "2020-01-01", "company": COMPANY, "status": "Active", "user_id": user})
+    e.insert(ignore_permissions=True)
+    return e.name
+
+
+def x25_accounts():
+    def group(root, prefer=None):
+        if prefer:
+            p = frappe.db.get_value("Account", prefer, "parent_account")
+            if p:
+                return p
+        return frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": root}, pluck="name", order_by="lft desc", limit=1)[0]
+    kind = frappe.db.get_value("Party Type", "Employee", "account_type") or "Receivable"
+    _info(f"x25 party type Employee exists={bool(frappe.db.exists('Party Type', 'Employee'))} account_type={kind}")
+    root = "Asset" if kind == "Receivable" else "Liability"
+    short = make_account("Staff Cash Shortages", group(root, frappe.get_cached_value("Company", COMPANY, "default_receivable_account") if kind == "Receivable"
+                                                       else None), kind)
+    over = make_account("Cash Over", group("Income"), "")
+    exp = make_account("Cash Shortage Expense", group("Expense"), "")
+    return short, over, exp
+
+
+def _x25(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS):
+    had = {f: frappe.db.get_single_value("PARIS Settings", f) for f in X25_SETTINGS}
+    try:
+        SHORT, OVER, EXP = x25_accounts()
+        EMP_A = make_employee("mgr_a", U["mgr_a"])
+        for f, v in zip(X25_SETTINGS, (SHORT, OVER, EXP)):
+            frappe.db.set_single_value("PARIS Settings", f, v, update_modified=False)      # the owner's setup, for this run (restored below)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+        _info(f"x25 accounts shortage={SHORT} over={OVER} expense={EXP} employee={EMP_A}")
+        _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EMP_A)
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("x25_block_completed", False, _err(e))
+    finally:
+        for f, v in had.items():
+            frappe.db.set_single_value("PARIS Settings", f, v, update_modified=False)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+
+
+def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EMP_A):
+    def flush_logs():
+        frappe.flags.in_test = True
+        try:
+            audit_log.flush_deferred()
+        finally:
+            frappe.flags.in_test = False
+
+    def logged(name, event):
+        return bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": name, "event": event}, limit=1))
+
+    def waive(user, name, reason=None):
+        return as_user(user, lambda: CH.waive_difference(name, reason or f"TEST X25 {TAG} the owner forgives this shortage"))
+
+    # ---------------------------------------------------------------- shortage: booked to the sender as employee
+    cash0, treas0, emp0 = bal(CASH), bal(TREAS), party_bal(SHORT, EMP_A)
+    physical = cash0                                     # the books equal the drawer before (the run's fake cash)
+    HS = send(U["mgr_a"], amount=1000, to_user=U["accu"], note=f"TEST X25 {TAG} shortage")["name"]
+    physical -= 1000                                     # the sender took 1000 out of the branch
+    rs = confirm(U["accu"], HS, 900, note="TEST X25 one hundred missing")
+    check("x25_shortage_confirm_answer_says_booked", lambda: (rs.get("difference_status") == "Booked to Employee", str(rs)))
+    check("x25_shortage_booked_to_the_sender_as_employee", lambda: (get(HS, "difference_status") == "Booked to Employee" and get(HS, "difference_employee") == EMP_A
+                                                                    and bool(get(HS, "difference_entry")), f"{get(HS, 'difference_status')} {get(HS, 'difference_employee')}"))
+    DS = get(HS, "difference_entry")
+    check("x25_shortage_entry_debits_employee_receivable_credits_branch_cash",
+          lambda: (lambda r: (r[0] == 1 and r[1] == COMPANY and r[2] == {(SHORT, 100.0, 0.0, "Employee", EMP_A), (CASH, 0.0, 100.0, None, None)}, str(r)))(je_lines(DS)))
+    check("x25_shortage_entry_linked_to_the_handover", lambda: (HS in (frappe.db.get_value("Journal Entry", DS, "user_remark") or "")
+                                                                 and DS != get(HS, "journal_entry"), DS))
+    check("x25_gl_balanced_after_shortage", lambda: gl_balanced(get(HS, "journal_entry"), DS))
+    check("x25_company_books_balanced_after_shortage", company_books_balanced)
+    check("x25_branch_cash_equals_counted_cash_after_shortage", lambda: (abs(bal(CASH) - physical) < 0.01, f"book {bal(CASH)} physical {physical}"))
+    check("x25_receiving_account_equals_counted_cash_after_shortage", lambda: (abs((bal(TREAS) - treas0) - 900) < 0.01, f"{treas0}->{bal(TREAS)}"))
+    check("x25_employee_owes_the_shortage", lambda: (abs(party_bal(SHORT, EMP_A) - emp0 - 100) < 0.01, f"{emp0}->{party_bal(SHORT, EMP_A)}"))
+    check("x25_shortage_booking_logged", lambda: logged(HS, "handover_difference_booked"))
+    check("x25_shortage_owner_still_alerted", lambda: wa_count(HS) >= 1)
+    # ---------------------------------------------------------------- F16 reads it as an amount to deduct
+    def f16(user):
+        return {r["employee"]: r for r in as_user(user, lambda: CH.payroll_deductions())["rows"]}
+    check("x25_f16_sees_the_deduction", lambda: (lambda rows: (EMP_A in rows and rows[EMP_A]["to_deduct"] >= 100 - 0.001 and HS in rows[EMP_A]["handovers"],
+                                                               str(rows.get(EMP_A))))(f16(U["acc"])))
+    check("x25_f16_deduction_for_one_employee", lambda: (lambda r: (len(r) == 1 and r[0]["employee"] == EMP_A, str(r)))(
+        as_user(U["acc"], lambda: CH.payroll_deductions(employee=EMP_A))["rows"]))
+    check("x25_f16_deduction_same_branch_manager_positive_control", lambda: EMP_A in f16(U["mgr_a2"]))
+    check("x25_f16_deduction_hidden_from_other_branch_manager", lambda: (EMP_A not in f16(U["mgr_b"]), str(list(f16(U["mgr_b"])))))
+    check("x25_f16_deduction_other_branch_refused_to_manager", lambda: refused(lambda: as_user(U["mgr_b"], lambda: CH.payroll_deductions(branch=WA)),
+                                                                               "NOT_YOUR_BRANCH"))
+    check("x25_f16_deduction_cashier_refused", lambda: refused(lambda: as_user(U["cashier"], lambda: CH.payroll_deductions())))
+    # ---------------------------------------------------------------- the booking is as final as the handover
+    check("x25_shortage_entry_cancel_refused", lambda: refused(lambda: frappe.get_doc("Journal Entry", DS).cancel(), "HANDOVER_LEDGER"))
+    check("x25_shortage_entry_delete_refused", lambda: raises(lambda: frappe.delete_doc("Journal Entry", DS)))
+    frappe.db.rollback()
+    check("x25_shortage_entry_still_posted", lambda: frappe.db.get_value("Journal Entry", DS, "docstatus") == 1)
+    for f, v in (("difference_status", "Waived"), ("difference_employee", None), ("difference_entry", None)):
+        check(f"x25_administrator_cannot_edit_{f}", lambda f=f, v=v: refused(lambda: frappe.client.set_value(DT, HS, f, v), "HANDOVER_LOCKED"))
+    frappe.db.rollback()
+    check("x25_book_again_refused", lambda: raises(lambda: as_user(U["acc"], lambda: CH.book_difference(HS)), "ALREADY_BOOKED"))
+    frappe.db.commit()
+    # ---------------------------------------------------------------- excess: cash-over account
+    cash1, treas1, over1 = bal(CASH), bal(TREAS), bal(OVER)
+    HX = send(U["mgr_a"], amount=500, to_user=U["accu"], note=f"TEST X25 {TAG} excess")["name"]
+    rx = confirm(U["accu"], HX, 520)
+    check("x25_excess_booked_to_cash_over", lambda: (get(HX, "difference_status") == "Booked to Cash Over" and not get(HX, "difference_employee"), str(rx)))
+    DX = get(HX, "difference_entry")
+    check("x25_excess_entry_debits_branch_cash_credits_cash_over",
+          lambda: (lambda r: (r[0] == 1 and r[2] == {(CASH, 20.0, 0.0, None, None), (OVER, 0.0, 20.0, None, None)}, str(r)))(je_lines(DX)))
+    check("x25_gl_balanced_after_excess", lambda: gl_balanced(get(HX, "journal_entry"), DX))
+    check("x25_company_books_balanced_after_excess", company_books_balanced)
+    check("x25_branch_cash_down_by_what_was_sent_after_excess", lambda: (abs((cash1 - bal(CASH)) - 500) < 0.01, f"{cash1}->{bal(CASH)}"))
+    check("x25_receiving_account_equals_counted_cash_after_excess", lambda: (abs((bal(TREAS) - treas1) - 520) < 0.01, f"{treas1}->{bal(TREAS)}"))
+    check("x25_cash_over_credited", lambda: (abs((bal(OVER) - over1) + 20) < 0.01, f"{over1}->{bal(OVER)}"))
+    check("x25_excess_not_a_deduction", lambda: (lambda rows: (HX not in (rows.get(EMP_A) or {}).get("handovers", []), ""))(f16(U["acc"])))
+    check("x25_owner_cannot_waive_an_excess", lambda: raises(lambda: waive(OWNER, HX), "NOT_A_SHORTAGE"))
+    check("x25_excess_entry_cancel_refused", lambda: refused(lambda: frappe.get_doc("Journal Entry", DX).cancel(), "HANDOVER_LEDGER"))
+    frappe.db.rollback()
+    # ---------------------------------------------------------------- the waiver: the owner only
+    check("x25_sender_cannot_waive", lambda: refused(lambda: waive(U["mgr_a"], HS), "OWNER_STEPUP"))
+    check("x25_receiver_cannot_waive", lambda: refused(lambda: waive(U["accu"], HS), "OWNER_STEPUP"))
+    check("x25_accounts_manager_cannot_waive", lambda: refused(lambda: waive(U["acc"], HS), "OWNER_STEPUP"))
+    check("x25_same_branch_manager_cannot_waive", lambda: refused(lambda: waive(U["mgr_a2"], HS), "OWNER_STEPUP"))
+    check("x25_cashier_cannot_waive", lambda: refused(lambda: waive(U["cashier"], HS)))
+    def refusal_logged():
+        frappe.flags.in_test = True
+        try:
+            refused(lambda: waive(U["mgr_a"], HS), "OWNER_STEPUP")
+            audit_log.flush_deferred()
+        finally:
+            frappe.flags.in_test = False
+        return bool(frappe.get_all("PARIS Audit Log", filters={"reference_name": HS, "event": "handover_refused"}, limit=1))
+    check("x25_waive_attempt_by_the_sender_logged", refusal_logged)
+    frappe.db.rollback()
+    check("x25_refused_waivers_left_it_booked", lambda: (get(HS, "difference_status") == "Booked to Employee" and not get(HS, "waive_entry"), get(HS, "difference_status")))
+    check("x25_owner_waive_needs_a_reason", lambda: raises(lambda: waive(OWNER, HS, "no"), "REASON_REQUIRED"))
+    frappe.db.rollback()
+    cash2, exp2, emp2 = bal(CASH), bal(EXP), party_bal(SHORT, EMP_A)
+    rw = waive(OWNER, HS)
+    frappe.db.commit()
+    check("x25_owner_waives_the_shortage_positive_control", lambda: (get(HS, "difference_status") == "Waived" and bool(get(HS, "waive_entry"))
+                                                                     and get(HS, "waived_by") == OWNER and len(get(HS, "waive_reason") or "") >= 10, str(rw)))
+    WS = get(HS, "waive_entry")
+    check("x25_waive_entry_moves_the_shortage_from_the_employee_to_the_expense",
+          lambda: (lambda r: (r[0] == 1 and r[2] == {(EXP, 100.0, 0.0, None, None), (SHORT, 0.0, 100.0, "Employee", EMP_A)}, str(r)))(je_lines(WS)))
+    check("x25_gl_balanced_after_waive", lambda: gl_balanced(get(HS, "journal_entry"), DS, WS))
+    check("x25_company_books_balanced_after_waive", company_books_balanced)
+    check("x25_employee_no_longer_owes_after_waive", lambda: (abs(party_bal(SHORT, EMP_A) - (emp2 - 100)) < 0.01, f"{emp2}->{party_bal(SHORT, EMP_A)}"))
+    check("x25_expense_carries_the_waived_shortage", lambda: (abs(bal(EXP) - exp2 - 100) < 0.01, f"{exp2}->{bal(EXP)}"))
+    check("x25_branch_cash_equals_counted_cash_after_waive", lambda: (abs(bal(CASH) - cash2) < 0.01 and abs(bal(CASH) - (physical - 500)) < 0.01,
+                                                                      f"book {bal(CASH)} physical {physical - 500}"))
+    check("x25_waive_logged", lambda: logged(HS, "handover_difference_waived"))
+    check("x25_waive_sender_notified", lambda: len(frappe.get_all("Notification Log", filters={"for_user": U["mgr_a"], "document_name": HS}, pluck="name")) >= 2)
+    check("x25_f16_no_longer_sees_the_waived_shortage", lambda: (lambda rows: (HS not in (rows.get(EMP_A) or {}).get("handovers", []), str(rows.get(EMP_A))))(f16(U["acc"])))
+    check("x25_double_waive_refused", lambda: raises(lambda: waive(OWNER, HS), "ALREADY_WAIVED"))
+    frappe.db.rollback()
+    check("x25_double_waive_posted_nothing_more", lambda: (get(HS, "waive_entry") == WS and abs(bal(EXP) - exp2 - 100) < 0.01, ""))
+    check("x25_waive_entry_cancel_refused", lambda: refused(lambda: frappe.get_doc("Journal Entry", WS).cancel(), "HANDOVER_LEDGER"))
+    frappe.db.rollback()
+    # ---------------------------------------------------------------- not booked: no employee record of the sender -> F17 lists it
+    cash3 = bal(CASH)
+    HN = send(U["mgr_a2"], amount=300, to_user=U["accu"], note=f"TEST X25 {TAG} unbooked")["name"]
+    rn = confirm(U["accu"], HN, 250)
+    check("x25_no_employee_record_left_not_booked", lambda: (get(HN, "difference_status") == "Not Booked" and not get(HN, "difference_entry")
+                                                              and "no_employee" in (get(HN, "difference_note") or ""), f"{rn} {get(HN, 'difference_note')}"))
+    check("x25_not_booked_still_confirmed_counted_amount_posted", lambda: (get(HN, "status") == "Confirmed with Difference" and abs((cash3 - bal(CASH)) - 250) < 0.01, ""))
+    check("x25_not_booked_logged", lambda: logged(HN, "handover_difference_not_booked"))
+    def f17(user, **kw):
+        return {r["name"]: r for r in as_user(user, lambda: CH.unbooked_differences(**kw))["rows"]}
+    check("x25_f17_lists_the_difference_not_booked", lambda: (lambda rows: (HN in rows and abs(flt(rows[HN]["difference"]) - 50) < 0.01
+                                                                            and HS not in rows and HX not in rows, str(sorted(rows))))(f17(U["acc"], company=COMPANY)))
+    check("x25_f17_month_bounds", lambda: (HN in f17(U["acc"], start=str(TODAY), end=str(TODAY)) and HN not in f17(U["acc"], start=str(add_days(TODAY, -40)),
+                                                                                                                  end=str(add_days(TODAY, -35))), ""))
+    check("x25_f17_same_branch_manager_positive_control", lambda: HN in f17(U["mgr_a"]))
+    check("x25_f17_hidden_from_other_branch_manager", lambda: HN not in f17(U["mgr_b"]))
+    check("x25_f17_other_branch_refused_to_manager", lambda: refused(lambda: as_user(U["mgr_b"], lambda: CH.unbooked_differences(branch=WA)), "NOT_YOUR_BRANCH"))
+    check("x25_f17_cashier_refused", lambda: refused(lambda: as_user(U["cashier"], lambda: CH.unbooked_differences())))
+    # booking it later, once the employee record exists (HO-BOOK: an accountant by default, his branches)
+    check("x25_book_without_employee_still_not_booked", lambda: raises(lambda: as_user(U["acc"], lambda: CH.book_difference(HN)), "NOT_BOOKED"))
+    frappe.db.rollback()
+    EMP_A2 = make_employee("mgr_a2", U["mgr_a2"])
+    frappe.db.commit()
+    check("x25_other_branch_manager_cannot_book", lambda: refused(lambda: as_user(U["mgr_b"], lambda: CH.book_difference(HN))))
+    check("x25_cashier_cannot_book", lambda: refused(lambda: as_user(U["cashier"], lambda: CH.book_difference(HN))))
+    check("x25_sender_cannot_book_his_own_shortage", lambda: refused(lambda: as_user(U["mgr_a2"], lambda: CH.book_difference(HN))))
+    frappe.db.rollback()
+    rb = as_user(U["acc"], lambda: CH.book_difference(HN))
+    frappe.db.commit()
+    DN = get(HN, "difference_entry")
+    check("x25_accountant_books_it_later_positive_control", lambda: (get(HN, "difference_status") == "Booked to Employee" and get(HN, "difference_employee") == EMP_A2
+                                                                     and bool(DN), str(rb)))
+    check("x25_later_booking_entry_lines", lambda: (lambda r: (r[2] == {(SHORT, 50.0, 0.0, "Employee", EMP_A2), (CASH, 0.0, 50.0, None, None)}, str(r)))(je_lines(DN)))
+    check("x25_branch_cash_equals_counted_cash_after_later_booking", lambda: (abs((cash3 - bal(CASH)) - 300) < 0.01, f"{cash3}->{bal(CASH)}"))
+    check("x25_f17_no_longer_lists_it", lambda: HN not in f17(U["acc"]))
+    check("x25_f16_sees_the_later_booking", lambda: EMP_A2 in f16(U["acc"]))
+    # an unbooked shortage the owner waives straight from the branch cash
+    HN2 = send(U["mgr_b"], branch=wb, amount=200, to_user=U["accu"], note=f"TEST X25 {TAG} unbooked 2")["name"]
+    confirm(U["accu"], HN2, 150)
+    frappe.db.commit()
+    CASHB = get(HN2, "from_account")
+    cash_b = bal(CASHB)
+    check("x25_second_unbooked_listed", lambda: get(HN2, "difference_status") == "Not Booked" and HN2 in f17(U["acc"]))
+    exp3 = bal(EXP)
+    waive(OWNER, HN2, f"TEST X25 {TAG} the owner books it as an expense")
+    frappe.db.commit()
+    W2 = get(HN2, "waive_entry")
+    check("x25_waive_of_an_unbooked_shortage_comes_from_the_branch_cash",
+          lambda: (lambda r: (get(HN2, "difference_status") == "Waived" and r[2] == {(EXP, 50.0, 0.0, None, None), (CASHB, 0.0, 50.0, None, None)}, str(r)))(je_lines(W2)))
+    check("x25_gl_balanced_after_unbooked_waive", lambda: gl_balanced(get(HN2, "journal_entry"), W2))
+    check("x25_branch_cash_down_by_what_was_sent_after_unbooked_waive", lambda: (abs((cash_b - bal(CASHB)) - 50) < 0.01 and abs(bal(EXP) - exp3 - 50) < 0.01,
+                                                                                 f"{cash_b}->{bal(CASHB)}"))
+    check("x25_f17_no_longer_lists_the_waived_one", lambda: HN2 not in f17(U["acc"]))
+    # ---------------------------------------------------------------- an owner designated: D-036, his own session, his step-up
+    from paris_erp import access_control as AC
+    had_owner = OW.owner_account()
+    st0, am0 = AC._stepup_needed, audit_log.auth_method
+    try:
+        if not had_owner:
+            frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)
+            frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        OWN = OW.owner_account()
+        _info(f"x25 access mode={AC.mode()}")
+        HD = send(U["mgr_a"], amount=400, to_user=U["accu"], note=f"TEST X25 {TAG} step-up")["name"]
+        confirm(U["accu"], HD, 380)
+        frappe.db.commit()
+        check("x25_d036_administrator_cannot_waive", lambda: refused(lambda: CH.waive_difference(HD, f"TEST X25 {TAG} Administrator waives"), "COMPANY_FIGURES"))
+        check("x25_d036_system_manager_cannot_waive", lambda: refused(lambda: waive(U["sysmgr"], HD), "COMPANY_FIGURES"))
+        check("x25_d036_system_manager_f16_list_refused", lambda: refused(lambda: as_user(U["sysmgr"], lambda: CH.payroll_deductions()), "COMPANY_FIGURES"))
+        check("x25_d036_system_manager_f17_list_refused", lambda: refused(lambda: as_user(U["sysmgr"], lambda: CH.unbooked_differences()), "COMPANY_FIGURES"))
+        check("x25_d036_administrator_waive_route_refused", lambda: refused(lambda: CH.refuse_request("Administrator", "/api/method/paris_erp.cash_handover.waive_difference",
+                                                                                                         {"cmd": "paris_erp.cash_handover.waive_difference"}), "COMPANY_FIGURES"))
+        AC._stepup_needed = lambda: True
+        check("x25_owner_waive_needs_stepup", lambda: refused(lambda: waive(OWN, HD), "STEP_UP_REQUIRED"))
+        frappe.db.rollback()
+        AC._stepup_needed = lambda: False
+        audit_log.auth_method = lambda: "token"
+        check("x25_owner_waive_with_api_key_refused", lambda: refused(lambda: waive(OWN, HD), "OWNER_ONLY"))
+        frappe.db.rollback()
+        audit_log.auth_method = am0
+        check("x25_still_booked_after_refusals", lambda: (get(HD, "difference_status") == "Booked to Employee" and not get(HD, "waive_entry"), get(HD, "difference_status")))
+        r = waive(OWN, HD)
+        frappe.db.commit()
+        check("x25_owner_with_stepup_waives_positive_control", lambda: (get(HD, "difference_status") == "Waived" and get(HD, "waived_by") == OWN, str(r)))
+        check("x25_owner_double_waive_refused_designated", lambda: raises(lambda: waive(OWN, HD), "ALREADY_WAIVED"))
+        frappe.db.rollback()
+    finally:
+        AC._stepup_needed, audit_log.auth_method = st0, am0
+        if not had_owner:
+            frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
+            frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+    # ---------------------------------------------------------------- the owner's new settings
+    def sys_changes():
+        s = frappe.get_single("PARIS Settings")
+        s.handover_shortage_expense_account = OVER
+        s.limit_change_reason = f"TEST X25 run {TAG} attack on the shortage expense {secrets.token_hex(2)}"
+        s.save(ignore_permissions=True)
+    check("x25_non_owner_system_manager_cannot_change_difference_settings", lambda: as_user(U["sysmgr"], lambda: refused(sys_changes, "OWNER_ONLY")))
+    check("x25_accountant_cannot_change_difference_settings", lambda: as_user(U["acc"], lambda: refused(sys_changes, "OWNER_ONLY")))
+    frappe.db.rollback()
+    def owner_set(field, value):
+        def go():
+            s = frappe.get_single("PARIS Settings")
+            setattr(s, field, value)
+            s.limit_change_reason = f"TEST X25 run {TAG} owner sets {field} {secrets.token_hex(2)}"
+            s.save(ignore_permissions=True)
+        return go
+    check("x25_shortage_account_must_be_the_employee_party_account", lambda: as_user(OWNER, lambda: raises(owner_set("handover_shortage_account", EXP), "BAD_PAYLOAD")))
+    frappe.db.rollback()
+    check("x25_cash_over_account_must_be_income", lambda: as_user(OWNER, lambda: raises(owner_set("handover_cash_over_account", EXP), "BAD_PAYLOAD")))
+    frappe.db.rollback()
+    check("x25_shortage_expense_must_be_an_expense", lambda: as_user(OWNER, lambda: raises(owner_set("handover_shortage_expense_account", CASH), "BAD_PAYLOAD")))
+    frappe.db.rollback()
+    over2 = make_account("Cash Over 2", frappe.db.get_value("Account", OVER, "parent_account"), "")
+    def owner_sets():
+        owner_set("handover_cash_over_account", over2)()
+        return frappe.db.get_single_value("PARIS Settings", "handover_cash_over_account") == over2
+    check("x25_owner_sets_the_cash_over_account_positive_control", lambda: as_user(OWNER, owner_sets))
+    frappe.db.rollback()
 
 
 def cust_of():
