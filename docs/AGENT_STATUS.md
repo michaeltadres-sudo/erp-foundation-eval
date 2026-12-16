@@ -162,3 +162,19 @@ Left / open:
 - Independent review of H2 (D-093: backup = sensitive).
 - Decisions for Michael: the 1-minute default (location-2 quota use by photos); a pre-H2 full backup has no files time, so the sync starts from the oldest later full backup with one (only until the first full backup after H2).
 Not tested: real Drive / Backblaze; real photo volumes and quota use per day; a file changed in place (unit only); restore from a base older than the anchor after pruning; pruning and the deep "batch missing on a location" check at runtime; the real scheduler entry (CI calls the sync in-process); an offline tool for file batches (not built: segments have one, batches open with the owner key through the app).
+
+## B6 part ALERT — owner alerts leave the system by e-mail, outside monitor (RB5 R5-03, RB4 F5), branch paris-f-backup-alert, 16 Dec 2026
+Study / test build only (D-106): fake data, a fake SMTP server inside the backend container, no real e-mail account, no real message. Started from fe3ee8e. Details: docs/PARIS_DATA_PROTECTION.md §18.
+Done (tests first: red tests committed in e172995, red run 49687125692, before the code in 3ca29e4):
+- Owner alert e-mail (SMTP), OFF by default, owner-only fields in PARIS Backup Settings (BKP-SETTINGS + step-up, audited, old and new recipient told), SMTP password in the encrypted password store, STARTTLS with a verified certificate before any login, test send, status.
+- `backup.alert` mails first and needs no database write (READ-ONLY database: the mail goes, the row is written later); every alert text scrubbed of secrets; rate limit (same alert once per 30 min, 20 mails an hour, held-back count told).
+- RB4 F5: `primary_read_only` problem (not protected, state `read_only`); the standby monitor holds and mails it without a database write.
+- Heartbeat (PARIS Alert Heartbeat, owner-only) and the outside monitor `scripts/paris_alert_monitor.py` (stdlib; logic `paris_erp/alert_logic.py`): site, database unreachable / read-only, witness port, old heartbeat; one mail per problem and per recovery; 0600 config; database login limited to the heartbeat table.
+- 51 unit tests (`tests/paris/test_b6a_alert.py`), runtime suite `b6a` (`tests/paris/b6a_runtime_attacks.py`). Old tests: none changed.
+- CI: **paris-features 49691198137 green on 3ca29e4** (unit 309 passed; b1 58/58, b2 45/45, b3 61/61, b4 72/72, b6a 34/34, h2 29/29; 0 =FAIL, no Traceback); red evidence 49687125692 on e172995 (b6a 14 of 15 FAIL, unit collection error; b1-b4 and h2 green). paris-erp 49695045320 and paris-pos-api 49695049323 green on 3ca29e4 (paris-erp: its 6 FAIL lines are the expected negative controls of the feature-off run).
+Left / open:
+- Decisions for Michael: which real e-mail account / provider sends the alerts (nothing configured); recipients (owner only, or also a second person); whether to run the outside monitor on the standby, the witness or both.
+- Independent review (D-093: backup = sensitive).
+- After the merge with part NET: if the database requires TLS, the monitor's login needs `db_ssl_ca`; the witness check stays a TCP probe.
+- paris-audit static check `every_whitelisted_method_has_a_permission_gate` already lists the B1-B4 owner methods (gated by `backup._need`, a name the static check does not know); the four new alert methods use the same gate and are listed too.
+Not tested: a real SMTP provider (login rules, limits, spam, delay); the real cron on a real standby / witness host and a real network cut; the real scheduler entry (called in-process); the web-request background-thread send; the database completely down for the app (only the outside monitor covers it); TLS for the monitor's database login.
