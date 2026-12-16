@@ -13,6 +13,7 @@
   "setup_load_mode_days",
   "setup_load_mode_expires",
   "mutual_approval_window_days",
+  "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
   "overdue_section",
@@ -176,6 +177,14 @@
    "permlevel": 1,
    "depends_on": "overdue_block_credit_sales",
    "description": "0 = any overdue amount."
+  },
+  {
+   "default": "0",
+   "description": "Off by default. When on, a photo or a scanned PDF statement is sent to the Claude API only to transcribe its lines (cost per statement; the site config needs paris_ai_api_key and paris_ai_model). Switched on by the owner only, with a reason; logged (D-082).",
+   "fieldname": "reconcile_ai_extraction",
+   "fieldtype": "Check",
+   "label": "Read photo and scanned statements with AI",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,

@@ -19,7 +19,8 @@ PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
                    "setup_load_mode_days", "mutual_approval_window_days",                                                  # review 8 R8-4 / R8-6
-                   "overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")   # F7 (D-082)
+                   "overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold",
+                   "reconcile_ai_extraction")
 TEXT_SETTINGS_FIELDS = ("overdue_alert_schedule",)     # F7: a text control, compared as text (paris_erp.overdue.text_setting_changes)
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
@@ -223,6 +224,9 @@ def _owner_changes(doc, before):
                 _refuse_owner(_("Changing the overdue alerts or the block of credit sales"))
             if enforcing and not AC._owner_himself():
                 _refuse_owner(_("Changing the overdue alerts or the block of credit sales with an API key or another kind of session"))
+    # F8 / D-082: the AI reading of statements sends a statement to the Claude API (a cost per statement): the owner switches it on
+    if cint(doc.get("reconcile_ai_extraction")) and not cint(before.get("reconcile_ai_extraction")) and not is_owner(frappe.session.user):
+        _refuse_owner(_("Switching on the AI reading of statements"))
     return out
 
 
