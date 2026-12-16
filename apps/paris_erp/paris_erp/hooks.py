@@ -491,3 +491,11 @@ auth_hooks.append("paris_erp.transfer_suggest.after_auth")
 scheduler_events["cron"].setdefault("30 6 * * *", []).append("paris_erp.transfer_suggest.scheduled")       # runs on the owner's weekday only
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# F19 (D-084): dead / slow stock alert (dead_stock.py): read-only whitelisted calls and the owner's marks (PARIS Audit Log rows); its settings are
+# the owner's (PARIS Settings permission level 1, fresh reason, logged before / after, his own session and step-up once designated).
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.dead_stock.validate_settings"]
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+scheduler_events.setdefault('cron', {}).setdefault('30 6 * * 6', []).append('paris_erp.dead_stock.scheduled_weekly')

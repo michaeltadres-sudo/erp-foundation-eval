@@ -29,9 +29,13 @@ def _details(child, parent_fields, child_fields, names):
     return {r["name"]: dict(pdocs.get(r["parent"], {}), **r) for r in rows}
 
 
-def load_rows():
-    """Stock ledger entries (not cancelled) in posting order, joined with the voucher line they came from."""
-    sle = frappe.get_all("Stock Ledger Entry", filters={"is_cancelled": 0}, order_by="posting_date asc, posting_time asc, creation asc",
+def load_rows(item_codes=None):
+    """Stock ledger entries (not cancelled) in posting order, joined with the voucher line they came from. item_codes (F19): only these items
+    (the lot replay is per item, so a subset replays the same lots); None = every item, as before."""
+    filters = {"is_cancelled": 0}
+    if item_codes is not None:
+        filters["item_code"] = ["in", list(item_codes) or [""]]
+    sle = frappe.get_all("Stock Ledger Entry", filters=filters, limit_page_length=0, order_by="posting_date asc, posting_time asc, creation asc",
                          fields=["name", "voucher_type", "voucher_no", "voucher_detail_no", "item_code", "warehouse", "actual_qty", "qty_after_transaction", "valuation_rate", "posting_date"])
     by = {}
     for r in sle:
