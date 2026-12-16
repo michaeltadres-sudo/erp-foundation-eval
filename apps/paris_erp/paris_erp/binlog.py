@@ -761,9 +761,9 @@ class Runner:
                 conf.update(L.read_secrets(fh.read()))
         with open(path, "w") as fh:
             json.dump(conf, fh, indent=1)
-        for part, sub in (("public", "public"), ("private", "private")):
+        for part in ("public", "private"):
             if part in parts:
-                _extract_files(parts[part], os.path.join(self.bench, "sites", self.site, sub))
+                _extract_files(parts[part], os.path.join(self.bench, "sites", self.site), part)
         self._bench("--site", self.site, "clear-cache")
 
     def drop(self):
@@ -784,16 +784,14 @@ class Runner:
                 conn.close()
 
 
-def _extract_files(tar_path, dest):
-    """Frappe's files tar (<site>/public/files/x): the first two path parts are dropped, as bench restore does; no absolute path or '..' is accepted."""
-    os.makedirs(dest, exist_ok=True)
-    with tarfile.open(tar_path) as t:
-        for m in t.getmembers():
-            parts = m.name.split("/")
-            if m.name.startswith("/") or ".." in parts or not (m.isfile() or m.isdir()) or len(parts) < 3:
-                continue
-            m.name = "/".join(parts[2:])
-            t.extract(m, dest)  # nosemgrep: name checked above
+def _extract_files(tar_path, site_root, folder):
+    """Frappe's files tar of `folder` ('public' | 'private') into the site folder `site_root`, each file at its own path (<site_root>/<folder>/files/x).
+    INT-H2 (paris-integ run 49840846835): this used to drop the first two parts of every name, but Frappe 16.60.2 names them './<site>/<folder>/files/x', so every
+    file of the full backup landed one folder down (<site>/public/public/files/x) and was missing from the restored site. filesync_logic.extract_files_tar reads the
+    names from the '<folder>/files' pair on; no absolute path, '..', link or path outside <site_root>/<folder>/files is written."""
+    from paris_erp import filesync_logic as FL
+
+    return FL.extract_files_tar(tar_path, site_root, folder)
 
 
 def _base_parts(base, slot, tmp, priv):
@@ -968,7 +966,7 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
             froot = os.path.join(tmp, "files_root")
             for part in ("public", "private"):
                 if part in parts:
-                    _extract_files(parts[part], os.path.join(froot, part))
+                    _extract_files(parts[part], froot, part)
         if stop_gtid:
             flimit = res.get("stop_ts")
         elif target_ts is not None and not plan["partial"]:
