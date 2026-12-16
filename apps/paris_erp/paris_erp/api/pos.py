@@ -693,6 +693,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             fail("BAD_PHONE", f"{c_phone!r} is not an Egyptian mobile number")
         doc.paris_customer_name, doc.paris_customer_phone = c_name, c_phone
         if offline and from_sync:
+            doc.flags.paris_offline_sync = True     # F7 (D-082 / D-008): the owner's overdue block never refuses a synced offline sale (it is logged)
             # Owner decision 28 Nov 05:08: an offline credit sale is posted even above the limit (or with no limit), and
             # logged for review. ERPNext's own on_submit credit check would refuse it, so it is skipped for this document
             # only (instance attribute; the class method is untouched for every other invoice).
@@ -702,6 +703,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                 doc.check_credit_limit = lambda: None
         else:
             _check_credit(customer, profile.company, s["unpaid"])
+            _check_overdue(customer)
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
     # D-027 B / D-029 #1: a discount above the cashier cap is an exceptional discount in the owner's daily report:
@@ -736,6 +738,15 @@ def _credit_excess(customer, company, unpaid):
         return {"customer": customer, "credit_limit": limit, "outstanding_before": outstanding, "unpaid": unpaid,
                 "over_by": flt(outstanding + unpaid - limit, 2), "reason": "no credit limit" if limit <= 0 else "above the limit"}
     return None
+
+
+def _check_overdue(customer):
+    """F7 (D-082): the owner's optional rule (PARIS Settings, default OFF): no new online credit sale while the customer's overdue amount is above the threshold."""
+    from paris_erp import overdue
+
+    why = overdue.block_reason(customer)
+    if why:
+        fail("OVERDUE_BLOCK", f"customer {customer}: {why}; new credit sales wait until the overdue invoices are paid")
 
 
 def _check_credit(customer, company, unpaid):

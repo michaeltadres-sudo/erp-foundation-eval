@@ -473,7 +473,8 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
-                   "setup_load_mode_days", "mutual_approval_window_days")
+                   "setup_load_mode_days", "mutual_approval_window_days",
+                   "overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")     # F7 (D-082)
 
 
 def _limit_change(path, fd):
