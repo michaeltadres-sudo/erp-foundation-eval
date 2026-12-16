@@ -457,7 +457,10 @@ def test_whatsapp_has_one_hook_branch_rule_first():
     sys.path.insert(0, str(PKG.parent))
     g = {}
     exec(compile((PKG / "hooks.py").read_text(encoding="utf-8"), "hooks.py", "exec"), g)
-    lst = lambda v: [v] if isinstance(v, str) else list(v or [])
+
+    def lst(v):
+        return [v] if isinstance(v, str) else list(v or [])
+
     hp = lst(g["has_permission"]["PARIS WhatsApp Message"])
     assert hp[0] == "paris_erp.branch.has_permission" and "paris_erp.statements.whatsapp_permission" in hp     # the branch rule first
     src = (PKG / "statements.py").read_text(encoding="utf-8")

@@ -50,7 +50,7 @@ def ensure_settings_default():
     from paris_erp.transfer_suggest_logic import DEFAULTS as TRS_DEFAULTS      # F18 (D-084): a fresh install has the documented defaults, not 0
     from paris_erp.season_pack_logic import DEFAULTS as SPK_DEFAULTS      # F14 (D-083): a fresh install has the documented defaults, not 0
 
-    defaults = dict({FEATURE_FIELD: 1, "handover_late_hours": 24, "approvals_reminder_hours": 24, "damaged_supplier_notice": 0, "stocktake_small_max_pieces": 3, "stocktake_small_max_percent": 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS, **APO_DEFAULTS, apo_weekday=APO_DAY, **SZC_DEFAULTS, **MARGIN_DEFAULTS)
+    defaults = dict({FEATURE_FIELD: 1, "handover_late_hours": 24, "approvals_reminder_hours": 24, "damaged_supplier_notice": 0, "stocktake_small_max_pieces": 3, "stocktake_small_max_percent": 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS, **APO_DEFAULTS, apo_weekday=APO_DAY, **SZC_DEFAULTS, **MARGIN_DEFAULTS, **CASHFLOW_DEFAULTS, **SSC_DEFAULTS)
     # F25 (D-085): handover_late_hours 24 above: an unconfirmed cash handover is late after 24 hours until the owner says otherwise
     # F29 (D-086): approvals_reminder_hours 24 above: the inbox reminds the owner of requests waiting more than 24 hours until he says otherwise
     # F31 (D-086): damaged_supplier_notice 0 above: supplier notices of damaged-goods claims are off until the owner switches them on

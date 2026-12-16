@@ -2,9 +2,8 @@
 1) and each change needs a fresh reason and is logged with the values before and after (D-027 B, paris_erp/limits.py)."""
 from frappe.model.document import Document
 
-from paris_erp import anomaly, limits
+from paris_erp import anomaly, limits, morning_summary
 from paris_erp import overdue
-from paris_erp import limits, morning_summary
 
 
 class PARISSettings(Document):

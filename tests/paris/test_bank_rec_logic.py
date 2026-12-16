@@ -424,7 +424,10 @@ def test_hooks_wired():
     sys.path.insert(0, str(PKG.parent))
     g = {}
     exec(compile((PKG / "hooks.py").read_text(encoding="utf-8"), "hooks.py", "exec"), g)
-    lst = lambda v: [v] if isinstance(v, str) else list(v or [])
+
+    def lst(v):
+        return [v] if isinstance(v, str) else list(v or [])
+
     assert "paris_erp.bank_rec.q_file" in lst(g["permission_query_conditions"]["File"])
     assert "paris_erp.bank_rec.file_permission" in lst(g["has_permission"]["File"])
     h = (PKG / "hooks.py").read_text(encoding="utf-8")
