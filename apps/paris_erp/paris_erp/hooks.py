@@ -161,7 +161,8 @@ for _dt in ("Error Log", "Integration Request", "Webhook Request Log", "Schedule
 after_request = ["paris_erp.audit_access.after_request", "paris_erp.audit_log.flush_deferred", "paris_erp.audit_chain.after_request"]
 
 # Review 3 F1: closing helpers, reports, exports and group-by counts are guarded at the method for every API route.
-override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany"}     # D-036
+override_doctype_class = {"Company": "paris_erp.overrides.PARISCompany",     # D-036
+                          "Customize Form": "paris_erp.overrides.PARISCustomizeForm"}     # T5 (RF5 t1): a Custom Field changed by Customize Form passes the access rule
 
 override_whitelisted_methods = {
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": "paris_erp.overrides.closing_get_invoices",
