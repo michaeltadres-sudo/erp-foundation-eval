@@ -936,3 +936,70 @@ has_permission['PARIS Binlog Segment'] = 'paris_erp.backup.has_permission'
 has_permission['PARIS File Segment'] = 'paris_erp.backup.has_permission'
 has_permission['PARIS Protection Gap'] = 'paris_erp.backup.has_permission'
 has_permission['PARIS Alert Heartbeat'] = 'paris_erp.backup.has_permission'
+
+# ---- paris-lab integration (merge of all feature branches, 16 Dec 2026) -----------------------------------------------------------
+# Several features guard the same shared doctypes (File, Version, PARIS WhatsApp Message). Each branch assigned its own hook, so after the
+# merge the LAST assignment would win and silently drop the other features' guards (a data leak). Frappe 16.60 runs EVERY hook of a list:
+# has_permission refuses at the first False (True = no objection), permission query conditions are ANDed. Every hook below was checked at the
+# merge to answer an explicit True / False for documents that are not its own, so the full lists keep every feature's guard.
+has_permission['File'] = [
+    'paris_erp.statements.file_permission',
+    'paris_erp.expenses.file_permission',
+    'paris_erp.season_pack.file_permission',
+    'paris_erp.shortage_claim.file_permission',
+    'paris_erp.damaged.file_permission',
+    'paris_erp.obligations.file_permission',
+    'paris_erp.bank_rec.file_permission',
+]
+has_permission['PARIS WhatsApp Message'] = [
+    'paris_erp.branch.has_permission',
+    'paris_erp.statements.whatsapp_permission',
+    'paris_erp.morning_summary.has_permission_whatsapp',
+    'paris_erp.campaigns.whatsapp_permission',
+    'paris_erp.obligations.whatsapp_permission',
+]
+has_permission['Version'] = [
+    'paris_erp.expenses.version_permission',
+    'paris_erp.season_pack.version_permission',
+    'paris_erp.shortage_claim.version_permission',
+    'paris_erp.deposits.version_permission',
+    'paris_erp.cash_handover.version_permission',
+    'paris_erp.online_orders.version_permission',
+    'paris_erp.damaged.version_permission',
+    'paris_erp.attendance.version_permission',
+    'paris_erp.stocktake.version_permission',
+    'paris_erp.sales_team.version_permission',
+    'paris_erp.bank_rec.version_permission',
+    'paris_erp.discounts.version_permission',
+]
+permission_query_conditions['File'] = [
+    'paris_erp.branch.q_file',
+    'paris_erp.statements.q_file',
+    'paris_erp.expenses.q_file',
+    'paris_erp.season_pack.q_file',
+    'paris_erp.shortage_claim.q_file',
+    'paris_erp.damaged.q_file',
+    'paris_erp.obligations.q_file',
+    'paris_erp.bank_rec.q_file',
+]
+permission_query_conditions['PARIS WhatsApp Message'] = [
+    'paris_erp.branch.q_whatsapp',
+    'paris_erp.statements.q_whatsapp',
+    'paris_erp.morning_summary.q_whatsapp',
+    'paris_erp.campaigns.q_whatsapp',
+    'paris_erp.obligations.q_whatsapp',
+]
+permission_query_conditions['Version'] = [
+    'paris_erp.expenses.q_version',
+    'paris_erp.season_pack.q_version',
+    'paris_erp.shortage_claim.q_version',
+    'paris_erp.deposits.q_version',
+    'paris_erp.cash_handover.q_version',
+    'paris_erp.online_orders.q_version',
+    'paris_erp.damaged.q_version',
+    'paris_erp.attendance.q_version',
+    'paris_erp.stocktake.q_version',
+    'paris_erp.sales_team.q_version',
+    'paris_erp.bank_rec.q_version',
+    'paris_erp.discounts.q_version',
+]
