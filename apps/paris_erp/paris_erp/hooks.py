@@ -564,3 +564,11 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.size_curve.validate_settings"]
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+# F24 (D-085): weekly gross margin (margin.py): a read-only whitelisted call, owner only by default (D-097 MARGIN-VIEW); its minimum margin is the
+# owner's setting (PARIS Settings permission level 1, fresh reason, logged before / after, his own session and step-up once designated);
+# Saturday 07:00 the owner's alert of the last week (no figure, WhatsApp queued Pending).
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.margin.validate_settings"]
+scheduler_events["cron"].setdefault("0 7 * * 6", []).append("paris_erp.margin.scheduled_weekly")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

@@ -16,6 +16,8 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "section_margin",
+  "margin_min_percent",
   "section_advances",
   "advance_owner_limit",
   "advance_account",
@@ -1022,6 +1024,19 @@
    "fieldtype": "Small Text",
    "label": "Branches left out of a split (one warehouse per line) / فروع مستبعدة من التوزيع",
    "permlevel": 1
+  },
+  {
+   "fieldname": "section_margin",
+   "fieldtype": "Section Break",
+   "label": "Weekly gross margin (F24) / هامش الربح الأسبوعي"
+  },
+  {
+   "fieldname": "margin_min_percent",
+   "fieldtype": "Percent",
+   "label": "Minimum gross margin % (الحد الأدنى للهامش ٪)",
+   "permlevel": 1,
+   "default": "0",
+   "description": "F24 (D-085): items whose gross margin % in the period is below this are flagged (تحت الحد الأدنى للهامش). 0 = off (only losses are flagged). Owner only; a change needs a reason and is logged."
   }
  ],
  "hide_toolbar": 0,
