@@ -75,6 +75,8 @@
   "overdue_block_threshold",
   "limit_change_reason",
   "stepup_required",
+  "section_approvals",
+  "approvals_reminder_hours",
   "deposits_section",
   "deposit_refund_rule",
   "deposit_keep_percent",
@@ -1155,6 +1157,19 @@
    "options": "Account",
    "permlevel": 1,
    "description": "F27: an Expense account for the fees a courier deducts in its settlement sheet. Owner only."
+  },
+  {
+   "fieldname": "section_approvals",
+   "fieldtype": "Section Break",
+   "label": "Owner approvals inbox (F29) / صندوق الموافقات"
+  },
+  {
+   "fieldname": "approvals_reminder_hours",
+   "fieldtype": "Int",
+   "label": "Approvals: remind me of requests waiting more than this many hours",
+   "permlevel": 1,
+   "default": "24",
+   "description": "F29 (D-086): every morning one reminder (desk alert and a WhatsApp message queued, never sent here) when requests wait longer than this (1 to 720 hours). Owner only; a change needs a reason."
   }
  ],
  "hide_toolbar": 0,

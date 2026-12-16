@@ -662,3 +662,11 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
 permission_query_conditions.setdefault('PARIS WhatsApp Message', []).append('paris_erp.branch.q_whatsapp')
+# F29 (D-086): the owner approvals inbox (paris_erp.approvals): every morning one reminder of the requests waiting longer than the owner's hours
+# (a desk alert and one WhatsApp message QUEUED Pending, never sent here); the owner's reminder setting is sane
+scheduler_events["cron"].setdefault("0 9 * * *", []).append("paris_erp.approvals.scheduled")
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.approvals.validate_settings"]
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
