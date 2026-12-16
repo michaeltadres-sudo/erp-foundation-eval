@@ -1,0 +1,419 @@
+{
+ "actions": [],
+ "autoname": "format:DEP-{#####}",
+ "creation": "2026-12-12 18:00:00.000000",
+ "description": "F21 (D-084): a customer deposit (عربون) reserving pieces in its branch until pickup (one sales invoice, the deposit applied) or cancel (the owner's refund rule).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "customer_name",
+  "customer",
+  "phone",
+  "col1",
+  "branch",
+  "pos_profile",
+  "company",
+  "pickup_date",
+  "money_section",
+  "deposit_amount",
+  "total_amount",
+  "balance_due",
+  "mode_of_payment",
+  "price_list",
+  "col2",
+  "payment_entry",
+  "pos_opening_entry",
+  "taken_by",
+  "taken_on",
+  "client_uuid",
+  "items_section",
+  "items",
+  "pickup_section",
+  "sales_invoice",
+  "pickup_payment_entry",
+  "pickup_amount",
+  "pickup_mode",
+  "pickup_opening_entry",
+  "picked_up_by",
+  "picked_up_on",
+  "cancel_section",
+  "refund_amount",
+  "kept_amount",
+  "refund_rule",
+  "refund_entry",
+  "refund_mode",
+  "refund_opening_entry",
+  "forfeit_journal",
+  "cancelled_by",
+  "closed_on",
+  "closed_reason",
+  "follow_section",
+  "overdue_alerted_on",
+  "reminder_message",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Open\nPicked Up\nCancelled",
+   "default": "Open",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer name / اسم العميل",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer / العميل",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Password",
+   "label": "Customer phone (hidden) / موبايل العميل",
+   "read_only": 1,
+   "description": "Hidden: read only with the button عرض موبايل العميل (DEP-CONTACT, logged)."
+  },
+  {
+   "fieldname": "col1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "pos_profile",
+   "fieldtype": "Link",
+   "label": "Till / الكاشير",
+   "options": "POS Profile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_date",
+   "fieldtype": "Date",
+   "label": "Promised pickup / ميعاد الاستلام",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "money_section",
+   "fieldtype": "Section Break",
+   "label": "Money / الفلوس"
+  },
+  {
+   "fieldname": "deposit_amount",
+   "fieldtype": "Currency",
+   "label": "Deposit / العربون",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_amount",
+   "fieldtype": "Currency",
+   "label": "Pieces price / سعر القطع",
+   "read_only": 1
+  },
+  {
+   "fieldname": "balance_due",
+   "fieldtype": "Currency",
+   "label": "Rest on pickup / الباقي عند الاستلام",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mode_of_payment",
+   "fieldtype": "Link",
+   "label": "Mode of payment",
+   "options": "Mode of Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_list",
+   "fieldtype": "Link",
+   "label": "Price list",
+   "options": "Price List",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Link",
+   "label": "Deposit payment (advance)",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pos_opening_entry",
+   "fieldtype": "Link",
+   "label": "Shift of the deposit",
+   "options": "POS Opening Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_by",
+   "fieldtype": "Link",
+   "label": "Taken by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taken_on",
+   "fieldtype": "Datetime",
+   "label": "Taken on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "client_uuid",
+   "fieldtype": "Data",
+   "label": "Client request id",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break",
+   "label": "Reserved pieces / القطع المحجوزة"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "PARIS Deposit Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_section",
+   "fieldtype": "Section Break",
+   "label": "Pickup / الاستلام",
+   "depends_on": "eval:doc.status=='Picked Up'"
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Link",
+   "label": "Sales invoice",
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_payment_entry",
+   "fieldtype": "Link",
+   "label": "Rest payment",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_amount",
+   "fieldtype": "Currency",
+   "label": "Rest paid",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_mode",
+   "fieldtype": "Link",
+   "label": "Rest mode of payment",
+   "options": "Mode of Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pickup_opening_entry",
+   "fieldtype": "Link",
+   "label": "Shift of the rest",
+   "options": "POS Opening Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "picked_up_by",
+   "fieldtype": "Link",
+   "label": "Handed over by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "picked_up_on",
+   "fieldtype": "Date",
+   "label": "Picked up on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancel_section",
+   "fieldtype": "Section Break",
+   "label": "Cancel / الإلغاء",
+   "depends_on": "eval:doc.status=='Cancelled'"
+  },
+  {
+   "fieldname": "refund_amount",
+   "fieldtype": "Currency",
+   "label": "Refunded / المرتجع للعميل",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kept_amount",
+   "fieldtype": "Currency",
+   "label": "Kept / المحتفظ به",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_rule",
+   "fieldtype": "Data",
+   "label": "Rule applied",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_entry",
+   "fieldtype": "Link",
+   "label": "Refund payment",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_mode",
+   "fieldtype": "Link",
+   "label": "Refund mode of payment",
+   "options": "Mode of Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_opening_entry",
+   "fieldtype": "Link",
+   "label": "Shift of the refund",
+   "options": "POS Opening Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "forfeit_journal",
+   "fieldtype": "Link",
+   "label": "Kept part journal",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancelled_by",
+   "fieldtype": "Link",
+   "label": "Cancelled by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Date",
+   "label": "Cancelled on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason / السبب",
+   "read_only": 1
+  },
+  {
+   "fieldname": "follow_section",
+   "fieldtype": "Section Break",
+   "label": "Follow-up / المتابعة"
+  },
+  {
+   "fieldname": "overdue_alerted_on",
+   "fieldtype": "Date",
+   "label": "Overdue alert sent on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reminder_message",
+   "fieldtype": "Link",
+   "label": "Customer reminder (queued)",
+   "options": "PARIS WhatsApp Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes / ملاحظات",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Deposit",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  },
+  {
+   "role": "PARIS Cashier",
+   "read": 1,
+   "report": 0,
+   "export": 0,
+   "print": 0,
+   "email": 0,
+   "share": 0
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "customer_name",
+ "track_changes": 0
+}

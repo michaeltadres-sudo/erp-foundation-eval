@@ -38,6 +38,7 @@ MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item"
                   "PARIS Cheque",      # F10 (D-083): post-dated cheques are money (totals and counts closed as for the others)
                   "PARIS Branch Expense",      # F12 (D-083): branch expenses are money
                   "PARIS Employee Advance", "PARIS Advance Deduction"}      # F16 (D-083): salaries are personal data and money
+MONEY_DOCTYPES |= {"PARIS Deposit", "PARIS Deposit Item"}     # F21 (D-084): deposits move the shift's cash: no total / count over them for a blind cashier
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {
