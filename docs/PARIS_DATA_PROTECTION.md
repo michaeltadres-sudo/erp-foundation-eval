@@ -315,3 +315,71 @@ TLS: `both_database_servers_require_secure_transport`, `application_connection_u
 - The "behind" check uses the test's clock moved 16 minutes on, not a real 15-minute wait.
 - A primary whose binary log was purged or reset in the middle of a switch-over (covered only by the existing GAP path).
 - Load and size: a busy day's files, the extra read load on the main server.
+
+# B6 (16 Dec 2026)
+
+## 18. Part ALERT: alerts that leave the system (RB5 R5-03, RB4 F5)
+
+Study / test build only (D-106). Before B6 every owner alert of B1-B4 was a database row (desk notification, Backup Run row, audit row, a WhatsApp message queued but never sent). Nothing left the system, and when the main database was down or read-only (fenced) nothing was recorded at all.
+
+**What changed**
+- **E-mail to the owner (SMTP), OFF by default.** Owner-only fields at the end of **PARIS Backup Settings** (on/off, 1-3 recipients, sender, SMTP server, port, login, "STARTTLS required", default on). They are in PARIS Backup Settings, not in PARIS Settings as the task text said, because PARIS Settings is readable by System Managers and Accounts Managers; PARIS Backup Settings is the owner's alone (B1). Changed only through `paris_erp.alert_mail.save_alert_settings` (capability BKP-SETTINGS = the owner with his step-up code, the same `_need` pattern as every B1-B4 owner setting); a desk / REST save is refused; every change is an audit row (`limit_change`) and an alert, mailed to the **old** recipient too when the recipient changes or the e-mail is switched off. The SMTP password is in Frappe's encrypted password store (`save_alert_password`, or `set_alert_password` at the bench), never in the settings, a reply, a log, an audit row or a message. A test-send method for the owner (`send_test_email`) and a status (`alert_status`: shows only whether a password is set).
+- **Safe sending.** The login is sent only after STARTTLS with a **verified** certificate (system trust store, or a CA file given in the bench-only site config `paris_alert_smtp_ca_file`, never settable from the web). A server without STARTTLS or with an untrusted certificate gets nothing, not even the login. A login without STARTTLS is refused when saving and when sending. Every text that leaves (subject, body, error) is scrubbed of all secrets (S3 keys, SMTP password); `backup.alert` now scrubs the alert text before any copy (row, audit, notification, WhatsApp queue, e-mail).
+- **`backup.alert` mails first, with no database write needed.** On a READ-ONLY database the e-mail still goes, `alert()` no longer raises (its error logging could itself fail), and the alert row is kept in Redis and written by the minute job when writes are back (without a second mail).
+- **No alert storm (RB2 m6).** The same alert (numbers and times ignored) is mailed at most once per 30 minutes; at most 20 alert mails an hour; the held-back count is told in the next mail. Every alert is still recorded as before.
+- **RB4 F5.** `primary_read_only` is now a problem in `replica_logic.evaluate` and a protection problem: a self-fenced primary with a healthy standby is **not** "protected" (state `read_only`). The standby monitor does not write anything in that case: it holds the alert in Redis, shows it on the owner's screen and **mails it**, and records it when writes are back. Held strict-mode alerts are mailed too.
+- **Heartbeat.** While the alert e-mails are on, the minute job writes `PARIS Alert Heartbeat` row `app` (UNIX time, database clock). New owner-only doctype, no role permission.
+- **Outside (dead-man) monitor**: `scripts/paris_alert_monitor.py` (stdlib only; logic in `paris_erp/alert_logic.py`, unit-tested). Runs on the standby or the witness host, every minute from cron, and mails once when a problem starts and once when it is over (state file 0600): the site does not answer `ping`; the main database cannot be reached; it is READ-ONLY; the witness port does not answer (a plain TCP probe, so part NET can change the witness protocol); the heartbeat is older than N minutes. `confirm_runs` (default 2) avoids a mail for a single blip. A mail that could not be sent is tried again next run. The config holds the SMTP password and must be mode 0600 (refused otherwise); the database login is in a separate MySQL defaults file, never on a command line, and needs only `GRANT SELECT ON <db>.\`tabPARIS Alert Heartbeat\``.
+
+Config example (`/etc/paris/alert_monitor.ini`, mode 0600, owned by the user cron runs it as):
+
+```
+[monitor]
+name = standby-amsterdam
+site_url = https://erp.example.com
+site_host =
+db_host = 10.0.0.11
+db_port = 3306
+db_name = _site_database_name
+db_defaults_file = /etc/paris/alert_monitor_db.cnf      ; [client] user=... password=... (0600)
+db_client = mariadb
+db_ssl_ca =                                              ; set when the database requires TLS (part NET)
+witness_host = 10.0.0.21
+witness_port = 7000
+heartbeat_max_minutes = 5                                ; 0 = do not check (alert e-mails off in the app)
+confirm_runs = 2
+state_file = /var/lib/paris/alert_monitor.state.json
+timeout = 5
+
+[smtp]
+host = smtp.example.com
+port = 587
+user = alerts@example.com
+password = (the owner's SMTP password)
+starttls = 1
+sender = alerts@example.com
+to = owner@example.com
+ca_file =
+```
+
+cron: `* * * * * python3 -I /opt/paris/scripts/paris_alert_monitor.py /etc/paris/alert_monitor.ini >> /var/log/paris_alert_monitor.log 2>&1`; first run `--test-mail`. When the script is copied alone, set `PARIS_ALERT_LOGIC` to the path of `alert_logic.py`.
+
+**What is proven, by which CHECK** (unit `tests/paris/test_b6a_alert.py`, runtime suite `b6a` = `tests/paris/b6a_runtime_attacks.py`; a fake SMTP server `tests/paris/smtp_sink.py` with a throw-away test CA runs inside the backend container; no real account, nothing relayed)
+- Off by default, nothing sent: `alert_email_is_OFF_by_default_STARTTLS_required_by_default_and_an_alert_sends_nothing`.
+- Owner only, with positive controls: `system_manager_cannot_change_set_the_password_test_send_or_read_the_alert_e_mail_settings`, `cashier_cannot_...`, `system_manager_over_real_HTTP_is_refused_positive_control_the_same_session_writes_its_own_ToDo`, `guest_over_real_HTTP_is_refused_positive_control_ping_answers`, `desk_save_of_the_alert_fields_by_a_system_manager_is_refused`, `owner_cookie_session_without_step_up_is_refused_with_step_up_the_change_is_saved`.
+- Values and secrets: `bad_values_refused_login_without_STARTTLS_refused_and_the_CA_file_or_password_cannot_be_set_through_the_settings_call`, `owner_saves_the_settings_and_the_password_logged_password_only_in_the_password_store_never_returned_or_logged`, `a_secret_inside_an_alert_text_is_redacted_in_the_mail`, `no_secret_in_any_mail_or_any_outside_monitor_output`.
+- Delivery: `owner_test_e_mail_reaches_the_fake_SMTP_over_STARTTLS_with_the_login_and_no_secret_in_it`, `server_without_STARTTLS_gets_nothing_not_even_the_login_password_never_sent_in_clear`, `server_with_an_untrusted_certificate_gets_nothing_not_even_the_login`, `a_backup_failure_alert_reaches_the_fake_SMTP`, `a_refused_attempt_on_the_settings_is_mailed_to_the_owner`, `the_same_alert_is_mailed_once_every_one_is_still_recorded_and_the_held_back_count_is_told_in_the_next_mail`.
+- Read-only database (`SET GLOBAL read_only=1` on the application's server, then back): `read_only_database_the_alert_e_mail_still_goes_and_alert_does_not_raise`, `RB4_F5_self_fenced_primary_with_a_healthy_standby_is_NOT_protected`, `RB4_F5_the_standby_monitor_mails_the_read_only_primary_without_any_database_write`, `writes_back_the_alerts_of_the_read_only_period_are_recorded_without_a_second_mail`.
+- Heartbeat and outside monitor (run as a separate process with its own database login): `the_app_heartbeat_is_written_every_minute_while_e_mail_alerts_are_on`, `outside_monitor_refuses_a_config_that_others_can_read_nothing_sent`, `outside_monitor_healthy_site_primary_witness_and_heartbeat_no_mail_positive_control`, `outside_monitor_dead_site_unreachable_primary_address_and_silent_witness_port_one_mail_each`, `outside_monitor_second_run_with_the_same_problems_sends_nothing_more`, `outside_monitor_recovery_one_mail_each_then_nothing`, `outside_monitor_read_only_primary_one_mail_and_one_recovery_mail`, `outside_monitor_old_app_heartbeat_one_mail_and_one_recovery_mail`, `the_monitor_login_reads_the_heartbeat_table_only_not_users_or_sales`.
+- Stack left as found: `stack_left_as_found_primary_writable_e_mail_alerts_off`.
+
+CI: red first (tests only, e172995): paris-features 49687125692 (b6a 14/15 FAIL, unit collection error); green with the code (3ca29e4): paris-features 49691198137 (b6a 34/34 PASS, b1-b4 and h2 unchanged and green, 309 unit tests); paris-erp 49695045320 and paris-pos-api 49695049323 green.
+
+**NOT TESTED**
+- A real SMTP provider (Gmail / Outlook / a hosting mailbox): its login rules (app passwords, OAuth-only accounts), sending limits, spam filtering and delivery delay. No account was chosen (owner decision).
+- The real cron on a real standby / witness host, the real distance and a real network cut between hosts; in CI the monitor runs inside the backend container against the CI stack and local ports.
+- The real scheduler calling `alert_mail.every_minute` (CI calls it in-process with the scheduler paused, as in B2-B4).
+- The background-thread send used in a web request (CI sends from the console, synchronously); a gunicorn worker restarted in the middle of a send.
+- The database completely down for the application: the app cannot read its own mail settings then, so the app's alert cannot go; only the outside monitor covers that case (tested with an unreachable address).
+- A database that requires TLS for the monitor's login (part NET): `db_ssl_ca` is there but not exercised.
+- Alerts held back by the rate limit are told as a count in the next mail; if no further alert comes, the count is only in the app's records.

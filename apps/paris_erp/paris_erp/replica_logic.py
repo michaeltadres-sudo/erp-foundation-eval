@@ -51,10 +51,11 @@ PROBLEM_TEXT = {
     "lag_high": "the standby is behind by more than the owner's limit",
     "policy_not_applied": "the main server's wait time does not match the owner's policy",
     "watchdog_silent": "the main server's split-brain watchdog is not running (no heartbeat)",
+    "primary_read_only": "the main database server is READ-ONLY (fenced): sales cannot be saved",
 }
 PROBLEM_CODES = tuple(PROBLEM_TEXT)
 PROTECTION_PROBLEMS = ("primary_unreachable", "standby_unreachable", "replication_broken", "semi_sync_off", "no_standby_ack", "wait_point_not_after_sync",
-                       "channel_not_encrypted", "standby_writable")
+                       "channel_not_encrypted", "standby_writable", "primary_read_only")
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ settings
@@ -88,7 +89,9 @@ def semi_timeout_ms(policy, slow_ms):
 # ------------------------------------------------------------------------------------------------------------------------------ health
 def evaluate(p, r, cfg):
     """p: the primary's status (reachable, semi_enabled, semi_status, semi_clients, wait_point, timeout_ms, read_only); r: the standby's (reachable, io_running, sql_running,
-    lag, ssl, read_only, semi_slave, last_error). Returns {protected, state, problems, lag, caught_up}."""
+    lag, ssl, read_only, semi_slave, last_error). Returns {protected, state, problems, lag, caught_up}.
+    B6 (RB4 F5): a primary that is READ-ONLY (its watchdog fenced it, or someone set read_only) cannot save a sale at all: it is never "protected", even with a
+    healthy standby; state "read_only"."""
     probs = []
     if not p.get("reachable"):
         probs.append("primary_unreachable")
@@ -104,6 +107,8 @@ def evaluate(p, r, cfg):
             probs.append("policy_not_applied")
         if "watchdog_age" in p and (p["watchdog_age"] is None or int(p["watchdog_age"]) > WATCHDOG_SILENT_S):
             probs.append("watchdog_silent")          # B6 / RB4 F2: not a protection problem (sales are still on the standby), but the owner must know
+        if p.get("read_only"):
+            probs.append("primary_read_only")
     lag = None
     if not r.get("reachable"):
         probs.append("standby_unreachable")
@@ -122,6 +127,8 @@ def evaluate(p, r, cfg):
     caught_up = bool(r.get("reachable") and r.get("io_running") and r.get("sql_running") and lag is not None and int(lag) <= 1)
     if "primary_unreachable" in probs:
         state = "down"
+    elif "primary_read_only" in probs:
+        state = "read_only"
     elif "replication_broken" in probs:
         state = "broken"
     elif protected:

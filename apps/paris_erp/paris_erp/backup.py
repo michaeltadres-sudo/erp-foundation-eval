@@ -113,26 +113,58 @@ def _audit(event, reason, details=None, outcome="allowed"):
                   route="bench" if not getattr(frappe.local, "request", None) else audit_log.route(), details=details or {})
 
 
-def alert(subject, detail=None, dedupe=None, audit=True):
-    """The owner's alert: a desk notification, a queued WhatsApp message (PARIS WhatsApp Message, Pending, like every WhatsApp message until the sending service is decided),
-    a PARIS Backup Run row (kind Alert) and an owner-sensitivity audit row. `dedupe`: the same key is sent once a day."""
+def _log(title, exc):
+    """B6: an error row that never raises (a READ-ONLY database refuses the Error Log row too; the alert must not die on it)."""
+    text = safe(exc, 300)
+    try:
+        frappe.log_error(title=title, message=text)
+    except Exception:  # noqa: BLE001
+        try:
+            frappe.logger("paris_backup").error(f"{title}: {text}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def alert(subject, detail=None, dedupe=None, audit=True, mail=True):
+    """The owner's alert: an e-mail (B6, R5-03: OFF until the owner sets it up; rate-limited), a desk notification, a queued WhatsApp message (PARIS WhatsApp
+    Message, Pending, like every WhatsApp message until the sending service is decided), a PARIS Backup Run row (kind Alert) and an owner-sensitivity audit row.
+    `dedupe`: the same key is sent once a day. B6: the e-mail goes FIRST and needs no database write, so it still goes when the database is READ-ONLY (a fenced
+    primary); a row that cannot be written is kept in Redis and written when writes are back (alert_mail.every_minute)."""
     from paris_erp.owner import owner_account
 
+    subject = L.scrub(cstr(subject), secret_values())          # B6: no credential in any alert copy (row, audit, notification, WhatsApp queue, e-mail)
     if dedupe:
         key = f"paris_backup_alert:{dedupe}:{clock.today()}"
         if frappe.cache.get_value(key):
             return False
         frappe.cache.set_value(key, 1, expires_in_sec=86400)
-    owner = owner_account()
+    if mail:
+        try:
+            from paris_erp import alert_mail
+
+            alert_mail.send_alert(subject, detail, key=dedupe)
+        except Exception as exc:  # noqa: BLE001
+            _log("paris_erp backup alert e-mail", exc)
+    try:
+        owner = owner_account()
+    except Exception as exc:  # noqa: BLE001
+        owner = None
+        _log("paris_erp backup alert owner", exc)
     try:
         _row("Alert", "Success", detail=cstr(subject)[:600])
     except Exception as exc:  # noqa: BLE001
-        frappe.log_error(title="paris_erp backup alert row", message=cstr(exc)[:300])
+        _log("paris_erp backup alert row", exc)
+        try:
+            from paris_erp import alert_mail
+
+            alert_mail.remember(subject, detail)
+        except Exception as exc2:  # noqa: BLE001
+            _log("paris_erp backup alert remember", exc2)
     if audit:
         try:
             _audit("backup_alert", subject, details={"detail": cstr(detail)[:300]})
         except Exception as exc:  # noqa: BLE001
-            frappe.log_error(title="paris_erp backup alert audit", message=cstr(exc)[:300])
+            _log("paris_erp backup alert audit", exc)
     if owner and owner != "UNRESOLVED":
         try:
             n = frappe.get_doc({"doctype": "Notification Log", "for_user": owner, "type": "Alert", "subject": frappe.utils.escape_html(subject)[:140],
@@ -140,7 +172,7 @@ def alert(subject, detail=None, dedupe=None, audit=True):
             n.flags.ignore_permissions = True
             n.insert()
         except Exception as exc:  # noqa: BLE001
-            frappe.log_error(title="paris_erp backup notification", message=cstr(exc)[:300])
+            _log("paris_erp backup notification", exc)
     queue_whatsapp(subject)
     return True
 
@@ -160,7 +192,7 @@ def queue_whatsapp(text):
         m.flags.ignore_links = True
         m.insert()
     except Exception as exc:  # noqa: BLE001  (the off-box channel does not exist yet: the queued row is what it will send)
-        frappe.log_error(title="paris_erp backup message", message=cstr(exc)[:300])
+        _log("paris_erp backup message", exc)
 
 
 def _refuse(action, why):
@@ -169,7 +201,7 @@ def _refuse(action, why):
     try:
         _audit("backup_alert", f"{action} refused for {user}", details={"why": why}, outcome="refused")      # every attempt is a row
     except Exception as exc:  # noqa: BLE001
-        frappe.log_error(title="paris_erp backup refusal audit", message=cstr(exc)[:300])
+        _log("paris_erp backup refusal audit", exc)
     alert(f"{action} refused for {user}: {why}", detail=action, dedupe=f"refused:{user}:{action}", audit=False)       # one message a day per person and action
     frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive the refusal
     frappe.throw(_("[ACCESS_OWNER_ONLY] {0}: only the owner (with his code) may do this.").format(action), frappe.PermissionError)
@@ -400,10 +432,20 @@ def s3_credentials():
 
 
 def secret_values():
+    """Every credential value that must never appear in a text: the S3 keys and (B6) the alert e-mail SMTP password."""
     try:
-        return [v for v in s3_credentials() if v]
+        vals = [v for v in s3_credentials() if v]
     except Exception:  # noqa: BLE001
-        return []
+        vals = []
+    try:
+        from paris_erp import alert_mail
+
+        p = alert_mail.password()
+        if p:
+            vals.append(p)
+    except Exception:  # noqa: BLE001
+        pass
+    return vals
 
 
 def safe(text, limit=300):
