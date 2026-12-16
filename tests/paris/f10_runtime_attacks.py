@@ -412,7 +412,10 @@ def run():
     rules = []
     try:
         rules.append(owner_rule(OWNER, U["mgr_a"], "CHQ-CONFIRM", "Grant", branch=wa))
-        rules.append(owner_rule(OWNER, U["mgr_a"], "CHQ-REGISTER", "Grant", branch=wb))
+        # paris-lab merge (D-072 reason): D-118 (Michael, 15 Dec) refuses a rule for a branch the person does not work in, so the old fixture
+        # (a Grant of branch B to the manager of branch A) can no longer exist. Checked as an attack instead; the check below that branch B
+        # stays closed to him is kept unchanged.
+        check("d118_rule_for_a_branch_he_does_not_work_in_refused", lambda: raises(lambda: owner_rule(OWNER, U["mgr_a"], "CHQ-REGISTER", "Grant", branch=wb), "NOT_HIS_BRANCH"))
         rules.append(owner_rule(OWNER, U["accu"], "CHQ-REGISTER", "Block"))
         rules.append(owner_rule(OWNER, U["acc"], "CHQ-BOUNCE", "Ask"))
         rules.append(owner_rule(OWNER, U["accu"], "CHQ-VIEW", "Block", valid_until=str(add_days(TODAY, -1))))

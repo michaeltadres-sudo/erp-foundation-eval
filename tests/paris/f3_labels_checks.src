@@ -58,6 +58,14 @@ def setup():
     v3 = create_variant(tpl.name, {"F3Colour": "Red", "F3Size": "L", "F3Season": "SS27"})
     v3.insert(ignore_permissions=True)
     S["item_nobar"] = v3.name
+    # paris-lab merge (D-072 reason): F1 makes a season mandatory on every purchase line (D-079, default on). F3's receipts are labels tests,
+    # not season tests, so the test items carry a season, as a real item does; nothing F3 checks is changed.
+    if frappe.db.exists("DocType", "PARIS Season"):
+        if not frappe.db.exists("PARIS Season", "Summer 2097"):
+            frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": "Summer 2097", "enabled": 1,
+                            "start_date": str(frappe.utils.add_days(frappe.utils.today(), -60)), "end_date": str(frappe.utils.add_days(frappe.utils.today(), 300))}).insert(ignore_permissions=True)
+        for _it in (tpl.name, v.name, v2.name, v3.name):
+            frappe.db.set_value("Item", _it, "paris_season", "Summer 2097", update_modified=False)
     for n, rate in (("A", 150), ("B", 175)):
         pl = f"F3 Sell {n} {TAG}"
         frappe.get_doc({"doctype": "Price List", "price_list_name": pl, "currency": cur, "selling": 1, "enabled": 1}).insert(ignore_permissions=True)

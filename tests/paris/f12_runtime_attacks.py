@@ -190,6 +190,16 @@ def run():
     if len(whs) < 2:
         whs = frappe.get_all("Warehouse", filters={"company": COMPANY, "is_group": 0}, pluck="name", order_by="name asc")
     wa, wb = whs[-2], whs[-1]
+    # paris-lab merge (D-072 reason): on the merged site the other suites (F10, F11, ...) run first and leave their own enabled POS Profiles on the
+    # shared TEST-WH-BR warehouses, so "the branch's own cash account" of those warehouses is no longer only F12's. F12 makes two fresh branch
+    # warehouses of its own (same parent, same company); every check runs unchanged on them.
+    _parent = frappe.db.get_value("Warehouse", wa, "parent_warehouse")
+    _new = []
+    for _k in ("A", "B"):
+        _w = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"TEST-WH-BRZ F12{_k} {TAG}", "company": COMPANY, "parent_warehouse": _parent,
+                             "is_group": 0}).insert(ignore_permissions=True)
+        _new.append(_w.name)
+    wa, wb = _new
     base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
     cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST F12 C {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
                            "territory": base.territory}).insert(ignore_permissions=True).name
