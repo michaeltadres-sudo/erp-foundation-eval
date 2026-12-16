@@ -585,6 +585,19 @@ def run():
             d = None
         check("control_customize_form_loads_the_row_doctype_with_the_field", lambda: (bool(d) and any(f.get("fieldname") == FIELD for f in d.get("fields") or []),
                                                                                      _short(r)[:160]))
+        # positive control (added with the fix, run 3): a System Manager still SAVES a Customize Form of the row doctype that changes an unrelated standard
+        # field (a Property Setter, audit-only); every custom field of the row (the salesperson's included) is unchanged in that save, so nothing is refused
+        if d:
+            for f in d.get("fields") or []:
+                if f.get("fieldname") == "item_name":
+                    f["bold"] = 1
+            r = W["sysmgr"].post("/api/method/run_doc_method", method="save_customization", docs=json.dumps(d))
+        fresh()
+        ctl = frappe.get_all("Property Setter", filters={"doc_type": SII, "field_name": "item_name", "property": "bold"}, pluck="name")
+        made += [n for n in ctl if n not in made]
+        got, aos = opened()
+        check("control_customize_form_saves_an_unrelated_field", lambda: (bool(d) and r.status_code == 200 and bool(ctl), _short(r)[:160]))
+        check("control_customize_form_save_left_the_salesperson_locked", lambda: (not got and not aos, f"setters={got} custom_field_allow_on_submit={aos}"))
     finally:
         for n in made:
             try:
