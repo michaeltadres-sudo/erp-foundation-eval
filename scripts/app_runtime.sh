@@ -43,7 +43,9 @@ APP_DIR=${1:?usage: app_runtime.sh <app_dir> <app_name>}
 APP=${2:?usage: app_runtime.sh <app_dir> <app_name>}
 [ -f "$APP_DIR/pyproject.toml" ] && [ -d "$APP_DIR/$APP" ] || { echo "app_runtime: $APP_DIR is not a Frappe app folder for $APP"; exit 1; }
 size=$(du -sk "$APP_DIR" | cut -f1); echo "app_runtime: $APP source size ${size} KB"
-[ "$size" -lt 5120 ] || { echo "app_runtime: $APP is larger than 5 MB"; exit 1; }
+# paris-lab merge (16 Dec 2026): the 38 merged features make the source about 5.1 MB; the cap is a sanity guard against copying a wrong
+# folder (it is streamed over stdin, no size limit there), raised to 10 MB for the merged app.
+[ "$size" -lt 10240 ] || { echo "app_runtime: $APP is larger than 10 MB"; exit 1; }
 
 PKG=$(mktemp /tmp/app_runtime_XXXX.tgz)
 tar --exclude=.git --exclude=__pycache__ -C "$(dirname "$APP_DIR")" -czf "$PKG" "$(basename "$APP_DIR")"
