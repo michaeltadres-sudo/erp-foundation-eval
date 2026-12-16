@@ -59,6 +59,8 @@
   "overdue_block_threshold",
   "limit_change_reason",
   "stepup_required",
+  "month_close_section",
+  "month_close_blocking",
   "statements_section",
   "statements_enabled",
   "statement_day",
@@ -558,6 +560,19 @@
    "options": "Account",
    "permlevel": 1,
    "description": "Salaries expense or salaries payable account (not Receivable / Payable) charged when an instalment is deducted from pay. Owner only."
+  },
+  {
+   "fieldname": "month_close_section",
+   "fieldtype": "Section Break",
+   "label": "Month close (F17) / إقفال الشهر",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "month_close_blocking",
+   "fieldtype": "Small Text",
+   "label": "Blocking lines before closing a month / بنود تمنع إقفال الشهر",
+   "permlevel": 1,
+   "description": "F17 (D-083): the checklist lines that block closing a month until settled or waived with a written reason (comma separated). Empty: the defaults (drafts, open_shifts, cash_diff, bank_unreconciled, expenses_pending, stocktake_pending, negative_stock). 'none': no line blocks. Other lines: cheques_due, cheques_bounced, returns_no_credit, no_season, overdue_customers. Owner only, with a reason (logged)."
   }
  ],
  "hide_toolbar": 0,

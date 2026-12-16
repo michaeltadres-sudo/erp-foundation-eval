@@ -454,3 +454,21 @@ auth_hooks.append("paris_erp.advances.after_auth")
 page_renderer.append("paris_erp.advances.AdvancesPage")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# F17 (D-083): the pre-month-close checklist. A PARIS month lock (an ERPNext Accounting Period named "PARIS MCL ...") changes only through
+# close_month / reopen_month (the owner, step-up): edited, disabled, renamed or deleted any other way, whoever asks, it is refused.
+# Fable review B1 (c): also before ERPNext's own validate (insert, before_validate), so an overlap is answered by the PARIS guard.
+from paris_erp import month_close_logic as M17  # noqa: E402
+
+for _ev in M17.PERIOD_EVENTS:
+    _cur = doc_events.setdefault("Accounting Period", {}).get(_ev)
+    doc_events["Accounting Period"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.month_close.guard_period"]
+# Fable review B2 / B3: the PARIS lock on every locked doctype (ERPNext's period-closing doctypes and the POS documents), FIRST in each list:
+# save / submit dated in a closed month, cancel, update after submit, re-dating and delete of a document of a closed month, whoever asks.
+for _dt in M17.LOCKED_DOCTYPES:
+    for _ev in M17.LOCK_EVENTS:
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ["paris_erp.month_close.guard_document"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.month_close.validate_settings"]
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
