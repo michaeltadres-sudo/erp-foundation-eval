@@ -9,8 +9,9 @@ document's OWN approve method as the person who tapped (approvals._run), so four
 Method, per source, over REAL HTTP (as f29g / f25g: POST /api/method/login with the test user's password to the site's own gunicorn, then
 POST /api/method/paris_erp.approvals.decide as a browser would; every before_request / route guard / has_permission of the real path runs):
 - two delegates D1 and D2 with the SAME roles and the SAME owner's grants (APR-VIEW, APR-DECIDE and the source's own approve right where it has
-  one): two branch managers of branch A (listed on a TEST POS Profile of A; Accounts Manager too, to read the chain's refunds), or, for the
-  purchase orders, two office buyers (Purchase Manager, Accounts Manager: D-057 RA-15 never gives a branch manager Purchase Manager);
+  one): two branch managers of branch A (listed on a TEST POS Profile of A) for cash moves, expenses and discount asks; two office accountants
+  (System Manager + Accounts Manager: the only non-owner people who can both read a refund and decide it) for refunds; two office buyers
+  (Purchase Manager + Accounts Manager; D-057 RA-15 never gives a branch manager Purchase Manager) for purchase orders;
 - D1 creates the item himself (the inbox's own "who asked" field of that source names him);
 - positive control first: the item is listed in D1's inbox over HTTP with its approve button (so a refusal is not the inbox hiding it);
 - delegate_cannot_approve_his_own_<source>: D1 approves it through the inbox: refused with the source's own four-eyes refusal;
@@ -368,9 +369,13 @@ SPEC = {
 }
 
 
-# who makes and decides the items of a source: two branch managers of A (refund, cash move, expense, discount), or two office buyers for the
-# purchase orders (D-057 RA-15: a branch manager never holds Purchase Manager); each pair has the same roles and the same grants
-PAIR = {"purchase_order": "buyers"}
+# who makes and decides the items of a source; each pair has the same roles and the same grants:
+# - managers: two PARIS Branch Managers of branch A (cash move, expense, discount); on a POS Profile they hold no other role (D-032);
+# - accountants: two office accountants with System Manager (refund: PARIS Return Approval is read by System Manager / Accounts Manager only, and
+#   decide_return_approval lets a manager of the receiving branch or an "owner" role (System Manager / PARIS Owner) decide; a branch manager
+#   cannot read it, F29 granted_manager_sees_no_refund_the_doctype_hides); Accounts Manager too, so D-036 does not close the figures to them;
+# - buyers: two office buyers (Purchase Manager, Accounts Manager) for the purchase orders (D-057 RA-15: a branch manager never holds it).
+PAIR = {"refund": "accountants", "purchase_order": "buyers"}
 
 
 def four_eyes(key, C):
@@ -430,17 +435,16 @@ def run():
     C.cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST T29 C {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
                              "territory": base.territory}).insert(ignore_permissions=True).name
     C.cash = get_bank_cash_account("Cash", COMPANY).get("account")
-    # D1 and D2: two branch managers of A who also read the chain's refunds (Accounts Manager), with the same grants; B1 and B2: two office
-    # buyers (Purchase Manager, Accounts Manager) for the purchase orders, with the same grants
-    mgr_roles, buyer_roles = ["PARIS Branch Manager", "Accounts Manager"], ["Purchase Manager", "Accounts Manager"]
-    C.d1, C.d2 = make_user("own", mgr_roles), make_user("other", mgr_roles)
-    C.b1, C.b2 = make_user("buyown", buyer_roles), make_user("buyother", buyer_roles)
+    # the three pairs of delegates (PAIR above): each pair the same roles and the same grants
+    C.d1, C.d2 = make_user("own", ["PARIS Branch Manager"]), make_user("other", ["PARIS Branch Manager"])
+    C.a1, C.a2 = make_user("accown", ["System Manager", "Accounts Manager"]), make_user("accother", ["System Manager", "Accounts Manager"])
+    C.b1, C.b2 = make_user("buyown", ["Purchase Manager", "Accounts Manager"]), make_user("buyother", ["Purchase Manager", "Accounts Manager"])
     C.pa = make_profile("A", C.wa, [C.d1, C.d2], C.cust, C.cash)
     fresh()
     C.owner = OW.owner_account() or "Administrator"
     _info(f"branch A={C.wa} profile {C.pa} owner={'designated before this run' if OW.owner_account() else 'none (Administrator)'}")
     check("setup_both_delegates_are_branch_managers_of_branch_a", lambda: (all(as_user(d, lambda d=d: B.manages_branch(C.wa, d)) for d in (C.d1, C.d2)), ""))
-    for d in (C.d1, C.d2, C.b1, C.b2):
+    for d in (C.d1, C.d2, C.a1, C.a2, C.b1, C.b2):
         for act in ("APR-VIEW", "APR-DECIDE"):
             owner_rule(C.owner, d, act)
     states = {s.key: ("installed" if A.present(s) else "not installed") for s in L.SOURCES if s.key in SOURCES}
@@ -452,7 +456,7 @@ def run():
     if BASE is None:
         return
     C.pairs = {}
-    for pair, (one, two) in (("managers", (C.d1, C.d2)), ("buyers", (C.b1, C.b2))):
+    for pair, (one, two) in (("managers", (C.d1, C.d2)), ("accountants", (C.a1, C.a2)), ("buyers", (C.b1, C.b2))):
         W1, W2 = Web(one), Web(two)
         C.pairs[pair] = (one, two, W1, W2)
         check(f"http_both_{pair}_logged_in_positive_control", lambda W1=W1, W2=W2, one=one, two=two: (
