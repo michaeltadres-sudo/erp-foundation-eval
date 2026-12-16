@@ -4,7 +4,8 @@
 #   scripts/paris_binlog.sh enable-compose [keep_days]    test stack (frappe_docker/pwd.yml): put the settings into the db container, restart it, verify
 #   scripts/paris_binlog.sh stream <defaults-file> <dir>  CONTINUOUS copy of the binary log (D-106) into <dir>, on the standby / backup host, restarted if it stops:
 #                                                         mariadb-binlog --read-from-remote-server --raw --stop-never. <defaults-file> is a 0600 file with [client] host/user/password
-#                                                         of the replication login (never on the command line, never printed).
+#                                                         of the replication login (never on the command line, never printed). B6 (R5-01): host = the PRIMARY (the
+#                                                         server the application writes to), never the standby; after a switch-over point it at the new primary.
 # No secret is printed. The test stack's root password stays inside the db container (its own environment variable is used there).
 set -uo pipefail
 cmd=${1:-}
