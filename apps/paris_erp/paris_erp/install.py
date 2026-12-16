@@ -36,6 +36,7 @@ LIMIT_DEFAULTS["deposit_refund_rule"] = "Full refund"         # F21 (D-084): the
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
+    from paris_erp.cashflow_logic import DEFAULTS as CASHFLOW_DEFAULTS      # F26 (D-085): a fresh install stores the documented default (0)
     from paris_erp.margin_logic import DEFAULTS as MARGIN_DEFAULTS      # F24 (D-085): a fresh install stores the documented default (0 = off)
     from paris_erp.size_curve_logic import DEFAULTS as SZC_DEFAULTS      # F23 (D-085): a fresh install has the documented defaults, not 0
     from paris_erp.auto_po_logic import DEFAULT_WEEKDAY as APO_DAY, DEFAULTS as APO_DEFAULTS      # F22 (D-085): defaults, not 0, on a fresh install

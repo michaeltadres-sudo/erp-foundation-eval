@@ -599,3 +599,11 @@ auth_hooks.append("paris_erp.cash_handover.after_auth")
 # D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+# F26 (D-085): 30-day cash flow forecast (cashflow.py): a read-only whitelisted call and the phone page /paris-cashflow, owner only by default
+# (D-097 CASHFLOW-VIEW); its minimum balance is the owner's setting (PARIS Settings permission level 1, fresh reason, logged before / after,
+# his own session and step-up once designated). Merge note: F24 / F10 add the same flush_asks line and F35 its own page renderer: keep one of each.
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.cashflow.validate_settings"]
+page_renderer.append("paris_erp.cashflow.CashflowPage")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
