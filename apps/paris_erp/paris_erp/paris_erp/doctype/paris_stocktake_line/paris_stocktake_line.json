@@ -1,0 +1,183 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-12 15:00:00.000000",
+ "description": "F4: one item of a SUBMITTED stocktake: system quantity (read at submission), counted quantity, difference and its reason. Exists only after submission; read by the reviewers (manager quantities only; values for cost readers). Written by paris_erp.stocktake only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "stocktake",
+  "branch",
+  "company",
+  "posting_date",
+  "item_code",
+  "item_name",
+  "season",
+  "system_qty",
+  "counted_qty",
+  "diff_qty",
+  "count_round",
+  "reason",
+  "reason_by",
+  "status",
+  "valuation_rate",
+  "value"
+ ],
+ "fields": [
+  {
+   "fieldname": "stocktake",
+   "fieldtype": "Link",
+   "label": "Stocktake",
+   "options": "PARIS Stocktake",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "season",
+   "fieldtype": "Data",
+   "label": "Season",
+   "read_only": 1
+  },
+  {
+   "fieldname": "system_qty",
+   "fieldtype": "Float",
+   "label": "System quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "counted_qty",
+   "fieldtype": "Float",
+   "label": "Counted quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diff_qty",
+   "fieldtype": "Float",
+   "label": "Difference (counted - system)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "count_round",
+   "fieldtype": "Int",
+   "label": "Count used (1 or 2)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Select",
+   "label": "Reason",
+   "options": "\nTheft\nDamage\nError\nUnknown",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason_by",
+   "fieldtype": "Link",
+   "label": "Reason set by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Data",
+   "label": "Stocktake status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valuation_rate",
+   "fieldtype": "Currency",
+   "label": "Valuation rate (ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Currency",
+   "label": "Value of the difference (ledger)",
+   "permlevel": 1,
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "istable": 0,
+ "links": [],
+ "modified": "2026-12-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Stocktake Line",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "item_code"
+}

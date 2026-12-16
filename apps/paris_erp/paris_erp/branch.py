@@ -345,6 +345,10 @@ def guard_stock_document(doc, method=None):
     Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
+    from paris_erp import stocktake
+
+    if stocktake.sanctioned(doc, method):         # F4: the one Material Issue / Receipt an approved stocktake posts
+        return
     if is_restricted(frappe.session.user):
         from paris_erp import damaged
 
