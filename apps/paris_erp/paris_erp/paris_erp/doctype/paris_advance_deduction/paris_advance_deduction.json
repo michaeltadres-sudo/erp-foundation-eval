@@ -1,0 +1,191 @@
+{
+ "actions": [],
+ "autoname": "format:ADVD-{#####}",
+ "creation": "2026-12-12 16:00:00.000000",
+ "description": "F16 (D-083): one deduction of an employee advance from one month's pay. Written only by paris_erp.advances.record_deduction; reversed (never deleted) by reverse_deduction.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "advance",
+  "employee",
+  "employee_name",
+  "branch",
+  "company",
+  "column_break_a",
+  "month",
+  "amount",
+  "status",
+  "journal_entry",
+  "recorded_by",
+  "recorded_on",
+  "note",
+  "section_rev",
+  "reversed_by",
+  "reversed_on",
+  "reverse_reason",
+  "reverse_journal"
+ ],
+ "fields": [
+  {
+   "fieldname": "advance",
+   "fieldtype": "Link",
+   "label": "Advance / السلفة",
+   "options": "PARIS Employee Advance",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee / الموظف",
+   "options": "Employee",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Name / الاسم",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "month",
+   "fieldtype": "Date",
+   "label": "Payroll month / شهر المرتب",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Deducted / المخصوم",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Active\nReversed",
+   "default": "Active",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_by",
+   "fieldtype": "Link",
+   "label": "Recorded by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recorded_on",
+   "fieldtype": "Datetime",
+   "label": "Recorded on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_rev",
+   "fieldtype": "Section Break",
+   "label": "Reversal"
+  },
+  {
+   "fieldname": "reversed_by",
+   "fieldtype": "Link",
+   "label": "Reversed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_on",
+   "fieldtype": "Datetime",
+   "label": "Reversed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverse_reason",
+   "fieldtype": "Small Text",
+   "label": "Reversal reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverse_journal",
+   "fieldtype": "Link",
+   "label": "Reversal entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Advance Deduction",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name",
+ "track_changes": 0
+}

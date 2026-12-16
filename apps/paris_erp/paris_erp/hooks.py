@@ -425,5 +425,32 @@ permission_query_conditions["PARIS Anomaly"] = "paris_erp.anomaly.query_conditio
 has_permission["PARIS Anomaly"] = "paris_erp.anomaly.has_permission"
 permission_query_conditions["PARIS Anomaly Person"] = "paris_erp.anomaly.person_query_conditions"
 has_permission["PARIS Anomaly Person"] = "paris_erp.anomaly.has_permission"
+# F16 (D-083): employee advances deducted from pay (advances.py). The advance and its deductions change only through the advance actions (never deleted;
+# an advance with deductions never cancelled); their Journal Entries and drawer cash move change only through the advance; scope per person (D-097),
+# cashier sees nothing, branch isolation, D-036 at every route. Merge note: F10 / F24 / F26 add the same flush_asks line: keep one.
+doc_events["PARIS Employee Advance"] = {"before_validate": "paris_erp.advances.before_validate", "validate": "paris_erp.advances.validate",
+                                        "after_insert": "paris_erp.advances.after_insert", "on_update": "paris_erp.advances.on_update",
+                                        "on_trash": "paris_erp.advances.on_trash", "before_rename": "paris_erp.advances.before_rename"}
+doc_events["PARIS Advance Deduction"] = {"validate": "paris_erp.advances.validate_deduction", "on_trash": "paris_erp.advances.deduction_on_trash",
+                                         "before_rename": "paris_erp.advances.deduction_before_rename"}
+for _ev, _fn in (("validate", "guard_cash_move"), ("before_cancel", "cash_move_before_cancel"), ("on_submit", "cash_move_on_submit"),
+                 ("on_update", "cash_move_on_update")):
+    _cur = doc_events.setdefault("PARIS Cash Move", {}).get(_ev)
+    doc_events["PARIS Cash Move"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.advances." + _fn]
+for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
+    _cur = doc_events.setdefault("Journal Entry", {}).get(_ev)
+    doc_events["Journal Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.advances.guard_ledger"]
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.advances.guard_share"]
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.advances.validate_settings"]
+permission_query_conditions["PARIS Employee Advance"] = "paris_erp.advances.q_advance"
+permission_query_conditions["PARIS Advance Deduction"] = "paris_erp.advances.q_deduction"
+has_permission["PARIS Employee Advance"] = "paris_erp.advances.has_permission"
+has_permission["PARIS Advance Deduction"] = "paris_erp.advances.has_permission"
+before_request.append("paris_erp.advances.before_request")
+auth_hooks.append("paris_erp.advances.after_auth")
+page_renderer.append("paris_erp.advances.AdvancesPage")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

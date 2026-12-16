@@ -1,0 +1,314 @@
+{
+ "actions": [],
+ "autoname": "format:ADV-{#####}",
+ "creation": "2026-12-12 16:00:00.000000",
+ "description": "F16 (D-083): an advance paid to an employee and repaid by deductions from his monthly pay (paris_erp.advances). Status, payment and deductions change only through the advance actions; an advance is never deleted.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "branch",
+  "company",
+  "column_break_a",
+  "amount",
+  "advance_date",
+  "plan",
+  "instalments",
+  "first_month",
+  "reason",
+  "section_status",
+  "status",
+  "requested_by",
+  "needs_owner",
+  "approved_by",
+  "approved_on",
+  "approval_note",
+  "column_break_b",
+  "paid_via",
+  "treasury_account",
+  "pos_opening_entry",
+  "cash_move",
+  "advance_account",
+  "journal_entry",
+  "paid_by",
+  "paid_on",
+  "section_repay",
+  "deducted",
+  "remaining",
+  "column_break_c",
+  "closed_on",
+  "closed_reason",
+  "return_journal"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee / الموظف",
+   "options": "Employee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Name / الاسم",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount / المبلغ",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "advance_date",
+   "fieldtype": "Date",
+   "label": "Date / تاريخ السلفة",
+   "reqd": 1
+  },
+  {
+   "fieldname": "plan",
+   "fieldtype": "Select",
+   "label": "Repayment / طريقة السداد",
+   "options": "Monthly\nOne-time",
+   "default": "Monthly",
+   "reqd": 1,
+   "description": "Monthly: N equal monthly instalments (أقساط شهرية). One-time: deducted in one month (مرة واحدة)."
+  },
+  {
+   "fieldname": "instalments",
+   "fieldtype": "Int",
+   "label": "Instalments / عدد الأقساط",
+   "default": "1"
+  },
+  {
+   "fieldname": "first_month",
+   "fieldtype": "Date",
+   "label": "First deduction month / أول شهر خصم",
+   "description": "Any day of the month: the month counts. Empty: the month after the advance."
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason / السبب",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_status",
+   "fieldtype": "Section Break",
+   "label": "Status / الحالة"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Pending\nApproved\nPayment Pending\nPaid\nRepaid\nRejected\nCancelled",
+   "default": "Pending",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "needs_owner",
+   "fieldtype": "Check",
+   "label": "Above the owner's limit / فوق حد المالك",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_note",
+   "fieldtype": "Small Text",
+   "label": "Approval note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "paid_via",
+   "fieldtype": "Select",
+   "label": "Paid from / اتصرفت من",
+   "options": "\nTreasury\nDrawer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "treasury_account",
+   "fieldtype": "Link",
+   "label": "Treasury account",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pos_opening_entry",
+   "fieldtype": "Link",
+   "label": "Shift",
+   "options": "POS Opening Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_move",
+   "fieldtype": "Link",
+   "label": "Cash move",
+   "options": "PARIS Cash Move",
+   "read_only": 1
+  },
+  {
+   "fieldname": "advance_account",
+   "fieldtype": "Link",
+   "label": "Advances account",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "journal_entry",
+   "fieldtype": "Link",
+   "label": "Payment entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "paid_by",
+   "fieldtype": "Link",
+   "label": "Paid by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "paid_on",
+   "fieldtype": "Date",
+   "label": "Paid on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_repay",
+   "fieldtype": "Section Break",
+   "label": "Repayment / السداد"
+  },
+  {
+   "fieldname": "deducted",
+   "fieldtype": "Currency",
+   "label": "Deducted / المخصوم",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remaining",
+   "fieldtype": "Currency",
+   "label": "Remaining / الباقي",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_c",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Date",
+   "label": "Closed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Closing reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_journal",
+   "fieldtype": "Link",
+   "label": "Return entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Employee Advance",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name",
+ "track_changes": 0
+}

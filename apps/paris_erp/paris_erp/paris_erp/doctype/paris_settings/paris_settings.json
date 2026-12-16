@@ -16,6 +16,10 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "section_advances",
+  "advance_owner_limit",
+  "advance_account",
+  "advance_deduction_account",
   "anomaly_section",
   "anomaly_dup_invoice_on",
   "anomaly_dup_invoice_threshold",
@@ -523,13 +527,44 @@
    "default": "1380",
    "permlevel": 1,
    "non_negative": 1
+  },
+  {
+   "fieldname": "section_advances",
+   "fieldtype": "Section Break",
+   "label": "Employee advances (F16) / سلف الموظفين",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "advance_owner_limit",
+   "fieldtype": "Currency",
+   "label": "Advance owner limit / حد السلفة اللي محتاجة موافقة المالك",
+   "permlevel": 1,
+   "default": "2000",
+   "description": "An advance above this amount is approved by the owner himself. 0 or empty: every advance goes to the owner. Owner only, with a new reason (limit_change_reason), logged."
+  },
+  {
+   "fieldname": "advance_account",
+   "fieldtype": "Link",
+   "label": "Employee advances account / حساب سلف الموظفين",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Ledger asset account (not Receivable / Payable / Cash / Bank) the advances are paid into. Owner only."
+  },
+  {
+   "fieldname": "advance_deduction_account",
+   "fieldtype": "Link",
+   "label": "Deductions account / حساب الخصم من المرتبات",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Salaries expense or salaries payable account (not Receivable / Payable) charged when an instalment is deducted from pay. Owner only."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 22:00:00.000000",
+ "modified": "2026-12-12 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
