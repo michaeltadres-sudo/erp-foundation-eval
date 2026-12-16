@@ -74,7 +74,9 @@
 .pp-lnums { font-size: 14px; white-space: nowrap; }
 .pp-disc { color: #dc2626; }
 .pp-amount { font-weight: 700; text-align: left; }
-.pp-line-note-btn { border: none; background: none; font-size: 18px; }
+.pp-line-note-btn, .pp-line-sp-btn { border: none; background: none; font-size: 18px; }
+.pp-sp-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.pp-sp-list .pp-btn { min-width: 120px; min-height: 44px; }
 .pp-cartfoot { border-top: 1px solid #e5e7eb; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .pp-cartfoot textarea { width: 100%; resize: none; }
 .pp-totals div { display: flex; justify-content: space-between; font-size: 14px; }
