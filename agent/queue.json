@@ -1003,15 +1003,17 @@
    "id": "RF25",
    "branch": "paris-f-cash-handover",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F25 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF25.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "V25"
+   "after": "V25",
+   "verdict": "PASS WITH FIXES (Q1 owner decision: how to book a counted difference)",
+   "last_run": "2026-12-16T00:55:00Z"
   },
   {
    "id": "F12",
