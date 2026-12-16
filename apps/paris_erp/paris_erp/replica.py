@@ -93,12 +93,9 @@ def primary_status():
     try:
         v = frappe.db.sql("select @@rpl_semi_sync_master_enabled, @@rpl_semi_sync_master_wait_point, @@rpl_semi_sync_master_timeout, @@read_only")[0]
         st = {r[0].lower(): cstr(r[1]) for r in frappe.db.sql("show global status like 'Rpl_semi_sync_master_%'")}
-        out = {"reachable": True, "semi_enabled": bool(cint(v[0])), "wait_point": cstr(v[1]).upper(), "timeout_ms": cint(v[2]), "read_only": bool(cint(v[3])),
-               "semi_status": st.get("rpl_semi_sync_master_status", "").upper() == "ON", "semi_clients": cint(st.get("rpl_semi_sync_master_clients")),
-               "no_tx": cint(st.get("rpl_semi_sync_master_no_tx")), "yes_tx": cint(st.get("rpl_semi_sync_master_yes_tx"))}
-        if cstr(frappe.conf.get("paris_replica_host")):          # a standby in use: the main server's watchdog must be alive (B6)
-            out["watchdog_age"] = watchdog_age()
-        return out
+        return {"reachable": True, "semi_enabled": bool(cint(v[0])), "wait_point": cstr(v[1]).upper(), "timeout_ms": cint(v[2]), "read_only": bool(cint(v[3])),
+                "semi_status": st.get("rpl_semi_sync_master_status", "").upper() == "ON", "semi_clients": cint(st.get("rpl_semi_sync_master_clients")),
+                "no_tx": cint(st.get("rpl_semi_sync_master_no_tx")), "yes_tx": cint(st.get("rpl_semi_sync_master_yes_tx"))}
     except Exception as exc:  # noqa: BLE001
         return {"reachable": False, "error": safe(exc, 200)}
 
@@ -129,6 +126,8 @@ def standby_status():
 def evaluate_now(cfg=None):
     cfg = cfg or settings()
     p, r = primary_status(), standby_status()
+    if p.get("reachable") and cstr(frappe.conf.get("paris_replica_host")):          # B6: with a standby in use the main server's watchdog must be alive
+        p["watchdog_age"] = watchdog_age()                                           # (monitor only: never on a sale's path)
     ev = R.evaluate(p, r, cfg)
     ev["primary"], ev["standby"] = p, r
     return ev
