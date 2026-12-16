@@ -37,6 +37,14 @@ def ensure_settings_default():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)
+    # F11 (D-083): the monthly statements' owner settings (fresh installs do not run patches): OFF, the owner switches them on; no wholesale
+    # customer group is chosen for him (review Fable F11): until he picks one, only the customers he marks Always get a statement.
+    from paris_erp import statement_logic
+
+    for field, value in statement_logic.DEFAULTS.items():
+        stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
+        if not stored:
+            frappe.db.set_single_value(SETTINGS, field, value)
 
 
 # (doctype, fieldname) that paris_erp queries with locking reads; see patches/add_closing_opening_index.py.

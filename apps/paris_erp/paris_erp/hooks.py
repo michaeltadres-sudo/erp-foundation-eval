@@ -287,3 +287,35 @@ permission_query_conditions["PARIS Cheque"] = "paris_erp.cheques.q_cheque"
 has_permission["PARIS Cheque"] = "paris_erp.cheques.cheque_permission"
 scheduler_events["cron"].setdefault("0 8 * * *", []).append("paris_erp.cheques.scheduled")
 after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# F11 (D-083): monthly statements of the wholesale customers (statements.py). Statements, batches, their PDF files and their queued WhatsApp messages are
+# written by the server only and never changed after; a branch manager reads the statements of his own branches' customers only, never a batch; D-036
+# (a non-owner System Manager and Administrator once an owner is designated: paris_erp.statements.refuse_request at every route); the settings and the
+# customer flag are the owner's; the scheduler makes the Draft batch on the owner's day (nothing is sent).
+permission_query_conditions["PARIS Customer Statement"] = "paris_erp.statements.q_statement"
+has_permission["PARIS Customer Statement"] = "paris_erp.statements.statement_permission"
+permission_query_conditions["PARIS Statement Batch"] = "paris_erp.statements.q_batch"
+has_permission["PARIS Statement Batch"] = "paris_erp.statements.batch_permission"
+permission_query_conditions["PARIS WhatsApp Message"] = ["paris_erp.branch.q_whatsapp", "paris_erp.statements.q_whatsapp"]
+# one hook (the branch rule first, then the statement rule): Frappe 16.60 runs every hook and refuses at the first falsy answer (None refuses too)
+has_permission["PARIS WhatsApp Message"] = "paris_erp.statements.whatsapp_permission"
+permission_query_conditions["File"] = ["paris_erp.branch.q_file", "paris_erp.statements.q_file"]
+has_permission["File"] = "paris_erp.statements.file_permission"
+for _ev in ("before_insert", "validate", "on_trash"):
+    _cur = doc_events.setdefault("File", {}).get(_ev)
+    doc_events["File"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_file"]
+for _ev in ("before_insert", "validate", "on_trash", "before_rename"):
+    _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
+    doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_whatsapp"]
+# a DocShare opens a document past every has_permission hook: never on a statement, a batch, a statement message or their PDF files
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_share"]
+for _dt, _ev, _fn in (("PARIS Settings", "validate", "paris_erp.statements.validate_settings"), ("PARIS Settings", "on_update", "paris_erp.statements.on_update_settings"),
+                      ("Customer", "validate", "paris_erp.statements.validate_customer")):
+    _cur = doc_events.setdefault(_dt, {}).get(_ev)
+    doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+before_request.append("paris_erp.statements.before_request")       # runs paris_erp.statements.refuse_request
+auth_hooks.append("paris_erp.statements.after_auth")               # the same for an API key / token request, once authenticated
+scheduler_events["cron"].setdefault("0 6 * * *", []).append("paris_erp.statements.scheduled")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

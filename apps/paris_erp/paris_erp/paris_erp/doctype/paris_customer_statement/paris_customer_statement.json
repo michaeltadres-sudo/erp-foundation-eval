@@ -1,0 +1,279 @@
+{
+ "actions": [],
+ "autoname": "format:STM-{#####}",
+ "creation": "2026-12-11 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "F11 (D-083): one customer's statement of account for a period (figures computed by the server from the ledger, an Arabic private PDF). Written by the server only; never edited. | كشف حساب عميل.",
+ "field_order": [
+  "batch",
+  "customer",
+  "customer_name",
+  "status",
+  "column_break_a",
+  "period_from",
+  "period_to",
+  "company",
+  "branch",
+  "currency",
+  "section_figures",
+  "opening_balance",
+  "invoices",
+  "returns",
+  "payments",
+  "column_break_b",
+  "adjustments",
+  "closing_balance",
+  "overdue_amount",
+  "section_message",
+  "pdf",
+  "phone",
+  "message_text",
+  "whatsapp_message",
+  "column_break_c",
+  "pdf_file",
+  "pdf_sha256",
+  "figures_hash",
+  "detail_source"
+ ],
+ "fields": [
+  {
+   "fieldname": "batch",
+   "fieldtype": "Link",
+   "label": "Batch (الدفعة)",
+   "read_only": 1,
+   "options": "PARIS Statement Batch",
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer (العميل)",
+   "read_only": 1,
+   "options": "Customer",
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer name (اسم العميل)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status (الحالة)",
+   "read_only": 1,
+   "options": "Draft\nApproved\nSuperseded",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "From (من)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "To (إلى)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company (الشركة)",
+   "read_only": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch (الفرع)",
+   "read_only": 1,
+   "options": "Warehouse",
+   "description": "Set only when every invoice of this customer was sold in this one branch; otherwise empty (accountants and the owner only)."
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "read_only": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "section_figures",
+   "fieldtype": "Section Break",
+   "label": "Figures (الأرقام)"
+  },
+  {
+   "fieldname": "opening_balance",
+   "fieldtype": "Currency",
+   "label": "Opening balance (الرصيد الافتتاحي)",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "invoices",
+   "fieldtype": "Currency",
+   "label": "Invoices (الفواتير)",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "returns",
+   "fieldtype": "Currency",
+   "label": "Returns (المرتجعات)",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "payments",
+   "fieldtype": "Currency",
+   "label": "Payments (المدفوعات)",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "adjustments",
+   "fieldtype": "Currency",
+   "label": "Adjustments (تسويات)",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "closing_balance",
+   "fieldtype": "Currency",
+   "label": "Closing balance (الرصيد الختامي)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "overdue_amount",
+   "fieldtype": "Currency",
+   "label": "Overdue (المتأخر)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "section_message",
+   "fieldtype": "Section Break",
+   "label": "PDF and WhatsApp (الكشف والرسالة)"
+  },
+  {
+   "fieldname": "pdf",
+   "fieldtype": "Attach",
+   "label": "Statement PDF (ملف الكشف)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone (الموبايل)",
+   "read_only": 1,
+   "description": "The customer's own mobile when the batch was made; empty = no message is queued for him."
+  },
+  {
+   "fieldname": "message_text",
+   "fieldtype": "Small Text",
+   "label": "Message text (نص الرسالة)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "whatsapp_message",
+   "fieldtype": "Link",
+   "label": "WhatsApp message (رسالة واتساب)",
+   "read_only": 1,
+   "options": "PARIS WhatsApp Message"
+  },
+  {
+   "fieldname": "column_break_c",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "pdf_file",
+   "fieldtype": "Link",
+   "label": "PDF file record",
+   "read_only": 1,
+   "options": "File"
+  },
+  {
+   "fieldname": "pdf_sha256",
+   "fieldtype": "Data",
+   "label": "PDF fingerprint (sha256)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "figures_hash",
+   "fieldtype": "Data",
+   "label": "Figures fingerprint (sha256)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "detail_source",
+   "fieldtype": "Data",
+   "label": "Detail pages",
+   "read_only": 1,
+   "description": "ERPNext Process Statement Of Accounts (General Ledger) pages appended, or PARIS lines only."
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Customer Statement",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "print": 1
+  }
+ ],
+ "search_fields": "customer,customer_name",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "customer_name",
+ "track_changes": 1
+}

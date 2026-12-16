@@ -11,7 +11,10 @@
   "phone",
   "customer_name",
   "message",
-  "error"
+  "error",
+  "paris_statement",
+  "paris_customer",
+  "paris_attachment"
  ],
  "fields": [
   {
@@ -54,11 +57,33 @@
    "fieldtype": "Small Text",
    "label": "Error",
    "read_only": 1
+  },
+  {
+   "fieldname": "paris_statement",
+   "fieldtype": "Link",
+   "label": "Statement (كشف الحساب)",
+   "options": "PARIS Customer Statement",
+   "read_only": 1,
+   "unique": 1,
+   "description": "F11: set by the server when the owner approves a statement batch; the message, its phone and its PDF are then locked."
+  },
+  {
+   "fieldname": "paris_customer",
+   "fieldtype": "Link",
+   "label": "Customer (العميل)",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "paris_attachment",
+   "fieldtype": "Attach",
+   "label": "Attached PDF (الملف المرفق)",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-28 12:00:00.000000",
+ "modified": "2026-12-11 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS WhatsApp Message",
