@@ -35,6 +35,7 @@ LIMIT_DEFAULTS["advance_owner_limit"] = 2000      # F16 (D-083): a PROPOSED defa
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
+    from paris_erp import morning_summary_logic
     from paris_erp.dead_stock_logic import DEFAULTS as DSA_DEFAULTS      # F19 (D-084): a fresh install has the documented defaults, not 0
     from paris_erp import anomaly_logic
     from paris_erp.transfer_suggest_logic import DEFAULTS as TRS_DEFAULTS      # F18 (D-084): a fresh install has the documented defaults, not 0
@@ -42,6 +43,7 @@ def ensure_settings_default():
 
     defaults = dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS)
     defaults.update(anomaly_logic.defaults())        # F15: every anomaly rule on, at the documented threshold, from the first day
+    defaults.update(morning_summary_logic.defaults())        # F20: on at 08:00 with five numbers, from the first day
     for field, value in defaults.items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:

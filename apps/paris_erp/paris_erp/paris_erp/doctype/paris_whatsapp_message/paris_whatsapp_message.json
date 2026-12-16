@@ -12,6 +12,7 @@
   "customer_name",
   "message",
   "error",
+  "owner_only",
   "paris_statement",
   "paris_customer",
   "paris_attachment"
@@ -79,11 +80,19 @@
    "fieldtype": "Attach",
    "label": "Attached PDF (الملف المرفق)",
    "read_only": 1
+  },
+  {
+   "fieldname": "owner_only",
+   "fieldtype": "Check",
+   "label": "Owner only",
+   "default": "0",
+   "read_only": 1,
+   "description": "F20: the owner's morning summary (company-wide figures, D-036): seen by the owner alone, written by PARIS alone."
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-11 18:00:00.000000",
+ "modified": "2026-12-12 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS WhatsApp Message",

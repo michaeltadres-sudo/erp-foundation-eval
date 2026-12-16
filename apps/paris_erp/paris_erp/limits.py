@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, getdate
 
-from paris_erp import anomaly_logic, clock
+from paris_erp import anomaly_logic, clock, morning_summary_logic
 from paris_erp import reason as RQ
 from paris_erp import transfer_suggest_logic as _TRS
 from paris_erp.owner import is_owner, same_user
@@ -26,6 +26,7 @@ TEXT_SETTINGS_FIELDS = ("overdue_alert_schedule",)     # F7: a text control, com
 SETTINGS_FIELDS += ("supplier_price_alert_percent", "supplier_price_require_approval", "supplier_credit_note_days")      # F13 (D-083): the owner's alone
 SETTINGS_FIELDS += anomaly_logic.settings_fields()       # F15: the anomaly thresholds and on/off: a fresh reason, logged before and after
 SETTINGS_FIELDS += tuple(_TRS.NUMERIC_FIELDS)        # F18 (D-084): the transfer suggestion settings: a fresh reason, logged before and after (owner check: transfer_suggest)
+SETTINGS_FIELDS += morning_summary_logic.settings_fields()       # F20: the morning summary ticks and time: a fresh reason, logged before and after
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"

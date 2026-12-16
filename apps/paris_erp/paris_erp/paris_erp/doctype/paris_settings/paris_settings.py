@@ -4,6 +4,7 @@ from frappe.model.document import Document
 
 from paris_erp import anomaly, limits
 from paris_erp import overdue
+from paris_erp import limits, morning_summary
 
 
 class PARISSettings(Document):
@@ -14,6 +15,7 @@ class PARISSettings(Document):
         from paris_erp import supplier_watch
 
         supplier_watch.validate_settings(self)      # F13 (D-083): the supplier alert settings are the owner's
+        morning_summary.validate_settings(self)        # F20: the morning summary is the owner's alone
 
     def on_update(self):
         limits.on_update_settings(self)

@@ -499,3 +499,18 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
 scheduler_events.setdefault('cron', {}).setdefault('30 6 * * 6', []).append('paris_erp.dead_stock.scheduled_weekly')
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+
+# F20 (D-084): the morning owner summary, queued once a day from the owner's time on (morning_summary.py). Its PARIS WhatsApp Message row is
+# marked owner_only: the owner's alone in lists, by name, through shares and on every route (Administrator too, once an owner is designated).
+scheduler_events["cron"].setdefault("*/15 * * * *", []).append("paris_erp.morning_summary.scheduled")
+permission_query_conditions["PARIS WhatsApp Message"] = "paris_erp.morning_summary.q_whatsapp"       # calls branch.q_whatsapp itself
+has_permission["PARIS WhatsApp Message"] = "paris_erp.morning_summary.has_permission_whatsapp"     # calls branch.has_permission itself
+for _ev, _fn in (("validate", "paris_erp.morning_summary.validate_whatsapp"), ("on_trash", "paris_erp.morning_summary.on_trash_whatsapp")):
+    _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
+    doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.morning_summary.validate_share"]
+before_request.insert(1, "paris_erp.morning_summary.before_request")
+auth_hooks.append("paris_erp.morning_summary.after_auth")
