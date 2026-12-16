@@ -385,7 +385,9 @@ def run():
                                              or MS.settings()["hour"] == cur["hour"], str(MS.settings()["hour"])))
         check("owner_change_needs_a_reason", lambda: raises(lambda: save_settings("Administrator", {L.HOUR_FIELD: h2}, ""), "REASON"))
         six = {m[1]: 1 for m in L.METRICS[:6]}
-        check("six_numbers_refused", lambda: raises(lambda: save_settings("Administrator", six, f"TEST F20 six numbers {TAG}"), "BAD_PAYLOAD"))
+        # paris-lab merge (D-072 reason): a merged reason-quality rule refuses a 4-word filler reason first (REASON_QUALITY); a real reason reaches
+        # the payload check this test is about (BAD_PAYLOAD), unchanged
+        check("six_numbers_refused", lambda: raises(lambda: save_settings("Administrator", six, f"TEST F20 owner tries to choose six numbers for the morning summary, more than the five allowed {TAG}"), "BAD_PAYLOAD"))
         check("hour_25_refused", lambda: raises(lambda: save_settings("Administrator", {L.HOUR_FIELD: 25}, f"TEST F20 owner tries an impossible hour of twenty five for the summary {TAG}"), "BAD_PAYLOAD"))
         picks = {m[1]: 0 for m in L.METRICS}
         picks.update({"morning_summary_sales": 1, "morning_summary_dead_stock": 1})

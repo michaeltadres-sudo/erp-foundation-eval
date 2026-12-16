@@ -208,7 +208,10 @@ def png():
     import zlib
     def chunk(t, data):
         return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + chunk(b"IEND", b"")
+    # paris-lab merge (D-072 reason): a tEXt chunk with this run's TAG makes the bytes unique. Frappe gives identical bytes the same file_url, and on the
+    # merged site another suite uploads the same 1x1 PNG; bank_rec then (rightly) refuses a statement file whose path another record also uses.
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"tEXt", b"paris\x00f9-" + TAG.encode())
+            + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + chunk(b"IEND", b""))
 
 
 def owner_rule(owner_user, user, action, decision, branch=None):

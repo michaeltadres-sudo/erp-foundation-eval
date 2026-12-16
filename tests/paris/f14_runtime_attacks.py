@@ -706,6 +706,12 @@ def _run(SP, OW, rules):
     rb_ = return_receipt(prd.name, 3, add_days(today, -33))
     dnb = debit_note_from_invoice(pid.name, 1, add_days(today, -32))
     frappe.db.commit()
+    # paris-lab merge (D-072 reason): the earlier suites on the merged site leave Repost Item Valuation entries queued (back-dated stock);
+    # production's scheduler runs them every few minutes, the CI console does not. Run them as the scheduler would, so the 'clean pack' control
+    # below sees a settled ledger; the provisional-while-queued rule itself is unchanged.
+    from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost_entries as _repost_entries
+    _repost_entries()
+    frappe.db.commit()
     pv = as_user(OWNER, lambda: SP.preview(SUPD, season, COMPANY))["pack"]
     tv = pv["totals"]
     _info(f"blocker partial: totals {json.dumps(tv, sort_keys=True)} awaiting {pv['returns']['awaiting']}")

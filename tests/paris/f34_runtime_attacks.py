@@ -395,7 +395,12 @@ def run():
                                                                     for n in (O_SOON, O_OWN, O_LATE) for m in msgs(n)), ""))
     check("desk_alert_once_per_due_date", lambda: (frappe.db.count("Notification Log", {"for_user": OWNER, "document_type": DT, "document_name": O_SOON}) == 1, ""))
     check("done_obligations_not_reminded", lambda: len(msgs(O_RENT)) == 0)
-    check("reminders_queued_count", lambda: (frappe.db.count(PWA) - n0 == 3, str(frappe.db.count(PWA) - n0)))
+    # paris-lab merge (D-072 reason): on the merged site another feature's job may queue its own owner message during this run; the count is
+    # of THIS suite's obligation reminders (each obligation's own count is checked exactly above, so a duplicate still fails).
+    def _ours():
+        return [m for m in frappe.get_all(PWA, fields=["name", "message"], order_by="creation desc", limit=frappe.db.count(PWA) - n0 + 5)
+                if any(o in (m.message or "") for o in (O_SOON, O_OWN, O_LATE, O_FAR, O_RENT))]
+    check("reminders_queued_count", lambda: (len(_ours()) == 3 and frappe.db.count(PWA) - n0 >= 3, f"{len(_ours())} of {frappe.db.count(PWA) - n0}"))
     M_SOON = frappe.get_all(PWA, filters={"message": ["like", f"%{O_SOON}%"]}, pluck="name")[0]
     plain = frappe.get_doc({"doctype": PWA, "status": "Pending", "phone": "000", "customer_name": "TEST", "message": f"TEST F34 ordinary {TAG}"})
     plain.flags.ignore_mandatory = True     # no sales invoice: the doctype's link is for receipts
