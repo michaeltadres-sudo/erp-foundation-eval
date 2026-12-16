@@ -334,7 +334,9 @@ try:
     priv = L.decode_key(priv_text)
     a, b = os.path.join(TMP, "loc1"), os.path.join(TMP, "loc2")
     frappe.set_user(OWNER)
-    B.save_settings(enabled=1, owner_public_key=pub_text, drill_enabled=0, target_type="Local", target_path=a, target2_type="Local", target2_path=b)
+    # drill on (as b3): the server-side restore opens the segments with the drill key, so they must be sealed to it too (run 49694166933 had it off: "segment 1 is
+    # damaged or changed on every location" = not sealed to the drill key; a setup error of this new test, not a code result)
+    B.save_settings(enabled=1, owner_public_key=pub_text, drill_enabled=1, target_type="Local", target_path=a, target2_type="Local", target2_path=b)
     B.save_settings(binlog_enabled=1, binlog_ship_minutes=1, binlog_keep_days=14)
     frappe.set_user("Administrator")
     B3._cache_set("pruned_recently", 1, 3600)
