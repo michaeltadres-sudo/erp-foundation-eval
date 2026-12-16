@@ -15,7 +15,11 @@ from paris_erp import reason as RQ
 from paris_erp import transfer_suggest_logic as _TRS
 from paris_erp.owner import is_owner, same_user
 
-PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
+PROFILE_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager",
+                  # F37 (D-091): the discount caps per role as % of the invoice and as amounts, per line and per invoice; changed by the owner account only
+                  "paris_max_invoice_discount_percent", "paris_max_invoice_discount_percent_manager", "paris_max_discount_amount_line",
+                  "paris_max_discount_amount_line_manager", "paris_max_discount_amount_invoice", "paris_max_discount_amount_invoice_manager")
+OWNER_PROFILE_FIELDS = PROFILE_FIELDS[4:]
 PROFILE_REASON = "paris_limit_change_reason"
 SETTINGS = "PARIS Settings"
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",   # review 3 F3: the posting flag too
@@ -28,6 +32,8 @@ SETTINGS_FIELDS += anomaly_logic.settings_fields()       # F15: the anomaly thre
 SETTINGS_FIELDS += tuple(_TRS.NUMERIC_FIELDS)        # F18 (D-084): the transfer suggestion settings: a fresh reason, logged before and after (owner check: transfer_suggest)
 SETTINGS_FIELDS += morning_summary_logic.settings_fields()       # F20: the morning summary ticks and time: a fresh reason, logged before and after
 SETTINGS_FIELDS += ("bank_rec_date_window_days", "bank_rec_fee_tolerance")      # F9 / D-083: owner only, see _owner_changes
+SETTINGS_FIELDS += ("discount_floor_cost_percent",)      # F37: the discount floor (owner only)
+OWNER_SETTINGS_FIELDS = ("discount_floor_cost_percent",)
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -158,6 +164,20 @@ def _log(doc, pos_profile=None):
         details={"initial": info["initial"], "setup_load": info.get("setup_load", 0), "fields": list(ch), "before": {f: v[0] for f, v in ch.items()}, "after": {f: v[1] for f, v in ch.items()}})
 
 
+def _owner_fields(changes, fields, what):
+    """F37 (D-091 / D-097): the discount caps and the floor are the owner account's alone (not System Manager, not Administrator once an owner
+    is designated), and with the access guard enforcing only in his own session."""
+    touched = [f for f in fields if f in changes]
+    if not touched:
+        return
+    from paris_erp import access_control as AC
+
+    if not is_owner(frappe.session.user):
+        _refuse_owner(_("{0}: changing {1}").format(what, ", ".join(touched)))
+    if AC.mode() == "enforce" and not AC._owner_himself():
+        _refuse_owner(_("{0}: changing {1} with an API key or another kind of session").format(what, ", ".join(touched)))
+
+
 def validate_pos_profile(doc, method=None):
     if _skip():
         return
@@ -167,6 +187,7 @@ def validate_pos_profile(doc, method=None):
     changes = _changes(doc, PROFILE_FIELDS, before)
     if not changes:
         return
+    _owner_fields(changes, OWNER_PROFILE_FIELDS, f"POS Profile {doc.name}")
     initial = doc.is_new() or not frappe.db.exists("PARIS Audit Log", {"event": EVENT, "reference_doctype": "POS Profile",
                                                                        "reference_name": doc.name})
     _require(doc, PROFILE_REASON, changes, before, initial, f"POS Profile {doc.name}")
@@ -462,6 +483,7 @@ def validate_settings(doc, method=None):
     from paris_erp import overdue
 
     changes.update(overdue.text_setting_changes(doc, before))
+    _owner_fields(changes, OWNER_SETTINGS_FIELDS, SETTINGS)
     changes.update(changes_extra)
     if changes:
         _require(doc, SETTINGS_REASON, changes, before, False, SETTINGS)

@@ -892,3 +892,25 @@ permission_query_conditions['PARIS Import Run'] = 'paris_erp.data_import.query_c
 permission_query_conditions['PARIS Import Preset'] = 'paris_erp.data_import.query_conditions'
 has_permission['PARIS Import Run'] = 'paris_erp.data_import.has_permission'
 has_permission['PARIS Import Preset'] = 'paris_erp.data_import.has_permission'
+
+# F37 (D-091, D-097): POS discounts (paris_erp.discounts, docs/features/F37.md). Approvals and PINs are read through these hooks only and written by
+# the discount actions only; the reasons list is the owner's. Administrator skips has_permission hooks: discounts.before_request / after_auth guard
+# his routes (D-036). Shared keys are APPENDED to (F5 / F10 add theirs the same way).
+permission_query_conditions["PARIS Discount Approval"] = "paris_erp.discounts.q_approval"
+has_permission["PARIS Discount Approval"] = "paris_erp.discounts.approval_permission"
+permission_query_conditions["PARIS Approval PIN"] = "paris_erp.discounts.q_pin"
+has_permission["PARIS Approval PIN"] = "paris_erp.discounts.pin_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.discounts.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+for _hk, _fn in ((permission_query_conditions, "paris_erp.discounts.q_version"), (has_permission, "paris_erp.discounts.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+before_request.append("paris_erp.discounts.before_request")
+auth_hooks.append("paris_erp.discounts.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+doctype_js['Sales Invoice'] = 'public/js/sales_invoice_discount.js'
+_cur = doc_events.setdefault('Sales Invoice', {}).get('before_submit')
+doc_events['Sales Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.discounts.desk_before_submit']
