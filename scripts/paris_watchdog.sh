@@ -58,8 +58,18 @@ sqlq() {  # the watchdog's own login, with time limits
   if [ -n "${PARIS_WD_DEFAULTS:-}" ]; then timeout 6 mariadb --defaults-extra-file="$PARIS_WD_DEFAULTS" --connect-timeout=3 -N -B -e "$1"
   else MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-}" timeout 6 mariadb -uroot --connect-timeout=3 -N -B -e "$1"; fi
 }
-sqls() {  # fencing fallback: the local socket as the OS root user (unix_socket authentication, no password)
-  timeout 6 mariadb --no-defaults --protocol=socket ${PARIS_WD_SOCKET:+--socket="$PARIS_WD_SOCKET"} -uroot --connect-timeout=3 -N -B -e "$1"
+sqls() {  # fencing fallback: the local socket as root (unix_socket authentication as the OS root user; where root@localhost has only a password, as in the
+  # official MariaDB container image, the container's own MARIADB_ROOT_PASSWORD is used: it never leaves this process's environment)
+  MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-}" timeout 6 mariadb --no-defaults --protocol=socket ${PARIS_WD_SOCKET:+--socket="$PARIS_WD_SOCKET"} -uroot --connect-timeout=3 -N -B -e "$1"
+}
+ro_state() {  # read_only through the own login, then the socket; up to 3 tries 1 s apart before "?" (a busy server is not taken as unknown at once)
+  local i v
+  for i in 1 2 3; do
+    v=$(sqlq "SELECT @@read_only" 2>/dev/null) || v=$(sqls "SELECT @@read_only" 2>/dev/null) || v=""
+    [[ "$v" =~ ^[01]$ ]] && { echo "$v"; return 0; }
+    [ "$i" -lt 3 ] && sleep 1
+  done
+  echo "?"
 }
 log() { echo "$(date -u +%FT%TZ) watchdog $node: $*"; }
 MONO=0
@@ -68,10 +78,11 @@ fenced_for=""
 fence() {
   local why=$1 how ids id was
   # a node that is already read-only (e.g. a standby whose own login fails and is told DENY) has nothing to fence: its sessions (backups) are left alone
-  was=$(sqlq "SELECT @@read_only" 2>/dev/null) || was=$(sqls "SELECT @@read_only" 2>/dev/null) || was="?"
+  was=$(ro_state)
   if [ "$was" = 1 ]; then fenced_for=$why; return 0; fi
   if sqlq "SET GLOBAL read_only = 1" >/dev/null 2>&1; then how=login
   elif sqls "SET GLOBAL read_only = 1" >/dev/null 2>&1; then how=socket
+  elif sleep 2 && [ "$(ro_state)" = 1 ]; then fenced_for=$why; return 0
   elif [ "${PARIS_WD_STOP_LAST_RESORT:-1}" = 1 ] && { pkill -TERM -x mariadbd 2>/dev/null || pkill -TERM -x mysqld 2>/dev/null; }; then how="server stopped (it boots read-only)"
   else how="FAILED: could not make the server read-only"; fi
   [ "$why" = "$fenced_for" ] || log "FENCED (read-only, via $how): $why"
@@ -92,6 +103,7 @@ log "started (witness $wh:$wp, fence after ${FA}s, every ${EV}s)"
 while true; do
   mono; t0=$MONO
   ro=$(sqlq "SELECT @@read_only" 2>/dev/null) || ro="?"
+  [[ "$ro" =~ ^[01]$ ]] || ro=$(sqls "SELECT @@read_only" 2>/dev/null) || ro="?"
   [[ "$ro" =~ ^[01]$ ]] || ro="?"
   v=""; note="no answer"; ans=""
   if [ "$ro" != 1 ] && [ -n "$OPAD" ]; then

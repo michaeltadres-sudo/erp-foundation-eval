@@ -602,7 +602,8 @@ try:
     rc, out = rebuild("db2", "db1")
     ev = monitor_until(lambda e: e["protected"] and e["caught_up"] and not gap())
     a, b = wait_same("db1", "db2")
-    check("switch_back_complete_both_servers_equal_protected", rc == 0 and bool(name) and ev and ev["protected"] and a["sha256"] == b["sha256"] and a["count"] == 16)
+    check("switch_back_complete_both_servers_equal_protected", rc == 0 and bool(name) and ev and ev["protected"] and a["sha256"] == b["sha256"] and a["count"] == 16,
+          (rc, out[-150:], ev and ev["problems"], a["count"], b["count"]))          # B6: details printed on failure only (the assertion is unchanged)
 
     # ================================================================== 6. link to the standby lost
     ops("cut db2 repl")
@@ -613,7 +614,8 @@ try:
     ops("heal db2 repl")
     ev = monitor_until(lambda e: e["protected"] and e["caught_up"] and not gap(), 120)
     a, b = wait_same("db1", "db2")
-    check("link_back_caught_up_period_closed_nothing_lost", ev and ev["protected"] and not gap() and a["sha256"] == b["sha256"] and a["count"] == 17)
+    check("link_back_caught_up_period_closed_nothing_lost", ev and ev["protected"] and not gap() and a["sha256"] == b["sha256"] and a["count"] == 17,
+          (ev and ev["problems"], a["count"], b["count"]))          # B6: details printed on failure only (the assertion is unchanged)
 
     # ================================================================== 7. network partition: the primary loses the standby AND the witness
     before = wait_same("db1", "db2")[0]
