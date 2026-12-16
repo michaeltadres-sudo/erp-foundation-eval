@@ -216,6 +216,58 @@ Correction after the diagnostics run: the real route was frappe.client.insert of
 Done: docs/reviews/RF3_labels_r1_r2.md. Verdict PASS WITH FIXES: all RF3 r1 findings (M1, m2-m5) fixed with real checks; paris-features 38/38 CHECK paris_f3 PASS at HEAD 6a0c6f8, paris-erp and paris-pos-api green. No security or money defect.
 Left: m7/m8 (decision store behind the owner permissions screen), m6 real Xprinter scan before a pilot.
 # Agent status (branch paris-d075)
+# Agent status (branch paris-f-transfer-suggest, from paris-d075)
+
+## F18 fixes after the Fable review (static, D-072), Claude Duet, 11 Dec 2026
+**Done** (tests first: commit 05210e2 "failing tests first", CI run 48860958760 failed on them as expected: approval of a line of a branch excluded
+after the run was NOT refused, settings change did not supersede, SQL reset to Open was approved, season-only ran open, accountant granted
+TRS-VIEW refused by the doctype roles, one-sided viewers got run_by / decided_by / decision_note / the other side's reason code or benefit)
+- BLOCKER 1: approve re-reads the settings and the branches: excluded or no-longer-a-branch -> [TRS_EXCLUDED]; a TRS settings change supersedes open lines.
+- SHOULD-FIX 1: `ignore_links_on_delete` + Stock Entry on_trash: a deleted F18 draft marks its lines Draft Deleted (sealed, logged). The finding
+  is partly disproved: the sending keeper cannot delete ANY draft (D-075 gives him no delete right on Stock Entry; tested); the LinkExistsError hit
+  whoever has the delete right (owner / Administrator). Keeper rejection is Michael's decision #2.
+- SHOULD-FIX 2: Bin row locked for update, locking reads of drafts / open transfers; stock changed tested in one call and in two calls.
+- SHOULD-FIX 3: run() and a settings change take a row lock first; two lines of the same item and pair in one call -> [TRS_DUPLICATE].
+- SHOULD-FIX 4: make_draft_transfer requires two enabled POS-profile branches of one company (non-branch and other-company tested).
+- SHOULD-FIX 5: season-only without Item.paris_season -> [TRS_SETUP] (run and settings).
+- SHOULD-FIX 6: role gate `frappe.only_for(GATE_ROLES)` = doctype roles + Accounts Manager / Accounts User (like supplier_watch); fixed guards unchanged.
+- SHOULD-FIX 7: one-sided view is a keep-list (own side only; no reason text, run_by, decided_by, decision_note).
+- SHOULD-FIX 8: seal covers name, status, stock_entry, decided_by; every server change re-seals; reset with the old seal refused via the audit log.
+- exceptions_report chain-grant text made true (holders approve F18 drafts by default) = Michael's decision #1.
+- Test gaps closed (see F18.md "Tests"); the three cashier checks now also assert the fixed guard (D-072, reason in commit 05210e2).
+
+- CI paris-features run 48862021726 at 5cbb12b: green, 151 F18 runtime CHECKs PASS, 0 FAIL; unit 237 passed.
+
+**Left / not tested**: real concurrency of two sessions (the lock query is proven, not two live sessions); season filter with the field present (pure tests only).
+
+## F18: D-084 smart branch transfer suggestions, Claude Duet, 11 Dec 2026
+**Done** (tests first: commit "F18 failing tests", then the code; doc `docs/features/F18.md`)
+- Pure logic `transfer_suggest_logic.py` (43 unit tests): velocity, min / target / max cover, season, minimum quantity, excluded branches, no
+  same branch, free stock minus reserved and in-transit drafts, no item with an open D-075 transfer for the same pair, deterministic ties, seal,
+  branch-scoped view, approval problems.
+- `transfer_suggest.py`: weekly run (cron daily 06:30, runs on the owner's weekday), sealed PARIS Transfer Suggestion lines, list / run_now /
+  approve / dismiss API, D-097 actions TRS-VIEW / TRS-APPROVE / TRS-RUN (owner + chain-wide stock grant holders by default; branch managers
+  Block by default, branch-scoped when granted), TRS settings owner-only (permlevel 1, fresh reason, limit_change log, step-up when designated
+  and enforced), D-036 route guard, line locked against edit / delete / rename / share / file / insert.
+- Approval makes ordinary D-075 DRAFTS through the new `stock_transfer.make_draft_transfer`; D-075 submit / confirmation rules unchanged.
+- Runtime attack file `tests/paris/f18_runtime_attacks.py` (CI paris-features).
+- CI paris-features run 48855177486 at a258aa5: green, 85 runtime CHECKs PASS, 0 FAIL, unit PASS (231 unit tests). Run 48853629869 had 2 FAIL: the cashier refusals came from the role gate, not the D-097 code; the checks now accept any refusal (recorded in the commit).
+
+**Left / open questions for Michael**
+- Should branch managers see their own branch's suggestions by default (now: Block, he can grant TRS-VIEW)?
+- Default weekday Saturday and thresholds 4 weeks / cover 2-4-8 / speed 0.5 / min 3: keep?
+- Season source: Item.paris_season from F1 (other branch); until merged "this season only" does nothing on a site.
+- No dedicated phone page (API + desk list only).
+
+**Not tested**
+- Season filter on a site (field absent on this base); two analyses at the same moment; the WhatsApp queue row content on a site.
+
+**Merge notes**
+- Conflicts likely in `hooks.py` (appended block), `limits.py` (SETTINGS_FIELDS += TRS fields), `install.py` defaults, `paris_settings.json`
+  (new section), `exceptions_report.py` LABELS, `branch.py` guard_stock_document (3 lines).
+- `permission_rules.py` + PARIS Permission Rule doctype are byte-identical copies of the F10 branch: keep one copy on merge.
+  `after_request.insert(0, flush_asks)` may then appear twice: keep one.
+
 
 ## R2: independent review (D-072) of T2 (R1 fixes + D-075 part 2), D-076 agent, 11 Dec 2026
 **Done**

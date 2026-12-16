@@ -59,6 +59,19 @@
   "overdue_block_threshold",
   "limit_change_reason",
   "stepup_required",
+  "trs_section",
+  "trs_enabled",
+  "trs_run_weekday",
+  "trs_weeks",
+  "trs_min_cover_weeks",
+  "trs_target_cover_weeks",
+  "trs_max_cover_weeks",
+  "trs_column_break",
+  "trs_min_velocity",
+  "trs_min_qty",
+  "trs_season_only",
+  "trs_current_season",
+  "trs_excluded_branches",
   "month_close_section",
   "month_close_blocking",
   "statements_section",
@@ -573,6 +586,93 @@
    "label": "Blocking lines before closing a month / بنود تمنع إقفال الشهر",
    "permlevel": 1,
    "description": "F17 (D-083): the checklist lines that block closing a month until settled or waived with a written reason (comma separated). Empty: the defaults (drafts, open_shifts, cash_diff, bank_unreconciled, expenses_pending, stocktake_pending, negative_stock). 'none': no line blocks. Other lines: cheques_due, cheques_bounced, returns_no_credit, no_season, overdue_customers. Owner only, with a reason (logged)."
+  },
+  {
+   "fieldname": "trs_section",
+   "fieldtype": "Section Break",
+   "label": "Transfer suggestions between branches (F18, D-084) / اقتراحات النقل بين الفروع",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "trs_enabled",
+   "fieldtype": "Check",
+   "label": "Weekly transfer suggestions on / تشغيل الاقتراحات الأسبوعية",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_run_weekday",
+   "fieldtype": "Int",
+   "label": "Weekday of the run (0 Monday ... 5 Saturday, 6 Sunday) / يوم التشغيل",
+   "default": "5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_weeks",
+   "fieldtype": "Int",
+   "label": "Weeks of sales looked at / عدد أسابيع المبيعات",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Short below (weeks of stock) / ناقص إذا قل عن (أسابيع)",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_target_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Fill up to (weeks of stock) / يُكمَّل حتى (أسابيع)",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_max_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Overstocked above (weeks of stock) / زائد إذا زاد عن (أسابيع)",
+   "default": "8",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_velocity",
+   "fieldtype": "Float",
+   "label": "Sells: at least (units per week) / يُعتبر يُباع من (قطعة في الأسبوع)",
+   "default": "0.5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_qty",
+   "fieldtype": "Int",
+   "label": "Minimum quantity per transfer / أقل كمية للنقل",
+   "default": "3",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_season_only",
+   "fieldtype": "Check",
+   "label": "Only the current season's items / أصناف الموسم الحالي فقط",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_current_season",
+   "fieldtype": "Data",
+   "label": "Current season (e.g. Winter 2026) / الموسم الحالي",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_excluded_branches",
+   "fieldtype": "Small Text",
+   "label": "Branches never used (one warehouse per line) / فروع مستبعدة",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,

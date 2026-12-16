@@ -346,6 +346,10 @@ def guard_stock_document(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
     if is_restricted(frappe.session.user):
+        from paris_erp import stock_transfer
+
+        if stock_transfer.sanctioned(doc, method):
+            return          # D-084 (F18): the DRAFT D-075 transfer stock_transfer.make_draft_transfer is inserting (its own checks ran); submit / cancel / delete stay as below
         if _is_keeper(frappe.session.user) and doc.doctype in ("Stock Entry", "Material Request") and method in (None, "validate", "before_submit", "on_trash"):
             if method == "on_trash" and doc.get("docstatus") != 0:
                 pass                                              # a submitted document is never deleted by the keeper (nor cancelled: before_cancel falls through)
