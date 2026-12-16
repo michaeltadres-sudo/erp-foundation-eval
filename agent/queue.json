@@ -819,14 +819,16 @@
    "id": "RF6",
    "branch": "paris-f-import",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of the data import wizard (F6) on this branch (commits after its base). You did not write it. Do not change code. Read the diff, the relevant decision in docs/PARIS_MASTER_PLAN.md on origin/main, and this branch's CI results (gh run list -b <branch>; gh run view <id> --log | grep -E 'CHECK|RESULT'). Check correctness, branch/role scope, cost visibility rules, tests real and not vacuous, nothing weakened, ERPNext core untouched. Write docs/reviews/RF6_import.md with findings (BLOCKER/MAJOR/MINOR, file:line, evidence, fix) and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
-   "phase": 1
+   "phase": 1,
+   "verdict": "PASS (real Sahl import = Michael approval at go-live)",
+   "last_run": "2026-12-16T10:00:00Z"
   },
   {
    "id": "F4",
@@ -1133,15 +1135,17 @@
    "id": "RF19",
    "branch": "paris-f-dead-stock",
    "base": "paris-f-seasons",
-   "model": "claude-sonnet-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F19 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF19.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F19"
+   "after": "F19",
+   "verdict": "PASS",
+   "last_run": "2026-12-16T10:00:00Z"
   },
   {
    "id": "F22",
@@ -1227,15 +1231,17 @@
    "id": "RF35",
    "branch": "paris-f-owner-home",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F35 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF35.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F35"
+   "after": "F35",
+   "verdict": "PASS",
+   "last_run": "2026-12-16T10:00:00Z"
   },
   {
    "id": "F36",
@@ -1257,15 +1263,17 @@
    "id": "RF36",
    "branch": "paris-f-role-screens",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F36 on this branch. Do not change code. Check CI, that hidden items are refused server-side, scope, phone usability at 360px, Arabic RTL, tests real. Write docs/reviews/RF36.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "F36"
+   "after": "F36",
+   "verdict": "PASS (full regression at merge)",
+   "last_run": "2026-12-16T10:00:00Z"
   },
   {
    "id": "F7",
