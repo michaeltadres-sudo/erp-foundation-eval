@@ -797,3 +797,6 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
 has_permission.setdefault('PARIS WhatsApp Message', []).append('paris_erp.branch.has_permission')
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+page_renderer.append('paris_erp.owner_home.OwnerHomePage')      # merged from .merge_file_hrTngW
+on_login.append('paris_erp.owner_home.on_login')      # merged from .merge_file_hrTngW
