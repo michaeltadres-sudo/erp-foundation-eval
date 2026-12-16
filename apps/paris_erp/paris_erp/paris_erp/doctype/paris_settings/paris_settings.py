@@ -10,6 +10,9 @@ class PARISSettings(Document):
     def validate(self):
         overdue.validate_settings(self)          # F7: the overdue controls make sense (their change is logged by limits like every limit)
         limits.validate_settings(self)
+        from paris_erp import supplier_watch
+
+        supplier_watch.validate_settings(self)      # F13 (D-083): the supplier alert settings are the owner's
 
     def on_update(self):
         limits.on_update_settings(self)

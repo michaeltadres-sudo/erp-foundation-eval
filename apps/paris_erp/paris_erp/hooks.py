@@ -21,6 +21,8 @@ fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
 doctype_js = {
     "POS Closing Entry": "public/js/pos_closing_entry.js",
     "Journal Entry": "public/js/journal_entry.js",
+    "Purchase Invoice": "public/js/supplier_price_note.js",     # F13 D-099: the Supplier price button
+    "Purchase Receipt": "public/js/supplier_price_note.js",
 }
 
 # POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting
@@ -348,3 +350,27 @@ for _ev in ("before_insert", "validate"):
 for _ev in ("before_cancel", "on_trash", "before_update_after_submit"):
     _cur = doc_events.setdefault("Journal Entry", {}).get(_ev)
     doc_events["Journal Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.expenses.guard_ledger"]
+# F13 (D-083) supplier price change alert and returns awaiting a credit note (paris_erp.supplier_watch): APPENDED to what is above, so the
+# existing guards (branch.guard_stock_document on a Purchase Receipt) still run first
+for _dt, _evs in (("Purchase Invoice", ("validate", "before_submit", "on_submit", "on_cancel", "on_trash")),
+                  ("Purchase Receipt", ("validate", "before_submit", "on_submit", "on_cancel", "on_trash")),
+                  ("Landed Cost Voucher", ("validate", "before_submit"))):
+    for _ev in _evs:
+        _fn = {"validate": "doc_validate", "before_submit": "doc_before_submit", "on_submit": "doc_on_submit"}.get(_ev, "doc_closed")
+        _cur = doc_events.setdefault(_dt, {}).get(_ev)
+        doc_events[_dt][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [f"paris_erp.supplier_watch.{_fn}"]
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_watch.guard_share"]
+# Fable review B2: a credit note matched by hand and then cancelled reopens its return (APPENDED, existing handlers kept)
+for _dt in ("Journal Entry", "Purchase Invoice"):
+    _cur = doc_events.setdefault(_dt, {}).get("on_cancel")
+    doc_events[_dt]["on_cancel"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_watch.voucher_cancelled"]
+permission_query_conditions["PARIS Supplier Alert"] = "paris_erp.supplier_watch.query_conditions"
+has_permission["PARIS Supplier Alert"] = "paris_erp.supplier_watch.has_permission"
+before_request.append("paris_erp.supplier_watch.before_request")
+auth_hooks.append("paris_erp.supplier_watch.after_auth")
+after_request.append("paris_erp.supplier_watch.flush_pending")
+if "paris_erp.permission_rules.flush_asks" not in after_request:          # D-097 (as in F9 / F10 / F15): the owner's alerts of [ASK_OWNER]
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+scheduler_events["cron"].setdefault("40 7 * * *", []).append("paris_erp.supplier_watch.scheduled")
+ignore_links_on_delete.append("PARIS Supplier Alert")       # its rows point at the purchase document; a draft is still deleted (its rows close)

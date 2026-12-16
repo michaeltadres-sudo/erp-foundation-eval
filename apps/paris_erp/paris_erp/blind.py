@@ -477,6 +477,7 @@ LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_di
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
                    "setup_load_mode_days", "mutual_approval_window_days", "overdue_default_credit_days", "overdue_alert_every_days",
                    "overdue_block_credit_sales", "overdue_block_threshold", "reconcile_ai_extraction", "cheque_alert_days_ahead")
+SETTINGS_FIELDS += ("supplier_price_alert_percent", "supplier_price_require_approval", "supplier_credit_note_days")      # F13 (D-083)
 
 
 def _limit_change(path, fd):
