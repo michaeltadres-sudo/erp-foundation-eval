@@ -1988,6 +1988,31 @@
    "phase": 1,
    "ci": [],
    "task": "Fix GROUP A of docs/reviews/RB5_data_protection.md section 8 (what must be fixed before a production rehearsal): R5-01 point-in-time binlog source moved to the standby so B3 stops copying the primary's sales when the standby is down/behind without alert (copy from the primary, or alert and fall back); encrypt links between data centres (RB4 F8, RB3 m1); authenticate the witness and rate-limit its code (F3); watchdog must fail closed (F2); a real alert path that leaves the system (F5/R5-03: at least one channel that works without the WhatsApp decision, e.g. email to the owner, behind an owner setting, test with a fake SMTP). Tests first, real checks in paris-features, never weaken a check. Then set this task done; Claude reviews it (independent: Duet built none of B1-B4, but writes this fix, so Claude must review B6)."
+  },
+  {
+   "id": "F37b",
+   "branch": "paris-f-discounts",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Owner decision D-120: discount caps for Sales Invoices made outside the cashier API (desk, REST, back office, wholesale). Per person through the permission system (D-097): Grant within limits / Ask owner / Block, with % and amount caps per line and per invoice (owner settings per person or role); above the cap the invoice cannot be submitted without an approval with a reason through the approvals inbox (F29), bound to the invoice content (same fingerprint rule as F37). Reuse discount_logic and the F37 records, daily report and F15 anomaly feed. Also fix RF37 m1 (POS shows effective % and asks for approval before submit). Tests first; runtime attacks over real HTTP: desk submit over cap refused, REST insert+submit over cap refused, amend after approval refused, self-approval refused, a Block user cannot give any discount, wholesale within cap passes. Then set done; Claude reviews (RF37b)."
+  },
+  {
+   "id": "RF37b",
+   "branch": "paris-f-discounts",
+   "base": "paris-audit",
+   "model": "claude (session)",
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "after": "F37b",
+   "task": "Claude reviews F37b against D-120."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
