@@ -991,7 +991,12 @@ def _bo(made):
         except ValueError:
             j = {}
         msg = str(j.get("exception") or "") + str(j.get("_server_messages") or "")
-        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]), msg[:200]
+        # X28 (D-072 reason: diagnostics only, the assertion is unchanged): this check failed on paris-integ-x28 in 2 of 3 runs although no F37b
+        # code changed; the detail now also shows the text around any "95" after the code, to tell a cost leak from a random id in the response.
+        rest = msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]
+        at = rest.find("95")
+        where = "" if at < 0 else " | around 95: " + rest[max(0, at - 90):at + 30]
+        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in rest), msg[:200] + where
     bo_check("bo_floor_refusal_shows_no_cost", floor_text)
     bo_check("bo_role_cap_within_positive", lambda: (http_ok(W["whr"].insert(body([it(I1, 1, disc=5)], docstatus=1)))[0], ""))
     bo_check("bo_role_cap_over_refused", lambda: http_refused(W["whr"].insert(body([it(I1, 1, disc=7)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))

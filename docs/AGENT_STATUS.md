@@ -1,3 +1,22 @@
+# X28 (branch paris-integ-x28, from paris-integ 07506a9) — campaign code discount dropped by F37's plan (merge defect, money)
+
+Done
+- Defect proven (runs 49825992268, 49840846835 on paris-integ; tests-first run 49848643767): a valid 10 % code on a 100 sale charged 100 (F37's plan
+  ran before the code set its percent). Also: a typed invoice AMOUNT plus a code was not refused, and the redemption recorded 0.
+- Fix in apps/paris_erp only: `api/pos.py` checks the code before the plan and passes its percent into the plan (same caps / floor / approval as a
+  typed discount of the same percent); a typed % or amount refuses the code; `campaigns.record_use(amount=...)` records the plan's discount.
+- Tests first: 21 new x28_* runtime checks in `tests/paris/f28_runtime_attacks.py`, `code_gives_the_approved_discount` changed with a D-072 reason
+  (F37's form; no script crash on a refused sale); pure `tests/paris/test_x28_campaign_code_plan.py` (4, red locally before the fix).
+- CI on ff2c6ef: paris-features 49858423098 (f28 115/115, f37+f37b 207/207 on attempt 1; unit PASS), paris-erp 49858427814 success,
+  paris-pos-api 49858433953 success. Review: docs/reviews/X28_campaign_code_discount.md.
+
+Left / not tested
+- Open for Michael (asked 16 Dec): does a campaign code count against the cashier's discount cap? Kept: yes (the stricter path).
+- The approval REQUEST path is not code-aware (fails safe); the PIN path is tested. No code field on the cashier screen yet.
+- f14 generate_writes_no_gl_stock_payment_journal_or_message failed once (a PARIS WhatsApp Message queued by a scheduled job during the check;
+  PASS on the rerun); f37b bo_floor_refusal_shows_no_cost failed in 2 of 3 runs here and passed in every base run seen: diagnostics added to
+  its detail (assertion unchanged), see the review file.
+
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 # AGENT STATUS (branch paris-f-supplier-score)
 
