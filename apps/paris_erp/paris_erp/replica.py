@@ -215,8 +215,9 @@ def apply_policy(cfg=None):
     return done
 
 
-def hold(text, detail=""):
-    """An owner alert while writes cannot be committed (strict mode, standby down): kept in Redis, pushed to the owner's screen now, written by flush_pending later."""
+def hold(text, detail="", strict=True, key=None):
+    """An owner alert while writes cannot be committed (strict mode with the standby down, or B6 / RB4 F5: the main server READ-ONLY): kept in Redis, pushed to
+    the owner's screen now, MAILED now (B6: the e-mail needs no database write), written by flush_pending later. `strict`: the period is a strict selling stop."""
     from paris_erp.owner import owner_account
 
     pend = _cache_get("pending") or []
@@ -225,8 +226,14 @@ def hold(text, detail=""):
     if not any(p.get("text") == text for p in pend):
         pend.append({"text": cstr(text)[:300], "detail": cstr(detail)[:200], "at": int(time.time())})
     _cache_set("pending", pend[-50:])
-    if not _cache_get("strict_since"):
+    if strict and not _cache_get("strict_since"):
         _cache_set("strict_since", int(time.time()))
+    try:
+        from paris_erp import alert_mail
+
+        alert_mail.send_alert(text, detail, key=key)
+    except Exception as exc:  # noqa: BLE001
+        frappe.logger("paris_replica").warning(f"alert e-mail: {safe(exc)}")
     try:
         owner = owner_account()
         if owner and owner != "UNRESOLVED":
@@ -244,7 +251,7 @@ def flush_pending():
         return 0
     for p in pend if isinstance(pend, list) else []:
         B._audit("backup_alert", p.get("detail") or p.get("text"), details={"held_since": p.get("at")}, outcome="refused")
-        B.alert(p.get("text"), detail="replica strict (held while writes were stopped)", audit=False)
+        B.alert(p.get("text"), detail="replica (held while writes were stopped)", audit=False, mail=False)          # B6: already mailed by hold()
     if since:
         doc = _write(frappe.get_doc({"doctype": GAP, "started": clock.from_ts(int(since)),
                                      "ended": clock.now(), "policy": "strict", "unprotected_sales": 0,
@@ -261,15 +268,21 @@ def monitor(now=None):
     if not cfg["replica_enabled"]:
         return None
     ev = evaluate_now(cfg)
-    if "policy_not_applied" in ev["problems"] and ev["primary"].get("reachable"):
+    read_only = "primary_read_only" in ev["problems"]          # B6 / RB4 F5: the main server is fenced (READ-ONLY): no write can succeed, not even an alert row
+    if "policy_not_applied" in ev["problems"] and ev["primary"].get("reachable") and not read_only:
         apply_policy(cfg)
         ev = evaluate_now(cfg)
-    if cfg["replica_policy"] == "strict" and not ev["protected"]:
-        # no database write now (it would wait for the standby): hold the alerts, show them on the owner's screen
+        read_only = "primary_read_only" in ev["problems"]
+    strict_stop = cfg["replica_policy"] == "strict" and not ev["protected"]
+    if strict_stop or read_only:
+        # no database write now (strict: it would wait for the standby; read-only: it is refused): hold the alerts (Redis), show them on the owner's screen and
+        # mail them (B6), write them when writes are back (flush_pending)
         prev = _cache_get("problems") or ""
         raised, _cleared = R.alert_diff([x for x in cstr(prev).split(",") if x], ev["problems"])
         for code in raised:
-            hold(f"Standby server: {R.PROBLEM_TEXT[code]} (STRICT mode: selling is stopped until it is back)", f"replica {code}")
+            suffix = " (STRICT mode: selling is stopped until it is back)" if strict_stop else ""
+            label = "Main database server" if code == "primary_read_only" else "Standby server"
+            hold(f"{label}: {R.PROBLEM_TEXT[code]}{suffix}", f"replica {code}", strict=strict_stop, key=f"replica:{code}")
         _cache_set("problems", ",".join(ev["problems"]))
         _cache_set("last", {"at": int(time.time()), "state": ev["state"], "problems": ev["problems"], "lag": ev["lag"]})
         return ev

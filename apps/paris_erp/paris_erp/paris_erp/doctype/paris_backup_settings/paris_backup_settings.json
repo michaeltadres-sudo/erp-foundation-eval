@@ -41,7 +41,15 @@
   "replica_enabled",
   "replica_policy",
   "replica_lag_alert_seconds",
-  "replica_slow_ms"
+  "replica_slow_ms",
+  "alert_section",
+  "alert_email_enabled",
+  "alert_email_to",
+  "alert_email_from",
+  "alert_smtp_host",
+  "alert_smtp_port",
+  "alert_smtp_user",
+  "alert_smtp_starttls"
  ],
  "fields": [
   {
@@ -265,11 +273,55 @@
    "fieldtype": "Int",
    "label": "degrade: wait for the standby at most (milliseconds) per sale",
    "default": "2000"
+  },
+  {
+   "fieldname": "alert_section",
+   "fieldtype": "Section Break",
+   "label": "Alert e-mail to the owner (B6, R5-03)",
+   "description": "OFF by default. Changed only by the owner (with his code) through paris_erp.alert_mail.save_alert_settings; the SMTP password is kept in the encrypted password store (paris_erp.alert_mail.save_alert_password), never here."
+  },
+  {
+   "fieldname": "alert_email_enabled",
+   "fieldtype": "Check",
+   "label": "Send the owner's alerts by e-mail",
+   "default": "0"
+  },
+  {
+   "fieldname": "alert_email_to",
+   "fieldtype": "Data",
+   "label": "Send to (1 to 3 addresses, comma separated)"
+  },
+  {
+   "fieldname": "alert_email_from",
+   "fieldtype": "Data",
+   "label": "Sender address"
+  },
+  {
+   "fieldname": "alert_smtp_host",
+   "fieldtype": "Data",
+   "label": "SMTP server"
+  },
+  {
+   "fieldname": "alert_smtp_port",
+   "fieldtype": "Int",
+   "label": "SMTP port",
+   "default": "587"
+  },
+  {
+   "fieldname": "alert_smtp_user",
+   "fieldtype": "Data",
+   "label": "SMTP login"
+  },
+  {
+   "fieldname": "alert_smtp_starttls",
+   "fieldtype": "Check",
+   "label": "STARTTLS required (a login is only sent encrypted)",
+   "default": "1"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-13 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Backup Settings",

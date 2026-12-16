@@ -683,7 +683,8 @@ def run():
                     RP.settings, RP.standby_status = orig_rp
                 frappe.db.rollback()
                 txt = mail_texts(n)
-                return (ev and "primary_read_only" in ev["problems"] and len(txt) == 1 and "READ-ONLY" in txt[0], f"{ev and ev['problems']} {[t[:120] for t in txt]}")
+                # one mail per NEW problem: the stack may show others too (e.g. policy_not_applied), so the count is on the READ-ONLY mail
+                return (ev and "primary_read_only" in ev["problems"] and sum("READ-ONLY" in t for t in txt) == 1, f"{ev and ev['problems']} {[t[:120] for t in txt]}")
             check("RB4_F5_the_standby_monitor_mails_the_read_only_primary_without_any_database_write", f5_monitor)
             ROW["ro_window"] = True
         finally:
