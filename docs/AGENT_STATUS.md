@@ -1,4 +1,29 @@
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
+# AGENT STATUS (branch paris-f-supplier-score)
+
+## F30 SUPPLIER SCORECARD (D-086) — see docs/features/F30.md
+
+Done
+- `supplier_score_logic.py` (pure: metrics with num/den, no data vs 0, score, ranking, cost stripping) and `supplier_score.py` (read-only `get_scorecard`).
+- D-097 actions SSC-VIEW (owner only by default), SSC-MARGIN (cost readers by default, D-099 per person), SSC-SETTINGS (owner only); fixed refusals for staff,
+  branch-scoped persons, Guest, D-036.
+- PARIS Settings fields `ssc_*` (permission level 1, defaults in install.ensure_settings_default, owner-only validate with reason / log / step-up).
+- Tests first: pure 41 tests (red commit b8829f9), runtime `tests/paris/f30_runtime_attacks.py`.
+- CI paris-features 48896578538 on 2a90c4e: green (f30 62/62, f1 13/13, f2 32/32, unit 240). Earlier red run 48895276540: 4 test assumptions (plain user is branch-scoped), fixed in the tests with a D-072 record.
+
+Left / not tested
+- F13 / F31 adapters (absent on this base) not run; only "غير متاح" is tested.
+- No other company in the runtime test; no desk page.
+- No Fable design/diff review was run on F30 (read-only feature; weekly usage was short). The queue's independent review R-F30 still runs.
+- Open for Michael: open balance and claims are behind the margin permission (money view); a person outside the chain-wide roles (e.g. a purchase manager) cannot be given the scorecard (deny-by-default branch rule).
+
+Merge notes
+- `permission_rules.py` and `PARIS Permission Rule` are byte-identical copies from paris-f-cheques (also on F14 / F23): keep one copy at merge.
+- hooks.py: PARIS Settings validate list gets `supplier_score.validate_settings`; `flush_asks` is inserted in after_request only if absent.
+- install.ensure_settings_default: `SSC_DEFAULTS` added next to F14 / F23 defaults (merge the dict line by hand).
+- `_scalar` / `_company` helpers are local (F23 has a similar `_scalars`); one shared helper could replace both after the merge.
+
+# (previous: branch paris-f-seasons)
 
 ## F1 SEASONS (D-076, owner decisions D-079) — code written, tests green locally (pure logic); runtime CI not yet run
 

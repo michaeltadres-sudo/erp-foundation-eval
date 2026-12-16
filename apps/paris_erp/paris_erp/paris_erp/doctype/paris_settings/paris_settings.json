@@ -115,6 +115,16 @@
   "statement_period",
   "statement_customer_group",
   "season_required",
+  "ssc_section",
+  "ssc_w_sell",
+  "ssc_w_margin",
+  "ssc_w_return",
+  "ssc_w_ontime",
+  "ssc_w_defect",
+  "ssc_column_break",
+  "ssc_margin_target",
+  "ssc_return_cap",
+  "ssc_grace_days",
   "szc_section",
   "szc_weeks",
   "szc_min_per_branch",
@@ -1170,6 +1180,75 @@
    "permlevel": 1,
    "default": "24",
    "description": "F29 (D-086): every morning one reminder (desk alert and a WhatsApp message queued, never sent here) when requests wait longer than this (1 to 720 hours). Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "ssc_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier scorecard (F30, D-086) / تقييم الموردين",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "ssc_w_sell",
+   "fieldtype": "Float",
+   "label": "Weight: sell-through / وزن نسبة البيع",
+   "default": "35",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_margin",
+   "fieldtype": "Float",
+   "label": "Weight: gross margin / وزن هامش الربح",
+   "default": "25",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_return",
+   "fieldtype": "Float",
+   "label": "Weight: returns to supplier / وزن المرتجع للمورد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_ontime",
+   "fieldtype": "Float",
+   "label": "Weight: on-time delivery / وزن الالتزام بموعد التوريد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_defect",
+   "fieldtype": "Float",
+   "label": "Weight: defects (F31) / وزن العيوب",
+   "default": "10",
+   "permlevel": 1,
+   "description": "Used only when damaged goods (F31) are on the site."
+  },
+  {
+   "fieldname": "ssc_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_margin_target",
+   "fieldtype": "Float",
+   "label": "Margin that scores full marks (%) / هامش الربح للدرجة الكاملة",
+   "default": "40",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_return_cap",
+   "fieldtype": "Float",
+   "label": "Return / defect rate that scores zero (%) / نسبة المرتجع التي تعطي صفر",
+   "default": "20",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_grace_days",
+   "fieldtype": "Int",
+   "label": "Days late still on time / أيام سماح التوريد",
+   "default": "0",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,

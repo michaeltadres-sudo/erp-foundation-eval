@@ -670,3 +670,9 @@ doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else
 # D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+# F30 (D-086): supplier scorecard (supplier_score.py): a read-only whitelisted call, no doctype of its own; its settings are the owner's (PARIS Settings
+# permission level 1, fresh reason, logged before / after, his own session and step-up once designated). D-097: the owner's Ask alert survives the refusal.
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.supplier_score.validate_settings"]
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
