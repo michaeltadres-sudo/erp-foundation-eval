@@ -52,3 +52,69 @@ def test_redemption_records_the_plans_discount():
     assert any(k.arg == "amount" and "invoice_discount" in ast.unparse(k.value) for k in rec.keywords)
     _n, csrc = _func(CAMP, "record_use")
     assert "amount=None" in csrc
+
+
+# ---------------------------------------------------------------- D-122 (owner, 16 Dec 2026): the campaign's own percent is not measured by the caps
+import os  # noqa: E402
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "apps", "paris_erp"))
+from paris_erp import discount_logic as D  # noqa: E402
+
+CASHIER = {"line_pct": 15, "inv_pct": None, "line_amt": None, "inv_amt": None}
+MANAGER = {"line_pct": 25, "inv_pct": None, "line_amt": None, "inv_amt": None}
+
+
+def _ln(pct=0, price=100, qty=1, item="A"):
+    return {"item_code": item, "price": price, "qty": qty, "pct": pct, "amt": 0}
+
+
+def test_d122_code_above_the_cashier_cap_is_not_measured():
+    lines = [_ln()]
+    p = D.plan(lines, 20)
+    assert D.cap_errors(p, CASHIER), "control: a typed 20 % is above the cashier's 15 %"
+    assert D.cap_errors(D.capped_part(lines, p, 20), CASHIER) == []
+    assert p["net"] == 80.0, "the code's percent still reaches the money"
+
+
+def test_d122_extra_line_discount_above_the_cap_is_still_capped():
+    lines = [_ln(16)]
+    p = D.plan(lines, 20)
+    errs = D.cap_errors(D.capped_part(lines, p, 20), CASHIER)
+    assert len(errs) == 1 and "line discount 16.00%" in errs[0]
+    assert D.cap_errors(D.capped_part(lines, p, 20), MANAGER) == [], "the manager's own cap measures the extra discount only"
+    assert p["net"] == 67.2
+
+
+def test_d122_line_within_the_cap_plus_code_is_not_blocked():
+    lines = [_ln(10)]
+    p = D.plan(lines, 20)
+    assert D.cap_errors(p, MANAGER), "control: 28 % in all would be above even the manager's 25 % if the code were measured"
+    assert D.cap_errors(D.capped_part(lines, p, 20), CASHIER) == []
+
+
+def test_d122_no_code_measures_the_whole_sale():
+    lines = [_ln(16)]
+    p = D.plan(lines, 5)
+    assert D.capped_part(lines, p, 0) is p
+    assert D.capped_part(lines, p, None) is p
+
+
+def test_d122_floor_still_measured_on_the_whole_sale():
+    lines = [_ln()]
+    p = D.plan(lines, 10)
+    assert D.floor_lines(p, [95]) == [1], "the code's percent counts for the price floor"
+
+
+def test_d122_evaluate_caps_the_capped_part_and_floors_the_whole_plan():
+    path = ROOT / "apps/paris_erp/paris_erp/discounts.py"
+    node, src = _func(path, "evaluate")
+    assert "campaign_pct" in [a.arg for a in node.args.args + node.args.kwonlyargs]
+    assert "capped_part(" in src
+    assert "floor_lines(p," in src, "the floor is checked on the whole plan (the code's percent included)"
+    assert "cap_errors(p," not in src, "evaluate never measures the code's own percent against a cap"
+    _n, asrc = _func(path, "_approver_check")
+    assert "cap_errors(p," not in asrc, "the approver's own cap measures the capped part too"
+    node, _s = _func(POS, "_build_and_submit")
+    ev = _calls(node, "evaluate")[0]
+    assert any(k.arg == "campaign_pct" for k in ev.keywords), "the cashier API passes the code's percent to F37's evaluate"

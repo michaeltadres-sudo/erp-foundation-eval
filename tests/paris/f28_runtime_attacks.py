@@ -537,8 +537,8 @@ def _run(rules):
 
 
 def x28(U, OWNER, PA, WA, WB, base, save, rules):
-    """X28 (merge defect, money): the code's percent reaches the invoice through F37's plan; above the cashier's cap it takes the same stricter path
-    as a typed discount of the same percent (owner decision pending: until Michael answers, the cap applies to codes); a typed discount and a code
+    """X28 (merge defect, money): the code's percent reaches the invoice through F37's plan; D-122 (owner, 16 Dec 2026): the campaign's own percent
+    is not measured against the cashier's cap, any other discount on the sale keeps every F37 cap, the floor still holds; a typed discount and a code
     never stack; an unknown / expired / other campaign's code gives no discount and its refusal names no campaign, no other customer, no figures."""
     from paris_erp import discounts as DS
     from paris_erp.api import pos as P
@@ -621,32 +621,84 @@ def x28(U, OWNER, PA, WA, WB, base, save, rules):
     frappe.db.rollback()
     check("x28_code_short_payment_owes_the_discounted_rest", lambda: (short[0] == "CREDIT_LIMIT" and f"would owe {ob + 10:g})" in short[1], f"before={ob:g} " + short[1][:160]))
 
-    # (b) the code's percent goes through the F37 plan: above the cashier's cap it is refused exactly as a typed discount of the same percent
+    # (b) D-122 (owner, 16 Dec 2026, option A): the campaign's percent is owner-approved, so it is NOT measured against the cashier's discount cap
+    # (F37); every F28 condition, the price floor and every F37 cap of any OTHER discount on the same sale stay, all on the server.
+    # D-072 reason: X28 first encoded the stricter path while the owner had not decided (x28_code_above_cashier_cap_takes_the_stricter_path,
+    # x28_code_above_cap_reason_text_does_not_lift_it, x28_code_above_cap_with_manager_pin_applied_positive and the old fixture of
+    # x28_line_discount_plus_code_capped_by_the_plan measured the code's own percent against the cap). Michael decided D-122 on 16 Dec 2026 18:43
+    # Cairo; those checks are replaced by the D-122 checks below. Nothing else is weakened: the manual-percent control, the extra discount's cap,
+    # the floor, offline, no stacking, scope and no-use-on-refusal checks are kept or added, each with its positive control.
     manual = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], None, amount=80, discount_percentage=20)))
     frappe.db.rollback()
-    coded = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XB_CODE, amount=80)))
-    frappe.db.rollback()
     check("x28_manual_percent_above_cashier_cap_refused_control", lambda: (manual[0] == "DISCOUNT_OVER_LIMIT", manual[1][:160]))
-    check("x28_code_above_cashier_cap_takes_the_stricter_path", lambda: (coded[0] == "DISCOUNT_OVER_LIMIT" and coded[0] == manual[0], coded[1][:160]))
-    check("x28_code_above_cap_reason_text_does_not_lift_it", lambda: (code_of(lambda: sell_p(U["cashier"], sale(
-        X["x2"], XB_CODE, amount=80, discount_reason="TEST X28 the customer has the campaign code")))[0] == "DISCOUNT_OVER_LIMIT", ""))
-    frappe.db.rollback()
-    check("x28_code_above_cap_never_used_up_by_a_refusal", lambda: (frappe.db.count(RED, {"campaign": XB}) == 0, str(frappe.db.count(RED, {"campaign": XB}))))
-    # positive control of the approval path: the manager's PIN approves the code's 20 % exactly as it would approve a typed 20 %
+
+    def b_accepted():
+        d = sold(U["cashier"], sale(X["x2"], XB_CODE, amount=80))        # 20 % code, cashier's cap 15 %: no PIN, no request, no reason text
+        red = frappe.get_all(RED, filters={"sales_invoice": d.name}, fields=["campaign", "customer", "discount_amount"])
+        return (flt(d.grand_total) == 80 and flt(d.outstanding_amount) == 0 and flt(d.items[0].rate) == 80
+                and flt(d.items[0].paris_invoice_discount_share) == 20 and not d.paris_discount_approval
+                and len(red) == 1 and red[0].campaign == XB and red[0].customer == X["x2"] and flt(red[0].discount_amount) == 20,
+                f"grand={d.grand_total} outstanding={d.outstanding_amount} approval={d.paris_discount_approval} red={[tuple(r.values()) for r in red]}")
+    check("x28_code_above_cashier_cap_accepted_by_owner_campaign", b_accepted)
+
+    # the extra (non-campaign) line discount keeps every F37 cap: 16 % is above the cashier's 15 % (within the manager's 25 %)
     as_user(U["mgr_a"], lambda: DS.set_approval_pin("4826", PASSWORDS[U["mgr_a"]]))
     frappe.db.commit()
     PINA = {"user": U["mgr_a"], "pin": "4826"}
+    extra = [{"item_code": I3, "qty": 1, "discount_percentage": 16}]
+    red_xb = frappe.db.count(RED, {"campaign": XB})
+    no_pin = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XB_CODE, amount=67.2, items=extra)))
+    frappe.db.rollback()
+    reason_only = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XB_CODE, amount=67.2, items=extra,
+                                                            discount_reason="TEST X28 the customer has the campaign code and asks for more")))
+    frappe.db.rollback()
+    check("x28_code_plus_extra_line_discount_above_cap_needs_approval", lambda: (
+        no_pin[0] == "DISCOUNT_OVER_LIMIT" and "line discount 16.00%" in no_pin[1] and "invoice discount" not in no_pin[1]
+        and "total discount" not in no_pin[1] and reason_only[0] == "DISCOUNT_OVER_LIMIT", f"{no_pin[1][:160]} | reason: {reason_only[0]}"))
+    check("x28_code_above_cap_never_used_up_by_a_refusal", lambda: (frappe.db.count(RED, {"campaign": XB}) == red_xb,
+                                                                    f"{red_xb} -> {frappe.db.count(RED, {'campaign': XB})}"))
 
     def b_pin():
-        d = sold(U["cashier"], sale(X["x2"], XB_CODE, amount=80, approval_pin=PINA, discount_reason_code=R1))
-        return (flt(d.grand_total) == 80 and flt(d.outstanding_amount) == 0 and bool(d.paris_discount_approval) and d.paris_discount_approved_by == U["mgr_a"]
-                and frappe.db.count(RED, {"campaign": XB, "sales_invoice": d.name}) == 1, f"grand={d.grand_total} approval={d.paris_discount_approval}")
-    check("x28_code_above_cap_with_manager_pin_applied_positive", b_pin)
+        # positive control: the manager's PIN approves the extra 16 %; his own cap (25 %) measures the extra discount only, not the code's 20 %
+        d = sold(U["cashier"], sale(X["x2"], XB_CODE, amount=67.2, items=extra, approval_pin=PINA, discount_reason_code=R1))
+        return (flt(d.grand_total) == 67.2 and flt(d.outstanding_amount) == 0 and bool(d.paris_discount_approval) and d.paris_discount_approved_by == U["mgr_a"]
+                and flt(frappe.db.get_value(RED, {"campaign": XB, "sales_invoice": d.name}, "discount_amount")) == 16.8,
+                f"grand={d.grand_total} approval={d.paris_discount_approval} by={d.paris_discount_approved_by}")
+    check("x28_code_plus_extra_line_discount_with_manager_pin_positive", b_pin)
+
+    def b_not_blocked():
+        # the code part is not blocked by the cap: a 10 % line discount (within the cashier's 15 %) + the 20 % code = 28 % in all, above even the
+        # manager's 25 %, is applied with no approval (only the line discount is measured against the caps)
+        d = sold(U["cashier"], sale(X["x2"], XB_CODE, amount=72, items=[{"item_code": I3, "qty": 1, "discount_percentage": 10}]))
+        return (flt(d.grand_total) == 72 and flt(d.outstanding_amount) == 0 and not d.paris_discount_approval
+                and flt(frappe.db.get_value(RED, {"campaign": XB, "sales_invoice": d.name}, "discount_amount")) == 18,
+                f"grand={d.grand_total} approval={d.paris_discount_approval}")
+    check("x28_code_plus_line_discount_within_cap_not_blocked_by_the_code", b_not_blocked)
+
     # positive control: a code within the cap is applied with no approval (x28_code_percent_reaches_the_invoice above, and again for x2)
     def b_within():
         d = sold(U["cashier"], sale(X["x2"], XS_CODE, amount=90))
         return flt(d.grand_total) == 90 and not d.paris_discount_approval, f"grand={d.grand_total} approval={d.paris_discount_approval}"
     check("x28_code_within_cap_no_approval_positive", b_within)
+
+    # the price floor still holds for a code (D-122: never below the floor; the floor needs the owner): XF costs 95, the floor is the cost
+    XF = make_item("XF", G3, price=100, cost=95)
+    receive(WA, [(XF, 5)], cost=95)
+    frappe.db.commit()
+    red_xs = frappe.db.count(RED, {"campaign": XS})
+    inv_x2 = frappe.db.count("Sales Invoice", {"customer": X["x2"]})
+    floor_items = [{"item_code": XF, "qty": 1, "discount_percentage": 0}]
+    below = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=90, items=floor_items)))
+    frappe.db.rollback()
+    below_pin = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=90, items=floor_items, approval_pin=PINA, discount_reason_code=R1)))
+    frappe.db.rollback()
+    check("x28_code_below_price_floor_refused", lambda: (
+        below[0] == "CODE_BELOW_FLOOR" and frappe.db.count(RED, {"campaign": XS}) == red_xs and frappe.db.count("Sales Invoice", {"customer": X["x2"]}) == inv_x2
+        and "95" not in below[1], f"{below[1][:160]} red {red_xs}->{frappe.db.count(RED, {'campaign': XS})}"))
+    check("x28_code_below_floor_manager_pin_does_not_lift_it", lambda: (below_pin[0] in ("CODE_BELOW_FLOOR", "DISCOUNT_BELOW_FLOOR"), below_pin[1][:160]))
+    check("x28_floor_item_without_code_sells_positive", lambda: (lambda d: (flt(d.grand_total) == 100 and not d.paris_discount_approval, f"grand={d.grand_total}"))(
+        sold(U["cashier"], sale(X["x2"], None, amount=100, items=floor_items))))
+
     # offline: a code is never taken offline (and never reaches the plan there)
     def off():
         p = sale(X["x2"], XS_CODE, amount=90, offline=1, offline_created_at=frappe.utils.now())
@@ -655,16 +707,18 @@ def x28(U, OWNER, PA, WA, WB, base, save, rules):
         return res["status"] == "review" and res.get("code") == "CODE_OFFLINE", str(res)[:160]
     check("x28_code_offline_refused", off)
 
-    # (c) a typed invoice discount and a code never stack; line discounts + the code stay inside what the plan allows
+    # (c) a typed invoice discount and a code never stack; a line discount + the code: the line discount stays inside the F37 caps
     check("x28_typed_percent_plus_code_refused", lambda: (code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=85, discount_percentage=5)))[0]
                                                           == "CODE_WITH_OTHER_DISCOUNT", ""))
     frappe.db.rollback()
     stack_amt = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=85, discount_amount=5)))
     frappe.db.rollback()
     check("x28_typed_amount_plus_code_refused", lambda: (stack_amt[0] == "CODE_WITH_OTHER_DISCOUNT", stack_amt[1][:160]))
-    over = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=81, items=[{"item_code": I3, "qty": 1, "discount_percentage": 10}])))
+    # D-072 reason (D-122): the old fixture (10 % line + 10 % code = 19 % in all, refused) measured the code's own percent against the cap; under
+    # D-122 the code is not measured, so this check now gives the LINE discount above the cashier's cap (16 %) with the 10 % code: still refused.
+    over = code_of(lambda: sell_p(U["cashier"], sale(X["x2"], XS_CODE, amount=75.6, items=[{"item_code": I3, "qty": 1, "discount_percentage": 16}])))
     frappe.db.rollback()
-    check("x28_line_discount_plus_code_capped_by_the_plan", lambda: (over[0] == "DISCOUNT_OVER_LIMIT", over[1][:160]))
+    check("x28_line_discount_plus_code_capped_by_the_plan", lambda: (over[0] == "DISCOUNT_OVER_LIMIT" and "line discount" in over[1], over[1][:160]))
 
     def c_within():
         d = sold(U["cashier"], sale(X["x2"], XS_CODE, amount=171, items=[{"item_code": I3, "qty": 2, "discount_percentage": 5}]))
