@@ -165,14 +165,14 @@ def test_restore_plan_crosses_a_source_change_in_separate_runs_and_matches_the_b
     assert [r["seq"] for r in p["segments"]] == [1, 2, 3] and p["problem"] is None
     assert p["runs"] == [{"start_pos": 400, "seqs": [1]}, {"start_pos": 812, "seqs": [2, 3]}]
     # a full backup taken on the NEW server whose file has the same name as an older segment of the OLD server is matched to the new server's segment
-    rows4 = rows + [_row(4, "paris-binlog.000005", rows[2]["chain"], sid=2, gs="0-2-22", ge="0-2-30", first=T0 + 60, last=T0 + 90)]
-    rows4[3]["chain"] = BL.chain_next(rows4[3]["prev_chain"], 4, rows4[3]["binlog_file"], rows4[3]["plain_sha256"])
-    nb = {"name": "b2", "at": T0 + 70, "file": "paris-binlog.000005", "pos": 300, "gtid": "0-2-25", "server_id": 2}
+    r4 = _row(4, "paris-binlog.000004", rows[2]["chain"], sid=2, gs="0-2-22", ge="0-2-24", first=T0 + 60, last=T0 + 70)
+    rows4 = rows + [r4, _row(5, "paris-binlog.000005", r4["chain"], sid=2, gs="0-2-24", ge="0-2-30", first=T0 + 70, last=T0 + 90)]
+    nb = {"name": "b2", "at": T0 + 75, "file": "paris-binlog.000005", "pos": 300, "gtid": "0-2-25", "server_id": 2}
     p2 = BL.plan_restore(rows4, [base, nb])
-    assert [r["seq"] for r in p2["segments"]] == [4] and p2["runs"] == [{"start_pos": 300, "seqs": [4]}]
+    assert [r["seq"] for r in p2["segments"]] == [5] and p2["runs"] == [{"start_pos": 300, "seqs": [5]}]
     # a stop just before a transaction found by sequence (file names repeat across servers)
-    p3 = BL.plan_restore(rows4, [base], stop_at={"file": "paris-binlog.000005", "pos": 77, "seq": 4})
-    assert [r["seq"] for r in p3["segments"]] == [1, 2, 3, 4] and p3["stop"] == {"file": "paris-binlog.000005", "pos": 77}
+    p3 = BL.plan_restore(rows4, [base], stop_at={"file": "paris-binlog.000005", "pos": 77, "seq": 5})
+    assert [r["seq"] for r in p3["segments"]] == [1, 2, 3, 4, 5] and p3["stop"] == {"file": "paris-binlog.000005", "pos": 77}
     p4 = BL.plan_restore(rows4, [base], stop_at={"file": "paris-binlog.000005", "pos": 77, "seq": 1})
     assert [r["seq"] for r in p4["segments"]] == [1]
 

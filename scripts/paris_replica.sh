@@ -99,16 +99,17 @@ point_app() {  # primary [standby]
     local host_p=$p host_s=$s
     [ "$p" = db1 ] && host_p=db; [ "$s" = db1 ] && host_s=db
     $COMPOSE exec -T backend bench --site "$SITE" set-config db_host "$host_p" >/dev/null
-    $COMPOSE exec -T backend bench --site "$SITE" set-config paris_binlog_db_host "$host_s" >/dev/null
+    # B6 (RB5 R5-01): the backups (B1 base dumps, B3 stream and segments) read the PRIMARY, never the standby: a standby that is down or behind must not stop them
+    $COMPOSE exec -T backend bench --site "$SITE" set-config paris_binlog_db_host "$host_p" >/dev/null
     $COMPOSE exec -T backend bench --site "$SITE" set-config paris_replica_primary "$p" >/dev/null
     $COMPOSE exec -T backend bench --site "$SITE" set-config paris_replica_standby "$([ "$s" = "$p" ] && echo "" || echo "$s")" >/dev/null
     $COMPOSE exec -T backend bench --site "$SITE" set-config paris_replica_host "$([ "$s" = "$p" ] && echo "" || echo "$host_s")" >/dev/null
     $COMPOSE exec -T backend sh -c 'kill -HUP 1' 2>/dev/null || true          # gunicorn reloads its workers (new connections to the new primary)
     $COMPOSE restart queue-short queue-long scheduler >/dev/null 2>&1 || true
   else
-    echo "on the application server: bench --site $SITE set-config db_host <$p address>; set-config paris_binlog_db_host <$s address>; set-config paris_replica_host <$s address>; bench restart"
+    echo "on the application server: bench --site $SITE set-config db_host <$p address>; set-config paris_binlog_db_host <$p address>; set-config paris_replica_host <$s address>; bench restart"
   fi
-  echo "point-app: application -> $p, backups and monitoring read from -> $s"
+  echo "point-app: application and backups -> $p, standby monitoring -> $s"
 }
 
 clone() {  # src dst

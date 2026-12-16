@@ -21,6 +21,11 @@
   "chain",
   "gap_before",
   "origin",
+  "server_id",
+  "gtid_start",
+  "gtid_end",
+  "source_change",
+  "start_pos",
   "t1_status",
   "t1_at",
   "t1_error",
@@ -104,6 +109,31 @@
    "label": "Read from (stream / server)"
   },
   {
+   "fieldname": "server_id",
+   "fieldtype": "Int",
+   "label": "Source server id"
+  },
+  {
+   "fieldname": "gtid_start",
+   "fieldtype": "Data",
+   "label": "GTID state at the start"
+  },
+  {
+   "fieldname": "gtid_end",
+   "fieldtype": "Data",
+   "label": "GTID state at the end"
+  },
+  {
+   "fieldname": "source_change",
+   "fieldtype": "Check",
+   "label": "First segment from a new source server"
+  },
+  {
+   "fieldname": "start_pos",
+   "fieldtype": "Int",
+   "label": "Replay starts at position"
+  },
+  {
    "fieldname": "t1_status",
    "fieldtype": "Select",
    "label": "Location 1",
@@ -139,7 +169,7 @@
  ],
  "issingle": 0,
  "links": [],
- "modified": "2026-12-12 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Binlog Segment",

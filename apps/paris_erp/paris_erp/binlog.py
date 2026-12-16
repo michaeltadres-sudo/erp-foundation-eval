@@ -59,7 +59,35 @@ def _login(root=False):
 
 
 def _host():
-    return cstr(frappe.conf.get("paris_binlog_db_host") or frappe.conf.get("db_host") or "127.0.0.1"), cint(frappe.conf.get("db_port") or 3306)
+    """B6 (RB5 R5-01): B3 reads the server the APPLICATION writes to (db_host = the primary: the only server that has every sale, also in a D-107 "not protected"
+    period). paris_binlog_db_host is kept only as another address of that same server (checked by server id each time); a setting that names another server (the
+    standby, as B4 had set it) or cannot be reached is not used: the application's server is read and the owner is alerted (once a day)."""
+    app, port = cstr(frappe.conf.get("db_host") or "127.0.0.1"), cint(frappe.conf.get("db_port") or 3306)
+    other = cstr(frappe.conf.get("paris_binlog_db_host") or "")
+    if not other or other == app:
+        return app, port
+    try:
+        app_sid = cint(frappe.db.sql("select @@server_id")[0][0])
+    except Exception:  # noqa: BLE001
+        return app, port
+    host, problem = BL.source_choice(other, app, _server_id_at(other, port), app_sid)
+    if problem:
+        B.alert("Point-in-time backup (B3): " + problem + ".", detail="paris_binlog_db_host", dedupe="binlog_source_not_primary:" + other[:40])
+    return host, port
+
+
+def _server_id_at(host, port):
+    import pymysql
+
+    user, pw = _login()
+    try:
+        conn = pymysql.connect(host=host, port=port, user=user, password=pw, connect_timeout=5, read_timeout=10)
+        try:
+            return cint(_q(conn, "select @@server_id")[0][0])
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def secret_values():
@@ -95,6 +123,40 @@ def _q(conn, sql, args=None):
     with conn.cursor() as c:
         c.execute(sql, args)
         return c.fetchall()
+
+
+def source_id(conn=None):
+    """The server id of the server B3 reads (B6)."""
+    own = conn is None
+    conn = conn or connect()
+    try:
+        return cint(_q(conn, "select @@server_id")[0][0])
+    finally:
+        if own:
+            conn.close()
+
+
+def _starts(conn, names):
+    """[(file, the GTID state at its start)] (None when the server cannot say)."""
+    out = []
+    for n in names:
+        try:
+            v = _q(conn, "select BINLOG_GTID_POS(%s, 4)", (n,))[0][0]
+        except Exception:  # noqa: BLE001
+            v = None
+        out.append((n, None if v is None else cstr(v)))
+    return out
+
+
+def _base_here(conn, b):
+    """The full backup's position is in THIS server's history (same GTID state at that file and position); old bases without a GTID: by file name."""
+    if not b.get("gtid"):
+        return True
+    try:
+        v = _q(conn, "select BINLOG_GTID_POS(%s, %s)", (b["file"], int(b.get("pos") or 4)))[0][0]
+        return v is not None and BL.state_same(cstr(v), b["gtid"])
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def server_logs(conn=None):
@@ -153,7 +215,8 @@ def base_dump(path_gz):
         c = BL.dump_coords(head.decode("utf-8", "replace") + "\n" + tail.decode("utf-8", "replace"))
         if not c:
             raise RuntimeError("the dump carries no binary log position (is the binary log on?)")
-        return dict(c, db=db, at=int(time.time()))
+        return dict(c, db=db, at=int(time.time()), server_id=source_id())          # B6: file names repeat across servers; the base names its server
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -181,7 +244,8 @@ def protected_bases(slot=1):
 # ------------------------------------------------------------------------------------------------------------------------------ records
 def seg_rows(fields=None):
     return frappe.get_all(SEG, fields=fields or ["name", "seq", "binlog_file", "plain_sha256", "prev_chain", "chain", "enc_sha256", "enc_size", "plain_size", "first_ts",
-                                                  "last_ts", "gap_before", "t1_status", "t2_status", "object_name", "creation"], order_by="seq asc", limit_page_length=0)
+                                                  "last_ts", "gap_before", "t1_status", "t2_status", "object_name", "creation", "server_id", "gtid_start",
+                                                  "gtid_end", "source_change", "start_pos"], order_by="seq asc", limit_page_length=0)
 
 
 def _seg_write(doc):
@@ -211,11 +275,20 @@ def spool_dir():
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ shipping
-def _fetch(name, size, dst_dir, df):
-    """A closed binary log file: the continuous stream's copy when it is whole (same size as on the server), else fetched from the server once."""
+def _writer(path):
+    try:
+        with open(path, "rb") as fh:
+            return BL.writer_id(fh.read(64))
+    except OSError:
+        return None
+
+
+def _fetch(name, size, dst_dir, df, sid=None):
+    """A closed binary log file: the continuous stream's copy when it is whole (same size as on the server) and was written by the same server (B6: names repeat
+    across servers), else fetched from the server once."""
     sd = cstr(frappe.conf.get("paris_binlog_stream_dir") or "")
     dst = os.path.join(dst_dir, name)
-    if sd and os.path.isfile(os.path.join(sd, name)) and os.path.getsize(os.path.join(sd, name)) == size:
+    if sd and os.path.isfile(os.path.join(sd, name)) and os.path.getsize(os.path.join(sd, name)) == size and (sid is None or _writer(os.path.join(sd, name)) == sid):
         shutil.copyfile(os.path.join(sd, name), dst)
         return dst, "stream"
     r = subprocess.run(["mariadb-binlog", f"--defaults-extra-file={df}", "--read-from-remote-server", "--raw", f"--result-file={dst_dir}/", name],  # nosemgrep: fixed list
@@ -263,19 +336,29 @@ def _upload(slot, t, row, enc, dt=SEG, what="Binary log segment", key="binlog"):
         return False
 
 
-def _seal_and_record(path, name, s, prev, gap_before, origin):
+def _seal_and_record(path, name, s, prev, gap_before, origin, sid=None, moved=None):
+    """moved (B6) = {"start_pos", "gtid_start"}: the first segment read from a NEW source server; its replay starts at start_pos (the first transaction after the last
+    shipped one) and the start is bound into the chain and the sealed header."""
     data = open(path, "rb").read()
     p = BL.parse_binlog(data)                       # a damaged file is never shipped as if it were good
     plain_sha = L.sha256_file(path)
     seq = (prev.seq + 1) if prev else 1
     prev_chain = prev.chain if prev else BL.GENESIS
-    chain = BL.chain_next(prev_chain, seq, name, plain_sha)
+    start_pos = int(moved["start_pos"]) if moved else None
+    gstart = BL.state_text(moved["gtid_start"]) if moved else p["gtid_list"]
+    txns = [t for t in p["txns"] if start_pos is None or t["pos"] >= start_pos]
+    rec = {"source_change": 1 if moved else 0, "server_id": sid, "start_pos": start_pos, "gtid_start": gstart}
+    chain = BL.chain_next(prev_chain, seq, name, plain_sha, BL.link_extra(rec))
     obj = BL.object_name(frappe.local.site, seq, name)
     enc = os.path.join(spool_dir(), obj)
-    enc_sha = BL.seal_segment(path, enc, B._recipients(s), frappe.local.site, seq, name, prev_chain, chain, plain_sha)          # H2: gzip before sealing
+    enc_sha = BL.seal_segment(path, enc, B._recipients(s), frappe.local.site, seq, name, prev_chain, chain, plain_sha,          # H2: gzip before sealing
+                              source=BL.link_source(rec))
+    first_ts = (txns[0]["ts"] if txns else p["last_ts"]) if moved else p["first_ts"]
     doc = _seg_write(frappe.get_doc({"doctype": SEG, "seq": seq, "binlog_file": name, "plain_size": len(data), "plain_sha256": plain_sha, "prev_chain": prev_chain,
-                                     "chain": chain, "enc_size": os.path.getsize(enc), "enc_sha256": enc_sha, "object_name": obj, "first_ts": p["first_ts"],
-                                     "last_ts": p["last_ts"], "txn_count": len(p["txns"]), "gap_before": 1 if gap_before else 0, "origin": origin,
+                                     "chain": chain, "enc_size": os.path.getsize(enc), "enc_sha256": enc_sha, "object_name": obj, "first_ts": first_ts,
+                                     "last_ts": p["last_ts"], "txn_count": len(txns), "gap_before": 1 if gap_before else 0, "origin": origin,
+                                     "server_id": sid, "gtid_start": gstart, "gtid_end": BL.end_state(gstart, p["txns"], start_pos),
+                                     "source_change": rec["source_change"], "start_pos": start_pos,
                                      "t1_status": "Pending", "t2_status": "Pending" if B.has_second(s) else "Not used"}))
     doc.insert()
     frappe.db.commit()  # nosemgrep: the record exists before any upload, so a crash leaves a Pending row (late alert), never a silent hole
@@ -324,30 +407,54 @@ def ship(now=None, tg=None):
                 logs = server_logs(conn)
                 st = BL.flush_state(None, logs[-1][0], logs[-1][1], now)
             _cache_set("flush", st)
+            sid = source_id(conn)
+            last = frappe.get_all(SEG, fields=["name", "seq", "binlog_file", "chain", "server_id", "gtid_end"], order_by="seq desc", limit_page_length=1)
+            last = last[0] if last else None
+            bs = bases(1) or bases(2)
+            here = [b for b in bs if not b.get("server_id") or cint(b["server_id"]) == sid]
+            newest = (here or bs)[-1] if (here or bs) else None
+            todo, gap = BL.files_to_ship(logs, last.binlog_file if last else None, None if last else (newest or {}).get("file"))
+            # B6 (R5-01): the source server changed (switch-over; or the same server id with a log that started again): continue the chain by GTID
+            moved = None
+            if last and last.gtid_end:
+                other = bool(last.server_id) and cint(last.server_id) != sid
+                if not other and not gap and todo:
+                    st0 = _starts(conn, [todo[0][0]])[0][1]
+                    other = st0 is not None and not BL.state_same(st0, last.gtid_end)
+                if other or gap:
+                    moved, why = _continuation(conn, logs, last, sid, tmp)
+                    if moved and moved.get("wait"):
+                        out["source_change"] = "waiting for the first new transaction"
+                        todo, gap = [], []
+                    elif moved:
+                        out["source_change"] = {"server_id": sid, "file": moved["name"], "start_pos": moved["start_pos"]}
+                        todo, gap = moved["rest"], []
+                    elif not gap:
+                        gap = [f"{last.binlog_file} -> {todo[0][0] if todo else logs[-1][0]} (server {sid}: {why})"]
+                        todo = []
+            bases_here = [b for b in here if b["file"] in {n for n, _s in logs} and _base_here(conn, b)] if gap else []
         finally:
             conn.close()
-        last = frappe.get_all(SEG, fields=["name", "seq", "binlog_file", "chain"], order_by="seq desc", limit_page_length=1)
-        last = last[0] if last else None
-        bs = bases(1) or bases(2)
-        newest = bs[-1] if bs else None
-        todo, gap = BL.files_to_ship(logs, last.binlog_file if last else None, None if last else (newest or {}).get("file"))
         gap_before = False
         if gap:
             out["gap"] = gap
             B.alert(f"GAP in the binary log: {', '.join(gap[:3])} left the server before it was shipped. Point-in-time restore is not possible across it; a new full backup "
-                    "starts a new chain.", detail=",".join(gap)[:300], dedupe="binlog_gap:" + gap[0])
-            if not _cache_get("gap_backup:" + gap[0]):
-                _cache_set("gap_backup:" + gap[0], 1, 86400)
+                    "starts a new chain.", detail=",".join(gap)[:300], dedupe="binlog_gap:" + gap[0][:60])
+            if not _cache_get("gap_backup:" + gap[0][:60]):
+                _cache_set("gap_backup:" + gap[0][:60], 1, 86400)
                 frappe.enqueue("paris_erp.backup.run_backup", queue="long", timeout=7200, enqueue_after_commit=False)
-            after = [b for b in bs if b["file"] in {n for n, _s in logs}]
-            if not after:
+            if not bases_here:
                 return out
-            todo, _g = BL.files_to_ship(logs, None, after[-1]["file"])
+            todo, _g = BL.files_to_ship(logs, None, bases_here[-1]["file"])
             gap_before = True
+        if moved and moved.get("path"):
+            last = _seal_and_record(moved["path"], moved["name"], s, last, False, moved["origin"], sid, {"start_pos": moved["start_pos"], "gtid_start": last.gtid_end})
+            os.remove(moved["path"])
+            out["shipped"].append(moved["name"])
         df = defaults_file(tmp)
         for name, size in todo:
-            path, origin = _fetch(name, size, tmp, df)
-            last = _seal_and_record(path, name, s, last, gap_before, origin)
+            path, origin = _fetch(name, size, tmp, df, sid)
+            last = _seal_and_record(path, name, s, last, gap_before, origin, sid)
             gap_before = False
             os.remove(path)
             out["shipped"].append(name)
@@ -371,6 +478,29 @@ def ship(now=None, tg=None):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         frappe.cache.delete(lock)
+
+
+def _continuation(conn, logs, last, sid, tmp):
+    """B6: where the CURRENT source server's log continues the last shipped segment (GTID-based). Returns ({"name", "path", "origin", "start_pos", "rest"}, None) for
+    the file that holds the next transaction (rest = the closed files after it), ({"wait": True}, None) when the server holds nothing new yet, or (None, why)."""
+    closed = logs[:-1]
+    starts = _starts(conn, [n for n, _s in closed])
+    i = BL.continuation_start(last.gtid_end, starts)
+    if i is None:
+        return None, "no binary log file on this server starts at or before the last shipped transaction " + cstr(last.gtid_end)
+    df = defaults_file(tmp)
+    for j in range(i, len(closed)):
+        name, size = closed[j]
+        path, origin = _fetch(name, size, tmp, df, sid)
+        with open(path, "rb") as fh:
+            p = BL.parse_binlog(fh.read())
+        r = BL.continue_after(last.gtid_end, starts[j][1] or "", p["txns"])
+        if "pos" in r:
+            return {"name": name, "path": path, "origin": origin, "start_pos": r["pos"], "rest": list(closed[j + 1:])}, None
+        os.remove(path)
+        if "problem" in r:
+            return None, r["problem"]
+    return {"wait": True}, None
 
 
 def prune(slot, t, now, s=None):
@@ -432,6 +562,7 @@ def check(now=None, deep=False, tg=None):
     if deep and (last_run is None or now - int(last_run) > BL.LATE_MINUTES * 60):
         problems.append("binlog_job_late")
         B.alert("The binary log shipping job has not run for more than 15 minutes (scheduler stopped?).", dedupe="binlog_job_late")
+    problems += behind_check(rows, now)
     problems += stream_check(now)
     if deep:
         tg = tg or targets(s)
@@ -452,6 +583,28 @@ def check(now=None, deep=False, tg=None):
                 B.alert(f"Backup location {slot} cannot be read for the binary log check.", dedupe=f"binlog{slot}_unreadable")
         frappe.db.commit()  # nosemgrep
     return problems
+
+
+def behind_check(rows, now):
+    """B6 (RB5 R5-01): B3 must never fall behind the PRIMARY silently (the server the application writes to = frappe.db, whatever server B3 reads). Compares the GTID
+    state of the newest segment that is on a backup location with the primary's gtid_binlog_pos; a primary position that is still not shipped after LATE_MINUTES (the
+    B3 lateness rule) is an owner alert. Before the first B6 segment (no GTID state recorded yet) there is nothing to compare."""
+    shipped = [r for r in rows if "Shipped" in (r.t1_status, r.t2_status)]
+    if not shipped or not shipped[-1].gtid_end:
+        return []
+    try:
+        primary = cstr(frappe.db.sql("select @@gtid_binlog_pos")[0][0])
+        obs, since = BL.lag_watch(_cache_get("behind_obs"), primary, shipped[-1].gtid_end, now)
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="PARIS binlog behind check", message=safe(exc))
+        B.alert("Point-in-time backup (B3): the main server's position cannot be compared with what was shipped.", dedupe="binlog_behind_unknown")
+        return ["binlog_behind_unknown"]
+    _cache_set("behind_obs", obs)
+    if since is not None and BL.is_late(since, now):
+        B.alert(f"Point-in-time backup (B3) is BEHIND the main server by more than {BL.LATE_MINUTES} minutes: sales made since then are not on any backup location yet "
+                f"(last shipped {safe(shipped[-1].gtid_end, 80)}, main server {safe(primary, 80)}).", detail="gtid", dedupe="binlog_behind_primary")
+        return ["binlog_behind_primary"]
+    return []
 
 
 def _active_has_data(st):
@@ -684,7 +837,8 @@ def _segment(row, slot, tmp, priv, tg):
         if t is None or t == "down":
             probs.append(f"location {sl} not reachable")
             continue
-        enc, out = os.path.join(tmp, f"s{row.seq}-{sl}.enc"), os.path.join(tmp, row.binlog_file)
+        os.makedirs(os.path.join(tmp, f"s{row.seq}"), exist_ok=True)      # B6: file names repeat across servers: one folder per segment
+        enc, out = os.path.join(tmp, f"s{row.seq}-{sl}.enc"), os.path.join(tmp, f"s{row.seq}", row.binlog_file)
         try:
             t.get(row.object_name, enc)
             if L.sha256_file(enc) != row.enc_sha256:
@@ -703,8 +857,9 @@ def _segment(row, slot, tmp, priv, tg):
     return None, probs
 
 
-def _stream_tail(last_file):
-    """Files of the continuous stream after the last shipped segment (the last minute before a crash). Not in the chain records: checked event by event only."""
+def _stream_tail(last_file, sid=None):
+    """Files of the continuous stream after the last shipped segment (the last minute before a crash). Not in the chain records: checked event by event only.
+    B6: only files written by the server the last segment was read from (file names repeat across servers)."""
     sd = cstr(frappe.conf.get("paris_binlog_stream_dir") or "")
     if not sd or not last_file:
         return []
@@ -713,7 +868,7 @@ def _stream_tail(last_file):
     while True:
         i += 1
         p = os.path.join(sd, f"{b}.{i:06d}")
-        if not os.path.isfile(p):
+        if not os.path.isfile(p) or (sid and _writer(p) != cint(sid)):
             return out
         out.append(p)
 
@@ -756,6 +911,7 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
             stop_at = BL.locate_gtid(parsed, stop_gtid)
             if not stop_at:
                 raise BL.PlanError("that transaction is not in the shipped logs" + (" (a segment before it is damaged)" if bad else ""))
+            stop_at["seq"] = int(plan["segments"][next(i for i, (_f, pp) in enumerate(parsed) if any(t["gtid"] == stop_gtid for t in pp["txns"]))]["seq"])
             plan = BL.plan_restore(rows, [plan["base"]], stop_at=stop_at, bad_seqs=bad)
             files = files[:len(plan["segments"])]
             res["stop_ts"] = stop_at["ts"]
@@ -763,7 +919,8 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
             plan = BL.plan_restore(rows, bs, target_ts=target_ts, allow_partial=allow_partial, bad_seqs=bad)
             files = files[:len(plan["segments"])]
         if use_stream and not stop_gtid and target_ts is None:
-            tail = _stream_tail(plan["segments"][-1]["binlog_file"] if plan["segments"] else plan["base"]["file"])
+            tail = _stream_tail(plan["segments"][-1]["binlog_file"] if plan["segments"] else plan["base"]["file"],
+                                plan["segments"][-1].get("server_id") if plan["segments"] else plan["base"].get("server_id"))
             for p in tail:
                 with open(p, "rb") as fh:
                     pp = BL.parse_binlog(fh.read(), allow_tail=True)
@@ -789,7 +946,15 @@ def restore(target_ts=None, stop_gtid=None, mode="site", slot=1, allow_partial=F
         runner.load_base(parts["db"], tmp)
         if base["file"] not in [os.path.basename(f) for f in files[:1]] and files:
             raise RuntimeError("the first segment is not the full backup's binary log")
-        runner.replay(files, base.get("db") or frappe.conf.db_name, base["pos"], plan["stop"], tmp)
+        # B6: one replay run per source server (a source change starts at its recorded position); a stop time applies to every run, a stop position to the last
+        by_seq = {int(r["seq"]): f for r, f in zip(plan["segments"], files)}
+        runs = [{"start_pos": x["start_pos"], "files": [by_seq[q] for q in x["seqs"] if q in by_seq]} for x in plan.get("runs") or []] or \
+            [{"start_pos": base["pos"], "files": []}]
+        runs[-1]["files"] += files[len(plan["segments"]):]          # the continuous stream's tail continues the last run's server
+        res["runs"] = len(runs)
+        for k, run in enumerate(runs):
+            stop = plan["stop"] if (k == len(runs) - 1 or not (plan["stop"] or {}).get("pos")) else None
+            runner.replay(run["files"], base.get("db") or frappe.conf.db_name, run["start_pos"], stop, tmp)
         runner.finish(parts, tmp)
         # ---- H2: the attachments written after the full backup's files were taken, up to the same moment as the database (the binary log does not hold files)
         from paris_erp import filesync

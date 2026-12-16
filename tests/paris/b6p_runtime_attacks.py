@@ -19,7 +19,6 @@ Runs after b4 (sorted order) on the stack b4 leaves: db1 (= `db`) primary, db2 s
 """
 import json
 import os
-import re
 import secrets
 import shutil
 import subprocess
@@ -293,6 +292,7 @@ try:
     frappe.conf["pause_scheduler"] = 1
     frappe.set_user("Administrator")
     # ================================================================== 0. setup
+    info("start")                                     # the console prompt prefixes the first output line: keep it off a CHECK line (CI greps ^CHECK)
     alive = os.path.exists(f"{OPS}/agent.alive") and time.time() - int(open(f"{OPS}/agent.alive").read().strip() or 0) < 15
     check("ci_agent_is_running_on_the_runner", alive)
     if not alive:
