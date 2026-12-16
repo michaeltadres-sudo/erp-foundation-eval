@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "",
+ "field_order": [
+  "row_no",
+  "tracking_no",
+  "amount",
+  "fee",
+  "courier_text",
+  "result",
+  "online_order",
+  "difference",
+  "error"
+ ],
+ "fields": [
+  {
+   "fieldname": "row_no",
+   "fieldtype": "Int",
+   "label": "Sheet row",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "tracking_no",
+   "fieldtype": "Data",
+   "label": "Tracking no.",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Collected",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "fee",
+   "fieldtype": "Currency",
+   "label": "Fee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "courier_text",
+   "fieldtype": "Data",
+   "label": "Courier (sheet)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Select",
+   "label": "Result / النتيجة",
+   "options": "Matched\nAmount Mismatch\nDuplicate\nUnknown\nOther Courier\nNot Delivered\nAlready Settled\nBad Row",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "online_order",
+   "fieldtype": "Link",
+   "label": "Online order",
+   "options": "PARIS Online Order",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "label": "Difference / الفرق",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Data",
+   "label": "Problem",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-12 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS COD Settlement Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "istable": 1,
+ "editable_grid": 0
+}

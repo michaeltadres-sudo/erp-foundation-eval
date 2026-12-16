@@ -284,6 +284,27 @@ def _owner_changes(doc, before):
             AC._refuse_direct("AC-STEPUP", f"change of PARIS Settings: {f}", why="step-up required")
         out[f] = [a, b]
     out.update(_deposit_changes(doc, before, enforcing))
+    # F27 (D-085): the online orders customer and the two COD accounts are the owner's settings; a System Manager or an accountant may not
+    # change them. A safety guard of D-097: not a per-person permission.
+    for f, a, b in _online_changes(doc, before):
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the online orders settings"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the online orders settings with an API key or another kind of session"))
+        out[f] = [a, b]
+    return out
+
+
+ONLINE_OWNER_FIELDS = ("online_order_customer", "cod_receipt_account", "cod_fee_account")
+
+
+def _online_changes(doc, before):
+    out = []
+    for f in ONLINE_OWNER_FIELDS:
+        a, b = before.get(f), doc.get(f)
+        a, b = (None if a in (None, "") else cstr(a).strip()), (None if b in (None, "") else cstr(b).strip())
+        if a != b:
+            out.append((f, a, b))
     return out
 
 
@@ -349,7 +370,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + OVERDUE_OWNER_FIELDS + CHEQUE_OWNER_FIELDS + MCL_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required") + DEPOSIT_OWNER_FIELDS + HANDOVER_OWNER_FIELDS})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + OVERDUE_OWNER_FIELDS + CHEQUE_OWNER_FIELDS + MCL_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required") + DEPOSIT_OWNER_FIELDS + HANDOVER_OWNER_FIELDS + ONLINE_OWNER_FIELDS})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
