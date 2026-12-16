@@ -1,5 +1,27 @@
 # AGENT STATUS (branch paris-f-salesteam)
 
+## T5 (RF5 t1) THE LINE SALESPERSON IS LOCKED AFTER SUBMIT, built by Claude Duet
+
+Done
+- Tests first: `tests/paris/t5_runtime_attacks.py` (9cf8519, fcbb444, 9bffd4a): 258 runtime checks over real HTTP, every save route x
+  manager / accountant / System Manager / System Manager + accountant x POS sale / desk invoice, Administrator in the console, the
+  customisation routes, a salesperson merge, positive controls. Result in `docs/reviews/T5_sales_person_lock.md`.
+- PROVEN (runs 49777616505, 49779893351): a System Manager made the field allow-on-submit (Property Setter, or Customize Form, which writes
+  the Custom Field with db_update and no document event) and the line of a submitted sale was then changed. DISPROVEN for every direct route.
+- Fix 3096b71: `access_control.paris_protection` covers a Property Setter on `sales_team.LOCKED_FIELDS`; `overrides.PARISCustomizeForm`
+  puts a Custom Field changed by Customize Form through `access_control.guard` before Frappe writes it.
+- CI paris-features GREEN on 3096b71 (run 49781769337): t5 258 / 0 FAIL / 0 tracebacks, f5 140 / 0, unit PASS. paris-erp and
+  paris-pos-api: on the docs head, in the hand-back report.
+
+Merge notes
+- `access_control.py` (shared): `paris_protection` imports `sales_team.LOCKED_FIELDS` and adds it to the pairs (three lines).
+- `hooks.py`: `override_doctype_class` gets `"Customize Form": "paris_erp.overrides.PARISCustomizeForm"` beside Company (D-036); a branch
+  that overrides Customize Form too must merge the two classes. `overrides.py`: the class appended at the end.
+
+Not tested / open
+- ERPNext `update_child_qty_rate` on a Sales Invoice; the general class stays audit-only (WP6): a System Manager can make any STANDARD Sales
+  Invoice field allow-on-submit with a Property Setter.
+
 ## F5 SALESPERSON PER LINE, MONTHLY TARGETS, COMMISSIONS (D-080, D-091, D-097, D-036), built by Claude Duet (D-094) from paris-audit d51a473
 
 Done
