@@ -346,6 +346,10 @@ def guard_stock_document(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
     if is_restricted(frappe.session.user):
+        from paris_erp import damaged
+
+        if damaged.sanctioned(doc, method):
+            return          # F31 (D-086): the very Material Transfer damaged.record is inserting / submitting (its own checks ran); nothing else
         from paris_erp import stock_transfer
 
         if stock_transfer.sanctioned(doc, method):

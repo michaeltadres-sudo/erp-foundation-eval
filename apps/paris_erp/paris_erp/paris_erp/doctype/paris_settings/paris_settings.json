@@ -16,6 +16,9 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "damaged_section",
+  "damaged_loss_account",
+  "damaged_supplier_notice",
   "section_online_orders",
   "online_order_customer",
   "cod_receipt_account",
@@ -1247,6 +1250,27 @@
    "fieldname": "ssc_grace_days",
    "fieldtype": "Int",
    "label": "Days late still on time / أيام سماح التوريد",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "damaged_section",
+   "fieldtype": "Section Break",
+   "label": "Damaged goods (F31, D-086)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "damaged_loss_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Loss account for damaged-goods write-offs",
+   "permlevel": 1,
+   "description": "The owner's Expense ledger account a written-off damaged lot is posted to (owner only, a reason, step-up)."
+  },
+  {
+   "fieldname": "damaged_supplier_notice",
+   "fieldtype": "Check",
+   "label": "Queue a WhatsApp notice to the supplier of a claim (Pending, never sent here)",
    "default": "0",
    "permlevel": 1
   }
