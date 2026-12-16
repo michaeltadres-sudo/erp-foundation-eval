@@ -582,6 +582,7 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     HS = send(U["mgr_a"], amount=1000, to_user=U["accu"], note=f"TEST X25 {TAG} shortage")["name"]
     physical -= 1000                                     # the sender took 1000 out of the branch
     rs = confirm(U["accu"], HS, 900, note="TEST X25 one hundred missing")
+    frappe.db.commit()                                   # the refusal checks below roll back; the confirmed handover must stay
     check("x25_shortage_confirm_answer_says_booked", lambda: (rs.get("difference_status") == "Booked to Employee", str(rs)))
     check("x25_shortage_booked_to_the_sender_as_employee", lambda: (get(HS, "difference_status") == "Booked to Employee" and get(HS, "difference_employee") == EMP_A
                                                                     and bool(get(HS, "difference_entry")), f"{get(HS, 'difference_status')} {get(HS, 'difference_employee')}"))
@@ -623,6 +624,7 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     cash1, treas1, over1 = bal(CASH), bal(TREAS), bal(OVER)
     HX = send(U["mgr_a"], amount=500, to_user=U["accu"], note=f"TEST X25 {TAG} excess")["name"]
     rx = confirm(U["accu"], HX, 520)
+    frappe.db.commit()
     check("x25_excess_booked_to_cash_over", lambda: (get(HX, "difference_status") == "Booked to Cash Over" and not get(HX, "difference_employee"), str(rx)))
     DX = get(HX, "difference_entry")
     check("x25_excess_entry_debits_branch_cash_credits_cash_over",
@@ -681,6 +683,7 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     cash3 = bal(CASH)
     HN = send(U["mgr_a2"], amount=300, to_user=U["accu"], note=f"TEST X25 {TAG} unbooked")["name"]
     rn = confirm(U["accu"], HN, 250)
+    frappe.db.commit()
     check("x25_no_employee_record_left_not_booked", lambda: (get(HN, "difference_status") == "Not Booked" and not get(HN, "difference_entry")
                                                               and "no_employee" in (get(HN, "difference_note") or ""), f"{rn} {get(HN, 'difference_note')}"))
     check("x25_not_booked_still_confirmed_counted_amount_posted", lambda: (get(HN, "status") == "Confirmed with Difference" and abs((cash3 - bal(CASH)) - 250) < 0.01, ""))
@@ -718,6 +721,7 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     frappe.db.commit()
     HU = send(U["acc"], amount=100, to_user=U["accu"], note=f"TEST X25 {TAG} accountant sender")["name"]
     confirm(U["accu"], HU, 90)
+    frappe.db.commit()
     check("x25_accountant_sender_linked_by_user_booked", lambda: (get(HU, "difference_status") == "Booked to Employee" and get(HU, "difference_employee") == EMP_ACC,
                                                                  f"{get(HU, 'difference_status')} {get(HU, 'difference_note')}"))
     # two employee records for one sender: never charged to a guessed person
