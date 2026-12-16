@@ -369,9 +369,17 @@ def test_statement_track_changes_off():
 
 
 def test_version_child_and_claim_guards_wired():
+    # paris-lab merge (D-072 reason): several features guard the shared doctypes File / Version / PARIS WhatsApp Message, so hooks.py now sets
+    # them once as full lists (Frappe runs every hook of a list). The test checks the EVALUATED hooks, which is what Frappe uses.
+    import sys
+    sys.path.insert(0, str(PKG.parent))
+    g = {}
+    exec(compile((PKG / "hooks.py").read_text(encoding="utf-8"), "hooks.py", "exec"), g)
+    lst = lambda v: [v] if isinstance(v, str) else list(v or [])
+    assert "paris_erp.bank_rec.q_version" in lst(g["permission_query_conditions"]["Version"])
+    assert "paris_erp.bank_rec.version_permission" in lst(g["has_permission"]["Version"])
     h = (PKG / "hooks.py").read_text(encoding="utf-8")
-    for s in ('permission_query_conditions["Version"] = "paris_erp.bank_rec.q_version"', 'has_permission["Version"] = "paris_erp.bank_rec.version_permission"',
-              'permission_query_conditions["PARIS Bank Statement Line"] = "paris_erp.bank_rec.q_line"',
+    for s in ('permission_query_conditions["PARIS Bank Statement Line"] = "paris_erp.bank_rec.q_line"',
               'permission_query_conditions["PARIS Bank Voucher Claim"]', 'has_permission["PARIS Bank Voucher Claim"]'):
         assert s in h, s
 

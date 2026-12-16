@@ -163,7 +163,7 @@ doc_events["Item"]["validate"] = _as_list(doc_events["Item"].get("validate")) + 
 has_permission["PARIS Season"] = "paris_erp.season.has_permission"
 
 # Cashier screen (desk page /desk/paris-pos): its offline service worker is served at /paris-pos-sw.js (see sw.py).
-page_renderer = ["paris_erp.sw.ServiceWorkerPage"]
+page_renderer = ["paris_erp.sw.ServiceWorkerPage", "paris_erp.owner_home.OwnerHomePage"]      # F35 (D-089): the owner home page
 
 # D-029 #3: the chief accountant reads the detailed PARIS Audit Log read-only, and every read is recorded (list and
 # form, by anyone but Administrator) as a PARIS Audit Log Access row, written at the end of the request.
@@ -228,7 +228,7 @@ override_whitelisted_methods["erpnext.stock.doctype.stock_entry.stock_entry.get_
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.BALANCE_METHODS + _G.BRANCH_REFUSED_METHODS})
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.DISPATCHER_METHODS})     # review 12 R12-2
 override_whitelisted_methods.update({m: f"paris_erp.overrides.{_G.wrapper_name(m)}" for m in _G.ACCESS_WRAPPED})         # D-046 WP3: identity methods are the owner's
-on_login = ["paris_erp.access_control.on_login"]
+on_login = ["paris_erp.access_control.on_login", "paris_erp.owner_home.on_login"]      # F35: the access check first, then the owner home page
 app_include_js = ["/assets/paris_erp/js/paris_stepup.js"]        # D-047 WP3b: the dialog that answers [STEP_UP_REQUIRED] (the control is the server check)
 # Review 7 R7-1: money aggregates removed from a form's __onload for a blind cashier
 doc_events.setdefault("*", {})["onload"] = "paris_erp.blind.strip_onload"
@@ -302,9 +302,9 @@ permission_query_conditions["PARIS Statement Batch"] = "paris_erp.statements.q_b
 has_permission["PARIS Statement Batch"] = "paris_erp.statements.batch_permission"
 permission_query_conditions["PARIS WhatsApp Message"] = ["paris_erp.branch.q_whatsapp", "paris_erp.statements.q_whatsapp"]
 # one hook (the branch rule first, then the statement rule): Frappe 16.60 runs every hook and refuses at the first falsy answer (None refuses too)
-has_permission["PARIS WhatsApp Message"] = "paris_erp.statements.whatsapp_permission"
+# has_permission["PARIS WhatsApp Message"] is set with every feature's hook in the integration block at the end
 permission_query_conditions["File"] = ["paris_erp.branch.q_file", "paris_erp.statements.q_file"]
-has_permission["File"] = "paris_erp.statements.file_permission"
+# has_permission["File"] is set with every feature's hook in the integration block at the end
 for _ev in ("before_insert", "validate", "on_trash"):
     _cur = doc_events.setdefault("File", {}).get(_ev)
     doc_events["File"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.statements.guard_file"]
@@ -333,10 +333,10 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
 # Journal Entries change only through the expense; the Version rows of the expenses and categories are the owner's.
 permission_query_conditions["PARIS Branch Expense"] = "paris_erp.expenses.q_expense"
 has_permission["PARIS Branch Expense"] = "paris_erp.expenses.expense_permission"
-permission_query_conditions["File"] = "paris_erp.expenses.q_file"          # wraps paris_erp.branch.q_file (review 2, Q04)
-has_permission["File"] = "paris_erp.expenses.file_permission"
-permission_query_conditions["Version"] = "paris_erp.expenses.q_version"
-has_permission["Version"] = "paris_erp.expenses.version_permission"
+# permission_query_conditions["File"] is set with every feature's hook in the integration block at the end          # wraps paris_erp.branch.q_file (review 2, Q04)
+# has_permission["File"] is set with every feature's hook in the integration block at the end
+# permission_query_conditions["Version"] is set with every feature's hook in the integration block at the end
+# has_permission["Version"] is set with every feature's hook in the integration block at the end
 before_request.append("paris_erp.expenses.before_request")
 auth_hooks.append("paris_erp.expenses.after_auth")
 _file_ev = doc_events.setdefault("File", {})
@@ -498,15 +498,15 @@ doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-scheduler_events.setdefault('cron', {}).setdefault('30 6 * * 6', []).append('paris_erp.dead_stock.scheduled_weekly')
+scheduler_events.setdefault("cron", {}).setdefault("30 6 * * 6", []).append("paris_erp.dead_stock.scheduled_weekly")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 
 # F20 (D-084): the morning owner summary, queued once a day from the owner's time on (morning_summary.py). Its PARIS WhatsApp Message row is
 # marked owner_only: the owner's alone in lists, by name, through shares and on every route (Administrator too, once an owner is designated).
 scheduler_events["cron"].setdefault("*/15 * * * *", []).append("paris_erp.morning_summary.scheduled")
-permission_query_conditions["PARIS WhatsApp Message"] = "paris_erp.morning_summary.q_whatsapp"       # calls branch.q_whatsapp itself
-has_permission["PARIS WhatsApp Message"] = "paris_erp.morning_summary.has_permission_whatsapp"     # calls branch.has_permission itself
+# permission_query_conditions["PARIS WhatsApp Message"] is set with every feature's hook in the integration block at the end       # calls branch.q_whatsapp itself
+# has_permission["PARIS WhatsApp Message"] is set with every feature's hook in the integration block at the end     # calls branch.has_permission itself
 for _ev, _fn in (("validate", "paris_erp.morning_summary.validate_whatsapp"), ("on_trash", "paris_erp.morning_summary.on_trash_whatsapp")):
     _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
     doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
@@ -647,7 +647,7 @@ for _dt in ("PARIS Campaign", "PARIS Campaign Recipient", "PARIS Campaign Redemp
     has_permission[_dt] = "paris_erp.campaigns.has_permission"
 _cur = permission_query_conditions.get("PARIS WhatsApp Message")
 permission_query_conditions["PARIS WhatsApp Message"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.campaigns.q_whatsapp"]
-has_permission["PARIS WhatsApp Message"] = "paris_erp.campaigns.whatsapp_permission"
+# has_permission["PARIS WhatsApp Message"] is set with every feature's hook in the integration block at the end
 for _ev in ("before_insert", "validate", "on_trash", "before_rename"):
     _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get(_ev)
     doc_events["PARIS WhatsApp Message"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.campaigns.guard_whatsapp"]
@@ -661,7 +661,7 @@ auth_hooks.append("paris_erp.campaigns.after_auth")               # the same for
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-permission_query_conditions.setdefault('PARIS WhatsApp Message', []).append('paris_erp.branch.q_whatsapp')
+permission_query_conditions.setdefault("PARIS WhatsApp Message", []).append("paris_erp.branch.q_whatsapp")
 # F29 (D-086): the owner approvals inbox (paris_erp.approvals): every morning one reminder of the requests waiting longer than the owner's hours
 # (a desk alert and one WhatsApp message QUEUED Pending, never sent here); the owner's reminder setting is sane
 scheduler_events["cron"].setdefault("0 9 * * *", []).append("paris_erp.approvals.scheduled")
@@ -730,7 +730,7 @@ auth_hooks.append("paris_erp.damaged.after_auth")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-permission_query_conditions.setdefault('File', []).append('paris_erp.branch.q_file')
+permission_query_conditions.setdefault("File", []).append("paris_erp.branch.q_file")
 
 # F32 (D-086, D-097, D-036): staff attendance from the phone (paris_erp.attendance, docs/features/F32.md). Records, branch settings and month
 # approvals are written by the attendance actions only and read through these hooks (Administrator skips has_permission hooks:
@@ -796,10 +796,8 @@ scheduler_events["cron"].setdefault("30 7 * * *", []).append("paris_erp.obligati
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-has_permission.setdefault('PARIS WhatsApp Message', []).append('paris_erp.branch.has_permission')
+has_permission.setdefault("PARIS WhatsApp Message", []).append("paris_erp.branch.has_permission")
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-page_renderer.append('paris_erp.owner_home.OwnerHomePage')      # merged from .merge_file_hrTngW
-on_login.append('paris_erp.owner_home.on_login')      # merged from .merge_file_hrTngW
 # F36 (D-089) simple screens per role (paris_erp.role_screens): what a staff screen does not show is refused on the server too, by every
 # route: documents and lists of every doctype ("*" hooks: they only narrow, a doctype outside ERPNext's business modules is left to its own
 # rules), desk URLs / REST / /api/method / reports / pages / workspaces at the request (appended LAST, so that the older, more specific
@@ -868,15 +866,15 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
 # manager for his own branch's cash account; their files only for who may view the statement (list, permission, every route; Administrator too)
 permission_query_conditions["PARIS Bank Statement"] = "paris_erp.bank_rec.q_statement"
 has_permission["PARIS Bank Statement"] = "paris_erp.bank_rec.statement_permission"
-permission_query_conditions["File"] = "paris_erp.bank_rec.q_file"          # wraps paris_erp.branch.q_file (review 2, Q04)
-has_permission["File"] = "paris_erp.bank_rec.file_permission"
+# permission_query_conditions["File"] is set with every feature's hook in the integration block at the end          # wraps paris_erp.branch.q_file (review 2, Q04)
+# has_permission["File"] is set with every feature's hook in the integration block at the end
 before_request.append("paris_erp.bank_rec.before_request")
 auth_hooks.append("paris_erp.bank_rec.after_auth")
 # F9 review of 11 Dec: the statement lines by list (B3), the Version rows of the F9 records (B2; Administrator: the route guard), and the
 # record of the vouchers a reviewed statement reconciled (B1: the owner reads it; the server writes it)
 permission_query_conditions["PARIS Bank Statement Line"] = "paris_erp.bank_rec.q_line"
-permission_query_conditions["Version"] = "paris_erp.bank_rec.q_version"
-has_permission["Version"] = "paris_erp.bank_rec.version_permission"
+# permission_query_conditions["Version"] is set with every feature's hook in the integration block at the end
+# has_permission["Version"] is set with every feature's hook in the integration block at the end
 permission_query_conditions["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.q_claim"
 has_permission["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.claim_permission"
 _file_ev = doc_events.setdefault("File", {})
@@ -888,10 +886,10 @@ _share_ev = doc_events.setdefault("DocShare", {})
 _cur = _share_ev.get("validate")
 _share_ev["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_share"]
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-permission_query_conditions['PARIS Import Run'] = 'paris_erp.data_import.query_conditions'
-permission_query_conditions['PARIS Import Preset'] = 'paris_erp.data_import.query_conditions'
-has_permission['PARIS Import Run'] = 'paris_erp.data_import.has_permission'
-has_permission['PARIS Import Preset'] = 'paris_erp.data_import.has_permission'
+permission_query_conditions["PARIS Import Run"] = "paris_erp.data_import.query_conditions"
+permission_query_conditions["PARIS Import Preset"] = "paris_erp.data_import.query_conditions"
+has_permission["PARIS Import Run"] = "paris_erp.data_import.has_permission"
+has_permission["PARIS Import Preset"] = "paris_erp.data_import.has_permission"
 
 # F37 (D-091, D-097): POS discounts (paris_erp.discounts, docs/features/F37.md). Approvals and PINs are read through these hooks only and written by
 # the discount actions only; the reasons list is the owner's. Administrator skips has_permission hooks: discounts.before_request / after_auth guard
@@ -911,95 +909,95 @@ auth_hooks.append("paris_erp.discounts.after_auth")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-doctype_js['Sales Invoice'] = 'public/js/sales_invoice_discount.js'
-_cur = doc_events.setdefault('Sales Invoice', {}).get('before_submit')
-doc_events['Sales Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.discounts.desk_before_submit']
+doctype_js["Sales Invoice"] = "public/js/sales_invoice_discount.js"
+_cur = doc_events.setdefault("Sales Invoice", {}).get("before_submit")
+doc_events["Sales Invoice"]["before_submit"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.discounts.desk_before_submit"]
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
-_cur = doc_events.setdefault('Sales Invoice', {}).get('before_submit')
-doc_events['Sales Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.replica.guard_sale']
-_cur = doc_events.setdefault('POS Invoice', {}).get('before_submit')
-doc_events['POS Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.replica.guard_sale']
-scheduler_events.setdefault('cron', {}).setdefault('*/15 * * * *', []).append('paris_erp.backup.scheduled')
-scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.binlog.every_minute')
-scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.filesync.every_minute')
-scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.replica.every_minute')
-scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.alert_mail.every_minute')
-permission_query_conditions['PARIS Backup Settings'] = 'paris_erp.backup.query_conditions'
-permission_query_conditions['PARIS Backup Run'] = 'paris_erp.backup.query_conditions'
-permission_query_conditions['PARIS Binlog Segment'] = 'paris_erp.backup.query_conditions'
-permission_query_conditions['PARIS File Segment'] = 'paris_erp.backup.query_conditions'
-permission_query_conditions['PARIS Protection Gap'] = 'paris_erp.backup.query_conditions'
-permission_query_conditions['PARIS Alert Heartbeat'] = 'paris_erp.backup.query_conditions'
-has_permission['PARIS Backup Settings'] = 'paris_erp.backup.has_permission'
-has_permission['PARIS Backup Run'] = 'paris_erp.backup.has_permission'
-has_permission['PARIS Binlog Segment'] = 'paris_erp.backup.has_permission'
-has_permission['PARIS File Segment'] = 'paris_erp.backup.has_permission'
-has_permission['PARIS Protection Gap'] = 'paris_erp.backup.has_permission'
-has_permission['PARIS Alert Heartbeat'] = 'paris_erp.backup.has_permission'
+_cur = doc_events.setdefault("Sales Invoice", {}).get("before_submit")
+doc_events["Sales Invoice"]["before_submit"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.replica.guard_sale"]
+_cur = doc_events.setdefault("POS Invoice", {}).get("before_submit")
+doc_events["POS Invoice"]["before_submit"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.replica.guard_sale"]
+scheduler_events.setdefault("cron", {}).setdefault("*/15 * * * *", []).append("paris_erp.backup.scheduled")
+scheduler_events.setdefault("cron", {}).setdefault("* * * * *", []).append("paris_erp.binlog.every_minute")
+scheduler_events.setdefault("cron", {}).setdefault("* * * * *", []).append("paris_erp.filesync.every_minute")
+scheduler_events.setdefault("cron", {}).setdefault("* * * * *", []).append("paris_erp.replica.every_minute")
+scheduler_events.setdefault("cron", {}).setdefault("* * * * *", []).append("paris_erp.alert_mail.every_minute")
+permission_query_conditions["PARIS Backup Settings"] = "paris_erp.backup.query_conditions"
+permission_query_conditions["PARIS Backup Run"] = "paris_erp.backup.query_conditions"
+permission_query_conditions["PARIS Binlog Segment"] = "paris_erp.backup.query_conditions"
+permission_query_conditions["PARIS File Segment"] = "paris_erp.backup.query_conditions"
+permission_query_conditions["PARIS Protection Gap"] = "paris_erp.backup.query_conditions"
+permission_query_conditions["PARIS Alert Heartbeat"] = "paris_erp.backup.query_conditions"
+has_permission["PARIS Backup Settings"] = "paris_erp.backup.has_permission"
+has_permission["PARIS Backup Run"] = "paris_erp.backup.has_permission"
+has_permission["PARIS Binlog Segment"] = "paris_erp.backup.has_permission"
+has_permission["PARIS File Segment"] = "paris_erp.backup.has_permission"
+has_permission["PARIS Protection Gap"] = "paris_erp.backup.has_permission"
+has_permission["PARIS Alert Heartbeat"] = "paris_erp.backup.has_permission"
 
 # ---- paris-lab integration (merge of all feature branches, 16 Dec 2026) -----------------------------------------------------------
 # Several features guard the same shared doctypes (File, Version, PARIS WhatsApp Message). Each branch assigned its own hook, so after the
 # merge the LAST assignment would win and silently drop the other features' guards (a data leak). Frappe 16.60 runs EVERY hook of a list:
 # has_permission refuses at the first False (True = no objection), permission query conditions are ANDed. Every hook below was checked at the
 # merge to answer an explicit True / False for documents that are not its own, so the full lists keep every feature's guard.
-has_permission['File'] = [
-    'paris_erp.statements.file_permission',
-    'paris_erp.expenses.file_permission',
-    'paris_erp.season_pack.file_permission',
-    'paris_erp.shortage_claim.file_permission',
-    'paris_erp.damaged.file_permission',
-    'paris_erp.obligations.file_permission',
-    'paris_erp.bank_rec.file_permission',
+has_permission["File"] = [
+    "paris_erp.statements.file_permission",
+    "paris_erp.expenses.file_permission",
+    "paris_erp.season_pack.file_permission",
+    "paris_erp.shortage_claim.file_permission",
+    "paris_erp.damaged.file_permission",
+    "paris_erp.obligations.file_permission",
+    "paris_erp.bank_rec.file_permission",
 ]
-has_permission['PARIS WhatsApp Message'] = [
-    'paris_erp.branch.has_permission',
-    'paris_erp.statements.whatsapp_permission',
-    'paris_erp.morning_summary.has_permission_whatsapp',
-    'paris_erp.campaigns.whatsapp_permission',
-    'paris_erp.obligations.whatsapp_permission',
+has_permission["PARIS WhatsApp Message"] = [
+    "paris_erp.branch.has_permission",
+    "paris_erp.statements.whatsapp_permission",
+    "paris_erp.morning_summary.has_permission_whatsapp",
+    "paris_erp.campaigns.whatsapp_permission",
+    "paris_erp.obligations.whatsapp_permission",
 ]
-has_permission['Version'] = [
-    'paris_erp.expenses.version_permission',
-    'paris_erp.season_pack.version_permission',
-    'paris_erp.shortage_claim.version_permission',
-    'paris_erp.deposits.version_permission',
-    'paris_erp.cash_handover.version_permission',
-    'paris_erp.online_orders.version_permission',
-    'paris_erp.damaged.version_permission',
-    'paris_erp.attendance.version_permission',
-    'paris_erp.stocktake.version_permission',
-    'paris_erp.sales_team.version_permission',
-    'paris_erp.bank_rec.version_permission',
-    'paris_erp.discounts.version_permission',
+has_permission["Version"] = [
+    "paris_erp.expenses.version_permission",
+    "paris_erp.season_pack.version_permission",
+    "paris_erp.shortage_claim.version_permission",
+    "paris_erp.deposits.version_permission",
+    "paris_erp.cash_handover.version_permission",
+    "paris_erp.online_orders.version_permission",
+    "paris_erp.damaged.version_permission",
+    "paris_erp.attendance.version_permission",
+    "paris_erp.stocktake.version_permission",
+    "paris_erp.sales_team.version_permission",
+    "paris_erp.bank_rec.version_permission",
+    "paris_erp.discounts.version_permission",
 ]
-permission_query_conditions['File'] = [
-    'paris_erp.branch.q_file',
-    'paris_erp.statements.q_file',
-    'paris_erp.expenses.q_file',
-    'paris_erp.season_pack.q_file',
-    'paris_erp.shortage_claim.q_file',
-    'paris_erp.damaged.q_file',
-    'paris_erp.obligations.q_file',
-    'paris_erp.bank_rec.q_file',
+permission_query_conditions["File"] = [
+    "paris_erp.branch.q_file",
+    "paris_erp.statements.q_file",
+    "paris_erp.expenses.q_file",
+    "paris_erp.season_pack.q_file",
+    "paris_erp.shortage_claim.q_file",
+    "paris_erp.damaged.q_file",
+    "paris_erp.obligations.q_file",
+    "paris_erp.bank_rec.q_file",
 ]
-permission_query_conditions['PARIS WhatsApp Message'] = [
-    'paris_erp.branch.q_whatsapp',
-    'paris_erp.statements.q_whatsapp',
-    'paris_erp.morning_summary.q_whatsapp',
-    'paris_erp.campaigns.q_whatsapp',
-    'paris_erp.obligations.q_whatsapp',
+permission_query_conditions["PARIS WhatsApp Message"] = [
+    "paris_erp.branch.q_whatsapp",
+    "paris_erp.statements.q_whatsapp",
+    "paris_erp.morning_summary.q_whatsapp",
+    "paris_erp.campaigns.q_whatsapp",
+    "paris_erp.obligations.q_whatsapp",
 ]
-permission_query_conditions['Version'] = [
-    'paris_erp.expenses.q_version',
-    'paris_erp.season_pack.q_version',
-    'paris_erp.shortage_claim.q_version',
-    'paris_erp.deposits.q_version',
-    'paris_erp.cash_handover.q_version',
-    'paris_erp.online_orders.q_version',
-    'paris_erp.damaged.q_version',
-    'paris_erp.attendance.q_version',
-    'paris_erp.stocktake.q_version',
-    'paris_erp.sales_team.q_version',
-    'paris_erp.bank_rec.q_version',
-    'paris_erp.discounts.q_version',
+permission_query_conditions["Version"] = [
+    "paris_erp.expenses.q_version",
+    "paris_erp.season_pack.q_version",
+    "paris_erp.shortage_claim.q_version",
+    "paris_erp.deposits.q_version",
+    "paris_erp.cash_handover.q_version",
+    "paris_erp.online_orders.q_version",
+    "paris_erp.damaged.q_version",
+    "paris_erp.attendance.q_version",
+    "paris_erp.stocktake.q_version",
+    "paris_erp.sales_team.q_version",
+    "paris_erp.bank_rec.q_version",
+    "paris_erp.discounts.q_version",
 ]

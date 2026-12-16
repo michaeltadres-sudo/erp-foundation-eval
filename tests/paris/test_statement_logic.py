@@ -451,8 +451,15 @@ def test_hook_functions_answer_true_or_false_never_none():
 
 
 def test_whatsapp_has_one_hook_branch_rule_first():
-    h = (PKG / "hooks.py").read_text(encoding="utf-8")
-    assert 'has_permission["PARIS WhatsApp Message"] = "paris_erp.statements.whatsapp_permission"' in h
+    # paris-lab merge (D-072 reason): several features guard the shared doctypes File / Version / PARIS WhatsApp Message, so hooks.py now sets
+    # them once as full lists (Frappe runs every hook of a list). The test checks the EVALUATED hooks, which is what Frappe uses.
+    import sys
+    sys.path.insert(0, str(PKG.parent))
+    g = {}
+    exec(compile((PKG / "hooks.py").read_text(encoding="utf-8"), "hooks.py", "exec"), g)
+    lst = lambda v: [v] if isinstance(v, str) else list(v or [])
+    hp = lst(g["has_permission"]["PARIS WhatsApp Message"])
+    assert hp[0] == "paris_erp.branch.has_permission" and "paris_erp.statements.whatsapp_permission" in hp     # the branch rule first
     src = (PKG / "statements.py").read_text(encoding="utf-8")
     body = src.split("def whatsapp_permission(", 1)[1].split("\ndef ", 1)[0]
     assert "B.has_permission(" in body and body.index("B.has_permission(") < body.index("paris_statement")

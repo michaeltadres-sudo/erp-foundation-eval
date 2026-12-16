@@ -26,7 +26,11 @@ def test_B1_M2_hooks_import_and_wiring():
     de = h["doc_events"]
     assert "paris_erp.season.guard_item_season" in de["Item"]["validate"]
     for dt in ("Purchase Invoice", "Purchase Receipt"):
-        assert de[dt]["validate"][0] == "paris_erp.season.validate_purchase_lines"
+        # paris-lab merge (D-072 reason): F17's month lock (paris_erp.month_close.guard_document) is FIRST on every locked doctype (Fable
+        # review B2 / B3: a document of a closed month is refused before anything runs). The season defaulting must still run before every
+        # other validator, so it is first after that refusal-only guard.
+        v = [x for x in de[dt]["validate"] if x != "paris_erp.month_close.guard_document"]
+        assert v[0] == "paris_erp.season.validate_purchase_lines"
         assert "paris_erp.season.before_submit_purchase_lines" in de[dt]["before_submit"]
         assert "paris_erp.season.on_submit_purchase_lines" in de[dt]["on_submit"]          # M3
     assert h["has_permission"]["PARIS Season"] == "paris_erp.season.has_permission"

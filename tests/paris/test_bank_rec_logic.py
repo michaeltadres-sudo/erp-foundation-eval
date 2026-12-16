@@ -418,10 +418,18 @@ def test_settings_fields_owner_level():
 
 
 def test_hooks_wired():
+    # paris-lab merge (D-072 reason): several features guard the shared doctypes File / Version / PARIS WhatsApp Message, so hooks.py now sets
+    # them once as full lists (Frappe runs every hook of a list). The test checks the EVALUATED hooks, which is what Frappe uses.
+    import sys
+    sys.path.insert(0, str(PKG.parent))
+    g = {}
+    exec(compile((PKG / "hooks.py").read_text(encoding="utf-8"), "hooks.py", "exec"), g)
+    lst = lambda v: [v] if isinstance(v, str) else list(v or [])
+    assert "paris_erp.bank_rec.q_file" in lst(g["permission_query_conditions"]["File"])
+    assert "paris_erp.bank_rec.file_permission" in lst(g["has_permission"]["File"])
     h = (PKG / "hooks.py").read_text(encoding="utf-8")
-    for s in ('permission_query_conditions["PARIS Bank Statement"]', 'has_permission["PARIS Bank Statement"]', 'has_permission["File"]',
-              'permission_query_conditions["File"] = "paris_erp.bank_rec.q_file"', "paris_erp.bank_rec.before_request", "paris_erp.bank_rec.guard_file",
-              "paris_erp.permission_rules.flush_asks"):
+    for s in ('permission_query_conditions["PARIS Bank Statement"]', 'has_permission["PARIS Bank Statement"]',
+              "paris_erp.bank_rec.before_request", "paris_erp.bank_rec.guard_file", "paris_erp.permission_rules.flush_asks"):
         assert s in h, s
 
 

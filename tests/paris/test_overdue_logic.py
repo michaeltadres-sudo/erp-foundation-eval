@@ -260,8 +260,16 @@ def test_report_is_chain_wide_only():
 
 def test_report_not_opened_to_branch_staff():
     """Branch managers read their alerts (scoped doctype) and the scoped API, never the chain-wide report: REPORT_ALLOW stays closed."""
+    # paris-lab merge (D-072 reason): F12 opens exactly one report of its own (PARIS Monthly Branch Expenses, scoped to the manager's branches),
+    # so the text "REPORT_ALLOW = set()" is gone; what F7 needs is that no overdue / receivables report is in the allow-list. Checked on the
+    # value itself, so a later feature cannot open the overdue report without failing here.
+    import re
     src = (PKG / "blind.py").read_text()
-    assert "REPORT_ALLOW = set()" in src
+    m = re.search(r"^REPORT_ALLOW = (.*)$", src, re.M)
+    assert m, "REPORT_ALLOW defined"
+    allowed = eval(m.group(1).split("#")[0], {})       # a literal set of report names
+    assert all("overdue" not in r.lower() and "receivable" not in r.lower() for r in allowed), allowed
+    assert allowed <= {"PARIS Monthly Branch Expenses"}, allowed
 
 
 def test_hooks_wired():
