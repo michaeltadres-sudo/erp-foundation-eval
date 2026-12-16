@@ -98,7 +98,7 @@ doc_events = {
 
 # Blind count everywhere (blind.py, owner decision D-026 #2): a cashier cannot learn the expected drawer amount through
 # reports, aggregates, ERPNext's closing helpers, money doctypes or shift prints.
-before_request = ["paris_erp.blind.before_request", "paris_erp.integrity.request_tick", "paris_erp.emergency.request_tick"]      # D-066: restore / expiry and out-of-band check at every request      # review D RD-1: the integrity check, queued at most every five minutes
+before_request = ["paris_erp.blind.before_request", "paris_erp.anomaly.before_request", "paris_erp.integrity.request_tick", "paris_erp.emergency.request_tick"]      # D-066: restore / expiry and out-of-band check at every request      # review D RD-1: the integrity check, queued at most every five minutes
 before_job = ["paris_erp.capture_tools.neutralise"]           # D-057 NF-1: Frappe's recorder never keeps a job either
 # ARCH-1: before_request runs before authentication (the user is still Guest for an API key / token / OAuth request): the same checks again after it
 auth_hooks = ["paris_erp.blind.after_auth"]
@@ -109,7 +109,8 @@ scheduler_events = {"cron": {"15 0 * * *": ["paris_erp.exceptions_report.schedul
                              "*/5 * * * *": ["paris_erp.audit_chain.seal_pending", "paris_erp.capture_tools.scheduled", "paris_erp.integrity.scheduled", "paris_erp.emergency.scheduled"],
                              "10 0 * * *": ["paris_erp.audit_chain.nightly_sweep"],
                              "5 0 * * *": ["paris_erp.branch.expire_authorities"],
-                             "0 8 * * *": ["paris_erp.overdue.scheduled"]}}        # F7 (D-082): overdue receivables alerts on the owner's schedule       # D-058: branch authorities expire by themselves
+                             "0 8 * * *": ["paris_erp.overdue.scheduled"],        # F7 (D-082): overdue receivables alerts on the owner's schedule       # D-058: branch authorities expire by themselves
+                             "30 7 * * *": ["paris_erp.anomaly.scheduled"]}}          # F15: the anomaly rules, for the days up to yesterday       # D-058: branch authorities expire by themselves
 
 # PARIS Audit Log rows point at the document they record; they must not stop ERPNext from deleting a draft (the delete
 # is itself logged). Rows are never deleted (the doctype refuses it).
@@ -419,3 +420,10 @@ before_request.append("paris_erp.shortage_claim.before_request")
 auth_hooks.append("paris_erp.shortage_claim.after_auth")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")   # D-097: the owner's Ask alert survives the refusal
+# F15 (D-083): anomalies. A branch manager sees his branch only, never an item about himself; cost items only for who sees cost (anomaly.py).
+permission_query_conditions["PARIS Anomaly"] = "paris_erp.anomaly.query_conditions"
+has_permission["PARIS Anomaly"] = "paris_erp.anomaly.has_permission"
+permission_query_conditions["PARIS Anomaly Person"] = "paris_erp.anomaly.person_query_conditions"
+has_permission["PARIS Anomaly Person"] = "paris_erp.anomaly.has_permission"
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal

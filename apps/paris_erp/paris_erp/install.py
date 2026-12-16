@@ -34,9 +34,12 @@ LIMIT_DEFAULTS.update({"supplier_price_alert_percent": 5, "supplier_price_requir
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
+    from paris_erp import anomaly_logic
     from paris_erp.season_pack_logic import DEFAULTS as SPK_DEFAULTS      # F14 (D-083): a fresh install has the documented defaults, not 0
 
-    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS).items():
+    defaults = dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS)
+    defaults.update(anomaly_logic.defaults())        # F15: every anomaly rule on, at the documented threshold, from the first day
+    for field, value in defaults.items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)
