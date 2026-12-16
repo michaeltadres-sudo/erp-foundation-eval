@@ -75,3 +75,26 @@ Left
 Not tested
 - A real cash move decided through the inbox (needs an open shift; claim 6 uses a TEST source of the same shape); the earlier-User-record
   state reached for real (written directly); two reminder runs at the same instant.
+
+## T29 (RF29 t1) — four eyes through the owner approvals inbox, per source, over real HTTP (16 Dec) — Claude Duet
+
+Done
+- `tests/paris/t29_runtime_attacks.py` (suite paris_t29) and `tests/paris/test_t29_four_eyes.py`, tests first (5973498). Per source: a granted
+  delegate (APR-VIEW + APR-DECIDE) sees his own item in the inbox, is refused approving it with the source's own four-eyes refusal, the item
+  stays unchanged, and a second delegate with the same roles and grants approves the same item (positive control). Results and method:
+  `docs/reviews/T29_four_eyes.md`.
+- Refund: DISPROVEN (refused by `decide_return_approval`, "cannot approve your own request"). Cash move: DISPROVEN (a real cash move from an
+  open shift; refused by `approve_cash_move`; the other delegate approved it for real, Journal Entry posted). No code changed.
+- Red runs 49755401519 and 49757599781 were setup only (D-057 RA-15 and D-032 refused the first delegates' roles); fixed in the test
+  (1c12b4b, bad28ed); no check weakened. Green paris-features 49758910588 (bad28ed: t29 19/19, f29 114/114, f29g 62/62, unit PASS).
+
+Left
+- After paris-f-expenses, paris-f-auto-po and paris-f-discounts merge: the t29 checks for expense, purchase order and discount run by
+  themselves (today an INFO "NOT TESTED" line, no CHECK).
+- Purchase order, by code reading only: `auto_po.before_submit_purchase_order` checks APO-APPROVE and not who made the draft; the t29 check
+  is expected to FAIL once merged. If it does, the fix belongs in that source's own method on paris-f-auto-po (open question for Michael:
+  is four eyes his rule for purchase-order approval?).
+
+Not tested
+- Expense, purchase order, discount ask (sources absent on this branch). Reject paths. The refund path of a branch manager (he cannot read
+  refunds at all).
