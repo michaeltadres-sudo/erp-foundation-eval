@@ -170,3 +170,140 @@ def difference_message(name, branch, sent, counted, sender, receiver):
     kind = "عجز" if diff > 0 else "زيادة"
     return (f"PARIS - تنبيه فرق في تسليم نقدية {name} من فرع {branch}: المرسل {float(sent):,.2f} والمستلم فعلاً {float(counted):,.2f} "
             f"({kind} {abs(diff):,.2f}). المرسل {sender}، المستلم {receiver}.")[:1000]
+
+
+# ---------------------------------------------------------------- X25 (owner decision D-121, fix for RF25 Q1): booking a difference
+# On a confirmation with a difference (sent - counted): a shortage is booked as a receivable on the SENDER (party type Employee: debit the
+# employee receivable account, credit the branch cash) and deducted later from his pay (F16 reads it); an excess is booked to a cash-over
+# account (debit the branch cash, credit cash over). The owner alone may WAIVE a shortage: it goes to a cash-shortage expense instead. A
+# difference that cannot be booked (no employee record of the sender, an account not set) stays Not Booked and F17 month close lists it.
+DIFF_STATES = ("Not Booked", "Booked to Employee", "Booked to Cash Over", "Waived")
+UNBOOKED = "Not Booked"
+PARTY = "Employee"
+
+
+def difference_kind(diff):
+    """'shortage' (sent more than counted), 'excess' (counted more than sent) or None."""
+    try:
+        d = float(diff)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(d) or math.isinf(d) or abs(d) < TOL:
+        return None
+    return "shortage" if d > 0 else "excess"
+
+
+def _line(account, debit, credit, cost_center, party=None):
+    return {"account": account, "debit": debit, "credit": credit, "party_type": PARTY if party else None, "party": party or None,
+            "cost_center": cost_center}
+
+
+def why_not_booked(diff, shortage_account=None, employee=None, cash_over_account=None):
+    """The missing piece that keeps a difference from being booked (None: it can be booked, or there is nothing to book)."""
+    kind = difference_kind(diff)
+    if kind == "shortage":
+        if not shortage_account:
+            return "no_shortage_account"
+        if not employee:
+            return "no_employee"
+    elif kind == "excess" and not cash_over_account:
+        return "no_cash_over_account"
+    return None
+
+
+def booking_lines(diff, branch_cash, shortage_account=None, employee=None, cash_over_account=None, cost_center=None):
+    """The entry that books a difference. Shortage: employee receivable (party = the sender as employee) debit, branch cash credit.
+    Excess: branch cash debit, cash over credit. ValueError when it cannot be booked."""
+    kind = difference_kind(diff)
+    if kind is None or not branch_cash:
+        raise ValueError("difference")
+    x = round(abs(float(diff)), 2)
+    if kind == "shortage":
+        if not shortage_account or not employee or shortage_account == branch_cash:
+            raise ValueError("shortage")
+        return [_line(shortage_account, x, 0.0, cost_center, employee), _line(branch_cash, 0.0, x, cost_center)]
+    if not cash_over_account or cash_over_account == branch_cash:
+        raise ValueError("excess")
+    return [_line(branch_cash, x, 0.0, cost_center), _line(cash_over_account, 0.0, x, cost_center)]
+
+
+def waive_lines(difference_status, diff, branch_cash, shortage_account=None, employee=None, expense_account=None, cost_center=None):
+    """The owner's waiver of a shortage: the cash-shortage expense takes it. Booked to the employee: off his account (expense debit,
+    employee receivable credit, party = him). Never booked: straight from the branch cash (expense debit, branch cash credit)."""
+    if difference_kind(diff) != "shortage" or not expense_account or expense_account in (branch_cash, shortage_account):
+        raise ValueError("waive")
+    x = round(float(diff), 2)
+    if difference_status == "Booked to Employee":
+        if not shortage_account or not employee:
+            raise ValueError("waive")
+        return [_line(expense_account, x, 0.0, cost_center), _line(shortage_account, 0.0, x, cost_center, employee)]
+    if difference_status == UNBOOKED:
+        if not branch_cash:
+            raise ValueError("waive")
+        return [_line(expense_account, x, 0.0, cost_center), _line(branch_cash, 0.0, x, cost_center)]
+    raise ValueError("waive")
+
+
+def waive_refusal(status, difference_status, diff):
+    """None when the owner may waive this difference; otherwise the refusal code."""
+    if status != "Confirmed with Difference" or difference_kind(diff) != "shortage":
+        return "NOT_A_SHORTAGE"
+    if difference_status == "Waived":
+        return "ALREADY_WAIVED"
+    if difference_status not in ("Booked to Employee", UNBOOKED):
+        return "NOT_A_SHORTAGE"
+    return None
+
+
+def book_refusal(status, difference_status, diff):
+    """None when a difference still waits to be booked (Not Booked); otherwise the refusal code."""
+    if status != "Confirmed with Difference" or difference_kind(diff) is None:
+        return "NO_DIFFERENCE"
+    if difference_status != UNBOOKED:
+        return "ALREADY_BOOKED"
+    return None
+
+
+def still_owed(amount, balance):
+    """A shortage booked to an employee is waived only while his account still holds at least that much (not deducted from his pay yet)."""
+    try:
+        a, b = float(amount), float(balance)
+    except (TypeError, ValueError):
+        return False
+    if math.isnan(b) or math.isinf(b):
+        return False
+    return round(b, 2) + TOL >= round(a, 2)
+
+
+def unbooked(rows):
+    """F17 month close: the confirmed differences not booked yet."""
+    return [r for r in rows if r.get("difference_status") == UNBOOKED and difference_kind(r.get("difference"))]
+
+
+def deductions(rows, balances):
+    """F16: per employee, what to deduct from his pay = what his receivable account still holds (after any recovery), never more than the
+    shortages booked to him and not waived. Rows with nothing left are dropped."""
+    per = {}
+    for r in rows:
+        if r.get("difference_status") != "Booked to Employee" or not r.get("difference_employee") or difference_kind(r.get("difference")) != "shortage":
+            continue
+        e = per.setdefault(r["difference_employee"], {"booked": 0.0, "handovers": [], "branches": []})
+        e["booked"] += float(r["difference"])
+        e["handovers"].append(r["name"])
+        if r.get("branch") and r["branch"] not in e["branches"]:
+            e["branches"].append(r["branch"])
+    out = []
+    for emp in sorted(per):
+        try:
+            held = float((balances or {}).get(emp) or 0)
+        except (TypeError, ValueError):
+            held = 0.0
+        x = round(max(0.0, min(per[emp]["booked"], held)), 2)
+        if x >= TOL:
+            out.append({"employee": emp, "to_deduct": x, "handovers": sorted(per[emp]["handovers"]), "branches": sorted(per[emp]["branches"])})
+    return out
+
+
+def waive_message(name, branch, amount, reason):
+    return (f"PARIS - إعفاء من عجز تسليم نقدية {name} من فرع {branch}: {float(amount):,.2f} اتسجل مصروف عجز نقدية بدل ما يتخصم من المرتب. "
+            f"السبب: {str(reason or '')[:200]}")[:1000]

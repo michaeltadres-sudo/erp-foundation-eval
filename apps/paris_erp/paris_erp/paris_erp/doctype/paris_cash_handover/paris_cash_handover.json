@@ -29,7 +29,17 @@
   "closed_by",
   "closed_on",
   "closed_reason",
-  "alerted_on"
+  "alerted_on",
+  "section_difference",
+  "difference_status",
+  "difference_employee",
+  "difference_entry",
+  "difference_note",
+  "column_break_c",
+  "waived_by",
+  "waived_on",
+  "waive_reason",
+  "waive_entry"
  ],
  "fields": [
   {
@@ -190,11 +200,74 @@
    "fieldtype": "Date",
    "label": "Late alert sent on",
    "read_only": 1
+  },
+  {
+   "fieldname": "section_difference",
+   "fieldtype": "Section Break",
+   "label": "Difference booking (تسجيل الفرق, D-121)"
+  },
+  {
+   "fieldname": "difference_status",
+   "fieldtype": "Select",
+   "label": "Difference booked as (تسجيل الفرق)",
+   "options": "\nNot Booked\nBooked to Employee\nBooked to Cash Over\nWaived",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "difference_employee",
+   "fieldtype": "Link",
+   "label": "Shortage charged to employee (عجز على الموظف)",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "difference_entry",
+   "fieldtype": "Link",
+   "label": "Difference Journal Entry",
+   "options": "Journal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "difference_note",
+   "fieldtype": "Small Text",
+   "label": "Why not booked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_c",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "waived_by",
+   "fieldtype": "Link",
+   "label": "Shortage waived by (إعفاء من)",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waived_on",
+   "fieldtype": "Datetime",
+   "label": "Waived on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waive_reason",
+   "fieldtype": "Small Text",
+   "label": "Waiver reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "waive_entry",
+   "fieldtype": "Link",
+   "label": "Waiver Journal Entry",
+   "options": "Journal Entry",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-12 15:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Cash Handover",

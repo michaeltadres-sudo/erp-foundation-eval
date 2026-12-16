@@ -528,16 +528,17 @@ def x25_accounts():
     kind = frappe.db.get_value("Party Type", "Employee", "account_type") or "Receivable"
     _info(f"x25 party type Employee exists={bool(frappe.db.exists('Party Type', 'Employee'))} account_type={kind}")
     root = "Asset" if kind == "Receivable" else "Liability"
-    short = make_account("Staff Cash Shortages", group(root, frappe.get_cached_value("Company", COMPANY, "default_receivable_account") if kind == "Receivable"
-                                                       else None), kind)
+    default = "default_receivable_account" if kind == "Receivable" else "default_payable_account"
+    short = make_account("Staff Cash Shortages", group(root, frappe.get_cached_value("Company", COMPANY, default)), kind)
     over = make_account("Cash Over", group("Income"), "")
     exp = make_account("Cash Shortage Expense", group("Expense"), "")
     return short, over, exp
 
 
 def _x25(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS):
-    had = {f: frappe.db.get_single_value("PARIS Settings", f) for f in X25_SETTINGS}
+    had = {}
     try:
+        had = {f: frappe.db.get_single_value("PARIS Settings", f) for f in X25_SETTINGS}       # inside: a missing field fails this block only
         SHORT, OVER, EXP = x25_accounts()
         EMP_A = make_employee("mgr_a", U["mgr_a"])
         for f, v in zip(X25_SETTINGS, (SHORT, OVER, EXP)):

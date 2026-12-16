@@ -16,7 +16,16 @@ Design (docs/features/F25.md):
   rows (track_changes 0; any older one is the owner's), no attachments.
 - Who may do what else is the owner's per-person choice (D-097, permission_rules): ACTIONS below are the defaults.
 - Every morning: the unconfirmed handovers older than the owner's hours (default 24) raise one desk alert and ONE WhatsApp message to the
-  owner (queued Pending; nothing is sent here) and a desk alert to each receiver; repeated every morning until answered."""
+  owner (queued Pending; nothing is sent here) and a desk alert to each receiver; repeated every morning until answered.
+- X25 (D-121, fix for RF25 Q1): a confirmed DIFFERENCE is booked in the same transaction as the confirmation. A shortage: a second Journal
+  Entry debits the owner's staff-shortage account with the SENDER as the Employee party (his employee record in the handover's company) and
+  credits the branch cash, so the branch cash in the books is what is physically left and the sender owes the shortage; F16 reads it as an
+  amount to deduct from his pay (payroll_deductions). An excess: branch cash debit, cash-over credit. A difference that cannot be booked (no
+  employee record of the sender, an account the owner has not set) stays 'Not Booked' (the confirmation still stands), the owner is alerted
+  and F17 month close lists it (unbooked_differences); someone the owner allows (HO-BOOK, never the sender) books it later. The owner alone,
+  signed in as himself with his step-up code and a written reason, WAIVES a shortage: a third entry puts it on the cash-shortage expense (off
+  the employee, or straight from the branch cash if it was never booked); never twice; logged. Every one of these entries is as final as the
+  handover's own."""
 from urllib.parse import unquote
 
 import frappe
@@ -39,15 +48,20 @@ ACTIONS = {
     "HO-SEND": ("Accounts Manager", "Accounts User", B.MANAGER_ROLE),                       # hand over a branch's cash (own branches only)
     "HO-RECEIVE": ACCOUNTANTS,                                                              # be named as receiver, and confirm or reject
     "HO-CANCEL": ("Accounts Manager",),                                                     # cancel someone else's pending handover
+    "HO-BOOK": ("Accounts Manager",),                                                       # X25: book a difference that could not be booked
 }
 WHAT = {"HO-VIEW": "Seeing cash handovers", "HO-SEND": "Handing over a branch's cash", "HO-RECEIVE": "Receiving a cash handover",
-        "HO-CANCEL": "Cancelling a pending cash handover"}
+        "HO-CANCEL": "Cancelling a pending cash handover", "HO-BOOK": "Booking a cash handover difference"}
 READ_TYPES = (None, "read", "select", "print")
 LOCKED = ("branch", "company", "from_account", "from_user", "sent_on", "to_kind", "to_user", "to_account", "amount", "note")
 CONTROLLED = ("status", "amount_received", "difference", "confirmed_on", "bank_ref", "receiver_note", "journal_entry", "closed_by", "closed_on",
-              "closed_reason", "alerted_on")
+              "closed_reason", "alerted_on", "difference_status", "difference_entry", "difference_employee", "difference_note", "waived_by", "waived_on",
+              "waive_reason", "waive_entry")
 NUMBERS = ("amount", "amount_received", "difference")
 SETTING_ACCOUNTS = ("handover_treasury_account", "handover_owner_account", "handover_transit_account")
+DIFF_SETTING_ACCOUNTS = ("handover_shortage_account", "handover_cash_over_account", "handover_shortage_expense_account")      # X25 (D-121)
+DIFF_FIELDS = ["name", "branch", "company", "amount", "amount_received", "difference", "difference_status", "difference_employee", "difference_entry",
+               "difference_note", "from_user", "to_user", "confirmed_on", "waived_by", "waived_on", "waive_reason", "status"]
 FIELDS = ["name", "branch", "amount", "to_kind", "to_user", "from_user", "sent_on", "status", "alerted_on"]
 
 
@@ -100,7 +114,8 @@ def settings():
     except ValueError:
         hours = H.DEFAULT_LATE_HOURS
     return frappe._dict({"treasury": acc("handover_treasury_account"), "owner": acc("handover_owner_account"),
-                         "transit": acc("handover_transit_account"), "late_hours": hours})
+                         "transit": acc("handover_transit_account"), "late_hours": hours, "shortage": acc("handover_shortage_account"),
+                         "cash_over": acc("handover_cash_over_account"), "shortage_expense": acc("handover_shortage_expense_account")})
 
 
 def validate_settings(doc, method=None):
@@ -119,6 +134,28 @@ def validate_settings(doc, method=None):
             _bad(_("{0} must be a ledger account of type Cash or Bank.").format(f))
         if acc in branch_cash:
             _bad(_("{0} is the cash account of a branch: a handover would go from the branch to itself.").format(f))
+    _validate_difference_accounts(doc)
+
+
+def _validate_difference_accounts(doc):
+    """X25 (D-121): the staff-shortage account takes the sender as an Employee party (a Receivable / Payable ledger of the Employee party
+    type's account type, Asset or Liability); the cash-over account is an Income ledger; the cash-shortage expense an Expense ledger."""
+    party_type = frappe.db.get_value("Party Type", H.PARTY, "account_type") if frappe.db.exists("Party Type", H.PARTY) else None
+    for f in DIFF_SETTING_ACCOUNTS:
+        acc = doc.get(f)
+        if not acc:
+            continue
+        a = frappe.db.get_value("Account", acc, ["account_type", "is_group", "root_type"], as_dict=True)
+        if not a or a.is_group:
+            _bad(_("{0} must be a ledger account.").format(f))
+        if f == "handover_shortage_account":
+            ok = a.account_type in ("Receivable", "Payable") and a.root_type in ("Asset", "Liability") and (not party_type or a.account_type == party_type)
+            if not ok:
+                _bad(_("{0} must be a {1} ledger (the Employee party's account type), Asset or Liability.").format(f, party_type or "Receivable / Payable"))
+        elif f == "handover_cash_over_account" and (a.root_type != "Income" or a.account_type in ("Cash", "Bank", "Receivable", "Payable")):
+            _bad(_("{0} must be an Income ledger.").format(f))
+        elif f == "handover_shortage_expense_account" and (a.root_type != "Expense" or a.account_type in ("Cash", "Bank", "Receivable", "Payable")):
+            _bad(_("{0} must be an Expense ledger.").format(f))
 
 
 def _all_branch_cash():
@@ -399,6 +436,8 @@ def confirm(name: str, amount_received, bank_ref: str | None = None, note: str |
     doc.journal_entry = _post(doc, counted)
     doc.status, doc.amount_received, doc.difference = status, counted, diff
     doc.confirmed_on, doc.receiver_note = now_datetime(), cstr(note).strip()[:500] or None
+    if diff:
+        _book(doc, diff)                     # X25 (D-121): the difference is booked in the same transaction, or left Not Booked (listed by F17)
     _save(doc)
     from paris_erp import audit_log
 
@@ -407,9 +446,12 @@ def confirm(name: str, amount_received, bank_ref: str | None = None, note: str |
     if diff:
         audit_log.log("handover_difference", DT, doc.name, reason=cstr(note)[:140] or None, branch=doc.branch,
                       details={"sent": flt(doc.amount), "counted": counted, "difference": diff, "sender": doc.from_user, "receiver": doc.to_user})
+        _log_booking(doc)
         _alert_owner(doc, counted)
-        _notify(doc.from_user, f"فرق في تسليم {doc.name}: أرسلت {flt(doc.amount):,.2f} والمستلم {counted:,.2f}", doc.name)
-    return {"name": doc.name, "status": status, "journal_entry": doc.journal_entry, "difference": diff}
+        extra = " واتسجل عليك عجز يتخصم من المرتب" if doc.difference_status == "Booked to Employee" else ""
+        _notify(doc.from_user, f"فرق في تسليم {doc.name}: أرسلت {flt(doc.amount):,.2f} والمستلم {counted:,.2f}{extra}", doc.name)
+    return {"name": doc.name, "status": status, "journal_entry": doc.journal_entry, "difference": diff,
+            "difference_status": doc.get("difference_status") or None}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -470,22 +512,29 @@ def _save(doc):
 
 
 # ---------------------------------------------------------------- the ledger
-def _post(doc, counted):
-    had = frappe.flags.ignore_account_permission          # the PARIS rules decided who confirms (D-097); ERPNext's Account read checks must not undo it
+def _cost_center(doc):
+    cc = None
+    for p in B.profiles_of_branches([doc.branch]):
+        cc = frappe.db.get_value("POS Profile", p, "cost_center")
+        if cc:
+            break
+    return cc or frappe.get_cached_value("Company", doc.company, "cost_center")
+
+
+def _journal(doc, lines, remark, bank_ref=None):
+    """One submitted Journal Entry of a handover (its lines from handover_logic; party lines carry the Employee party)."""
+    had = frappe.flags.ignore_account_permission          # the PARIS rules decided who acts (D-097); ERPNext's Account read checks must not undo it
     frappe.flags.ignore_account_permission = True
     try:
-        cc = None
-        for p in B.profiles_of_branches([doc.branch]):
-            cc = frappe.db.get_value("POS Profile", p, "cost_center")
-            if cc:
-                break
-        cc = cc or frappe.get_cached_value("Company", doc.company, "cost_center")
-        lines = H.journal_lines(doc.from_account, doc.to_account, counted, cost_center=cc)
+        rows = []
+        for ln in lines:
+            row = {"account": ln["account"], "debit_in_account_currency": ln["debit"], "credit_in_account_currency": ln["credit"], "cost_center": ln["cost_center"]}
+            if ln.get("party"):
+                row.update({"party_type": ln["party_type"], "party": ln["party"]})
+            rows.append(row)
         je = frappe.get_doc({"doctype": "Journal Entry", "voucher_type": "Journal Entry", "company": doc.company, "posting_date": clock.today(),
-                             "cheque_no": (cstr(doc.get("bank_ref")) or None), "cheque_date": clock.today() if doc.get("bank_ref") else None,
-                             "user_remark": cstr(f"PARIS cash handover {doc.name}: {doc.branch} to {doc.to_kind} ({doc.to_user})")[:500],
-                             "accounts": [{"account": ln["account"], "debit_in_account_currency": ln["debit"], "credit_in_account_currency": ln["credit"],
-                                           "cost_center": ln["cost_center"]} for ln in lines]})
+                             "cheque_no": bank_ref or None, "cheque_date": clock.today() if bank_ref else None, "user_remark": cstr(remark)[:500],
+                             "accounts": rows})
         je.flags.ignore_permissions = True
         je.flags.paris_handover_ledger = True
         je.insert()
@@ -493,6 +542,161 @@ def _post(doc, counted):
         return je.name
     finally:
         frappe.flags.ignore_account_permission = had
+
+
+def _post(doc, counted):
+    lines = H.journal_lines(doc.from_account, doc.to_account, counted, cost_center=_cost_center(doc))
+    return _journal(doc, lines, f"PARIS cash handover {doc.name}: {doc.branch} to {doc.to_kind} ({doc.to_user})", cstr(doc.get("bank_ref")) or None)
+
+
+# ---------------------------------------------------------------- X25 (D-121): booking and waiving a difference
+def _company_account(acc, company):
+    return acc if acc and frappe.db.get_value("Account", acc, "company") == company else None
+
+
+def _sender_employee(user, company):
+    """The sender's own employee record in the handover's company (active, linked to his user); none, or more than one: not booked."""
+    rows = frappe.get_all("Employee", filters={"user_id": user, "status": "Active", "company": company}, pluck="name", limit=2)
+    return rows[0] if len(rows) == 1 else None
+
+
+def _book(doc, diff):
+    """Books a difference (D-121) on the in-memory handover: shortage -> staff-shortage account with the sender as Employee party, branch cash
+    credit; excess -> branch cash debit, cash over credit. What cannot be booked stays Not Booked with the reason (never undoes the confirmation:
+    the cash that arrived is posted either way)."""
+    kind = H.difference_kind(diff)
+    if not kind:
+        return None
+    s = settings()
+    short, over = _company_account(s.shortage, doc.company), _company_account(s.cash_over, doc.company)
+    emp = _sender_employee(doc.from_user, doc.company) if kind == "shortage" else None
+    why = H.why_not_booked(diff, short, emp, over)
+    if why:
+        detail = {"no_employee": f"no single active employee record of {doc.from_user} in {doc.company}",
+                  "no_shortage_account": f"the owner has not set the staff shortage account for {doc.company}",
+                  "no_cash_over_account": f"the owner has not set the cash over account for {doc.company}"}.get(why, why)
+        doc.difference_status, doc.difference_note = H.UNBOOKED, f"{why}: {detail}"[:500]
+        return None
+    lines = H.booking_lines(diff, doc.from_account, shortage_account=short, employee=emp, cash_over_account=over, cost_center=_cost_center(doc))
+    what = "shortage charged to the sender" if kind == "shortage" else "cash over"
+    log_len = len(frappe.local.message_log or [])
+    try:
+        frappe.db.savepoint("paris_handover_book")
+        je = _journal(doc, lines, f"PARIS cash handover {doc.name}: {what} {abs(flt(diff)):,.2f} ({doc.branch}, sent by {doc.from_user})")
+    except Exception as exc:  # noqa: BLE001
+        frappe.db.rollback(save_point="paris_handover_book")
+        frappe.local.message_log = (frappe.local.message_log or [])[:log_len]
+        frappe.log_error(title="paris_erp handover difference booking", message=cstr(exc)[:500])
+        doc.difference_status, doc.difference_note = H.UNBOOKED, f"booking_failed: {cstr(exc)[:400]}"
+        return None
+    doc.difference_status = "Booked to Employee" if kind == "shortage" else "Booked to Cash Over"
+    doc.difference_employee, doc.difference_entry, doc.difference_note = emp, je, None
+    return je
+
+
+def _log_booking(doc):
+    from paris_erp import audit_log
+
+    if doc.difference_status == H.UNBOOKED:
+        audit_log.log("handover_difference_not_booked", DT, doc.name, reason=cstr(doc.difference_note)[:140], branch=doc.branch,
+                      details={"difference": flt(doc.difference), "sender": doc.from_user, "why": doc.difference_note})
+        _notify(_owner_user(), f"Handover difference not booked {doc.name}: {cstr(doc.difference_note)[:80]}", doc.name)
+    elif doc.difference_status in ("Booked to Employee", "Booked to Cash Over"):
+        audit_log.log("handover_difference_booked", DT, doc.name, branch=doc.branch,
+                      details={"difference": flt(doc.difference), "as": doc.difference_status, "employee": doc.difference_employee,
+                               "journal_entry": doc.difference_entry, "sender": doc.from_user})
+
+
+@frappe.whitelist(methods=["POST"])
+def book_difference(name: str):
+    """Books a difference left Not Booked (once the sender's employee record or the owner's account exists). HO-BOOK (default: Accounts
+    Manager), within his branches; never the sender himself."""
+    user = frappe.session.user
+    _not_blind(user, "Cash handovers")
+    frappe.has_permission(DT, "read", doc=name, throw=True)
+    doc = _lock(name)
+    code = H.book_refusal(doc.status, doc.difference_status, doc.difference)
+    if code:
+        _bad(_("This handover has no difference waiting to be booked ({0}).").format(doc.difference_status or doc.status), code)
+    if same_user(user, doc.from_user):
+        _deny(_("The sender does not book his own difference."), "FOUR_EYES")
+    has_permission("HO-BOOK", branch=doc.branch, name=doc.name)
+    if B.is_restricted(user) and doc.branch not in B.user_branches(user):
+        _deny(_("A handover of another branch."), "NOT_YOUR_BRANCH")
+    _book(doc, flt(doc.difference))
+    if doc.difference_status == H.UNBOOKED:
+        _bad(_("The difference still cannot be booked: {0}").format(doc.difference_note), "NOT_BOOKED")
+    _save(doc)
+    _log_booking(doc)
+    if doc.difference_status == "Booked to Employee":
+        _notify(doc.from_user, f"اتسجل عليك عجز تسليم {doc.name}: {flt(doc.difference):,.2f} يتخصم من المرتب", doc.name)
+    return {"name": doc.name, "difference_status": doc.difference_status, "difference_entry": doc.difference_entry}
+
+
+def _owner_gate(name, what):
+    """The waiver is the owner's own act: signed in as himself (no API key / token / other session) with a fresh step-up code once an owner
+    is designated in enforce mode. Fixed: no permission rule hands it over (D-121: owner-only)."""
+    from paris_erp import access_control as AC
+    from paris_erp import audit_log
+    from paris_erp.owner import owner_account
+
+    user = frappe.session.user
+    if not is_owner(user):
+        audit_log.defer("handover_refused", DT, name, reason=what, details={"user": user, "attempt": what, "fixed": "owner step-up"})
+        frappe.local.message_log = []
+        _deny(_("{0}: the owner does this himself, with his step-up code (a permission rule cannot hand it over).").format(what), "OWNER_STEPUP")
+    if owner_account() and AC.mode() == "enforce":
+        if not AC._owner_himself():
+            _deny(_("{0}: the owner signed in as himself only (no API key, token or other session).").format(what), "OWNER_ONLY")
+        if AC._stepup_needed():
+            AC._refuse_direct("AC-STEPUP", what, why="step-up required")
+
+
+def _employee_holds(account, employee):
+    return flt(frappe.db.sql("select coalesce(sum(`debit`), 0) - coalesce(sum(`credit`), 0) from `tabGL Entry` where `account` = %(a)s and "
+                             "`party_type` = %(t)s and `party` = %(p)s and `is_cancelled` = 0", {"a": account, "t": H.PARTY, "p": employee})[0][0])
+
+
+def _shortage_account_of(doc):
+    return frappe.db.get_value("Journal Entry Account", {"parent": doc.difference_entry, "party_type": H.PARTY, "party": doc.difference_employee}, "account")
+
+
+@frappe.whitelist(methods=["POST"])
+def waive_difference(name: str, reason: str):
+    """The owner waives a shortage (D-121): booked to the cash-shortage expense instead of the employee. Owner only, step-up, a written
+    reason, logged; never twice; not once the employee's account no longer holds it (deducted from his pay)."""
+    user = frappe.session.user
+    _not_blind(user, "Cash handovers")
+    frappe.has_permission(DT, "read", doc=name, throw=True)
+    _owner_gate(name, "Waiving a cash handover shortage")
+    reason = _reason(reason)
+    doc = _lock(name)
+    code = H.waive_refusal(doc.status, doc.difference_status, doc.difference)
+    if code:
+        _bad(_("This handover has no shortage to waive ({0}).").format(doc.difference_status or doc.status), code)
+    expense = _company_account(settings().shortage_expense, doc.company)
+    if not expense:
+        _bad(_("The owner has not set the cash shortage expense account for {0} (PARIS Settings).").format(doc.company), "HANDOVER_SETUP")
+    short = None
+    if doc.difference_status == "Booked to Employee":
+        short = _shortage_account_of(doc)
+        if not short or not H.still_owed(doc.difference, _employee_holds(short, doc.difference_employee)):
+            _bad(_("The employee's account no longer holds this shortage (deducted already?): nothing is waived."), "ALREADY_DEDUCTED")
+    try:
+        lines = H.waive_lines(doc.difference_status, doc.difference, doc.from_account, shortage_account=short, employee=doc.difference_employee,
+                              expense_account=expense, cost_center=_cost_center(doc))
+    except ValueError:
+        _bad(_("This shortage cannot be waived with the accounts set."), "HANDOVER_SETUP")
+    doc.waive_entry = _journal(doc, lines, f"PARIS cash handover {doc.name}: shortage {flt(doc.difference):,.2f} waived by the owner ({doc.branch})")
+    doc.difference_status, doc.waived_by, doc.waived_on, doc.waive_reason = "Waived", user, now_datetime(), reason
+    _save(doc)
+    from paris_erp import audit_log
+
+    audit_log.log("handover_difference_waived", DT, doc.name, reason=reason[:140], branch=doc.branch,
+                  details={"difference": flt(doc.difference), "employee": doc.difference_employee, "journal_entry": doc.waive_entry,
+                           "expense_account": expense, "sender": doc.from_user})
+    _notify(doc.from_user, f"إعفاء من عجز التسليم {doc.name}: {flt(doc.difference):,.2f} مش هيتخصم من المرتب", doc.name)
+    return {"name": doc.name, "difference_status": doc.difference_status, "waive_entry": doc.waive_entry}
 
 
 JE_MONEY = ("company", "posting_date", "docstatus")
@@ -509,7 +713,8 @@ def guard_ledger(doc, method=None, *args, **kwargs):
     money on its own, whoever asks (Administrator and the owner included): a confirmed handover is final."""
     if _skip() or doc.flags.get("paris_handover_ledger") or not doc.get("name") or not frappe.db.table_exists(DT):
         return
-    hit = frappe.db.sql("select `name` from `tabPARIS Cash Handover` where `journal_entry` = %(n)s limit 1", {"n": doc.name})
+    hit = frappe.db.sql("select `name` from `tabPARIS Cash Handover` where `journal_entry` = %(n)s or `difference_entry` = %(n)s or `waive_entry` = %(n)s "
+                        "limit 1", {"n": doc.name})       # X25: the difference and waiver entries are as final as the handover's own
     if not hit:
         return
     if method == "before_update_after_submit":
@@ -569,6 +774,104 @@ def pending_list(branch: str | None = None):
     for r in rows:
         r["alerted_on"] = str(r["alerted_on"]) if r.get("alerted_on") else None
     return {"rows": rows, "as_of": str(now), "late_hours": s.late_hours}
+
+
+def _scope_branches(user, branch=None):
+    """X25 lists: None = every branch (the owner, a chain-wide reader); else the branches the caller may see (HO-VIEW, his own branches when
+    branch-restricted). Asking for another branch is refused (as pending_list, V25 claim 4)."""
+    branch = cstr(branch).strip() or None
+    if branch and B.is_restricted(user) and not _owner_view(user) and branch not in B.user_branches(user):
+        _deny(_("The handovers of another branch."), "NOT_YOUR_BRANCH")
+    has_permission("HO-VIEW", branch=branch)
+    if not _owner_view(user) and B.is_restricted(user):
+        return [b for b in B.user_branches(user) if _allowed("HO-VIEW", user, b) and (not branch or b == branch)]
+    return [branch] if branch else None
+
+
+def _diff_rows(user, filters, branches, limit=2000):
+    if branches is not None:
+        if not branches:
+            return []
+        filters["branch"] = ["in", branches]
+    rows = frappe.get_all(DT, filters=filters, fields=DIFF_FIELDS, order_by="confirmed_on desc", limit_page_length=limit)
+    return [r for r in rows if _owner_view(user) or _allowed("HO-VIEW", user, r.branch)]
+
+
+def _plain(rows):
+    for r in rows:
+        for f in ("confirmed_on", "waived_on"):
+            r[f] = str(r[f]) if r.get(f) else None
+        for f in ("amount", "amount_received", "difference"):
+            r[f] = round(flt(r.get(f)), 2)
+        r["kind"] = H.difference_kind(r.get("difference"))
+    return rows
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def payroll_deductions(employee: str | None = None, branch: str | None = None):
+    """X25 (D-121), the F16 link: per employee, the cash handover shortages booked to him that his account still holds = what to deduct from
+    his pay (F16's payroll sheet adds this line). Scope as the handovers (HO-VIEW; a branch manager his branches only)."""
+    user = frappe.session.user
+    _not_blind(user, "The cash shortages to deduct")
+    frappe.has_permission(DT, "read", throw=True)
+    branches = _scope_branches(user, branch)
+    filters = {"status": "Confirmed with Difference", "difference_status": "Booked to Employee"}
+    if cstr(employee).strip():
+        filters["difference_employee"] = cstr(employee).strip()
+    rows = _diff_rows(user, filters, branches)
+    balances = {}
+    for emp in {r.difference_employee for r in rows if r.difference_employee}:
+        accounts = {a for a in frappe.get_all("Journal Entry Account", filters={"parent": ["in", [r.difference_entry for r in rows if r.difference_employee == emp]],
+                                                                               "party_type": H.PARTY, "party": emp}, pluck="account") if a}
+        balances[emp] = sum(_employee_holds(a, emp) for a in accounts)
+    out = H.deductions([dict(r) for r in rows], balances)
+    for r in out:
+        r["employee_name"] = frappe.db.get_value("Employee", r["employee"], "employee_name") or r["employee"]
+        r["user"] = frappe.db.get_value("Employee", r["employee"], "user_id")
+    return {"rows": out, "total": round(sum(r["to_deduct"] for r in out), 2), "as_of": str(now_datetime())}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def unbooked_differences(company: str | None = None, start: str | None = None, end: str | None = None, branch: str | None = None):
+    """X25 (D-121), the F17 link: the confirmed differences not booked yet (month close lists them; confirmed between start and end, both
+    included, when given). Scope as the handovers."""
+    user = frappe.session.user
+    _not_blind(user, "The cash handover differences")
+    frappe.has_permission(DT, "read", throw=True)
+    branches = _scope_branches(user, branch)
+    filters = {"status": "Confirmed with Difference", "difference_status": H.UNBOOKED}
+    if cstr(company).strip():
+        filters["company"] = cstr(company).strip()
+    try:
+        s, e = (getdate(start) if start else None), (getdate(end) if end else None)
+    except Exception:  # noqa: BLE001
+        _bad(_("start and end are dates (YYYY-MM-DD)."))
+    if s and e:
+        filters["confirmed_on"] = ["between", [f"{s} 00:00:00", f"{e} 23:59:59.999999"]]
+    elif s:
+        filters["confirmed_on"] = [">=", f"{s} 00:00:00"]
+    elif e:
+        filters["confirmed_on"] = ["<=", f"{e} 23:59:59.999999"]
+    rows = _plain(H.unbooked([dict(r) for r in _diff_rows(user, filters, branches)]))
+    return {"rows": rows, "count": len(rows), "total": round(sum(abs(r["difference"]) for r in rows), 2)}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def difference_list(days: int | None = None):
+    """X25: the confirmed differences of the last days (default 90) the caller may see, with what he may do: the owner waives a shortage,
+    someone with HO-BOOK (not the sender) books one left Not Booked."""
+    user = frappe.session.user
+    _not_blind(user, "The cash handover differences")
+    frappe.has_permission(DT, "read", throw=True)
+    branches = _scope_branches(user)
+    n = min(max(int(flt(days) or 90), 1), 400)
+    rows = _plain(_diff_rows(user, {"status": "Confirmed with Difference", "confirmed_on": [">=", frappe.utils.add_days(now_datetime(), -n)]}, branches, 500))
+    owner = bool(is_owner(user))
+    for r in rows:
+        r["can_waive"] = owner and H.waive_refusal("Confirmed with Difference", r.get("difference_status"), r["difference"]) is None
+        r["can_book"] = (H.book_refusal("Confirmed with Difference", r.get("difference_status"), r["difference"]) is None and not same_user(user, r.get("from_user"))
+                         and _allowed("HO-BOOK", user, r.get("branch")))
+    return {"rows": rows, "is_owner": owner}
 
 
 @frappe.whitelist(methods=["GET", "POST"])

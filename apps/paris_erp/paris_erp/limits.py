@@ -167,7 +167,8 @@ def on_update_pos_profile(doc, method=None):
     _log(doc, pos_profile=doc.name)
 
 
-HANDOVER_OWNER_FIELDS = ("handover_treasury_account", "handover_owner_account", "handover_transit_account", "handover_late_hours")
+HANDOVER_OWNER_FIELDS = ("handover_treasury_account", "handover_owner_account", "handover_transit_account", "handover_late_hours",
+                         "handover_shortage_account", "handover_cash_over_account", "handover_shortage_expense_account")      # X25 (D-121)
 
 
 def _value_or_none(v):

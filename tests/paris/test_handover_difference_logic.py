@@ -232,9 +232,12 @@ def test_settings_accounts_owner_only():
     owner_fields = lim.split("HANDOVER_OWNER_FIELDS = (", 1)[1].split(")", 1)[0]
     for n in SETTINGS:
         assert f'"{n}"' in owner_fields, n
-    vs = _fn("validate_settings")
+    vs = _fn("validate_settings")          # the checks live in a helper it calls (named here, not inlined)
+    assert "_validate_difference_accounts(doc)" in vs
+    helper = _fn("_validate_difference_accounts")
+    assert "DIFF_SETTING_ACCOUNTS" in helper and "_bad(" in helper
     for n in SETTINGS:
-        assert n in vs or "DIFF_SETTING_ACCOUNTS" in vs, n
+        assert f'"{n}"' in _src().split("DIFF_SETTING_ACCOUNTS = (", 1)[1].split(")", 1)[0], n
 
 
 def test_confirm_books_the_difference_in_the_same_transaction():

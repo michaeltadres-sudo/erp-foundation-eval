@@ -1,7 +1,10 @@
 /* F25 (D-085) CASH HANDOVER: desk page /desk/paris-cash-handover (docs/features/F25.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.cash_handover.send / confirm / reject / cancel / my_list / options / pending_list. Every check is the server's (who may
  * send, who may receive, which branch, the amounts): this page only shows what it is given. Open to any signed-in desk user: the server
- * answers each person with his own handovers only. */
+ * answers each person with his own handovers only.
+ * X25 (D-121): "فروق التسليم" lists the confirmed differences: a shortage (عجز) booked on the sender as employee and deducted from his pay, an
+ * excess (زيادة) booked to cash over, or not booked yet; the owner's "إعفاء" (waive, with a reason and his step-up code) and "تسجيل الفرق"
+ * (book one not booked yet) are the server's decisions too. */
 frappe.pages["paris-cash-handover"].on_page_load = function (wrapper) {
 	"use strict";
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
@@ -13,6 +16,7 @@ frappe.pages["paris-cash-handover"].on_page_load = function (wrapper) {
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	page.set_primary_action("تسليم نقدية جديد", () => send());
 	page.add_inner_button("كل التسليمات غير المؤكدة", () => pending());
+	page.add_inner_button("فروق التسليم", () => differences());
 	page.add_inner_button("تحديث", () => load());
 
 	function card(r, buttons) {
@@ -116,6 +120,52 @@ frappe.pages["paris-cash-handover"].on_page_load = function (wrapper) {
 			if (!(m.rows || []).length) $body.append('<p class="text-muted">لا يوجد.</p>');
 			(m.rows || []).forEach((x) => $body.append(card(x)));
 			$body.append(btn("رجوع", () => load()));
+		});
+	}
+
+	const DIFF = { "Not Booked": "لم يُسجل بعد", "Booked to Employee": "عجز على الموظف (يتخصم من المرتب)", "Booked to Cash Over": "زيادة نقدية",
+		"Waived": "إعفاء من المالك (مصروف عجز نقدية)" };
+
+	function differences() {
+		frappe.call({ method: "paris_erp.cash_handover.difference_list" }).then((r) => {
+			const m = r.message || {};
+			$body.empty();
+			$body.append("<h4>فروق التسليم (آخر 90 يوماً)</h4>");
+			if (!(m.rows || []).length) $body.append('<p class="text-muted">لا يوجد.</p>');
+			(m.rows || []).forEach((x) => {
+				const kind = x.kind === "shortage" ? "عجز" : "زيادة";
+				const buttons = [];
+				if (x.can_waive) buttons.push(btn("إعفاء", () => waive(x), "btn-warning"));
+				if (x.can_book) buttons.push(btn("تسجيل الفرق", () => book(x), "btn-default"));
+				const info = "<div>" + esc(kind) + " " + esc(money(Math.abs(x.difference))) + " — " + esc(DIFF[x.difference_status] || x.difference_status || "") + "</div>" +
+					(x.difference_status === "Not Booked" && x.difference_note ? '<div class="text-muted">' + esc(x.difference_note) + "</div>" : "") +
+					(x.waive_reason ? '<div class="text-muted">سبب الإعفاء: ' + esc(x.waive_reason) + "</div>" : "");
+				$body.append(card(x, buttons).append(info));
+			});
+			$body.append(btn("رجوع", () => load()));
+		});
+	}
+
+	function waive(x) {
+		const d = new frappe.ui.Dialog({
+			title: "إعفاء من العجز — " + x.name,
+			fields: [{ fieldname: "reason", fieldtype: "Small Text", reqd: 1,
+				label: "السبب (10 أحرف على الأقل) — العجز " + esc(money(x.difference)) + " يتسجل مصروف عجز نقدية بدل ما يتخصم من مرتب " + esc(x.from_user) }],
+			primary_action_label: "إعفاء (نهائي)",
+			primary_action: (v) => {
+				frappe.call({ method: "paris_erp.cash_handover.waive_difference", args: { name: x.name, reason: v.reason }, freeze: true }).then(() => {
+					d.hide();
+					frappe.show_alert({ message: "تم الإعفاء", indicator: "green" });
+					differences();
+				});
+			},
+		});
+		d.show();
+	}
+
+	function book(x) {
+		frappe.confirm("تسجيل الفرق " + esc(money(Math.abs(x.difference))) + " في الحسابات؟", () => {
+			frappe.call({ method: "paris_erp.cash_handover.book_difference", args: { name: x.name }, freeze: true }).then(() => differences());
 		});
 	}
 

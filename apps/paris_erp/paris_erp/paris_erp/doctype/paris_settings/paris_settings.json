@@ -20,6 +20,9 @@
   "handover_owner_account",
   "handover_transit_account",
   "handover_late_hours",
+  "handover_shortage_account",
+  "handover_cash_over_account",
+  "handover_shortage_expense_account",
   "limit_change_reason",
   "stepup_required"
  ],
@@ -156,13 +159,37 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "handover_shortage_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Staff cash shortages account (عجز على الموظفين)",
+   "permlevel": 1,
+   "description": "D-121: a handover shortage is debited here with the sender as the Employee party, then deducted from his pay (F16). A ledger account of the Employee party type's account type (Receivable / Payable), Asset or Liability."
+  },
+  {
+   "fieldname": "handover_cash_over_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash over account (زيادة نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a handover excess (counted more than sent) is credited here. An Income ledger."
+  },
+  {
+   "fieldname": "handover_shortage_expense_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash shortage expense (مصروف عجز نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a shortage the owner waives is booked here instead of on the employee. An Expense ledger."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-12 02:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
