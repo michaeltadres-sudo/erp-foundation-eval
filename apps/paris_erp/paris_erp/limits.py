@@ -176,6 +176,13 @@ def on_update_pos_profile(doc, method=None):
 
 
 MCL_OWNER_FIELDS = ("month_close_blocking",)        # F17 (D-083): owner only, logged with its reason like every PARIS limit
+HANDOVER_OWNER_FIELDS = ("handover_treasury_account", "handover_owner_account", "handover_transit_account", "handover_late_hours",
+                         "handover_shortage_account", "handover_cash_over_account", "handover_shortage_expense_account")      # X25 (D-121)
+
+
+def _handover_value(v):      # F25's comparison (text; '' and '0' are empty); not F10's numeric _value_or_none
+    v = cstr(v).strip() if v is not None else ""
+    return None if v in ("", "0") else v
 
 
 def _refuse_owner(what):
@@ -230,6 +237,16 @@ def _owner_changes(doc, before):
                     _refuse_owner(_("Changing {0} with an API key or another kind of session").format(f))
                 if AC._stepup_needed():
                     AC._refuse_direct("AC-STEPUP", f"change of PARIS Settings: {f}", why="step-up required")
+            out[f] = [a, b]
+    # F25 (D-085): where the branches' cash goes (the treasury / owner / transit accounts) and when an unconfirmed handover is late are the owner's
+    # alone (permission level 1), with a fresh reason, logged with before and after; with enforcement on, from his own session only
+    for f in HANDOVER_OWNER_FIELDS:
+        a, b = _handover_value(before.get(f)), _handover_value(doc.get(f))
+        if a != b:
+            if not is_owner(frappe.session.user):
+                _refuse_owner(_("Changing the cash handover setting {0}").format(f))
+            if enforcing and not AC._owner_himself():
+                _refuse_owner(_("Changing the cash handover setting {0} with an API key or another kind of session").format(f))
             out[f] = [a, b]
     was_on, now_on = cint(before.get("setup_load_mode")), cint(doc.get("setup_load_mode"))
     if now_on and not is_owner(frappe.session.user) and (
@@ -332,7 +349,7 @@ def validate_settings(doc, method=None):
         return
     before = doc.get_doc_before_save()
     if before is None:
-        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + OVERDUE_OWNER_FIELDS + CHEQUE_OWNER_FIELDS + MCL_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required") + DEPOSIT_OWNER_FIELDS})
+        before = frappe._dict({f: frappe.db.get_single_value(SETTINGS, f) for f in SETTINGS_FIELDS + TEXT_SETTINGS_FIELDS + OVERDUE_OWNER_FIELDS + CHEQUE_OWNER_FIELDS + MCL_OWNER_FIELDS + (SETTINGS_REASON, "setup_load_mode_expires", "owner_account", "access_guard_mode", "stepup_required") + DEPOSIT_OWNER_FIELDS + HANDOVER_OWNER_FIELDS})
     changes_extra = _owner_changes(doc, before)
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:

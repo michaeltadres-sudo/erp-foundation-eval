@@ -16,6 +16,14 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "handover_section",
+  "handover_treasury_account",
+  "handover_owner_account",
+  "handover_transit_account",
+  "handover_late_hours",
+  "handover_shortage_account",
+  "handover_cash_over_account",
+  "handover_shortage_expense_account",
   "section_margin",
   "margin_min_percent",
   "section_advances",
@@ -1037,13 +1045,75 @@
    "permlevel": 1,
    "default": "0",
    "description": "F24 (D-085): items whose gross margin % in the period is below this are flagged (تحت الحد الأدنى للهامش). 0 = off (only losses are flagged). Owner only; a change needs a reason and is logged."
+  },
+  {
+   "fieldname": "handover_section",
+   "fieldtype": "Section Break",
+   "label": "Cash handover (D-085, owner only)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "handover_treasury_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Main treasury account",
+   "permlevel": 1,
+   "description": "Where a handover to the main treasury is posted once its receiver confirms (a Cash or Bank ledger, never a branch's cash account)."
+  },
+  {
+   "fieldname": "handover_owner_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Owner's cash account",
+   "permlevel": 1,
+   "description": "Where a handover to the owner himself is posted once he confirms."
+  },
+  {
+   "fieldname": "handover_transit_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash in transit account (courier)",
+   "permlevel": 1,
+   "description": "Where a handover to a courier is posted once the courier confirms."
+  },
+  {
+   "fieldname": "handover_late_hours",
+   "fieldtype": "Int",
+   "label": "Unconfirmed handover is late after (hours)",
+   "default": "24",
+   "permlevel": 1,
+   "description": "1 to 240. Each morning the owner gets one alert listing the handovers still unconfirmed after this many hours."
+  },
+  {
+   "fieldname": "handover_shortage_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Staff cash shortages account (عجز على الموظفين)",
+   "permlevel": 1,
+   "description": "D-121: a handover shortage is debited here with the sender as the Employee party, then deducted from his pay (F16). A ledger account of the Employee party type's account type (Receivable / Payable), Asset or Liability."
+  },
+  {
+   "fieldname": "handover_cash_over_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash over account (زيادة نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a handover excess (counted more than sent) is credited here. An Income ledger."
+  },
+  {
+   "fieldname": "handover_shortage_expense_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash shortage expense (مصروف عجز نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a shortage the owner waives is booked here instead of on the employee. An Expense ledger."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-12 21:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
