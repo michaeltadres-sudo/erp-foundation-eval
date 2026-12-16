@@ -431,6 +431,20 @@ def get_split(purchase_receipt):
             "labels": L.LABELS_AR}
 
 
+def _approved_already(receipt):
+    """Was this receipt's split approved already? A LOCKING read (T23): the receipt's row lock above makes a second approval wait, but under
+    MariaDB's REPEATABLE READ a plain read would still answer from the snapshot this request took before it got the lock, and miss the
+    approval the other request has just committed (proven on a real site: two approvals at the same moment made two sets of D-075 drafts,
+    t23_two_approvals_at_once_make_one_set). A locking read sees the latest committed row. On MariaDB with snapshot isolation (11.6 and later)
+    the same read fails as a conflict instead: that also means another approval was committed meanwhile, so it is refused the same way."""
+    try:
+        return bool(frappe.db.sql("""select name from `tabPARIS Audit Log` where reference_name = %s and reference_doctype = 'Purchase Receipt'
+                                     and event = %s limit 1 for update""", (receipt, APPROVED_EVENT)))
+    except frappe.QueryDeadlockError:
+        frappe.throw(_("[SZC_DONE] {0}: this split was approved at the same moment by another request; open it again.").format(receipt),
+                     frappe.ValidationError, title=_("PARIS"))
+
+
 @frappe.whitelist(methods=["POST"])
 def approve_split(purchase_receipt, plan_hash, note=None):
     """The owner approves the split he saw (plan_hash): one D-075 DRAFT transfer per branch. Nothing moves here. Refused with [NOT_AVAILABLE]
@@ -447,7 +461,7 @@ def approve_split(purchase_receipt, plan_hash, note=None):
     pr, plan, window = _split(purchase_receipt)
     if pr.docstatus != 1:
         frappe.throw(_("[SZC_BAD_RECEIPT] {0}: only a submitted receipt (its stock is in) is split.").format(pr.name), frappe.ValidationError, title=_("PARIS"))
-    done = bool(frappe.db.exists("PARIS Audit Log", {"event": APPROVED_EVENT, "reference_doctype": "Purchase Receipt", "reference_name": pr.name}))
+    done = _approved_already(pr.name)
     free = {}
     for t in plan["transfers"]:
         for it in t["items"]:

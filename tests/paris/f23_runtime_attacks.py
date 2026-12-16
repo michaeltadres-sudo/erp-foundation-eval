@@ -882,6 +882,8 @@ def t23(Z, OW, rules, X):
         return (len(oks) == 1 and t23_approvals(PRC) == 1 and len(dc) == len(spc["plan"]["transfers"]) and t23_rows(dc) == t23_planned(spc["plan"]),
                 f"results {res2} drafts {len(dc)} approvals {t23_approvals(PRC)}")
     check("t23_two_approvals_at_once_make_one_set", one_set)
+    # added after the red run 49908504807 (a new check, nothing weakened): the request that loses the race gets the clean [SZC_DONE], not a 500
+    check("t23_concurrent_loser_refused_cleanly", lambda: (sum(1 for x in res2 if x and x[0] == "refused" and "SZC_DONE" in x[1]) == 1, str(res2)))
 
     # ---------------------------------------------------------------- an allowed approver other than the owner: the chain-wide stock grant holder
     PRD = t23_receipt(X["sup"], W1, [(I["SBLK"], 9), (I["LBLK"], 10)], X["season"])
