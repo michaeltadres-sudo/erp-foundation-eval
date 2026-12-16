@@ -58,8 +58,25 @@ def _monitor_conn(host):
     user, pw = cstr(frappe.conf.get("paris_replica_monitor_user")), cstr(frappe.conf.get("paris_replica_monitor_password"))
     if not (host and user and pw):
         raise RuntimeError("no standby address or monitoring login in the site config")
+    # B6 / RB4 F8: over TLS, the server certificate verified with the CA of the application's own database link (db_ssl_ca); the servers refuse plain logins
     return pymysql.connect(host=host, port=cint(frappe.conf.get("db_port") or 3306), user=user, password=pw, autocommit=True, connect_timeout=3, read_timeout=5,
-                           write_timeout=5, cursorclass=pymysql.cursors.DictCursor)
+                           write_timeout=5, cursorclass=pymysql.cursors.DictCursor, ssl=R.client_tls(cstr(frappe.conf.get("db_ssl_ca")) or None)[0])
+
+
+def watchdog_age():
+    """B6 / RB4 F2: seconds since the main server's watchdog last wrote its heartbeat row (paris_ha.watchdog, written only while that server is writable, not
+    binary-logged), read with the monitoring login. None = no row or not readable: the monitor reports `watchdog_silent` (the owner is alerted)."""
+    try:
+        conn = _monitor_conn(cstr(frappe.conf.get("db_host")) or "127.0.0.1")
+        try:
+            with conn.cursor() as c:
+                c.execute("SELECT TIMESTAMPDIFF(SECOND, ts, NOW(6)) AS age FROM paris_ha.watchdog ORDER BY ts DESC LIMIT 1")
+                row = c.fetchone()
+        finally:
+            conn.close()
+        return None if not row or row.get("age") is None else max(0, cint(row["age"]))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _cache_get(k):
@@ -76,9 +93,12 @@ def primary_status():
     try:
         v = frappe.db.sql("select @@rpl_semi_sync_master_enabled, @@rpl_semi_sync_master_wait_point, @@rpl_semi_sync_master_timeout, @@read_only")[0]
         st = {r[0].lower(): cstr(r[1]) for r in frappe.db.sql("show global status like 'Rpl_semi_sync_master_%'")}
-        return {"reachable": True, "semi_enabled": bool(cint(v[0])), "wait_point": cstr(v[1]).upper(), "timeout_ms": cint(v[2]), "read_only": bool(cint(v[3])),
-                "semi_status": st.get("rpl_semi_sync_master_status", "").upper() == "ON", "semi_clients": cint(st.get("rpl_semi_sync_master_clients")),
-                "no_tx": cint(st.get("rpl_semi_sync_master_no_tx")), "yes_tx": cint(st.get("rpl_semi_sync_master_yes_tx"))}
+        out = {"reachable": True, "semi_enabled": bool(cint(v[0])), "wait_point": cstr(v[1]).upper(), "timeout_ms": cint(v[2]), "read_only": bool(cint(v[3])),
+               "semi_status": st.get("rpl_semi_sync_master_status", "").upper() == "ON", "semi_clients": cint(st.get("rpl_semi_sync_master_clients")),
+               "no_tx": cint(st.get("rpl_semi_sync_master_no_tx")), "yes_tx": cint(st.get("rpl_semi_sync_master_yes_tx"))}
+        if cstr(frappe.conf.get("paris_replica_host")):          # a standby in use: the main server's watchdog must be alive (B6)
+            out["watchdog_age"] = watchdog_age()
+        return out
     except Exception as exc:  # noqa: BLE001
         return {"reachable": False, "error": safe(exc, 200)}
 

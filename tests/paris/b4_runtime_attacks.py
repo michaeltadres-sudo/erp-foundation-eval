@@ -98,9 +98,12 @@ def host(node):
 ROOT = (frappe.conf.get("paris_backup_drill_db_root_user") or "root", frappe.conf.get("paris_backup_drill_db_root_password") or "admin")          # read once: also used from a thread
 
 
+CA = [frappe.conf.get("db_ssl_ca")]          # B6: kept here (not read from frappe.conf) because root() also runs in a thread; refreshed by reconnect()
+
+
 def tls():
     """B6: once compose-up has set db_ssl_ca (the test stack's CA) every test login uses TLS with the server certificate verified (the servers then refuse plain logins)."""
-    ca = frappe.conf.get("db_ssl_ca")
+    ca = CA[0]
     return {"ca": ca, "check_hostname": True} if ca else None
 
 
@@ -142,6 +145,7 @@ def slave(node):
 def reconnect():
     """After point-app: re-read the site config (db_host, paris_replica_host, paris_binlog_db_host) and connect again."""
     frappe.local.conf = frappe._dict(frappe.get_site_config())
+    CA[0] = frappe.local.conf.get("db_ssl_ca")
     try:
         frappe.db.close()
     except Exception:  # noqa: BLE001
@@ -355,6 +359,7 @@ try:
         fh.write(SECRET + "\n")
     rc, out = ops("compose-up", 900)
     check("test_stack_second_database_server_witness_and_replication_built", rc == 0, out[-300:])
+    reconnect()          # B6: compose-up set db_ssl_ca and the servers now refuse plain logins: read the config again before any login
     root("db1", f"CREATE USER IF NOT EXISTS '{MON_USER}'@'%' IDENTIFIED BY '{MON_PW}'")
     root("db1", f"ALTER USER '{MON_USER}'@'%' IDENTIFIED BY '{MON_PW}'")
     root("db1", f"GRANT SLAVE MONITOR, BINLOG MONITOR, REPLICATION MASTER ADMIN ON *.* TO '{MON_USER}'@'%'")

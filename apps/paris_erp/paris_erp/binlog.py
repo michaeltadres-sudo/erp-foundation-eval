@@ -34,6 +34,7 @@ from frappe import _
 from frappe.utils import cint, cstr
 
 from paris_erp import backup as B, backup_logic as L, binlog_logic as BL, clock
+from paris_erp.replica_logic import client_tls
 
 SEG = "PARIS Binlog Segment"
 DRILL_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Payment Entry", "Journal Entry", "Stock Entry", "GL Entry", "Stock Ledger Entry", "Customer", "Item", "ToDo")
@@ -77,7 +78,9 @@ def connect(root=False, db=None):
     if not pw:
         raise RuntimeError("no database login is configured for the binary log (bench-only site config)")
     host, port = _host()
-    return pymysql.connect(host=host, port=port, user=user, password=pw, database=db, charset="utf8mb4", autocommit=True, connect_timeout=15)
+    # B6 / RB3 m1: TLS, the server certificate verified with the application's database CA (db_ssl_ca) when one is set
+    return pymysql.connect(host=host, port=port, user=user, password=pw, database=db, charset="utf8mb4", autocommit=True, connect_timeout=15,
+                           ssl=client_tls(cstr(frappe.conf.get("db_ssl_ca")) or None)[0])
 
 
 def defaults_file(tmp, root=False):
@@ -87,7 +90,7 @@ def defaults_file(tmp, root=False):
     path = os.path.join(tmp, f"my-{secrets.token_hex(4)}.cnf")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
-        fh.write(f"[client]\nhost={host}\nport={port}\nuser={user}\npassword={pw}\n")
+        fh.write(f"[client]\nhost={host}\nport={port}\nuser={user}\npassword={pw}\n" + client_tls(cstr(frappe.conf.get("db_ssl_ca")) or None)[1])  # B6: TLS
     return path
 
 
