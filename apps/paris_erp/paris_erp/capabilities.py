@@ -28,6 +28,12 @@ CAPABILITIES = {
     "IMP-RUN": "run the data import wizard: upload, map, preview, dry run, commit (setup mode only, D-032 (5))",
     "IMP-REVERSE": "reverse a committed data import before go-live",
     "IMP-PRESET": "save a data import column mapping as a reusable preset",
+    "BKP-VIEW": "read the backup status card",
+    "BKP-SETTINGS": "change the backup settings (time, retention, target, keys)",
+    "BKP-DOWNLOAD": "download an (encrypted) backup",
+    "BKP-RESTORE": "point-in-time restore of the data into a NEW site (B3, D-104); never over the live one",
+    "BKP-REPLICA": "change the standby server settings: policy strict / degrade, lag alert, wait time (B4, D-105/D-107)",
+    "BKP-SWITCHOVER": "ask for a switch-over to the standby server or back (B4, D-105); the promotion itself also needs the owner's switch-over code at the witness",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",

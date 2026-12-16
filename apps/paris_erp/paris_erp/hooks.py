@@ -914,3 +914,25 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
 doctype_js['Sales Invoice'] = 'public/js/sales_invoice_discount.js'
 _cur = doc_events.setdefault('Sales Invoice', {}).get('before_submit')
 doc_events['Sales Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.discounts.desk_before_submit']
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+_cur = doc_events.setdefault('Sales Invoice', {}).get('before_submit')
+doc_events['Sales Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.replica.guard_sale']
+_cur = doc_events.setdefault('POS Invoice', {}).get('before_submit')
+doc_events['POS Invoice']['before_submit'] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ['paris_erp.replica.guard_sale']
+scheduler_events.setdefault('cron', {}).setdefault('*/15 * * * *', []).append('paris_erp.backup.scheduled')
+scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.binlog.every_minute')
+scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.filesync.every_minute')
+scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.replica.every_minute')
+scheduler_events.setdefault('cron', {}).setdefault('* * * * *', []).append('paris_erp.alert_mail.every_minute')
+permission_query_conditions['PARIS Backup Settings'] = 'paris_erp.backup.query_conditions'
+permission_query_conditions['PARIS Backup Run'] = 'paris_erp.backup.query_conditions'
+permission_query_conditions['PARIS Binlog Segment'] = 'paris_erp.backup.query_conditions'
+permission_query_conditions['PARIS File Segment'] = 'paris_erp.backup.query_conditions'
+permission_query_conditions['PARIS Protection Gap'] = 'paris_erp.backup.query_conditions'
+permission_query_conditions['PARIS Alert Heartbeat'] = 'paris_erp.backup.query_conditions'
+has_permission['PARIS Backup Settings'] = 'paris_erp.backup.has_permission'
+has_permission['PARIS Backup Run'] = 'paris_erp.backup.has_permission'
+has_permission['PARIS Binlog Segment'] = 'paris_erp.backup.has_permission'
+has_permission['PARIS File Segment'] = 'paris_erp.backup.has_permission'
+has_permission['PARIS Protection Gap'] = 'paris_erp.backup.has_permission'
+has_permission['PARIS Alert Heartbeat'] = 'paris_erp.backup.has_permission'

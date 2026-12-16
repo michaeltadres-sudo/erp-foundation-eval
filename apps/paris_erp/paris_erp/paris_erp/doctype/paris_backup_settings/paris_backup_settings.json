@@ -1,0 +1,335 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "run_time",
+  "keep_daily",
+  "keep_weekly",
+  "keep_monthly",
+  "target_type",
+  "target_path",
+  "drive_folder_id",
+  "owner_public_key",
+  "drill_enabled",
+  "drill_public_key",
+  "last_attempt_date",
+  "last_changed_by",
+  "interval_hours",
+  "after_last_shift",
+  "intraday_hours",
+  "target2_type",
+  "target2_path",
+  "s3_endpoint",
+  "s3_bucket",
+  "s3_region",
+  "s3_prefix",
+  "keep2_daily",
+  "keep2_weekly",
+  "keep2_monthly",
+  "quota2_gb",
+  "last_attempt_at",
+  "last_shift_backup_for",
+  "pitr_section",
+  "binlog_enabled",
+  "binlog_ship_minutes",
+  "binlog_keep_days",
+  "files_sync_minutes",
+  "replica_section",
+  "replica_enabled",
+  "replica_policy",
+  "replica_lag_alert_seconds",
+  "replica_slow_ms",
+  "alert_section",
+  "alert_email_enabled",
+  "alert_email_to",
+  "alert_email_from",
+  "alert_smtp_host",
+  "alert_smtp_port",
+  "alert_smtp_user",
+  "alert_smtp_starttls"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Daily backup enabled",
+   "default": "0"
+  },
+  {
+   "fieldname": "run_time",
+   "fieldtype": "Data",
+   "label": "Backup time (Cairo, HH:MM)",
+   "default": "02:00"
+  },
+  {
+   "fieldname": "keep_daily",
+   "fieldtype": "Int",
+   "label": "Keep daily",
+   "default": "14"
+  },
+  {
+   "fieldname": "keep_weekly",
+   "fieldtype": "Int",
+   "label": "Keep weekly",
+   "default": "8"
+  },
+  {
+   "fieldname": "keep_monthly",
+   "fieldtype": "Int",
+   "label": "Keep monthly",
+   "default": "12"
+  },
+  {
+   "fieldname": "target_type",
+   "fieldtype": "Select",
+   "label": "Storage target",
+   "options": "Local\nGoogle Drive",
+   "default": "Local"
+  },
+  {
+   "fieldname": "target_path",
+   "fieldtype": "Data",
+   "label": "Local folder (server)"
+  },
+  {
+   "fieldname": "drive_folder_id",
+   "fieldtype": "Data",
+   "label": "Google Drive folder id"
+  },
+  {
+   "fieldname": "owner_public_key",
+   "fieldtype": "Small Text",
+   "label": "Owner public key (the private key is held by the owner only)"
+  },
+  {
+   "fieldname": "drill_enabled",
+   "fieldtype": "Check",
+   "label": "Monthly restore drill",
+   "default": "1"
+  },
+  {
+   "fieldname": "drill_public_key",
+   "fieldtype": "Small Text",
+   "label": "Drill public key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_attempt_date",
+   "fieldtype": "Date",
+   "label": "Last attempt date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_changed_by",
+   "fieldtype": "Data",
+   "label": "Last changed by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "interval_hours",
+   "fieldtype": "Int",
+   "label": "Full backup every (hours)",
+   "default": "6"
+  },
+  {
+   "fieldname": "after_last_shift",
+   "fieldtype": "Check",
+   "label": "Also one backup after the last shift of all branches closes",
+   "default": "1"
+  },
+  {
+   "fieldname": "intraday_hours",
+   "fieldtype": "Int",
+   "label": "Keep every backup of the last (hours)",
+   "default": "48"
+  },
+  {
+   "fieldname": "target2_type",
+   "fieldtype": "Select",
+   "label": "Second location",
+   "default": "None",
+   "options": "None\nLocal\nS3"
+  },
+  {
+   "fieldname": "target2_path",
+   "fieldtype": "Data",
+   "label": "Second location folder (Local)"
+  },
+  {
+   "fieldname": "s3_endpoint",
+   "fieldtype": "Data",
+   "label": "S3 endpoint (https://...)"
+  },
+  {
+   "fieldname": "s3_bucket",
+   "fieldtype": "Data",
+   "label": "S3 bucket"
+  },
+  {
+   "fieldname": "s3_region",
+   "fieldtype": "Data",
+   "label": "S3 region"
+  },
+  {
+   "fieldname": "s3_prefix",
+   "fieldtype": "Data",
+   "label": "S3 folder prefix"
+  },
+  {
+   "fieldname": "keep2_daily",
+   "fieldtype": "Int",
+   "label": "Second location: keep daily",
+   "default": "7"
+  },
+  {
+   "fieldname": "keep2_weekly",
+   "fieldtype": "Int",
+   "label": "Second location: keep weekly",
+   "default": "4"
+  },
+  {
+   "fieldname": "keep2_monthly",
+   "fieldtype": "Int",
+   "label": "Second location: keep monthly",
+   "default": "6"
+  },
+  {
+   "fieldname": "quota2_gb",
+   "fieldtype": "Float",
+   "label": "Second location: quota (GB)",
+   "default": "8"
+  },
+  {
+   "fieldname": "last_attempt_at",
+   "fieldtype": "Datetime",
+   "label": "Last scheduled attempt",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_shift_backup_for",
+   "fieldtype": "Datetime",
+   "label": "Last shift close already backed up",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pitr_section",
+   "fieldtype": "Section Break",
+   "label": "Point-in-time recovery (B3, D-104 / D-106)"
+  },
+  {
+   "fieldname": "binlog_enabled",
+   "fieldtype": "Check",
+   "label": "Ship the database's binary log (point-in-time recovery)",
+   "default": "0"
+  },
+  {
+   "fieldname": "binlog_ship_minutes",
+   "fieldtype": "Int",
+   "label": "Close and ship the binary log every (minutes, 1-15)",
+   "default": "1"
+  },
+  {
+   "fieldname": "binlog_keep_days",
+   "fieldtype": "Int",
+   "label": "Point-in-time window (days, extended back to a full backup)",
+   "default": "14"
+  },
+  {
+   "fieldname": "files_sync_minutes",
+   "fieldtype": "Int",
+   "label": "Sync new attachments (receipt photos) every (minutes, 1-5; H2)",
+   "default": "1"
+  },
+  {
+   "fieldname": "replica_section",
+   "fieldtype": "Section Break",
+   "label": "Standby server (B4, D-105/D-106/D-107)"
+  },
+  {
+   "fieldname": "replica_enabled",
+   "fieldtype": "Check",
+   "label": "Standby server is in use (monitor it and apply the policy at every sale)",
+   "default": "0"
+  },
+  {
+   "fieldname": "replica_policy",
+   "fieldtype": "Select",
+   "label": "When the standby is down or slow",
+   "options": "degrade\nstrict",
+   "default": "degrade",
+   "description": "degrade (D-107 default): keep selling, alert the owner at once, mark the period 'not protected'. strict: stop selling until the standby is back."
+  },
+  {
+   "fieldname": "replica_lag_alert_seconds",
+   "fieldtype": "Int",
+   "label": "Alert when the standby is behind by more than (seconds)",
+   "default": "60"
+  },
+  {
+   "fieldname": "replica_slow_ms",
+   "fieldtype": "Int",
+   "label": "degrade: wait for the standby at most (milliseconds) per sale",
+   "default": "2000"
+  },
+  {
+   "fieldname": "alert_section",
+   "fieldtype": "Section Break",
+   "label": "Alert e-mail to the owner (B6, R5-03)",
+   "description": "OFF by default. Changed only by the owner (with his code) through paris_erp.alert_mail.save_alert_settings; the SMTP password is kept in the encrypted password store (paris_erp.alert_mail.save_alert_password), never here."
+  },
+  {
+   "fieldname": "alert_email_enabled",
+   "fieldtype": "Check",
+   "label": "Send the owner's alerts by e-mail",
+   "default": "0"
+  },
+  {
+   "fieldname": "alert_email_to",
+   "fieldtype": "Data",
+   "label": "Send to (1 to 3 addresses, comma separated)"
+  },
+  {
+   "fieldname": "alert_email_from",
+   "fieldtype": "Data",
+   "label": "Sender address"
+  },
+  {
+   "fieldname": "alert_smtp_host",
+   "fieldtype": "Data",
+   "label": "SMTP server"
+  },
+  {
+   "fieldname": "alert_smtp_port",
+   "fieldtype": "Int",
+   "label": "SMTP port",
+   "default": "587"
+  },
+  {
+   "fieldname": "alert_smtp_user",
+   "fieldtype": "Data",
+   "label": "SMTP login"
+  },
+  {
+   "fieldname": "alert_smtp_starttls",
+   "fieldtype": "Check",
+   "label": "STARTTLS required (a login is only sent encrypted)",
+   "default": "1"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Backup Settings",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "description": "D-087 (B1): owner-only; written by paris_erp.backup only. No desk role has any permission: the has_permission hook admits the designated owner (and Administrator held by him)."
+}

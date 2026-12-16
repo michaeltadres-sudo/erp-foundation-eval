@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "autoname": "Prompt",
+ "naming_rule": "Set by user",
+ "creation": "2026-12-16 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "B6 (R5-03): the application's heartbeat for the outside monitor (scripts/paris_alert_monitor.py). One row 'app'; beat_ts = UNIX time of the last beat. Owner-only; written by paris_erp.alert_mail only.",
+ "field_order": [
+  "beat_ts"
+ ],
+ "fields": [
+  {
+   "fieldname": "beat_ts",
+   "fieldtype": "Int",
+   "label": "Last beat (UNIX time, database clock)",
+   "in_list_view": 1
+  }
+ ],
+ "issingle": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Alert Heartbeat",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}
