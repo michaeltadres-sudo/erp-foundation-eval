@@ -555,9 +555,15 @@ def _company_account(acc, company):
 
 
 def _sender_employee(user, company):
-    """The sender's own employee record in the handover's company (active, linked to his user); none, or more than one: not booked."""
-    rows = frappe.get_all("Employee", filters={"user_id": user, "status": "Active", "company": company}, pluck="name", limit=2)
-    return rows[0] if len(rows) == 1 else None
+    """The sender's own employee record in the handover's company (Active): linked by its User field, or by its company email = his email.
+    The email is the way for staff on a sales screen: ERPNext gives the Employee role to a user linked by the User field, and D-032 (the
+    allow-list of roles on a POS Profile) refuses that role there (proven in X25's run 49717929954). None, or more than one record: not
+    booked (never charged to a guessed person)."""
+    email = frappe.db.get_value("User", user, "email") or user
+    found = set()
+    for field, value in (("user_id", user), ("company_email", email)):
+        found |= set(frappe.get_all("Employee", filters={field: value, "status": "Active", "company": company}, pluck="name", limit=3))
+    return found.pop() if len(found) == 1 else None
 
 
 def _book(doc, diff):
@@ -572,7 +578,7 @@ def _book(doc, diff):
     emp = _sender_employee(doc.from_user, doc.company) if kind == "shortage" else None
     why = H.why_not_booked(diff, short, emp, over)
     if why:
-        detail = {"no_employee": f"no single active employee record of {doc.from_user} in {doc.company}",
+        detail = {"no_employee": f"no single active employee record of {doc.from_user} in {doc.company} (its User or company email)",
                   "no_shortage_account": f"the owner has not set the staff shortage account for {doc.company}",
                   "no_cash_over_account": f"the owner has not set the cash over account for {doc.company}"}.get(why, why)
         doc.difference_status, doc.difference_note = H.UNBOOKED, f"{why}: {detail}"[:500]

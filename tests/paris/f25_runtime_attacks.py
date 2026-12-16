@@ -510,10 +510,12 @@ def je_lines(je):
     return doc.docstatus, doc.company, {(a.account, round(flt(a.debit), 2), round(flt(a.credit), 2), a.party_type or None, a.party or None) for a in doc.accounts}
 
 
-def make_employee(key, user):
+def make_employee(key, user=None, email=None):
+    """D-032 (found in run 49717929954): ERPNext gives the Employee role to a user linked by the User field, which the allow-list of a sales
+    screen refuses; staff on a POS Profile are linked by the employee's company email instead (user= only for staff off the sales screens)."""
     gender = frappe.get_all("Gender", pluck="name", limit=1)
     e = frappe.get_doc({"doctype": "Employee", "first_name": f"TEST X25 {key} {TAG}", "gender": gender[0] if gender else "Male", "date_of_birth": "1990-01-01",
-                        "date_of_joining": "2020-01-01", "company": COMPANY, "status": "Active", "user_id": user})
+                        "date_of_joining": "2020-01-01", "company": COMPANY, "status": "Active", "user_id": user, "company_email": email})
     e.insert(ignore_permissions=True)
     return e.name
 
@@ -540,7 +542,10 @@ def _x25(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS):
     try:
         had = {f: frappe.db.get_single_value("PARIS Settings", f) for f in X25_SETTINGS}       # inside: a missing field fails this block only
         SHORT, OVER, EXP = x25_accounts()
-        EMP_A = make_employee("mgr_a", U["mgr_a"])
+        frappe.db.commit()
+        check("x25_d032_employee_user_link_refused_for_a_sales_screen_user", lambda: refused(lambda: make_employee("mgr_a_user", user=U["mgr_a"]), "CASHIER_ROLES"))
+        frappe.db.rollback()
+        EMP_A = make_employee("mgr_a", email=U["mgr_a"])
         for f, v in zip(X25_SETTINGS, (SHORT, OVER, EXP)):
             frappe.db.set_single_value("PARIS Settings", f, v, update_modified=False)      # the owner's setup, for this run (restored below)
         frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
@@ -693,7 +698,7 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     # booking it later, once the employee record exists (HO-BOOK: an accountant by default, his branches)
     check("x25_book_without_employee_still_not_booked", lambda: raises(lambda: as_user(U["acc"], lambda: CH.book_difference(HN)), "NOT_BOOKED"))
     frappe.db.rollback()
-    EMP_A2 = make_employee("mgr_a2", U["mgr_a2"])
+    EMP_A2 = make_employee("mgr_a2", email=U["mgr_a2"])
     frappe.db.commit()
     check("x25_other_branch_manager_cannot_book", lambda: refused(lambda: as_user(U["mgr_b"], lambda: CH.book_difference(HN))))
     check("x25_cashier_cannot_book", lambda: refused(lambda: as_user(U["cashier"], lambda: CH.book_difference(HN))))
@@ -708,12 +713,25 @@ def _x25_main(U, CH, audit_log, OW, OWNER, wb, CASH, TREAS, SHORT, OVER, EXP, EM
     check("x25_branch_cash_equals_counted_cash_after_later_booking", lambda: (abs((cash3 - bal(CASH)) - 300) < 0.01, f"{cash3}->{bal(CASH)}"))
     check("x25_f17_no_longer_lists_it", lambda: HN not in f17(U["acc"]))
     check("x25_f16_sees_the_later_booking", lambda: EMP_A2 in f16(U["acc"]))
+    # a sender off the sales screens, linked by the employee's User field (an accountant)
+    EMP_ACC = make_employee("acc", user=U["acc"])
+    frappe.db.commit()
+    HU = send(U["acc"], amount=100, to_user=U["accu"], note=f"TEST X25 {TAG} accountant sender")["name"]
+    confirm(U["accu"], HU, 90)
+    check("x25_accountant_sender_linked_by_user_booked", lambda: (get(HU, "difference_status") == "Booked to Employee" and get(HU, "difference_employee") == EMP_ACC,
+                                                                 f"{get(HU, 'difference_status')} {get(HU, 'difference_note')}"))
+    # two employee records for one sender: never charged to a guessed person
+    make_employee("mgr_b one", email=U["mgr_b"])
+    make_employee("mgr_b two", email=U["mgr_b"])
+    frappe.db.commit()
     # an unbooked shortage the owner waives straight from the branch cash
     HN2 = send(U["mgr_b"], branch=wb, amount=200, to_user=U["accu"], note=f"TEST X25 {TAG} unbooked 2")["name"]
     confirm(U["accu"], HN2, 150)
     frappe.db.commit()
     CASHB = get(HN2, "from_account")
     cash_b = bal(CASHB)
+    check("x25_two_employee_records_left_not_booked", lambda: (get(HN2, "difference_status") == "Not Booked" and "no_employee" in (get(HN2, "difference_note") or ""),
+                                                               get(HN2, "difference_note")))
     check("x25_second_unbooked_listed", lambda: get(HN2, "difference_status") == "Not Booked" and HN2 in f17(U["acc"]))
     exp3 = bal(EXP)
     waive(OWNER, HN2, f"TEST X25 {TAG} the owner books it as an expense")
