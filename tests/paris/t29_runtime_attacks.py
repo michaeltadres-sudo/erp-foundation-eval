@@ -9,7 +9,8 @@ document's OWN approve method as the person who tapped (approvals._run), so four
 Method, per source, over REAL HTTP (as f29g / f25g: POST /api/method/login with the test user's password to the site's own gunicorn, then
 POST /api/method/paris_erp.approvals.decide as a browser would; every before_request / route guard / has_permission of the real path runs):
 - two delegates D1 and D2 with the SAME roles and the SAME owner's grants (APR-VIEW, APR-DECIDE and the source's own approve right where it has
-  one), both branch managers of branch A (listed on a TEST POS Profile of A);
+  one): two branch managers of branch A (listed on a TEST POS Profile of A; Accounts Manager too, to read the chain's refunds), or, for the
+  purchase orders, two office buyers (Purchase Manager, Accounts Manager: D-057 RA-15 never gives a branch manager Purchase Manager);
 - D1 creates the item himself (the inbox's own "who asked" field of that source names him);
 - positive control first: the item is listed in D1's inbox over HTTP with its approve button (so a refusal is not the inbox hiding it);
 - delegate_cannot_approve_his_own_<source>: D1 approves it through the inbox: refused with the source's own four-eyes refusal;
@@ -256,19 +257,19 @@ class Ctx:
     pass
 
 
-def make_refund(C):
+def make_refund(C, me):
     from paris_erp.pos_guard import cashier_api
     si = draft_invoice(C.cust, C.wa)
     with cashier_api():
         d = frappe.get_doc({"doctype": "PARIS Return Approval", "status": "Pending", "original_invoice": si, "receiving_branch": C.wa,
-                            "receiving_pos_profile": C.pa, "reason": f"TEST T29 refund {TAG}", "requested_by": C.d1,
+                            "receiving_pos_profile": C.pa, "reason": f"TEST T29 refund {TAG}", "requested_by": me,
                             "requested_on": now_datetime(), "amount": 321.5, "qty": 1, "lines": "[]", "company": COMPANY})
         d.flags.ignore_links = d.flags.ignore_mandatory = d.flags.ignore_permissions = True
         d.insert()
     return d.name
 
 
-def make_cash_move(C):
+def make_cash_move(C, me):
     """D1 opens his own shift on the TEST profile of branch A and takes 700 out through the cashier API (above the profile's 503 cap):
     a real cash move waiting for a manager's approval, created by D1."""
     from paris_erp.api import pos as P
@@ -277,17 +278,17 @@ def make_cash_move(C):
     frappe.get_doc({"doctype": "PARIS Cash Move Reason", "reason_name": reason, "company": COMPANY, "account": acc, "direction": "Out",
                     "enabled": 1}).insert(ignore_permissions=True)
     op = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": frappe.utils.nowdate(),
-                         "company": COMPANY, "pos_profile": C.pa, "user": C.d1, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 2000}]})
+                         "company": COMPANY, "pos_profile": C.pa, "user": me, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 2000}]})
     op.insert(ignore_permissions=True)
     op.submit()
     fresh()
-    r = as_user(C.d1, lambda: P.cash_move(C.pa, "out", 700, reason, f"TEST T29 cash move {TAG}"))
+    r = as_user(me, lambda: P.cash_move(C.pa, "out", 700, reason, f"TEST T29 cash move {TAG}"))
     if r.get("status") != "pending_approval":
         raise RuntimeError(f"the cash move does not wait for approval: {r}")
     return r["cash_move"]
 
 
-def make_expense(C):
+def make_expense(C, me):
     from paris_erp import clock
     from paris_erp import expenses as X
     acc = make_account("Expense", expense_group())
@@ -300,16 +301,16 @@ def make_expense(C):
         return c.name
     category = as_user(C.owner, cat)
     fresh()
-    receipt = upload(C.d1)
+    receipt = upload(me)
     fresh()
-    r = as_user(C.d1, lambda: X.record(branch=C.wa, category=category, amount=250, receipt=receipt, expense_date=str(clock.today()),
+    r = as_user(me, lambda: X.record(branch=C.wa, category=category, amount=250, receipt=receipt, expense_date=str(clock.today()),
                                        cash_account=C.cash, note=f"TEST T29 expense {TAG}"))
     if r.get("status") != "Pending Approval":
         raise RuntimeError(f"the expense does not wait for approval: {r}")
     return r["name"]
 
 
-def make_purchase_order(C):
+def make_purchase_order(C, me):
     from paris_erp import auto_po as AP
     sup = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST T29 supplier {TAG}", "supplier_group": first("Supplier Group", {"is_group": 0})})
     sup.insert(ignore_permissions=True)
@@ -327,18 +328,18 @@ def make_purchase_order(C):
             po.insert()
         finally:
             AP._SANCTIONED.discard(id(po))
-    as_user(C.d1, ins)
+    as_user(me, ins)
     return po.name
 
 
-def make_discount(C):
+def make_discount(C, me):
     from paris_erp import discounts as DS
     item = make_item("DISC")
     summary = {"lines": [{"item_code": item, "qty": 1, "price": 100, "line_discount_per_piece": 18, "invoice_discount_per_piece": 0, "net_price": 82,
                           "below_floor": 0}], "gross": 100, "total_discount": 18, "net": 82, "invoice_discount": 0, "over_cap": [],
                "below_floor_lines": [], "pos_profile": C.pa}
     d = frappe.get_doc({"doctype": "PARIS Discount Approval", "status": "Pending", "method": "Request", "pos_profile": C.pa, "branch": C.wa,
-                        "company": COMPANY, "requested_by": C.d1, "requested_on": now_datetime(), "reason": f"TEST T29 discount ask {TAG}",
+                        "company": COMPANY, "requested_by": me, "requested_on": now_datetime(), "reason": f"TEST T29 discount ask {TAG}",
                         "discount_total": 18, "discount_percent": 18, "summary": json.dumps(summary)})
     d.flags.ignore_permissions = d.flags.ignore_links = True
     with DS._writing():         # the discount actions' own writing context (the TEST row of a cashier's ask; F37's request flow needs a sale)
@@ -352,22 +353,27 @@ def st(doctype, fields):
     return get
 
 
-# key: (make, state, waiting state, approved by D2?, the source's own four-eyes refusal, owner's grants the source itself needs)
+# key: (make(C, creator), state, waiting state, approved by the other delegate?, the source's own four-eyes refusal, owner's grants the source itself needs)
 SPEC = {
-    "refund": (make_refund, st("PARIS Return Approval", ("status", "decided_by")), lambda s, C: s == ("Pending", None),
-               lambda s, C: s == ("Approved", C.d2), r"cannot approve your own request", ()),
-    "cash_move": (make_cash_move, st("PARIS Cash Move", ("approval_status", "docstatus", "approved_by")), lambda s, C: s == ("Pending", 0, None),
-                  lambda s, C: s == ("Approved", 1, C.d2), r"cannot approve your own cash move", ()),
-    "expense": (make_expense, st("PARIS Branch Expense", ("status", "approved_by", "journal_entry")), lambda s, C: s == ("Pending Approval", None, None),
-                lambda s, C: s[0] == "Posted" and s[1] == C.d2 and bool(s[2]), r"FOUR_EYES", ("EXP-APPROVE",)),
-    "purchase_order": (make_purchase_order, st("Purchase Order", ("docstatus", "modified_by")), lambda s, C: s[0] == 0,
-                       lambda s, C: s == (1, C.d2), r"FOUR_EYES|APPROVAL_SELF|own|himself", ("APO-APPROVE",)),
-    "discount": (make_discount, st("PARIS Discount Approval", ("status", "decided_by")), lambda s, C: s == ("Pending", None),
-                 lambda s, C: s == ("Approved", C.d2), r"APPROVAL_SELF", ()),
+    "refund": (make_refund, st("PARIS Return Approval", ("status", "decided_by")), lambda s: s == ("Pending", None),
+               lambda s, o: s == ("Approved", o), r"cannot approve your own request", ()),
+    "cash_move": (make_cash_move, st("PARIS Cash Move", ("approval_status", "docstatus", "approved_by")), lambda s: s == ("Pending", 0, None),
+                  lambda s, o: s == ("Approved", 1, o), r"cannot approve your own cash move", ()),
+    "expense": (make_expense, st("PARIS Branch Expense", ("status", "approved_by", "journal_entry")), lambda s: s == ("Pending Approval", None, None),
+                lambda s, o: s[0] == "Posted" and s[1] == o and bool(s[2]), r"FOUR_EYES", ("EXP-APPROVE",)),
+    "purchase_order": (make_purchase_order, st("Purchase Order", ("docstatus", "modified_by")), lambda s: s[0] == 0,
+                       lambda s, o: s == (1, o), r"FOUR_EYES|APPROVAL_SELF|own|himself", ("APO-APPROVE",)),
+    "discount": (make_discount, st("PARIS Discount Approval", ("status", "decided_by")), lambda s: s == ("Pending", None),
+                 lambda s, o: s == ("Approved", o), r"APPROVAL_SELF", ()),
 }
 
 
-def four_eyes(key, C, W1, W2):
+# who makes and decides the items of a source: two branch managers of A (refund, cash move, expense, discount), or two office buyers for the
+# purchase orders (D-057 RA-15: a branch manager never holds Purchase Manager); each pair has the same roles and the same grants
+PAIR = {"purchase_order": "buyers"}
+
+
+def four_eyes(key, C):
     from paris_erp import approvals as A
     from paris_erp import approvals_logic as L
     src = L.by_key().get(key)
@@ -376,31 +382,32 @@ def four_eyes(key, C, W1, W2):
               f"these checks run once the branches are merged")
         return
     make, state, waiting, approved, own_code, grants = SPEC[key]
+    me, other, W1, W2 = C.pairs[PAIR.get(key, "managers")]
     try:
         for g in grants:
-            for d in (C.d1, C.d2):
+            for d in (me, other):
                 owner_rule(C.owner, d, g)
-        name = make(C)
+        name = make(C, me)
         fresh()
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _out(f"setup_{key}", False, "the source is installed but its TEST item could not be made: " + _err(e))
         return
     by = frappe.db.get_value(src.doctype, name, src.by)
-    check(f"setup_{key}_made_by_delegate_one", lambda: (by == C.d1 and waiting(state(name), C), f"{name} by={by} state={state(name)}"))
+    check(f"setup_{key}_made_by_delegate_one", lambda: (by == me and waiting(state(name)), f"{name} by={by} state={state(name)}"))
     r, msg = W1.inbox()
     row = next((x for x in (msg.get("items") or []) if x.get("source") == key and x.get("name") == name), None)
     check(f"delegate_sees_his_own_{key}_in_the_inbox_positive_control",
-          lambda: (r.status_code == 200 and row is not None and row.get("can_approve") and row.get("by") == C.d1, f"{r.status_code} {row}"))
+          lambda: (r.status_code == 200 and row is not None and row.get("can_approve") and row.get("by") == me, f"{r.status_code} {row}"))
     r1 = W1.decide(key, name, "approve", "TEST T29 approving my own item")
     fresh()
     check(f"delegate_cannot_approve_his_own_{key}",
           lambda: (r1.status_code != 200 and re.search(own_code, r1.text or "") is not None
                    and not any(c in (r1.text or "") for c in ("NOT_FOUND", "NOT_ALLOWED", "NOT_WAITING", "BAD_PAYLOAD")), _short(r1)))
-    check(f"own_{key}_left_unchanged_after_the_refusal", lambda: (waiting(state(name), C) and not inbox_rows(name), f"{state(name)} inbox rows={inbox_rows(name)}"))
+    check(f"own_{key}_left_unchanged_after_the_refusal", lambda: (waiting(state(name)) and not inbox_rows(name), f"{state(name)} inbox rows={inbox_rows(name)}"))
     r2 = W2.decide(key, name, "approve", "TEST T29 four eyes: another person approves")
     fresh()
-    check(f"other_delegate_may_approve_{key}", lambda: (r2.status_code == 200 and approved(state(name), C) and len(inbox_rows(name)) == 1,
+    check(f"other_delegate_may_approve_{key}", lambda: (r2.status_code == 200 and approved(state(name), other) and len(inbox_rows(name)) == 1,
                                                         f"{_short(r2)[:160]} state={state(name)}"))
 
 
@@ -423,15 +430,17 @@ def run():
     C.cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST T29 C {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
                              "territory": base.territory}).insert(ignore_permissions=True).name
     C.cash = get_bank_cash_account("Cash", COMPANY).get("account")
-    # D1 and D2: the same roles (a branch manager of A who also reads the chain's refunds and purchase orders) and the same grants
-    roles = ["PARIS Branch Manager", "Accounts Manager", "Purchase Manager"]
-    C.d1, C.d2 = make_user("own", roles), make_user("other", roles)
+    # D1 and D2: two branch managers of A who also read the chain's refunds (Accounts Manager), with the same grants; B1 and B2: two office
+    # buyers (Purchase Manager, Accounts Manager) for the purchase orders, with the same grants
+    mgr_roles, buyer_roles = ["PARIS Branch Manager", "Accounts Manager"], ["Purchase Manager", "Accounts Manager"]
+    C.d1, C.d2 = make_user("own", mgr_roles), make_user("other", mgr_roles)
+    C.b1, C.b2 = make_user("buyown", buyer_roles), make_user("buyother", buyer_roles)
     C.pa = make_profile("A", C.wa, [C.d1, C.d2], C.cust, C.cash)
     fresh()
     C.owner = OW.owner_account() or "Administrator"
     _info(f"branch A={C.wa} profile {C.pa} owner={'designated before this run' if OW.owner_account() else 'none (Administrator)'}")
     check("setup_both_delegates_are_branch_managers_of_branch_a", lambda: (all(as_user(d, lambda d=d: B.manages_branch(C.wa, d)) for d in (C.d1, C.d2)), ""))
-    for d in (C.d1, C.d2):
+    for d in (C.d1, C.d2, C.b1, C.b2):
         for act in ("APR-VIEW", "APR-DECIDE"):
             owner_rule(C.owner, d, act)
     states = {s.key: ("installed" if A.present(s) else "not installed") for s in L.SOURCES if s.key in SOURCES}
@@ -442,14 +451,18 @@ def run():
     check("setup_real_http_server_reachable", lambda: (BASE is not None, f"base={BASE}"))
     if BASE is None:
         return
-    W1, W2 = Web(C.d1), Web(C.d2)
-    check("http_both_delegates_logged_in_positive_control", lambda: (W1.login == 200 and W2.login == 200 and W1.me() == C.d1 and W2.me() == C.d2,
-                                                                     f"login {W1.login}/{W2.login} {W1.login_text[:80]}"))
-    r, msg = W1.inbox()
-    check("http_delegate_one_is_a_granted_viewer_positive_control", lambda: (r.status_code == 200 and msg.get("viewer") == "granted", _short(r)[:160]))
+    C.pairs = {}
+    for pair, (one, two) in (("managers", (C.d1, C.d2)), ("buyers", (C.b1, C.b2))):
+        W1, W2 = Web(one), Web(two)
+        C.pairs[pair] = (one, two, W1, W2)
+        check(f"http_both_{pair}_logged_in_positive_control", lambda W1=W1, W2=W2, one=one, two=two: (
+            W1.login == 200 and W2.login == 200 and W1.me() == one and W2.me() == two, f"login {W1.login}/{W2.login} {W1.login_text[:80]}"))
+        r, msg = W1.inbox()
+        check(f"http_{pair}_are_granted_viewers_positive_control", lambda r=r, msg=msg: (r.status_code == 200 and msg.get("viewer") == "granted",
+                                                                                          _short(r)[:160]))
     for key in SOURCES:
         try:
-            four_eyes(key, C, W1, W2)
+            four_eyes(key, C)
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
             _out(f"script_completed_{key}", False, _err(e))
