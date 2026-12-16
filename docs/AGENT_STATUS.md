@@ -644,3 +644,97 @@ Not tested
   guarded), `limits.py` and `blind.py` (`SETTINGS_FIELDS +=` line), `install.py` (`LIMIT_DEFAULTS.update`), `paris_settings.json` (three
   fields + section before `limit_change_reason`, `modified` bumped), `paris_settings.py` (one more validate call),
   `fixtures/custom_field.json` (four fields at the end).
+
+## F14: Season-end settlement pack per supplier (D-083) (paris-f-season-pack, from paris-f-seasons 381f0a4)
+
+Done
+- `season_pack_logic.py` (pure: every figure and the formula) + `season_pack.py` (ledger readers, permissions, files) + doctype PARIS Season Pack:
+  for one supplier / season / company an Arabic PDF + Excel pack and a read-only record: purchases, returns, credit notes, returns awaiting a
+  credit note, sold qty / value / FIFO cost and remaining stock at FIFO cost (PARIS Lot Ledger), SUP-PL claims (F2 logic reused), payments in a
+  window (GL), open balance (GL party balance) and a proposed settlement P = B + U - A - K (proposal only, nothing posted). Approval locks a
+  pack after a hash + recompute check. Details: docs/features/F14.md.
+- D-097: SPK-VIEW / SPK-GENERATE / SPK-APPROVE owner only by default (an accountant can be granted), SPK-SETTINGS owner only; branch-scoped
+  users refused even with a Grant; D-036 COMPANY_FIGURES for Administrator / System Manager once an owner is designated. Settings `spk_*`
+  permlevel 1, owner only, reason + log + step-up (limits.py path).
+- Files private with a 32-hex token, DocShare refused, delete refused on every route, Version hidden, track_changes 0.
+- Tests first (red commit 273cf30): 42 pure tests + `tests/paris/f14_runtime_attacks.py`; paris-features run 48867922136 green (f14 144 checks,
+  0 failed; F1 / F2 still green). No existing test changed.
+
+Left / not tested
+- No phone screen / desk page (API + read-only record only). No WhatsApp to the supplier (optional in the spec, not built).
+- Arabic shaping of the PDF depends on the server's fonts (wkhtmltopdf rendered it in CI; the visual result was not inspected).
+- Not tested: multi-currency suppliers, suppliers with purchase taxes (B includes tax, the other terms are net), very large seasons (no size cap
+  besides the 2-year payments window), debit notes made by hand (listed as unlinked credit, by design).
+- Open for Michael: whether remaining stock should enter the proposal (now shown, not counted); whether B should be the whole supplier balance
+  (now) or only this season's; whether the pack should be offered to a Purchase Manager (now refused: branch-scoped, not chain-wide).
+
+### F14 review fixes (independent review "Fable", 11 Dec): 1 blocker + 5 should-fix + test gaps
+Done (tests first: red commit e9355fc, then the fixes; D-072 reasons in the commit messages)
+- BLOCKER fixed: a debit note made from the Purchase Invoice (ERPNext `make_debit_note` -> `make_return_doc` copies the invoice line's
+  `pr_detail` = the ORIGINAL receipt line, verified in erpnext/controllers/sales_and_purchase_return.py) now credits the returns of that
+  receipt line, oldest first (partial debit notes leave the remainder awaiting; the part beyond the returns is an unlinked credit). The
+  repro (receipt 100 @10, invoice 1000, return 20, debit note 200 from the invoice) gives P = 800 (was 600). Runtime: full and partial
+  debit notes made with ERPNext's own mapper.
+- Should-fix 1 (K possibly credited already) and 2 (invoice without receipt link while U > 0): new "settlement" controls that FAIL and mark
+  P "needs review" (`settlement.needs_review`, shown next to the figure). Nothing records a SUP-PL claim as settled: Michael's question 1.
+- Should-fix 3: approval refused ([SPK_STALE]) when the pack is not of today (site date) or any GL / Payment Entry of the supplier in that
+  company was made / changed after the pack was generated (a payment dated tomorrow is invisible to the recompute: tested).
+- Should-fix 4: company scope for a granted non-owner on get_pack, approve_pack, the list (q_pack), the record (has_permission), its files
+  (file_permission, q_file) and the route ([NOT_YOUR_COMPANY]); tested with a pack of another company.
+- Should-fix 5: next to the bold figure (PDF and Excel) "تقدير — الرصيد شامل الضريبة وكل المواسم"; U and A with tax shown (the document's
+  gross / net ratio); control `no_tax_mixing` FAILs when a season document has tax and U, A or K is counted.
+- Test gaps closed: Administrator via query_report.run / prepared report / reportview get / export over the packs (route guard; a query or
+  script report over the packs is the owner's only, even for a granted accountant); a return line's season is the receipt line's, never the
+  item's (fixed: it was its own line season, which the F1 hook refills from the item when blank).
+- Two existing checks changed with reasons (D-072): the worked example's `check_needed` is now True (DN-2 + JE-1 + K); the runtime
+  "documents match the ledger" check reads the four controls of kind "ledger".
+- CI: red run 48877329602 on e9355fc (29 new f14 checks failing, as expected); green run paris-features 48878524459 on 86278f8
+  (f14 187 checks, 0 failed; F1 13 and F2 32 still pass; unit: all 265 pure tests pass).
+
+Left / not tested after the review
+- Whether a credited SUP-PL claim should be recorded (a "claim settled" record) so K can be netted instead of flagged: Michael.
+- VAT: U / A with tax are an estimate (gross / net ratio of the document); K's tax treatment is open (flagged, not computed).
+- Not tested: multi-currency; a debit note made from an invoice that billed several receipts of the same item (allocated per receipt line).
+
+Merge notes
+- `hooks.py`: appends to File / Version permission hooks and File doc_events, DocShare before_insert / validate, PARIS Settings validate,
+  before_request and auth_hooks (lists); `after_request.insert(0, flush_asks)` only if absent. F9 / F11 / F23 add similar File / Version /
+  route guards: keep all of them (they only deny) and one `flush_asks`.
+- `permission_rules.py` and the PARIS Permission Rule doctype are byte-identical to the F10 (w10) / F23 copies.
+- `install.ensure_settings_default` now merges `LIMIT_DEFAULTS` and `season_pack_logic.DEFAULTS`; merge with F23's `szc_*` defaults by adding both.
+
+## D-100: supplier shortage claims (البضاعة الناقصة من المورد) in the F14 pack (paris-f-season-pack)
+Done (tests first: red commit f682783, then 48230ea; details in docs/features/F14.md, section D-100)
+- `shortage_claim_logic.py` (pure) + `shortage_claim.py` + doctypes PARIS Shortage Claim / PARIS Shortage Claim Settlement + custom field
+  `paris_shortage_claim` on Purchase Invoice, Journal Entry and Purchase Receipt Item. A claim is made from a submitted invoice line billed
+  above the received qty; it goes Draft -> Submitted -> Approved (with the supplier's document, private, token, sha256) / Rejected ->
+  Partly settled -> Settled; Goods received; Reversed. Settlement only by a debit note with update_stock 0 or a Journal Entry linked to the
+  claim; no Stock Ledger on the claim path (checked on every step); repeated / excess / rejected / unapproved settlement refused; cancelling
+  the settlement restores the claim.
+- Late goods: a receipt linked to the claim is refused while a deduction stands ([SHORT_CREDITED]); after the deduction is reversed it closes
+  the claim (Goods received). An unlinked receipt after a credit is flagged in the pack.
+- F14: section "مطالبات البضاعة الناقصة" (PDF + Excel sheet), S on its own line and not in P, no double deduction (claim debit notes and
+  journals stay inside B only), U not raised by an invoice above the receipt, controls `shortage_claims_resolved` and
+  `no_goods_after_credited_shortage`. P = B + U - A - K unchanged.
+- D-097: SHC-VIEW / SHC-CREATE / SHC-APPROVE / SHC-SETTLE owner only by default; fixed rules (owner, no self grant, branch, D-036, log);
+  route guard, File / Version / DocShare guards, child query condition.
+- Tests: 43 pure tests (local: all 308 pure tests pass) + `tests/paris/f14_shortage_runtime_attacks.py` (143 checks, suite paris_f14_shortage).
+- Test-file changes after the red commit (own new files only, reasons in commit 48230ea, D-072): pairing fixture season; Version list checks;
+  savepoints; paired fallback (ERPNext refuses invoice 100 on receipt 90: "Over Billing Allowance exceeded", so CI used an invoice without
+  receipt link paired by the claim); a real PDF upload; the evidence url check. No existing test changed.
+- CI (paris-features): run 48922465855 on 48230ea red (stopped at the evidence upload: fake PDF bytes, a test setup error);
+  run 48923257994 on a3a70f9 red (140 checks, 2 failed: a wrong module alias in a test, and a real finding: Frappe keeps identical
+  bytes once, so the evidence carried the uploaded file's url and the route guard did not refuse Administrator on it; fixed in 2109dca);
+  run 48924261410 on 2109dca **green**: f14_shortage 143 checks, 0 failed; f14 187, F1 13, F2 32 still pass; unit 308 passed.
+
+Left / not tested
+- No desk page or phone screen for claims (API + read-only record). No WhatsApp to the supplier.
+- Not tested: tax on the debit note (the claim value is net; a taxed debit note is compared by its net), multi-currency, a claim over several
+  receipt lines of one invoice line, a supplier credit by Payment Entry (only debit note / journal are accepted).
+- The receipt link (`paris_shortage_claim` on a receipt line) has no permission gate of its own: it can only reduce the claim.
+- Open for Michael: refuse unlinked receipts of a credited item (alternative 3)?; tax on the deduction; keep or delete the uploaded original
+  of the evidence (two private copies are kept now); still open from F14: how an already credited SUP-PL claim is recorded.
+
+## F14 D-109 (13 Dec 2026, Michael)
+- D-109 (13 Dec): an unlinked late receipt after a credited shortage is accepted and the season file marked for review (already the behaviour);
+  locked by runtime checks d109_unlinked_late_receipt_accepted_not_refused and d109_pack_marked_needs_review (green in run 49070202052).

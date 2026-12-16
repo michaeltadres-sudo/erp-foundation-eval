@@ -1,0 +1,87 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 12:00:00.000000",
+ "description": "D-100: one deduction of a supplier shortage claim (a debit note or a journal entry).",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "settlement_doctype",
+  "settlement_name",
+  "amount",
+  "state",
+  "posted_by",
+  "posted_on",
+  "reversed_by",
+  "reversed_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "settlement_doctype",
+   "fieldtype": "Data",
+   "label": "Document type",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "settlement_name",
+   "fieldtype": "Data",
+   "label": "Document",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Active\nReversed",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "posted_by",
+   "fieldtype": "Link",
+   "label": "Posted by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posted_on",
+   "fieldtype": "Datetime",
+   "label": "Posted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_by",
+   "fieldtype": "Link",
+   "label": "Reversed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_on",
+   "fieldtype": "Datetime",
+   "label": "Reversed on",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Shortage Claim Settlement",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 0
+}
