@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-12-10 14:00:00.000000",
+ "description": "D-075 part 2: CHAIN-WIDE STOCK. One row = this person may READ the Stock Entry / Material Request of every branch (never write, never see cost). Only the designated owner grants or revokes it (code and passkey step-up); never on by default; revoking = deleting the row, effective at once. A row not made by the server (SQL, import) carries no valid seal and opens nothing. Every change is a PARIS Audit Log row, an alert to the owner, and is named in the daily report.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["user", "reason", "granted_by", "granted_on", "user_creation", "duration", "valid_until", "seal"],
+ "fields": [
+  {"fieldname": "user", "fieldtype": "Link", "label": "User", "options": "User", "reqd": 1, "unique": 1, "in_list_view": 1, "in_standard_filter": 1},
+  {"fieldname": "reason", "fieldtype": "Small Text", "label": "Reason", "reqd": 1},
+  {"fieldname": "granted_by", "fieldtype": "Link", "label": "Granted by", "options": "User", "read_only": 1},
+  {"fieldname": "granted_on", "fieldtype": "Datetime", "label": "Granted on", "read_only": 1},
+  {"fieldname": "user_creation", "fieldtype": "Datetime", "label": "User record created", "read_only": 1, "description": "Set by the server: the grant counts only for the user record with this creation time."},
+  {"fieldname": "duration", "fieldtype": "Select", "label": "Duration", "options": "No end date\nOne week\nOne month\nThree months\nUntil a date", "default": "No end date"},
+  {"fieldname": "valid_until", "fieldtype": "Date", "label": "Valid until"},
+  {"fieldname": "seal", "fieldtype": "Data", "label": "Seal", "read_only": 1, "hidden": 1, "no_copy": 1, "description": "Set by the server (HMAC of the row). A row without a valid seal is not a grant."}
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-10 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Stock Chain Grant",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1}],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

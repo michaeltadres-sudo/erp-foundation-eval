@@ -74,6 +74,10 @@ _ACCESS = [
     # review D RD-1 (D-064): the scheduler's evidence and its queue are the owner's (a log is written by the scheduler itself: its insert is not a change)
     ("Scheduled Job Log", "AC-SCHEDULED-JOB-LOG", "any", "customisation_change", ("validate", "on_trash", "before_rename"), ()),
     ("RQ Job", "AC-RQ-JOB", "any", "customisation_change", ("on_trash",), ()),
+    # D-075: which branch a stock keeper works in is the owner's decision alone
+    ("PARIS Stock Keeper", "AC-STOCK-KEEPER", "any", "access_change", ALL, ()),
+    # D-075 part 2: chain-wide stock is granted and revoked per person by the designated owner alone (code, passkey once bound)
+    ("PARIS Stock Chain Grant", "AC-STOCK-CHAIN-GRANT", "any", "access_change", ALL, ()),
     # D-066: the emergency approver (Beshoy) is designated and removed by the owner alone
     ("PARIS Emergency Approver", "AC-EMERGENCY-APPROVER", "any", "access_change", ALL, ()),
 ]

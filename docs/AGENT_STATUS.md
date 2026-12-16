@@ -215,3 +215,65 @@ Correction after the diagnostics run: the real route was frappe.client.insert of
 ## RF3 r1 r2 re-review of F3 (paris-f-labels)
 Done: docs/reviews/RF3_labels_r1_r2.md. Verdict PASS WITH FIXES: all RF3 r1 findings (M1, m2-m5) fixed with real checks; paris-features 38/38 CHECK paris_f3 PASS at HEAD 6a0c6f8, paris-erp and paris-pos-api green. No security or money defect.
 Left: m7/m8 (decision store behind the owner permissions screen), m6 real Xprinter scan before a pilot.
+# Agent status (branch paris-d075)
+
+## R2: independent review (D-072) of T2 (R1 fixes + D-075 part 2), D-076 agent, 11 Dec 2026
+**Done**
+- Reviewed `dbae5f6..4637298` and the CI runs for HEAD 4637298. No code changed.
+- Report: `docs/reviews/R2_D075_part2.md`. **Verdict: FAIL (no code BLOCKER; proof missing).** Findings: 0 BLOCKER, 3 MAJOR, 9 MINOR.
+- CI at 4637298:
+  - paris-erp and paris-pos-api are green.
+  - paris-audit fails, but its FAIL set is identical to the base bb4e25f run 48461556096, so T2 adds no regression.
+  - The doctype installs and uninstalls. A2_I09 census PASS, which closes R1-m8.
+- R1 fixes B1, M1, M2, M4 and the minors hold in the code. M3 is mitigated but not proven. M5 is still open.
+- Part 2 in the code:
+  - owner-only at two layers (the doctype and access_control);
+  - fresh step-up, passkey-bound once bound;
+  - sealed, and fail-closed;
+  - read only, no cost;
+  - logged (audit row, owner alert, daily report);
+  - revocation immediate.
+
+**Left (for the implementer, then a short re-review)**
+- R2-M1: write the live REST attack script (owner-only grant via every route, no step-up, API key, SQL row, edited row, expiry, forbidden role, revocation at once, holder read-only and no cost; R1 B1/M1/M2/M3 live). Run it green in CI.
+- R2-M2: apply `docs/reviews/T2_ci_workflow.patch` with a token that may change workflows (and widen its CHECK-line sed to SK_/CG_).
+- R2-M3: the seal is computed before Frappe sanitises and normalises the row (`reason` with `<` or `>`, a date with a time part). Seal the stored values, then add a live test.
+- Minors: R2-m1 (a Branch Manager grant opens nothing; R1-m6), R2-m4 (rows that open nothing are not reported), R2-m5 (NaN in confirm_receipt), R2-m6 (docstring vs left-out rows), R2-m7 (strip hook scope), R2-m8 (vacuous test asserts).
+
+## T2: R1 fixes + D-075 part 2 (chain-wide stock), D-076 agent, 10 Dec 2026
+**Done (tests first: commit "failing tests first", then the code; 90 unit tests pass locally, ruff and `audit_static.py` clean)**
+- R1 B1: `branch.guard_receipt_fields` (Stock Entry validate, every user) refuses any value of `paris_receipt_*` / `paris_received_*` / `paris_received_qty` that the server did not set; `mark_receipt_pending` sets Pending on submit of an inter-branch transfer. `confirm_receipt` still writes with `db.set_value`.
+- R1 M1: a keeper's Stock Entry must be a Material Transfer (no Issue / Receipt / Repack). Old test `test_SK_B1_receipt_into_own_branch` changed on purpose (reason in its comment and in the commit message).
+- R1 M2: `may_change` judges the stored version too (a BR2 draft cannot be taken over by rewriting its warehouses).
+- R1 M3: `after_request` hook `branch.strip_keeper_response` removes cost keys from a keeper's JSON answers (fail closed); Stock Entry / Material Request print removed from the keeper's DocPerms. NOT proven on a server.
+- R1 M4: Project and Serial No are `select` only; Bin DocPerm dropped (m4). M5: ruff E402 fixed, the push of `.github/workflows/*` was refused (the app lacks the `workflows` permission), so the CI wiring of the two unit files is NOT applied: apply `docs/reviews/T2_ci_workflow.patch` (git apply) with a token that may change workflows.
+- R1 minors: m1 row lock (`for update`), m2 numbers only (`count_received`), m3 documented (count is in the line UOM), m5 group warehouse ends the assignment, `confirm_receipt` now has a role gate (`audit_static` check `every_whitelisted_method_has_a_permission_gate` failed on it).
+- D-075 part 2: capability `STK-CHAIN` and the grant store `PARIS Stock Chain Grant` (one row per person, autoname = user). Owner only, server side on the document (`may_change_grant`: designated owner, own cookie session, fresh step-up, not impersonated; bench exempt), also registered as `AC-STOCK-CHAIN-GRANT` (ENFORCED, PROTECTED_DOCTYPES). Row is sealed (HMAC with a key derived from the site encryption key): a row made by SQL, an edited row, a re-created user id, an expired row or a holder with a forbidden role opens nothing. `capabilities._granted` fails closed (no table, no row, no key). Revocation = delete the row, immediate (no cache). Granted/changed/revoked: `stock_chain_grant` audit row (owner event), alert to the owner, first in the daily report; the daily report and digest warnings name the current holders. Never on by default (nothing creates a row). No stock role added to CHAIN_WIDE_ROLES.
+- Effect of a grant: READ of Stock Entry / Material Request of every branch (`branch.has_permission_by_warehouse`, `q_by_warehouse` via `chain_stock_reader`). Never a write; cost rules untouched (`sees_cost` ignores the grant; keeper stays in STAFF_ROLES).
+- Attack tests: `tests/paris/test_stock_chain_grant.py` (non-owner/System Manager, no step-up, API key/impersonation, direct DB row, tampered row, revoked/expired, role combination, no cost) and the R1 tests in `tests/paris/test_stock_keeper_logic.py`.
+
+**Left**
+- **CI does not run the two new unit files until the patch above is applied.**
+- No server was available: nothing here ran against Frappe. The live REST attack script R1-M5(c) (SK1 vs BR2, forge on insert/save, M1-M3 responses and print, grant by System Manager / without step-up through /api/resource, revoked grant, grant via SQL) is NOT written. It needs the owner fixture and step-up helpers (tests/paris/owner_fixture.py, stepup_auto.py). Until it runs green in CI, "enforced server side" is shown by unit and static tests only.
+- Verify in CI: the new doctype installs (migrate), the `after_request` hook signature, `get_encryption_key` in a request, A2_I09 census with `confirm_receipt`.
+- A user rename does not delete a chain grant (the row then opens nothing: name and user_creation no longer match). Renaming the user id the grant belongs to is refused by the doctype only for the grant itself.
+- Chain-wide stock lets a holder read Stock Entry / Material Request only; Bin / stock balance reports across branches are not opened (they carry valuation). Owner to decide.
+- m6 (receiving branch manager cannot list the incoming transfer), m8 (census) open. m7: the earlier commits' co-author trailer cannot be rewritten (history is published); this task's commits use the required trailer.
+- Re-review (R2) of part 1 and part 2 needed.
+
+## R1: independent review (D-072) of D-075 part 1, D-076 agent, 10 Dec 2026
+**Done**
+- Reviewed `bb4e25f..44f74c3` against D-075 (origin/main master plan) and the CI runs for HEAD 44f74c3. No code changed.
+- Report: `docs/reviews/R1_D075_part1.md`. **Verdict: FAIL.** Findings: 1 BLOCKER, 5 MAJOR, 8 MINOR.
+  - B1: the sender can forge the receipt-confirmation fields (they are read_only in the form only), so the real receiver cannot record a shortfall.
+  - M1: the keeper can submit Material Issue / Receipt / Repack in his own branch, with nothing logged.
+  - M2: the write check looks only at the new state, so a keeper can rewrite another branch's draft he can read.
+  - M3: cost in write responses and prints has not been checked.
+  - M4: the keeper can read Project, which carries purchase cost.
+  - M5: the attack tests are pure-function tests only, they are not in CI, and CI static is red (ruff E402 at cost_guard.py:23).
+- Holding in the code: deny-by-default, the D-057 role allow-list, owner-only keeper assignment, and the receipt rule logic (apart from B1).
+
+**Left (for the D-075 implementer, then a re-review)**
+- Fix B1, M1 to M5. Wire `tests/paris/test_stock_keeper_logic.py` into CI. Write and run the live REST keeper attack script.
+- Check the paris-audit run 48509768723 (integration was still running at review time) and the A2_I09 census for `paris_erp.stock_transfer.confirm_receipt`.
+- Part 2 of D-075 (owner-only chain-wide stock permission) has not started.
