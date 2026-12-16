@@ -206,3 +206,6 @@ Left / open:
 - After the merge with part NET: if the database requires TLS, the monitor's login needs `db_ssl_ca`; the witness check stays a TCP probe.
 - paris-audit static check `every_whitelisted_method_has_a_permission_gate` already lists the B1-B4 owner methods (gated by `backup._need`, a name the static check does not know); the four new alert methods use the same gate and are listed too.
 Not tested: a real SMTP provider (login rules, limits, spam, delay); the real cron on a real standby / witness host and a real network cut; the real scheduler entry (called in-process); the web-request background-thread send; the database completely down for the app (only the outside monitor covers it); TLS for the monitor's database login.
+
+## B6 integration (16 Dec 2026)
+- The three parts (NET, PITR, ALERT) are merged on paris-f-backup. First integration run 49707555215 failed only in b6p: after b6p restarts db2, NET's require_secure_transport is ON again and b6p's plain root logins were refused (error 3159). Fix: b6p's root and slave logins use TLS with the server certificate verified, as b4 does (reason recorded in the test, D-072); no check was changed or removed.

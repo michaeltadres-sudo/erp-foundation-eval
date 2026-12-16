@@ -86,10 +86,18 @@ def host(node):
     return "db" if node == "db1" else node
 
 
+def tls():
+    """B6 integration (D-072 reason): part NET turns require_secure_transport ON in the servers' config. The b4 drill switches it off at its end (test stack
+    only), but this drill restarts db2, which brings it back ON, so a plain login is refused there (error 3159). Every root login here therefore uses TLS
+    with the server certificate verified, exactly as b4 does; what each check tests is unchanged."""
+    ca = frappe.local.conf.get("db_ssl_ca") or frappe.conf.get("db_ssl_ca")
+    return {"ca": ca, "check_hostname": True} if ca else None
+
+
 def root(node, sql, args=None, db=None):
     import pymysql
 
-    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], database=db, autocommit=True, connect_timeout=5, read_timeout=30)
+    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], database=db, autocommit=True, connect_timeout=5, read_timeout=30, ssl=tls())
     try:
         with conn.cursor() as c:
             c.execute(sql, args)
@@ -101,7 +109,7 @@ def root(node, sql, args=None, db=None):
 def slave(node):
     import pymysql
 
-    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], cursorclass=pymysql.cursors.DictCursor, connect_timeout=5)
+    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], cursorclass=pymysql.cursors.DictCursor, connect_timeout=5, ssl=tls())
     try:
         with conn.cursor() as c:
             c.execute("SHOW SLAVE STATUS")
