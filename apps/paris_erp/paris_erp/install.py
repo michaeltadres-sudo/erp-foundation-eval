@@ -33,6 +33,7 @@ LIMIT_DEFAULTS.update({"supplier_price_alert_percent": 5, "supplier_price_requir
 LIMIT_DEFAULTS["advance_owner_limit"] = 2000      # F16 (D-083): a PROPOSED default; the owner sets his own limit (an open owner decision)
 LIMIT_DEFAULTS["deposit_refund_rule"] = "Full refund"         # F21 (D-084): the refund rule until the owner chooses another (open owner decision)
 LIMIT_DEFAULTS["obligation_reminder_days"] = 7      # F34 (D-086): the owner's default reminder, days before a due date (his setting)
+LIMIT_DEFAULTS.update({"bank_rec_date_window_days": 3, "bank_rec_fee_tolerance": 0})      # F9 / D-083
 
 
 def ensure_settings_default():

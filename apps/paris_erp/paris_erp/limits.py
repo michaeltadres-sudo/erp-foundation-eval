@@ -27,6 +27,7 @@ SETTINGS_FIELDS += ("supplier_price_alert_percent", "supplier_price_require_appr
 SETTINGS_FIELDS += anomaly_logic.settings_fields()       # F15: the anomaly thresholds and on/off: a fresh reason, logged before and after
 SETTINGS_FIELDS += tuple(_TRS.NUMERIC_FIELDS)        # F18 (D-084): the transfer suggestion settings: a fresh reason, logged before and after (owner check: transfer_suggest)
 SETTINGS_FIELDS += morning_summary_logic.settings_fields()       # F20: the morning summary ticks and time: a fresh reason, logged before and after
+SETTINGS_FIELDS += ("bank_rec_date_window_days", "bank_rec_fee_tolerance")      # F9 / D-083: owner only, see _owner_changes
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -326,6 +327,14 @@ def _owner_changes(doc, before):
         if enforcing and AC._stepup_needed():
             AC._refuse_direct("AC-STEPUP", f"change of PARIS Settings: {f}", why="step-up required")
         out[f] = [a, b]
+    # F9 / D-083: the bank reconciliation's date window and fee tolerance decide what counts as matched: the owner's settings (a safety guard,
+    # not a D-097 per-person permission); with enforcement on, the owner signed in as himself
+    for f in BANK_OWNER_FIELDS:
+        if _bank_setting(f, before.get(f)) != _bank_setting(f, doc.get(f)):
+            if not is_owner(frappe.session.user):
+                _refuse_owner(_("Changing the bank reconciliation settings"))
+            if enforcing and not AC._owner_himself():
+                _refuse_owner(_("Changing the bank reconciliation settings with an API key or another kind of session"))
     return out
 
 
@@ -415,6 +424,19 @@ def _num(v):
 _value_or_none = _num      # F10's name for the same helper (merge of F7 and F10)
 
 
+BANK_OWNER_FIELDS = ("bank_rec_date_window_days", "bank_rec_fee_tolerance")
+
+
+def _bank_setting(field, v):
+    """The value the bank reconciliation reads (empty = its default); a value out of range stays as typed, so it counts as a change."""
+    from paris_erp import bank_rec_logic as BL
+
+    try:
+        return BL.window_days(v) if field == "bank_rec_date_window_days" else BL.fee_tolerance(v)
+    except (TypeError, ValueError):
+        return cstr(v)
+
+
 def validate_settings(doc, method=None):
     if _skip():
         return
@@ -425,6 +447,10 @@ def validate_settings(doc, method=None):
     for f in ("setup_load_mode_days", "mutual_approval_window_days"):
         if doc.get(f) is not None and cint(doc.get(f)) < 1:
             frappe.throw(_("[BAD_PAYLOAD] {0} must be at least 1 day.").format(f), frappe.ValidationError, title=_("PARIS limits"))
+    for f in BANK_OWNER_FIELDS:                        # F9 / D-083: 0 to 15 days; a fee tolerance of 0 to 1,000
+        if isinstance(_bank_setting(f, doc.get(f)), str):
+            frappe.throw(_("[BAD_PAYLOAD] {0}: the date window is 0 to 15 days, the fee tolerance 0 to 1000.").format(f), frappe.ValidationError,
+                         title=_("PARIS limits"))
     # review 8 R8-4: the end date is the server's: set when the mode is switched on, cleared when it is switched off, else kept
     if cint(doc.get("setup_load_mode")) and not cint(before.get("setup_load_mode")):
         doc.setup_load_mode_expires = add_days(clock.today(), cint(doc.get("setup_load_mode_days")) or SETUP_DAYS_DEFAULT)

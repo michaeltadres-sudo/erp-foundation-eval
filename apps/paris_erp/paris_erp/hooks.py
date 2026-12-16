@@ -859,3 +859,31 @@ auth_hooks.append("paris_erp.sales_team.after_auth")
 # D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+
+# D-097 (Michael, 11 Dec): every permission is the owner's per-person choice (permission_rules); the owner's alert of an [ASK_OWNER] refusal survives it
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")
+
+# F9 / D-083: bank / InstaPay / wallet statement reconciliation. The statements for the owner, the accountants and (by the owner's rule) a branch
+# manager for his own branch's cash account; their files only for who may view the statement (list, permission, every route; Administrator too)
+permission_query_conditions["PARIS Bank Statement"] = "paris_erp.bank_rec.q_statement"
+has_permission["PARIS Bank Statement"] = "paris_erp.bank_rec.statement_permission"
+permission_query_conditions["File"] = "paris_erp.bank_rec.q_file"          # wraps paris_erp.branch.q_file (review 2, Q04)
+has_permission["File"] = "paris_erp.bank_rec.file_permission"
+before_request.append("paris_erp.bank_rec.before_request")
+auth_hooks.append("paris_erp.bank_rec.after_auth")
+# F9 review of 11 Dec: the statement lines by list (B3), the Version rows of the F9 records (B2; Administrator: the route guard), and the
+# record of the vouchers a reviewed statement reconciled (B1: the owner reads it; the server writes it)
+permission_query_conditions["PARIS Bank Statement Line"] = "paris_erp.bank_rec.q_line"
+permission_query_conditions["Version"] = "paris_erp.bank_rec.q_version"
+has_permission["Version"] = "paris_erp.bank_rec.version_permission"
+permission_query_conditions["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.q_claim"
+has_permission["PARIS Bank Voucher Claim"] = "paris_erp.bank_rec.claim_permission"
+_file_ev = doc_events.setdefault("File", {})
+for _ev in ("before_validate", "on_trash"):          # before_validate: ahead of File.validate, which moves a file whose privacy changed
+    _cur = _file_ev.get(_ev)
+    _file_ev[_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_file"]
+# a DocShare opens a document even when its has_permission hook refuses (proven by f9_runtime_attacks): no share of a statement or its file
+_share_ev = doc_events.setdefault("DocShare", {})
+_cur = _share_ev.get("validate")
+_share_ev["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_share"]

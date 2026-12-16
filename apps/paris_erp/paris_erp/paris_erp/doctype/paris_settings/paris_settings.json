@@ -14,6 +14,8 @@
   "setup_load_mode_expires",
   "mutual_approval_window_days",
   "reconcile_ai_extraction",
+  "bank_rec_date_window_days",
+  "bank_rec_fee_tolerance",
   "owner_account",
   "access_guard_mode",
   "section_obligations",
@@ -1314,6 +1316,22 @@
    "permlevel": 1,
    "default": "1",
    "description": "D-079: see the field above (default 1 %)."
+  },
+  {
+   "default": "3",
+   "description": "F9 / D-083: a bank statement line and a PARIS ERP voucher of the same amount match when their dates are at most this many days apart (0 to 15, default 3). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_date_window_days",
+   "fieldtype": "Int",
+   "label": "Bank reconciliation: date window (days)",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "F9 / D-083: a statement line up to this much smaller than our voucher (same sign) is paired as an amount difference (a bank fee taken from a transfer) instead of left unmatched. 0 = off (default). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_fee_tolerance",
+   "fieldtype": "Currency",
+   "label": "Bank reconciliation: fee tolerance",
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
