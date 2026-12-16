@@ -58,3 +58,5 @@ Also F37b (D-120: discount caps for back-office/wholesale invoices + RF37 m1), a
 Also X25 (D-121: book cash-handover differences on the sender), after F37b.
 
 Also T29 (RF29 t1: four-eyes through the approvals inbox, test first).
+
+Also T5 (RF5 t1: salesperson locked after submit, test first).
