@@ -34,7 +34,8 @@ from paris_erp import owner_guard
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
                   "POS Opening Entry", "PARIS Cash Move", "PARIS Gift Card Entry", "Payment Entry", "Journal Entry", "GL Entry",
-                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet"}
+                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet",
+                  "PARIS Cheque"}      # F10 (D-083): post-dated cheques are money (totals and counts closed as for the others)
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {
@@ -474,7 +475,7 @@ LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_di
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
                    "setup_load_mode_days", "mutual_approval_window_days", "overdue_default_credit_days", "overdue_alert_every_days",
-                   "overdue_block_credit_sales", "overdue_block_threshold", "reconcile_ai_extraction")
+                   "overdue_block_credit_sales", "overdue_block_threshold", "reconcile_ai_extraction", "cheque_alert_days_ahead")
 
 
 def _limit_change(path, fd):

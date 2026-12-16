@@ -16,6 +16,10 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "section_cheques",
+  "cheque_alert_days_ahead",
+  "cheque_collection_account",
+  "cheque_issued_account",
   "overdue_section",
   "overdue_default_credit_days",
   "overdue_alert_schedule",
@@ -185,13 +189,42 @@
    "fieldtype": "Check",
    "label": "Read photo and scanned statements with AI",
    "permlevel": 1
+  },
+  {
+   "fieldname": "section_cheques",
+   "fieldtype": "Section Break",
+   "label": "Post-dated cheques (F10) / الشيكات الآجلة"
+  },
+  {
+   "fieldname": "cheque_alert_days_ahead",
+   "fieldtype": "Int",
+   "label": "Cheques: alert this many days before they are due",
+   "permlevel": 1,
+   "default": "7",
+   "description": "F10 (D-083): every morning the cheques due within this many days (0 to 60) are sent to the owner and the branch's managers, once per cheque. Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "cheque_collection_account",
+   "fieldtype": "Link",
+   "label": "Account for cheques received, not yet cleared (شيكات تحت التحصيل)",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F10: a ledger account of type Bank kept for received cheques (not a real bank account). Owner only."
+  },
+  {
+   "fieldname": "cheque_issued_account",
+   "fieldtype": "Link",
+   "label": "Account for cheques issued, not yet cleared (شيكات صادرة)",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F10: a ledger account of type Bank kept for the cheques we issue (not a real bank account). Owner only."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-11 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",
