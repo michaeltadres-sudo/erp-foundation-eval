@@ -337,7 +337,10 @@ try:
     card = as_owner(lambda: B.status_card())
     check("owner_card_has_the_standby_block", (card.get("standby") or {}).get("policy") == "degrade")
 
-    # backups read from the standby (lower load on the main server): the B3 base dump + binary log go to paris_binlog_db_host = the standby
+    # D-072 / B6 part PITR (RB5 R5-01): this check was "backups_read_from_the_standby_server_id_2_with_a_gtid_position". Reading B3 from the standby made B3 copy
+    # nothing new while the standby was down or behind (R5-01, Major). The design changed: point-app now sets paris_binlog_db_host to the PRIMARY and B3 refuses a
+    # source that is not the server the application writes to (proven in b6p_runtime_attacks.py). The intent is kept: the B3 base dump + binary log read the
+    # server set by point-app, with a GTID position; only the expected server changed (db1 = server id 1).
     b3u, b3p = "paris_b4b_" + RUNID, "Pw-" + secrets.token_urlsafe(18)
     root("db1", f"CREATE USER IF NOT EXISTS '{b3u}'@'%' IDENTIFIED BY '{b3p}'")
     root("db1", f"GRANT REPLICATION SLAVE, BINLOG MONITOR, RELOAD ON *.* TO '{b3u}'@'%'")
@@ -349,9 +352,9 @@ try:
         sid = int(B3._q(conn, "select @@server_id")[0][0])
         conn.close()
         coords = B3.base_dump(os.path.join(tmp, "base.sql.gz"))
-        check("backups_read_from_the_standby_server_id_2_with_a_gtid_position", frappe.conf.get("paris_binlog_db_host") == "db2" and sid == 2 and bool(coords.get("gtid")), (sid, coords))
+        check("backups_read_from_the_primary_server_id_1_with_a_gtid_position_R5_01", frappe.conf.get("paris_binlog_db_host") == "db" and sid == 1 and bool(coords.get("gtid")), (sid, coords))
     except Exception as exc:  # noqa: BLE001
-        check("backups_read_from_the_standby_server_id_2_with_a_gtid_position", False, str(exc)[:200])
+        check("backups_read_from_the_primary_server_id_1_with_a_gtid_position_R5_01", False, str(exc)[:200])
 
     # ================================================================== 1. protected sales
     keys = []
