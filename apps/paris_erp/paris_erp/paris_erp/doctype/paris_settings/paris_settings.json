@@ -16,6 +16,8 @@
   "reconcile_ai_extraction",
   "owner_account",
   "access_guard_mode",
+  "section_obligations",
+  "obligation_reminder_days",
   "damaged_section",
   "damaged_loss_account",
   "damaged_supplier_notice",
@@ -1273,6 +1275,21 @@
    "label": "Queue a WhatsApp notice to the supplier of a claim (Pending, never sent here)",
    "default": "0",
    "permlevel": 1
+  },
+  {
+   "fieldname": "section_obligations",
+   "fieldtype": "Section Break",
+   "label": "Fixed obligations (F34) / الالتزامات الثابتة",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "obligation_reminder_days",
+   "fieldtype": "Int",
+   "label": "Remind me N days before / نبهني قبل الميعاد بكام يوم",
+   "permlevel": 1,
+   "default": "7",
+   "description": "Default number of days before a due date (rent, licence, insurance...) when the owner is reminded (desk + WhatsApp queued). 0: on the day. An obligation may set its own number. Owner only, with a new reason (limit_change_reason), logged."
   }
  ],
  "hide_toolbar": 0,

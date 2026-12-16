@@ -1,0 +1,316 @@
+{
+ "actions": [],
+ "autoname": "format:OBL-{#####}",
+ "creation": "2026-12-12 20:00:00.000000",
+ "description": "F34 (D-086): a fixed obligation or a document with a due / expiry date (rent, utilities, social insurance, tax via the accountant, leases, licences, commercial registry, insurance policies, subscriptions). Owner only by default (paris_erp.obligations); marked paid only by linking an existing submitted payment; nothing is paid or posted by it; never deleted.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "kind",
+  "company",
+  "branch",
+  "column_break_a",
+  "due_date",
+  "amount",
+  "recurrence",
+  "reminder_days",
+  "status",
+  "section_details",
+  "counterparty",
+  "reference_no",
+  "document_file",
+  "notes",
+  "section_done",
+  "done_as",
+  "done_on",
+  "done_by",
+  "done_note",
+  "column_break_b",
+  "payment_doctype",
+  "payment_document",
+  "payment_amount",
+  "amount_mismatch",
+  "payment_difference",
+  "payment_key",
+  "section_chain",
+  "previous_obligation",
+  "next_obligation",
+  "reminded_for",
+  "due_day",
+  "registered_by",
+  "cancel_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Obligation / البند",
+   "reqd": 1,
+   "in_list_view": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind / النوع",
+   "options": "Rent\nElectricity\nWater\nGas\nPhone / Internet\nSocial Insurance\nTax (via accountant)\nLease Contract\nLicence\nCommercial Registry\nInsurance Policy\nSubscription\nOther",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "default": "Rent"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company / الشركة",
+   "options": "Company",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع (empty: the whole company)",
+   "options": "Warehouse",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "label": "Due / expiry date / ميعاد الدفع أو الانتهاء",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Expected amount / المبلغ المتوقع",
+   "description": "0 for a document to renew with no fixed amount (licence, registry). The system never pays or posts it."
+  },
+  {
+   "fieldname": "recurrence",
+   "fieldtype": "Select",
+   "label": "Repeats / بيتكرر",
+   "options": "None\nMonthly\nEvery 2 months\nQuarterly\nEvery 6 months\nYearly",
+   "default": "None"
+  },
+  {
+   "fieldname": "reminder_days",
+   "fieldtype": "Int",
+   "label": "Remind me N days before / نبهني قبلها بكام يوم",
+   "description": "0 or empty: the owner's default (PARIS Settings)."
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Open\nDone\nCancelled",
+   "default": "Open",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_details",
+   "fieldtype": "Section Break",
+   "label": "Details / التفاصيل"
+  },
+  {
+   "fieldname": "counterparty",
+   "fieldtype": "Data",
+   "label": "Paid to / الجهة",
+   "length": 140
+  },
+  {
+   "fieldname": "reference_no",
+   "fieldtype": "Data",
+   "label": "Contract / licence / policy no. / رقم العقد أو الرخصة",
+   "length": 140
+  },
+  {
+   "fieldname": "document_file",
+   "fieldtype": "Attach",
+   "label": "Document (private) / صورة العقد أو الرخصة",
+   "description": "Private file: only the owner (or a person he gives OBL-FILES) opens it."
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes / ملاحظات"
+  },
+  {
+   "fieldname": "section_done",
+   "fieldtype": "Section Break",
+   "label": "Paid / renewed / اتدفع أو اتجدد",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "done_as",
+   "fieldtype": "Select",
+   "label": "Done as",
+   "options": "\nPaid\nRenewed\nDone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "done_on",
+   "fieldtype": "Datetime",
+   "label": "Done on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "done_by",
+   "fieldtype": "Link",
+   "label": "Done by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "done_note",
+   "fieldtype": "Small Text",
+   "label": "Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "payment_doctype",
+   "fieldtype": "Select",
+   "label": "Payment document type",
+   "options": "\nPayment Entry\nJournal Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_document",
+   "fieldtype": "Dynamic Link",
+   "label": "Payment document / مستند الدفع",
+   "options": "payment_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_amount",
+   "fieldtype": "Currency",
+   "label": "Paid amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount_mismatch",
+   "fieldtype": "Check",
+   "label": "Amount differs / المبلغ مختلف",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_difference",
+   "fieldtype": "Currency",
+   "label": "Difference (paid - expected)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_key",
+   "fieldtype": "Data",
+   "label": "Payment key",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1,
+   "length": 200
+  },
+  {
+   "fieldname": "section_chain",
+   "fieldtype": "Section Break",
+   "label": "Previous / next",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "previous_obligation",
+   "fieldtype": "Link",
+   "label": "Previous / اللي قبله",
+   "options": "PARIS Obligation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_obligation",
+   "fieldtype": "Link",
+   "label": "Next due date / الميعاد اللي بعده",
+   "options": "PARIS Obligation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reminded_for",
+   "fieldtype": "Date",
+   "label": "Reminded for due date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_day",
+   "fieldtype": "Int",
+   "label": "Day of the month",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "registered_by",
+   "fieldtype": "Link",
+   "label": "Registered by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancel_reason",
+   "fieldtype": "Small Text",
+   "label": "Cancel reason",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Obligation",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "due_date",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 0
+}

@@ -40,6 +40,7 @@ MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item"
                   "PARIS Employee Advance", "PARIS Advance Deduction"}      # F16 (D-083): salaries are personal data and money
 MONEY_DOCTYPES |= {"PARIS Deposit", "PARIS Deposit Item"}     # F21 (D-084): deposits move the shift's cash: no total / count over them for a blind cashier
 MONEY_DOCTYPES |= {"PARIS Cash Handover"}     # F25 (D-085): cash handovers are money
+MONEY_DOCTYPES |= {"PARIS Obligation"}      # F34 (D-086): the owner's fixed obligations (rents, taxes, insurance) are company money
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {
@@ -480,7 +481,7 @@ LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_di
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
                    "setup_load_mode_days", "mutual_approval_window_days", "overdue_default_credit_days", "overdue_alert_every_days",
                    "overdue_block_credit_sales", "overdue_block_threshold", "reconcile_ai_extraction", "cheque_alert_days_ahead",
-                   "advance_owner_limit")
+                   "advance_owner_limit", "obligation_reminder_days")
 SETTINGS_FIELDS += ("supplier_price_alert_percent", "supplier_price_require_approval", "supplier_credit_note_days")      # F13 (D-083)
 
 

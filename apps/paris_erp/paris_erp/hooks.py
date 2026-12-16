@@ -759,3 +759,41 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
 scheduler_events["cron"].setdefault("0 8 1 * *", []).append("paris_erp.branch_rank.scheduled_monthly")
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# F34 (D-086): fixed obligations reminders (obligations.py). Owner only by default (D-097 actions OBL-*); an obligation changes only through its
+# actions once done (never deleted); "paid" only links an existing submitted payment (one document, one obligation); its private documents and the
+# owner's reminder messages are the owner's (query + document rules, never shared, never deleted, no Version rows); D-036 at every route; reminders
+# every morning (desk + WhatsApp QUEUED Pending to the owner). Merge note: F10 / F16 / F24 / F26 add the same flush_asks line: keep one.
+
+
+def _f34_add(target, key, fn):
+    cur = target.get(key)
+    target[key] = ([cur] if isinstance(cur, str) else list(cur or [])) + [fn]
+
+
+doc_events["PARIS Obligation"] = {"before_insert": "paris_erp.obligations.before_insert", "validate": "paris_erp.obligations.validate",
+                                  "after_insert": "paris_erp.obligations.after_insert", "on_update": "paris_erp.obligations.on_update",
+                                  "on_trash": "paris_erp.obligations.on_trash", "before_rename": "paris_erp.obligations.before_rename"}
+for _ev in ("before_insert", "before_validate", "validate", "on_trash"):
+    _f34_add(doc_events.setdefault("File", {}), _ev, "paris_erp.obligations.guard_file")
+_f34_add(doc_events["File"], "after_insert", "paris_erp.obligations.file_after_insert")
+for _ev in ("before_insert", "validate", "on_trash"):
+    _f34_add(doc_events.setdefault("PARIS WhatsApp Message", {}), _ev, "paris_erp.obligations.guard_whatsapp")
+for _ev in ("before_insert", "validate"):
+    _f34_add(doc_events.setdefault("DocShare", {}), _ev, "paris_erp.obligations.guard_share")
+for _dt in ("Payment Entry", "Journal Entry"):
+    _f34_add(doc_events.setdefault(_dt, {}), "on_cancel", "paris_erp.obligations.on_payment_cancel")
+_f34_add(doc_events.setdefault("PARIS Settings", {}), "validate", "paris_erp.obligations.validate_settings")
+permission_query_conditions["PARIS Obligation"] = "paris_erp.obligations.q_obligation"
+has_permission["PARIS Obligation"] = "paris_erp.obligations.has_permission"
+_f34_add(permission_query_conditions, "PARIS WhatsApp Message", "paris_erp.obligations.q_whatsapp")
+_f34_add(has_permission, "PARIS WhatsApp Message", "paris_erp.obligations.whatsapp_permission")      # Frappe 16 runs every hook; the first False refuses
+_f34_add(permission_query_conditions, "File", "paris_erp.obligations.q_file")
+_f34_add(has_permission, "File", "paris_erp.obligations.file_permission")
+before_request.append("paris_erp.obligations.before_request")
+auth_hooks.append("paris_erp.obligations.after_auth")
+page_renderer.append("paris_erp.obligations.ObligationsPage")
+scheduler_events["cron"].setdefault("30 7 * * *", []).append("paris_erp.obligations.scheduled")
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+has_permission.setdefault('PARIS WhatsApp Message', []).append('paris_erp.branch.has_permission')
