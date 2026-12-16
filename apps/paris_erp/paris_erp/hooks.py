@@ -887,3 +887,8 @@ for _ev in ("before_validate", "on_trash"):          # before_validate: ahead of
 _share_ev = doc_events.setdefault("DocShare", {})
 _cur = _share_ev.get("validate")
 _share_ev["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.bank_rec.guard_share"]
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+permission_query_conditions['PARIS Import Run'] = 'paris_erp.data_import.query_conditions'
+permission_query_conditions['PARIS Import Preset'] = 'paris_erp.data_import.query_conditions'
+has_permission['PARIS Import Run'] = 'paris_erp.data_import.has_permission'
+has_permission['PARIS Import Preset'] = 'paris_erp.data_import.has_permission'

@@ -1,0 +1,206 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-12 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "target",
+  "status",
+  "file_name",
+  "file_hash",
+  "preset",
+  "cutover_date",
+  "lines_run",
+  "rows",
+  "errors",
+  "warnings",
+  "run_by",
+  "run_at",
+  "reversed_by",
+  "reversed_at",
+  "reverse_reason",
+  "mapping",
+  "report",
+  "created_docs",
+  "lots",
+  "notes",
+  "file_b64"
+ ],
+ "fields": [
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "IMP-.#####",
+   "default": "IMP-.#####",
+   "hidden": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "target",
+   "fieldtype": "Select",
+   "label": "Target",
+   "options": "item\ncustomer\nsupplier\nopening_stock\npurchase_lines",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nDry run\nCommitted\nReversed\nFailed",
+   "default": "Draft",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File Name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "file_hash",
+   "fieldtype": "Data",
+   "label": "File Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "preset",
+   "fieldtype": "Data",
+   "label": "Preset",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cutover_date",
+   "fieldtype": "Date",
+   "label": "Cutover Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lines_run",
+   "fieldtype": "Link",
+   "label": "Invoice lines run",
+   "options": "PARIS Import Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rows",
+   "fieldtype": "Int",
+   "label": "Rows",
+   "read_only": 1
+  },
+  {
+   "fieldname": "errors",
+   "fieldtype": "Int",
+   "label": "Errors",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warnings",
+   "fieldtype": "Int",
+   "label": "Warnings",
+   "read_only": 1
+  },
+  {
+   "fieldname": "run_by",
+   "fieldtype": "Data",
+   "label": "Run By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "run_at",
+   "fieldtype": "Datetime",
+   "label": "Run At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_by",
+   "fieldtype": "Data",
+   "label": "Reversed By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_at",
+   "fieldtype": "Datetime",
+   "label": "Reversed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverse_reason",
+   "fieldtype": "Small Text",
+   "label": "Reverse Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mapping",
+   "fieldtype": "Code",
+   "label": "Mapping",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "report",
+   "fieldtype": "Code",
+   "label": "Report",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "created_docs",
+   "fieldtype": "Code",
+   "label": "Created Docs",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lots",
+   "fieldtype": "Code",
+   "label": "Lots",
+   "options": "JSON",
+   "read_only": 1,
+   "description": "FIFO opening lots made by this run (D-F10): the record the supplier claim report reads."
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Code",
+   "label": "Notes",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_b64",
+   "fieldtype": "Long Text",
+   "label": "File B64",
+   "read_only": 1,
+   "hidden": 1,
+   "description": "The uploaded file, kept until the run is committed (then cleared) so the dry run and the commit read the very same bytes."
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Import Run",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "name",
+ "track_changes": 0
+}

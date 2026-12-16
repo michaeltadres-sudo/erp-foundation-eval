@@ -25,6 +25,9 @@ CAPABILITIES = {
     "STK-EXPORT": "export stock records",
     "STK-LABELS": "print barcode labels of a receipt / transfer of the user's own branch (F3; default: branch manager, stock and purchase roles)",
     "STK-CHAIN": "read the stock documents (Stock Entry, Material Request) of every branch (D-075 part 2; read only, no cost; granted per person by the owner alone)",
+    "IMP-RUN": "run the data import wizard: upload, map, preview, dry run, commit (setup mode only, D-032 (5))",
+    "IMP-REVERSE": "reverse a committed data import before go-live",
+    "IMP-PRESET": "save a data import column mapping as a reusable preset",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",
