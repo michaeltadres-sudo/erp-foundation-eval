@@ -1189,15 +1189,17 @@
    "id": "RF29",
    "branch": "paris-f-approvals",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F29 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF29.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "V29"
+   "after": "V29",
+   "verdict": "PASS WITH FIXES (t1: four-eyes via inbox untested -> T29)",
+   "last_run": "2026-12-16T08:10:00Z"
   },
   {
    "id": "F35",
@@ -2042,6 +2044,18 @@
    "ci": [],
    "after": "X25",
    "task": "Claude reviews X25 against D-121."
+  },
+  {
+   "id": "T29",
+   "branch": "paris-f-approvals",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "RF29 t1 (docs/reviews/RF29.md): prove or disprove by test that a person granted APR-DECIDE cannot approve through the owner inbox an item he created himself, for every doc source (refund, cash move, expense, purchase order, discount ask), over HTTP, with positive controls (another person may). If any source allows it: FAIL, fix at once in that source's own method (never weaken the inbox), tests first, D-072 rules. Then set done; Claude reviews."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
