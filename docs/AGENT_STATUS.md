@@ -14,8 +14,10 @@ Left / not tested
 - Open for Michael (asked 16 Dec): does a campaign code count against the cashier's discount cap? Kept: yes (the stricter path).
 - The approval REQUEST path is not code-aware (fails safe); the PIN path is tested. No code field on the cashier screen yet.
 - f14 generate_writes_no_gl_stock_payment_journal_or_message failed once (a PARIS WhatsApp Message queued by a scheduled job during the check;
-  PASS on the rerun); f37b bo_floor_refusal_shows_no_cost failed in 2 of 3 runs here and passed in every base run seen: diagnostics added to
-  its detail (assertion unchanged), see the review file.
+  PASS on the rerun and in 49879366100): a race with the scheduler, not X28.
+- f37b bo_floor_refusal_shows_no_cost was flaky by design (proven in run 49879366100: the "95" it looks for was inside Frappe's random
+  `__frappe_exc_id`, about one run in five). The test now removes that random id before searching the message for the cost (D-072 reason in
+  the test; the message text is still searched, nothing weakened).
 
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 # AGENT STATUS (branch paris-f-supplier-score)

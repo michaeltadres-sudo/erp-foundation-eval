@@ -58,6 +58,15 @@ never hold after F37 (F37's own check `invoice_discount_is_no_erpnext_document_d
 Whole suite on the fix head: f28 115/115 PASS, f37 + f37b 207/207 PASS, 0 tracebacks; unit PASS; paris-erp 49858427814 success (the only FAIL
 lines are the NEGCTL negative controls); paris-pos-api 49858433953 success (132 PASS, 0 FAIL).
 
+## Other checks that differed from the base run (not caused by X28)
+- `paris_f14 generate_writes_no_gl_stock_payment_journal_or_message` failed once (49858423098 attempt 1): one more PARIS WhatsApp Message
+  appeared during the pack generation (222 -> 223), queued by a scheduled job running in the background (e.g. the emergency-access tick,
+  every 5 minutes). It passed on the rerun (attempt 2) and in 49879366100. f14 does not call the cashier API or campaigns.
+- `paris_f37b bo_floor_refusal_shows_no_cost` failed in 3 of 4 runs on this branch (it passed in every paris-integ run seen). Proven in run
+  49879366100 with a diagnostic detail: the "95" the check looks for was inside Frappe's random error id
+  (`"__frappe_exc_id":"84e798a2a5a857685995e1bb..."`), a 56-character hex string that contains "95" in about one run in five. The test now
+  removes that id before searching (D-072 reason in the test); the message text is still searched for the cost, so the check is not weakened.
+
 ## Open question for Michael (NOT decided here)
 Does a campaign code count against the cashier's discount cap? (asked 16 Dec.) Until he answers, the stricter path stays: a code above the
 cashier's cap is refused like a typed discount of the same percent and needs a manager's PIN (or an approved request); a code within the cap needs

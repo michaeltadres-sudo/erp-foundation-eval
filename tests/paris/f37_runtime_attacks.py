@@ -11,6 +11,7 @@ not); list / document hooks, DocShare, Version rows; D-036 (Administrator / Syst
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
+import re
 import secrets
 import uuid
 
@@ -991,8 +992,10 @@ def _bo(made):
         except ValueError:
             j = {}
         msg = str(j.get("exception") or "") + str(j.get("_server_messages") or "")
-        # X28 (D-072 reason: diagnostics only, the assertion is unchanged): this check failed on paris-integ-x28 in 2 of 3 runs although no F37b
-        # code changed; the detail now also shows the text around any "95" after the code, to tell a cost leak from a random id in the response.
+        # X28 (D-072 reason): this check failed on paris-integ-x28 in 3 of 4 runs with no F37b code changed. Run 49879366100 showed why: the "95"
+        # was inside Frappe's random error id ("__frappe_exc_id":"...685995e1..."), a 56-character hex string that holds "95" in about one run
+        # in five. That id is removed before the search; the message text itself is still searched for the cost (95), so nothing is weakened.
+        msg = re.sub(r"__frappe_exc_id[^0-9a-f]*[0-9a-f]+", "__frappe_exc_id", msg)
         rest = msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]
         at = rest.find("95")
         where = "" if at < 0 else " | around 95: " + rest[max(0, at - 90):at + 30]
