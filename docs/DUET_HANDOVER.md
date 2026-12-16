@@ -50,3 +50,5 @@ Also V4 and V12 (Gemini notes on F4 stocktake and F12 expenses, all minor): same
 Also V29 (Gemini notes on F29 approvals inbox; claim 1 is a possible security defect): right after V25.
 
 ## Fifth batch (D-112): pre-pilot hardening H1–H4 (after V25, V29, V4, V12; before RB4/B5)
+
+## Sixth batch (16 Dec 2026): B6 = group A fixes from RB5 (data protection) before any production rehearsal. Claude reviews it.

@@ -1974,6 +1974,18 @@
    "task": "INDEPENDENT REVIEW (D-072) of feature F34 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and source documents, branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability, known limits honest. Write docs/reviews/RF34.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 4,
    "after": "F34"
+  },
+  {
+   "id": "B6",
+   "branch": "paris-f-backup",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Fix GROUP A of docs/reviews/RB5_data_protection.md section 8 (what must be fixed before a production rehearsal): R5-01 point-in-time binlog source moved to the standby so B3 stops copying the primary's sales when the standby is down/behind without alert (copy from the primary, or alert and fall back); encrypt links between data centres (RB4 F8, RB3 m1); authenticate the witness and rate-limit its code (F3); watchdog must fail closed (F2); a real alert path that leaves the system (F5/R5-03: at least one channel that works without the WhatsApp decision, e.g. email to the owner, behind an owner setting, test with a fake SMTP). Tests first, real checks in paris-features, never weaken a check. Then set this task done; Claude reviews it (independent: Duet built none of B1-B4, but writes this fix, so Claude must review B6)."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
