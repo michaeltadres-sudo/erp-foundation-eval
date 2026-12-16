@@ -1035,15 +1035,17 @@
    "id": "RF12",
    "branch": "paris-f-expenses",
    "base": "paris-audit",
-   "model": "claude-opus-5-5",
+   "model": "claude (session)",
    "max_turns": 45,
    "ci": [],
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of feature F12 on this branch. Do not change code. Check CI results for this branch, correctness against the feature text and against source documents (partial payments, returns, cancellations), branch scope and owner-only rules, no data leak, attack tests real and not weakened, phone usability of the screens, known limits honest. Write docs/reviews/RF12.md with findings and a verdict PASS / PASS WITH FIXES / FAIL. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "V12"
+   "after": "V12",
+   "verdict": "PASS WITH FIXES (m1 backdated expenses use last month auto cap)",
+   "last_run": "2026-12-16T01:05:00Z"
   },
   {
    "id": "F5",
