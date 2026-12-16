@@ -731,3 +731,25 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
 permission_query_conditions.setdefault('File', []).append('paris_erp.branch.q_file')
+
+# F32 (D-086, D-097, D-036): staff attendance from the phone (paris_erp.attendance, docs/features/F32.md). Records, branch settings and month
+# approvals are written by the attendance actions only and read through these hooks (Administrator skips has_permission hooks:
+# attendance.before_request / after_auth guard his routes, D-036). Shared keys are APPENDED to.
+for _dt in ("PARIS Attendance", "PARIS Attendance Branch", "PARIS Attendance Close"):
+    doc_events.setdefault(_dt, {}).update({"validate": "paris_erp.attendance.validate_doc", "on_trash": "paris_erp.attendance.on_trash_doc",
+                                           "before_rename": "paris_erp.attendance.before_rename_doc"})
+    permission_query_conditions[_dt] = "paris_erp.attendance." + {"PARIS Attendance": "q_attendance", "PARIS Attendance Branch": "q_branch"}.get(_dt, "q_close")
+    has_permission[_dt] = "paris_erp.attendance.doc_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ["paris_erp.attendance.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+for _hk, _fn in ((permission_query_conditions, "paris_erp.attendance.q_version"), (has_permission, "paris_erp.attendance.version_permission")):
+    _cur = _hk.get("Version")
+    _hk["Version"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + [_fn]
+# the attendance branch and the login of an employee change on every route only with ATT-STAFF-SETUP, within the branch
+_cur = doc_events.setdefault("Employee", {}).get("validate")
+doc_events["Employee"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.attendance.validate_employee"]
+before_request.append("paris_erp.attendance.before_request")
+auth_hooks.append("paris_erp.attendance.after_auth")
+# D-097: the owner's alerts of requests refused with [ASK_OWNER] (permission_rules.flush_asks), written after the refusal
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")

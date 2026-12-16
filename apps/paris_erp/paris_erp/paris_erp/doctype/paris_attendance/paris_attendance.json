@@ -1,0 +1,232 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "hash",
+ "creation": "2026-12-12 20:00:00.000000",
+ "description": "F32 (D-086): one row per employee per day: check-in / check-out at the branch from the phone (server time), the check passed and the distance only (no coordinates, no address), the day's late / early leave / overtime minutes, and the manager's correction (with a reason). | حضور وانصراف الموظفين.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "user",
+  "branch",
+  "att_date",
+  "check_in",
+  "check_out",
+  "in_method",
+  "in_distance_m",
+  "out_method",
+  "out_distance_m",
+  "section_shift",
+  "shift_start",
+  "shift_end",
+  "grace_minutes",
+  "late_minutes",
+  "early_leave_minutes",
+  "overtime_minutes",
+  "worked_minutes",
+  "complete",
+  "section_corr",
+  "corrected",
+  "corrected_by",
+  "corrected_on",
+  "correction_reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee | الموظف",
+   "options": "Employee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee name | اسم الموظف",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Login | حساب الدخول",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch | الفرع",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "att_date",
+   "fieldtype": "Date",
+   "label": "Day | اليوم",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_in",
+   "fieldtype": "Datetime",
+   "label": "Check-in | الحضور",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_out",
+   "fieldtype": "Datetime",
+   "label": "Check-out | الانصراف",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "in_method",
+   "fieldtype": "Data",
+   "label": "Check-in verified by | تحقق الحضور",
+   "read_only": 1
+  },
+  {
+   "fieldname": "in_distance_m",
+   "fieldtype": "Int",
+   "label": "Check-in distance from the branch (m) | المسافة عند الحضور (متر)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "out_method",
+   "fieldtype": "Data",
+   "label": "Check-out verified by | تحقق الانصراف",
+   "read_only": 1
+  },
+  {
+   "fieldname": "out_distance_m",
+   "fieldtype": "Int",
+   "label": "Check-out distance from the branch (m) | المسافة عند الانصراف (متر)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_shift",
+   "fieldtype": "Section Break",
+   "label": "Shift | الوردية"
+  },
+  {
+   "fieldname": "shift_start",
+   "fieldtype": "Time",
+   "label": "Shift start | بداية الوردية",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_end",
+   "fieldtype": "Time",
+   "label": "Shift end | نهاية الوردية",
+   "read_only": 1
+  },
+  {
+   "fieldname": "grace_minutes",
+   "fieldtype": "Int",
+   "label": "Grace minutes | دقائق السماح",
+   "read_only": 1
+  },
+  {
+   "fieldname": "late_minutes",
+   "fieldtype": "Int",
+   "label": "Late minutes | دقائق التأخير",
+   "read_only": 1
+  },
+  {
+   "fieldname": "early_leave_minutes",
+   "fieldtype": "Int",
+   "label": "Early leave minutes | دقائق الانصراف المبكر",
+   "read_only": 1
+  },
+  {
+   "fieldname": "overtime_minutes",
+   "fieldtype": "Int",
+   "label": "Overtime minutes | دقائق الإضافي",
+   "read_only": 1
+  },
+  {
+   "fieldname": "worked_minutes",
+   "fieldtype": "Int",
+   "label": "Worked minutes | دقائق العمل",
+   "read_only": 1
+  },
+  {
+   "fieldname": "complete",
+   "fieldtype": "Check",
+   "label": "Checked out | تم الانصراف",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_corr",
+   "fieldtype": "Section Break",
+   "label": "Correction | التصحيح"
+  },
+  {
+   "fieldname": "corrected",
+   "fieldtype": "Check",
+   "label": "Corrected by a manager | مصحح من المدير",
+   "read_only": 1
+  },
+  {
+   "fieldname": "corrected_by",
+   "fieldtype": "Link",
+   "label": "Corrected by | صححه",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "corrected_on",
+   "fieldtype": "Datetime",
+   "label": "Corrected on | وقت التصحيح",
+   "read_only": 1
+  },
+  {
+   "fieldname": "correction_reason",
+   "fieldtype": "Small Text",
+   "label": "Correction reason | سبب التصحيح",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Attendance",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "All",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "employee_name"
+}

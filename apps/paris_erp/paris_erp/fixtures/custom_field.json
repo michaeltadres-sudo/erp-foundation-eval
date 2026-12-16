@@ -805,5 +805,21 @@
   "no_copy": 1,
   "search_index": 1,
   "description": "F31: a piece sold from a damaged warehouse names its lot (decided 'sell as defective' by the owner); never more than the lot."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Employee-paris_branch",
+  "dt": "Employee",
+  "module": "PARIS ERP",
+  "fieldname": "paris_branch",
+  "fieldtype": "Link",
+  "options": "Warehouse",
+  "label": "PARIS branch (attendance) | فرع الحضور",
+  "insert_after": "branch",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 1,
+  "in_standard_filter": 1,
+  "description": "F32 (D-086): the branch where this employee checks in from the phone. Set by the owner or the branch manager (PARIS attendance), never on this form."
  }
 ]
