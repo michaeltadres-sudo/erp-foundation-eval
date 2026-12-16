@@ -432,4 +432,35 @@ try:
 except Exception as e:  # noqa: BLE001
     _out("script_error", False, _err(e))
 '''
-exec(compile(SRC, "f24_runtime_attacks", "exec"), {"__name__": "__main__"})
+# ---- paris-lab merge (D-072 reason) -------------------------------------------------------------------------------------------------
+# F1 (D-079, default on) makes a season mandatory on every purchase line, taken from the item. This suite's TEST items were made on a branch
+# without F1 and carry none. As a real item does, each TEST item gets a season the moment it is bought (only items that have none, only in
+# this test process); nothing this suite checks is about seasons, and F1's own suites test the rule itself.
+import frappe as _paris_frappe  # noqa: E402
+from frappe.model.document import Document as _ParisDoc  # noqa: E402
+
+def _paris_test_season():
+    n = "Summer 2097"
+    if not _paris_frappe.db.exists("DocType", "PARIS Season"):
+        return None
+    if not _paris_frappe.db.exists("PARIS Season", n):
+        _paris_frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": n, "enabled": 1,
+                               "start_date": str(_paris_frappe.utils.add_days(_paris_frappe.utils.today(), -400)),
+                               "end_date": str(_paris_frappe.utils.add_days(_paris_frappe.utils.today(), 400))}).insert(ignore_permissions=True)
+    return n
+
+_paris_orig_insert = _ParisDoc.insert
+
+def _paris_insert(self, *a, **k):
+    if self.doctype in ("Purchase Receipt", "Purchase Invoice"):
+        s = _paris_test_season()
+        for r in self.get("items") or []:
+            if s and r.get("item_code") and not _paris_frappe.db.get_value("Item", r.item_code, "paris_season"):
+                _paris_frappe.db.set_value("Item", r.item_code, "paris_season", s, update_modified=False)
+    return _paris_orig_insert(self, *a, **k)
+
+_ParisDoc.insert = _paris_insert
+try:
+    exec(compile(SRC, "f24_runtime_attacks", "exec"), {"__name__": "__main__"})
+finally:
+    _ParisDoc.insert = _paris_orig_insert

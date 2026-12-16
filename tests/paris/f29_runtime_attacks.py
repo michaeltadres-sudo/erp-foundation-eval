@@ -244,7 +244,10 @@ def run():
     check("untagged_document_not_listed", lambda: untagged not in {x["name"] for x in res["items"]})
     check("missing_source_skipped_cleanly", lambda: (states.get("f29_missing") == "not_installed", str(states.get("f29_missing"))))
     check("broken_source_shows_error_and_hides_nothing", lambda: (states.get("f29_broken") == "error" and states.get("f29_fake") == "ok", str(states)))
-    check("features_not_on_this_branch_are_skipped", lambda: (all(states.get(k) == "not_installed" for k in ("advance",)), str(states.get("advance"))))
+    # paris-lab merge (D-072 reason): F16 (advances) is installed on the merged site, so it must now be READ (ok), not skipped; the check follows
+    # what is installed: a source whose doctype exists is ok, one whose doctype is absent is not_installed.
+    check("features_not_on_this_branch_are_skipped", lambda: (all(states.get(k) == ("ok" if frappe.db.exists("DocType", dt) else "not_installed")
+                                                                  for k, dt in (("advance", "PARIS Employee Advance"),)), str(states.get("advance"))))
     check("real_sources_of_this_base_present", lambda: (all(states.get(k) == "ok" for k in ("refund", "grant")),
                                                         str({k: states.get(k) for k in ("refund", "grant")})))
     check("badge_is_the_count", lambda: (as_user(OWNER, A.badge)["count"] == res["count"], f"{as_user(OWNER, A.badge)} vs {res['count']}"))

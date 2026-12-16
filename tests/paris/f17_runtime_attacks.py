@@ -846,7 +846,9 @@ def run():
     if S_TR:
         def amend(dt, name, d):
             from paris_erp import pos_guard
-            a = frappe.copy_doc(frappe.get_doc(dt, name))
+            # paris-lab merge (D-072 reason): copy as the desk's Amend does, without no_copy fields (frappe.copy_doc keeps them by default);
+            # with D-075 installed a copied receipt confirmation of the cancelled transfer is refused as a forgery (RECEIPT_FORGED), rightly.
+            a = frappe.copy_doc(frappe.get_doc(dt, name), ignore_no_copy=False)
             a.amended_from, a.posting_date, a.set_posting_time, a.docstatus = name, d, 1, 0
             for ch in a.get_all_children():
                 ch.docstatus = 0

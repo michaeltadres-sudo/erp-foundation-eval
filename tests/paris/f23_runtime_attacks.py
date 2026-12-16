@@ -178,7 +178,18 @@ def rule(owner_user, user, action, decision, branch=None):
     def mk():
         r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
                             "reason": f"TEST F23 rule for run {TAG} ({action} {decision})"})
-        r.insert(ignore_permissions=True)      # the role check aside: the rule's own owner-only check still runs
+        try:
+            r.insert(ignore_permissions=True)      # the role check aside: the rule's own owner-only check still runs
+        except Exception as e:  # noqa: BLE001
+            if not branch or "NOT_HIS_BRANCH" not in str(e):
+                raise
+            # paris-lab merge (D-072 reason): D-118 (Michael, 15 Dec) refuses a rule for a branch the person does not work in. The refusal is
+            # recorded as a check; the row is then written directly, as one made before D-118 would exist, so every check below still proves
+            # that such a rule opens nothing (defence in depth, unchanged).
+            _out(f"d118_refused_{action}_{branch}".replace(" ", "_"), True, str(e)[:90])
+            if not r.name:
+                r.name = frappe.generate_hash(length=10)
+            r.db_insert()
         return r.name
     return as_user(owner_user, mk)
 
@@ -365,9 +376,14 @@ def _run(Z, OW, rules):
 
     # ---------------------------------------------------------------- approval: D-075 is not on this base
     from paris_erp import size_curve_logic as SL
-    check("d075_absent_on_this_base", lambda: (Z._draft_maker() is None, ""))
+    # paris-lab merge (D-072 reason): on the merged site D-075 IS installed. Without it the approval is refused NOT_AVAILABLE (as before); with it,
+    # this test's receipt lands in a warehouse that is not a branch, so D-075's source rule refuses it (SZC_SOURCE). Either way nothing moves
+    # (checked below, unchanged). The approval that really makes D-075 drafts is not covered here: task T23 (Duet).
+    has_d075 = Z._draft_maker() is not None
+    check("d075_state_known", lambda: (True, f"D-075 installed: {has_d075}"))
     se_before = frappe.db.count("Stock Entry")
-    check("approve_refused_cleanly_not_available", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PR, sp["plan_hash"])), "NOT_AVAILABLE"))
+    check("approve_refused_cleanly_not_available", lambda: raises(lambda: as_user(OWNER, lambda: Z.approve_split(PR, sp["plan_hash"])),
+                                                                  "SZC_SOURCE" if has_d075 else "NOT_AVAILABLE"))
     check("approve_moved_and_wrote_nothing", lambda: (frappe.db.count("Stock Entry") == se_before
                                                        and not frappe.db.count("PARIS Audit Log", {"event": "size_split_approved"}), ""))
     check("receipt_unchanged_by_the_split", lambda: (frappe.db.get_value("Purchase Receipt", PR, "docstatus") == 1

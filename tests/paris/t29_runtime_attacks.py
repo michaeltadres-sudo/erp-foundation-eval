@@ -161,7 +161,14 @@ def make_item(key, **extra):
     d = {"doctype": "Item", "item_code": code, "item_name": code, "item_group": first("Item Group", {"is_group": 0}), "stock_uom": "Nos",
          "is_stock_item": 1, "valuation_rate": 50}
     d.update(extra)
-    frappe.get_doc(d).insert(ignore_permissions=True)
+    # paris-lab merge (D-072 reason): the TEST item is set-up data, made as Administrator; on the merged site a previous step can leave the session
+    # on a TEST user, and a merged Item hook then checks that user's own permission on Item.
+    prev = frappe.session.user
+    frappe.set_user("Administrator")
+    try:
+        frappe.get_doc(d).insert(ignore_permissions=True)
+    finally:
+        frappe.set_user(prev)
     return code
 
 

@@ -314,6 +314,10 @@ def run():
     else:
         _info("no second company with ledgers on this site: the other-company rule is covered by the pure test only")
     check("refused_marks_left_it_open", lambda: get(O_RENT, "status") == "Open")
+    # paris-lab merge (D-072 reason): on the merged site another company exists (made by another suite), so the test above posts its own
+    # other-company Journal Entry (2 GL rows) after gl0 was read. The baseline is re-read here, after the test's own postings and before the
+    # marking; the check itself is unchanged.
+    gl0 = frappe.db.count("GL Entry")
     r1 = mark(OWNER, O_RENT, payment_doctype="Payment Entry", payment_document=PE_OUT)
     NEXT = get(O_RENT, "next_obligation")
     check("owner_marks_paid_with_a_real_payment", lambda: (get(O_RENT, "status") == "Done" and get(O_RENT, "done_as") == "Paid"

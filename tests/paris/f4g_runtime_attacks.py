@@ -387,8 +387,19 @@ def _run(tidy):
     check("c5_manager_lists_his_branch_count_control", lambda: (SA in as_user(U["mgr_a"], lambda: frappe.get_list(DT, filters={"branch": WA}, pluck="name")), ""))
     frappe.db.rollback()
     def keeper_rule_no_branch():
-        rn = as_user(OWNER, lambda: frappe.get_doc({"doctype": "PARIS Permission Rule", "user": K, "action": "STK-COUNT", "decision": "Grant", "branch": WE,
-                                                     "reason": f"TEST F4G keeper rule for run {TAG}"}).insert(ignore_permissions=True).name)
+        d = {"doctype": "PARIS Permission Rule", "user": K, "action": "STK-COUNT", "decision": "Grant", "branch": WE, "reason": f"TEST F4G keeper rule for run {TAG}"}
+        try:
+            rn = as_user(OWNER, lambda: frappe.get_doc(d).insert(ignore_permissions=True).name)
+        except Exception as e:  # noqa: BLE001
+            # paris-lab merge (D-072 reason): D-118 refuses the rule (the keeper does not work in WE); recorded, then the row is written
+            # directly, as one made before D-118, and the check below still proves it opens nothing (unchanged)
+            if "NOT_HIS_BRANCH" not in str(e):
+                raise
+            _out("d118_refused_keeper_rule_for_a_branch_he_has_not", True, str(e)[:90])
+            r = frappe.get_doc(d)
+            r.name = frappe.generate_hash(length=10)
+            r.db_insert()
+            rn = r.name
         tidy["rules"].append(rn)
         fresh()
         return _keeper_not_counter(S, U, K, WE, note="with an owner Grant rule for that branch")

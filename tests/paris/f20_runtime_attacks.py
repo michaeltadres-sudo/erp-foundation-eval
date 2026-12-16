@@ -146,7 +146,12 @@ def save_settings(user, values, reason):
 
 
 def normal_row(phone):
-    m = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": phone, "customer_name": "TEST F20 normal", "message": f"TEST F20 normal {TAG}"})
+    # paris-lab merge (D-072 reason): F7's D-036 rule (Fable review) lets a non-owner Administrator / System Manager read only the CUSTOMERS'
+    # invoice messages (a message tied to no invoice is addressed to the owner). The normal row of the positive control is therefore an invoice
+    # message, as a real normal row is; the owner-only checks are unchanged.
+    si = (frappe.get_all("Sales Invoice", filters={"docstatus": 1}, pluck="name", limit=1) or [f"TEST-SI-{TAG}"])[0]
+    m = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": phone, "customer_name": "TEST F20 normal", "message": f"TEST F20 normal {TAG}",
+                        "sales_invoice": si})
     m.flags.ignore_permissions = m.flags.ignore_mandatory = m.flags.ignore_links = True
     m.insert()
     frappe.db.commit()

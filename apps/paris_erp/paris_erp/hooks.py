@@ -1001,3 +1001,7 @@ permission_query_conditions["Version"] = [
     "paris_erp.bank_rec.q_version",
     "paris_erp.discounts.q_version",
 ]
+# F36 (D-089): the simple-screen refusal runs LAST in before_request (after every feature's own request guard), as on its branch.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

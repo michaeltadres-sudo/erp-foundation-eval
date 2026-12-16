@@ -133,7 +133,18 @@ def rule(owner_user, user, action, decision, branch=None):
     def mk():
         r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
                             "reason": f"TEST F19 rule for run {TAG} ({action} {decision})"})
-        r.insert(ignore_permissions=True)      # the role check aside: the rule's own owner-only check still runs
+        try:
+            r.insert(ignore_permissions=True)      # the role check aside: the rule's own owner-only check still runs
+        except Exception as e:  # noqa: BLE001
+            if not branch or "NOT_HIS_BRANCH" not in str(e):
+                raise
+            # paris-lab merge (D-072 reason): D-118 (Michael, 15 Dec) refuses a rule for a branch the person does not work in. The refusal is
+            # recorded as a check; the row is then written directly, as one made before D-118 would exist, so every check below still proves
+            # that such a rule opens nothing (defence in depth, unchanged).
+            _out(f"d118_refused_{action}_{branch}".replace(" ", "_"), True, str(e)[:90])
+            if not r.name:
+                r.name = frappe.generate_hash(length=10)
+            r.db_insert()
         return r.name
     return as_user(owner_user, mk)
 
