@@ -196,7 +196,7 @@ def run():
     _parent = frappe.db.get_value("Warehouse", wa, "parent_warehouse")
     _new = []
     for _k in ("A", "B"):
-        _w = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"TEST-WH-BRZ F12{_k} {TAG}", "company": COMPANY, "parent_warehouse": _parent,
+        _w = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"F12 WH {_k} {TAG}", "company": COMPANY, "parent_warehouse": _parent,
                              "is_group": 0}).insert(ignore_permissions=True)
         _new.append(_w.name)
     wa, wb = _new
