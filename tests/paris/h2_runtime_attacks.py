@@ -15,6 +15,13 @@ Risks (docs/reviews/H2.md):
  R4 segments fill the second location past 80 % without the early warning the full-backup copy gives
  R5 the file sync keeps the same rules: sealed, both locations, quota guard, late alert, owner-only records, restore only up to the chosen minute, a drill that
     checks the receipt, and a files check that is not blind
+INT-H2 (paris-integ finding: on the merged site, where every feature suite ran before h2, the files check of a restore FAILED with 176 of 179 File rows missing):
+ I1 the files of the FULL BACKUP (written before it, by any route: here a server-side File insert, public and private) come back at their own path in a restore
+ I2 every file the live site had when the full backup was taken has its bytes in the restore (all routes of all suites, not only this script's files)
+ I3 a file written after the full backup by a server-side File insert (not an upload), public and private, is synced and restored
+ I4 a File row with no bytes on the LIVE site is listed as such (in neither the full backup nor a batch: its bytes never reached a backup) and never as a restore loss
+ I5 a file written after a full backup taken while location 2 was NOT configured: a restore from location 2 alone (location 1 gone) has it (from the next full backup)
+ I6 a restore from location 2 alone to a moment before any full backup reached it is refused loudly, never a site with missing files
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import base64
@@ -25,6 +32,7 @@ import os
 import re
 import secrets
 import shutil
+import tarfile
 import tempfile
 import time
 
@@ -39,8 +47,8 @@ BASE = None
 FSEG = "PARIS File Segment"
 
 
-def _out(name, ok, detail=""):
-    detail = str(detail).replace("Traceback", "Trace-back").replace("\n", " ")[:400]
+def _out(name, ok, detail="", limit=400):
+    detail = str(detail).replace("Traceback", "Trace-back").replace("\n", " ")[:limit]          # INT-H2: `limit` added (default unchanged) for the diagnostic checks
     RES.append((name, bool(ok)))
     print(f"CHECK {SYS} {name}={'PASS' if ok else 'FAIL'} {detail}".rstrip(), flush=True)
 
@@ -53,15 +61,24 @@ def _err(e):
     return f"{type(e).__name__}: {str(e)[:300]}".replace("\n", " ")
 
 
-def check(name, fn):
+def check(name, fn, limit=400):
     try:
         r = fn()
         ok, detail = (r if isinstance(r, tuple) else (r, ""))
-        _out(name, bool(ok), detail)
+        _out(name, bool(ok), detail, limit)
         return bool(ok)
     except Exception as e:  # noqa: BLE001
         _out(name, False, _err(e))
         return False
+
+
+def tar_rel(n):
+    """INT-H2, the test's own reading of a member name of Frappe's files tar ('./frontend/public/files/x' or 'frontend/private/files/x'): 'public/files/x'."""
+    p = [x for x in n.split("/") if x not in ("", ".")]
+    for i in range(len(p) - 2):
+        if p[i] in ("public", "private") and p[i + 1] == "files":
+            return "/".join(p[i:])
+    return None
 
 
 def step(what, fn):
@@ -253,6 +270,20 @@ def run():
             return not bad and got == 2 and FS.settings()["files_sync_minutes"] == 1, f"accepted bad values {bad}, read back {got}"
         check("files_sync_interval_is_1_to_5_minutes_bad_values_refused", interval)
 
+        # ======================================================== INT-H2 I1: files written BEFORE the full backup by a server-side File insert (no upload), public + private
+        def _ins(key, private):
+            nm = f"inth2-{key}-{TAG}.txt"
+            data = f"INT-H2 {key} {TAG} ".encode() + os.urandom(4096).hex().encode()
+            f = frappe.get_doc({"doctype": "File", "file_name": nm, "is_private": private, "content": data})
+            f.flags.ignore_permissions = True
+            f.insert()
+            frappe.db.commit()
+            r_ = FL.rel_of_url(f.file_url) if FL else None
+            lp = frappe.get_site_path(*r_.split("/")) if r_ else ""
+            return {"name": f.name, "url": f.file_url, "rel": r_, "live": lp, "sha": sha(open(lp, "rb").read()) if lp and os.path.exists(lp) else None}
+        pre = {"public": step("pre-base public file", lambda: _ins("prepub", 0)), "private": step("pre-base private file", lambda: _ins("prepriv", 1))}
+        time.sleep(2.2)
+
         # ======================================================== 1. the base: full backup 1, with the moment its files were taken
         r1 = B.run_backup()
         base1 = (json.loads(frappe.db.get_value(B.RUN, r1, "detail") or "{}") if r1 else {}).get("binlog") or {}
@@ -261,6 +292,19 @@ def run():
               lambda: (bool(base1.get("file")) and int(base1.get("files_from") or 0) > 0 and int(base1["files_from"]) <= int(base1["at"]), sorted(base1)))
         out = ship_now()
         _info(f"first ship {json.dumps(out)[:200]}")
+        BASE_TAR = {}
+
+        def base_tar():          # INT-H2: the member names of the full backup's two files tars, read with the owner key from location 1
+            bname = frappe.db.get_value(B.RUN, r1, "backup_name")
+            b = next(x for x in B3.bases(1) if x["name"] == bname)
+            d = tempfile.mkdtemp(dir=tmp)
+            parts_, _sl = B3._base_parts(b, 1, d, priv)
+            for part in ("public", "private"):
+                with tarfile.open(parts_[part]) as t:
+                    BASE_TAR[part] = [m.name for m in t.getmembers() if m.isfile()]
+            shutil.rmtree(d, ignore_errors=True)
+        step("base tar names", base_tar)
+        BASE_RELS = {tar_rel(n) for v in BASE_TAR.values() for n in v} - {None}
 
         # ======================================================== 2. R2 / R3 / R4: multi-MB binary-log segments and the second location's quota
         root_sql(f"CREATE DATABASE `{scratch}`")          # a scratch database: its rows are in the binary log and shipped, never replayed into a restore
@@ -351,6 +395,7 @@ def run():
         ref = open(live_path, "rb").read() if live_path and os.path.exists(live_path) else b""
         probe = ref[len(ref) // 2:len(ref) // 2 + 64]          # 64 bytes from the middle of the photo: must never appear in clear on a location
         _info(f"receipt {fdoc} {furl} on disk {bool(ref)} {len(receipt)} sent {len(ref)} stored")
+        post = {"public": step("post-base public file", lambda: _ins("postpub", 0)), "private": step("post-base private file", lambda: _ins("postpriv", 1))}
         time.sleep(1.1)
         todo("R0")
         time.sleep(2.2)
@@ -419,6 +464,61 @@ def run():
             pos = B3.files_check(rdb, site_dir)
             return neg["result"] == "FAIL" and fdoc in neg["bad"] and pos["result"] in ("PASS", "WARN") and fdoc not in pos["bad"], (neg["result"], neg["count"], pos["result"])
         check("files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them", not_blind)
+        # ======================================================== INT-H2 I1-I4 on the same restored site
+        def _at(root, v):
+            p = os.path.join(root, *v["rel"].split("/"))
+            return os.path.exists(p) and v.get("sha") is not None and sha(open(p, "rb").read()) == v["sha"]
+
+        def base_files_at_their_path():
+            got = {k: (bool(v and v.get("rel")) and _at(site_dir, v)) for k, v in pre.items()}
+            down = {k: bool(v and v.get("rel")) and os.path.exists(os.path.join(site_dir, v["rel"].split("/")[0], *v["rel"].split("/"))) for k, v in pre.items()}
+            inb = {k: bool(v and v.get("rel")) and v["rel"] in BASE_RELS for k, v in pre.items()}
+            return (all(got.values()) and all(inb.values()),
+                    f"restored at own path {got} in the full backup {inb} one folder down {down}; tar names {[n for v in BASE_TAR.values() for n in v][:2]}")
+        check("files_of_the_full_backup_written_by_a_server_side_File_insert_come_back_at_their_own_path_public_and_private", base_files_at_their_path)
+
+        FROWS = []
+
+        def every_base_file():
+            rows_ = B3._qdb(rdb, "select name, file_url, file_size from `tabFile` where coalesce(is_folder, 0) = 0 and (file_url like %s or file_url like %s)",
+                            ("/files/%", "/private/files/%"))
+            synced = {m[0] for r in frappe.get_all(FSEG, fields=["files"], limit_page_length=0) for m in json.loads(r.files or "[]")}
+            live = os.path.abspath(frappe.get_site_path())
+            had = [r for r in rows_ if not FL.missing([r], live) and FL.rel_of_url(r[1]) not in synced]          # bytes on the live site, not synced: older than the base
+            FROWS[:] = rows_
+            miss = FL.missing(had, site_dir)
+            urls = {r[0]: r[1] for r in had}
+            down = [n for n in miss if os.path.exists(os.path.join(site_dir, FL.rel_of_url(urls[n]).split("/")[0], *FL.rel_of_url(urls[n]).split("/")))]
+            notinbase = [n for n in miss if FL.rel_of_url(urls[n]) not in BASE_RELS]
+            return (bool(had) and not miss,
+                    f"{len(had)} File rows with bytes live and not synced; {len(miss)} missing in the restore ({len(down)} of them one folder down, {len(notinbase)} not in the "
+                    f"full backup's tars); e.g. {[urls[n] for n in miss[:3]]}")
+        check("every_file_the_live_site_had_at_the_full_backup_has_its_bytes_in_the_restore", every_base_file)
+
+        def post_files():
+            rels_ = (res.get("files") or {}).get("rels") or []
+            got = {k: (bool(v and v.get("rel")) and _at(site_dir, v) and v["rel"] in rels_) for k, v in post.items()}
+            return all(got.values()), f"synced and restored {got}"
+        check("files_written_after_the_full_backup_by_a_server_side_File_insert_are_synced_and_restored_public_and_private", post_files)
+
+        def live_missing():
+            live = os.path.abspath(frappe.get_site_path())
+            fc_ = B3.files_check(rdb, site_dir, live)
+            lm = [r for r in FROWS if FL.missing([r], live)]
+            synced = {m[0] for r in frappe.get_all(FSEG, fields=["files"], limit_page_length=0) for m in json.loads(r.files or "[]")}
+            info = []
+            for r in lm:
+                d = frappe.db.get_value("File", r[0], ["attached_to_doctype", "attached_to_name", "attached_to_field", "is_private", "owner", "creation", "file_size",
+                                                       "file_name"], as_dict=True) or {}
+                rel_ = FL.rel_of_url(r[1])
+                info.append(f"{r[0]} {r[1]} [{d.get('attached_to_doctype')}/{d.get('attached_to_name')}/{d.get('attached_to_field')}] private {d.get('is_private')} "
+                            f"by {d.get('owner')} at {d.get('creation')} size {d.get('file_size')} in-base {rel_ in BASE_RELS} in-batch {rel_ in synced}")
+            never = all(FL.rel_of_url(r[1]) not in BASE_RELS and FL.rel_of_url(r[1]) not in synced for r in lm)
+            blamed = [r[0] for r in lm if fc_["result"] == "FAIL" and r[0] in fc_["bad"]]
+            return (never and not blamed and fc_.get("missing_live_too") == len(lm),
+                    f"{len(lm)} File rows without bytes on the live site (base at {base1.get('at')}, files from {base1.get('files_from')}); counted live-missing "
+                    f"{fc_.get('missing_live_too')}, blamed on the restore {blamed}: " + " | ".join(info[:6]))
+        check("file_rows_with_no_bytes_on_the_live_site_are_listed_as_live_missing_never_as_a_restore_loss", live_missing, limit=1800)
         check("live_site_and_its_files_untouched_by_the_restore",
               lambda: (os.path.exists(live_path) and sha(open(live_path, "rb").read()) == sha(ref) and site != frappe.local.site and rdb != db, site))
         step("drop the restored site", lambda: _drop_site(B3, site, rdb))
@@ -531,6 +631,71 @@ def run():
             blobs += [json.dumps(r, default=str) for r in frappe.get_all("Error Log", fields=["error"], limit_page_length=0)]
             return repl_pw not in "\n".join(blobs) and priv_text not in "\n".join(blobs), ""
         check("no_login_or_key_in_any_row_log_or_message", no_secret)
+
+        # ======================================================== 11. INT-H2 I5 / I6: a file written after a full backup taken while location 2 was NOT configured
+        loc1_away, loc2b = loc1 + ".away", os.path.join(tmp, "loc2b")
+        late = {}
+
+        def loc1_gone():
+            os.rename(loc1, loc1_away)
+
+        def loc1_back():
+            if os.path.isdir(loc1_away):
+                shutil.rmtree(loc1, ignore_errors=True)          # LocalTarget makes an empty folder when it is used
+                os.rename(loc1_away, loc1)
+
+        def late_setup():
+            B.apply_settings({"target2_type": "None", "quota2_gb": 8}, OWNER)
+            frappe.db.commit()
+            late["rx"] = B.run_backup()
+            time.sleep(2.2)
+            late["f"] = _ins("late", 1)
+            time.sleep(2.5)
+            FS.sync(now=int(time.time()), force=True)
+            ship_now()
+            late["t2"] = [r.t2_status for r in frappe.get_all(FSEG, fields=["files", "t2_status"], limit_page_length=0) if late["f"]["rel"] in (r.files or "")]
+            B.apply_settings({"target2_type": "Local", "target2_path": loc2b}, OWNER)
+            frappe.db.commit()
+            FS.sync(now=int(time.time()), force=True)
+            ship_now()
+            late["t_mid"] = int(time.time())
+            time.sleep(1.2)
+        step("late scenario setup", late_setup)
+
+        def loud():
+            loc1_gone()
+            try:
+                try:
+                    r_ = B3.restore(target_ts=late["t_mid"], mode="db", slot=2, keep=False)
+                except Exception as e:  # noqa: BLE001
+                    return True, f"refused: {_err(e)[:200]}"
+                return not r_.get("ok"), f"ok {r_.get('ok')} base {r_.get('base')} files {(r_.get('files') or {}).get('count')}"
+            finally:
+                loc1_back()
+        check("restore_from_location_2_alone_to_a_moment_before_any_full_backup_reached_it_is_refused_loudly", loud)
+
+        def late_from_loc2():
+            ry = B.run_backup()          # the next full backup reaches both locations
+            yname = frappe.db.get_value(B.RUN, ry, "backup_name") if ry else None
+            time.sleep(1.2)
+            todo("L0")
+            time.sleep(2.2)
+            t_y = int(time.time())
+            time.sleep(1.2)
+            ship_now()
+            loc1_gone()
+            try:
+                r_ = B3.restore(target_ts=t_y, mode="db", slot=2, keep=True)
+            finally:
+                loc1_back()
+            kept_dbs.append(r_.get("db"))
+            fc_ = next((c for c in (r_.get("consistency") or {}).get("checks", []) if c["check"] == "files"), {})
+            row = B3._qdb(r_["db"], "select name from `tabFile` where name = %s", (late["f"]["name"],))
+            ok = (bool(yname) and r_.get("base") == yname and r_.get("base_slot") == 2 and bool(row) and late["f"]["name"] not in (fc_.get("bad") or [])
+                  and fc_.get("result") in ("PASS", "WARN") and "L0" in marks(r_["db"]))
+            return ok, (f"batch on location 2 before it was configured {late.get('t2')}; base {r_.get('base')} == {yname} from location {r_.get('base_slot')}; File row "
+                        f"{bool(row)}; files check {({k: fc_.get(k) for k in ('result', 'count', 'files', 'missing_live_too')})}")
+        check("file_written_after_a_full_backup_taken_before_location_2_was_configured_is_in_a_restore_from_location_2_alone", late_from_loc2)
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _out("script_completed", False, _err(e))
