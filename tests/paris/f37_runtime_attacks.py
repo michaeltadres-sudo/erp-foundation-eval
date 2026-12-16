@@ -767,7 +767,7 @@ def _bo(made):
     U = {"acc1": bo_user("acc1", ["Accounts User"]), "acc2": bo_user("acc2", ["Accounts User"]), "acc3": bo_user("acc3", ["Accounts User"]),
          "whs": bo_user("whs", ["Accounts User"]),
          "whr": bo_user("whr", ["Accounts User", "Sales Manager"]), "blk": bo_user("blk", ["Accounts User"]),
-         "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager", "Accounts Manager"])}     # the owner keeps the books too
+         "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager", "Accounts Manager", "Sales User", "Stock User"])}     # the owner sells and keeps the books too
     frappe.db.set_single_value("PARIS Settings", "discount_floor_cost_percent", 100, update_modified=False)
     frappe.db.commit()
     seq = {"n": 0}
