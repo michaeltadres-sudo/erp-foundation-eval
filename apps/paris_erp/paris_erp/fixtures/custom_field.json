@@ -705,5 +705,21 @@
   "allow_on_submit": 0,
   "search_index": 1,
   "description": "D-100: the supplier shortage claim whose short goods this line brings. Closes the claim (Goods received); refused while a deduction of the claim stands."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Purchase Order-paris_auto_po",
+  "dt": "Purchase Order",
+  "module": "PARIS ERP",
+  "fieldname": "paris_auto_po",
+  "fieldtype": "Data",
+  "label": "PARIS automatic suggestion",
+  "insert_after": "supplier_name",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 1,
+  "allow_on_submit": 0,
+  "print_hide": 1,
+  "description": "F22 (D-085): set by the server on a draft it made from the purchase suggestions (weekly / daily / manual and the day). Approval (submit) of such an order is the owner's (APO-APPROVE); the mark cannot be added or removed by hand."
  }
 ]
