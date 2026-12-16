@@ -62,3 +62,5 @@ Also T29 (RF29 t1: four-eyes through the approvals inbox, test first).
 Also T5 (RF5 t1: salesperson locked after submit, test first).
 
 Also T23 and INT-H2 (paris-lab integration findings, see agent/queue.json).
+
+X28 (PROVEN money defect of the merge: campaign code discount dropped by F37's plan) - first priority.
