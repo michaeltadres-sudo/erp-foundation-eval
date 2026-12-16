@@ -424,7 +424,17 @@ def run():
         C6 = reg(U["mgr_a"], party=cust2, branch=wa, amount=260)["name"]
         check("rule_grant_lets_manager_confirm", lambda: (lambda r: (r["status"] == "In Hand" and bool(r["payment_entry"]), str(r)))(move(U["mgr_a"], C5, "In Hand")))
         check("four_eyes_kept_whatever_the_rule", lambda: refused(lambda: move(U["mgr_a"], C6, "In Hand"), "FOUR_EYES"))
-        check("rule_never_opens_another_branch", lambda: refused(lambda: reg(U["mgr_a"], party=cust2, branch=wb), "NOT_YOUR_BRANCH"))
+        # paris-lab merge (D-072 reason): with D-118 the branch-B Grant cannot exist; the same guard is now attacked with a CHAIN-WIDE Grant (no
+        # branch, which D-118 allows): it must still not open branch B to the manager of branch A (NOT_YOUR_BRANCH, as before).
+        def chain_grant_never_opens_another_branch():
+            n = owner_rule(OWNER, U["mgr_a"], "CHQ-REGISTER", "Grant")
+            frappe.db.commit()
+            try:
+                return refused(lambda: reg(U["mgr_a"], party=cust2, branch=wb), "NOT_YOUR_BRANCH")
+            finally:
+                as_user(OWNER, lambda: frappe.delete_doc("PARIS Permission Rule", n))
+                frappe.db.commit()
+        check("rule_never_opens_another_branch", chain_grant_never_opens_another_branch)
         check("rule_block_stops_a_default_role", lambda: refused(lambda: reg(U["accu"], party=cust2, amount=99), "NOT_ALLOWED"))
         frappe.flags.in_test = True          # the deferred record and the owner's alert are written at the end of a request; here we flush by hand
         try:

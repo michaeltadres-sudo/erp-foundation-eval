@@ -189,8 +189,11 @@ def q_file(user=None, doctype=None):
     if _chain_viewer(user):
         return ""
     hidden = ("(ifnull(`tabFile`.`attached_to_doctype`, '') not in ('PARIS Customer Statement', 'PARIS Statement Batch') and not "
-              "(`tabFile`.`attached_to_doctype` = 'PARIS WhatsApp Message' and `tabFile`.`attached_to_name` in "
+              "(ifnull(`tabFile`.`attached_to_doctype`, '') = 'PARIS WhatsApp Message' and ifnull(`tabFile`.`attached_to_name`, '') in "
               "(select m.name from `tabPARIS WhatsApp Message` m where ifnull(m.paris_statement, '') != '')))")
+    # paris-lab merge: both sides with ifnull. Without it an UNATTACHED file (attached_to_* NULL) made "not (NULL and NULL)" = NULL, so this
+    # condition hid every unattached file (an expense receipt being uploaded, say) from anyone who is not a chain-wide statement reader;
+    # found by F12's positive control once F11's and F12's File conditions ran together.
     if _viewer(user):
         br = B._in_list(_branches(user))
         if br:

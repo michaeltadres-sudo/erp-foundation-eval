@@ -82,6 +82,9 @@ jobs:
           net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid" | awk '{print $1}')
           gw=$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Gateway}}')
           $COMPOSE exec -T backend bench --site frontend set-config admin_login_ips "$gw" | tail -1
+          # paris-lab merge: all feature suites run on ONE site; together they create well over 60 test users within an hour, and Frappe
+          # refuses more ("Throttled", frappe.core.doctype.user.user.throttle_user_creation). Test site only; no check depends on the limit.
+          $COMPOSE exec -T backend bench --site frontend set-config -p throttle_user_limit 100000 | tail -1
           $COMPOSE exec -T backend bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'CI features: enforcement on'}" | tail -1
       - name: Load dataset through the API
         if: steps.found.outputs.n != '0'
