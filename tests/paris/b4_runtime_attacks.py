@@ -17,10 +17,18 @@ Order (roles swap on the way; db1 = the stack's `db`, db2 = the second container
  7 network partition: the primary loses the standby AND the witness: it makes itself read-only (no split-brain); the standby is promoted after the lease; the sale
    committed without protection during the partition is the only difference and is SAVED by the rebuild for the owner (D-107 'not protected' period)
  8 database corruption on the primary: detected there; the standby has the clean data (corruption is not replicated); switch-over; corrupted node wiped + rebuilt
+ B6 (16 Dec 2026, part NET):
+ 0 every database link encrypted (RB4 F8 + RB3 m1): both servers require secure transport; for each login (application, monitoring, replication, binary-log reader,
+   admin) a plain connection is REFUSED by the server and the TLS one works (positive control); the app, the monitor, the base dump and the binary-log copy use TLS
+ 9 the watchdog (RB4 F2): supervised (killed -> restarted), a stopped one is noticed by the monitor, forged witness answers are ignored (the primary still fences
+   itself before the lease ends), and with its own database login broken AND the witness cut it still fences (measured from the cut); positive controls each time
+10 the witness (RB4 F3): plain / forged / cross-node / replayed / tampered / unknown-sender / unknown-node messages refused, a signed one works; five wrong codes lock
+   promotion with an alert (no code in any log), the lock survives a witness restart and ends after its time
 """
 import base64
 import os
 import secrets
+import subprocess
 import tempfile
 import threading
 import time
@@ -90,10 +98,16 @@ def host(node):
 ROOT = (frappe.conf.get("paris_backup_drill_db_root_user") or "root", frappe.conf.get("paris_backup_drill_db_root_password") or "admin")          # read once: also used from a thread
 
 
+def tls():
+    """B6: once compose-up has set db_ssl_ca (the test stack's CA) every test login uses TLS with the server certificate verified (the servers then refuse plain logins)."""
+    ca = frappe.conf.get("db_ssl_ca")
+    return {"ca": ca, "check_hostname": True} if ca else None
+
+
 def root(node, sql, args=None, db=None, read_timeout=30):
     import pymysql
 
-    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], database=db, autocommit=True, connect_timeout=5, read_timeout=read_timeout)
+    conn = pymysql.connect(host=host(node), user=ROOT[0], password=ROOT[1], database=db, autocommit=True, connect_timeout=5, read_timeout=read_timeout, ssl=tls())
     try:
         with conn.cursor() as c:
             c.execute(sql, args)
@@ -106,7 +120,7 @@ def app_conn(node):
     import pymysql
 
     return pymysql.connect(host=host(node), user=frappe.conf.get("db_user") or frappe.conf.db_name, password=frappe.conf.db_password, database=frappe.conf.db_name,
-                           autocommit=True, connect_timeout=5, read_timeout=10)
+                           autocommit=True, connect_timeout=5, read_timeout=10, ssl=tls())
 
 
 def slave(node):
@@ -116,7 +130,7 @@ def slave(node):
     if not rows:
         return {}
     conn = pymysql.connect(host=host(node), user=frappe.conf.get("paris_backup_drill_db_root_user") or "root",
-                           password=frappe.conf.get("paris_backup_drill_db_root_password") or "admin", cursorclass=pymysql.cursors.DictCursor, connect_timeout=5)
+                           password=frappe.conf.get("paris_backup_drill_db_root_password") or "admin", cursorclass=pymysql.cursors.DictCursor, connect_timeout=5, ssl=tls())
     try:
         with conn.cursor() as c:
             c.execute("SHOW SLAVE STATUS")
@@ -136,6 +150,59 @@ def reconnect():
     frappe.local.conf["paris_replica_monitor_user"], frappe.local.conf["paris_replica_monitor_password"] = MON_USER, MON_PW
     frappe.local.conf["pause_scheduler"] = 1
     frappe.set_user("Administrator")
+
+
+def link(node, user, pw, plain):
+    """B6: one login over a plain connection (TLS switched off in the client) or over TLS with the CA. Returns (ok, the session's cipher or the error)."""
+    import pymysql
+
+    try:
+        kw = {"ssl_disabled": True} if plain else {"ssl": tls() or {"check_hostname": False}}
+        conn = pymysql.connect(host=host(node), user=user, password=pw, connect_timeout=5, read_timeout=10, **kw)
+        try:
+            with conn.cursor() as c:
+                c.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+                row = c.fetchone()
+            return True, (row[1] if row else "")
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)[:120].replace(pw, "***")
+
+
+def plain_refused_tls_works(name, node, user, pw):
+    ok_plain, why = link(node, user, pw, plain=True)
+    ok_tls, cipher = link(node, user, pw, plain=False)
+    check(f"{name}_plain_connection_REFUSED_by_the_server_tls_works", not ok_plain and ok_tls and bool(cipher), (ok_plain, why, ok_tls, cipher))
+
+
+def read_only_of(node):
+    try:
+        return int(root(node, "select @@read_only")[0][0])
+    except Exception:  # noqa: BLE001
+        return -1
+
+
+def wait_read_only(node, t0, limit):
+    """Seconds from t0 until `node` reports read_only = 1 (None if not within `limit` seconds of t0)."""
+    while time.time() - t0 < limit:
+        if read_only_of(node) == 1:
+            return round(time.time() - t0, 1)
+        time.sleep(1)
+    return None
+
+
+def kv(text, key):
+    for w in str(text).split():
+        if w.startswith(key + "="):
+            return w.split("=", 1)[1]
+    return ""
+
+
+def wstat(out):
+    """The witness's STATUS answer as words: primary, epoch, lease seconds left, locked (B6)."""
+    lines = [ln for ln in str(out).splitlines() if ln.startswith("STATUS ")]
+    return lines[-1].split()[1:] if lines else []
 
 
 def fp(node):
@@ -291,7 +358,38 @@ try:
     root("db1", f"CREATE USER IF NOT EXISTS '{MON_USER}'@'%' IDENTIFIED BY '{MON_PW}'")
     root("db1", f"ALTER USER '{MON_USER}'@'%' IDENTIFIED BY '{MON_PW}'")
     root("db1", f"GRANT SLAVE MONITOR, BINLOG MONITOR, REPLICATION MASTER ADMIN ON *.* TO '{MON_USER}'@'%'")
+    root("db1", f"GRANT SELECT ON paris_ha.* TO '{MON_USER}'@'%'")          # B6 / RB4 F2: the monitor reads the watchdog's heartbeat row (no shop data)
     reconnect()
+
+    # ---- B6 / RB4 F8 + RB3 m1: every database link is encrypted; the SERVER refuses a plain login (not only a flag in mysql.user)
+    rst = []
+    for n in ("db1", "db2"):
+        try:
+            rst.append(int(root(n, "select @@require_secure_transport")[0][0]))
+        except Exception as exc:  # noqa: BLE001
+            rst.append(str(exc)[:80])
+    check("both_database_servers_require_secure_transport", rst == [1, 1], rst)
+    try:
+        cip = frappe.db.sql("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+    except Exception as exc:  # noqa: BLE001
+        cip = str(exc)[:80]
+    check("application_connection_uses_tls_with_the_server_certificate_verified", bool(frappe.conf.get("db_ssl_ca")) and bool(cip) and bool(cip[0][1]), cip)
+    plain_refused_tls_works("application_login", "db1", frappe.conf.get("db_user") or frappe.conf.db_name, frappe.conf.db_password)
+    plain_refused_tls_works("monitoring_login", "db1", MON_USER, MON_PW)
+    plain_refused_tls_works("monitoring_login_on_the_standby", "db2", MON_USER, MON_PW)
+    plain_refused_tls_works("admin_login", "db1", ROOT[0], ROOT[1])
+    try:
+        mc = RP._monitor_conn("db2")
+        try:
+            with mc.cursor() as cur:
+                cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+                mcip = (cur.fetchone() or {}).get("Value")
+        finally:
+            mc.close()
+    except Exception as exc:  # noqa: BLE001
+        mcip = None
+        info(f"monitor connection: {str(exc)[:150]}")
+    check("app_monitor_connection_to_the_standby_uses_tls", bool(mcip), mcip)
     v = root("db1", "select @@rpl_semi_sync_master_enabled, @@rpl_semi_sync_master_wait_point, @@read_only, @@server_id")[0]
     st = dict(root("db1", "show global status like 'Rpl_semi_sync_master_%'"))
     check("primary_semi_sync_on_AFTER_SYNC_lossless_with_one_acknowledging_standby", int(v[0]) == 1 and v[1] == "AFTER_SYNC" and st.get("Rpl_semi_sync_master_status") == "ON"
@@ -300,7 +398,12 @@ try:
     check("standby_replicates_with_gtid_over_tls_verified_certificate", s2.get("Slave_IO_Running") == "Yes" and s2.get("Slave_SQL_Running") == "Yes" and
           s2.get("Master_SSL_Allowed") == "Yes" and s2.get("Master_SSL_Verify_Server_Cert") == "Yes" and s2.get("Using_Gtid") == "Slave_Pos", {k: s2.get(k) for k in ("Slave_IO_Running", "Master_SSL_Allowed", "Using_Gtid")})
     ssl = root("db1", "select ssl_type from mysql.user where user = 'paris_repl'")
-    check("replication_login_REQUIRES_tls_a_plain_connection_is_refused_by_the_server", bool(ssl) and all(r[0] == "ANY" for r in ssl), ssl)
+    # B6 (D-072, reason recorded): RB4 F11 - this check only READ mysql.user.ssl_type, so its name claimed more than it proved. It now also proves it: the CI agent
+    # tries the replication login from the standby (password read inside the standby container, never shown) over a plain connection (must be REFUSED by the
+    # server) and over TLS with the CA and a verified certificate (positive control: must work). The old assertion is kept.
+    rc, out = ops("repl-probe db2 db1")
+    check("replication_login_REQUIRES_tls_a_plain_connection_is_refused_by_the_server", bool(ssl) and all(r[0] == "ANY" for r in ssl) and rc == 0
+          and kv(out, "plain") == "refused" and kv(out, "tls") == "ok", (ssl, out[-200:]))
     check("standby_is_read_only_server_id_2", [int(x) for x in root("db2", "select @@read_only, @@server_id")[0]] == [1, 2])
     try:
         c = app_conn("db2")
@@ -352,6 +455,25 @@ try:
         check("backups_read_from_the_standby_server_id_2_with_a_gtid_position", frappe.conf.get("paris_binlog_db_host") == "db2" and sid == 2 and bool(coords.get("gtid")), (sid, coords))
     except Exception as exc:  # noqa: BLE001
         check("backups_read_from_the_standby_server_id_2_with_a_gtid_position", False, str(exc)[:200])
+    # B6 / RB3 m1: the binary-log reader's login and the B3 copy command line (the same defaults file as the base dump and the continuous stream) use TLS
+    plain_refused_tls_works("binlog_reader_login_on_the_standby", "db2", b3u, b3p)
+    try:
+        conn = B3.connect()
+        bcip = B3._q(conn, "SHOW SESSION STATUS LIKE 'Ssl_cipher'")[0][1]
+        lastlog = B3._q(conn, "SHOW BINARY LOGS")[-1][0]
+        conn.close()
+        dfile = B3.defaults_file(tmp)
+        dtxt = open(dfile).read()
+        outs = []
+        for extra in ([], ["--skip-ssl"]):
+            d = tempfile.mkdtemp(dir=tmp)
+            r = subprocess.run(["mariadb-binlog", f"--defaults-extra-file={dfile}", *extra, "--read-from-remote-server", "--raw", f"--result-file={d}/", lastlog],
+                               capture_output=True, text=True, timeout=120)  # nosemgrep: fixed list
+            outs.append((r.returncode, os.path.exists(os.path.join(d, lastlog)), (r.stderr or "")[-100:].replace(b3p, "***")))
+        check("binlog_reader_connection_and_binlog_copy_use_tls_verified_plain_copy_refused", bool(bcip) and "ssl-verify-server-cert" in dtxt and "ssl-ca=" in dtxt
+              and outs[0][0] == 0 and outs[0][1] and outs[1][0] != 0, (bcip, outs))
+    except Exception as exc:  # noqa: BLE001
+        check("binlog_reader_connection_and_binlog_copy_use_tls_verified_plain_copy_refused", False, str(exc)[:200].replace(b3p, "***"))
 
     # ================================================================== 1. protected sales
     keys = []
@@ -544,6 +666,104 @@ try:
     want = STATE["ok"] - {k_part}
     check("final_every_confirmed_sale_exactly_once_except_the_one_sold_unprotected_in_the_partition", set(a["items"]) == want and
           all(len(v) == 1 for v in a["items"].values()), (len(a["items"]), len(want)))
+
+    # ================================================================== 9. B6 / RB4 F2: the watchdog (primary db1, standby db2)
+    silent = R.PROBLEM_TEXT.get("watchdog_silent", "watchdog")
+    rc, out = ops("watchdog-state db1")
+    pid0 = kv(out, "pid")
+    check("watchdog_runs_under_a_supervisor_with_a_fresh_heartbeat", rc == 0 and kv(out, "alive") == "1" and kv(out, "sup") == "1"
+          and kv(out, "hb_age").isdigit() and int(kv(out, "hb_age")) <= 10, out[-200:])
+    ops("watchdog-kill db1")
+    t0, out = time.time(), ""
+    while time.time() - t0 < 30:
+        rc, out = ops("watchdog-state db1")
+        if kv(out, "alive") == "1" and kv(out, "pid") not in ("", pid0) and kv(out, "hb_age").isdigit() and int(kv(out, "hb_age")) <= 5:
+            break
+        time.sleep(2)
+    check("killed_watchdog_is_restarted_by_its_supervisor", kv(out, "alive") == "1" and kv(out, "pid") not in ("", pid0), out[-200:])
+    before_alerts = n_alert(silent)
+    ops("watchdog-stop db1")
+    ev = monitor_until(lambda e: "watchdog_silent" in e["problems"], 120)
+    check("stopped_watchdog_is_noticed_by_the_monitor_and_the_owner_alerted", bool(ev) and "watchdog_silent" in ev["problems"] and n_alert(silent) > before_alerts,
+          ev and ev["problems"])
+    ops("watchdog-start db1")
+    ev = monitor_until(lambda e: "watchdog_silent" not in e["problems"] and e["protected"], 60)
+    check("restarted_watchdog_clears_the_problem", bool(ev) and "watchdog_silent" not in ev["problems"], ev and ev["problems"])
+
+    # 9a. an on-path attacker answers the watchdog's renewals with a forged "OK" (the node is moved onto a network where a fake witness answers every request)
+    check("before_the_forged_witness_db1_is_the_writable_primary", read_only_of("db1") == 0)
+    t0 = time.time()
+    rc, out = ops("fake-witness db1 on")
+    took = wait_read_only("db1", t0, R.LEASE_S + 15)
+    rc2, out2 = ops("fake-witness db1 off")
+    forged = kv(out2, "forged")
+    check("forged_witness_answers_are_ignored_the_primary_fences_itself_before_the_lease_ends", rc == 0 and took is not None and took < R.LEASE_S
+          and forged.isdigit() and int(forged) >= 2, (took, forged, out[-120:]))
+    k, name, err = sale(901, expect_ok=False)
+    check("forged_witness_the_fenced_primary_refuses_sales_no_split_brain", name is None)
+    time.sleep(max(0, R.LEASE_S + 3 - (time.time() - t0)))
+    rc, out = promote("db2")
+    k, name, secs = sale(902)
+    rc2, out2 = rebuild("db1", "db2")
+    ev = monitor_until(lambda e: e["protected"] and e["caught_up"] and not gap(), 120)
+    check("forged_witness_standby_promoted_after_the_lease_app_works_old_primary_rebuilt", rc == 0 and bool(name) and rc2 == 0 and bool(ev) and ev["protected"],
+          (out[-150:], out2[-150:]))
+
+    # 9b. the watchdog's own database login fails (RB4 F2: it used to count "unknown" as read-only and never fenced). Positive control first: with the witness
+    # reachable the primary keeps its lease and stays writable; then the witness is cut: the primary must still make itself read-only before the lease ends.
+    rc, out = ops("wd-login break db2")
+    time.sleep(R.FENCE_AFTER_S + 2 * R.RENEW_EVERY_S)
+    check("watchdog_login_broken_witness_reachable_the_primary_keeps_its_lease_and_stays_writable", rc == 0 and read_only_of("db2") == 0, out[-150:])
+    t0 = time.time()
+    ops("cut db2 wit")
+    took = wait_read_only("db2", t0, R.LEASE_S + 15)
+    check("watchdog_login_broken_and_witness_cut_the_primary_still_fences_itself_before_the_lease_ends", took is not None and took < R.LEASE_S, took)
+    k, name, err = sale(903, expect_ok=False)
+    check("watchdog_login_broken_the_fenced_primary_refuses_sales", name is None)
+    ops("heal db2 wit")
+    rc, out = ops("wd-login fix db2")
+    time.sleep(max(0, R.LEASE_S + 3 - (time.time() - t0)))
+    rc, out = promote("db1")
+    k, name, secs = sale(904)
+    rc2, out2 = rebuild("db2", "db1")
+    ev = monitor_until(lambda e: e["protected"] and e["caught_up"] and not gap(), 120)
+    a, b = wait_same("db1", "db2")
+    check("watchdog_login_case_standby_promoted_app_works_rebuilt_equal", rc == 0 and bool(name) and rc2 == 0 and bool(ev) and ev["protected"]
+          and a["sha256"] == b["sha256"], (out[-150:], out2[-150:]))
+
+    # ================================================================== 10. B6 / RB4 F3: the witness only takes authenticated messages from enrolled keys
+    st0 = ops("witness-status")[1]
+    rc, out = ops(f"witness-probe attacks {code()}")
+    probes = {ln.split()[1]: " ".join(ln.split()[2:]) for ln in out.splitlines() if ln.startswith("PROBE ")}
+    info(f"witness probes: {probes}")
+    for case, want in (("plain-renew", "ERR"), ("plain-promote", "ERR"), ("forged-renew", "ERR"), ("forged-promote", "ERR"), ("tampered-promote", "ERR"),
+                       ("unknown-sender", "ERR"), ("replay", "ERR"), ("cross-renew", "DENY"), ("node-promote", "DENY"), ("unknown-node", "DENY")):
+        check(f"witness_refuses_{case.replace('-', '_')}", probes.get(case, "").startswith(want), probes.get(case))
+    check("witness_positive_control_signed_renew_by_the_primary_works", probes.get("signed-renew", "").startswith("OK"), probes.get("signed-renew"))
+    st1 = ops("witness-status")[1]
+    check("witness_state_unchanged_by_the_refused_messages", wstat(st0)[:1] == ["db1"] and wstat(st0)[:2] == wstat(st1)[:2], (wstat(st0), wstat(st1)))
+    right = code()
+    rc, out = ops(f"witness-probe lock {right}")
+    lines = [ln for ln in out.splitlines() if ln.startswith("PROBE wrong-code")]
+    last = [ln for ln in out.splitlines() if ln.startswith("PROBE right-code")]
+    check("witness_five_wrong_codes_are_refused", len(lines) == 5 and all("DENY" in ln for ln in lines), lines)
+    check("witness_locks_promotion_after_five_wrong_codes_even_the_right_code_is_refused", bool(last) and "locked" in last[0], last)
+    rc, log = ops("witness-log")
+    check("witness_lock_is_alerted_in_its_log_without_any_code", "ALERT" in log and "locked" in log and right not in log, log[-200:].replace(right, "******"))
+    ops("witness-restart")
+    rc, out = ops("witness-status")
+    check("witness_lock_survives_a_witness_restart", wstat(out)[3:4] == ["1"], wstat(out))
+    t_lock, unlocked = time.time(), False
+    while time.time() - t_lock < 150:
+        rc, out = ops("witness-status")
+        if wstat(out)[3:4] == ["0"]:
+            unlocked = True
+            break
+        time.sleep(5)
+    check("witness_lock_ends_after_its_time", unlocked, wstat(out))
+    rc, out = ops(f"witness-probe unlocked {code()}")
+    check("witness_after_the_lock_a_signed_promote_is_judged_again_not_locked", "PROBE right-code" in out and "locked" not in out and "DENY" in out, out[-150:])
+    check("witness_still_db1_after_all_probes", wstat(ops("witness-status")[1])[:1] == ["db1"] and read_only_of("db1") == 0)
     check("no_secret_in_any_ops_output", not any(SECRET in o or MON_PW in o for o in STATE["outs"]))
 except SystemExit as exc:
     info(str(exc))
@@ -554,6 +774,13 @@ except Exception as exc:  # noqa: BLE001
     check("script_raised", False)
 finally:
     OW.owner_account = orig_owner
+    # B6: the scripts after this one (h2 and the others) connect to the stack's `db` without TLS as before: switch the servers' secure-transport rule off again
+    # (TEST STACK ONLY: production keeps require_secure_transport = ON from replica_logic.server_cnf; the application stays on TLS through db_ssl_ca)
+    for n in ("db1", "db2"):
+        try:
+            root(n, "SET GLOBAL require_secure_transport = 0")
+        except Exception as exc:  # noqa: BLE001
+            info(f"require_secure_transport off on {n}: {str(exc)[:120]}")
     try:
         from frappe.installer import update_site_config
 

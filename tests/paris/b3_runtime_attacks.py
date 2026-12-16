@@ -5,7 +5,7 @@ What is proven on the real database: the continuous stream copies a commit withi
 checked; a full backup is a consistent base with its binary log position; restore to a noted time into a NEW site (documents before it exist, after it do not), to just
 before a chosen transaction, to the last shipped point and to the last streamed second; restoring an OLD backup; a corrupted / forged / missing segment and one location
 down; gap detection (the server purged a file before it was shipped); lateness; the consistency check (and that it catches a broken restore); the monthly drill;
-retention; owner-only + step-up; never over the live site."""
+retention; owner-only + step-up; never over the live site. B6 (RB3 m1): the stream's login file asks for TLS; a TLS-only login streams, a plain stream is refused."""
 import json
 import os
 import re
@@ -183,6 +183,30 @@ try:
             break
         time.sleep(0.2)
     check("continuous_stream_holds_a_commit_within_5_seconds_without_any_flush", seen is not None and seen < 5)
+
+    # ---- 1b. B6 / RB3 m1 (encrypted stream): the stream's login file asks for TLS; a login that REQUIRES TLS streams with the same command line (positive control),
+    # and the same command with TLS switched off is refused by the server
+    tls_user, tls_pw = "paris_b3t_" + RUNID, "Pw-" + secrets.token_urlsafe(18)
+    root_sql(f"CREATE USER IF NOT EXISTS '{tls_user}'@'%' IDENTIFIED BY '{tls_pw}' REQUIRE SSL")
+    root_sql(f"GRANT REPLICATION SLAVE, BINLOG MONITOR ON *.* TO '{tls_user}'@'%'")
+    saved_login = (frappe.conf.get("paris_binlog_db_user"), frappe.conf.get("paris_binlog_db_password"))
+    frappe.conf["paris_binlog_db_user"], frappe.conf["paris_binlog_db_password"] = tls_user, tls_pw
+    try:
+        tfile = B3.defaults_file(tmp)
+    finally:
+        frappe.conf["paris_binlog_db_user"], frappe.conf["paris_binlog_db_password"] = saved_login
+    tls_lines = open(tfile).read().splitlines()
+    tls_res = []
+    for extra in ([], ["--skip-ssl"]):
+        d = tempfile.mkdtemp(dir=tmp)
+        argv = [a for a in BL.stream_argv(tfile, d, first) if not a.startswith("--stop-never")]          # one pass over the file, then exit
+        r = subprocess.run(argv[:2] + extra + argv[2:], capture_output=True, text=True, timeout=120)  # nosemgrep: fixed list
+        f = os.path.join(d, first)
+        tls_res.append((r.returncode, os.path.exists(f) and os.path.getsize(f) > 0, (r.stderr or "")[-80:].replace(tls_pw, "***")))
+    print("INFO b3 stream over TLS / plain:", tls_res)
+    check("stream_login_file_asks_for_tls_a_login_that_requires_tls_streams_and_a_plain_stream_is_refused", "ssl" in tls_lines and tls_res[0][:2] == (0, True)
+          and tls_res[1][0] != 0)
+    root_sql(f"DROP USER IF EXISTS '{tls_user}'@'%'")
 
     # ---- 2. full backup 1 = a consistent base with its position, on both locations
     r1 = B.run_backup()
