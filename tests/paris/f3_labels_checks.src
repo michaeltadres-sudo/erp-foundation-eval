@@ -1,0 +1,321 @@
+"""F3 bulk barcode labels: runtime checks on a real site (run through f3_runtime_attacks.py, which pipes this source into `bench console`).
+Fake data only, own TAG. Prints CHECK paris_f3 <name>=PASS|FAIL. Attack checks (branch scope, buying price, draft, guest, bad size) must be refused / absent."""
+import secrets
+import traceback
+import frappe
+from frappe.utils import today, add_days
+SUITE = "paris_f3"
+TAG = secrets.token_hex(3).upper()
+frappe.set_user("Administrator")
+def check(name, ok, info=""):
+    print(f"CHECK {SUITE} {name}={'PASS' if ok else 'FAIL'} {str(info)[:300]}", flush=True)
+def raises(fn, exc, text=None):
+    """True only when fn raises exactly the expected class (and, when given, the message contains text). Any other outcome is a failure string (never truthy)."""
+    try:
+        fn()
+    except Exception as e:
+        if not isinstance(e, exc):
+            return None
+        if text is not None and text not in str(e):
+            return None
+        return True
+    return None
+def step(name, fn):
+    try:
+        r = fn()
+        check(name, r is True, "" if r is True else r)
+    except Exception as e:
+        check(name, False, "EXC " + type(e).__name__ + ": " + str(e)[:500].replace("\n", " "))
+def ean(base12):
+    s = sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(base12))
+    return base12 + str((10 - s % 10) % 10)
+S = {}
+def setup():
+    company = frappe.db.get_single_value("Global Defaults", "default_company") or frappe.get_all("Company", pluck="name")[0]
+    S["company"] = company
+    cur = frappe.db.get_value("Company", company, "default_currency")
+    def wh(n):
+        d = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"F3 {n} {TAG}", "company": company}).insert(ignore_permissions=True)
+        return d.name
+    S["wa"], S["wb"] = wh("A"), wh("B")
+    for a, vals in (("F3Colour", ["Red", "Blue"]), ("F3Size", ["M", "L"]), ("F3Season", ["SS27"])):
+        if not frappe.db.exists("Item Attribute", a):
+            frappe.get_doc({"doctype": "Item Attribute", "attribute_name": a, "item_attribute_values": [{"attribute_value": v, "abbr": v[:3].upper()} for v in vals]}).insert(ignore_permissions=True)
+    grp = frappe.db.get_value("Item Group", {"is_group": 0}, "name")
+    tpl = frappe.get_doc({"doctype": "Item", "item_code": f"F3TPL-{TAG}", "item_name": f"F3 Shirt {TAG}", "item_group": grp, "stock_uom": "Nos", "is_stock_item": 1, "has_variants": 1,
+        "attributes": [{"attribute": "F3Colour"}, {"attribute": "F3Size"}, {"attribute": "F3Season"}]}).insert(ignore_permissions=True)
+    from erpnext.controllers.item_variant import create_variant
+    v = create_variant(tpl.name, {"F3Colour": "Red", "F3Size": "M", "F3Season": "SS27"})
+    v.insert(ignore_permissions=True)
+    S["item"], S["ean"] = v.name, ean("629" + TAG.encode().hex()[:6].translate(str.maketrans("abcdef", "123456")) + "000")
+    v.append("barcodes", {"barcode": S["ean"]})
+    v.save(ignore_permissions=True)
+    v2 = create_variant(tpl.name, {"F3Colour": "Blue", "F3Size": "L", "F3Season": "SS27"})
+    v2.insert(ignore_permissions=True)
+    v2.append("barcodes", {"barcode": f"F3-{TAG}-CODE"})
+    v2.save(ignore_permissions=True)
+    S["item2"] = v2.name
+    v3 = create_variant(tpl.name, {"F3Colour": "Red", "F3Size": "L", "F3Season": "SS27"})
+    v3.insert(ignore_permissions=True)
+    S["item_nobar"] = v3.name
+    for n, rate in (("A", 150), ("B", 175)):
+        pl = f"F3 Sell {n} {TAG}"
+        frappe.get_doc({"doctype": "Price List", "price_list_name": pl, "currency": cur, "selling": 1, "enabled": 1}).insert(ignore_permissions=True)
+        S["pl" + n] = pl
+        frappe.get_doc({"doctype": "Item Price", "price_list": pl, "item_code": S["item"], "price_list_rate": rate}).insert(ignore_permissions=True)
+    buy = f"F3 Buy {TAG}"
+    frappe.get_doc({"doctype": "Price List", "price_list_name": buy, "currency": cur, "buying": 1, "enabled": 1}).insert(ignore_permissions=True)
+    frappe.get_doc({"doctype": "Item Price", "price_list": buy, "item_code": S["item"], "price_list_rate": 7.77}).insert(ignore_permissions=True)
+    if not frappe.db.exists("Supplier", f"F3 Supplier {TAG}"):
+        frappe.get_doc({"doctype": "Supplier", "supplier_name": f"F3 Supplier {TAG}", "supplier_group": frappe.db.get_value("Supplier Group", {}, "name")}).insert(ignore_permissions=True)
+    S["supplier"] = f"F3 Supplier {TAG}"
+    wo_acc, cc = frappe.db.get_value("Company", company, ["write_off_account", "cost_center"])
+    mop = frappe.db.get_value("Mode of Payment", {"type": "Cash"}, "name") or frappe.db.get_value("Mode of Payment", {}, "name")
+    for n in ("A", "B"):
+        u = f"f3{n.lower()}.{TAG.lower()}@test.example"
+        if not frappe.db.exists("User", u):
+            frappe.get_doc({"doctype": "User", "email": u, "first_name": f"F3{n}", "send_welcome_email": 0, "roles": [{"role": "PARIS Branch Manager"}]}).insert(ignore_permissions=True)
+        S["user" + n] = u
+        pp = frappe.get_doc({"doctype": "POS Profile", "name": f"F3 Prof {n} {TAG}", "company": company, "warehouse": S["w" + n.lower()], "currency": cur, "selling_price_list": S["pl" + n], "write_off_account": wo_acc, "write_off_cost_center": cc,
+            "payments": [{"mode_of_payment": mop, "default": 1}], "applicable_for_users": [{"user": u, "default": 1}]})
+        pp.insert(ignore_permissions=True)
+    frappe.db.commit()
+    return True
+def pr(wh, item, qty, submit=True):
+    d = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": S["supplier"], "company": S["company"], "set_warehouse": wh, "posting_date": today(),
+        "items": [{"item_code": item, "qty": qty, "rate": 11.11, "warehouse": wh}]})
+    d.insert(ignore_permissions=True)
+    if submit:
+        d.submit()
+    return d.name
+def setup_docs():
+    S["pra"] = pr(S["wa"], S["item"], 3)
+    S["prb"] = pr(S["wb"], S["item"], 2)
+    S["prdraft"] = pr(S["wa"], S["item"], 1, submit=False)
+    d = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": S["supplier"], "company": S["company"], "set_warehouse": S["wa"], "posting_date": today(),
+        "items": [{"item_code": x, "qty": q, "rate": 11.11, "warehouse": S["wa"]} for x, q in ((S["item2"], 2), (S["item_nobar"], 1))]})
+    d.insert(ignore_permissions=True)
+    d.submit()
+    S["pr2"] = d.name
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": S["company"], "from_warehouse": S["wa"], "to_warehouse": S["wb"],
+        "items": [{"item_code": S["item"], "qty": 2, "s_warehouse": S["wa"], "t_warehouse": S["wb"]}]})
+    se.insert(ignore_permissions=True)
+    se.submit()
+    S["se"] = se.name
+    frappe.db.commit()
+    return True
+from paris_erp import labels as LB
+from paris_erp import labels_logic as LL
+print()
+check("diag_jenv_hook_loaded", True, str(frappe.get_hooks("jenv")) + " global=" + str("paris_labels" in frappe.get_jenv().globals) + " request=" + str(getattr(frappe.local, "request", "ABSENT")))
+step("setup_fixtures", setup)
+step("setup_documents", setup_docs)
+def pr_rows():
+    r = LB.collect("Purchase Receipt", S["pra"])
+    l = r["labels"]
+    return len(l) == 3 and l[0]["item_name"] and l[0]["color"] == "Red" and l[0]["size"] == "M" and l[0]["season"] == "SS27" and l[0]["barcode"] == S["ean"] or str(l[:1])
+step("pr_one_label_per_piece_with_fields", pr_rows)
+step("pr_price_is_branch_a_selling_price", lambda: {x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]} == {150.0})
+step("pr_price_is_branch_b_selling_price", lambda: {x["price"] for x in LB.collect("Purchase Receipt", S["prb"])["labels"]} == {175.0})
+def nobuy():
+    for name in (S["pra"], S["prb"], S["se"]):
+        dt = "Stock Entry" if name == S["se"] else "Purchase Receipt"
+        res = LB.collect(dt, name)
+        txt = str(res) + LL.page_html(res["labels"], 40, 25)
+        if "11.11" in txt or "7.77" in txt or "valuation" in txt.lower() or "buying" in txt.lower():
+            return "cost leaked in " + name
+    return True
+step("attack_no_buying_price_printed", nobuy)
+def skips():
+    r = LB.collect("Purchase Receipt", S["pr2"])
+    return len(r["labels"]) == 2 and r["skipped_no_barcode"] == [S["item_nobar"]] and r["no_price"] == [S["item2"]] and r["labels"][0]["barcode"] == f"F3-{TAG}-CODE" and r["labels"][0]["price"] is None
+step("no_barcode_skipped_no_price_blank_code128_kept", skips)
+def transfer():
+    r = LB.collect("Stock Entry", S["se"])
+    return len(r["labels"]) == 2 and {x["price"] for x in r["labels"]} == {175.0}
+step("stock_transfer_labels_use_receiving_branch_price", transfer)
+step("size_presets_and_custom", lambda: [LB.label_rows("Purchase Receipt", S["pra"], size=s)["width_mm"] for s in ("40x25", "40x30", "38x25", "50x30")] == [40.0, 40.0, 38.0, 50.0] and LB.label_rows("Purchase Receipt", S["pra"], width="45", height="28")["height_mm"] == 28.0)
+step("attack_bad_size_refused", lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["pra"], size="1x1;}"), frappe.ValidationError, "size"))
+step("attack_draft_refused", lambda: raises(lambda: LB.collect("Purchase Receipt", S["prdraft"]), frappe.ValidationError, "submitted"))
+step("attack_other_doctype_refused", lambda: raises(lambda: LB.collect("Sales Invoice", "x"), frappe.ValidationError, "Labels can be printed for"))
+def as_user(u, fn):
+    frappe.set_user(u)
+    try:
+        return fn()
+    finally:
+        frappe.set_user("Administrator")
+step("branch_a_prints_own_receipt", lambda: as_user(S["userA"], lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3))
+step("attack_branch_a_cannot_print_branch_b_receipt", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch")))
+step("attack_branch_b_cannot_print_branch_a_receipt", lambda: as_user(S["userB"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "own branch")))
+step("branch_b_prints_incoming_transfer", lambda: as_user(S["userB"], lambda: len(LB.collect("Stock Entry", S["se"])["labels"]) == 2))
+step("attack_branch_a_cannot_print_transfer_into_b", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Stock Entry", S["se"]), frappe.PermissionError, "own branch")))
+step("attack_endpoint_branch_scope", lambda: as_user(S["userA"], lambda: raises(lambda: LB.label_rows("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch")))
+step("attack_guest_refused", lambda: as_user("Guest", lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "Sign in")))
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+def FakeRequest():
+    # the console has no HTTP request; frappe.call from a Jinja template checks the request method of a whitelisted function (a real print view is a GET / POST request)
+    return Request(EnvironBuilder(path="/printview", method="GET").get_environ())
+def with_request(fn):
+    old = getattr(frappe.local, "request", None)
+    frappe.local.request = FakeRequest()
+    try:
+        return fn()
+    finally:
+        frappe.local.request = old
+def pf():
+    return with_request(pf_inner)
+def pf_inner():
+    h = frappe.get_print("Purchase Receipt", S["pra"], print_format="PARIS Labels PR")
+    return h.count('class="lb"') == 3 and "<svg" in h and "@page" in h or h[:200]
+step("native_print_format_renders_labels", pf)
+step("native_print_format_on_stock_entry", lambda: with_request(lambda: frappe.get_print("Stock Entry", S["se"], print_format="PARIS Labels ST").count('class="lb"') == 2))
+def refused_print(name):
+    """Through the native print format as branch A: refused (by frappe's own print permission or by labels.py); true only for a PermissionError."""
+    try:
+        with_request(lambda: frappe.get_print("Purchase Receipt", name, print_format="PARIS Labels PR"))
+    except frappe.PermissionError:
+        return True
+    except Exception as e:
+        return "wrong error: " + type(e).__name__ + " " + str(e)[:150]
+    return "printed"
+step("attack_print_format_branch_scope", lambda: as_user(S["userA"], lambda: refused_print(S["prb"])))
+def endpoint_page_as_a():
+    frappe.set_user(S["userA"])
+    try:
+        LB.print_labels("Purchase Receipt", S["pra"], size="40x30")
+        html = str(frappe.local.message or "")
+    finally:
+        frappe.set_user("Administrator")
+    return html.count('class="lb"') == 3 or html[:200] or "empty"
+# a branch manager has no native print right on a Purchase Receipt (D-032 role mix), so his own-branch positive control is the whitelisted page endpoint
+step("branch_a_prints_own_receipt_via_print_labels_endpoint", endpoint_page_as_a)
+# the labels path itself (jenv method) for a document the user cannot reach: must answer with the labels refusal, not frappe's
+step("attack_jenv_method_branch_scope_labels_message", lambda: as_user(S["userA"], lambda: raises(lambda: LB.paris_labels(frappe.get_doc("Purchase Receipt", S["prb"])), frappe.PermissionError, "own branch")))
+step("attack_missing_document_same_refusal_as_foreign", lambda: as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", "MAT-PRE-NOPE-" + TAG), frappe.PermissionError, "own branch")))
+def page():
+    frappe.set_user("Administrator")
+    LB.print_labels("Purchase Receipt", S["pra"], size="40x30")
+    r = frappe.local.response
+    html = str(frappe.local.message or "")
+    return "size:40mm 30mm" in html and html.count('class="lb"') == 3 or html[:200] or "empty"
+step("print_page_endpoint", page)
+
+# ---- RF3 F1: capability STK-LABELS (D-097) ----
+from paris_erp import capabilities as CAP
+from paris_erp import branch as BR
+def decide(u, v):
+    CAP.set_decision(u, "STK-LABELS", v)
+    frappe.db.commit()
+    BR.clear_cache()
+def blocked_user():
+    decide(S["userA"], "block")
+    try:
+        return as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    finally:
+        decide(S["userA"], None)
+step("attack_blocked_user_refused_despite_role_and_own_branch", blocked_user)
+def asked_user():
+    decide(S["userA"], "ask")
+    try:
+        return as_user(S["userA"], lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    finally:
+        decide(S["userA"], None)
+step("attack_ask_is_refused_until_approved", asked_user)
+step("role_default_still_prints_after_decision_cleared", lambda: as_user(S["userA"], lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3))
+def roleless():
+    u = f"f3g.{TAG.lower()}@test.example"
+    if not frappe.db.exists("User", u):
+        frappe.get_doc({"doctype": "User", "email": u, "first_name": "F3G", "send_welcome_email": 0, "roles": []}).insert(ignore_permissions=True)
+    pp = frappe.get_doc("POS Profile", f"F3 Prof A {TAG}")
+    pp.append("applicable_for_users", {"user": u})
+    pp.save(ignore_permissions=True)
+    S["userG"] = u
+    BR.clear_cache()
+    no_grant = as_user(u, lambda: raises(lambda: LB.collect("Purchase Receipt", S["pra"]), frappe.PermissionError, "No permission"))
+    decide(u, "grant")
+    own = as_user(u, lambda: len(LB.collect("Purchase Receipt", S["pra"])["labels"]) == 3)
+    other = as_user(u, lambda: raises(lambda: LB.collect("Purchase Receipt", S["prb"]), frappe.PermissionError, "own branch"))
+    decide(u, None)
+    return (no_grant is True and own is True and other is True) or f"no_grant={no_grant} own={own} other={other}"
+step("granted_user_without_roles_prints_own_branch_only", roleless)
+# ---- RF3 F3: price row and Stock Entry quantity ----
+def price_traps():
+    it = frappe.get_doc("Item", S["item"])
+    if not any(u.uom == "Box" for u in it.uoms):
+        it.append("uoms", {"uom": "Box", "conversion_factor": 12})
+        it.save(ignore_permissions=True)
+    for kw in ({"uom": "Box", "price_list_rate": 900}, {"packing_unit": 10, "price_list_rate": 800}):
+        frappe.get_doc({"doctype": "Item Price", "price_list": S["plA"], "item_code": S["item"], "valid_from": today(), **kw}).insert(ignore_permissions=True)
+    frappe.db.commit()
+    return {x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]} == {150.0} or str({x["price"] for x in LB.collect("Purchase Receipt", S["pra"])["labels"]})
+step("attack_box_uom_and_min_qty_prices_not_used_on_piece_label", price_traps)
+def box_transfer():
+    big = pr(S["wa"], S["item"], 12)
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": S["company"], "from_warehouse": S["wa"], "to_warehouse": S["wb"],
+        "items": [{"item_code": S["item"], "qty": 1, "uom": "Box", "conversion_factor": 12, "s_warehouse": S["wa"], "t_warehouse": S["wb"]}]})
+    se.insert(ignore_permissions=True)
+    se.submit()
+    frappe.db.commit()
+    n = len(LB.collect("Stock Entry", se.name)["labels"])
+    return n == 12 or f"labels={n} (want 12 pieces for 1 Box)"
+step("stock_entry_in_box_uom_prints_pieces_not_boxes", box_transfer)
+# ---- RF3 r1: m2 Purchase Invoice, m3 template, m4 self-grant ----
+def pinv(update_stock):
+    d = frappe.get_doc({"doctype": "Purchase Invoice", "supplier": S["supplier"], "company": S["company"], "posting_date": today(), "bill_no": f"F3-{TAG}-{update_stock}", "update_stock": update_stock,
+        "set_warehouse": S["wa"] if update_stock else None, "items": [{"item_code": S["item"], "qty": 2, "rate": 11.11, "warehouse": S["wa"]}]})
+    d.insert(ignore_permissions=True)
+    d.submit()
+    return d.name
+def pi_with_stock():
+    S["pi1"] = pinv(1)
+    frappe.db.commit()
+    labs = LB.collect("Purchase Invoice", S["pi1"])["labels"]
+    return (len(labs) == 2 and {x["price"] for x in labs} == {150.0}) or str(labs)[:200]
+step("purchase_invoice_update_stock_prints", pi_with_stock)
+def pi_without_stock():
+    S["pi0"] = pinv(0)
+    frappe.db.commit()
+    return raises(lambda: LB.collect("Purchase Invoice", S["pi0"]), frappe.ValidationError, "does not update stock")
+step("attack_purchase_invoice_without_stock_refused", pi_without_stock)
+step("attack_purchase_invoice_branch_scope", lambda: as_user(S["userB"], lambda: raises(lambda: LB.collect("Purchase Invoice", S["pi1"]), frappe.PermissionError, "own branch")))
+def no_dead_branch():
+    html = frappe.db.get_value("Print Format", "PARIS Labels PR", "html") or ""
+    return ("paris_labels is defined" not in html and "labels_fragment" in html) or html[:200]
+step("print_format_has_no_dead_jenv_branch", no_dead_branch)
+def self_grant():
+    u = S["userA"]
+    key = CAP._decision_key("STK-LABELS")
+    def attempt(fn, label="?"):
+        err = "no error"
+        print(f"DIAG f3_self_grant start {label}", flush=True)
+        try:
+            fn()
+        except Exception as e:
+            err = type(e).__name__ + ":" + str(e)[:80].replace("\n", " ")
+        frappe.set_user("Administrator")   # no rollback: a successful attack must stay visible to the check
+        print(f"DIAG f3_self_grant {label} -> decision={CAP.decision(u, 'STK-LABELS')} {err}", flush=True)
+    def try_all(value):
+        def go():
+            frappe.set_user(u)
+            from frappe.client import insert, set_value, delete, save
+            row = {"doctype": "DefaultValue", "parent": u, "parenttype": "User", "parentfield": "defaults", "defkey": key, "defvalue": value}
+            attempt(lambda: (frappe.set_user(u), insert(dict(row))), 'client.insert')
+            attempt(lambda: (frappe.set_user(u), save(dict(row))), 'client.save')
+            names = frappe.get_all("DefaultValue", filters={"parent": u, "defkey": key}, pluck="name")
+            for n in names:
+                attempt(lambda n=n: (frappe.set_user(u), set_value("DefaultValue", n, "defvalue", value)), "set_value DefaultValue")
+                attempt(lambda n=n: (frappe.set_user(u), delete("DefaultValue", n)), "client.delete")
+            attempt(lambda: (frappe.set_user(u), set_value("User", u, "defaults", [dict(row)])), "set_value User")
+        go()
+    # (1) blocked user cannot clear or flip his own block; (2) a user with no decision cannot create a grant for himself
+    decide(u, "block")
+    try_all("grant")
+    try_all(None)
+    still_blocked = CAP.decision(u, "STK-LABELS")
+    decide(u, None)
+    try_all("grant")
+    no_grant = CAP.decision(u, "STK-LABELS")
+    decide(u, None)
+    return (still_blocked == "block" and no_grant is None) or f"after_attempts block={still_blocked} none={no_grant}"
+step("attack_user_cannot_set_or_clear_own_stk_labels_decision", self_grant)

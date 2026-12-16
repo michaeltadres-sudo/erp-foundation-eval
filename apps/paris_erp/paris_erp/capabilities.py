@@ -23,6 +23,7 @@ CAPABILITIES = {
     "STK-VIEW": "view stock records (and stock valuation)",
     "STK-SHARE": "share a stock record read-only",
     "STK-EXPORT": "export stock records",
+    "STK-LABELS": "print barcode labels of a receipt / transfer of the user's own branch (F3; default: branch manager, stock and purchase roles)",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",
@@ -76,6 +77,32 @@ def has_capability(user, capability, scope=None):
     if _never(user):
         return False
     return bool(_granted(user, capability, dict(scope or {})))
+
+
+DECISIONS = ("grant", "ask", "block")
+
+
+def _decision_key(capability):
+    return "paris_cap_" + canonical(capability)
+
+
+def decision(user, capability):
+    """D-097: the owner's per-person decision on a capability: 'grant', 'ask' (needs his approval) or 'block'; None = not set, the feature's own role default applies.
+    Stored per user (a user default) until the owner permissions screen brings the grant store; that screen writes through set_decision."""
+    if canonical(capability) is None or not user or user == "Guest":
+        return None
+    v = frappe.db.get_value("DefaultValue", {"parent": user, "defkey": _decision_key(capability)}, "defvalue")
+    return v if v in DECISIONS else None
+
+
+def set_decision(user, capability, value):
+    """Owner / bench only (callers check). value None clears. Does not change branch isolation, which no decision can lift."""
+    if canonical(capability) is None or value not in DECISIONS + (None,):
+        frappe.throw("unknown capability or decision")
+    key = _decision_key(capability)
+    frappe.db.delete("DefaultValue", {"parent": user, "defkey": key})
+    if value:
+        frappe.defaults.set_user_default(key, value, user=user)
 
 
 def share_capability(module, read_only):

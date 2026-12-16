@@ -61,8 +61,30 @@ def _skip():
     return bool(frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall)
 
 
+DECISION_KEY_PREFIX = "paris_cap_"     # capabilities._decision_key: the owner's per-person decisions (D-097) live in user-default rows with this key
+
+
+def protected_decision_row(doc):
+    """RF3 r1 m4: a DefaultValue row that stores a capability decision (grant / ask / block). Nobody grants himself more than he has (D-097): only Administrator (the owner) or
+    install / migrate / bench code may write or delete one. Any other user, including the person it is about, is refused on every route (client insert / save / set_value / delete)."""
+    return doc.doctype == "DefaultValue" and str(doc.get("defkey") or "").startswith(DECISION_KEY_PREFIX)
+
+
+def decision_rows_changed(doc):
+    """A User document whose `defaults` rows carry a different set of capability-decision rows than the database has (frappe.client.insert / save of a DefaultValue with a parent
+    appends the row to the User and saves the USER, so no child hook runs: the parent is where it is caught)."""
+    rows = doc.get("defaults") or []
+    mine = {(r.get("defkey"), r.get("defvalue")) for r in rows if str(r.get("defkey") or "").startswith(DECISION_KEY_PREFIX)}
+    if not doc.get("name") or doc.is_new():
+        return bool(mine)
+    stored = {(r.defkey, r.defvalue) for r in frappe.get_all("DefaultValue", filters={"parent": doc.name, "defkey": ["like", DECISION_KEY_PREFIX + "%"]}, fields=["defkey", "defvalue"])}
+    return mine != stored
+
+
 def refuse_alone(doc, method=None):
     """doc_events "*": a child document saved or deleted on its own."""
+    if frappe.session.user != "Administrator" and not _skip() and (protected_decision_row(doc) or (doc.doctype == "User" and method != "on_trash" and decision_rows_changed(doc))):
+        _refuse(f"{method or 'save'} capability decision")
     if doc.doctype in ALLOWED_ALONE or _skip():
         return
     if is_child(doc.doctype):
