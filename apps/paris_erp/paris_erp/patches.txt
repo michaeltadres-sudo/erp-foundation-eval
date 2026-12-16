@@ -9,3 +9,4 @@ paris_erp.patches.audit_chain_genesis
 paris_erp.patches.ensure_mode_row
 paris_erp.patches.d065_binding_on
 paris_erp.patches.re1_epoch_deadlines
+paris_erp.patches.season_required_default

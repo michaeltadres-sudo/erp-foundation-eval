@@ -83,7 +83,7 @@ REVIEWED = {
 }
 COST_CHART_SOURCES = ("Warehouse wise Stock Value", "Stock Value by Item Group")
 CHART_GET = "frappe.desk.doctype.dashboard_chart.dashboard_chart.get"
-CENSUS_WORDS = r"valuation_rate|incoming_rate|last_purchase_rate|stock_value|valuation|purchase_rate|buying_rate|landed_cost|outgoing_rate|get_stock_balance|cost_of_goods"
+CENSUS_WORDS = r"valuation_rate|incoming_rate|last_purchase_rate|stock_value|valuation|purchase_rate|buying_rate|landed_cost|outgoing_rate|get_stock_balance|cost_of_goods|stock_queue|lot_ledger"
 ITEM_DETAILS = "erpnext.stock.get_item_details.get_item_details"
 BUYING_DOCTYPES = frozenset({"Purchase Order", "Purchase Receipt", "Purchase Invoice", "Supplier Quotation", "Request for Quotation", "Material Request", "Blanket Order"})
 COST_KEYS = ("last_purchase_rate", "valuation_rate", "incoming_rate", "buying_price_list_rate")
