@@ -558,3 +558,9 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.auto_po.validate_settings"]
 if "paris_erp.permission_rules.flush_asks" not in after_request:
     after_request.insert(0, "paris_erp.permission_rules.flush_asks")      # D-097: the owner's alert of an [ASK_OWNER] refusal survives the refusal
+# F23 (D-085): size curve per branch (size_curve.py): read-only whitelisted calls, no doctype of its own; its settings are the owner's (PARIS Settings
+# permission level 1, fresh reason, logged before / after, his own session and step-up once designated). D-097: the owner's Ask alert survives the refusal.
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.size_curve.validate_settings"]
+if "paris_erp.permission_rules.flush_asks" not in after_request:
+    after_request.insert(0, "paris_erp.permission_rules.flush_asks")

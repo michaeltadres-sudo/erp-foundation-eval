@@ -36,6 +36,7 @@ LIMIT_DEFAULTS["deposit_refund_rule"] = "Full refund"         # F21 (D-084): the
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
+    from paris_erp.size_curve_logic import DEFAULTS as SZC_DEFAULTS      # F23 (D-085): a fresh install has the documented defaults, not 0
     from paris_erp.auto_po_logic import DEFAULT_WEEKDAY as APO_DAY, DEFAULTS as APO_DEFAULTS      # F22 (D-085): defaults, not 0, on a fresh install
     from paris_erp import morning_summary_logic
     from paris_erp.dead_stock_logic import DEFAULTS as DSA_DEFAULTS      # F19 (D-084): a fresh install has the documented defaults, not 0
@@ -43,7 +44,7 @@ def ensure_settings_default():
     from paris_erp.transfer_suggest_logic import DEFAULTS as TRS_DEFAULTS      # F18 (D-084): a fresh install has the documented defaults, not 0
     from paris_erp.season_pack_logic import DEFAULTS as SPK_DEFAULTS      # F14 (D-083): a fresh install has the documented defaults, not 0
 
-    defaults = dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS, **APO_DEFAULTS, apo_weekday=APO_DAY)
+    defaults = dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS, **APO_DEFAULTS, apo_weekday=APO_DAY, **SZC_DEFAULTS)
     defaults.update(anomaly_logic.defaults())        # F15: every anomaly rule on, at the documented threshold, from the first day
     defaults.update(morning_summary_logic.defaults())        # F20: on at 08:00 with five numbers, from the first day
     for field, value in defaults.items():

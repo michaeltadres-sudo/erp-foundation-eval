@@ -982,3 +982,39 @@ Done
 Left / not tested
 - The real 07:00 scheduler, the real POS closing path, F18 (D-075) transit documents (not on this base), the phone screen itself.
 - Purchase Manager / Purchase User are blocked by default (owner grants per person): confirm with Michael if buyers should see it by default.
+
+## F23: Size curve per branch (D-085) (paris-f-size-curve, from paris-f-seasons 381f0a4)
+
+Done
+- `size_curve_logic.py` (pure) + `size_curve.py`: the curve per branch / category / season / size (or colour), early stock-outs (نفد مبكرا),
+  sizes left over (زيادة), the chain row, the suggested split of a Purchase Receipt by branch demand, and the approval that turns it into D-075
+  draft transfers. Read-only; quantities only (no cost / price / margin). Details: docs/features/F23.md.
+- D-097: actions SZC-VIEW (default: owner, branch managers for their own branches), SZC-SPLIT and SZC-APPROVE (chain only), SZC-SETTINGS
+  (owner only). Owner settings `szc_*` in PARIS Settings (permlevel 1, reason, logged, step-up when enforced).
+- Tests first (red commit d1e68ab): 40 pure tests + `tests/paris/f23_runtime_attacks.py` (scope, permission, settings and D-036 attacks).
+
+Fable review fixes (11 Dec; independent review found no blocker) — tests first (red 67efb15, fixes 3922946)
+- Fixed: lost-sales estimate capped at the pieces sold; same-day receipt + sell-out is a stock-out; stock-outs per model + size; stock
+  counts / adjustments part of "available"; the D-075 claim corrected (make_draft_transfer drafts only branch -> branch): the split flags a
+  non-branch source and approval refuses it [SZC_SOURCE] (merge note); disabled items keep history; items paged (no [SZC_TOO_BIG] at 5,000);
+  Item Group tree (lft / rgt); list / dict filter arguments refused; unconsolidated POS Invoices read as sales (no double count).
+- Runtime test gaps closed: customer return, cancelled invoice, Delivery Note, Stock Reconciliation, Grant to Administrator / non-accountant
+  System Manager still [COMPANY_FIGURES], a branch Grant for a branch not his gives nothing, settings step-up and impersonated owner,
+  `other_branch_manager_sees_none_of_w1` fails on empty data. Pure tests: 49. Open questions for Michael: docs/features/F23.md.
+- CI: paris-features 48874248392 green on 3bbfe70 (f23 101 checks PASS, f1 13, f2 32, unit PASS; a real POS Invoice counted once, not
+  after a simulated consolidation).
+
+Left / not tested
+- Approval is refused with [NOT_AVAILABLE] on this base (no `stock_transfer.make_draft_transfer`); the real approval path is tested only with a
+  simulated maker (pure tests). Must be run for real after the merge with `paris-d075`; a receipt into a central warehouse needs a D-075
+  change ([SZC_SOURCE] until then).
+- The POS Invoice check simulates the consolidation (sets consolidated_invoice); a real POS closing / merge log is not run.
+- STK-CHAIN (chain-wide stock grant) is absent here; `_holder()` uses `branch.chain_stock_reader` only when it exists.
+- No desk page / phone screen; F22 is absent (`demand_for_purchase` is ready for it).
+
+Merge notes
+- `permission_rules.py` and the PARIS Permission Rule doctype were copied byte-identical from the F10 branch (w10); on merge they must stay
+  identical (no conflict if unchanged).
+- `hooks.py`: `after_request.insert(0, "paris_erp.permission_rules.flush_asks")` and the PARIS Settings validate hook list may be added by
+  F10 / F18 too: keep one `flush_asks` entry.
+- `install.ensure_settings_default` imports the `szc_*` defaults from `size_curve_logic.DEFAULTS`.
