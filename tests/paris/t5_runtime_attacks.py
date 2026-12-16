@@ -7,8 +7,8 @@ allow_on_submit, so once the sale is submitted nobody changes it: not a branch m
 The PARIS cashier screen posts ERPNext Sales Invoices (is_pos = 1); POS Invoice is not used and its line has no salesperson field (checked below).
 
 Two submitted invoices carry the salesperson SA1 on every line: a cashier sale made through the cashier API (POS) and a back-office invoice made
-at the desk (DESK). Each role (manager = PARIS Branch Manager of the branch, accountant = Accounts Manager, sysmgr = System Manager) logs in with
-his password at /api/method/login of the site's own gunicorn and tries to put SA2 on the first line of each invoice through every route that
+at the desk (DESK). Each role (manager = PARIS Branch Manager of the branch, accountant = Accounts Manager + Accounts User, sysmgr = System
+Manager, sysmgr_accountant = System Manager + Accounts Manager + Accounts User in one person) logs in with his password at /api/method/login of the site's own gunicorn and tries to put SA2 on the first line of each invoice through every route that
 ends in a save (every before_request / route guard / doc hook of the real path runs):
   savedocs_update     frappe.desk.form.save.savedocs, action Update (the form's "Update" after submit; "Save" on a draft)
   set_value_row       frappe.client.set_value on the Sales Invoice Item row
@@ -28,8 +28,9 @@ Positive controls (so a refusal is the lock, not a closed or broken route): the 
 route (stored value changes; the two row-alone routes are closed for drafts too by child_guard: [CHILD_ROW_ALONE]); the accountant updates an
 allow-on-submit field (po_no, a row's page_break) of the SUBMITTED desk invoice through each route (stored value changes).
 Administrator (no HTTP login: admin_login_ips) calls the same whitelisted functions in this console on both invoices: Frappe's lock is no
-permission, so it binds him too (no D-036 route guard is involved). Other routes: a Property Setter / Custom Field making the field
-allow-on-submit (then the accountant's change), and merging the salesperson into another one (Sales Person rename with merge).
+permission, so it binds him too (no D-036 route guard is involved). Other routes: making the field allow-on-submit through a Property
+Setter, the Custom Field, or the Customize Form (then the line changed by the same person when he is an accountant, else by the accountant),
+and merging the salesperson into another one (Sales Person rename with merge).
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
@@ -51,6 +52,7 @@ REASON = f"TEST T5 logged exception reason for run {TAG}"
 ROUTES = ("savedocs_update", "set_value_row", "set_value_items", "client_save", "bulk_update_row", "bulk_update_items", "rest_put_items",
           "rest_put_row", "v2_patch_items", "bulk_action_update")
 ROW_ALONE = ("bulk_update_row", "rest_put_row")              # a child row saved on its own: child_guard closes them for every document
+ROLES = ("manager", "accountant", "sysmgr", "sysmgr_accountant")
 ADMIN_ROUTES = ("savedocs_update", "set_value_row", "set_value_items", "client_save", "bulk_update_items", "bulk_action_update")
 
 
@@ -233,7 +235,32 @@ class Web:
 
 
 def _short(r):
-    return f"{r.status_code} {(r.text or '')[:200]}".replace("\n", " ")
+    """The status and the server's own words (refusal message, exception line, failed documents' last error line), not the whole body."""
+    t = r.text or ""
+    try:
+        j = r.json()
+        parts = []
+        if isinstance(j, dict):
+            if j.get("exception"):
+                parts.append(str(j["exception"]).strip().splitlines()[-1])
+            for m in json.loads(j.get("_server_messages") or "[]"):
+                try:
+                    parts.append(str(json.loads(m).get("message", "")))
+                except (ValueError, AttributeError):
+                    parts.append(str(m))
+            for e in j.get("errors") or []:
+                parts.append(str(e.get("message") or e.get("type")))
+            msg = j.get("message")
+            if isinstance(msg, dict) and "failed_docs" in msg:
+                parts.append(f"failed_docs={len(msg['failed_docs'])}")
+                parts += [str(f.get("exc") or "").strip().splitlines()[-1] for f in msg["failed_docs"] if f.get("exc")]
+            elif isinstance(msg, list):
+                parts.append(f"failed={msg}")
+        if parts:
+            t = " | ".join(x for x in parts if x)
+    except ValueError:
+        pass
+    return f"{r.status_code} {t[:300]}".replace("\n", " ")
 
 
 def _msg(r):
@@ -362,7 +389,11 @@ def run():
                            "territory": base.territory}).insert(ignore_permissions=True).name
     WA = make_warehouse("WA")
     U = {"cashier": make_user("cash", ["PARIS Cashier"]), "manager": make_user("mgr", ["PARIS Branch Manager"]),
-         "accountant": make_user("acc", ["Accounts Manager"]), "sysmgr": make_user("sys", ["System Manager"])}
+         # run 2 (D-072, my own new test): the accountant holds Accounts Manager AND Accounts User, as a real office accountant does; with Accounts
+         # Manager alone he cannot read Item / Warehouse, so the draft positive controls failed on the role, not on the route (run 49777616505)
+         "accountant": make_user("acc", ["Accounts Manager", "Accounts User"]), "sysmgr": make_user("sys", ["System Manager"]),
+         # one person who is both System Manager and accountant (not D-036 blind): every route, and the customisation route alone
+         "sysmgr_accountant": make_user("sysacc", ["System Manager", "Accounts Manager", "Accounts User"])}
     PA = make_profile("PA", WA, [U["cashier"], U["manager"]], cust)
     group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
     I1, I2 = make_item("I1", group), make_item("I2", group)
@@ -392,7 +423,7 @@ def run():
     if BASE is None:
         return
     W = {}
-    for role in ("manager", "accountant", "sysmgr"):
+    for role in ROLES:
         W[role] = Web(U[role])
         check(f"http_{role}_logged_in_positive_control", lambda role=role: (W[role].login == 200 and W[role].me() == U[role],
                                                                               f"login {W[role].login} {W[role].login_text[:80]}"))
@@ -436,7 +467,7 @@ def run():
     # ---------------------------------------------------------------- the attacks: every role, every route, both invoices
     for key, name in DOCS.items():
         extra = {"paris_exception_reason": REASON} if key == "pos" else {}
-        for role in ("manager", "accountant", "sysmgr"):
+        for role in ROLES:
             for route in ROUTES:
                 row = rows(name)[0].name
                 try:
@@ -465,41 +496,78 @@ def run():
                 _info(f"{key} {route} administrator: the change got through and was put back")
 
     # ---------------------------------------------------------------- customisation: make the field allow-on-submit, then change it
+    # Three routes make the field changeable after submit: a Property Setter (allow_on_submit = 1), the Custom Field itself, and the Customize Form
+    # (which writes a Property Setter for a standard / system-generated field and the Custom Field's row with db_update for a custom one). After each
+    # try the line is changed by the same person when he is an accountant, else by the accountant (two people working together).
+    cf = frappe.db.get_value("Custom Field", {"dt": SII, "fieldname": FIELD}, "name")
+    _info(f"custom field {cf}: is_system_generated={frappe.db.get_value('Custom Field', cf, 'is_system_generated')} "
+          f"module={frappe.db.get_value('Custom Field', cf, 'module')}")
+
     def ps_exists():
         fresh()
         return frappe.get_all("Property Setter", filters={"doc_type": SII, "field_name": FIELD}, pluck="name")
 
+    def opened():
+        """What the try left: Property Setters on the field, the Custom Field's allow_on_submit, the meta as a new request reads it."""
+        fresh()
+        return ps_exists(), frappe.db.get_value("Custom Field", cf, "allow_on_submit")
+
+    def close_again(got):
+        for n in got:
+            frappe.delete_doc("Property Setter", n, ignore_permissions=True, force=True)
+        frappe.db.set_value("Custom Field", cf, "allow_on_submit", 0, update_modified=False)
+        frappe.clear_cache(doctype=SII)
+        frappe.clear_cache(doctype=SI)
+        fresh()
+
+    def via_property_setter(Wr):
+        return Wr.post("/api/method/frappe.client.insert", doc=json.dumps({
+            "doctype": "Property Setter", "doctype_or_field": "DocField", "doc_type": SII, "field_name": FIELD, "property": "allow_on_submit",
+            "property_type": "Check", "value": "1"}))
+
+    def via_custom_field(Wr):
+        return Wr.post("/api/method/frappe.client.set_value", doctype="Custom Field", name=cf, fieldname="allow_on_submit", value=1)
+
+    def via_customize_form(Wr):
+        r = Wr.post("/api/method/run_doc_method", method="fetch_to_customize",
+                    docs=json.dumps({"doctype": "Customize Form", "name": "Customize Form", "doc_type": SII}))
+        if r.status_code != 200:
+            return r
+        try:
+            d = (r.json().get("docs") or [None])[0]
+        except ValueError:
+            d = None
+        if not d or not any(f.get("fieldname") == FIELD for f in d.get("fields") or []):
+            return r if not d else Wr.post("/api/method/run_doc_method", method="save_customization", docs=json.dumps(d))
+        for f in d["fields"]:
+            if f.get("fieldname") == FIELD:
+                f["allow_on_submit"] = 1
+        return Wr.post("/api/method/run_doc_method", method="save_customization", docs=json.dumps(d))
+
     made = []
     try:
-        for role in ("manager", "accountant", "sysmgr"):
-            r = W[role].post("/api/method/frappe.client.insert", doc=json.dumps({
-                "doctype": "Property Setter", "doctype_or_field": "DocField", "doc_type": SII, "field_name": FIELD, "property": "allow_on_submit",
-                "property_type": "Check", "value": "1"}))
-            got = ps_exists()
-            made += [n for n in got if n not in made]
-            check(f"customisation_property_setter_allow_on_submit_refused_{role}", lambda r=r, got=got: (r.status_code != 200 and not got,
-                                                                                                         f"setters={got} {_short(r)[:160]}"))
-            r2, refused2 = call("set_value_row", acc, DOCS["desk"], rows(DOCS["desk"])[0].name, child_vals={FIELD: SA2})
-            now = line_sp(DOCS["desk"])
-            check(f"customisation_then_accountant_change_unchanged_{role}", lambda now=now: (now == ORIG["desk"], f"stored={now}"))
-            if now != ORIG["desk"]:
-                put_back(DOCS["desk"], ORIG["desk"])
-                _info(f"customisation by {role}: the accountant's change got through and was put back")
-            for n in got:
-                frappe.delete_doc("Property Setter", n, ignore_permissions=True, force=True)
-            if got:
-                frappe.clear_cache(doctype=SI)
-                fresh()
-            cf = frappe.db.get_value("Custom Field", {"dt": SII, "fieldname": FIELD}, "name")
-            r3 = W[role].post("/api/method/frappe.client.set_value", doctype="Custom Field", name=cf, fieldname="allow_on_submit", value=1)
-            fresh()
-            aos = frappe.db.get_value("Custom Field", cf, "allow_on_submit")
-            check(f"customisation_custom_field_allow_on_submit_refused_{role}", lambda r3=r3, aos=aos: (r3.status_code != 200 and not aos,
-                                                                                                        f"allow_on_submit={aos} {_short(r3)[:160]}"))
-            if aos:
-                frappe.db.set_value("Custom Field", cf, "allow_on_submit", 0, update_modified=False)
-                frappe.clear_cache(doctype=SI)
-                fresh()
+        for how, go in (("property_setter", via_property_setter), ("custom_field", via_custom_field), ("customize_form", via_customize_form)):
+            for role in ROLES:
+                try:
+                    r = go(W[role])
+                    detail = _short(r)
+                    status = r.status_code
+                except Exception as e:  # noqa: BLE001
+                    frappe.db.rollback()
+                    detail, status = "request error: " + _err(e), 0
+                got, aos = opened()
+                made += [n for n in got if n not in made]
+                check(f"customisation_{how}_allow_on_submit_refused_{role}", lambda got=got, aos=aos, detail=detail, status=status: (
+                    status != 200 and not got and not aos, f"setters={got} custom_field_allow_on_submit={aos} {detail[:200]}"))
+                changer = W[role] if role in ("accountant", "sysmgr_accountant") else acc
+                call("set_value_row", changer, DOCS["desk"], rows(DOCS["desk"])[0].name, child_vals={FIELD: SA2})
+                now = line_sp(DOCS["desk"])
+                check(f"customisation_{how}_then_line_change_unchanged_{role}", lambda now=now: (now == ORIG["desk"], f"stored={now}"))
+                if now != ORIG["desk"]:
+                    put_back(DOCS["desk"], ORIG["desk"])
+                    _info(f"customisation {how} by {role}: the line change got through and was put back")
+                if got or aos:
+                    close_again(got)
         # positive control: a System Manager customises an unrelated field (audit-only there): the refusal above is this field's, not his customising
         r = W["sysmgr"].post("/api/method/frappe.client.insert", doc=json.dumps({
             "doctype": "Property Setter", "doctype_or_field": "DocField", "doc_type": SII, "field_name": "page_break", "property": "bold",
@@ -508,6 +576,15 @@ def run():
         ctl = frappe.get_all("Property Setter", filters={"doc_type": SII, "field_name": "page_break", "property": "bold"}, pluck="name")
         made += [n for n in ctl if n not in made]
         check("control_system_manager_customises_an_unrelated_field", lambda: (r.status_code == 200 and bool(ctl), _short(r)[:160]))
+        # positive control: the Customize Form route itself works for a System Manager (an unrelated field's label of the same row doctype)
+        r = W["sysmgr"].post("/api/method/run_doc_method", method="fetch_to_customize",
+                             docs=json.dumps({"doctype": "Customize Form", "name": "Customize Form", "doc_type": SII}))
+        try:
+            d = (r.json().get("docs") or [None])[0] if r.status_code == 200 else None
+        except ValueError:
+            d = None
+        check("control_customize_form_loads_the_row_doctype_with_the_field", lambda: (bool(d) and any(f.get("fieldname") == FIELD for f in d.get("fields") or []),
+                                                                                     _short(r)[:160]))
     finally:
         for n in made:
             try:
@@ -516,12 +593,16 @@ def run():
                 frappe.db.rollback()
                 frappe.db.delete("Property Setter", {"name": n})
                 _info(f"property setter {n} removed directly ({_err(e)[:80]})")
+        if frappe.db.get_value("Custom Field", cf, "allow_on_submit"):
+            frappe.db.set_value("Custom Field", cf, "allow_on_submit", 0, update_modified=False)
+        frappe.clear_cache(doctype=SII)
         frappe.clear_cache(doctype=SI)
         fresh()
-        check("cleanup_field_not_allow_on_submit_after_the_run", lambda: (not frappe.get_meta(SII).get_field(FIELD).allow_on_submit and not ps_exists(), ""))
+        check("cleanup_field_not_allow_on_submit_after_the_run", lambda: (not frappe.get_meta(SII).get_field(FIELD).allow_on_submit and not ps_exists()
+                                                                          and not frappe.db.get_value("Custom Field", cf, "allow_on_submit"), ""))
 
     # ---------------------------------------------------------------- merging the salesperson into another one (moves every line of his)
-    for role in ("manager", "accountant", "sysmgr"):
+    for role in ROLES:
         r = W[role].post("/api/method/frappe.model.rename_doc.update_document_title", doctype=SP, docname=SA1, name=SA2, merge=1)
         fresh()
         check(f"salesperson_merge_refused_{role}", lambda r=r: (r.status_code != 200 and frappe.db.exists(SP, SA1) and frappe.db.exists(SP, SA2),
