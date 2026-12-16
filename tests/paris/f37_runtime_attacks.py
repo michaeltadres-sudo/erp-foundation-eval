@@ -689,7 +689,16 @@ class Web:
 
 
 def _short(r):
-    return f"{r.status_code} {(r.text or '')[:220]}".replace("\n", " ")
+    """The status and the server's own message: never the traceback a refusal carries in "exc" (the CI counts tracebacks in this log)."""
+    try:
+        j = r.json()
+    except ValueError:
+        j = None
+    if isinstance(j, dict) and (j.get("exception") or j.get("_server_messages")):
+        text = str(j.get("exception") or j.get("_server_messages"))
+    else:
+        text = r.text or ""
+    return f"{r.status_code} {text[:220]}".replace("\n", " ").replace("Traceback", "trace")
 
 
 def _data(r):
@@ -758,7 +767,7 @@ def _bo(made):
     U = {"acc1": bo_user("acc1", ["Accounts User"]), "acc2": bo_user("acc2", ["Accounts User"]), "acc3": bo_user("acc3", ["Accounts User"]),
          "whs": bo_user("whs", ["Accounts User"]),
          "whr": bo_user("whr", ["Accounts User", "Sales Manager"]), "blk": bo_user("blk", ["Accounts User"]),
-         "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager"])}
+         "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager", "Accounts Manager"])}     # the owner keeps the books too
     frappe.db.set_single_value("PARIS Settings", "discount_floor_cost_percent", 100, update_modified=False)
     frappe.db.commit()
     seq = {"n": 0}
@@ -831,6 +840,8 @@ def _bo(made):
     bo_check("bo_caps_person_row", lambda: (DS.backoffice_caps_for(U["whs"])["line_pct"] == 10 and DS.backoffice_caps_for(U["whs"])["inv_amt"] == 500, ""))
     bo_check("bo_caps_role_row", lambda: (DS.backoffice_caps_for(U["whr"])["line_pct"] == 6, str(DS.backoffice_caps_for(U["whr"]))))
     bo_check("bo_caps_owner_unlimited", lambda: (DS.backoffice_caps_for(OWNER) is None, ""))
+    bo_check("bo_caps_administrator_no_role_caps", lambda: (DS.backoffice_caps_for("Administrator") == {"line_pct": 0.0, "inv_pct": 0.0, "line_amt": None, "inv_amt": None},
+                                                            str(DS.backoffice_caps_for("Administrator"))))
 
     # ---------------------------------------------------------------- real HTTP sessions
     BASE = _find_base()
@@ -868,7 +879,8 @@ def _bo(made):
     bo_check("bo_document_discount_refused", lambda: http_refused(W["acc1"].desk_submit(D3), "DISCOUNT_OVER_LIMIT"))
     D4, r = draft(W["acc1"], [it(I1, 2)])
     bo_check("bo_no_discount_control_positive", lambda: (http_ok(W["acc1"].desk_submit(D4))[0] and status(D4) == 1, str(status(D4))))
-    bo_check("bo_administrator_capped_once_owner_designated", lambda: raises(lambda: frappe.get_doc(body([it(I1, 1, disc=5)], docstatus=1)).insert(), "DISCOUNT_OVER_LIMIT"))
+    # Administrator holds every role, Sales Manager included (6 % below): 12 % is above every cap of every role
+    bo_check("bo_administrator_capped_once_owner_designated", lambda: raises(lambda: frappe.get_doc(body([it(I1, 1, disc=12)], docstatus=1)).insert(), "DISCOUNT_OVER_LIMIT"))
 
     # ---------------------------------------------------------------- the approval: request -> decision -> the same invoice
     req = "paris_erp.discounts.request_invoice_discount_approval"

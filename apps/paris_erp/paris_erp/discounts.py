@@ -713,7 +713,9 @@ def backoffice_caps_for(user):
     fields = ["line_pct", "inv_pct", "line_amt", "inv_amt"]
     person = [r for r in frappe.get_all(CAP_DT, filters={"applies_to": "Person", "user": user}, fields=fields + ["user_creation"])
               if created and str(r.user_creation or "")[:19] == created]
-    roles = [r for r in frappe.get_all(CAP_DT, filters={"applies_to": "Role", "role": ["in", frappe.get_roles(user) or ["-"]]}, fields=fields)]
+    # Administrator holds every role: role rows would hand him the most generous cap of all, so only a row for him counts (none = 0 %)
+    roles = [] if user == "Administrator" else frappe.get_all(CAP_DT, filters={"applies_to": "Role", "role": ["in", frappe.get_roles(user) or ["-"]]},
+                                                               fields=fields)
     return DL.backoffice_caps(person[0] if person else None, roles)
 
 
