@@ -2015,6 +2015,31 @@
    "ci": [],
    "after": "F37b",
    "task": "Claude reviews F37b against D-120."
+  },
+  {
+   "id": "X25",
+   "branch": "paris-f-cash-handover",
+   "base": "paris-audit",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Owner decision D-121 (fix for RF25 Q1, docs/reviews/RF25.md): on confirm with a difference, book it: shortage -> Journal Entry debit the employee receivable account (party type Employee = the sender, company of the handover) credit the branch cash account, linked to the handover and visible to F16 advances/payroll as an amount to deduct; excess -> credit a cash-over account. Owner-only 'waive' action with a reason books the shortage to a cash-shortage expense instead (step-up, logged). F17 month-close lists differences not booked. Tests first; runtime checks: GL balances after shortage/excess/waive, branch cash equals counted cash, sender cannot waive, receiver cannot waive, double waive refused, F16 sees the deduction. Then set done; Claude reviews (RX25)."
+  },
+  {
+   "id": "RX25",
+   "branch": "paris-f-cash-handover",
+   "base": "paris-audit",
+   "model": "claude (session)",
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "after": "X25",
+   "task": "Claude reviews X25 against D-121."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."

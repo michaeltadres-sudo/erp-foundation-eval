@@ -54,3 +54,5 @@ Also V29 (Gemini notes on F29 approvals inbox; claim 1 is a possible security de
 ## Sixth batch (16 Dec 2026): B6 = group A fixes from RB5 (data protection) before any production rehearsal. Claude reviews it.
 
 Also F37b (D-120: discount caps for back-office/wholesale invoices + RF37 m1), after B6.
+
+Also X25 (D-121: book cash-handover differences on the sender), after F37b.
