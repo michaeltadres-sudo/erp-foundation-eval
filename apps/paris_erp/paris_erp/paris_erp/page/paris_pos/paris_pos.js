@@ -226,6 +226,63 @@
 		return c.lines.some((l) => (l.disc || 0) > cap + 1e-9) || (c.invDisc || 0) > cap + 1e-9 || eff > cap + 0.01;
 	};
 	const cart = () => S.carts.find((c) => c.id === S.activeId) || S.carts[0];
+	// F37b (RF37 m1): the screen checks the sale against MY caps the way the server does (discount_logic.cap_errors) as soon as a discount is
+	// typed and again before the payment, so it never shows totals above the cap that the server then refuses: above them it asks for the
+	// manager's approval first. Pure (no screen state): tests/paris/test_pos_discount_ui.py runs it in node.
+	// F37b discountCheck begin
+	function discountCheck(lines, inv, caps) {
+		caps = caps || {};
+		inv = inv || {};
+		const cents = (v) => Math.round(Number(v || 0) * 100 + 1e-9);
+		const lim = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+		const linePct = Number(caps.line_pct || 0);
+		const invPct = lim(caps.inv_pct) === null ? linePct : Number(caps.inv_pct);
+		const lineAmt = lim(caps.line_amt),
+			invAmtCap = lim(caps.inv_amt);
+		const byItem = {};
+		let gross = 0,
+			after = 0;
+		(lines || []).forEach((l) => {
+			const price = Number(l.price || 0),
+				qty = Number(l.qty || 0),
+				pct = Number(l.disc || 0),
+				amt = Number(l.discAmt || 0);
+			const pp = cents(price);
+			const unit = amt ? Math.min(pp, cents(amt)) : pct ? pp - cents(price * (1 - pct / 100)) : 0;
+			gross += pp * qty;
+			after += (pp - unit) * qty;
+			const g = (byItem[l.item_code] = byItem[l.item_code] || { gross: 0, exact: 0, amount: 0 });
+			g.gross += pp * qty;
+			g.exact += (amt ? amt : (price * pct) / 100) * qty * 100;
+			g.amount += unit * qty;
+		});
+		const invDisc = Number(inv.invDisc || 0),
+			invAmt = Number(inv.invAmt || 0);
+		const asked = Math.min(after, invAmt ? cents(invAmt) : Math.round((after * invDisc) / 100));
+		const total = gross - (after - asked);
+		const reasons = [];
+		Object.keys(byItem).forEach((k) => {
+			const g = byItem[k];
+			const pct = g.gross > 0 ? (g.exact * 100) / g.gross : 0;
+			if (pct > linePct + 1e-9) reasons.push(`${k}: ${pct.toFixed(2)}% > ${linePct}%`);
+			if (lineAmt !== null && g.amount / 100 > lineAmt + 0.005) reasons.push(`${k}: ${(g.amount / 100).toFixed(2)} > ${lineAmt}`);
+		});
+		const ipct = invAmt ? (after > 0 ? (asked * 100) / after : 0) : invDisc;
+		if (ipct > invPct + 1e-9) reasons.push(`${ipct.toFixed(2)}% > ${invPct}%`);
+		const eff = gross > 0 ? (total * 100) / gross : 0;
+		if (!reasons.length && eff > Math.max(linePct, invPct) + 0.01) reasons.push(`${eff.toFixed(2)}% > ${Math.max(linePct, invPct)}%`);
+		if (invAmtCap !== null && total / 100 > invAmtCap + 0.005) reasons.push(`${(total / 100).toFixed(2)} > ${invAmtCap}`);
+		return { over: reasons.length > 0, eff: Math.round(eff * 1e6) / 1e6, reasons };
+	}
+	// F37b discountCheck end
+	// my caps for discountCheck: the server's (bootstrap discounts.caps_for_me), else my % cap alone
+	const myCaps = () => {
+		const d = ((S.boot && S.boot.profile) || {}).discounts || {};
+		if (d.caps_for_me) return d.caps_for_me;
+		const m = maxDisc();
+		return { line_pct: m, inv_pct: m, line_amt: null, inv_amt: null };
+	};
+	const cartCheck = (c) => discountCheck(c.lines, { invDisc: c.invDisc, invAmt: c.invAmt }, myCaps());
 	const cashModes = () => ((S.boot && S.boot.payment_modes) || []).filter((m) => m.type === "Cash").map((m) => m.mode_of_payment);
 	const GIFT = "Gift Card";
 
@@ -712,10 +769,12 @@
 					})
 					.join("")
 			: `<div class="pp-empty">امسح باركود أو اختر موديلاً</div>`;
+		const chk = cartCheck(c);
 		document.getElementById("pp-totals").innerHTML = `
 <div><span>عدد القطع</span><b>${fmt(t.qty)}</b></div>
 <div><span>قبل الخصم</span><b>${fmt(t.list)}</b></div>
 ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-${fmt(t.discAmt)}</b></div>` : ""}${c.invAmt ? `<div><span>خصم الفاتورة</span><b>-${fmt(t.discAmt)}</b></div>` : ""}
+${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><span>الخصم الفعلي${chk.over && !c.mgr ? " (يحتاج موافقة المدير)" : ""}</span><b>${fmt(r2(chk.eff))}%</b></div>` : ""}
 <div class="pp-grand"><span>الإجمالي</span><b id="pp-total" data-value="${t.payable}">${fmt(t.payable)}</b></div>`;
 		const note = document.getElementById("pp-inv-note");
 		if (document.activeElement !== note) note.value = c.note || "";
@@ -1052,6 +1111,16 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 			}
 			c.invAmt = r2(v);
 			c.invDisc = 0;
+		}
+		// F37b (RF37 m1): line + invoice discounts together, amounts per item and per invoice, as the server counts them
+		const finished = S.np.mode !== "price" || b.length >= String(Math.floor(l ? l.price : 0)).length;
+		if (["disc", "disc_amt", "price", "inv_disc", "inv_amt"].includes(S.np.mode) && finished && !c.mgr) {
+			const chk = cartCheck(c);
+			if (chk.over) {
+				npRevert(l, c);
+				showMsg("DISCOUNT_OVER_LIMIT", `الخصم الفعلي ${fmt(r2(chk.eff))}%: ${chk.reasons[0]} — اطلب موافقة المدير`);
+				return renderCart();
+			}
 		}
 		renderCart();
 	}
@@ -1404,6 +1473,11 @@ ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-$
 		const bad = c.lines.find((l) => (l.disc || 0) > max + 1e-9) || (c.invDisc || 0) > max + 1e-9;
 		const eff = t.list ? ((t.list - t.grand) * 100) / t.list : 0;
 		if (bad || eff > max + 0.01) return { code: "DISCOUNT_OVER_LIMIT", detail: `${fmt(eff)}% > ${fmt(max)}%` };
+		if (!c.mgr) {
+			// F37b (RF37 m1): the amount caps and the split lines too, BEFORE the payment: ask for the manager's approval first
+			const chk = discountCheck(c.lines, { invDisc: c.invDisc, invAmt: c.invAmt }, myCaps());
+			if (chk.over) return { code: "APPROVAL_NEEDED", detail: `الخصم الفعلي ${fmt(r2(chk.eff))}%: ${chk.reasons.join("; ")}` };
+		}
 		if (c.mgr) {
 			// F37: approvals are online only (an offline sale above the cap goes to review on sync)
 			if (offline) return { code: "APPROVAL_NEEDED", detail: "offline" };

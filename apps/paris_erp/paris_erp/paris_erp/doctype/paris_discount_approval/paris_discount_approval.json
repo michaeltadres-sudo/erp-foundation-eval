@@ -42,9 +42,10 @@
    "fieldname": "method",
    "fieldtype": "Select",
    "label": "Method",
-   "options": "Request\nPIN",
+   "options": "Request\nPIN\nInvoice",
    "read_only": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "Invoice = F37b: a Sales Invoice made outside the cashier screen (back office / wholesale)."
   },
   {
    "fieldname": "pos_profile",
@@ -52,7 +53,8 @@
    "label": "POS Profile",
    "options": "POS Profile",
    "read_only": 1,
-   "reqd": 1
+   "reqd": 0,
+   "description": "Empty for a back-office invoice (F37b)."
   },
   {
    "fieldname": "branch",
@@ -166,7 +168,7 @@
  ],
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-12 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Discount Approval",

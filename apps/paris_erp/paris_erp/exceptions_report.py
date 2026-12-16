@@ -7,6 +7,8 @@ action itself (rows nobody can change or delete):
   limit_change           a PARIS limit changed (POS Profile caps and discount caps, PARIS Settings shift limit and gift
                          card maximum), with the values before and after
   exceptional_discount   a sale with a discount above the cashier cap (allowed by the manager cap)
+  backoffice_discount    F37b (D-120): a discount on a Sales Invoice made outside the cashier screen (desk, REST, wholesale), and the
+                         refused attempts (backoffice_discount_refused)
   refund_mode_override   a refund paid in another way than the sale was paid (approved)
   return_approval        a manager's or the owner's decision on a return approval
   return_approval_used   an approved return executed (by another person than the approver)
@@ -33,6 +35,8 @@ LABELS = {
     "pos_exception": "POS exception outside the cashier screen",
     "limit_change": "Limit changed",
     "exceptional_discount": "Discount above the cashier cap",
+    "backoffice_discount": "Discount on an invoice made outside the cashier screen (F37b)",
+    "backoffice_discount_refused": "Refused discount on an invoice made outside the cashier screen (F37b)",
     "refund_mode_override": "Refund paid another way than the sale",
     "return_approval": "Return approval decided",
     "return_approval_used": "Approved return executed",

@@ -21,6 +21,7 @@ fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "PARIS ERP"]]}]
 doctype_js = {
     "POS Closing Entry": "public/js/pos_closing_entry.js",
     "Journal Entry": "public/js/journal_entry.js",
+    "Sales Invoice": "public/js/sales_invoice_discount.js",       # F37b: ask for a discount approval from the desk form
 }
 
 # POS closing cash difference (docs/PARIS_APP_PLAN.md, section 2). See cash_difference.py for why the posting
@@ -56,7 +57,8 @@ doc_events = {
     "Sales Invoice": {
         "validate": "paris_erp.pos_guard.validate",
         "before_submit": ["paris_erp.pos_guard.before_submit", "paris_erp.gift_card.block_direct_gift_card_payment",
-                          "paris_erp.returns.before_submit"],
+                          "paris_erp.returns.before_submit",
+                          "paris_erp.discounts.desk_before_submit"],       # F37b (D-120): discount caps outside the cashier API
         "before_cancel": ["paris_erp.pos_guard.before_cancel", "paris_erp.returns.before_cancel"],
         "before_update_after_submit": ["paris_erp.shift_guard.before_update_after_submit", "paris_erp.pos_guard.before_update_after_submit"],
         "on_trash": "paris_erp.pos_guard.on_trash",

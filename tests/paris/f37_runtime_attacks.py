@@ -755,7 +755,8 @@ def _bo(made):
     I1, I2 = make_item("BO1", group), make_item("BO2", group)
     IF = make_item("BOF", group, price=100, cost=95)
     receive(WBO, [(IF, 5)], cost=95)               # the floor is the stock's cost in the invoice's warehouse
-    U = {"acc1": bo_user("acc1", ["Accounts User"]), "acc2": bo_user("acc2", ["Accounts User"]), "whs": bo_user("whs", ["Accounts User"]),
+    U = {"acc1": bo_user("acc1", ["Accounts User"]), "acc2": bo_user("acc2", ["Accounts User"]), "acc3": bo_user("acc3", ["Accounts User"]),
+         "whs": bo_user("whs", ["Accounts User"]),
          "whr": bo_user("whr", ["Accounts User", "Sales Manager"]), "blk": bo_user("blk", ["Accounts User"]),
          "sysmgr": bo_user("sys", ["System Manager"]), "owner_t": bo_user("ownr", ["System Manager"])}
     frappe.db.set_single_value("PARIS Settings", "discount_floor_cost_percent", 100, update_modified=False)
@@ -819,10 +820,10 @@ def _bo(made):
     bo_check("bo_cap_for_the_owner_refused", lambda: raises(lambda: cap("Person", OWNER, 50), "BAD_PAYLOAD"))
     bo_check("bo_cap_without_reason_refused", lambda: raises(lambda: as_user(OWNER, lambda: frappe.get_doc(
         {"doctype": "PARIS Discount Cap", "applies_to": "Person", "user": U["acc1"], "line_pct": 5, "reason": "x"}).insert(ignore_permissions=True)), "BAD_PAYLOAD"))
-    C_WHS = cap("Person", U["whs"], 10, line_pct=10, inv_pct=10, inv_amt=500)
+    C_WHS = cap("Person", U["whs"], line_pct=10, inv_pct=10, inv_amt=500)
     bo_check("bo_cap_owner_positive_and_logged", lambda: (bool(C_WHS) and bool(frappe.db.exists("PARIS Audit Log", {"event": "limit_change", "reference_name": C_WHS})), C_WHS))
-    cap("Role", "Sales Manager", 6, line_pct=6, inv_pct=6)
-    cap("Person", U["acc2"], 20, line_pct=20, inv_pct=20)
+    cap("Role", "Sales Manager", line_pct=6, inv_pct=6)
+    cap("Person", U["acc2"], line_pct=20, inv_pct=20)
     made["rules"].append(rule(OWNER, U["acc2"], "DISC-BO-APPROVE", "Grant"))
     made["rules"].append(rule(OWNER, U["acc1"], "DISC-BO-APPROVE", "Grant"))     # so that only the self rule stops him on his own request
     bo_check("bo_caps_default_none", lambda: (DS.backoffice_caps_for(U["acc1"]) == {"line_pct": 0.0, "inv_pct": 0.0, "line_amt": None, "inv_amt": None},
@@ -836,7 +837,7 @@ def _bo(made):
     bo_check("bo_http_site_reachable", lambda: (bool(BASE), str(BASE)))
     if not BASE:
         return
-    W = {k: Web(BASE, U[k]) for k in ("acc1", "acc2", "whs", "whr", "blk")}
+    W = {k: Web(BASE, U[k]) for k in ("acc1", "acc2", "acc3", "whs", "whr", "blk")}
     WO = Web(BASE, OWNER) if OWNER in PWO else None
     bo_check("bo_http_logins_positive", lambda: (all(w.login == 200 for w in W.values()) and (WO is None or WO.login == 200),
                                                  str({k: w.login for k, w in W.items()})))
@@ -890,7 +891,8 @@ def _bo(made):
     r = owner_decide(Q1)
     bo_check("bo_owner_approves_positive", lambda: (r.status_code == 200 and frappe.db.get_value(APPROVAL, Q1, "decided_by") == OWNER, _short(r)))
     bo_check("bo_decided_twice_refused", lambda: http_refused(W["acc2"].method(dec, approval=Q1, approve=0, note="TEST F37B no"), "APPROVAL_DECIDED"))
-    bo_check("bo_other_user_cannot_use_the_approval", lambda: http_refused(W["acc2"].desk_submit(D1), "APPROVAL_INVALID"))
+    # acc3 has no cap of his own (acc2's 20 % would cover 5 % without any approval): the approval is acc1's, not his
+    bo_check("bo_other_user_cannot_use_the_approval", lambda: http_refused(W["acc3"].desk_submit(D1), "APPROVAL_INVALID"))
     doc = _data(W["acc1"].get(D1))
     doc["items"][0].update({"discount_percentage": 8, "rate": 92})
     r = W["acc1"].put(D1, {"items": doc["items"]})

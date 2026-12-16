@@ -247,3 +247,116 @@ def summarize(rows, money=True):
         return d
     out = [dict({"branch": k[0], "cashier": k[1], "sales_person": k[2]}, **shape(v)) for k, v in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0]))]
     return {"rows": out, "totals": shape(tot)}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# F37b (D-120): Sales Invoices made OUTSIDE the cashier API (desk, REST, back office, wholesale). The invoice is already priced by ERPNext;
+# it is MEASURED here, never re-priced: per row the reference price (the server's price list, never a lower price typed on the invoice), the
+# row's own rate and ERPNext's net_rate (after the document discount). A write-off counts as invoice discount too.
+def desk_plan(rows, write_off=0):
+    """rows: [{"item_code", "ref", "qty", "rate", "net_rate"}] -> the same shape as plan() (lines with unit_line, unit_inv, rate = the net price
+    per piece, line_discount, inv_share, gross, exact_line; totals gross, after_lines, invoice_discount, invoice_asked, net, total_discount,
+    has_discount), so cap_errors() and floor_lines() apply unchanged. A rate above the reference is no discount (and never a negative one)."""
+    wo = _num(write_off, "write-off")
+    if wo < 0:
+        raise DiscountError("BAD_PAYLOAD", "the write-off cannot be negative")
+    res, gross, after, inv = [], 0.0, 0.0, 0.0
+    for i, x in enumerate(rows, start=1):
+        ref, qty = _num(x.get("ref"), f"line {i} price"), _num(x.get("qty"), f"line {i} qty")
+        rate, net = _num(x.get("rate"), f"line {i} rate"), _num(x.get("net_rate"), f"line {i} net rate")
+        if qty <= 0:
+            raise DiscountError("BAD_PAYLOAD", f"line {i}: the quantity must be more than 0")
+        if ref < 0 or rate < 0 or net < 0:
+            raise DiscountError("BAD_PAYLOAD", f"line {i}: a price cannot be negative")
+        rp, ap, np_ = _p(ref), _p(rate), _p(net)
+        top = max(rp, ap)
+        unit_line = max(0, rp - ap)
+        unit_inv = max(0, ap - np_)
+        gross += top * qty
+        after += ap * qty
+        inv += unit_inv * qty
+        res.append({"item_code": x.get("item_code"), "price": _egp(top), "qty": qty, "unit_line": _egp(unit_line), "unit_inv": _egp(unit_inv),
+                    "rate": _egp(ap - unit_inv), "line_discount": _egp(unit_line * qty), "inv_share": _egp(unit_inv * qty),
+                    "net_amount": _egp((ap - unit_inv) * qty), "gross": _egp(top * qty), "exact_line": unit_line * qty / 100.0,
+                    "line_pct": round(unit_line * 100.0 / top, 2) if top else 0.0})
+    inv += _p(wo)
+    net_total = after - inv
+    return {"lines": res, "gross": _egp(gross), "after_lines": _egp(after), "invoice_discount": _egp(inv), "invoice_asked": _egp(inv), "leftover": 0.0,
+            "net": _egp(net_total), "total_discount": _egp(gross - net_total), "has_discount": round(gross - net_total) > 0, "inv_pct": 0, "inv_amt": 0}
+
+
+_CAP_KEYS = ("line_pct", "inv_pct", "line_amt", "inv_amt")
+
+
+def _safe_pct(v):
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(f) or f < 0:
+        return 0.0
+    return min(f, 100.0)
+
+
+def _safe_amt(v):
+    """0 / empty = no amount limit (None); a bad value (negative, not a number) never widens: it becomes a 0 limit (no discount at all)."""
+    if v in (None, "", 0, 0.0):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if math.isnan(f) or f < 0:
+        return 0.0
+    return None if f == 0 else f
+
+
+def _cap_row(r):
+    line = _safe_pct(r.get("line_pct"))
+    inv = _safe_pct(r.get("inv_pct")) or line
+    return {"line_pct": line, "inv_pct": inv, "line_amt": _safe_amt(r.get("line_amt")), "inv_amt": _safe_amt(r.get("inv_amt"))}
+
+
+def backoffice_caps(person_row, role_rows):
+    """The caps of one person outside the cashier API: his own row (the owner's PARIS Discount Cap for him) beats his roles' rows; several role
+    rows add up to the most generous (a role without an amount limit lifts it). No row at all = 0 %: every discount needs an approval."""
+    if person_row:
+        return _cap_row(person_row)
+    rows = [_cap_row(r) for r in (role_rows or []) if r]
+    if not rows:
+        return {"line_pct": 0.0, "inv_pct": 0.0, "line_amt": None, "inv_amt": None}
+    out = {"line_pct": max(r["line_pct"] for r in rows), "inv_pct": max(r["inv_pct"] for r in rows)}
+    for k in ("line_amt", "inv_amt"):
+        vals = [r[k] for r in rows]
+        out[k] = None if any(v is None for v in vals) else max(vals)
+    return out
+
+
+_FP_HEAD = ("company", "customer", "selling_price_list", "currency", "pos_profile", "discount_amount", "additional_discount_percentage",
+            "apply_discount_on", "write_off_amount", "is_return")
+_FP_ROW = ("item_code", "qty", "uom", "conversion_factor", "rate", "net_rate", "ref")
+
+
+def invoice_fingerprint(head, lines):
+    """What a back-office approval approves: the invoice's header (customer, price list, document discount, write-off ...) and every row
+    (item, qty, unit, rate, net rate, reference price) in order. A change to any of them after the approval needs a new approval."""
+    def n(v):
+        if isinstance(v, bool):
+            return int(v)
+        if isinstance(v, (int, float)):
+            return round(float(v), 6)
+        try:
+            return round(float(v), 6) if v not in (None, "") and str(v).strip().lstrip("-").replace(".", "", 1).isdigit() else str(v or "")
+        except (TypeError, ValueError):
+            return str(v)
+    body = {"h": [n((head or {}).get(k)) for k in _FP_HEAD], "l": [[n(x.get(k)) for k in _FP_ROW] for x in (lines or [])]}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def anomaly_row(head, p):
+    """The row the F15 anomaly feed reads for a back-office invoice (the same keys it reads for a POS invoice)."""
+    return {"name": head.get("name"), "customer": head.get("customer"), "owner": head.get("owner"), "modified_by": head.get("modified_by"),
+            "docstatus": head.get("docstatus"), "branch": head.get("branch"), "grand_total": head.get("grand_total"), "created": head.get("created"),
+            "walk_in": False, "list_total": p["gross"], "after_discount": p["net"], "line_discounts": [x["line_pct"] for x in p["lines"]],
+            "additional_discount_percentage": head.get("additional_discount_percentage") or 0, "is_return": 0,
+            "items": [(x["item_code"], float(x["qty"])) for x in p["lines"]], "channel": "back office"}
