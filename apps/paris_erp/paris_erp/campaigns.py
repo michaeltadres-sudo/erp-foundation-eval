@@ -769,15 +769,18 @@ def check_code_for_sale(code, customer, profile, rows, other_discount, offline=F
     return {"campaign": camp.name, "percent": flt(camp.discount_percent), "code": c}
 
 
-def record_use(camp, customer, invoice, profile):
+def record_use(camp, customer, invoice, profile, amount=None):
+    """amount: the discount the code gave on this invoice (X28: F37 folds the invoice discount into each line's net price, so the ERPNext
+    document discount_amount is 0; the cashier API passes the plan's invoice discount)."""
+    given = flt(invoice.discount_amount) if amount is None else flt(amount)
     with _Writer():
         r = frappe.get_doc({"doctype": REDEMPTION, "campaign": camp["campaign"], "customer": customer, "sales_invoice": invoice.name,
-                            "branch": profile.warehouse, "pos_profile": profile.name, "discount_amount": flt(invoice.discount_amount),
+                            "branch": profile.warehouse, "pos_profile": profile.name, "discount_amount": given,
                             "used_by": frappe.session.user})
         r.flags.ignore_permissions = True
         r.insert()
     _log("campaign_code_used", camp["campaign"], details={"invoice": invoice.name, "customer": customer, "code": camp["code"],
-                                                          "discount": flt(invoice.discount_amount)}, branch=profile.warehouse)
+                                                          "discount": given}, branch=profile.warehouse)
 
 
 # ---------------------------------------------------------------- log

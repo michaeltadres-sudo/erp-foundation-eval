@@ -599,14 +599,33 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     inv_disc = _num(data.get("discount_percentage"), "invoice discount")
     if inv_disc < 0 or inv_disc > 100:
         fail("BAD_PAYLOAD", "invoice discount must be between 0 and 100")
-    _num(data.get("discount_amount"), "invoice discount amount")
+    inv_amt = _num(data.get("discount_amount"), "invoice discount amount")
     # F37 (D-091): line / invoice discounts as % or amount, the caps per role (% and amount), the floor, an approval above them
     # (paris_erp.discounts). The invoice discount is folded into each line's net price (discount_logic.plan).
     from paris_erp import discount_logic as DL
     from paris_erp import discounts as DS
 
+    # F28 (D-085) + X28: a campaign discount code is the invoice discount the owner approved for the customers his campaign reached (limits,
+    # dates and the price floor checked on the server; never added to another invoice discount, typed as a percentage OR an amount; never
+    # offline). It is checked BEFORE the plan and its percent goes INTO the plan, so it reaches the invoice and passes the same caps, floor and
+    # approval as a typed discount of the same percent (owner decision pending, asked 16 Dec: until Michael answers, the cap applies to codes).
+    camp, customer, plan_data = None, None, data
+    if cstr(data.get("campaign_code")).strip():
+        from paris_erp import campaigns as CAMP
+
+        customer = _resolve_customer(profile, data, phone, name)
+        try:
+            after_lines = DL.plan(plan_in)              # the net price per piece after the line discounts only (the code's floor check)
+        except DL.DiscountError as e:
+            fail(e.code, e.message)
+        camp = CAMP.check_code_for_sale(data.get("campaign_code"), customer, profile,
+                                        [{"item_code": pl["item_code"], "rate": pl["rate"]} for pl in after_lines["lines"]],
+                                        inv_disc + abs(inv_amt), offline=offline)
+        inv_disc = camp["percent"]
+        plan_data = dict(data, discount_percentage=inv_disc, discount_amount=0)
+
     try:
-        ev = DS.evaluate(profile, data, plan_in, offline=offline)
+        ev = DS.evaluate(profile, plan_data, plan_in, offline=offline)
     except DL.DiscountError as e:
         fail(e.code, e.message)
     plan = ev["plan"]
@@ -651,15 +670,8 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     if short:
         fail("INSUFFICIENT_STOCK", "; ".join(short))
 
-    customer = _resolve_customer(profile, data, phone, name)
-    # F28 (D-085): a campaign discount code is the invoice discount the owner approved for the customers his campaign reached (limits, dates
-    # and the price floor checked on the server; never added to another invoice discount; never offline). paris_erp.campaigns
-    camp = None
-    if cstr(data.get("campaign_code")).strip():
-        from paris_erp import campaigns as CAMP
-
-        camp = CAMP.check_code_for_sale(data.get("campaign_code"), customer, profile, rows, inv_disc, offline=offline)
-        inv_disc = camp["percent"]
+    if customer is None:                                # a sale with a campaign code resolved its customer before the plan (X28)
+        customer = _resolve_customer(profile, data, phone, name)
 
     payments = []
     for p in _rows(data.get("payments"), "payments"):
@@ -769,7 +781,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                      "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over, "invoice_discount": inv_disc,
                                "discount_amount": amount, "effective_percent": round(amount * 100.0 / list_total, 2) if list_total else 0.0}})
     if camp:
-        CAMP.record_use(camp, customer, doc, profile)
+        CAMP.record_use(camp, customer, doc, profile, amount=plan["invoice_discount"])     # X28: the discount the code gave (F37 folds it into the lines)
     if people_missing:
         sales_team.on_line_people_missing(doc.name, profile, people_missing)
     DS.record(ev, doc.name, profile)
