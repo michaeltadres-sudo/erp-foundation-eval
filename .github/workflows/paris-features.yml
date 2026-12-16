@@ -10,7 +10,7 @@ name: paris-features
 on:
   workflow_dispatch:
   push:
-    branches: ['paris-f-*', 'paris-d075', 'paris-off1', 'paris-reports']
+    branches: ['paris-f-*', 'paris-d075', 'paris-off1', 'paris-reports', 'paris-integ']
     paths: ['apps/paris_erp/**', 'tests/paris/**', '.github/workflows/paris-features.yml']
 permissions:
   contents: read
