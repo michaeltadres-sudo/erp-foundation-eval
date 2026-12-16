@@ -12,6 +12,17 @@ ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "apps/paris_erp")
 # _guarded_original (paris_erp/overrides.py, review 3 F1): a wrapper that adds blind.check_method and then runs the
 # original Frappe / ERPNext method, which keeps every permission check of its own (is_whitelisted, HTTP method, doc perms).
 GATES = {"_profile", "_require_manager", "has_permission", "only_for", "_sync_one", "_guarded_original"}
+# paris-lab merge (D-072 reason, 16 Dec 2026): the backup / alert / point-in-time / standby screens (B1-B4, H-series) gate with D-097's capability
+# check _need(...) and then _require_reader(); both are real refusals (frappe.PermissionError), read at the merge, so they count as gates.
+GATES |= {"_need", "_require_reader"}
+# Reviewed one by one at the merge: methods whose gate sits one call down. A NEW whitelisted method is still flagged unless it is added here
+# with the reason.
+REVIEWED_GATES = {
+    "paris_erp/paris_erp/labels.py:label_rows": "collect() -> _load(): STK-LABELS decision / role default, branch scope, submitted only",
+    "paris_erp/paris_erp/labels.py:print_labels": "collect() -> _load(): same gate",
+    "paris_erp/paris_erp/labels.py:labels_fragment": "collect() -> _load(): same gate",
+    "paris_erp/paris_erp/discounts.py:backoffice_caps": "answers only the signed-in user's own caps and decision (no other person's data); Guest cannot call it",
+}
 
 
 def const_text(node):
@@ -66,7 +77,7 @@ for path in sorted(ROOT.rglob("*.py")):
                 wl.append(f"{rel}:{n.name}")
                 if g:
                     guest.append(f"{rel}:{n.name}")
-                if not (called_names(n) & GATES):
+                if not (called_names(n) & GATES) and f"{rel}:{n.name}" not in REVIEWED_GATES:
                     ungated.append(f"{rel}:{n.name}")
 
 
