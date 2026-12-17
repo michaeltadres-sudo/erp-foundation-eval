@@ -50,10 +50,91 @@ def totp(secret, at=None):
         return _totp_stdlib(secret, at)
 
 
-def compose(*args):
+def _compose_raw(*args):
     cmd = os.environ.get("COMPOSE", "docker compose -f frappe_docker/pwd.yml").split() + list(args)
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     return p.returncode, (p.stdout + p.stderr)
+
+
+# D-072 test-policy edit (BASE-REG, 17 Dec 2026), recorded here because the files it concerns are byte-identical reviewer copies that are never edited.
+# Old: the end-of-file bench lowering of reviewB / reviewC / reviewD (and review D's "auto audit" half) acted at once, so their last checks expected the site
+#      "without an owner, in audit mode, binding off" (RBZ, RCZ, RDZ, review D's race-run RD00) and RD_Y1 ran its audit half in audit.
+# New: since D-066 (Michael, 4 Dec) a bench lowering is only a REQUEST that acts when the owner or the PARIS Emergency Approver approves it with a passkey; the files
+#      were written before D-066, so their request stayed unapproved and the site stayed enforce / binding on (the safe state) - the checks failed on the harness,
+#      not on the application. For exactly the calls listed below (file, method, the value that lowers, the reason the file gives) the harness carries the file's
+#      own request through the REAL approval path (tests/paris/emergency_harness.approve: passkey-signed approval, sealed request + approval rows, alerts), as
+#      coordinator decision B already does for our own suites' helpers. Nothing else changes: the command, its reason and its output are the file's; any other
+#      lowering in these files (and every lowering in any other file) stays an unapproved request; no check, expectation or attack is touched; the application
+#      is not changed. A2_EM01 (a bench switch without an approval has no effect) is unaffected (other file). Reason: the checks measure the end state the
+#      reviewer meant (a neutral site for the next suite; RD_Y1: the audit half really in audit), reached the only legitimate way D-066 leaves.
+_PRE_D066_LOWERINGS = {
+    "reviewB_attacks.py": (("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewB end "),),
+    "reviewC_attacks.py": (("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewC end "),
+                           ("paris_erp.stepup.set_binding_required", "value", 0, "TEST reviewC suite end ")),
+    "reviewD_attacks.py": (("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewD suite end "),
+                           ("paris_erp.stepup.set_binding_required", "value", 0, "TEST reviewD suite end "),
+                           ("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewD auto audit ")),
+}
+
+
+def _pre_d066_lowering(args):
+    """(method, reason) when this compose call is one of the listed lowerings of the running byte-identical reviewer file, else None."""
+    rules = _PRE_D066_LOWERINGS.get(os.path.basename(sys.argv[0] or ""))
+    if not rules or "execute" not in args or "--kwargs" not in args:
+        return None
+    try:
+        import ast
+        method = args[args.index("execute") + 1]
+        kw = ast.literal_eval(args[args.index("--kwargs") + 1])
+    except Exception:  # noqa: BLE001
+        return None
+    for m, key, value, prefix in rules:
+        if method == m and isinstance(kw, dict) and kw.get(key) == value and str(kw.get("reason") or "").startswith(prefix):
+            return method, str(kw.get("reason"))
+    return None
+
+
+def compose(*args):
+    rc, out = _compose_raw(*args)
+    hit = _pre_d066_lowering(list(args))
+    if hit:
+        _approve_pre_d066(hit, out)
+    return rc, out
+
+
+def _approve_pre_d066(hit, out):
+    method, reason = hit
+    req = None
+    for line in reversed((out or "").strip().splitlines()):
+        try:
+            req = json.loads(line.strip())
+            break
+        except ValueError:
+            continue
+    tag = "INFO paris_base_reg D-066 approval of the file's own bench request"
+    if not isinstance(req, dict) or not req.get("request"):
+        print(f"{tag}: {method} made no request ({(out or '').strip()[-200:]!r})", flush=True)
+        return
+    if req.get("status") == "Active":
+        print(f"{tag}: {method} {req['request']} is already active", flush=True)
+        return
+    try:
+        import emergency_harness as EH      # lazy: emergency_harness imports this module
+        owner = designated_owner()
+        before = [r["name"] for r in sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [owner])] if owner else []
+        res = EH.approve(req["request"], f"BASE-REG {reason}"[:200])
+        print(f"{tag}: {method} {req['request']} approved ({str(res)[:200]})", flush=True)
+        if owner and not before and sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [owner]):
+            # the approval registered a harness passkey for the file's own TEST owner, who had none: revoked again, so the file continues from its own state
+            bench("paris_erp.stepup.revoke_all_devices", kwargs={"reason": f"TEST BASE-REG the harness passkey used for the approval goes ({reason})"[:200]})
+            try:
+                import soft_passkey as SP
+                SP.forget(owner)
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"{tag}: the harness passkey of {owner} was revoked again (the file had none)", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"{tag}: {method} {req.get('request')} NOT approved: {' '.join(str(e).split())[:300]}", flush=True)
 
 
 def hold_chain_lock(seconds):
