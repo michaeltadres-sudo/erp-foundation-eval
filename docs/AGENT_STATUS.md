@@ -1,3 +1,26 @@
+# T29b (branch paris-integ-t29b, from paris-integ 8f4439e) — purchase-order four eyes on the merged site — see docs/reviews/T29b_po_four_eyes_merged.md
+
+Done
+- Route found and proven: the base setup_purchase_order failure is ERPNext core (`erpnext.stock.get_item_details._get_item_details` ->
+  `item.check_permission()` on each PO line, as the person saving, even with ignore_permissions), not a PARIS hook. ERPNext gives Item read
+  to Purchase User, never to Purchase Manager / Accounts Manager alone; only seen on the merged site because auto_po (F22) lives there.
+- Fixture fixed (D-072 reason in the test): the office buyers are Purchase Manager + Purchase User + Accounts Manager (as F22's buyer);
+  no permission added to anybody, no hook changed. 7 new t29b_* runtime checks with positive controls (route, buyer reads but cannot create
+  an Item, over HTTP too).
+- The PO four-eyes checks then ran for the first time and FAILED (proven, run 50174652206): a buyer with APO-APPROVE approved his own PARIS
+  draft through the inbox. Fixed in the source's own method `auto_po.before_submit_purchase_order` ([FOUR_EYES]; the owner excepted, as
+  expenses). Pure test `test_t29b_purchase_order_approval_has_its_own_four_eyes`.
+- Expense and discount four-eyes checks (NOT TESTED on paris-f-approvals): PASS on the merged site (base 50140094899 and 50174652206).
+- Runs: red 50174652206 (84fd85f, tests first). Green runs on the fix head: see the T29b report / the next status update.
+
+Left / open for Michael
+- Is four eyes his rule for PARIS purchase-order approval? Kept stricter (the maker never approves his draft; the owner may). His decision.
+- Should Purchase Manager alone (no Purchase User) make purchase orders? ERPNext refuses it today; nothing was opened.
+
+Not tested
+- PO reject path (the inbox has none for this source); a person who edits someone else's draft and then approves it (allowed: four eyes is on
+  the maker); the fdel proof checks (open finding, untouched).
+
 # X28 (branch paris-integ-x28, from paris-integ 07506a9) — campaign code discount dropped by F37's plan (merge defect, money)
 
 Done
