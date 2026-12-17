@@ -64,3 +64,5 @@ Also T5 (RF5 t1: salesperson locked after submit, test first).
 Also T23 and INT-H2 (paris-lab integration findings, see agent/queue.json).
 
 X28 (PROVEN money defect of the merge: campaign code discount dropped by F37's plan) - first priority.
+
+BASE-REG: the base full regression is red since 10 Dec (18 security-review checks); prove each real or not (high priority).
