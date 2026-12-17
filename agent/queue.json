@@ -2214,6 +2214,18 @@
    "id": "PAI-2",
    "branch": "paris-f-ask",
    "task": "PARIS AI stage 2 (D-123/D-068): optional natural-language layer on top of PAI-1 with the cheapest Claude model (Haiku). Model gets only PAI-1's aggregate facts (no names/phones), writes text only; a validator rejects any number not in the facts; key only in the encrypted secret / site config, never in code or logs; switched off by default; when the key is missing, refused or out of credit the page falls back to PAI-1 answers with no error. Live calls need API credit = a cost: needs Michael's approval before enabling on any site. Tests use a mocked model."
+  },
+  {
+   "id": "T29b",
+   "branch": "paris-integ-t29b",
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "T29 purchase-order four-eyes on the MERGED site (paris-integ, paris-features run 50140094899): setup_purchase_order fails - inserting the PO as the office buyer (Purchase Manager + Accounts Manager) raises 'no doctype access via role permission for Item' from a merged hook. Find which hook checks Item for that user and whether an office buyer is meant to read Item (D-057 RA-15, D-032). If the fixture is wrong fix the fixture; if a buyer is wrongly refused fix the hook; prove with tests; never weaken a check (D-072). Then run the T29 purchase-order, expense and discount checks that were NOT TESTED on paris-f-approvals."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
