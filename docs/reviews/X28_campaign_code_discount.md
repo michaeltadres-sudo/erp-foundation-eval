@@ -67,19 +67,60 @@ lines are the NEGCTL negative controls); paris-pos-api 49858433953 success (132 
   (`"__frappe_exc_id":"84e798a2a5a857685995e1bb..."`), a 56-character hex string that contains "95" in about one run in five. The test now
   removes that id before searching (D-072 reason in the test); the message text is still searched for the cost, so the check is not weakened.
 
-## Open question for Michael (NOT decided here)
-Does a campaign code count against the cashier's discount cap? (asked 16 Dec.) Until he answers, the stricter path stays: a code above the
-cashier's cap is refused like a typed discount of the same percent and needs a manager's PIN (or an approved request); a code within the cap needs
-nothing. If he says codes are outside the cap, the change is one place (the plan's caps for the code's share), and x28_code_above_cashier_cap_* would
-be rewritten with a D-072 reason.
+## Owner decision D-122 (16 Dec 2026 18:43 Cairo, option A) — rework on this branch
+Michael decided the open question: a valid campaign code gives the owner-approved campaign percent at the till **even above the cashier's own
+cap** (F37). Kept, all server-side: only a customer the campaign reached, within its dates and limits, never with another invoice discount, never
+below the price floor, never offline, the sale logged with the campaign (redemption row + `campaign_code_used`). Any OTHER discount on the same
+sale keeps every F37 cap.
 
-Also for him (observation, no change made): a code works for any customer the campaign reached, at any branch's till (a campaign segmented on
-branch B reaches B's customers; such a customer can use the code at branch A). Codes are per customer, not per till, as F28 was specified.
+What changed (apps/paris_erp only, commit 921a8ca):
+- `discount_logic.capped_part(lines, p, campaign_pct)` (pure): with a code, the caps measure the sale WITHOUT the code's percent (the line
+  discounts only, exactly as without a code); without a code, the whole plan.
+- `discounts.evaluate(..., campaign_pct=0)`: the seller's caps, the cashier caps (D-029 #1 reason rule and the exceptional-discount log) and the
+  approving manager's own caps (`_approver_check`, PIN and request) measure `capped_part`; the price floor is still checked on the whole plan
+  (the code's percent included). It refuses (BAD_PAYLOAD) a data whose invoice discount is not exactly the code's percent, so nothing else can
+  ride on the exemption. DISC-GIVE Block / Ask still apply to a code sale (not changed: see the open questions).
+- `api/pos.py` passes `campaign_pct=camp["percent"]` (0 without a code). The F28 floor check (`CODE_BELOW_FLOOR`, before the plan) is unchanged.
+- No change to the approval REQUEST path, the campaign checks or the redemption record.
+
+Checks (suite paris_f28; pure tests/paris/test_x28_campaign_code_plan.py). Red = paris-features 49936848002 (tests only, f1dea5a).
+Green = paris-features 49944939121, paris-erp 49944942170, paris-pos-api 49944945555 (code, 921a8ca).
+
+| check | red | green |
+|---|---|---|
+| x28_code_above_cashier_cap_accepted_by_owner_campaign (new, replaces x28_code_above_cashier_cap_takes_the_stricter_path) | FAIL (DISCOUNT_OVER_LIMIT: invoice discount 20 % above the 15 % limit) | PASS (grand 80, outstanding 0, no approval, redemption XB 20) |
+| x28_code_plus_extra_line_discount_above_cap_needs_approval (new) | FAIL (refused, but the message also measured the code's 20 %) | PASS (refused for the 16 % line discount only; a reason text does not lift it) |
+| x28_code_plus_extra_line_discount_with_manager_pin_positive (new, replaces x28_code_above_cap_with_manager_pin_applied_positive) | FAIL (APPROVER_CAP: total 32.8 % above the manager's 25 %) | PASS (grand 67.2, approved by the manager, redemption 16.8) |
+| x28_code_plus_line_discount_within_cap_not_blocked_by_the_code (new) | FAIL (DISCOUNT_OVER_LIMIT) | PASS (10 % line + 20 % code = 28 %, grand 72, no approval) |
+| x28_code_below_price_floor_refused (new) | PASS | PASS (CODE_BELOW_FLOOR, no invoice, the code not used up, no cost in the message) |
+| x28_code_below_floor_manager_pin_does_not_lift_it (new) | PASS | PASS |
+| x28_floor_item_without_code_sells_positive (new control) | PASS | PASS |
+| x28_code_above_cap_never_used_up_by_a_refusal (fixture changed: the refused code + 16 % line sales) | PASS | PASS |
+| x28_line_discount_plus_code_capped_by_the_plan (fixture changed: 16 % line + 10 % code) | PASS | PASS |
+| x28_code_above_cap_reason_text_does_not_lift_it (removed: a code no longer needs a reason; the reason-text attack now sits in x28_code_plus_extra_line_discount_above_cap_needs_approval) | - | - |
+| every other x28_* check (manual % control, offline, typed % / amount + code, unknown / other branch / expired, within-cap, short payment, redemption amount) | PASS | PASS |
+| pure test_d122_* (6 new; 5 red: `capped_part` / `campaign_pct` missing, the floor guard passed) | 5 FAIL (unit job of 49936848002) | PASS (unit job of 49944939121) |
+
+D-072 reasons are written in the test: the replaced / changed checks encoded the stricter path X28 kept while the owner had not decided; D-122
+decided it. Nothing else was weakened: each refusal keeps a positive control.
+
+Whole suite on 921a8ca: f28 119/119 PASS, f37 136/136 + f37b 71/71 PASS, 0 tracebacks in those suites; unit PASS. FAIL set of paris-features =
+h2 x5 (+ suite line) and t29 setup_purchase_order (+ suite line), exactly the base FAILs of 49840846835 minus f28 script_completed (fixed by X28);
+no check that PASSed in the base run fails. paris-erp: the same 113 check lines as the base head 1262ee4 (49889890202; the 3 FAIL lines are the
+feature-off negative controls). paris-pos-api: 132 PASS, 0 FAIL.
+
+## Open questions for Michael (NOT decided here)
+- A seller whom the owner set to DISC-GIVE **Ask** (every discount needs an approval) or **Block** (no discount at all): does a campaign code still
+  need the approval / stay refused for him? Kept as before D-122: yes (Ask needs a manager's approval, Block refuses), because D-122 speaks of the
+  cap, not of these per-person rules.
+- Observation (no change made): a code works for any customer the campaign reached, at any branch's till (codes are per customer, not per till).
 
 ## Left / not tested
-- The approval REQUEST path is not code-aware: `request_discount_approval` with `campaign_code` and no typed % answers NO_APPROVAL_NEEDED, and the
-  submit is then refused (fails safe). A cashier can request the same % typed by hand and submit with the code (the fingerprints match). The PIN path
-  is tested. Making the request carry the code needs the customer at request time.
+- The approval REQUEST path is not code-aware: a code sale whose extra line discount is above the cap can be approved by the manager's PIN
+  (tested); a request made without the code has another fingerprint (the plan's invoice discount = the code's %), so its use is refused
+  (APPROVAL_MISMATCH, fails safe). Making the request carry the code needs the customer at request time. Not tested with a request.
+- The F28 floor check refuses a code below the floor outright (CODE_BELOW_FLOOR); there is no owner-approval path for a code below the floor (the
+  owner would have to sell without the code). D-122 says "an approval is still needed there": refusing is the stricter reading.
 - The cashier screen (paris_pos.js) still has no code field (unchanged).
 - Concurrency of two tills on the last use of a code was already F28's (locking reads); the order change keeps the lock in the same transaction
   (taken earlier now, before the plan). Not re-tested with two sessions here.

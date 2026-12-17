@@ -10,9 +10,16 @@ Done
 - CI on ff2c6ef: paris-features 49858423098 (f28 115/115, f37+f37b 207/207 on attempt 1; unit PASS), paris-erp 49858427814 success,
   paris-pos-api 49858433953 success. Review: docs/reviews/X28_campaign_code_discount.md.
 
+- D-122 rework (Michael, 16 Dec 2026): a campaign code's owner-approved % is no longer measured against any cap (cashier, manager, approver);
+  the floor is checked on the whole sale; any other discount (line discount) keeps every F37 cap. `discount_logic.capped_part`,
+  `discounts.evaluate(campaign_pct=...)`, `api/pos.py` passes it. Tests first: red paris-features 49936848002 (f1dea5a); green on 921a8ca:
+  paris-features 49944939121 (f28 119/119, f37 136/136, f37b 71/71, unit PASS, FAIL set = base h2 x5 + t29 setup_purchase_order),
+  paris-erp 49944942170 (same as base), paris-pos-api 49944945555 (132 PASS).
+
 Left / not tested
-- Open for Michael (asked 16 Dec): does a campaign code count against the cashier's discount cap? Kept: yes (the stricter path).
-- The approval REQUEST path is not code-aware (fails safe); the PIN path is tested. No code field on the cashier screen yet.
+- Open for Michael: does a code still need an approval for a seller set to DISC-GIVE Ask, and is it refused for one set to Block? Kept: yes.
+- A code below the price floor is refused outright (no owner-approval path with the code).
+- The approval REQUEST path is not code-aware (fails safe: APPROVAL_MISMATCH); the PIN path is tested. No code field on the cashier screen yet.
 - f14 generate_writes_no_gl_stock_payment_journal_or_message failed once (a PARIS WhatsApp Message queued by a scheduled job during the check;
   PASS on the rerun and in 49879366100): a race with the scheduler, not X28.
 - f37b bo_floor_refusal_shows_no_cost was flaky by design (proven in run 49879366100: the "95" it looks for was inside Frappe's random
