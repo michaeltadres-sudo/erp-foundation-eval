@@ -67,6 +67,8 @@ def _compose_raw(*args):
 #      lowering in these files (and every lowering in any other file) stays an unapproved request; no check, expectation or attack is touched; the application
 #      is not changed. A2_EM01 (a bench switch without an approval has no effect) is unaffected (other file). Reason: the checks measure the end state the
 #      reviewer meant (a neutral site for the next suite; RD_Y1: the audit half really in audit), reached the only legitimate way D-066 leaves.
+#      Around the approval the file's register of used owner-code steps (its USED) and the harness's (stepup_auto._used) are shared both ways, so neither sends
+#      the owner a code the other already used (the server refuses a replayed code; run 50012239573 showed it inside review D's auto-audit half).
 _PRE_D066_LOWERINGS = {
     "reviewB_attacks.py": (("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewB end "),),
     "reviewC_attacks.py": (("paris_erp.access_control.set_mode", "mode", "audit", "TEST reviewC end "),
@@ -118,10 +120,12 @@ def _approve_pre_d066(hit, out):
     if req.get("status") == "Active":
         print(f"{tag}: {method} {req['request']} is already active", flush=True)
         return
+    shared = None
     try:
         import emergency_harness as EH      # lazy: emergency_harness imports this module
         owner = designated_owner()
         before = [r["name"] for r in sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [owner])] if owner else []
+        shared = _share_code_steps(owner)
         res = EH.approve(req["request"], f"BASE-REG {reason}"[:200])
         print(f"{tag}: {method} {req['request']} approved ({str(res)[:200]})", flush=True)
         if owner and not before and sql("select name from `tabPARIS Owner Device` where user=%s and status='Active'", [owner]):
@@ -135,6 +139,30 @@ def _approve_pre_d066(hit, out):
             print(f"{tag}: the harness passkey of {owner} was revoked again (the file had none)", flush=True)
     except Exception as e:  # noqa: BLE001
         print(f"{tag}: {method} {req.get('request')} NOT approved: {' '.join(str(e).split())[:300]}", flush=True)
+    finally:
+        if shared:
+            shared()
+
+
+def _share_code_steps(owner):
+    """The server refuses an owner code of a 30-second step already used (run 50012239573: the approval inside review D's auto-audit half got STEP_UP_BAD_CODE).
+    The running reviewer file keeps its own register of used steps (module-level USED, one owner secret); the harness keeps stepup_auto._used ((secret, step)).
+    Before the approval the harness learns the file's steps; afterwards the file learns the harness's steps for that owner's secret. Returns the 'after' half."""
+    if not owner:
+        return None                       # no designated owner: the harness approves as its own temporary owner (another secret)
+    file_used = getattr(sys.modules.get("__main__"), "USED", None)
+    try:
+        import stepup_auto as SA
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(file_used, set) or not isinstance(getattr(SA, "_used", None), set):
+        return None
+    secret = bench("frappe.twofactor.get_otpsecret_for_", args=[owner]).strip().strip("'\"")
+    SA._used.update((secret, s) for s in list(file_used) if isinstance(s, int))
+
+    def after():
+        file_used.update(s for (sec, s) in list(SA._used) if sec == secret)
+    return after
 
 
 def hold_chain_lock(seconds):
