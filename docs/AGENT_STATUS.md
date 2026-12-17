@@ -45,6 +45,27 @@ Left / not tested
   other open D-075 drafts leaving the branch; only one target branch had demand on CI.
 - Open for Michael: may a branch manager approve the split of a receipt landed in his own branch (today chain-wide only)? Should the approval
   refuse / warn when open drafts already take the same pieces?
+# FDEL (branch paris-integ-filedel, from paris-integ-h2 8c77680): can a refused delete of a protected File remove its bytes? — see docs/reviews/FDEL_refused_delete_bytes.md
+
+Done (proof only: no change under apps/paris_erp, no fix chosen)
+- tests/paris/fdel_runtime_attacks.py (suite paris_fdel, 30 checks + 2 info records). Runs paris-features 49953094206, 49959216015, 49965762959 (3f584f7): same verdicts.
+- PROVEN loss (File row kept, bytes gone): a delete that reaches File.on_trash (Administrator, ignore_permissions, doc.delete) whose PARIS refusal is
+  caught and then committed; also after a rollback to a savepoint; a job that catches the refusal (the job's own commit); a parent delete that skips the
+  parent's on_trash (the parent row is gone too). Cause: Frappe 16.60.2 File.on_trash (file.py 291) queues the disk delete in after_commit before the
+  PARIS doc_events refuse; only a full rollback drops it.
+- DISPROVEN: web requests (12 checks: route guard / has_permission refuse before on_trash), an ordinary user without ignore_permissions, a job that
+  raises, Frappe's real bulk-delete worker job, deleting the parent statement (its own on_trash refuses first), the full-rollback control.
+- PARIS code paths: only data_import.reverse deletes inside try/except with a savepoint rollback and a later commit; no PARIS-protected file is
+  reachable through it by the code read. No PARIS job or scheduled task deletes Files.
+
+Left / not tested / owner questions
+- Owner decision: whether and how to close the gap (options in the review: earlier refusal via a File class override, removing the queued callback,
+  keeper rows, a caller rule plus a static check, detection and restore, a separate store). No option chosen.
+- Only the bank statement file kind was run; Frappe's own protect_attached_files control not testable (no such doctype on this site); no HTTP request
+  that is refused inside on_trash; bench execute read only.
+- Merge note: with fdel's undeletable rows the CI site passes 200 File rows; h2's not-blind check reads a list capped at 200 and FAILed once (run
+  49965762959) for that reason only. Needs a change in h2 or fewer fdel rows before merging; not done here.
+
 # INT-H2 (branch paris-integ-h2, from paris-integ d3c5f5a): files missing from a point-in-time restore on the merged site — see docs/reviews/INT_H2_restore_files.md
 
 Done
