@@ -381,7 +381,14 @@ jobs:
           # D-065 / D-066 (coordinator decision B): this file drives the owner by code only (pre-D-065); the harness approves an emergency binding_off with the TEST owner's
           # passkey (the real approval path, sealed rows); the file itself is unchanged
           python3 tests/paris/emergency_harness.py lower binding_off,mode_audit "CI: poc_ra14_ra15 runs its pre-D-065 code-only owner cases and its audit phase first" || true
+          # paris-lab merge (D-072 reason): with F1 installed a purchase line needs a season (D-079) and this byte-identical PoC's probe item has none, so its
+          # receipt was refused and every RA-15 control read 0. RA-15 checks purchase-price visibility, not seasons: the CI test site switches season_required
+          # off for this PoC only and back on right after; the PoC file stays unchanged (D-057).
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'season_required', 0]" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.commit | tail -1
           python3 tests/paris/poc_ra14_ra15.py | tee /tmp/poc.log | grep -E "^(CHECK|RESULT|INFO paris_poc (start|phase))" | cut -c1-400
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.set_single_value --args "['PARIS Settings', 'season_required', 1]" | tail -1
+          $COMPOSE exec -T backend bench --site frontend execute frappe.db.commit | tail -1
           python3 tests/paris/poc_expect.py /tmp/poc.log
       - name: "D-062 PoC NEW-A2-1 / NEW-A2-2 / NEW-A2-3 (tests/paris/poc_a2new.py, byte-identical copy from paris-poc-a2new) and its expected verdicts after the fix"
         if: always()

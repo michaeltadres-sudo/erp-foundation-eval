@@ -209,17 +209,8 @@ def setup():
     info(f"sessions: {{{', '.join(f'{k}: {bool(v)}' for k, v in SS.items())}}}")
 
     # ---------------- RA-15 data: one TEST item bought at 123.45 into BR4 (Purchase Receipt, then a Purchase Invoice made from it)
-    # paris-lab merge (D-072 reason): with F1 installed a purchase line needs the item's season (D-079, default on); without one the probe's receipt
-    # was refused, the probe item kept no purchase price and every Administrator control read 0. The probe item carries a TEST season, as a real
-    # item does; nothing RA-15 checks is about seasons.
-    season = {}
-    if get_list("DocType", ["name"], {"name": "PARIS Season"}):
-        if not get_list("PARIS Season", ["name"], {"name": "Summer 2097"}):
-            step("TEST season", lambda: admin_insert({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": "Summer 2097",
-                                                      "enabled": 1, "start_date": "2026-01-01", "end_date": "2027-12-31"})["name"])
-        season = {"paris_season": "Summer 2097"}
     step("item", lambda: admin_insert({"doctype": "Item", "item_code": ITEM, "item_name": f"POC purchase price probe {TAG}", "item_group": "Products",
-                                       "stock_uom": "Nos", "is_stock_item": 1, "is_sales_item": 1, "is_purchase_item": 1, **season})["name"])
+                                       "stock_uom": "Nos", "is_stock_item": 1, "is_sales_item": 1, "is_purchase_item": 1})["name"])
     step("retail price", lambda: admin_insert({"doctype": "Item Price", "item_code": ITEM, "price_list": "TEST RETAIL", "price_list_rate": 250})["name"])
     sup = get_list("Supplier", ["name"], {"supplier_name": "TEST Supplier 1"})
     CTX["supplier"] = sup[0]["name"] if sup else None
