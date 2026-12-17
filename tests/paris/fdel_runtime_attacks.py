@@ -18,6 +18,7 @@ remove_attach, the desk list delete); b server code delete_doc caught + commit (
 savepoint + commit); c ignore_permissions=True and doc.delete(); d background job (Frappe's own execute_job wrapper run in-process with the job's
 own commit / rollback, and a real worker running Frappe's bulk delete job); e deleting the PARENT (the statement's own refusal; and a parent delete
 that skips its on_trash); f positive controls; g the control for b with a full rollback; h Frappe's OWN protection of a submitted document's file.
+Lines named info_* are records (always PASS; the workflow shows only CHECK lines), not checks.
 Fake data only, TEST users with random passwords; only CHECK / INFO lines are printed, never a password or a traceback.
 Script shape: bench console is an EMBEDDED IPython shell; the whole script is one raw string run by exec() in a fresh namespace."""
 SRC = r'''
@@ -377,20 +378,26 @@ def positive_controls():
 
 def frappe_own_protection():
     """h: Frappe's OWN protection (protect_attached_files on a submitted document) refuses INSIDE File.on_trash, before the delete is queued."""
-    found = None
-    for dt in ("Payment Entry", "Journal Entry", "Sales Invoice", "Purchase Invoice", "Stock Entry", "Purchase Receipt", "Delivery Note",
-               "Sales Order", "Purchase Order"):
+    found, tried = None, []
+    cands = ["Payment Entry", "Journal Entry", "Sales Invoice", "Purchase Invoice", "Stock Entry", "Purchase Receipt", "Delivery Note", "Sales Order",
+             "Purchase Order", "POS Invoice", "Material Request"]
+    try:
+        cands += [d for d in frappe.get_all("DocType", filters={"is_submittable": 1, "istable": 0}, pluck="name") if d not in cands]
+    except Exception:  # noqa: BLE001
+        pass
+    for dt in cands:
         try:
             if not cint(frappe.get_meta(dt).get("protect_attached_files")):
                 continue
-            dn = frappe.get_all(dt, filters={"docstatus": 1, "company": COMPANY}, pluck="name", limit=1)
+            tried.append(dt)
+            dn = frappe.get_all(dt, filters={"docstatus": 1}, pluck="name", limit=1)
             if dn:
                 found = (dt, dn[0])
                 break
         except Exception:  # noqa: BLE001
             continue
     if not found:
-        _info("h: no submitted document of a doctype with protect_attached_files on this site: the Frappe-own control is NOT TESTED")
+        _out("info_h_frappe_own_protection_not_tested", True, f"no submitted document of a doctype with protect_attached_files (such doctypes: {tried[:8]})")
         return
     dt, dn = found
     data = f"TEST FDEL frappe-own {TAG} {secrets.token_hex(8)}\n".encode("utf-8")
@@ -401,7 +408,7 @@ def frappe_own_protection():
         frappe.db.commit()
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
-        _info(f"h: attaching a test file to {dt} was refused ({_err(e)}): the Frappe-own control is NOT TESTED")
+        _out("info_h_frappe_own_protection_not_tested", True, f"attaching a test file to a submitted {dt} was refused ({_err(e)})")
         return
     path = f.get_full_path()
     before = digest(path)
@@ -463,7 +470,7 @@ def run():
     hooks = frappe.get_doc_hooks().get("File", {}).get("on_trash") or []
     hooks = [hooks] if isinstance(hooks, str) else list(hooks)
     star = frappe.get_doc_hooks().get("*", {}).get("on_trash") or []
-    _info(f"File on_trash hooks run AFTER the File.on_trash controller (which queues the disk delete): {len(hooks)} File hooks "
+    _out("info_file_on_trash_hook_order", True, f"File on_trash hooks run AFTER the File.on_trash controller (which queues the disk delete): {len(hooks)} File hooks "
           f"[{', '.join(h.replace('paris_erp.', '') for h in hooks)}] + '*' hooks [{', '.join(str(h).replace('paris_erp.', '') for h in (star if isinstance(star, list) else [star]))}]")
     parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "account_type": "Bank"}, pluck="name", limit=1) \
         or frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Asset"}, pluck="name", order_by="lft desc", limit=1)
