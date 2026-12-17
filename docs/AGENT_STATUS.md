@@ -45,6 +45,26 @@ Left / not tested
   other open D-075 drafts leaving the branch; only one target branch had demand on CI.
 - Open for Michael: may a branch manager approve the split of a receipt landed in his own branch (today chain-wide only)? Should the approval
   refuse / warn when open drafts already take the same pieces?
+# INT-H2 (branch paris-integ-h2, from paris-integ d3c5f5a): files missing from a point-in-time restore on the merged site — see docs/reviews/INT_H2_restore_files.md
+
+Done
+- PROVEN real data-protection gap: binlog._extract_files wrote every file of the full backup one folder down (<site>/public/public/files/x), because Frappe 16.60.2
+  names its files tar './frontend/public/files/x'. Every File row older than the full backup was missing from a PITR restore (and from the drill); 176-178 on
+  the merged site. Fix: filesync_logic.extract_files_tar (pure, unit-tested with a tar made by GNU tar as Frappe makes it), used by both restore modes. The files
+  check is unchanged.
+- DISPROVEN as a separate cause: files written after a full backup taken before location 2 was configured. A restore from location 2 alone has them (from the
+  next full backup), and a restore from location 2 alone before any full backup reached it is refused loudly.
+- The 2 File rows without bytes on the LIVE site were made by fixtures. One is f12g's forged case_variant pointer (its bytes never existed). The other is f9's
+  throwaway statement file (Frappe's after-commit delete after a refused server delete). Fixed in those fixtures with D-072 reasons; nothing is excluded from the check.
+- Tests first: 7c9e793 (6 runtime checks I1-I6 in h2_runtime_attacks.py, 4 pure tests in test_h2_files.py). Red 49908636778 (I1, I2, I5 + the 5 old h2 lines FAIL).
+  Fix dddaaaf, fixtures 88fe617. Green paris-features 49917619590: h2 35/35, tracebacks 0, unit 2500 PASS. The only FAIL lines are f28 script_completed and
+  t29 setup_purchase_order, both also failing in base run 49840846835.
+
+Left / not tested
+- Configuring location 2 later does not copy existing full backups, segments or file batches ('Not used') to it. Owner question: start a full backup when location 2 is set?
+- A refused server-side delete of a protected File still loses its bytes if the caller catches the refusal and commits (console / a job written that way). This is a Frappe
+  ordering issue, seen in f9's info line. Not fixed here; owner/security question.
+- Tar layouts other than Frappe 16.60.2's ('./<site>/...', plain, absolute) are not tested; real remote locations as in H2.
 
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 # AGENT STATUS (branch paris-f-supplier-score)

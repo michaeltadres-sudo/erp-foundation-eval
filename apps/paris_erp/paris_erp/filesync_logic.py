@@ -220,6 +220,62 @@ def extract(tgz, wanted, dest_root):
     return sorted(done)
 
 
+def files_tar_rel(name, folder):
+    """INT-H2: the path under the site folder ('public/files/x') of a member of Frappe's files tar for `folder` ('public' | 'private'), or None.
+    Frappe 16.60.2 (frappe/utils/backups.py backup_files) runs `tar cf <out> ./<site>/<folder>/files` in the sites folder, so its names are './frontend/public/files/x'
+    (an absolute sites path gives 'home/.../sites/frontend/public/files/x'). The path starts at the FIRST '<folder>/files' pair; '.' parts are dropped; a name with
+    '..', an absolute name, a name without that pair, or one that is not a safe path of that folder gives None."""
+    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name or "\x00" in name:
+        return None
+    parts = name.split("/")
+    if ".." in parts:
+        return None
+    parts = [p for p in parts if p not in ("", ".")]
+    for i in range(len(parts) - 1):
+        if parts[i] == folder and parts[i + 1] == "files":
+            rel = "/".join(parts[i:])
+            return rel if safe_rel(rel) else None
+    return None
+
+
+def extract_files_tar(tar_path, site_root, folder):
+    """INT-H2: write the regular files of Frappe's files tar for `folder` under `site_root` at their own path (<site_root>/<folder>/files/...), never one folder down,
+    never outside <site_root>/<folder>/files, never through a link (B3 wrote './frontend/public/files/x' to <site>/public/public/files/x: every file of the full backup
+    was missing from a point-in-time restore). Returns the paths written, sorted."""
+    if folder not in ("public", "private"):
+        raise ValueError("folder must be public or private")
+    root = os.path.realpath(site_root)
+    top = os.path.join(root, folder, "files")
+    os.makedirs(top, exist_ok=True)
+    if os.path.islink(os.path.join(root, folder)) or os.path.islink(top):
+        raise L.IntegrityError("the files folder of the restored site is a link")
+    done = []
+    with tarfile.open(tar_path) as t:
+        for m in t.getmembers():
+            rel = files_tar_rel(m.name, folder)
+            if rel is None or not m.isfile():
+                continue
+            dst = os.path.join(root, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            rp, top_rp = os.path.realpath(os.path.dirname(dst)), os.path.realpath(top)
+            if not (rp == top_rp or rp.startswith(top_rp + os.sep)) or os.path.islink(dst):
+                continue
+            part = dst + ".inth2-part"
+            try:
+                fi = t.extractfile(m)
+                with open(part, "wb") as fo:
+                    for b in iter(lambda: fi.read(CHUNK), b""):
+                        fo.write(b)
+                os.chmod(part, 0o640 if folder == "private" else 0o644)
+                os.replace(part, dst)
+                os.utime(dst, (int(m.mtime), int(m.mtime)))
+                done.append(rel)
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
+    return sorted(done)
+
+
 def missing(rows, root):
     """Names of the File rows [(name, file_url, file_size)] whose bytes are not under `root` (or have another size than recorded; size 0 = not recorded). Links to other
     sites and unsafe paths are not checked."""

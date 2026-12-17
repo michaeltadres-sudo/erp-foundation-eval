@@ -6,6 +6,7 @@ Covers the pure part of the continuous file sync for point-in-time recovery (par
   a changed, swapped, renamed or forged batch is refused; a path that leaves the site's files folders is never written;
 - choosing the files of a restore to a chosen moment (only files written before it; the newest version of a path), extracting them checked file by file;
 - the files check after a restore (every File row has its bytes, with the right size), and that it is not blind;
+- INT-H2: the full backup's files tars (as Frappe makes them: './<site>/public/files/x') are restored at the files' own path, never one folder down or outside;
 - retention of batches (only before the full backup that anchors the window);
 - binary-log segments compressed with gzip before sealing: smaller, opened and checked exactly as before (old uncompressed segments still open), a gzip bomb and a
   compression the header does not declare are refused; the owner's offline tool opens a folder of compressed segments."""
@@ -204,6 +205,64 @@ def test_extract_never_writes_outside_the_files_folders_even_from_a_crafted_tar(
     got = FL.extract(str(tgz), want, str(dest))
     assert got == ["private/files/ok.jpg"]
     assert not (tmp_path / "evil.txt").exists() and not (tmp_path.parent / "evil2.txt").exists() and not (dest / "private/files/link.jpg").exists()
+
+
+def _frappe_files_tar(tmp_path, folder, files, how="gnu"):
+    """INT-H2: a files tar made the way Frappe 16.60.2 makes it (frappe/utils/backups.py backup_files: `tar cf <out> ./<site>/<folder>/files`, run in the sites folder:
+    the member names start with './<site>/'); how='plain' makes '<site>/<folder>/files/x' names, how='abs' the names of an absolute sites path."""
+    import shutil
+    import subprocess
+
+    sites = tmp_path / ("sites-" + folder + "-" + how)
+    for rel, data in files.items():
+        p = sites / SITE / folder / "files" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    out = tmp_path / f"{folder}-{how}.tar"
+    if how == "gnu" and shutil.which("tar"):
+        subprocess.run(["tar", "-cf", str(out), f"./{SITE}/{folder}/files"], cwd=str(sites), check=True)
+        return out
+    pre = {"gnu": f"./{SITE}", "plain": SITE, "abs": f"home/frappe/frappe-bench/sites/{SITE}"}[how]
+    with tarfile.open(out, "w") as t:
+        for rel, data in files.items():
+            info = tarfile.TarInfo(f"{pre}/{folder}/files/{rel}")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return out
+
+
+@pytest.mark.parametrize("how", ["gnu", "plain", "abs"])
+def test_full_backup_files_tar_is_restored_at_the_files_own_path_not_one_folder_down(tmp_path, how):
+    """INT-H2 (paris-integ run 49840846835: 176 of 179 File rows missing after a restore): binlog._extract_files dropped the first two parts of every member name,
+    so Frappe's './frontend/public/files/x' was written to <site>/public/public/files/x. Every file of the full backup must come back at <site>/<folder>/files/x."""
+    site = tmp_path / ("restored-" + how)
+    for folder in ("public", "private"):
+        files = {f"{folder}-a.txt": f"{folder} a".encode(), f"sub/{folder}-b.jpg": f"{folder} b".encode()}
+        tar = _frappe_files_tar(tmp_path, folder, files, how)
+        got = FL.extract_files_tar(str(tar), str(site), folder)
+        assert got == sorted(f"{folder}/files/{r}" for r in files)
+        for rel, data in files.items():
+            assert (site / folder / "files" / rel).read_bytes() == data
+        assert not (site / folder / folder).exists()          # never one folder down
+
+
+def test_full_backup_files_tar_never_writes_outside_its_own_files_folder(tmp_path):
+    """INT-H2: the new reading of Frappe's tar keeps B3's rule: no absolute path, no '..', no link, nothing outside <site>/<folder>/files, never the other folder."""
+    tar = tmp_path / "evil.tar"
+    with tarfile.open(tar, "w") as t:
+        for name, data in (("./frontend/public/files/../../../evil.txt", b"x"), ("/abs/frontend/public/files/abs.txt", b"a"), ("./frontend/private/files/other.txt", b"o"),
+                           ("./frontend/public/notfiles/x.txt", b"n"), ("./frontend/public/files/ok.txt", b"ok"), ("./frontend/site_config.json", b"{}")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo("./frontend/public/files/link.txt")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        t.addfile(link)
+    site = tmp_path / "site"
+    got = FL.extract_files_tar(str(tar), str(site), "public")
+    assert got == ["public/files/ok.txt"]
+    left = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file() or p.is_symlink())
+    assert left == ["evil.tar", "site/public/files/ok.txt"], left
 
 
 def test_missing_finds_file_rows_without_their_bytes_or_with_the_wrong_size(tmp_path):
