@@ -70,3 +70,32 @@ def test_compose_approves_only_a_hit(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["tests/paris/d041_suite_repairA2.py"])
     F.compose(*call(MODE, {"mode": "audit", "reason": "TEST reviewB end z"}))
     assert seen == [(MODE, "TEST reviewB end z")]
+
+
+def test_the_file_and_the_harness_never_send_the_same_owner_code(monkeypatch):
+    """Run 50012239573: the approval inside review D's "auto audit" half failed with STEP_UP_BAD_CODE - the harness sent the owner a code of a 30-second step the
+    file itself had just used (the server refuses a replayed code). The file's register of used steps (its module-level USED) and the harness's register
+    (stepup_auto._used) are shared both ways around the approval, for the owner's secret only."""
+    import types
+    main = types.ModuleType("__main__")
+    main.USED = {100, 101}
+    sa = types.ModuleType("stepup_auto")
+    sa._used = {("OTHER", 7)}
+    eh = types.ModuleType("emergency_harness")
+    seen = {}
+
+    def approve(request, reason):
+        seen["pre"] = {s for (sec, s) in sa._used if sec == "SECRET"}
+        sa._used.add(("SECRET", 102))
+        return {"request": request, "status": "Active"}
+    eh.approve = approve
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    monkeypatch.setitem(sys.modules, "stepup_auto", sa)
+    monkeypatch.setitem(sys.modules, "emergency_harness", eh)
+    monkeypatch.setattr(F, "designated_owner", lambda: "o@test.paris")
+    monkeypatch.setattr(F, "sql", lambda q, v=None: [{"name": "dev1"}])
+    monkeypatch.setattr(F, "bench", lambda m, args=None, kwargs=None: "'SECRET'" if m == "frappe.twofactor.get_otpsecret_for_" else "")
+    F._approve_pre_d066((MODE, "TEST reviewD auto audit z"), '{"switch": "mode_audit", "request": "PER-9", "status": "Waiting"}')
+    assert seen["pre"] == {100, 101}            # the harness knows the file's steps before it sends a code
+    assert main.USED == {100, 101, 102}         # the file knows the harness's step afterwards
+    assert ("OTHER", 7) in sa._used and 7 not in main.USED      # another secret's steps are not the file's
