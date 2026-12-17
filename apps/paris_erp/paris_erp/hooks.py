@@ -1005,3 +1005,5 @@ permission_query_conditions["Version"] = [
 if "paris_erp.role_screens.before_request" in before_request:
     before_request.remove("paris_erp.role_screens.before_request")
     before_request.append("paris_erp.role_screens.before_request")
+# merged (paris-lab integration): entries the merged branch added inside the base definitions
+override_doctype_class['Customize Form'] = 'paris_erp.overrides.PARISCustomizeForm'

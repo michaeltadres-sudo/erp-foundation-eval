@@ -34,6 +34,10 @@ TARGET = "PARIS Sales Target"
 DTS = (RULE, TARGET)
 SP = "Sales Person"
 FIELD = "paris_sales_person"          # Sales Invoice Item
+# T5 (RF5 t1): the line's salesperson is never changed after submit (the commission depends on it). Frappe's own lock holds on every save route;
+# a Property Setter on it (allow_on_submit, read_only, ...) would open it again, so such a setter is the owner's (access_control.paris_protection,
+# D-064 RD-2: code + step-up); the Custom Field itself is the owner's already (module PARIS ERP).
+LOCKED_FIELDS = (("Sales Invoice Item", FIELD),)
 SP_FIELDS = ("paris_branch", "paris_user")
 BACK_OFFICE = ("System Manager", "Accounts Manager", "Accounts User")
 # D-097: the actions of this feature and their DEFAULT roles; the owner changes them per person (PARIS Permission Rule)

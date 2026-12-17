@@ -325,7 +325,10 @@ def paris_protection(doc):
         from paris_erp import cost_guard
         from paris_erp.blind import COMPANY_FIGURE_FIELDS
 
+        from paris_erp.sales_team import LOCKED_FIELDS
+
         pairs = {(dt, f) for dt, fs in cost_guard.COST_FIELDS.items() for f in fs} | {("Company", f) for f in COMPANY_FIGURE_FIELDS}
+        pairs |= set(LOCKED_FIELDS)          # T5 (RF5 t1): the line's salesperson, locked after submit (a setter could make it allow-on-submit)
         for row in (doc, stored):
             if (cstr(row.get("doc_type")), cstr(row.get("field_name"))) in pairs:
                 return True

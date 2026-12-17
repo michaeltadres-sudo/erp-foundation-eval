@@ -259,3 +259,32 @@ class PARISCompany(_ERPNextCompany):
             for f in blind.COMPANY_FIGURE_FIELDS:
                 d.pop(f, None)
         return d
+
+
+# T5 (RF5 t1): Frappe's Customize Form writes a changed Custom Field with db_update (update_in_custom_field): no document event runs, so the
+# access rule on a Custom Field (D-064 RD-2: a Custom Field of module PARIS ERP is the owner's; D-058: one carrying screen code is the owner's)
+# never heard of it, and a System Manager could make the line's salesperson allow-on-submit there. The changed Custom Field is put through the
+# same rule as its own save (access_control.guard at "validate": refused, logged or allowed exactly as a Custom Field save) before Frappe writes it.
+try:
+    from frappe.custom.doctype.customize_form.customize_form import CustomizeForm as _FrappeCustomizeForm
+    from frappe.custom.doctype.customize_form.customize_form import docfield_properties as _DOCFIELD_PROPERTIES
+    from frappe.custom.doctype.customize_form.customize_form import is_standard_or_system_generated_field as _is_standard
+except ImportError:  # pragma: no cover
+    _FrappeCustomizeForm, _DOCFIELD_PROPERTIES, _is_standard = frappe.model.document.Document, {}, None
+
+
+class PARISCustomizeForm(_FrappeCustomizeForm):
+    def update_in_custom_field(self, df, i):
+        meta_df = frappe.get_meta(self.doc_type).get("fields", {"fieldname": df.fieldname})
+        if meta_df and _is_standard is not None and not _is_standard(meta_df[0]):
+            from paris_erp import access_control
+
+            # the Custom Field as Frappe is about to write it (the same comparison as update_in_custom_field), checked as its own save would be
+            custom_field = frappe.get_doc("Custom Field", meta_df[0].name)
+            for prop in _DOCFIELD_PROPERTIES:
+                if df.get(prop) != custom_field.get(prop):
+                    custom_field.set(prop, df.get(prop))
+            if i != 0 and custom_field.insert_after != self.fields[i - 1].fieldname:
+                custom_field.insert_after = self.fields[i - 1].fieldname
+            access_control.guard(custom_field, "validate")
+        return super().update_in_custom_field(df, i)
