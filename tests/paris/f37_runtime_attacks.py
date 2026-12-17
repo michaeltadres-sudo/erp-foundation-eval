@@ -11,6 +11,7 @@ not); list / document hooks, DocShare, Version rows; D-036 (Administrator / Syst
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
+import re
 import secrets
 import uuid
 
@@ -991,11 +992,14 @@ def _bo(made):
         except ValueError:
             j = {}
         msg = str(j.get("exception") or "") + str(j.get("_server_messages") or "")
-        tail = msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]
-        # paris-lab merge (D-072 reason): the verdict is unchanged; the detail now also shows the text around every "95" after the code, so a failure
-        # tells whether the cost itself leaked or another number (a document name) holds "95"
-        near = [tail[max(0, i - 80):i + 40] for i in range(len(tail)) if tail.startswith("95", i)][:5]
-        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in tail), msg[:200] + (" | around 95: " + " || ".join(near) if near else "")
+        # X28 (D-072 reason): this check failed on paris-integ-x28 in 3 of 4 runs with no F37b code changed. Run 49879366100 showed why: the "95"
+        # was inside Frappe's random error id ("__frappe_exc_id":"...685995e1..."), a 56-character hex string that holds "95" in about one run
+        # in five. That id is removed before the search; the message text itself is still searched for the cost (95), so nothing is weakened.
+        msg = re.sub(r"__frappe_exc_id[^0-9a-f]*[0-9a-f]+", "__frappe_exc_id", msg)
+        rest = msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]
+        at = rest.find("95")
+        where = "" if at < 0 else " | around 95: " + rest[max(0, at - 90):at + 30]
+        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in rest), msg[:200] + where
     bo_check("bo_floor_refusal_shows_no_cost", floor_text)
     bo_check("bo_role_cap_within_positive", lambda: (http_ok(W["whr"].insert(body([it(I1, 1, disc=5)], docstatus=1)))[0], ""))
     bo_check("bo_role_cap_over_refused", lambda: http_refused(W["whr"].insert(body([it(I1, 1, disc=7)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))

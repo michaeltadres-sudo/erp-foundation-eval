@@ -1,3 +1,31 @@
+# X28 (branch paris-integ-x28, from paris-integ 07506a9) — campaign code discount dropped by F37's plan (merge defect, money)
+
+Done
+- Defect proven (runs 49825992268, 49840846835 on paris-integ; tests-first run 49848643767): a valid 10 % code on a 100 sale charged 100 (F37's plan
+  ran before the code set its percent). Also: a typed invoice AMOUNT plus a code was not refused, and the redemption recorded 0.
+- Fix in apps/paris_erp only: `api/pos.py` checks the code before the plan and passes its percent into the plan (same caps / floor / approval as a
+  typed discount of the same percent); a typed % or amount refuses the code; `campaigns.record_use(amount=...)` records the plan's discount.
+- Tests first: 21 new x28_* runtime checks in `tests/paris/f28_runtime_attacks.py`, `code_gives_the_approved_discount` changed with a D-072 reason
+  (F37's form; no script crash on a refused sale); pure `tests/paris/test_x28_campaign_code_plan.py` (4, red locally before the fix).
+- CI on ff2c6ef: paris-features 49858423098 (f28 115/115, f37+f37b 207/207 on attempt 1; unit PASS), paris-erp 49858427814 success,
+  paris-pos-api 49858433953 success. Review: docs/reviews/X28_campaign_code_discount.md.
+
+- D-122 rework (Michael, 16 Dec 2026): a campaign code's owner-approved % is no longer measured against any cap (cashier, manager, approver);
+  the floor is checked on the whole sale; any other discount (line discount) keeps every F37 cap. `discount_logic.capped_part`,
+  `discounts.evaluate(campaign_pct=...)`, `api/pos.py` passes it. Tests first: red paris-features 49936848002 (f1dea5a); green on 921a8ca:
+  paris-features 49944939121 (f28 119/119, f37 136/136, f37b 71/71, unit PASS, FAIL set = base h2 x5 + t29 setup_purchase_order),
+  paris-erp 49944942170 (same as base), paris-pos-api 49944945555 (132 PASS).
+
+Left / not tested
+- Open for Michael: does a code still need an approval for a seller set to DISC-GIVE Ask, and is it refused for one set to Block? Kept: yes.
+- A code below the price floor is refused outright (no owner-approval path with the code).
+- The approval REQUEST path is not code-aware (fails safe: APPROVAL_MISMATCH); the PIN path is tested. No code field on the cashier screen yet.
+- f14 generate_writes_no_gl_stock_payment_journal_or_message failed once (a PARIS WhatsApp Message queued by a scheduled job during the check;
+  PASS on the rerun and in 49879366100): a race with the scheduler, not X28.
+- f37b bo_floor_refusal_shows_no_cost was flaky by design (proven in run 49879366100: the "95" it looks for was inside Frappe's random
+  `__frappe_exc_id`, about one run in five). The test now removes that random id before searching the message for the cost (D-072 reason in
+  the test; the message text is still searched, nothing weakened).
+
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 # AGENT STATUS (branch paris-f-supplier-score)
 
