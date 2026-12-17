@@ -53,3 +53,44 @@ def test_an_absent_source_is_never_a_pass():
     block = src[start:src.index("return", start)]
     assert "_info(" in block and "NOT TESTED" in block
     assert "_out(" not in block and "check(" not in block
+
+
+# ---------------------------------------------------------------- T29b (merged site): the office buyer fixture and the purchase-order four eyes
+AUTO_PO = ROOT / "apps" / "paris_erp" / "paris_erp" / "auto_po.py"
+
+
+def _func_src(path, name):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return ast.get_source_segment(path.read_text(encoding="utf-8"), fn)
+
+
+def test_t29b_office_buyers_hold_purchase_user_and_the_same_roles():
+    src = _src()
+    roles = re.findall(r'make_user\("buy(?:own|other)", (\[[^\]]*\])\)', src)
+    assert len(roles) == 2, roles
+    a, b = (ast.literal_eval(r) for r in roles)
+    assert a == b, "both buyers hold the same roles (four eyes compares two equal delegates)"
+    assert {"Purchase Manager", "Purchase User"} <= set(a), a
+    assert "PARIS Branch Manager" not in a and "PARIS Cashier" not in a, "D-057 RA-15: staff never hold the buying roles"
+
+
+def test_t29b_route_and_item_create_checks_are_in_the_runtime_file():
+    src = _src()
+    for name in ("t29b_item_read_rights_positive_control", "t29b_po_without_item_read_refused_by_erpnext",
+                 "t29b_refusal_is_erpnext_get_item_details_not_a_paris_hook", "t29b_buyer_with_purchase_user_makes_the_same_po_positive_control",
+                 "t29b_buyer_has_no_item_create_right", "t29b_buyer_cannot_create_an_item_over_http",
+                 "t29b_item_manager_may_create_an_item_over_http_positive_control"):
+        assert f'"{name}"' in src, name
+    # the old buyer (no Purchase User) is kept as the refused side of the route proof
+    assert 'make_user("pmonly", ["Purchase Manager", "Accounts Manager"])' in src
+
+
+def test_t29b_purchase_order_approval_has_its_own_four_eyes():
+    """The inbox approves a PARIS purchase order by submit: the four-eyes rule must be the source's own (its before_submit), never the inbox's."""
+    body = _func_src(AUTO_PO, "before_submit_purchase_order")
+    assert "FOUR_EYES" in body, "the creator of a PARIS draft is refused approving it with [FOUR_EYES]"
+    assert re.search(r"same_user\(\s*doc\.owner", body), "the creator is the draft's owner (the inbox's 'by' field), compared with same_user"
+    assert "is_owner(" in body, "the owner keeps approving every draft, his own included (as expenses.approve)"
+    i_four, i_req = body.index("FOUR_EYES"), body.index("PR.require(")
+    assert i_req < i_four, "the D-097 approval right is checked first (its own codes NOT_ALLOWED / ASK_OWNER stay as F22 tests them)"
