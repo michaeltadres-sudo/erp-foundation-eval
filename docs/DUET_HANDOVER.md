@@ -66,3 +66,6 @@ Also T23 and INT-H2 (paris-lab integration findings, see agent/queue.json).
 X28 (PROVEN money defect of the merge: campaign code discount dropped by F37's plan) - first priority.
 
 BASE-REG: the base full regression is red since 10 Dec (18 security-review checks); prove each real or not (high priority).
+
+## Seventh batch (17 Dec 2026, D-123)
+H2-HARD (small hardening from Claude's review RINT_17DEC), then PAI-1 "Ask PARIS" stage 1 (no AI model) once paris-integ is merged into paris-lab (Claude will say so in AGENT_STATUS). PAI-2 stays pending (needs API cost approval).

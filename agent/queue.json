@@ -2072,13 +2072,14 @@
    "branch": "paris-f-discounts",
    "base": "paris-audit",
    "model": "claude (session)",
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "after": "F37b",
-   "task": "Claude reviews F37b against D-120."
+   "task": "Claude reviews F37b against D-120.",
+   "note": "Reviewed PASS by Claude 17 Dec: docs/reviews/RINT_17DEC.md on paris-integ"
   },
   {
    "id": "X25",
@@ -2097,13 +2098,14 @@
    "branch": "paris-f-cash-handover",
    "base": "paris-audit",
    "model": "claude (session)",
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "after": "X25",
-   "task": "Claude reviews X25 against D-121."
+   "task": "Claude reviews X25 against D-121.",
+   "note": "Reviewed PASS by Claude 17 Dec: docs/reviews/RINT_17DEC.md on paris-integ"
   },
   {
    "id": "T29",
@@ -2176,6 +2178,42 @@
    "phase": 1,
    "ci": [],
    "task": "The full paris-audit regression on paris-audit ITSELF is red since 10 Dec (run 48461556096, and the same 18 on paris-integ run 49856506479): paris_review11 T01/T02, paris_review13 X01, paris_reviewB RB13a/RB_REC/RB6b/RBZ, paris_reviewC RC_B01/RCZ, paris_reviewD RD00/RD_Y1/RDZ, paris_a2_drill_rollback_repairA. For each: prove whether it is a real security regression (report to Michael with proof, fix at once per D-093) or a test-environment / teardown fault (the 'site left in audit mode' checks stay 'enforce': find which step cannot switch the mode back). Never weaken a security check; D-072."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "H2-HARD",
+   "branch": "paris-integ-h2b",
+   "task": "Low hardening from review RINT_17DEC (INT-H2): in filesync_logic.extract_files_tar check that the parent folder of each file stays inside <site>/<folder>/files (realpath, no link) BEFORE os.makedirs creates it; add a test with a pre-existing symlinked sub-folder (nothing created or written outside). Tests first; D-072."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "PAI-1",
+   "branch": "paris-f-ask",
+   "task": "PARIS AI stage 1 (D-123, Michael 17 Dec): 'Ask PARIS' owner page WITHOUT any AI model: a fixed list of questions (today's sales per branch and total; shortages / reorder suggestions F22; overdue customers F7; branch ranking F33; dead stock F19; cash forecast F26; anomalies F15; approvals waiting F29; margin F24) answered by tested deterministic code from the existing report functions, in Arabic sentences built from templates. Owner (and roles the owner grants by a permission rule) only; read-only; every answer shows its as-of time and links to the source report; nothing leaves the server. Build on paris-integ AFTER it is merged into paris-lab. Tests first (runtime attacks: non-owner, branch manager sees only his branches, blind users, no write path). Fake data only. Independent review by Claude."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "PAI-2",
+   "branch": "paris-f-ask",
+   "task": "PARIS AI stage 2 (D-123/D-068): optional natural-language layer on top of PAI-1 with the cheapest Claude model (Haiku). Model gets only PAI-1's aggregate facts (no names/phones), writes text only; a validator rejects any number not in the facts; key only in the encrypted secret / site config, never in code or logs; switched off by default; when the key is missing, refused or out of credit the page falls back to PAI-1 answers with no error. Live calls need API credit = a cost: needs Michael's approval before enabling on any site. Tests use a mocked model."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
