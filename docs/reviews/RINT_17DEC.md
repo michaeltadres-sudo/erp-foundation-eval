@@ -1,0 +1,87 @@
+# Independent review of Duet's 17 Dec work (Claude, integrator), before paris-lab
+
+Reviewer: Claude (Opus 5.5). It did not build any of these items; Claude Duet built them. This review reads the diffs. It does not repeat Duet's runtime runs. The tests that decide are the full regression and paris-features on paris-integ after the merge (17 Dec).
+
+Merged into paris-integ (integ-b):
+- paris-integ-x28 (159b5ec)
+- paris-integ-t23 (ab9e1b4)
+- paris-integ-h2 (8c77680)
+- paris-integ-filedel (a3c4b14)
+- paris-f-salesteam (80bb2a7, T5)
+- paris-audit-basereg (d19b7b8)
+
+F37b and X25 were already in paris-integ from the batch merge.
+
+## X28 / D-122: the campaign code above the cashier cap
+Verdict: **PASS**.
+
+- `DS.evaluate(..., campaign_pct)` measures the caps (the cashier's, the user's, the approver's, and the PIN path) on `DL.capped_part`, which is the line discounts only.
+- The price floor is still measured on the whole plan, with the code's percent included.
+- `campaign_pct` comes from the server's `campaigns` check, never from the client.
+- A payload whose invoice discount differs from the code's percent, or that adds an amount, is refused with `BAD_PAYLOAD`. So the code is the only invoice discount, as D-122 requires.
+- Note for Michael (business, not a defect): a cashier may still give a line discount within his own cap on top of the campaign percent. For example, a 20% code plus a 5% line discount. This is what D-122 says ("any OTHER discount keeps every F37 cap"), and the floor still stops the sale going below cost. If Michael wants "campaign code = no other discount at all", that is one more condition he would decide.
+- f37b `bo_floor_refusal_shows_no_cost`:
+  - The "95" was inside Frappe's random `__frappe_exc_id` (hex). It was not the item's cost.
+  - Removing the id before the search does not weaken the check: the message text is still searched for 95.
+  - I took this version over my diagnostic one.
+
+## T23: two approvals of one size split at the same moment
+Verdict: **PASS**.
+
+The locking read (`for update`) on the approval row is the right fix under REPEATABLE READ. A deadlock or snapshot conflict is refused as "already approved", which fails closed.
+
+## INT-H2: the point-in-time restore dropped the full backup's files
+Verdict: **PASS, with one hardening note (low)**.
+
+The new `files_tar_rel` / `extract_files_tar`:
+- refuses absolute paths, `..`, backslashes and NUL bytes;
+- writes only regular files under `<site>/<folder>/files`;
+- does not follow links;
+- writes through a temporary file and an atomic replace.
+
+Note: `os.makedirs(os.path.dirname(dst))` runs BEFORE the realpath containment check. If the restored site already held a symlinked sub-folder under files/, empty folders could be created outside the files folder. No file is written there, because the check that follows skips it. Suggested: check the containment of the parent first, then create it.
+
+The two byte-less File rows were fixed at their source (f9 and f12g fixtures). This is not hidden in the check.
+
+## T5: salesperson locked after submit
+Verdict: **PASS**.
+
+- `PARISCustomizeForm.update_in_custom_field` puts the Custom Field that is about to be written through `access_control.guard(..., "validate")`. This closes the Customize Form route, which writes with `db_update` and runs no document event.
+- `LOCKED_FIELDS` join the protected pairs.
+- The merged hooks keep both overrides: Company and Customize Form.
+- The positive control (an unrelated Customize Form save still works) is present.
+
+## BASE-REG
+Verdict: **PASS (test harness only, no application change)**.
+
+- `d041_fixtures.compose` approves, through the REAL passkey approval path, only the listed end-of-suite lowerings of the byte-identical reviewer files. These are pre-D-066 files whose lowering request could never be approved.
+- No attack, check or expectation is changed, and every other lowering stays an unapproved request.
+- This is the same pattern as coordinator decision B.
+- 10 checks remain red:
+  - T01, T02 and X01 are open WP6 findings.
+  - 7 are out-of-date reviewer expectations. Changing them needs a separate D-072 decision, and Duet correctly did not touch them.
+
+## FDEL (paris-integ-filedel)
+Tests and documentation only (proof checks). No behaviour change, so it is safe to merge. Its fix options are recorded for a later decision.
+
+## RF37b: F37b back-office discount caps
+Verdict: **PASS**.
+
+- `desk_before_submit` runs on Sales Invoice before submit for every path outside the cashier API (desk, REST, import).
+- Returns are skipped; returns have their own controls.
+- The owner passes.
+- A refusal is logged with before/after details.
+- POS Invoice stays under `pos_guard`.
+- The approval is marked Used under the writing guard, so it cannot be used twice.
+- The client JS is a convenience only; the server decides.
+
+## RX25: shortage booked on the sender (D-121)
+Verdict: **PASS**.
+
+- The waiver is owner-only: is_owner, then, in enforce mode with an owner designated, `_owner_himself` and step-up. No permission rule hands it over.
+- Booking is refused to the sender himself (`same_user`) and needs HO-BOOK for the branch.
+- The read endpoints (`payroll_deductions`, `unbooked_differences`, `difference_list`):
+  - check `_not_blind`;
+  - check read permission;
+  - scope to the caller's branches.
+- The amounts to deduct come from the GL balance that is still held, not from the handover rows. A waived or repaid shortage is not deducted twice.
