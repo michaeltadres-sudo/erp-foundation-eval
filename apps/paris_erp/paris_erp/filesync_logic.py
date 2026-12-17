@@ -238,6 +238,28 @@ def files_tar_rel(name, folder):
     return None
 
 
+def _safe_parent(top, parts):
+    """H2-HARD (review RINT_17DEC): walk from <site>/<folder>/files down to a member's folder one part at a time, BEFORE anything is made: an existing part must be
+    a real folder (not a link, not a file); a missing part is made with a single mkdir inside a folder already checked. False (nothing made past that point) when a
+    part is a link or not a folder, so no folder is ever created through a link or outside the files folder."""
+    cur = top
+    for part in parts:
+        if part in ("", ".", "..") or "/" in part or "\\" in part or "\x00" in part:
+            return False
+        cur = os.path.join(cur, part)
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            try:
+                os.mkdir(cur)
+            except FileExistsError:
+                pass
+            st = os.lstat(cur)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+    return True
+
+
 def extract_files_tar(tar_path, site_root, folder):
     """INT-H2: write the regular files of Frappe's files tar for `folder` under `site_root` at their own path (<site_root>/<folder>/files/...), never one folder down,
     never outside <site_root>/<folder>/files, never through a link (B3 wrote './frontend/public/files/x' to <site>/public/public/files/x: every file of the full backup
@@ -256,7 +278,8 @@ def extract_files_tar(tar_path, site_root, folder):
             if rel is None or not m.isfile():
                 continue
             dst = os.path.join(root, *rel.split("/"))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if not _safe_parent(top, rel.split("/")[2:-1]):
+                continue
             rp, top_rp = os.path.realpath(os.path.dirname(dst)), os.path.realpath(top)
             if not (rp == top_rp or rp.startswith(top_rp + os.sep)) or os.path.islink(dst):
                 continue
