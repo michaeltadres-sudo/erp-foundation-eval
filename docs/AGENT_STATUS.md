@@ -25,6 +25,26 @@ Left / not tested
 - f37b bo_floor_refusal_shows_no_cost was flaky by design (proven in run 49879366100: the "95" it looks for was inside Frappe's random
   `__frappe_exc_id`, about one run in five). The test now removes that random id before searching the message for the cost (D-072 reason in
   the test; the message text is still searched, nothing weakened).
+# AGENT STATUS — T23 (branch paris-integ-t23, from paris-integ d3c5f5a)
+
+## T23 F23 size-split approval WITH D-075, end to end — see docs/reviews/T23_size_split_d075.md
+
+Done
+- Tests first: 36 `t23_` checks added (37 with the one added after the red run) at the end of `tests/paris/f23_runtime_attacks.py` (nothing above changed; D-072): a receipt landed in a
+  BRANCH, split and approved, makes the D-075 drafts exactly as planned (items, sizes, qtys, source / target); nothing moves before the sending
+  keeper submits, then the stock moves as planned and the receiving branch confirms; other-branch manager (also with the owner's Grant), the
+  receipt branch's manager and keeper refused, nothing made; stale and forged plan_hash refused, nothing made; second approval (same hash,
+  fresh hash, after the submit) refused [SZC_DONE]; two approvals at the same moment; a chain-wide stock grant holder may approve.
+- Red run 49908504807 (9d8da08): every t23 check PASS except `t23_two_approvals_at_once_make_one_set` = FAIL (two sets of drafts, two
+  approval rows): a real defect (REPEATABLE READ snapshot read after the receipt's row lock).
+- Fix in `size_curve.py` (`_approved_already`: locking read; a snapshot-isolation conflict is refused [SZC_DONE]); new check
+  `t23_concurrent_loser_refused_cleanly`. Fix run 49918289531 (3847adc): f23 139 checks, 0 failed, 0 tracebacks; FAIL set identical to the base run 49840846835.
+
+Left / not tested
+- Approval route over real HTTP (the file runs in bench console); lock footprint of the locking read under load; free stock does not count
+  other open D-075 drafts leaving the branch; only one target branch had demand on CI.
+- Open for Michael: may a branch manager approve the split of a receipt landed in his own branch (today chain-wide only)? Should the approval
+  refuse / warn when open drafts already take the same pieces?
 
 # AGENT STATUS (branch paris-f-dead-stock, from paris-f-seasons)
 # AGENT STATUS (branch paris-f-supplier-score)
