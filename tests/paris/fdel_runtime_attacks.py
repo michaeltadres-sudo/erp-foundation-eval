@@ -466,6 +466,7 @@ def web_cases():
 
 
 def run():
+    _info("start")          # the first printed line follows bench console's IPython prompt on the same line: it is this INFO line, never a CHECK line
     frappe.set_user("Administrator")
     hooks = frappe.get_doc_hooks().get("File", {}).get("on_trash") or []
     hooks = [hooks] if isinstance(hooks, str) else list(hooks)
