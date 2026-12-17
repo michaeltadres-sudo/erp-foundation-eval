@@ -265,6 +265,33 @@ def test_full_backup_files_tar_never_writes_outside_its_own_files_folder(tmp_pat
     assert left == ["evil.tar", "site/public/files/ok.txt"], left
 
 
+def test_full_backup_files_tar_creates_no_folder_through_a_symlinked_sub_folder(tmp_path):
+    """H2-HARD (review RINT_17DEC, INT-H2 note): the restored site already holds files/inside -> a folder OUTSIDE its files folder. A member under that
+    sub-folder (files/inside/deep/more/x.txt) must create no folder and write no file outside; the parent's place is checked BEFORE any folder is made.
+    A member in a new, real sub-folder is still written (positive control)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    site = tmp_path / "site"
+    (site / "public" / "files").mkdir(parents=True)
+    (site / "public" / "files" / "inside").symlink_to(outside, target_is_directory=True)
+    tar = _frappe_files_tar(tmp_path, "public", {"inside/deep/more/x.txt": b"x", "inside/y.txt": b"y", "real/sub/ok.txt": b"ok"}, "gnu")
+    got = FL.extract_files_tar(str(tar), str(site), "public")
+    assert got == ["public/files/real/sub/ok.txt"]
+    assert (site / "public" / "files" / "real" / "sub" / "ok.txt").read_bytes() == b"ok"
+    assert list(outside.iterdir()) == [], sorted(str(x) for x in outside.rglob("*"))
+    assert (site / "public" / "files" / "inside").is_symlink()          # the link itself is left as it was
+
+
+def test_full_backup_files_tar_never_follows_a_symlinked_folder_even_one_pointing_inside(tmp_path):
+    """H2-HARD: a symlinked sub-folder is never walked through, even when it points back inside the files folder (no folder made through it)."""
+    site = tmp_path / "site"
+    (site / "public" / "files" / "target").mkdir(parents=True)
+    (site / "public" / "files" / "alias").symlink_to(site / "public" / "files" / "target", target_is_directory=True)
+    tar = _frappe_files_tar(tmp_path, "public", {"alias/new/z.txt": b"z"}, "gnu")
+    assert FL.extract_files_tar(str(tar), str(site), "public") == []
+    assert list((site / "public" / "files" / "target").iterdir()) == []
+
+
 def test_missing_finds_file_rows_without_their_bytes_or_with_the_wrong_size(tmp_path):
     root = _site(tmp_path)
     rows = [("F1", "/private/files/receipt-1.jpg", len(b"\xff\xd8receipt-1")), ("F2", "/files/logo.png", 0), ("F3", "/private/files/gone.jpg", 10),
