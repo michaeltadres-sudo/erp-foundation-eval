@@ -1,3 +1,21 @@
+# H2-HARD (branch paris-integ-h2b, from paris-integ 8f4439e) — restore of the full backup's files: no folder made through a link (review RINT_17DEC, INT-H2 note, low)
+
+Done
+- Tests first (5d5fbec, red locally): two pure tests in `tests/paris/test_h2_files.py`: (1) the restored site already holds `public/files/inside` -> a folder
+  OUTSIDE the files folder; a member `inside/deep/more/x.txt` made `outside/deep/more` (proven red: folders created outside, no file written); (2) a
+  symlinked sub-folder pointing back inside (`alias` -> `target`) was walked through and a file written through it (red). A real new sub-folder is
+  still written (positive control). Nothing in the existing tests changed.
+- Fix (c1cd7f2) in `filesync_logic.py` only: `_safe_parent` walks from `<site>/<folder>/files` down to the member's folder one part at a time BEFORE
+  making anything: an existing part must be a real folder (lstat: not a link, not a file); a missing part is made with a single mkdir inside a folder
+  already checked. The realpath containment check after it is kept as it was.
+- Pure tests: test_h2_files.py 22 passed; all tests/paris/test_*.py 2533 passed.
+- CI on c1cd7f2: paris-features 50151417893 (h2 35 PASS / 0 FAIL, unit PASS; FAIL set identical to paris-integ 8f4439e's 50140094899: the 8 fdel
+  proof checks + t29 setup_purchase_order), paris-erp 50151423159 success, paris-pos-api 50151427223 success.
+
+Left / not tested
+- The restore path itself (binlog._extract_files -> extract_files_tar) is exercised by the h2 runtime suite in paris-features; a symlinked sub-folder
+  inside a REAL restored site is only tested by the pure tests (the runtime site has none).
+
 # X28 (branch paris-integ-x28, from paris-integ 07506a9) — campaign code discount dropped by F37's plan (merge defect, money)
 
 Done
