@@ -178,23 +178,30 @@ def _reason_ok(code):
 
 
 # ---------------------------------------------------------------- the sale
-def evaluate(profile, data, lines, offline=False, user=None):
+def evaluate(profile, data, lines, offline=False, user=None, campaign_pct=0):
     """lines: [{"item_code", "price", "qty", "pct", "amt"}] priced by the server. Raises DiscountError before anything is written; returns
-    {"plan", "cashier_errors", "approval"} where approval names who approved (or None when the discount needs none)."""
+    {"plan", "cashier_errors", "approval"} where approval names who approved (or None when the discount needs none).
+    campaign_pct: D-122, the percent of a valid F28 campaign code (checked by paris_erp.campaigns before this call); it is the sale's invoice
+    discount and is NOT measured against any cap (the owner approved it with the campaign); the line discounts are, and the floor is checked
+    on the whole sale."""
     user = user or frappe.session.user
+    campaign_pct = flt(campaign_pct)
+    if campaign_pct and (abs(flt(data.get("discount_percentage")) - campaign_pct) > 1e-9 or flt(data.get("discount_amount"))):
+        _bad("BAD_PAYLOAD", "a campaign code is the only invoice discount of a sale")
     p = DL.plan(lines, data.get("discount_percentage"), data.get("discount_amount"))
-    ev = {"plan": p, "cashier_errors": [], "approval": None, "floor_lines": []}
+    cp = DL.capped_part(lines, p, campaign_pct)          # D-122: what the caps measure (without the campaign's own percent)
+    ev = {"plan": p, "cashier_errors": [], "approval": None, "floor_lines": [], "campaign_pct": campaign_pct}
     if not p["has_discount"]:
         return ev
     branch = B.branch_of_profile(profile.name)
     decision = _decide("DISC-GIVE", user, branch)
     if decision == "Block":
         _bad("DISCOUNT_NOT_ALLOWED", "you may not give discounts (the owner can allow it)")
-    errs = DL.cap_errors(p, caps(profile, user))
+    errs = DL.cap_errors(cp, caps(profile, user))
     fl = floors(profile, [x["item_code"] for x in p["lines"]])
     floor = DL.floor_lines(p, [fl.get(x["item_code"]) for x in p["lines"]])
     ev["floor_lines"] = floor
-    ev["cashier_errors"] = DL.cap_errors(p, cashier_caps(profile))
+    ev["cashier_errors"] = DL.cap_errors(cp, cashier_caps(profile))
     if not (errs or floor or decision == "Ask"):
         return ev
     why = "; ".join(errs + ([DL.floor_message(floor)] if floor else []) + (["the owner asks to approve every discount of yours"] if decision == "Ask" else []))
@@ -205,14 +212,15 @@ def evaluate(profile, data, lines, offline=False, user=None):
     if ref and pin:
         _bad("BAD_PAYLOAD", "give a PIN or an approval request, not both")
     if ref:
-        ev["approval"] = _use_request(ref, profile, data, p, floor, user)
+        ev["approval"] = _use_request(ref, profile, data, p, floor, user, cp)
     else:
-        ev["approval"] = _use_pin(pin, profile, data, p, floor, user)
+        ev["approval"] = _use_pin(pin, profile, data, p, floor, user, cp)
     return ev
 
 
-def _approver_check(approver, profile, p, floor, user):
-    """The fixed rules of every approval and the approver's D-097 rights (checked when deciding AND again when the approval is used)."""
+def _approver_check(approver, profile, p, floor, user, cp=None):
+    """The fixed rules of every approval and the approver's D-097 rights (checked when deciding AND again when the approval is used).
+    cp: the part of the sale the caps measure (D-122: without a campaign code's own percent); None = the whole plan p."""
     from paris_erp.owner import same_user
 
     if not approver or same_user(approver, user):
@@ -224,7 +232,7 @@ def _approver_check(approver, profile, p, floor, user):
             _bad("NOT_ALLOWED", f"{approver} may not approve discounts (the owner can allow it)")
         if not B.manages_branch(branch, approver):
             _bad("NOT_YOUR_BRANCH", f"{approver} is not a branch manager of {branch}")
-        over = DL.cap_errors(p, caps(profile, approver))
+        over = DL.cap_errors(p if cp is None else cp, caps(profile, approver))
         if over:
             _bad("APPROVER_CAP", "above the approving manager's own cap too: the owner must approve (" + "; ".join(over) + ")")
     if floor and _decide("DISC-FLOOR-APPROVE", approver, branch) != "Grant":
@@ -240,14 +248,14 @@ def _summary(profile, data, p, floor, errs):
             "over_cap": errs, "below_floor_lines": floor, "pos_profile": profile.name}
 
 
-def _use_pin(pin, profile, data, p, floor, user):
+def _use_pin(pin, profile, data, p, floor, user, cp=None):
     if not isinstance(pin, dict) or not isinstance(pin.get("user"), str) or not isinstance(pin.get("pin"), (str, int)):
         _bad("BAD_PAYLOAD", "approval_pin must be {user, pin}")
     approver = frappe.db.get_value("User", {"name": pin["user"].strip(), "enabled": 1}, "name")
     code = data.get("discount_reason_code")
     if not _reason_ok(code):
         _bad("DISCOUNT_REASON_REQUIRED", "choose the reason of this discount from the owner's list")
-    _approver_check(approver or pin["user"], profile, p, floor, user)
+    _approver_check(approver or pin["user"], profile, p, floor, user, cp)
     since = add_to_date(now_datetime(), minutes=-PIN_WINDOW_MINUTES)
     fails = frappe.db.count("PARIS Audit Log", {"event": "discount_pin_failed", "target_user": approver, "logged_at": [">", since]})
     if fails >= PIN_MAX_FAILS:
@@ -259,7 +267,7 @@ def _use_pin(pin, profile, data, p, floor, user):
         defer("discount_pin_failed", APPROVAL, None, reason="wrong approval PIN", pos_profile=profile.name,
               details={"approver": approver or pin["user"][:140], "cashier": user}, extra={"target_user": approver, "outcome": "refused"})
         _bad("PIN_INVALID", "the manager's PIN is not right")
-    errs = DL.cap_errors(p, caps(profile, user))
+    errs = DL.cap_errors(p if cp is None else cp, caps(profile, user))
     with _writing():
         a = frappe.get_doc({"doctype": APPROVAL, "status": "Approved", "method": "PIN", "pos_profile": profile.name, "branch": B.branch_of_profile(profile.name),
                             "company": profile.company, "requested_by": user, "requested_on": now_datetime(), "decided_by": approver,
@@ -280,7 +288,7 @@ def _row(name, lock=False):
     return rows[0] if rows else None
 
 
-def _use_request(ref, profile, data, p, floor, user):
+def _use_request(ref, profile, data, p, floor, user, cp=None):
     from paris_erp.owner import same_user
 
     a = _row(ref, lock=True)
@@ -295,7 +303,7 @@ def _use_request(ref, profile, data, p, floor, user):
     decided = get_datetime(a.decided_on)
     if decided.date() != now_datetime().date() or now_datetime() > add_to_date(decided, hours=APPROVAL_HOURS):
         _bad("APPROVAL_EXPIRED", f"{a.name} was approved at {decided:%H:%M}; an approval is used within {APPROVAL_HOURS} hours the same day")
-    _approver_check(a.decided_by, profile, p, floor, user)
+    _approver_check(a.decided_by, profile, p, floor, user, cp)
     return {"by": a.decided_by, "method": "Request", "doc": a.name, "reason_code": a.reason_code}
 
 

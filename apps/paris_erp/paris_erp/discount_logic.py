@@ -168,6 +168,16 @@ def cap_errors(p, caps):
     return errors
 
 
+def capped_part(lines, p, campaign_pct=0):
+    """D-122 (owner, 16 Dec 2026): the part of a sale the caps measure. A campaign code's percent was approved by the owner with the campaign, so
+    it is not measured against anybody's cap (cashier, manager, approver); every OTHER discount on the sale (the line discounts) is, exactly as
+    without the code. The cashier API refuses a typed invoice discount together with a code, so the code's percent is the only invoice discount
+    here. The price floor is still checked on the whole plan `p` (the code's percent included). Without a code: `p` itself."""
+    if not campaign_pct:
+        return p
+    return plan(lines)
+
+
 def floor_lines(p, floors):
     """Indexes (1-based) of the lines whose net price per piece is below their floor (floors: per piece, None / 0 = no floor)."""
     return [i for i, (x, f) in enumerate(zip(p["lines"], floors), start=1) if f and x["rate"] < float(f) - 0.005]

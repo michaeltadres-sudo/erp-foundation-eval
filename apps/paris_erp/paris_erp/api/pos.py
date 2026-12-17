@@ -607,8 +607,9 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
 
     # F28 (D-085) + X28: a campaign discount code is the invoice discount the owner approved for the customers his campaign reached (limits,
     # dates and the price floor checked on the server; never added to another invoice discount, typed as a percentage OR an amount; never
-    # offline). It is checked BEFORE the plan and its percent goes INTO the plan, so it reaches the invoice and passes the same caps, floor and
-    # approval as a typed discount of the same percent (owner decision pending, asked 16 Dec: until Michael answers, the cap applies to codes).
+    # offline). It is checked BEFORE the plan and its percent goes INTO the plan, so it reaches the invoice. D-122 (owner, 16 Dec 2026): the
+    # campaign's percent is owner-approved, so it is NOT measured against the cashier's (or anybody's) cap; the price floor is still checked on
+    # the whole sale, and every OTHER discount on the sale (the line discounts) keeps every F37 cap and approval (DS.evaluate campaign_pct).
     camp, customer, plan_data = None, None, data
     if cstr(data.get("campaign_code")).strip():
         from paris_erp import campaigns as CAMP
@@ -625,7 +626,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         plan_data = dict(data, discount_percentage=inv_disc, discount_amount=0)
 
     try:
-        ev = DS.evaluate(profile, plan_data, plan_in, offline=offline)
+        ev = DS.evaluate(profile, plan_data, plan_in, offline=offline, campaign_pct=camp["percent"] if camp else 0)
     except DL.DiscountError as e:
         fail(e.code, e.message)
     plan = ev["plan"]
