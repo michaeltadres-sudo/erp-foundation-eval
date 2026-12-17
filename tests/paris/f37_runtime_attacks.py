@@ -991,7 +991,11 @@ def _bo(made):
         except ValueError:
             j = {}
         msg = str(j.get("exception") or "") + str(j.get("_server_messages") or "")
-        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]), msg[:200]
+        tail = msg.split("DISCOUNT_BELOW_FLOOR", 1)[-1]
+        # paris-lab merge (D-072 reason): the verdict is unchanged; the detail now also shows the text around every "95" after the code, so a failure
+        # tells whether the cost itself leaked or another number (a document name) holds "95"
+        near = [tail[max(0, i - 80):i + 40] for i in range(len(tail)) if tail.startswith("95", i)][:5]
+        return ("DISCOUNT_BELOW_FLOOR" in msg and "95" not in tail), msg[:200] + (" | around 95: " + " || ".join(near) if near else "")
     bo_check("bo_floor_refusal_shows_no_cost", floor_text)
     bo_check("bo_role_cap_within_positive", lambda: (http_ok(W["whr"].insert(body([it(I1, 1, disc=5)], docstatus=1)))[0], ""))
     bo_check("bo_role_cap_over_refused", lambda: http_refused(W["whr"].insert(body([it(I1, 1, disc=7)], docstatus=1)), "DISCOUNT_OVER_LIMIT"))
