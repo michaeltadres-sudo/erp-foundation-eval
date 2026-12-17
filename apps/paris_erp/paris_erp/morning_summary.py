@@ -297,8 +297,10 @@ def run(now=None, force_time=False):
         finally:
             frappe.flags.paris_morning_summary_writer = False
         # the log names the row and the numbers chosen, never a figure (the audit log is read by more people than the owner)
-        audit_log.log(EVENT, None, None, reason=str(today), target_doctype=WA, target_name=m.name,
-                      details={"day": str(today), "used": b["used"], "skipped": b["skipped"], "phone_on_file": bool(phone)})
+        # paris-lab merge: a complete row for the owner's daily exceptions report (review 5 N03: transaction, before, after); chain-wide, no branch
+        audit_log.log(EVENT, WA, m.name, reason=str(today), target_doctype=WA, target_name=m.name,
+                      details={"day": str(today), "used": b["used"], "skipped": b["skipped"], "phone_on_file": bool(phone),
+                               "before": {"queued for the day": "no"}, "after": {"queued for the day": "yes", "numbers": len(b["used"])}})
         return m.name
     finally:
         frappe.db.sql("select release_lock(%s)", (LOCK,))

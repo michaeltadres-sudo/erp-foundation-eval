@@ -842,7 +842,7 @@ def desk_before_submit(doc, method=None):
         if owner:
             return
         defer("backoffice_discount_refused", "Sales Invoice", doc.name, reason=e.code, pos_profile=doc.get("pos_profile") or None,
-              details={"code": e.code, "seller": user})
+              details={"code": e.code, "seller": user, "before": {"discount asked": "yes"}, "after": {"refused": e.code}})      # complete row (review 5 N03)
         _throw(e)
     p = m["p"]
     _set_row_fields(doc, p)
@@ -860,7 +860,8 @@ def desk_before_submit(doc, method=None):
                 ap = _invoice_approval(doc, m, user, code, _bo_why(errs, m["floor"], decision))
         except DL.DiscountError as e:
             defer("backoffice_discount_refused", "Sales Invoice", doc.name, reason=e.code, pos_profile=doc.get("pos_profile") or None,
-                  details={"code": e.code, "seller": user, "discount": p["total_discount"], "gross": p["gross"], "below_floor_lines": m["floor"]})
+                  details={"code": e.code, "seller": user, "discount": p["total_discount"], "gross": p["gross"], "below_floor_lines": m["floor"],
+                           "before": {"discount asked": p["total_discount"], "gross": p["gross"]}, "after": {"refused": e.code}})      # complete row (review 5 N03)
             _throw(e)
     if ap:
         with _writing():

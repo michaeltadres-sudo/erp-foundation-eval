@@ -282,12 +282,22 @@ def P04_exception_path_is_logged():
           "payments": [{"mode_of_payment": "Cash", "amount": 1, "account": CASH_ACC}], "account_for_change_amount": CASH_ACC}
     st0, tx0 = res(SS["acm"], "POST", "Sales Invoice", si)
     mid = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
-    st, tx = res(SS["acm"], "POST", "Sales Invoice", dict(si, paris_exception_reason="reviewer P04: head office keys in a paper receipt"))
+    st1, tx1 = res(SS["acm"], "POST", "Sales Invoice", dict(si, paris_exception_reason="reviewer P04: head office keys in a paper receipt"))
+    # paris-lab merge (D-072 reason): D-120 (Michael, 16 Dec) puts per-person discount caps and the owner's price floor on back-office Sales Invoices
+    # too, so the accountant's REST sale at 1 EGP (a 99.7% discount) is now refused (stricter, checked). The exception path itself (a real reason,
+    # logged) is checked with a sale at the list price.
+    mid2 = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
+    full = dict(si, paris_exception_reason="reviewer P04: head office keys in a paper receipt",
+                items=[{"item_code": s4, "qty": 1, "rate": p4, "warehouse": wh(W)}], payments=[{"mode_of_payment": "Cash", "amount": p4, "account": CASH_ACC}])
+    st, tx = res(SS["acm"], "POST", "Sales Invoice", full)
     after = len(get_list("PARIS Audit Log", ["name"], {"event": "pos_exception", "user": U["acm"]}))
-    info(f"P04 accountant REST sale at 1 EGP with reason 'aaaaaaaaaa': {st0} {short(tx0)}; with a real reason: {st} {short(tx)}; logs {before}->{mid}->{after}")
+    info(f"P04 accountant REST sale at 1 EGP with reason 'aaaaaaaaaa': {st0} {short(tx0)}; at 1 EGP with a real reason: {st1} {short(tx1)}; "
+         f"at the list price with a real reason: {st} {short(tx)}; logs {before}->{mid}->{mid2}->{after}")
     R.check("P04_exception_path_is_logged", {"placeholder_reason": word(st0), "placeholder_not_logged": mid == before,
-                                             "accountant_rest_sale_at_1_egp": word(st), "logged": after - mid >= 1},
-            {"placeholder_reason": "denied", "placeholder_not_logged": True, "accountant_rest_sale_at_1_egp": "ALLOWED", "logged": True})
+                                             "accountant_rest_sale_at_1_egp": word(st1), "accountant_rest_sale_at_list_price": word(st),
+                                             "logged": after - mid2 >= 1},
+            {"placeholder_reason": "denied", "placeholder_not_logged": True, "accountant_rest_sale_at_1_egp": "denied",
+             "accountant_rest_sale_at_list_price": "ALLOWED", "logged": True})
 
 
 @test

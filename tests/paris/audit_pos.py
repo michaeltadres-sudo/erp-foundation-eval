@@ -930,8 +930,14 @@ def B01_client_totals_taxes_warehouse_and_identity_ignored():
     pl = sale([(sku, 1, 0)], [("Cash", p)], grand_total=1, rounded_total=1, paid_amount=1, posting_date="2020-01-01", set_warehouse=wh(W2),
               update_stock=0, is_return=1, company="X", selling_price_list="TEST WHOLESALE", ignore_pricing_rule=0, owner="Administrator",
               docstatus=0, taxes=[{"charge_type": "Actual", "account_head": ACC["Cash"], "tax_amount": -100, "description": "x"}],
-              additional_discount_percentage=90, discount_amount=p, loyalty_amount=p, write_off_amount=p)
-    pl["items"][0].update({"price": 1, "rate": 1, "price_list_rate": 1, "amount": 1, "discount_amount": p, "warehouse": wh(W2)})
+              additional_discount_percentage=90, loyalty_amount=p, write_off_amount=p)
+    pl["items"][0].update({"price": 1, "rate": 1, "price_list_rate": 1, "amount": 1, "warehouse": wh(W2)})
+    # paris-lab merge (D-072 reason): since F37 (D-091) discount_amount on the invoice and on a line is a REAL input (a fixed-amount discount under the
+    # caps), no longer junk to ignore. B01 keeps every other client field it proves ignored; the old full-price discount_amount is now its own attack
+    # below (B01b): it must be refused, never turned into a free sale.
+    bad = dict(pl, discount_amount=p, items=[dict(pl["items"][0], discount_amount=p)])
+    okb, rb = api("submit_invoice", payload=bad)
+    R.check("B01b_client_full_price_discount_amount_never_gives_the_piece_away", (okb, onhand(sku, W) - st4, onhand(sku, W2) - st5), (False, 0, 0))
     ok, r = api("submit_invoice", payload=pl)
     d = get_doc("Sales Invoice", r["invoice"]) if ok else {}
     R.check("B01_client_totals_taxes_warehouse_and_identity_ignored",
