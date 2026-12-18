@@ -1,3 +1,29 @@
+# FDEL-HARD (branch paris-integ-fdelhard, from paris-integ 0a46145) — the restore's full-backup tar writes regular files only (review RINT_17DEC addendum, FDEL-FIX note, low)
+
+Done
+- Tests first (11a5bb9, red locally: 16 new pure tests failed, `extract_flat_tar` missing and `extractall` still used): in `tests/paris/test_fdel_fix.py`, a crafted
+  full-backup tar holding a symlink (to /etc/passwd and to a sibling), a hard link, a char device, a block device, a fifo or a folder member is refused and
+  nothing is written; non-flat names ('/abs', '../up', 'a/b', '.', '..') refused; a repeated name refused; a link already sitting in the folder is never
+  written through; a regular two-member tar is written (positive control); a static check that `_full_backup_parts` uses the new function and that
+  file_guard.py has no `extractall` / `extract(` left. No existing test changed (D-072).
+- Fix (ff7b09a): `file_guard_logic.extract_flat_tar` checks every member first (flat name, regular file, no repeat, nothing already at its path) and
+  refuses the whole backup with RuntimeError before writing a byte; then writes each member with O_CREAT|O_EXCL|O_NOFOLLOW (never through a link, never
+  over a file). `file_guard._full_backup_parts` calls it instead of `tarfile.extractall` (the outer tar is still removed after). A refused backup is a
+  failing source, which `_candidates` already skips (the restore then tries the next backup or answers NO_BACKUP_COPY).
+- Local: tests/paris/test_*.py 2568 passed, 1 skipped; ruff (CI options) clean; audit_static 0 FAIL.
+- CI on ff7b09a: paris-erp 50241123033 success; paris-pos-api 50241125790 success; paris-features 50241120251: unit PASS, fdel 32/0, fdelfix 77/0,
+  h2 35/0, t29 41/0; 54 suites PASS. Its only FAILs are 2 checks of paris_f29 (c5_setup_no_reminder_yet_today, then c5_another_sources_...), a time-of-day
+  effect, not this change: the site runs in Africa/Cairo and F29's real reminder job is cron "0 9 * * *"; the f29 suite ran at 07:09 UTC = 09:09 Cairo,
+  so the real scheduler had already queued today's reminder (PWA found by the setup check), and the test's own scheduled() then returned None as
+  once-a-day. The base run on paris-integ 0a46145 (50239247460, f29 at about 08:20 Cairo) passed them. This branch touches only the full-backup tar
+  extraction, which F29 never calls. Suggested test hardening (not done here, D-072: an old test): the f29 suite should account for a reminder the real
+  scheduler already queued today. paris-audit 50241128543 was still running when this was written.
+
+Left / not tested
+- A restore from a real full backup holding a crafted member was not run on a live site (the pure tests use crafted tars; the runtime suite's restore uses
+  a fake copy, as in FDEL-FIX).
+- Merging into paris-integ is left to the integrator.
+
 # H2-HARD (branch paris-integ-h2b, from paris-integ 8f4439e) — restore of the full backup's files: no folder made through a link (review RINT_17DEC, INT-H2 note, low)
 
 Done
