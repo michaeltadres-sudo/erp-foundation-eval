@@ -179,16 +179,32 @@ def models():
     return out
 
 
+def lab_season():
+    """paris-lab merge (D-079 / F1): every purchase line needs a season, so the lab items carry one: the current fake winter season of the lab,
+    created through the normal master (Winter <year>, from 400 days back to 400 days ahead so the fake history fits in it)."""
+    if not frappe.db.exists("DocType", "PARIS Season"):
+        return None
+    y = frappe.utils.getdate(frappe.utils.today()).year
+    n = f"Winter {y}"
+    if not frappe.db.exists("PARIS Season", n):
+        frappe.get_doc({"doctype": "PARIS Season", "season_type": "Winter", "year": y, "season_name": n, "enabled": 1,
+                        "start_date": str(frappe.utils.add_days(frappe.utils.today(), -400)),
+                        "end_date": str(frappe.utils.add_days(frappe.utils.today(), 400))}).insert(ignore_permissions=True)
+    return n
+
+
 def items(ms):
     from erpnext.controllers.item_variant import create_variant
 
+    season = lab_season()
     made = 0
     for m in ms:
         if not frappe.db.exists("Item", m["code"]):
             frappe.get_doc({"doctype": "Item", "item_code": m["code"], "item_name": m["name"], "item_group": m["group"], "brand": f"TEST {m['activity']}",
                             "stock_uom": "Nos", "is_stock_item": 1, "has_variants": 1, "variant_based_on": "Item Attribute", "include_item_in_manufacturing": 0,
                             "description": f"{m['name']} - activity {m['activity']} (fake, Owner Lab)", "standard_rate": m["retail"],
-                            "attributes": [{"attribute": "TEST Colour"}, {"attribute": "TEST Size"}]}).insert(ignore_permissions=True)
+                            "attributes": [{"attribute": "TEST Colour"}, {"attribute": "TEST Size"}],
+                            **({"paris_season": season} if season else {})}).insert(ignore_permissions=True)
         for ci, (colour, cab) in enumerate(m["colours"]):
             for si, (size, sab) in enumerate(SIZES):
                 code = f"{m['code']}-{cab}-{sab}"
@@ -200,8 +216,16 @@ def items(ms):
                 v.item_name = f"{m['name']} {colour} {size}"
                 v.brand = f"TEST {m['activity']}"
                 v.append("barcodes", {"barcode": ean13(f"29{m['n']:04d}{COLOURS.index((colour, cab)):02d}{si:02d}00"), "barcode_type": "EAN"})
+                if season:
+                    v.paris_season = season
                 v.insert(ignore_permissions=True)
                 made += 1
+        frappe.db.commit()
+    if season:
+        for m in ms:
+            for code in [m["code"]] + m.get("variants", []):
+                if not frappe.db.get_value("Item", code, "paris_season"):
+                    frappe.db.set_value("Item", code, "paris_season", season, update_modified=False)
         frappe.db.commit()
     # prices: one selling price per variant (the model's retail price), one buying price (the model's cost)
     for m in ms:
