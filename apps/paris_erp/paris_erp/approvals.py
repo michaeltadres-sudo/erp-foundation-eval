@@ -503,7 +503,8 @@ def scheduled():
         m.flags.ignore_permissions = m.flags.ignore_mandatory = m.flags.ignore_links = True
         m.insert()
         audit_log.log(REMINDER_EVENT, "PARIS WhatsApp Message", m.name, reason=f"{len(L.stale(items, hours))} waiting longer than {hours} hours",
-                      target_user=owner, details={"hours": hours})
+                      target_user=owner, details={"hours": hours, "before": {"reminded today": "no"},
+                                                  "after": {"reminded today": "yes", "waiting": len(L.stale(items, hours))}})
     except Exception as exc:  # noqa: BLE001
         frappe.db.rollback(save_point="paris_approvals_whatsapp")
         frappe.log_error(title="paris_erp approvals reminder", message=str(exc)[:300])
