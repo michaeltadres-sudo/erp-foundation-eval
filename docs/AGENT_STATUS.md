@@ -2182,3 +2182,20 @@ Full record: docs/reviews/BASE_REG.md.
 
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
+
+## WP6E (18 Dec 2026): T01, T02, X01 closed early on test copies, branch paris-f-wp6
+
+Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 does not redo these three.**
+
+**Done**
+- Tests first (1490df9), then code (9a73b95): Jinja Email / Address Template and Terms and Conditions are owner-only code; Notification preview is owner-only
+  on every route; Stock Ledger / Stock Balance closed to Administrator and non-owner System Managers once an owner is designated.
+- Local: tests/paris/test_*.py 2581 passed, 1 skipped; ruff clean on the changed files.
+- review11_attacks.py and review13_attacks.py unchanged (acceptance tests).
+
+**Left**
+- CI runs on this branch (paris-features, paris-erp, paris-pos-api, paris-audit) and the independent review (lead Claude), then merge (lead).
+
+**Not tested**
+- Anything before the CI runs above. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
+
