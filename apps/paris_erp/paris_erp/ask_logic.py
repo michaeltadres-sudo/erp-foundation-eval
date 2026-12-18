@@ -256,6 +256,7 @@ def margin(rep):
 WEEK_START = 5          # Saturday (Monday = 0): the week of the shops
 PERIODS = (             # key, now, the same days before (figure label), the period before (sentence), short word (branch line)
     ("day", "النهارده", "امبارح", "امبارح", "النهارده"),
+    ("wday", "", "نفس اليوم الأسبوع اللي فات", "نفس اليوم الأسبوع اللي فات", "نفس اليوم"),     # Michael 19 Dec: no figure of its own for today
     ("week", "الأسبوع ده", "نفس الأيام من الأسبوع اللي فات", "لنفس الأيام من الأسبوع اللي فات", "الأسبوع"),
     ("month", "الشهر ده", "نفس الأيام من الشهر اللي فات", "لنفس الأيام من الشهر اللي فات", "الشهر"),
     ("year", "السنة دي", "نفس الأيام من السنة اللي فاتت", "لنفس الأيام من السنة اللي فاتت", "السنة"),
@@ -285,7 +286,7 @@ def compare_periods(today):
     pm_end = _back_months(today, 1)
     y1 = today.replace(month=1, day=1)
     py_end = today.replace(year=today.year - 1, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=today.year - 1)
-    spans = {"day": ((today, today), (today - one, today - one)), "week": ((ws, today), (ws - 7 * one, today - 7 * one)),
+    spans = {"day": ((today, today), (today - one, today - one)), "wday": ((today, today), (today - 7 * one, today - 7 * one)), "week": ((ws, today), (ws - 7 * one, today - 7 * one)),
              "month": ((m1, today), (pm1, pm_end if pm_end.month == pm1.month else pm1)),
              "year": ((y1, today), (y1.replace(year=y1.year - 1), py_end))}
     return [{"key": k, "now": now, "prev_label": pl, "prev_words": pw, "short": sh, "cur": spans[k][0], "prev": spans[k][1]}
@@ -306,6 +307,10 @@ def sales_compare(totals, per_branch=None, labels=None):
     for k, now, pl, pw, _sh in PERIODS:
         cur, prev = (totals or {}).get(k) or (0, 0)
         c, p, ch = format_money(cur), format_money(prev), change_text(cur, prev)
+        if not now:          # today against the same weekday last week: today's own figure is already there
+            figs += [_fig(pl, p), _fig(f"التغيير عن {pw}", ch)]
+            parts.append(f"وقدام {p} {pw}" + (f" ({ch})" if ch != "-" else "") + ".")
+            continue
         figs += [_fig(now, c), _fig(pl, p), _fig(f"التغيير عن {pw.replace('لنفس الأيام من ', '')}", ch)]
         parts.append(f"{now} {c} مقابل {p} {pw}" + (f" ({ch})" if ch != "-" else "") + ".")
     branches = per_branch or {}
