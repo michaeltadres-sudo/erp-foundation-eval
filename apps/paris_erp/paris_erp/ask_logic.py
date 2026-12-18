@@ -19,6 +19,7 @@ QUESTIONS = (
     ("anomalies", "الحاجات الغريبة (آخر ٧ أيام)", True, None),
     ("approvals", "الموافقات المستنية", True, "/app/paris-approvals"),
     ("margin", "هامش الربح الأسبوع ده", True, None),
+    ("sales_compare", "مقارنة المبيعات بالفترة اللي فاتت", True, "/app/paris-daily-report"),     # Michael, 18 Dec 2026
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -249,6 +250,70 @@ def margin(rep):
         figs.append(_fig("أصناف محتاجة مراجعة", format_count(len(flagged))))
         text += f" فيه {format_count(len(flagged))} صنف محتاجين مراجعة."
     return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- the tenth question (Michael, 18 Dec 2026): net sales against the period before
+WEEK_START = 5          # Saturday (Monday = 0): the week of the shops
+PERIODS = (             # key, now, the same days before (figure label), the period before (sentence), short word (branch line)
+    ("day", "النهارده", "امبارح", "امبارح", "النهارده"),
+    ("week", "الأسبوع ده", "نفس الأيام من الأسبوع اللي فات", "لنفس الأيام من الأسبوع اللي فات", "الأسبوع"),
+    ("month", "الشهر ده", "نفس الأيام من الشهر اللي فات", "لنفس الأيام من الشهر اللي فات", "الشهر"),
+    ("year", "السنة دي", "نفس الأيام من السنة اللي فاتت", "لنفس الأيام من السنة اللي فاتت", "السنة"),
+)
+
+
+def _back_months(d, n):
+    import calendar
+    import datetime
+
+    y, m = d.year, d.month - n
+    while m < 1:
+        m += 12
+        y -= 1
+    return datetime.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def compare_periods(today):
+    """[{key, now, prev_label, prev_words, short, cur: (start, end), prev: (start, end)}]: so far in this day / week (from Saturday) / month /
+    year, against the same number of days of the one before (cut at the end of a shorter month, 28 February for a leap day)."""
+    import datetime
+
+    one = datetime.timedelta(days=1)
+    ws = today - datetime.timedelta(days=(today.weekday() - WEEK_START) % 7)
+    m1 = today.replace(day=1)
+    pm1 = _back_months(m1, 1)
+    pm_end = _back_months(today, 1)
+    y1 = today.replace(month=1, day=1)
+    py_end = today.replace(year=today.year - 1, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=today.year - 1)
+    spans = {"day": ((today, today), (today - one, today - one)), "week": ((ws, today), (ws - 7 * one, today - 7 * one)),
+             "month": ((m1, today), (pm1, pm_end if pm_end.month == pm1.month else pm1)),
+             "year": ((y1, today), (y1.replace(year=y1.year - 1), py_end))}
+    return [{"key": k, "now": now, "prev_label": pl, "prev_words": pw, "short": sh, "cur": spans[k][0], "prev": spans[k][1]}
+            for k, now, pl, pw, sh in PERIODS]
+
+
+def change_text(cur, prev):
+    cur, prev = _num(cur), _num(prev)
+    if not prev:
+        return "جديد" if cur else "-"
+    pct = (cur - prev) / abs(prev) * 100
+    return f"{'+' if pct >= 0 else '-'}{format_pct(abs(pct))}"
+
+
+def sales_compare(totals, per_branch=None, labels=None):
+    """totals {key: (current, before)} net sales; per_branch {branch: {key: (current, before)}}: a line per branch when there are two or more."""
+    figs, parts = [], []
+    for k, now, pl, pw, _sh in PERIODS:
+        cur, prev = (totals or {}).get(k) or (0, 0)
+        c, p, ch = format_money(cur), format_money(prev), change_text(cur, prev)
+        figs += [_fig(now, c), _fig(pl, p), _fig(f"التغيير عن {pw.replace('لنفس الأيام من ', '')}", ch)]
+        parts.append(f"{now} {c} مقابل {p} {pw}" + (f" ({ch})" if ch != "-" else "") + ".")
+    branches = per_branch or {}
+    if len(branches) > 1:
+        for b in sorted(branches, key=lambda b: _label(b, labels)):
+            v = branches[b] or {}
+            figs.append(_fig(_label(b, labels), " · ".join(f"{sh} {change_text(*(v.get(k) or (0, 0)))}" for k, _n, _pl, _pw, sh in PERIODS)))
+    return _answer(" ".join(parts), figs)
 
 
 def numbers_in(text):

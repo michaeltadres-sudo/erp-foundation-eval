@@ -37,7 +37,8 @@ WHAT = "Ask PARIS"
 # question -> the feature module it reads (offered only when the module is installed on this branch)
 SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_po", "overdue": "paris_erp.overdue",
            "branch_rank": "paris_erp.branch_rank", "dead_stock": "paris_erp.dead_stock", "cashflow": "paris_erp.cashflow",
-           "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin"}
+           "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin",
+           "sales_compare": "paris_erp.daily_report"}
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -318,8 +319,44 @@ def _sum_margin(reps):
     return {"totals": tot("totals"), "prev_totals": tot("prev_totals"), "flagged": [f for r in reps for f in (r.get("flagged") or [])]}
 
 
+def _sales_compare(scope, v):
+    """Michael, 18 Dec 2026: net sales (the daily report's own rule: the drawer amount, returns off) so far today / this week (from Saturday) /
+    this month / this year, against the same number of days before. The daily report's own gate decides the branches (as this person)."""
+    from frappe.query_builder.functions import Sum
+    from pypika.terms import Case
+
+    from paris_erp import clock
+    from paris_erp import daily_report as M
+
+    if scope is None:
+        shown = M.has_permission()[0]
+    else:
+        shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
+    shown = sorted(set(shown))
+    periods = L.compare_periods(clock.today())
+    start = min(p["prev"][0] for p in periods)
+    end = max(p["cur"][1] for p in periods)
+    of = {r.name: r.warehouse for r in frappe.get_all("POS Profile", filters={"warehouse": ["in", shown]}, fields=["name", "warehouse"])} if shown else {}
+    daily = {}
+    if of:
+        SI = frappe.qb.DocType("Sales Invoice")
+        amount = Case().when(SI.rounded_total != 0, SI.rounded_total).else_(SI.grand_total)
+        rows = (frappe.qb.from_(SI).select(SI.pos_profile, SI.posting_date, Sum(amount).as_("amount"))
+                .where((SI.docstatus == 1) & SI.pos_profile.isin(list(of)) & (SI.posting_date >= start) & (SI.posting_date <= end))
+                .groupby(SI.pos_profile, SI.posting_date)).run(as_dict=True)
+        for r in rows:
+            key = (of[r.pos_profile], r.posting_date)
+            daily[key] = daily.get(key, 0.0) + float(r.amount or 0)
+
+    def total(branches, span):
+        return round(sum(a for (b, d), a in daily.items() if b in branches and span[0] <= d <= span[1]), 2)
+    totals = {p["key"]: (total(shown, p["cur"]), total(shown, p["prev"])) for p in periods}
+    per = {b: {p["key"]: (total([b], p["cur"]), total([b], p["prev"])) for p in periods} for b in shown}
+    return L.sales_compare(totals, per, _labels(shown))
+
+
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
-            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin}
+            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare}
 
 
 # ---------------------------------------------------------------- the page
