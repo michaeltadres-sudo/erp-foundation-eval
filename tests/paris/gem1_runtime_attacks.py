@@ -448,6 +448,16 @@ def cleanup():
                 frappe.db.commit()
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
+            # a twin this suite made on a protected file_url is itself refused by that file's guard (it points at the protected bytes):
+            # remove only its table row, never anything on disk (the bytes belong to the protected row)
+            try:
+                url = frappe.db.get_value("File", name, "file_url")
+                if url and frappe.db.count("File", {"file_url": url, "name": ["!=", name]}):
+                    frappe.db.delete("File", {"name": name})
+                    frappe.db.commit()
+                    continue
+            except Exception:  # noqa: BLE001
+                frappe.db.rollback()
             left.append(f"{name}: {_err(e)}")
     for path, (data, xname) in RESTORE.items():
         if frappe.db.exists("File", xname) and digest(path) != hashlib.sha256(data).hexdigest():
