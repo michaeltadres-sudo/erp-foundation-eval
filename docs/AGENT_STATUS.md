@@ -2192,10 +2192,14 @@ Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 doe
   on every route; Stock Ledger / Stock Balance closed to Administrator and non-owner System Managers once an owner is designated.
 - Local: tests/paris/test_*.py 2581 passed, 1 skipped; ruff clean on the changed files.
 - review11_attacks.py and review13_attacks.py unchanged (acceptance tests).
+- CI on 2a2aa4c: paris-erp 50375619739 and paris-pos-api 50375624012 green; paris-features 50375615030 unit green, paris_wp6e 71/71 PASS but the suite
+  counted 3 tracebacks: its own HTTP check details printed 403 bodies that carry the server's traceback. Fixed in the suite only (status and refusal
+  code printed, never the body) and three harmless-Jinja (`{{ 1 + 1 }}`) HTTP checks added, since ERPNext itself already refuses frappe.db.sql in Terms.
+- CI on the fix: paris-features 50384222094 unit green, runtime green: **paris_wp6e 73/73 PASS, tracebacks=0**; every other suite PASS (h2 included).
 
 **Left**
-- CI runs on this branch (paris-features, paris-erp, paris-pos-api, paris-audit) and the independent review (lead Claude), then merge (lead).
+- paris-audit 50375627838 (static green; integration running: review11 T01/T02, review13 X01) and the independent review (lead Claude), then merge (lead).
 
 **Not tested**
-- Anything before the CI runs above. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
+- The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
 
