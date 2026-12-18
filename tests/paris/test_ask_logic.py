@@ -20,7 +20,8 @@ def _keys(ans):
 def test_fixed_question_list():
     # D-072 reason (18 Dec 2026): Michael added a tenth question, the sales comparison (today / week / month / year against the one before);
     # the nine stay as they were, in the same order.
-    assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare")
+    assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare",
+                     "where_now")      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)
@@ -203,3 +204,44 @@ def test_sales_compare_same_weekday_last_week_and_unique_labels():
     labels = [f["label"] for f in a["figures"]]
     assert len(labels) == len(set(labels))
     assert "نفس اليوم" in {f["label"]: f["value"] for f in a["figures"]}["فرع ب"]
+
+
+# ---------------------------------------------------------------- "إحنا فين دلوقتي؟" (Michael, 19 Dec): the overall picture, read only
+def test_where_now_question_is_listed():
+    assert "where_now" in L.IDS and L.question("where_now")["title"] == "إحنا فين دلوقتي؟"
+
+
+def test_branch_status_rules():
+    assert L.branch_status({"week": (100, 100), "shortages": 0, "dead": 0, "anomalies": 0, "approvals": 0, "overdue": 0})[0] == "good"
+    assert L.branch_status({"week": (90, 100), "shortages": 0})[0] == "watch"          # a little down
+    assert L.branch_status({"week": (100, 100), "shortages": 4})[0] == "watch"
+    assert L.branch_status({"week": (79, 100)})[0] == "problem"                        # 20% or more down
+    assert L.branch_status({"week": (100, 100), "anomalies": 3})[0] == "problem"
+    assert L.branch_status({})[0] == "good"                                            # nothing known against it
+    st, reasons = L.branch_status({"week": (80, 100), "shortages": 5, "anomalies": 1, "approvals": 2, "overdue": 4, "dead": 7})
+    assert st == "problem" and "-20%" in reasons[0] and any("5" in r for r in reasons)
+
+
+def test_where_now_owner_with_money():
+    br = {"WH-A": {"week": (1200, 1000), "shortages": 0, "dead": 0, "anomalies": 0, "approvals": 0, "overdue": 0},
+          "WH-B": {"week": (700, 1000), "shortages": 3, "anomalies": 0}}
+    money = {"sales": 50000, "purchases": 30000, "profit": 8000, "cash": 12000, "receivable": 5000, "payable": 20000, "stock": 90000.5}
+    a = L.where_now(br, money, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["فرع أ"] == "كويس" and figs["فرع ب"].startswith("فيه مشكلة")
+    assert figs["المبيعات (الشهر ده)"] == "50,000 ج.م" and figs["البضاعة اللي عندنا (بالتكلفة)"] == "90,000.50 ج.م"
+    assert "كسبانين" in a["text"] and "8,000 ج.م" in a["text"]
+    assert "اللي علينا أكتر من اللي معانا" in a["text"]           # 20,000 owed > 12,000 cash
+
+
+def test_where_now_loss_missing_figures_and_no_money_for_others():
+    a = L.where_now({"WH-A": {}}, {"sales": 1000, "purchases": None, "profit": -300, "cash": None, "receivable": 0, "payable": 0, "stock": None}, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["المشتريات (الشهر ده)"] == "مش متاح" and figs["الفلوس اللي معانا (خزن وبنوك)"] == "مش متاح"
+    assert "خسرانين" in a["text"] and "300 ج.م" in a["text"]
+    b = L.where_now({"WH-A": {"week": (1, 1)}}, None, LABELS)
+    assert _keys(b) and L.text_matches_figures(b)
+    assert not [f for f in b["figures"] if "ج.م" in f["value"]]          # a branch manager: no money figure at all
+    assert "صاحب الشغل" in b["text"]

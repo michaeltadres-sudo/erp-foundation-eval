@@ -20,6 +20,7 @@ QUESTIONS = (
     ("approvals", "الموافقات المستنية", True, "/app/paris-approvals"),
     ("margin", "هامش الربح الأسبوع ده", True, None),
     ("sales_compare", "مقارنة المبيعات بالفترة اللي فاتت", True, "/app/paris-daily-report"),     # Michael, 18 Dec 2026
+    ("where_now", "إحنا فين دلوقتي؟", True, None),                                            # Michael, 19 Dec 2026
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -319,6 +320,81 @@ def sales_compare(totals, per_branch=None, labels=None):
             v = branches[b] or {}
             figs.append(_fig(_label(b, labels), " · ".join(f"{sh} {change_text(*(v.get(k) or (0, 0)))}" for k, _n, _pl, _pw, sh in PERIODS)))
     return _answer(" ".join(parts), figs)
+
+
+# ---------------------------------------------------------------- "إحنا فين دلوقتي؟" (Michael, 19 Dec 2026): the overall picture
+STATUS_WORDS = {"good": "كويس", "watch": "محتاج متابعة", "problem": "فيه مشكلة"}
+DROP_PROBLEM = -20.0         # sales this week down by 20% or more against the same days last week: a problem
+ANOMALY_PROBLEM = 3          # three or more odd events in the last 7 days: a problem
+MONEY = (("sales", "المبيعات (الشهر ده)"), ("purchases", "المشتريات (الشهر ده)"), ("profit", "المكسب أو الخسارة (الشهر ده)"),
+         ("cash", "الفلوس اللي معانا (خزن وبنوك)"), ("receivable", "لينا عند العملاء"), ("payable", "علينا للموردين"),
+         ("stock", "البضاعة اللي عندنا (بالتكلفة)"))
+
+
+def branch_status(b):
+    """(good | watch | problem, [reasons]) from what is known of one branch: week (sales now, same days last week), shortages, dead (stock),
+    anomalies (7 days), approvals (waiting), overdue (customers). A missing part counts for nothing."""
+    b = b or {}
+    reasons, level = [], 0
+    week = b.get("week")
+    if week and _num(week[1]):
+        pct = (_num(week[0]) - _num(week[1])) / abs(_num(week[1])) * 100
+        if pct < 0:
+            reasons.append(f"المبيعات {change_text(*week)} عن نفس الأيام الأسبوع اللي فات")
+            level = max(level, 2 if pct <= DROP_PROBLEM else 1)
+    for key, words, problem_at in (("anomalies", "حاجة غريبة", ANOMALY_PROBLEM), ("shortages", "صنف ناقص", None), ("overdue", "عميل متأخر في الدفع", None),
+                                   ("approvals", "موافقة مستنية", None), ("dead", "صنف راكد", None)):
+        n = int(_num(b.get(key)))
+        if n > 0:
+            reasons.append(f"{format_count(n)} {words}")
+            level = max(level, 2 if problem_at and n >= problem_at else 1)
+    return ("good", "watch", "problem")[level], reasons
+
+
+def where_now(branches, money=None, labels=None):
+    """branches {branch: parts for branch_status}; money {sales, purchases, profit, cash, receivable, payable, stock} (None = not shown to
+    this person; a None value = not available in the program). Every number of the sentence is one of the figures."""
+    figs, counts = [], {"good": 0, "watch": 0, "problem": 0}
+    lines = []
+    for br in sorted(branches or {}, key=lambda x: _label(x, labels)):
+        st, reasons = branch_status(branches[br])
+        counts[st] += 1
+        lines.append(_fig(_label(br, labels), STATUS_WORDS[st] + (": " + "، ".join(reasons) if reasons else "")))
+    n = len(lines)
+    figs += [_fig("فروع كويسة", format_count(counts["good"])), _fig("فروع محتاجة متابعة", format_count(counts["watch"])),
+             _fig("فروع فيها مشكلة", format_count(counts["problem"]))] + lines
+    text = (f"عندك {format_count(n)} فروع: {format_count(counts['good'])} كويسين، {format_count(counts['watch'])} محتاجين متابعة، "
+            f"و{format_count(counts['problem'])} فيهم مشكلة.") if n else "مفيش فروع تقدر تشوفها."
+    if money is None:
+        return _answer(text + " الأرقام المالية (المكسب والفلوس والديون والبضاعة) لصاحب الشغل بس.", figs)
+    shown = {}
+    for key, label in MONEY:
+        v = money.get(key)
+        shown[key] = None if v is None else format_money(abs(_num(v)) if key == "profit" else v)
+        figs.append(_fig(label, "مش متاح" if v is None else format_money(v)))
+    parts = []
+    if shown["sales"]:
+        parts.append(f"الشهر ده بعنا بـ{shown['sales']}" + (f" واشترينا بـ{shown['purchases']}" if shown["purchases"] else ""))
+    if shown["profit"] is not None:
+        parts.append(("كسبانين " if _num(money["profit"]) >= 0 else "خسرانين ") + shown["profit"])
+    if shown["cash"]:
+        parts.append(f"معانا {shown['cash']} في الخزن والبنوك")
+    if shown["receivable"] is not None and shown["payable"] is not None:
+        parts.append(f"لينا {shown['receivable']} عند العملاء وعلينا {shown['payable']} للموردين")
+    if shown["stock"]:
+        parts.append(f"وعندنا بضاعة بـ{shown['stock']} بالتكلفة")
+    text += " " + "، ".join(parts) + "." if parts else ""
+    if money.get("cash") is not None and money.get("payable") is not None:
+        if _num(money["payable"]) > _num(money["cash"]):
+            text += " اللي علينا أكتر من اللي معانا، فخلي بالك من مواعيد الدفع."
+        else:
+            text += " الفلوس اللي معانا تغطي اللي علينا للموردين."
+    if money.get("profit") is not None and _num(money["profit"]) < 0:
+        text += " الشهر ده لسه خسران لحد دلوقتي."
+    missing = [label for key, label in MONEY if money.get(key) is None]
+    if missing:
+        text += " مش متاح في البرنامج: " + "، ".join(missing) + "."
+    return _answer(text, figs)
 
 
 def numbers_in(text):

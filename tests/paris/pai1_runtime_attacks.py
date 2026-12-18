@@ -279,6 +279,15 @@ def run():
             want = L.format_money(sales_of(B.profiles_of_branches([wa]), TODAY))
             return {"label": "النهارده", "value": want} in a["figures"] and L.text_matches_figures(a), f"want {want} got {a['figures'][:3]}"
         check("owner_sales_compare_today_branch_a_equals_independent_read", compare_a)
+
+        def where_owner():
+            a = as_user(OWNER, lambda: A.answer("where_now"))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            cash_gl = frappe.db.sql("""select coalesce(sum(ge.debit - ge.credit), 0) from `tabGL Entry` ge join `tabAccount` acc on acc.name = ge.account
+                                       where ge.is_cancelled = 0 and acc.account_type in ('Cash', 'Bank') and ge.posting_date <= %s""", (TODAY,))[0][0]
+            want = L.format_money(cash_gl)
+            return figs.get("الفلوس اللي معانا (خزن وبنوك)") == want and L.text_matches_figures(a), f"want {want} got {figs.get('الفلوس اللي معانا (خزن وبنوك)')}"
+        check("owner_where_now_cash_equals_independent_gl_read", where_owner)
         check("cashflow_ignores_branch", lambda: (as_user(OWNER, lambda: A.answer("cashflow", wa))["title"] == L.question("cashflow")["title"], ""))
 
         # ---------------------------------------------------------------- bad input
@@ -350,7 +359,7 @@ def run():
                 blob = a["text"] + json.dumps(a["figures"], ensure_ascii=False)
                 return (lab_b not in blob or lab_b == lab_a), a["text"][:100]
             return inner
-        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare"):
+        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare", "where_now"):
             check(f"granted_manager_{q}_never_shows_branch_b", scoped(q))
 
         def sales_own():
@@ -358,6 +367,8 @@ def run():
             want = L.format_money(sales_of(B.profiles_of_branches([wa]), TODAY))
             return {"label": lab_a, "value": want} in a["figures"], str(a["figures"])
         check("granted_manager_sales_is_branch_a", sales_own)
+        check("granted_manager_where_now_has_no_money_figure", lambda: (lambda a: (not [f for f in a["figures"] if "ج.م" in f["value"]], str(a["figures"])[:160]))(
+            as_user(U["mgr_a"], lambda: A.answer("where_now"))))
         check("granted_manager_margin_still_refused_by_feature", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("margin"))))
         check("granted_manager_cashflow_still_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cashflow"))))
 
@@ -446,8 +457,8 @@ def http_checks(OWNER, U, wa):
         do = so.get(api, params={"question_id": "sales_today", "branch": wa}, timeout=120)
         check("http_owner_answer_200", lambda: (do.status_code == 200 and "ج.م" in do.json()["message"]["text"], f"{do.status_code} {do.text[:160]}"))
         dq = so.get(url + "/api/method/paris_erp.ask.questions", timeout=60)
-        # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 10, dq.status_code))
+        # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10; 19 Dec "إحنا فين دلوقتي؟" makes it 11
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 11, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)

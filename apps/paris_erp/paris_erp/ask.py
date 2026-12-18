@@ -38,7 +38,7 @@ WHAT = "Ask PARIS"
 SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_po", "overdue": "paris_erp.overdue",
            "branch_rank": "paris_erp.branch_rank", "dead_stock": "paris_erp.dead_stock", "cashflow": "paris_erp.cashflow",
            "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin",
-           "sales_compare": "paris_erp.daily_report"}
+           "sales_compare": "paris_erp.daily_report", "where_now": "paris_erp.daily_report"}
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -322,9 +322,6 @@ def _sum_margin(reps):
 def _sales_compare(scope, v):
     """Michael, 18 Dec 2026: net sales (the daily report's own rule: the drawer amount, returns off) so far today / this week (from Saturday) /
     this month / this year, against the same number of days before. The daily report's own gate decides the branches (as this person)."""
-    from frappe.query_builder.functions import Sum
-    from pypika.terms import Case
-
     from paris_erp import clock
     from paris_erp import daily_report as M
 
@@ -334,6 +331,15 @@ def _sales_compare(scope, v):
         shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
     shown = sorted(set(shown))
     periods = L.compare_periods(clock.today())
+    totals, per = _period_sales(shown, periods)
+    return L.sales_compare(totals, per, _labels(shown))
+
+
+def _period_sales(shown, periods):
+    """({key: (now, before)} for all of shown, {branch: {key: (now, before)}}): net sales by the daily report's rule (drawer amount, returns off)."""
+    from frappe.query_builder.functions import Sum
+    from pypika.terms import Case
+
     start = min(p["prev"][0] for p in periods)
     end = max(p["cur"][1] for p in periods)
     of = {r.name: r.warehouse for r in frappe.get_all("POS Profile", filters={"warehouse": ["in", shown]}, fields=["name", "warehouse"])} if shown else {}
@@ -352,11 +358,92 @@ def _sales_compare(scope, v):
         return round(sum(a for (b, d), a in daily.items() if b in branches and span[0] <= d <= span[1]), 2)
     totals = {p["key"]: (total(shown, p["cur"]), total(shown, p["prev"])) for p in periods}
     per = {b: {p["key"]: (total([b], p["cur"]), total([b], p["prev"])) for p in periods} for b in shown}
-    return L.sales_compare(totals, per, _labels(shown))
+    return totals, per
+
+
+def _quiet(fn, default=None):
+    """A feature's read as this person: its refusal (or any failure) leaves that part out, never the whole answer."""
+    try:
+        return fn()
+    except frappe.PermissionError:
+        frappe.local.message_log = []
+        return default
+    except Exception as exc:  # noqa: BLE001
+        frappe.local.message_log = []
+        frappe.log_error(title="paris_erp ask where_now", message=cstr(exc)[:300])
+        return default
+
+
+def _count_by_branch(rows, branches, key="branch"):
+    out = {b: 0 for b in branches}
+    for r in rows or []:
+        if r.get(key) in out:
+            out[r.get(key)] += 1
+    return out
+
+
+def _money_picture(today):
+    """The owner's money picture, company-wide (every company), from the ledger: this month's sales and purchases, profit or loss (income
+    minus expenses), cash and bank balances, owed to us (receivable), we owe (payable), stock at its valuation (FIFO) now. Read only."""
+    from frappe.query_builder.functions import Coalesce, Sum
+
+    m1 = today.replace(day=1)
+    GE, AC = frappe.qb.DocType("GL Entry"), frappe.qb.DocType("Account")
+
+    def ledger(cond, sign, since=None):
+        q = (frappe.qb.from_(GE).join(AC).on(GE.account == AC.name)
+             .select(Coalesce(Sum(GE.debit - GE.credit), 0).as_("v")).where((GE.is_cancelled == 0) & (GE.posting_date <= today) & cond))
+        if since:
+            q = q.where(GE.posting_date >= since)
+        return round(sign * float(q.run(as_dict=True)[0].v or 0), 2)
+    PI = frappe.qb.DocType("Purchase Invoice")
+    purchases = (frappe.qb.from_(PI).select(Coalesce(Sum(PI.base_grand_total), 0).as_("v"))
+                 .where((PI.docstatus == 1) & (PI.posting_date >= m1) & (PI.posting_date <= today))).run(as_dict=True)[0].v
+    BIN = frappe.qb.DocType("Bin")
+    stock = frappe.qb.from_(BIN).select(Coalesce(Sum(BIN.stock_value), 0).as_("v")).run(as_dict=True)[0].v
+    sales = sum(v[0] for k, v in _period_sales(all_branches(), [{"key": "m", "cur": (m1, today), "prev": (m1, today)}])[0].items())
+    return {"sales": round(sales, 2), "purchases": round(float(purchases or 0), 2),
+            "profit": ledger(AC.root_type.isin(["Income", "Expense"]), -1, m1), "cash": ledger(AC.account_type.isin(["Cash", "Bank"]), 1),
+            "receivable": ledger(AC.account_type == "Receivable", 1), "payable": ledger(AC.account_type == "Payable", -1), "stock": round(float(stock or 0), 2)}
+
+
+def _where_now(scope, v):
+    """Michael, 19 Dec 2026: "إحنا فين دلوقتي؟" - each branch in one word (good / needs watching / a problem) and why, from the features' own reads
+    as this person; for the owner alone, the money picture of the whole company. Read only."""
+    from paris_erp import anomaly, approvals, auto_po, clock, dead_stock, overdue
+    from paris_erp import daily_report as M
+    from paris_erp.owner import is_owner
+
+    if scope is None:
+        shown = M.has_permission()[0]
+    else:
+        shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
+    shown = sorted(set(shown))
+    today = clock.today()
+    week = [p for p in L.compare_periods(today) if p["key"] == "week"]
+    _t, per = _period_sales(shown, week)
+    parts = {b: {"week": per[b]["week"]} for b in shown}
+    for b in shown:
+        sug = _quiet(lambda b=b: auto_po.get_suggestions(branch=b))
+        if sug is not None:
+            parts[b]["shortages"] = len([r for r in (sug.get("branch_rows") or []) if r.get("branch") == b and float(r.get("need") or 0) > 0])
+        dead = _quiet(lambda b=b: dead_stock.get_alerts(branch=b))
+        if dead is not None:
+            parts[b]["dead"] = len([r for r in (dead.get("rows") or []) if r.get("branch") == b])
+    for key, fn in (("anomalies", lambda: anomaly.anomaly_list(days=7)), ("approvals", lambda: approvals.inbox().get("items")),
+                    ("overdue", lambda: overdue.overdue_list().get("rows"))):
+        rows = _quiet(fn)
+        if rows is not None:
+            for b, n in _count_by_branch(rows, shown).items():
+                parts[b][key] = n
+    money = _quiet(lambda: _money_picture(today)) if is_owner(frappe.session.user) else None
+    if is_owner(frappe.session.user) and money is None:
+        money = {k: None for k, _l in L.MONEY}
+    return L.where_now(parts, money, _labels(shown))
 
 
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
-            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare}
+            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now}
 
 
 # ---------------------------------------------------------------- the page
