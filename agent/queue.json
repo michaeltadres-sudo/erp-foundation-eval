@@ -2213,7 +2213,7 @@
    "ci": [],
    "id": "PAI-2",
    "branch": "paris-f-ask",
-   "task": "PARIS AI stage 2 (D-123/D-068): optional natural-language layer on top of PAI-1 with the cheapest Claude model (Haiku). Model gets only PAI-1's aggregate facts (no names/phones), writes text only; a validator rejects any number not in the facts; key only in the encrypted secret / site config, never in code or logs; switched off by default; when the key is missing, refused or out of credit the page falls back to PAI-1 answers with no error. Live calls need API credit = a cost: needs Michael's approval before enabling on any site. Tests use a mocked model."
+   "task": "PARIS AI stage 2 (D-123/D-068, Michael 18 Dec: yes) - FIRST route: a read-only MCP server inside paris_erp so Michael asks from his own Claude app (his subscription, no API credit): tools = the same PAI-1 deterministic answers (aggregates only, no customer names/phones), owner-only token/OAuth, every call audit-logged, no write tool, rate-limited, off by default; tested on the test site with fake data; live use only after go-live on a real server (cost = Michael's approval). Second route kept as fallback: in-app text layer with the cheapest model via API (needs API credit and his approval). Tests use a mocked client."
   },
   {
    "id": "T29b",
