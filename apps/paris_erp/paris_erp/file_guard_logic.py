@@ -234,3 +234,44 @@ def batch_entry(rows, rel):
     """(seq, manifest entry) of the newest synced version of `rel` in the file batch records, or None."""
     got = FL.select(rows, None).get(rel)
     return got
+
+
+def extract_flat_tar(tar_path, ex):
+    """FDEL-HARD (RINT_17DEC addendum): open a full backup's outer tar (flat '<part>__<name>' members) into the folder `ex`, writing ONLY regular files.
+    Any member that is not a regular file (symlink, hard link, device, fifo, folder), any name that is not flat ('/', '..', '.', absolute), a repeated name
+    or a path already present in `ex` (a file or a link) refuses the whole backup with RuntimeError before a byte is written; the caller then skips that
+    source. Each file is created new (O_EXCL, never through a link). Returns {part: path}."""
+    import tarfile
+
+    with tarfile.open(tar_path) as tf:
+        members = tf.getmembers()
+        seen = set()
+        for m in members:
+            n = m.name
+            if not n or n in (".", "..") or n.startswith(("/", "..")) or "/" in n or "\\" in n or "\x00" in n:
+                raise RuntimeError("unexpected path in the backup")
+            if not m.isreg():
+                raise RuntimeError("unexpected member type in the backup (only regular files are allowed)")
+            if n in seen:
+                raise RuntimeError("repeated name in the backup")
+            seen.add(n)
+        os.makedirs(ex, exist_ok=True)
+        if os.path.islink(ex) or not os.path.isdir(ex):
+            raise RuntimeError("the backup folder is not a real folder")
+        for m in members:
+            if os.path.lexists(os.path.join(ex, m.name)):
+                raise RuntimeError("the backup folder already holds " + m.name)
+        out = {}
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        for m in members:
+            dst = os.path.join(ex, m.name)
+            src = tf.extractfile(m)
+            fd = os.open(dst, flags, 0o600)
+            with os.fdopen(fd, "wb") as f, src:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            out[m.name.split("__", 1)[0]] = dst
+        return out

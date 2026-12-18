@@ -14,7 +14,6 @@ import inspect
 import json
 import os
 import shutil
-import tarfile
 import tempfile
 
 import frappe
@@ -213,14 +212,10 @@ def _full_backup_parts(name, slot, tmp, priv):
     L.open_file(enc, tar, priv, expect_name=name)
     os.remove(enc)
     ex = os.path.join(tmp, "full")
-    os.makedirs(ex, exist_ok=True)
-    with tarfile.open(tar) as tf:
-        names = tf.getnames()
-        if any(n.startswith(("/", "..")) or "/" in n for n in names):
-            raise RuntimeError("unexpected path in the backup")
-        tf.extractall(ex)  # nosemgrep: flat names only, checked above
-    os.remove(tar)
-    return {n.split("__", 1)[0]: os.path.join(ex, n) for n in names}
+    try:
+        return G.extract_flat_tar(tar, ex)  # FDEL-HARD: flat names, regular files only, never through a link
+    finally:
+        os.remove(tar)
 
 
 def _candidates(rel, tmp):
