@@ -272,7 +272,10 @@ def test_endpoints_are_post_owner_gated_first_and_the_restore_needs_step_up_and_
     assert "G.EVENT_RESTORED" in body and "G.EVENT_REFUSED" in body and "G.place_new(" in body
     assert "open(" not in body and "shutil.copy" not in body and "os.replace" not in body          # the only write is place_new (never an overwrite)
     gate = ast.unparse(_fn("_gate"))
-    assert "is_owner(user)" in gate and "G.EVENT_REFUSED" in gate and "frappe.db.commit()" in gate
+    # D-072 change (GEM-1 G1, 18 Dec 2026): this line asserted `"frappe.db.commit()" in gate`. The runtime test gem1_runtime_attacks.py proved that the commit
+    # also committed the CALLER's pending writes; the refusal row is now kept by audit_log.defer (written after the rollback, in its own commit), and the
+    # row is still required (runtime: fdelfix c_* refusal_logged, gem1 g1_*_row_still_written). Stronger, not weaker: a commit here is now refused.
+    assert "is_owner(user)" in gate and "G.EVENT_REFUSED" in gate and "_defer_refusal(G.EVENT_REFUSED" in gate and "frappe.db.commit()" not in gate
     daily = ast.unparse(_fn("daily_check"))
     assert "G.EVENT_FOUND" in daily and "queue_owner_alert(" in daily and "dedupe_key(" in daily
     alert = ast.unparse(_fn("queue_owner_alert"))

@@ -34,6 +34,16 @@ class PARISFile(File):
         run_paris_guards(self, "on_trash")          # first: a refusal raises here, before Frappe queues the disk delete
         super().on_trash()
 
+    def _delete_file_on_disk(self):
+        """GEM-1 G4 (proven by tests/paris/gem1_runtime_attacks.py): Frappe 16.60.2 decides by content_hash alone, so deleting a File row whose
+        content_hash differs from (or is missing on) another row with the SAME file_url removed that other row's bytes (a protected file lost its
+        bytes). While any other File row still points at this file_url, only the thumbnail is removed and the bytes stay; the last row deletes them
+        as Frappe does. Runs after the commit (Frappe queues this bound method), so this row is already gone from the table."""
+        if self.file_url and frappe.get_all("File", filters={"file_url": self.file_url, "name": ["!=", self.name]}, limit=1):
+            self.delete_file_from_filesystem(only_thumbnail=True)
+            return
+        return super()._delete_file_on_disk()
+
 
 def run_paris_guards(doc, method="on_trash"):
     for path in G.guard_order(frappe.get_doc_hooks().get("File", {}).get(method)):
@@ -132,9 +142,19 @@ def scheduled():
 
 
 # ================================================================================================================================ C: the owner's list and restore
+def _defer_refusal(event, reason, details, target=None):
+    """GEM-1 G1: the record of a refused list / restore survives the refusal WITHOUT a commit inside the caller's transaction (a commit there would also
+    commit whatever the caller wrote before; the runtime test proved it). audit_log.defer keeps the row for the end of the request (written after the
+    rollback, in its own commit); outside a request a worker writes it. Same fields as _audit."""
+    from paris_erp import audit_log
+
+    audit_log.defer(event, "File", target, reason=cstr(reason)[:300], branch="(files)", details=details or {},
+                    extra={"sensitivity": "owner", "outcome": "refused", "rule": "FDEL-FIX"})
+
+
 def _gate(action, step_up):
     """Owner only (D-036: Administrator and a System Manager are refused once an owner is designated), in his own session; the restore also needs his fresh
-    code. A refusal is an audit row that survives the refusal."""
+    code. A refusal is an audit row that survives the refusal (deferred: GEM-1 G1)."""
     from paris_erp import audit_log, stepup
     from paris_erp.owner import is_owner
 
@@ -145,8 +165,7 @@ def _gate(action, step_up):
     if ok:
         return
     try:
-        _audit(G.EVENT_REFUSED, f"{action} refused for {user} ({code})", details={"action": action, "code": code, "auth": auth}, outcome="refused")
-        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive the refusal
+        _defer_refusal(G.EVENT_REFUSED, f"{action} refused for {user} ({code})", {"action": action, "code": code, "auth": auth})
     except Exception as exc:  # noqa: BLE001
         frappe.log_error(title="paris_erp missing files refusal", message=cstr(exc)[:500])
     if code == "STEP_UP_REQUIRED":
@@ -285,9 +304,7 @@ def restore_missing_file(file_name, reason=None):
     row = frappe.db.get_value("File", cstr(file_name), ["name", "file_url", "file_size", "content_hash", "is_private", "is_folder"], as_dict=True)
 
     def refuse(code, msg, exc=frappe.ValidationError):
-        _audit(G.EVENT_REFUSED, f"{action}: {msg}", details={"file": cstr(file_name), "code": code, "reason": cstr(reason)[:300]}, outcome="refused",
-               target=row.name if row else None)
-        frappe.db.commit()  # nosemgrep: the record of a refused restore survives the refusal
+        _defer_refusal(G.EVENT_REFUSED, f"{action}: {msg}", {"file": cstr(file_name), "code": code, "reason": cstr(reason)[:300]}, target=row.name if row else None)
         frappe.throw(_("[{0}] {1}").format(code, msg), exc, title=_("PARIS files"))
 
     if not row or cint(row.is_folder):
