@@ -101,3 +101,18 @@ def test_stage_one_page_only_gains_a_same_site_link():
     h = _read(ASK_HTML)
     assert '"/ask-ai"' in h
     assert "POST" not in h and len(re.findall(r"/api/method/", h)) == 1
+
+
+def test_voice_button_uses_the_phones_own_speech_recognition():
+    """Michael 18 Dec: ask by voice too, at no cost. The browser's own speech recognition (Safari on iPhone: webkitSpeechRecognition, Egyptian
+    Arabic) fills the question box; nothing is sent until he presses اسأل; no audio is sent to the server or to Google; hidden where unsupported."""
+    h = _read(HTML)
+    assert 'id="mic"' in h and re.search(r'<button[^>]*id="mic"[^>]*hidden', h)
+    assert "window.SpeechRecognition || window.webkitSpeechRecognition" in h
+    assert 'lang = "ar-EG"' in h and "interimResults = false" in h
+    assert "box.value" in h
+    script = h.split("<script", 1)[1]
+    mic_part = script.split("onresult", 1)[1].split("};", 1)[0]
+    assert "call(" not in mic_part and "fetch(" not in mic_part          # the words only fill the box
+    assert "MediaRecorder" not in h and "getUserMedia" not in h            # no audio recorded or uploaded by the page
+    assert "microphone=(self)" in _read(PY)                                 # the page allows its own microphone, nothing else
