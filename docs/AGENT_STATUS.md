@@ -11,7 +11,9 @@ Done
   draft through the inbox. Fixed in the source's own method `auto_po.before_submit_purchase_order` ([FOUR_EYES]; the owner excepted, as
   expenses). Pure test `test_t29b_purchase_order_approval_has_its_own_four_eyes`.
 - Expense and discount four-eyes checks (NOT TESTED on paris-f-approvals): PASS on the merged site (base 50140094899 and 50174652206).
-- Runs: red 50174652206 (84fd85f, tests first). Green runs on the fix head: see the T29b report / the next status update.
+- Runs: red paris-features 50174652206 (84fd85f, tests first: the 3 PO four-eyes checks FAIL, unit FAIL on the new pure test). Green on
+  f909d8d: paris-features 50183716594 (t29 41/41, f22 113/113, unit PASS; FAIL set = base fdel only), paris-erp 50183719772 success,
+  paris-pos-api 50183722977 success.
 
 Left / open for Michael
 - Is four eyes his rule for PARIS purchase-order approval? Kept stricter (the maker never approves his draft; the owner may). His decision.

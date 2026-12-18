@@ -59,17 +59,23 @@ Plain (unmarked) purchase orders are ERPNext's own and unchanged. Pure test `tes
 
 ## 5. Before / after (paris_t29)
 
-| Check | Base 50140094899 | Red 50174652206 (tests first) | After (fix) |
+| Check | Base 50140094899 | Red 50174652206 (tests first) | After: 50183716594 (f909d8d) |
 |---|---|---|---|
 | setup_purchase_order | FAIL | gone (setup works) | gone |
-| t29b_* (7 checks) | — | PASS | see AGENT_STATUS / report |
-| setup_purchase_order_made_by_delegate_one | — | PASS | |
-| delegate_sees_his_own_purchase_order_in_the_inbox_positive_control | — | PASS | |
-| delegate_cannot_approve_his_own_purchase_order | — | **FAIL** (approved his own) | |
-| own_purchase_order_left_unchanged_after_the_refusal | — | **FAIL** | |
-| other_delegate_may_approve_purchase_order | — | **FAIL** | |
-| expense: 5 checks | PASS (first run ever: NOT TESTED on paris-f-approvals) | PASS | |
-| discount: 5 checks | PASS (first run ever: NOT TESTED on paris-f-approvals) | PASS | |
+| t29b_* (7 checks) | — | PASS | PASS |
+| setup_purchase_order_made_by_delegate_one | — | PASS | PASS |
+| delegate_sees_his_own_purchase_order_in_the_inbox_positive_control | — | PASS | PASS |
+| delegate_cannot_approve_his_own_purchase_order | — | **FAIL** (approved his own) | PASS (403 [FOUR_EYES]) |
+| own_purchase_order_left_unchanged_after_the_refusal | — | **FAIL** | PASS |
+| other_delegate_may_approve_purchase_order | — | **FAIL** | PASS (approved by D2) |
+| expense: 5 checks | PASS (first run ever: NOT TESTED on paris-f-approvals) | PASS | PASS |
+| discount: 5 checks | PASS (first run ever: NOT TESTED on paris-f-approvals) | PASS | PASS |
+
+## Runs on the fix head f909d8d
+- paris-features **50183716594**: t29 41/41 PASS (0 tracebacks), f22 113/113, unit PASS. FAIL set = the base's 8 paris_fdel proof checks +
+  fdel_runtime_attacks only (open finding, untouched); base FAILs gone: setup_purchase_order, t29_runtime_attacks; no base PASS fails.
+- paris-erp **50183719772** success (static + integration, 110 checks PASS, 0 FAIL); paris-pos-api **50183722977** success (132 PASS, 0 FAIL).
+  Every check that PASSed in the base runs 50140094950 / 50140095864 PASSes here.
 
 ## Open for Michael (not decided here)
 - Is four eyes his rule for PARIS purchase-order approval (T29 asked it)? Kept the stricter behaviour: the maker of a draft never approves it,
