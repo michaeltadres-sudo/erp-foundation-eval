@@ -82,12 +82,17 @@ button{font:inherit;cursor:pointer}
     show([el("div", "msg", "بيحمّل...")], "اسأل باريس", false);
     get("questions").then(function (qs) {
       if (!Array.isArray(qs) || !qs.length) { show([el("div", "msg", "مفيش أسئلة متاحة دلوقتي")], "اسأل باريس", false); return; }
-      show(qs.map(function (q) {
+      var nodes = qs.map(function (q) {
         var b = el("button", "q", q.title);
         b.type = "button";
         b.addEventListener("click", function () { pick(q); });
         return b;
-      }), "اسأل باريس", false);
+      });
+      var ai = el("button", "open", "اسأل بالكلام (تجريبي)");
+      ai.type = "button";
+      ai.addEventListener("click", function () { window.location.assign("/ask-ai"); });
+      nodes.push(ai);
+      show(nodes, "اسأل باريس", false);
     }).catch(function (e) { show([failed(e.status)], "اسأل باريس", false); });
   }
 
