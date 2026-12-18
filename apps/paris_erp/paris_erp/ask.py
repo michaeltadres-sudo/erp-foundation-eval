@@ -1,0 +1,353 @@
+"""PAI-1 (D-123) "اسأل باريس" STAGE 1: a fixed list of questions, answered by tested code from the existing reports. No AI model, no free text.
+
+- /ask: one Arabic, right-to-left phone page (public/html/ask.html) built to docs/JULES_TASK_01.md. The page holds no figure; it calls three
+  GET-only methods and writes their answers as text only:
+    paris_erp.ask.questions          -> [{"id", "title", "needs_branch"}]
+    paris_erp.ask.branches           -> [{"name", "label"}]       ("" = every branch the viewer may see)
+    paris_erp.ask.answer(question_id, branch=None) -> {"title", "as_of", "text", "figures": [{"label", "value"}], "link"}
+- Every answer is built from the feature's own read function, CALLED AS THE SIGNED-IN PERSON (no elevation): the feature's own permission,
+  branch and cost rules apply unchanged (F7 overdue, F15 anomalies, F19 dead stock, F22 purchase suggestions, F24 margin, F26 cash forecast,
+  F29 approvals, F33 branch ranking, the daily report). This module only adds its own gate in front and narrows the rows to the branches
+  this person may ask about. The Arabic sentences are templates (ask_logic.py); every number in a sentence is one of the answer's figures.
+- Read only: nothing is created or changed (the methods are GET only; a GET request is not committed). Nothing leaves the server.
+
+Who may ask (D-097 action ASK-VIEW, default nobody): the owner always; another person only by the owner's rule (PARIS Permission Rule,
+ASK-VIEW, Grant), per branch for a branch-restricted person (his own branches only, D-118). Fixed out whatever the rule: Guest; Administrator
+and a non-owner System Manager once an owner is designated (D-036, [COMPANY_FIGURES]); a blind user (a cashier, a manager selling in his own
+open shift); a cashier. A refusal is a 403 with no figure in its message, recorded in the PARIS Audit Log (access_refused, rule ASK-VIEW);
+an Ask rule refuses with [ASK_OWNER] and alerts the owner (permission_rules.require). A question whose feature is not installed on this
+branch is not offered and answers 417. See docs/features/PAI1.md."""
+import importlib.util
+import secrets
+
+import frappe
+from frappe import _
+from frappe.utils import cstr, now_datetime
+from werkzeug.wrappers import Response
+
+from paris_erp import ask_logic as L
+from paris_erp import branch as B
+from paris_erp import permission_rules as PR
+
+PATH = "ask"
+ACTION = "ASK-VIEW"
+DEFAULT_ROLES = ()
+CASHIER_ROLE = "PARIS Cashier"
+WHAT = "Ask PARIS"
+# question -> the feature module it reads (offered only when the module is installed on this branch)
+SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_po", "overdue": "paris_erp.overdue",
+           "branch_rank": "paris_erp.branch_rank", "dead_stock": "paris_erp.dead_stock", "cashflow": "paris_erp.cashflow",
+           "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin"}
+REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
+                "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
+
+
+# ---------------------------------------------------------------- who may ask
+def _is_owner(user):
+    from paris_erp.owner import is_owner
+
+    return bool(user and user != "Guest" and is_owner(user))
+
+
+def all_branches():
+    """The branches: the warehouses of the enabled POS Profiles (branch.py's definition), stock warehouses only."""
+    whs = sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w})
+    if not whs:
+        return []
+    return sorted(frappe.get_all("Warehouse", filters={"name": ["in", whs], "is_group": 0}, pluck="name"))
+
+
+def _fixed_out(user):
+    from paris_erp import blind
+
+    if not user or user == "Guest":
+        return "NOT_ALLOWED"
+    if blind.owner_only_figures(user):
+        return "COMPANY_FIGURES"
+    if user == "Administrator":
+        return "NOT_ALLOWED"
+    if blind.is_blind(user):
+        return "BLIND_COUNT"
+    roles = set(frappe.get_roles(user))
+    if CASHIER_ROLE in roles and B.MANAGER_ROLE not in roles:
+        return "NOT_ALLOWED"
+    return None
+
+
+def viewer(user=None):
+    """{"user", "owner", "chain", "branches", "decision", "fixed", "per_branch"}. Writes nothing."""
+    user = user or frappe.session.user
+    if _is_owner(user):
+        return {"user": user, "owner": True, "chain": True, "branches": set(), "decision": "Grant", "fixed": None, "per_branch": {}}
+    fixed = _fixed_out(user)
+    if fixed:
+        return {"user": user, "owner": False, "chain": False, "branches": set(), "decision": "Block", "fixed": fixed, "per_branch": {}}
+    if not B.is_restricted(user):
+        d = PR.decide(user, ACTION, DEFAULT_ROLES)
+        return {"user": user, "owner": False, "chain": d == "Grant", "branches": set(), "decision": d, "fixed": None, "per_branch": {}}
+    per = {b: PR.decide(user, ACTION, DEFAULT_ROLES, branch=b) for b in sorted(set(B.user_branches(user)))}
+    allowed = {b for b, d in per.items() if d == "Grant"}
+    d = "Grant" if allowed else ("Ask" if "Ask" in per.values() else "Block")
+    return {"user": user, "owner": False, "chain": False, "branches": allowed, "decision": d, "fixed": None, "per_branch": per}
+
+
+def _refuse(code, what, branch=None):
+    """Recorded (its own commit: the record of a refused attempt must survive) and refused with a 403 that carries no figure."""
+    from paris_erp import audit_log
+
+    user = frappe.session.user
+    try:
+        audit_log.log("access_refused", "(ask paris)", what[:140], reason=f"{ACTION}: {what} refused ({code})", branch=cstr(branch or "")[:140] or None,
+                      details={"control": "ask paris", "rule": ACTION, "code": code, "attempt": what, "user": user, "request": audit_log.route(),
+                               "before": {"ask_paris": "the owner, or a person he granted ASK-VIEW"}, "after": {"attempted": what}},
+                      sensitivity="sensitive", rule=ACTION, route=audit_log.route(), outcome="refused")
+        frappe.db.commit()  # nosemgrep: the record of a refused attempt must survive
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+    frappe.local.message_log = []
+    frappe.throw(_("[{0}] {1}: not allowed.").format(code, WHAT), frappe.PermissionError, title=_("PARIS"))
+
+
+def refusal(user=None):
+    """None when the person may open the page, else the code. Writes nothing (the page's own check)."""
+    v = viewer(user)
+    if v["fixed"]:
+        return v["fixed"]
+    if v["chain"] or v["branches"]:
+        return None
+    return "ASK_OWNER" if v["decision"] == "Ask" else "NOT_ALLOWED"
+
+
+def gate(what=WHAT):
+    """The gate of every method here: the viewer, or a refusal (logged)."""
+    v = viewer(frappe.session.user)
+    if v["fixed"]:
+        _refuse(v["fixed"], what)
+    if v["chain"] or v["branches"]:
+        return v
+    if v["decision"] == "Ask":
+        at = next((b for b, d in sorted(v["per_branch"].items()) if d == "Ask"), None)
+        PR.require(ACTION, DEFAULT_ROLES, what, branch=at)            # [ASK_OWNER]: logged, the owner alerted
+    _refuse("NOT_ALLOWED", what)
+
+
+def _branch(v, branch):
+    """None (every branch the viewer may see) or one branch, checked against the server's own list (exact match)."""
+    if branch is None or branch == "":
+        return None
+    if not isinstance(branch, str) or len(branch) > 140:
+        _refuse("NOT_YOUR_BRANCH", f"{WHAT}: this branch is not yours")
+    allowed = set(all_branches()) if v["chain"] else set(v["branches"])
+    if branch not in allowed:
+        _refuse("NOT_YOUR_BRANCH", f"{WHAT}: this branch is not yours", branch)
+    return branch
+
+
+def _installed(qid):
+    try:
+        return importlib.util.find_spec(SOURCES[qid]) is not None
+    except (ImportError, ValueError, KeyError):
+        return False
+
+
+def _labels(names):
+    names = [n for n in names if n]
+    if not names:
+        return {}
+    rows = frappe.get_all("Warehouse", filters={"name": ["in", names]}, fields=["name", "warehouse_name"])
+    return {r.name: r.warehouse_name or r.name for r in rows}
+
+
+# ---------------------------------------------------------------- the methods of the page
+@frappe.whitelist(methods=["GET"])
+def questions():
+    """The fixed questions offered on this branch."""
+    gate()
+    return [{"id": q["id"], "title": q["title"], "needs_branch": q["needs_branch"]} for q in map(L.question, L.IDS) if _installed(q["id"])]
+
+
+@frappe.whitelist(methods=["GET"])
+def branches():
+    """The branches this person may ask about. "" first when he may see more than one: every branch of his."""
+    v = gate()
+    names = all_branches() if v["chain"] else sorted(v["branches"])
+    labels = _labels(names)
+    out = [{"name": b, "label": labels.get(b, b)} for b in names]
+    if v["chain"]:
+        return [{"name": "", "label": "كل الفروع"}] + out
+    return ([{"name": "", "label": "كل فروعي"}] if len(out) > 1 else []) + out
+
+
+@frappe.whitelist(methods=["GET"])
+def answer(question_id=None, branch=None):
+    """One fixed question, answered from the feature's own read function as this person. 403 refused, 417 anything else."""
+    if not isinstance(question_id, str) or question_id not in L.IDS:
+        frappe.throw(_("[BAD_QUESTION] {0}: unknown question.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
+    q = L.question(question_id)
+    v = gate(f"{WHAT}: {question_id}")
+    b = _branch(v, branch if q["needs_branch"] else None)
+    if not _installed(question_id):
+        frappe.throw(_("[NOT_AVAILABLE] {0}: this question is not available yet.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
+    scope = [b] if b else (None if v["chain"] else sorted(v["branches"]))
+    try:
+        ans = BUILDERS[question_id](scope, v)
+    except frappe.PermissionError:
+        frappe.local.message_log = []     # the feature refused (and recorded it): the page shows its own words, never the feature's message
+        frappe.throw(_("[NOT_ALLOWED] {0}: not allowed.").format(WHAT), frappe.PermissionError, title=_("PARIS"))
+    except Exception as exc:  # noqa: BLE001
+        frappe.local.message_log = []
+        frappe.log_error(title="paris_erp ask", message=f"{question_id}: {cstr(exc)[:300]}")
+        frappe.throw(_("[ASK_FAILED] {0}: the answer could not be built.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
+    return {"title": q["title"], "as_of": now_datetime().strftime("%Y-%m-%d %H:%M"), "text": ans["text"], "figures": ans["figures"],
+            "link": q["link"]}
+
+
+# ---------------------------------------------------------------- one reader per question (called as the signed-in person)
+def _in(rows, scope, key="branch"):
+    if scope is None:
+        return list(rows or [])
+    s = set(scope)
+    return [r for r in (rows or []) if r.get(key) in s]
+
+
+def _per_branch(fn, scope):
+    """Call fn(branch) for each branch of the scope; a branch the feature refuses is left out; all refused -> the refusal."""
+    out, refused = [], None
+    for b in scope:
+        try:
+            out.append((b, fn(b)))
+        except frappe.PermissionError as exc:
+            refused = exc
+    if not out and refused is not None:
+        raise refused
+    return out
+
+
+def _sales(scope, v):
+    from paris_erp import daily_report as M
+
+    if scope is None:
+        reports = M.get_daily_report()["branches"]
+    else:
+        reports = [r for _b, rep in _per_branch(lambda b: M.get_daily_report(branch=b), scope) for r in rep["branches"]]
+    return L.sales_today(reports, _labels([r.get("branch") for r in reports]))
+
+
+def _reorder(scope, v):
+    from paris_erp import auto_po as M
+
+    if scope is None:
+        rep = M.get_suggestions()
+        if "suppliers" in rep:
+            return L.reorder_chain(rep["suppliers"])
+        rows = rep.get("branch_rows") or []
+    else:
+        rows = [r for _b, rep in _per_branch(lambda b: M.get_suggestions(branch=b), scope) for r in _in(rep.get("branch_rows"), [_b])]
+    return L.reorder_branches(rows, _labels({r.get("branch") for r in rows}))
+
+
+def _overdue(scope, v):
+    from paris_erp import overdue as M
+
+    rows = _in(M.overdue_list().get("rows"), scope)
+    return L.overdue(rows)
+
+
+def _branch_rank(scope, v):
+    from paris_erp import branch_rank as M
+
+    rep = M.get_ranking()
+    rows = _in(rep.get("rows"), scope)
+    if scope is not None and not rows:
+        raise frappe.PermissionError("no branch of the scope in the ranking")
+    return L.branch_rank(rows, _labels([r.get("branch") for r in rows]), chain=rep.get("scope") == "chain" and scope is None)
+
+
+def _dead_stock(scope, v):
+    from paris_erp import dead_stock as M
+
+    if scope is None:
+        rows = M.get_alerts().get("rows") or []
+    else:
+        rows = [r for _b, rep in _per_branch(lambda b: M.get_alerts(branch=b), scope) for r in _in(rep.get("rows"), [_b])]
+    return L.dead_stock(rows, _labels({r.get("branch") for r in rows}))
+
+
+def _cashflow(scope, v):
+    from paris_erp import cashflow as M
+
+    if not v["chain"]:
+        raise frappe.PermissionError("the cash forecast is company-wide")
+    return L.cashflow(M.get_forecast().get("companies") or [])
+
+
+def _anomalies(scope, v):
+    from paris_erp import anomaly as M
+
+    rows = _in(M.anomaly_list(days=7), scope)
+    return L.anomalies([{"rule_label": r.get("rule_label"), "rule": r.get("rule"), "branch": r.get("branch")} for r in rows],
+                       _labels({r.get("branch") for r in rows}))
+
+
+def _approvals(scope, v):
+    from paris_erp import approvals as M
+
+    items = _in(M.inbox().get("items"), scope)
+    return L.approvals(items)
+
+
+def _margin(scope, v):
+    from paris_erp import margin as M
+
+    if scope is None:
+        return L.margin(M.get_margin(period="week", dimension="branch"))
+    reps = [rep for _b, rep in _per_branch(lambda b: M.get_margin(period="week", dimension="branch", branch=b), scope)]
+    return L.margin(_sum_margin(reps))
+
+
+def _sum_margin(reps):
+    def tot(key):
+        t = {k: sum(float((r.get(key) or {}).get(k) or 0) for r in reps) for k in ("sales", "costed_sales", "cost")}
+        m = t["costed_sales"] - t["cost"]
+        t.update(margin=round(m, 2), margin_pct=round(m / t["costed_sales"] * 100, 2) if t["costed_sales"] else 0)
+        return t
+    return {"totals": tot("totals"), "prev_totals": tot("prev_totals"), "flagged": [f for r in reps for f in (r.get("flagged") or [])]}
+
+
+BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
+            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin}
+
+
+# ---------------------------------------------------------------- the page
+class AskPage:
+    """hooks.page_renderer: /ask (the owner, or a person he granted ASK-VIEW). The page holds no figure."""
+
+    def __init__(self, path=None, http_status_code=None):
+        self.path = (path or "").strip("/ ")
+
+    def can_render(self):
+        return self.path == PATH
+
+    @staticmethod
+    def _headers(r, nonce=None):
+        r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        r.headers["X-Frame-Options"] = "DENY"
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        r.headers["Referrer-Policy"] = "same-origin"
+        if nonce:
+            r.headers["Content-Security-Policy"] = (f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self' data:; "
+                                                    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        return r
+
+    def render(self):
+        user = frappe.session.user
+        if not user or user == "Guest":
+            r = Response("", status=302)
+            r.headers["Location"] = "/login?redirect-to=/" + PATH
+            return self._headers(r)
+        if refusal(user):
+            return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
+        nonce = secrets.token_urlsafe(16)
+        with open(frappe.get_app_path("paris_erp", "public", "html", "ask.html"), encoding="utf-8") as fh:
+            body = fh.read().replace("{{NONCE}}", nonce)
+        return self._headers(Response(body, status=200, mimetype="text/html"), nonce)
