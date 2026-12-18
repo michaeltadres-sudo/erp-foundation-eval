@@ -1,3 +1,40 @@
+# FDEL-FIX (branch paris-integ-fdelfix, from paris-integ 8f4439e): a refused delete no longer removes a protected file's bytes (D-124, A + C)
+
+Done
+- A: `override_doctype_class["File"] = paris_erp.file_guard.PARISFile`. Its on_trash runs every PARIS File guard (bank_rec, expenses,
+  season_pack, shortage_claim, damaged, obligations, statements, transfer_suggest) BEFORE Frappe's File.on_trash. A refused delete
+  therefore never queues `_delete_file_on_disk`. The Company and Customize Form overrides are kept, and so are the doc_event guards.
+  Frappe 16.60.2 File.on_trash is pinned (SHA-256 + signature). A pure test and a runtime check fail with "re-check FDEL on this Frappe
+  upgrade" if it changes.
+- C: daily check `paris_erp.file_guard.scheduled` (cron 20 6 * * *, the H2 files-check logic). It lists File rows whose bytes are missing,
+  writes 1 owner audit row and queues 1 Pending owner WhatsApp message, once a day per finding, and never touches a file.
+  Owner-only POST endpoints:
+  - `missing_files` (list, logged);
+  - `restore_missing_file` (with his code; copy from the newest file batch, then full backups; must match the row's size and MD5;
+    never overwrites anything at the path; every try logged).
+- Tests first: `tests/paris/test_fdel_fix.py` (17 pure tests + 1 against a Frappe checkout) and `tests/paris/fdelfix_runtime_attacks.py`
+  (suite paris_fdelfix: every guarded kind x every FDEL route, positive controls, access over HTTP, restore).
+  Red paris-features 50209421232 (91df0cb): fdelfix 37 of 47 FAIL.
+- Green on 8d7b815:
+  - paris-features 50214997617: the 8 paris_fdel checks FAIL -> PASS with their code unchanged; fdel 32/32, fdelfix 77/77, h2 35/35,
+    unit PASS. FAIL set = base minus fdel (only t29_runtime_attacks + t29 setup_purchase_order, as in base).
+  - paris-erp 50215000081 success. paris-pos-api 50215002302 success. No base PASS check fails.
+  - Base runs: 50140094899 / 50140094950 / 50140095864.
+- Review: docs/reviews/FDEL_FIX_D124.md.
+
+Left / not tested
+- Independent review and the merge into paris-integ.
+- Not tested in CI: a restore from a REAL batch or full backup into the live site. Covered instead: pure tests on a real sealed batch and
+  a files tar; runtime tests on a fake copy; the real search returning NO_BACKUP_COPY. There is no desk button yet.
+- Open for Michael:
+  1. Branch expense deleted by server code with ignore_on_trash: the expense AND its receipt go together (not refused, not FDEL).
+     Should the guard refuse anyway?
+  2. Should backup grantees (BKP-*) list or restore? Kept: owner only.
+  3. Should the daily check also alert when the Frappe pin breaks?
+  4. Should the list need his code? Kept: no.
+  5. Is 06:20 the right time?
+- `delete_doc("File", ignore_on_trash=True)` and raw SQL leave orphan bytes (nothing lost). Unchanged.
+
 # X28 (branch paris-integ-x28, from paris-integ 07506a9) — campaign code discount dropped by F37's plan (merge defect, money)
 
 Done
