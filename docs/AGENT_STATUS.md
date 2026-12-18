@@ -2182,3 +2182,7 @@ Full record: docs/reviews/BASE_REG.md.
 
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
+
+## UPG-1664 — waiting on the integrator (18 Dec 2026)
+Michael decided: the workflow pins are moved by the integrator, not by Duet. The full list of pins and the order are in docs/reviews/UPG_v16_64.md
+on this branch. Integrator: move the workflow pins here, then hand UPG-1664 back to Duet for the rest (scripts, baseline, File.on_trash re-check, all suites).
