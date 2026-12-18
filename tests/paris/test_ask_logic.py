@@ -18,7 +18,9 @@ def _keys(ans):
 
 
 def test_fixed_question_list():
-    assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin")
+    # D-072 reason (18 Dec 2026): Michael added a tenth question, the sales comparison (today / week / month / year against the one before);
+    # the nine stay as they were, in the same order.
+    assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare")
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)
@@ -129,3 +131,75 @@ def test_no_cost_key_without_cost_input():
 def test_numbers_in():
     assert L.numbers_in("فيه 1,234 قطعة و 12.5% يوم 2026-12-20.") == ["1,234", "12.5", "2026", "12", "20"]
     assert L.text_matches_figures({"text": "عدد 7", "figures": [{"label": "x", "value": "8"}]}) is False
+
+
+# ---------------------------------------------------------------- the tenth question (Michael, 18 Dec 2026): sales against the period before
+import datetime as _dt  # noqa: E402
+
+
+def _d(s):
+    return _dt.date.fromisoformat(s)
+
+
+def test_compare_periods_same_number_of_days_week_from_saturday():
+    p = {x["key"]: x for x in L.compare_periods(_d("2026-12-18"))}        # a Friday
+    # D-072 reason: Michael 19 Dec (queue PAI-1 item 16) adds today against the same weekday last week to this question
+    assert [x["key"] for x in L.compare_periods(_d("2026-12-18"))] == ["day", "wday", "week", "month", "year"]
+    assert p["wday"]["cur"] == (_d("2026-12-18"), _d("2026-12-18")) and p["wday"]["prev"] == (_d("2026-12-11"), _d("2026-12-11"))
+    assert (p["day"]["cur"], p["day"]["prev"]) == ((_d("2026-12-18"), _d("2026-12-18")), (_d("2026-12-17"), _d("2026-12-17")))
+    assert (p["week"]["cur"], p["week"]["prev"]) == ((_d("2026-12-12"), _d("2026-12-18")), (_d("2026-12-05"), _d("2026-12-11")))
+    assert (p["month"]["cur"], p["month"]["prev"]) == ((_d("2026-12-01"), _d("2026-12-18")), (_d("2026-11-01"), _d("2026-11-18")))
+    assert (p["year"]["cur"], p["year"]["prev"]) == ((_d("2026-01-01"), _d("2026-12-18")), (_d("2025-01-01"), _d("2025-12-18")))
+
+
+def test_compare_periods_edges():
+    sat = {x["key"]: x for x in L.compare_periods(_d("2026-12-19"))}       # a Saturday: the week is that one day
+    assert sat["week"]["cur"] == (_d("2026-12-19"), _d("2026-12-19")) and sat["week"]["prev"] == (_d("2026-12-12"), _d("2026-12-12"))
+    m = {x["key"]: x for x in L.compare_periods(_d("2026-03-31"))}
+    assert m["month"]["prev"] == (_d("2026-02-01"), _d("2026-02-28"))        # February has no 29, 30, 31
+    jan = {x["key"]: x for x in L.compare_periods(_d("2027-01-15"))}
+    assert jan["month"]["prev"] == (_d("2026-12-01"), _d("2026-12-15"))
+    leap = {x["key"]: x for x in L.compare_periods(_d("2028-02-29"))}
+    assert leap["year"]["prev"] == (_d("2027-01-01"), _d("2027-02-28"))
+    first = {x["key"]: x for x in L.compare_periods(_d("2027-01-01"))}
+    assert first["day"]["prev"] == (_d("2026-12-31"), _d("2026-12-31"))
+
+
+def test_change_text():
+    assert L.change_text(120, 100) == "+20%"
+    assert L.change_text(75, 100) == "-25%"
+    assert L.change_text(100, 100) == "+0%"
+    assert L.change_text(50, 0) == "جديد"
+    assert L.change_text(0, 0) == "-"
+
+
+def test_sales_compare_answer():
+    totals = {"day": (1200, 1000), "week": (5000, 6000), "month": (20000, 0), "year": (90000, 80000.5)}
+    per = {"WH-A": {"day": (700, 500), "week": (3000, 3000), "month": (12000, 0), "year": (50000, 40000)},
+           "WH-B": {"day": (500, 500), "week": (2000, 3000), "month": (8000, 0), "year": (40000, 40000.5)}}
+    a = L.sales_compare(totals, per, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    assert "1,200 ج.م" in a["text"] and "1,000 ج.م" in a["text"] and "+20%" in a["text"] and "-16.7%" in a["text"]
+    assert {"label": "النهارده", "value": "1,200 ج.م"} in a["figures"]
+    assert {"label": "امبارح", "value": "1,000 ج.م"} in a["figures"]
+    rows = {f["label"]: f["value"] for f in a["figures"]}
+    assert "فرع أ" in rows and "فرع ب" in rows and "+40%" in rows["فرع أ"]
+    assert "جديد" in a["text"]                                  # the month before had no sales
+
+
+def test_sales_compare_one_branch_has_no_branch_lines():
+    a = L.sales_compare({"day": (0, 0), "week": (0, 0), "month": (0, 0), "year": (0, 0)}, {"WH-A": {}}, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    assert not [f for f in a["figures"] if f["label"] in ("فرع أ", "فرع ب")]
+
+
+def test_sales_compare_same_weekday_last_week_and_unique_labels():
+    totals = {"day": (1200, 1000), "wday": (1200, 1500), "week": (5000, 6000), "month": (20000, 18000), "year": (90000, 80000)}
+    per = {"WH-A": {"day": (700, 500), "wday": (700, 700)}, "WH-B": {"day": (500, 500), "wday": (500, 800)}}
+    a = L.sales_compare(totals, per, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    assert {"label": "نفس اليوم الأسبوع اللي فات", "value": "1,500 ج.م"} in a["figures"]
+    assert "1,500 ج.م" in a["text"] and "-20%" in a["text"]
+    labels = [f["label"] for f in a["figures"]]
+    assert len(labels) == len(set(labels))
+    assert "نفس اليوم" in {f["label"]: f["value"] for f in a["figures"]}["فرع ب"]

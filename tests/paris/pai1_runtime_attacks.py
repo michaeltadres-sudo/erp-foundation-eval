@@ -273,6 +273,12 @@ def run():
             want = L.format_money(sales_of(B.profiles_of_branches([wa]), TODAY))
             return {"label": label, "value": want} in a["figures"] and want in a["text"], f"want {want} got {a['figures']}"
         check("owner_sales_branch_a_equals_independent_read", sales_a)
+
+        def compare_a():
+            a = as_user(OWNER, lambda: A.answer("sales_compare", wa))
+            want = L.format_money(sales_of(B.profiles_of_branches([wa]), TODAY))
+            return {"label": "النهارده", "value": want} in a["figures"] and L.text_matches_figures(a), f"want {want} got {a['figures'][:3]}"
+        check("owner_sales_compare_today_branch_a_equals_independent_read", compare_a)
         check("cashflow_ignores_branch", lambda: (as_user(OWNER, lambda: A.answer("cashflow", wa))["title"] == L.question("cashflow")["title"], ""))
 
         # ---------------------------------------------------------------- bad input
@@ -331,6 +337,7 @@ def run():
         mb = as_user(U["mgr_a"], A.branches)
         check("granted_manager_sees_only_branch_a", lambda: ([b["name"] for b in mb] == [wa], str(mb)))
         check("granted_manager_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("sales_today", wb)), "NOT_YOUR_BRANCH"))
+        check("granted_manager_compare_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("sales_compare", wb)), "NOT_YOUR_BRANCH"))
         lab_b = frappe.db.get_value("Warehouse", wb, "warehouse_name") or wb
         lab_a = frappe.db.get_value("Warehouse", wa, "warehouse_name") or wa
 
@@ -343,7 +350,7 @@ def run():
                 blob = a["text"] + json.dumps(a["figures"], ensure_ascii=False)
                 return (lab_b not in blob or lab_b == lab_a), a["text"][:100]
             return inner
-        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder"):
+        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare"):
             check(f"granted_manager_{q}_never_shows_branch_b", scoped(q))
 
         def sales_own():
@@ -358,6 +365,7 @@ def run():
         check("granted_accountant_questions", lambda: (len(as_user(U["acc_g"], A.questions)) == len(L.IDS), ""))
         check("granted_accountant_branches_chain", lambda: (as_user(U["acc_g"], A.branches)[0]["name"] == "", ""))
         check("granted_accountant_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("sales_today"))))
+        check("granted_accountant_compare_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("sales_compare"))))
         check("granted_accountant_margin_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("margin"))))
 
         # ---------------------------------------------------------------- the page by URL (renderer)
@@ -438,7 +446,8 @@ def http_checks(OWNER, U, wa):
         do = so.get(api, params={"question_id": "sales_today", "branch": wa}, timeout=120)
         check("http_owner_answer_200", lambda: (do.status_code == 200 and "ج.م" in do.json()["message"]["text"], f"{do.status_code} {do.text[:160]}"))
         dq = so.get(url + "/api/method/paris_erp.ask.questions", timeout=60)
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 9, dq.status_code))
+        # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 10, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)
