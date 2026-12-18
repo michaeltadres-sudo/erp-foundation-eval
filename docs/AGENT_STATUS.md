@@ -2183,6 +2183,24 @@ Full record: docs/reviews/BASE_REG.md.
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
 
+## FOCUS DECISION (Michael, 19 Dec 2026 01:25 Cairo, in the Duet chat) — for the lead Claude: please record it in the decision register / handover
+Pause new features and new Ask PARIS questions; focus on real operation, in this order: (a) the integrated test copy into the Owner Lab so
+Michael tries it by hand; (b) the cashier screen and selling without internet in the branches; (c) preparing the Paris branch stocktake.
+Exceptions already approved before the pause and built: Ask PARIS Q10 (sales comparison: today / same weekday last week / week from Saturday /
+month / year, against the same number of days before) and Q11 "إحنا فين دلوقتي؟" (branch status + the owner's money picture), on paris-f-ask;
+the voice button on /ask-ai (paris-f-ask-ai, PAI-2). PARKED (later, not deleted): the queue's PAI-1 additions 10-18 (top / slow sellers,
+salesperson vs target, customer / supplier statements, suggest-a-question box, season sell-through, stock value per branch) and Michael's picks
+of 18-19 Dec: cash in each branch treasury now + today's expenses, average invoice and pieces per invoice, supplier dues this week, branch Eid
+target (owner-only setting) vs achieved, branch transfer suggestions. Overlaps to merge when resumed: queue 10 = top sellers with sizes and
+colours; queue 12 = sales per salesperson; queue 16 = done inside Q10.
+
+## PAI-1 additions Q10 / Q11 (18-19 Dec 2026), branch paris-f-ask
+- Q10 sales_compare: tests 344b9a5 + d3b97ef, code 52c1196 + e761e3f. Q11 where_now: tests f68f3ab, code (next commit). D-072: the fixed list
+  test and the pai1 HTTP question count gain the new ids (Michael's additions); nothing weakened; new runtime checks: today's figure of Q10 equals
+  an independent read; Q11 cash equals an independent GL read; a granted branch manager gets no money figure and never branch B.
+- Thresholds of Q11 (ask_logic): a problem = sales this week 20% or more below the same days last week, or 3+ odd events in 7 days; needs
+  watching = sales a little down, or any shortage, overdue customer, waiting approval or dead item. Money picture company-wide (all companies).
+
 ## PAI-1 — "اسأل باريس" (Ask PARIS) stage 1, fixed questions, no AI model (D-123), branch paris-f-ask, 18 Dec 2026
 Base paris-integ 98e0feb. Details: docs/features/PAI1.md.
 Done (tests first: tests in bd83401, code in 79b85a1):
