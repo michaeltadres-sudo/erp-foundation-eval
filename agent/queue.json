@@ -2250,6 +2250,18 @@
    "phase": 1,
    "ci": [],
    "task": "Low hardening from Claude's review (RINT_17DEC addendum): in file_guard._full_backup_files extract only regular files (tarfile filter='data' or skip non-regular members) - a link or device member is refused; test with a crafted tar holding a symlink and a device member. Tests first, D-072."
+  },
+  {
+   "id": "GEM-1",
+   "branch": "paris-integ-gem1",
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Prove or disprove by runtime tests 3 points from Gemini's review of FDEL-FIX (18 Dec; Claude triage: G3 _candidates skip = intended, G5 pinned source = intended, step-up fail-open = global D-066 policy, not new). G1: restore_missing_file.refuse() and _gate() call frappe.db.commit() before throwing - test: server code makes a pending write, then calls restore_missing_file and is refused; is the earlier write committed? If yes, switch to audit_log.defer (the refusal row survives a rollback) and keep a test that the refusal row still exists. G2: PARISFile.on_trash runs the paris_erp File guards and doc_events run them again - test that an ALLOWED delete of an unprotected file leaves exactly one of each audit/side-effect row (no doubles). G4: a NON-protected File row sharing the same file_url with a protected row is deleted - are the protected row's bytes kept? (Frappe 16.60.2 _delete_file_on_disk behaviour). Each: a test with a positive control; fix only what is proven, never weaken a check (D-072). Independent review by Claude."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
