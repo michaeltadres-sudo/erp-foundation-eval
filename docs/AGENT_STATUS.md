@@ -2183,6 +2183,16 @@ Full record: docs/reviews/BASE_REG.md.
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
 
+## PAI-2 — "اسأل باريس" with the free Gemini API (D-126), branch paris-f-ask-ai (base paris-f-ask 16c81a3), 18 Dec 2026
+Details: docs/features/PAI2.md. Own branch so PAI-1 can be reviewed and merged first; merge PAI-1, then this.
+Done (tests first 2072068 + cbfc883, code d3c0a5b): `ask_ai.py`, `ask_ai_logic.py`, `public/html/ask_ai.html` (/ask-ai), PARIS Settings
+`ask_ai_enabled` (off, permission level 1, owner-only to switch on), hooks (page + settings validate / on_update), one button on /ask.
+Key and model only in the site config (`paris_gemini_api_key`, `paris_gemini_model`). Local: pure suite 2609 passed / 1 skipped, audit_static all
+PASS, ruff clean. Old tests: none changed.
+Left: CI (paris-features with suite paris_pai2, paris-erp, paris-pos-api), independent review (D-093), then a real key on the lab site by Michael
+(Google AI Studio, free) to try it by hand.
+Not tested: a real Gemini call, a real phone, answers in real Arabic from a real model, a daily cap per person (none yet).
+
 ## PAI-1 — "اسأل باريس" (Ask PARIS) stage 1, fixed questions, no AI model (D-123), branch paris-f-ask, 18 Dec 2026
 Base paris-integ 98e0feb. Details: docs/features/PAI1.md.
 Done (tests first: tests in bd83401, code in 79b85a1):
