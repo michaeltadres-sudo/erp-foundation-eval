@@ -185,6 +185,17 @@ def card_has_code(doc):
     return cstr(_cv(doc, "type")) == "Custom"
 
 
+def template_has_jinja(doc):
+    """WP6E (T01): an Email Template / Address Template / Terms and Conditions whose new or stored text carries Jinja. The stored text counts too, so removing
+    the code of a template, or deleting it, is still a change of code."""
+    from paris_erp import template_guard_logic as TL
+
+    fields = TL.JINJA_FIELDS.get(doc.doctype, ())
+    new = {f: doc.get(f) for f in fields}
+    stored = {} if doc.is_new() else (owner_guard.stored_row(doc.doctype, doc.name) or {})
+    return TL.template_has_jinja(doc.doctype, new, {f: stored.get(f) for f in fields})
+
+
 def code_bearing(doc):
     """D-057 NF-3: the document carries code / HTML run in a browser (access_registry.CODE_BEARING)."""
     if doc is None or doc.doctype not in REG.CODE_BEARING:
