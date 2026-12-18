@@ -733,6 +733,21 @@ def before_submit_purchase_order(doc, method=None):
     if not mark:
         return
     PR.require(APPROVE_ACTION, APPROVE_DEFAULTS, _("Approving a PARIS suggested purchase order"), reference=("Purchase Order", doc.name))
+    # T29b (RF29 t1, D-032 (4)): four eyes. The person who made the draft (its owner, the approvals inbox's "who asked") does not approve it,
+    # even with the owner's APO-APPROVE grant; the owner approves every draft, his own included (as expenses.approve). The scheduler's drafts
+    # are made by Administrator, so any granted person may approve them. Kept stricter until Michael decides otherwise (open question in T29b).
+    from paris_erp.owner import is_owner, owner_account, same_user
+
+    user = frappe.session.user
+    owner_view = bool(is_owner(user)) or (user == "Administrator" and not owner_account())
+    creator = frappe.db.get_value("Purchase Order", doc.name, "owner") if not doc.is_new() else None      # the stored creator, not the form's
+    if not owner_view and (same_user(doc.owner, user) or same_user(creator, user)):
+        from paris_erp import audit_log
+
+        audit_log.defer("permission_refused", "Purchase Order", doc.name, reason="FOUR_EYES",
+                        details={"action": APPROVE_ACTION, "user": user, "rule": "the creator of a PARIS draft does not approve it"})
+        frappe.throw(_("[FOUR_EYES] The person who made a PARIS purchase order draft does not approve it: another person or the owner must."),
+                     frappe.PermissionError, title=_("PARIS permissions"))
     from paris_erp import audit_log
 
     audit_log.log(APPROVED_EVENT, "Purchase Order", doc.name, reason=mark, details={"supplier": doc.supplier, "mark": mark,

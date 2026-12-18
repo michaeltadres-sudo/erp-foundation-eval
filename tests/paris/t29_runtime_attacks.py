@@ -423,6 +423,77 @@ def four_eyes(key, C):
                                                         f"{_short(r2)[:160]} state={state(name)}"))
 
 
+# ================================================================ T29b: why the purchase-order setup failed on the merged site, proven
+def _plain_po(sup, item, wh):
+    today = frappe.utils.nowdate()
+    po = frappe.get_doc({"doctype": "Purchase Order", "supplier": sup, "company": COMPANY, "transaction_date": today, "schedule_date": today,
+                         "set_warehouse": wh, "items": [{"item_code": item, "qty": 1, "rate": 40, "warehouse": wh, "schedule_date": today, "uom": "Nos",
+                                                         "stock_uom": "Nos", "conversion_factor": 1}]})
+    po.flags.ignore_permissions = True          # as the feature's own draft: only a rule that ignores this flag can refuse
+    return po
+
+
+def _try_po(user, sup, item, wh):
+    """Insert a plain (unmarked) draft PO as `user`, then roll it back. Answers (exception or None, its frames as (file, function))."""
+    import traceback
+
+    def go():
+        try:
+            _plain_po(sup, item, wh).insert()
+            return None, []
+        except Exception as e:  # noqa: BLE001
+            return e, [(f.filename, f.name) for f in traceback.extract_tb(e.__traceback__)]
+    try:
+        return as_user(user, go)
+    finally:
+        frappe.db.rollback()
+
+
+def item_rights(C):
+    """The office buyer reads Item (ERPNext: through Purchase User) and never creates one (Item create is ERPNext's Item Manager's; D-057 RA-15
+    gives buyers only the level-2 cost read). The refusal seen on the merged site is ERPNext's own Item read check, not a PARIS hook."""
+    sup = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST T29b supplier {TAG}", "supplier_group": first("Supplier Group", {"is_group": 0})})
+    sup.insert(ignore_permissions=True)
+    item = make_item("ROUTE", is_purchase_item=1)
+    pm_only = make_user("pmonly", ["Purchase Manager", "Accounts Manager"])       # the T29 fixture's old buyer: no Purchase User
+    fresh()
+    b1 = C.b1
+    check("t29b_item_read_rights_positive_control", lambda: (
+        frappe.has_permission("Item", "read", user=b1) and not frappe.has_permission("Item", "read", user=pm_only),
+        f"buyer read={frappe.has_permission('Item', 'read', user=b1)} pm_only read={frappe.has_permission('Item', 'read', user=pm_only)}"))
+    e, frames = _try_po(pm_only, sup.name, item, C.wa)
+    names = [f"{pathlib_tail(fn)}:{fun}" for fn, fun in frames]
+    check("t29b_po_without_item_read_refused_by_erpnext", lambda: (isinstance(e, frappe.PermissionError) and "Item" in (str(e) + _err(e)),
+                                                                  _err(e) if e else "not refused"))
+    check("t29b_refusal_is_erpnext_get_item_details_not_a_paris_hook", lambda: (
+        e is not None and any(fn.endswith("get_item_details.py") and fun == "_get_item_details" for fn, fun in frames)
+        and not any("paris_erp" in fn for fn, _f in frames), " < ".join(names[-6:])))
+    e2, _fr = _try_po(b1, sup.name, item, C.wa)
+    check("t29b_buyer_with_purchase_user_makes_the_same_po_positive_control", lambda: (e2 is None, _err(e2) if e2 else "inserted (rolled back)"))
+    check("t29b_buyer_has_no_item_create_right", lambda: (not frappe.has_permission("Item", "create", user=b1), ""))
+    # over real HTTP: the buyer cannot create an Item; an Item Manager can (positive control: the request itself is a valid Item)
+    imgr = make_user("itemmgr", ["Item Manager"])
+    fresh()
+    group = first("Item Group", {"is_group": 0})
+
+    def new_item(W, key):
+        code = f"TEST-T29B-{key}-{TAG}"
+        r = W.s.post(BASE + "/api/resource/Item", json={"item_code": code, "item_name": code, "item_group": group, "stock_uom": "Nos",
+                                                       "is_stock_item": 1}, timeout=120)
+        fresh()
+        return r, code
+    rb, cb = new_item(C.pairs["buyers"][2], "BUYER")
+    check("t29b_buyer_cannot_create_an_item_over_http", lambda: (rb.status_code == 403 and not frappe.db.exists("Item", cb), _short(rb)[:200]))
+    Wm = Web(imgr)
+    rm, cm = new_item(Wm, "IMGR")
+    check("t29b_item_manager_may_create_an_item_over_http_positive_control", lambda: (Wm.login == 200 and rm.status_code == 200
+                                                                                      and bool(frappe.db.exists("Item", cm)), _short(rm)[:200]))
+
+
+def pathlib_tail(fn):
+    return "/".join(str(fn).split("/")[-2:])
+
+
 # ================================================================ the run
 def run():
     global BASE
@@ -445,7 +516,12 @@ def run():
     # the three pairs of delegates (PAIR above): each pair the same roles and the same grants
     C.d1, C.d2 = make_user("own", ["PARIS Branch Manager"]), make_user("other", ["PARIS Branch Manager"])
     C.a1, C.a2 = make_user("accown", ["System Manager", "Accounts Manager"]), make_user("accother", ["System Manager", "Accounts Manager"])
-    C.b1, C.b2 = make_user("buyown", ["Purchase Manager", "Accounts Manager"]), make_user("buyother", ["Purchase Manager", "Accounts Manager"])
+    # T29b (D-072 reason): the buyers also hold Purchase User. ERPNext's own PO validation reads every line's Item as the person saving
+    # (erpnext.stock.get_item_details._get_item_details: item.check_permission("read"), even with ignore_permissions), and ERPNext gives Item read to
+    # Purchase User, never to Purchase Manager or Accounts Manager alone; an office buyer is Purchase Manager + Purchase User (as F22's buyer). Both
+    # buyers get the same roles, so the four-eyes claim is unchanged; t29b_* below prove the route and that a buyer still cannot create an Item.
+    C.b1, C.b2 = (make_user("buyown", ["Purchase Manager", "Purchase User", "Accounts Manager"]),
+                  make_user("buyother", ["Purchase Manager", "Purchase User", "Accounts Manager"]))
     C.pa = make_profile("A", C.wa, [C.d1, C.d2], C.cust, C.cash)
     fresh()
     C.owner = OW.owner_account() or "Administrator"
@@ -471,6 +547,11 @@ def run():
         r, msg = W1.inbox()
         check(f"http_{pair}_are_granted_viewers_positive_control", lambda r=r, msg=msg: (r.status_code == 200 and msg.get("viewer") == "granted",
                                                                                           _short(r)[:160]))
+    try:
+        item_rights(C)
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("script_completed_t29b_item_rights", False, _err(e))
     for key in SOURCES:
         try:
             four_eyes(key, C)
