@@ -2182,3 +2182,24 @@ Full record: docs/reviews/BASE_REG.md.
 
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
+
+## PAI-1 — "اسأل باريس" (Ask PARIS) stage 1, fixed questions, no AI model (D-123), branch paris-f-ask, 18 Dec 2026
+Base paris-integ 98e0feb. Details: docs/features/PAI1.md.
+Done (tests first: tests in bd83401, code in 79b85a1):
+- `paris_erp/ask.py` (gate ASK-VIEW, default nobody but the owner; three GET-only methods `questions`, `branches`, `answer`; page `/ask` by
+  `page_renderer`), `ask_logic.py` (pure: nine fixed questions and their Arabic sentences), `public/html/ask.html` (phone page), one line in hooks.py.
+- Each answer is read from the feature's own read function as the person who asked (T3, F22, F7, F33, F19, F26, F15, F29, F24): every feature keeps its gate.
+- Page served by `page_renderer` (like F26) and not by `www/` files as docs/JULES_TASK_01.md proposed: server-side refusal before any HTML and a CSP with
+  a per-request nonce. If Jules's `www/ask` files ever arrive they clash on the address and on `tests/paris/test_ask_page.py` (same name).
+- Tests: `tests/paris/test_ask_logic.py` (13) and `tests/paris/test_ask_page.py` (9), pure; runtime suite `paris_pai1` (`tests/paris/pai1_runtime_attacks.py`).
+  Old tests: none changed.
+- CI on 79b85a1: paris-features 50364389746: unit 2574 passed / 1 skipped, **pai1 95/95 PASS** (HTTP checks included), every other suite green except
+  h2 (2 FAIL, see below); paris-erp 50364452502 and paris-pos-api 50364456786 green. paris-audit dispatched on the same commit.
+Left / open:
+- h2 `files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them` FAILs here ('FAIL', 206, 'PASS'), green on paris-integ 98e0feb:
+  `binlog.files_check` keeps only the first 200 names in `bad` while the site now has 206 missing files, so the test's own file is not in the list.
+  A test-size limit of the H2 suite, not touched by PAI-1 (no file, no File row). Not changed here: for the H2 owner / integrator (check `count` or
+  look the name up without the 200 cap).
+- Independent review (D-093).
+- PAI-2 (AI model): not started, needs Michael's cost approval.
+Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).

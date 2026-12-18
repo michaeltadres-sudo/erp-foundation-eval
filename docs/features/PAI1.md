@@ -1,0 +1,86 @@
+# PAI-1 — "اسأل باريس" (Ask PARIS), stage 1: fixed questions, no AI model (D-123)
+
+Test build on fake data (TEST repo, paris-features CI). Branch `paris-f-ask`, base `paris-integ` (98e0feb). Code:
+`apps/paris_erp/paris_erp/ask.py` (Frappe side: gate, three GET methods, the page), `ask_logic.py` (pure: the nine questions and the
+Arabic sentences), `public/html/ask.html` (the phone page), one line appended to `hooks.py` (`page_renderer`). No ERPNext / Frappe core change,
+no new doctype, no new setting, no AI model and no outside call (PAI-2, the model, stays pending: it needs Michael's cost approval).
+
+## What it does
+
+A phone page **/ask** with nine fixed questions as big buttons. A tap shows one card: a short Arabic answer, its figures, **آخر تحديث** and,
+when the feature has a full screen, **افتح التقرير**. There is no free text box. Every answer is read from the feature's own read function,
+called **as the person who asked** (no elevation), so each feature keeps its own rules on top of the Ask PARIS gate.
+
+| # | Question (Arabic) | Source (feature, function) | Branch picker |
+|---|---|---|---|
+| 1 | مبيعات النهارده | T3 daily report `get_daily_report` (net = sales minus returns) | yes |
+| 2 | النواقص واقتراحات الشراء | F22 auto purchase suggestions `get_suggestions` (cost only for a cost reader) | yes |
+| 3 | العملاء المتأخرين في الدفع | F7 overdue receivables `overdue_list` | yes |
+| 4 | ترتيب الفروع الشهر ده | F33 branch ranking `get_ranking` | yes |
+| 5 | البضاعة الراكدة | F19 dead stock `get_alerts` (value only for a cost reader) | yes |
+| 6 | توقع الكاش ٣٠ يوم | F26 cash forecast `get_forecast` (company-wide only) | no |
+| 7 | الحاجات الغريبة (آخر ٧ أيام) | F15 anomalies `anomaly_list(7 days)`: counts per kind and branch, never the person's name | yes |
+| 8 | الموافقات المستنية | F29 approvals inbox `inbox` | yes |
+| 9 | هامش الربح الأسبوع ده | F24 margin `get_margin(week)` | yes |
+
+A question whose feature is not installed answers **[NOT_AVAILABLE]**. Every number in the sentence is one of the card's figures (checked by
+`ask_logic.text_matches_figures` in the tests); the page writes the server's text as is and computes nothing.
+
+## Who may ask (D-097, action ASK-VIEW, default nobody)
+
+- The owner: always, every branch.
+- Anyone else only with an owner's rule **ASK-VIEW = Grant** (whole chain, or per branch for a branch manager). **Ask** refuses with
+  [ASK_OWNER] (logged, the owner alerted); **Block** or no rule refuses with [NOT_ALLOWED].
+- Fixed out, no rule opens it: Guest; Administrator and a non-accountant System Manager once an owner is designated (D-036, [COMPANY_FIGURES]);
+  a cashier; a manager selling in his own open shift (blind count, [BLIND_COUNT]); an impersonation session of the owner (it is not the owner).
+- A granted person still meets each feature's own gate: e.g. a branch manager granted Ask PARIS still cannot see margin or the cash forecast;
+  an accountant granted Ask PARIS still cannot see the daily report unless the owner granted that report too. Such an answer is refused
+  ([NOT_ALLOWED], the feature's own refusal is logged by the feature).
+- A branch manager sees only the branches the rule grants: the picker lists only them, any other branch is refused [NOT_YOUR_BRANCH]
+  (exact match against the server's own list), and "all my branches" is cut to the granted ones.
+- Every refusal by Ask PARIS itself writes one PARIS Audit Log row (`access_refused`, rule ASK-VIEW); the error text carries no figure.
+
+## The page
+
+- Served by a `page_renderer` class (`ask.AskPage`), like the cash forecast page (F26), and **not** by `www/` files as docs/JULES_TASK_01.md
+  proposed. Reason: the renderer refuses on the server before any HTML (403 for a person without Ask PARIS, 302 to `/login?redirect-to=/ask`
+  for Guest) and sends a strict Content Security Policy with a per-request nonce (no inline code without it, no outside resource,
+  `frame-ancestors 'none'`), `no-store`, `X-Frame-Options DENY`, `nosniff`. The page holds no figure.
+- If Jules's `www/ask` files are ever merged as well, they would clash with this page (same address) and with `tests/paris/test_ask_page.py`
+  (same file name): drop them or rename the test.
+- Arabic, right to left, 360px wide, buttons at least 44px, system fonts, a **رجوع** button, text written with `textContent` only, no
+  storage on the phone, three GET calls only (`questions`, `branches`, `answer`), same-origin and `no-store`.
+- Errors: 403 shows **مش مسموح لك تشوف ده**; anything else **حصلت مشكلة، جرّب تاني**; the server's own message is never shown.
+- **افتح التقرير** shows only for a same-site link (starts with `/`, not `//`, no backslash).
+
+## How Michael uses it from his phone
+
+1. Sign in on the phone browser, then open `/ask` on the site (it can be added to the home screen from the browser menu).
+2. Tap a question. For questions per branch, pick **كل الفروع** or one branch.
+3. Read the card; **افتح التقرير** opens the full screen of that feature; **رجوع** goes back.
+4. To let a manager or an accountant use it: add a rule in **PARIS Permission Rule** with action `ASK-VIEW`, decision Grant (a branch
+   for a branch manager). The person also needs the rule of each feature he should see.
+
+## Tests
+
+- `tests/paris/test_ask_logic.py` (13, pure): the question list, money format, each answer builder, the anomaly answer never names a person,
+  no cost figure without cost input, every number in the text is a figure.
+- `tests/paris/test_ask_page.py` (9, pure): files and hook present, RTL phone page, no outside resource, nonce on script and style, no
+  innerHTML / eval / storage, only the three GET methods, error words, same-site link check, `ask.py` whitelists exactly three GET-only
+  methods with no `allow_guest`, `ignore_permissions`, insert, save or `set_user`.
+- `tests/paris/pai1_runtime_attacks.py` (suite `paris_pai1`, real site): the three methods GET-only and the helpers not callable by URL; a
+  real sale through the cashier API; the owner gets all nine answers (shape, link, numbers match figures) and the sales figure of branch A
+  equals an independent read; answers write nothing (13 doctypes counted); bad input (unknown question, list / dict, missing, unknown or
+  wrong-case branch); refusals for a user with no role, an accountant and a branch manager with no rule, a cashier, a System Manager,
+  Administrator (D-036), Guest and an impersonation session; the refusal is logged and carries no figure; a Grant rule does not open it to
+  a blind manager, a cashier or a System Manager; an Ask rule gives [ASK_OWNER]; a branch manager granted branch A only never sees branch B
+  in any answer and is still refused margin and the cash forecast; an accountant granted Ask PARIS still meets the daily report and margin
+  gates; the page (owner 200 with CSP nonce and no figure, refused users 403, Guest 302, other paths not handled); HTTP checks when a
+  web server is reachable from the console.
+
+## Not done / not tested
+
+- PAI-2 (an AI model answering free questions): not started, needs Michael's cost approval.
+- Screenshots: none (no browser in this run).
+- A real phone and a real network; real data volumes (each answer runs the feature's full read; the slowest is dead stock).
+- The "افتح التقرير" links point at desk pages that exist on the integrated build; on a build without a feature its link would 404.
