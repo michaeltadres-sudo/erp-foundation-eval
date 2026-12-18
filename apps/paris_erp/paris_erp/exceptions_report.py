@@ -7,12 +7,15 @@ action itself (rows nobody can change or delete):
   limit_change           a PARIS limit changed (POS Profile caps and discount caps, PARIS Settings shift limit and gift
                          card maximum), with the values before and after
   exceptional_discount   a sale with a discount above the cashier cap (allowed by the manager cap)
+  backoffice_discount    F37b (D-120): a discount on a Sales Invoice made outside the cashier screen (desk, REST, wholesale), and the
+                         refused attempts (backoffice_discount_refused)
   refund_mode_override   a refund paid in another way than the sale was paid (approved)
   return_approval        a manager's or the owner's decision on a return approval
   return_approval_used   an approved return executed (by another person than the approver)
   cross_branch_approval  a manager acting for another branch with a PARIS Branch Authority
   authority_change       a PARIS Branch Authority granted, changed, enabled or disabled
   figures_grant          a user allowed (or no longer allowed) to see his branch's sales figures (D-034), by the owner only
+  stock_chain_grant      chain-wide stock (read of every branch's stock documents) granted / changed / revoked for a person, by the owner only (D-075 part 2)
   cash_limit_approval    a cash move above the limits approved or rejected
 Each row: employee, branch, transaction, action, value before and after, reason, timestamp.
 
@@ -33,12 +36,18 @@ LABELS = {
     "pos_exception": "POS exception outside the cashier screen",
     "limit_change": "Limit changed",
     "exceptional_discount": "Discount above the cashier cap",
+    "backoffice_discount": "Discount on an invoice made outside the cashier screen (F37b)",
+    "backoffice_discount_refused": "Refused discount on an invoice made outside the cashier screen (F37b)",
     "refund_mode_override": "Refund paid another way than the sale",
     "return_approval": "Return approval decided",
     "return_approval_used": "Approved return executed",
     "cross_branch_approval": "Action for another branch (branch authority)",
     "authority_change": "Branch authority granted / changed",
+    "stock_receipt_difference": "Inter-branch transfer received with a quantity difference (D-075)",
+    "transfer_suggestion_approved": "Transfer suggestion approved: draft transfer made (F18, D-084)",
+    "transfer_suggestion_draft_deleted": "Draft transfer of an approved suggestion deleted (F18, D-084)",
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
+    "stock_chain_grant": "CHAIN-WIDE STOCK granted / revoked for a person (D-075)",
     "cash_limit_approval": "Cash move above the limit decided",
     "control_change_refused": "Refused attempt to change a limit or control",
     "gift_card_cancel": "Gift card issue / top-up cancelled",
@@ -65,8 +74,12 @@ LABELS = {
     "emergency_approver": "Emergency approver changed",
     "config_drift": "PROTECTION CHANGED OUTSIDE THE APPLICATION",
     "integrity_restored": "PARIS protection found changed and restored",
+    "backup_download": "A backup file was downloaded",
+    "backup_restore": "A point-in-time restore was requested (B3: into a NEW site)",
+    "backup_alert": "BACKUP problem (failed, late, drill failed or settings change refused)",
 }
-URGENT = ("config_drift", "emergency_requested", "emergency_approved", "integrity_restored", "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
+URGENT = ("stock_chain_grant", "backup_alert", "config_drift", "emergency_requested", "emergency_approved", "integrity_restored",
+          "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
 
 
 def is_reader(user=None):
@@ -164,6 +177,22 @@ def mutual_for(day, rows):
     return mutual_approvals(rows, collect_range(add_days(d, -(window - 1)), d), window), window
 
 
+def chain_stock_warning():
+    """D-075 part 2: every daily report names who holds chain-wide stock now (None when nobody does). Rows whose seal or user no longer holds are named too: they open nothing."""
+    from paris_erp.capabilities import has_capability
+
+    if not frappe.db.table_exists("PARIS Stock Chain Grant"):
+        return None
+    users = frappe.get_all("PARIS Stock Chain Grant", pluck="name", order_by="name", limit_page_length=200)
+    active = [u for u in users if has_capability(u, "STK-CHAIN")]
+    return ("CHAIN-WIDE STOCK is granted to: " + ", ".join(active) + ". It lets them read the stock documents of every branch and, by default (D-084, F18), approve transfer suggestions into DRAFT transfers; the sending branch's keeper still submits and the receiving branch confirms (D-075). It never lets them submit stock or see cost. Revoke it in PARIS Stock Chain Grant, or block TRS-APPROVE for a person (PARIS Permission Rule).") if active else None
+
+
+def _warnings(setup):
+    chain = chain_stock_warning()
+    return [w for w in (setup, chain) if w]
+
+
 def setup_mode_warning():
     """Review 8 R8-4: a warning for every day the setup load mode is on (None when it is off)."""
     from paris_erp.limits import setup_load_expired
@@ -189,7 +218,20 @@ def daily_exceptions(day: str | None = None):
     return {"day": str(d), "count": len(rows), "rows": rows, "mutual_approvals": mutual, "mutual_window_days": window,
             "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
             "setup_load_mode_expires": str(frappe.db.get_single_value("PARIS Settings", "setup_load_mode_expires") or "") or None,
-            "warnings": [warning] if warning else []}
+            "warnings": _warnings(warning),
+            "anomalies": _anomalies(d)}
+
+
+def _anomalies(d):
+    """F15: the anomalies found that day, counts per rule, for the owner alone (a non-owner System Manager reads this report too, D-036).
+    Not written into the stored digest, which other readers can open."""
+    try:
+        from paris_erp import anomaly
+
+        return anomaly.owner_counts(d)
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title="paris_erp anomalies in the daily report")
+        return None
 
 
 def _write_digest(d):
@@ -199,7 +241,7 @@ def _write_digest(d):
     values = {"rows": json.dumps(rows, default=str, ensure_ascii=False, indent=1), "row_count": len(rows),
               "mutual_approvals": json.dumps(mutual, default=str, ensure_ascii=False, indent=1), "mutual_count": len(mutual),
               "mutual_window_days": window, "setup_load_mode": cint(frappe.db.get_single_value("PARIS Settings", "setup_load_mode")),
-              "warnings": warning, "generated_on": now_datetime(), "generated_by": frappe.session.user}
+              "warnings": "\n".join(_warnings(warning)) or None, "generated_on": now_datetime(), "generated_by": frappe.session.user}
     name = frappe.db.get_value(DIGEST, {"day": d}, "name", for_update=True)
     doc = frappe.get_doc(DIGEST, name) if name else frappe.get_doc(dict(values, doctype=DIGEST, day=d))
     doc.update(values)

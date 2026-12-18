@@ -1,0 +1,128 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-16 12:00:00.000000",
+ "description": "F37b (D-120): the owner's discount caps on Sales Invoices made outside the cashier screen (desk, back office, wholesale), per person or per role. A person's row beats his roles' rows; several roles add up to the most generous. No row = no discount without an approval. Only the designated owner account writes these rows; every change is logged. | حدود الخصم في الفواتير خارج شاشة الكاشير لكل شخص أو دور.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "applies_to",
+  "user",
+  "role",
+  "line_pct",
+  "inv_pct",
+  "line_amt",
+  "inv_amt",
+  "reason",
+  "set_by",
+  "set_on",
+  "user_creation"
+ ],
+ "fields": [
+  {
+   "fieldname": "applies_to",
+   "fieldtype": "Select",
+   "label": "Applies to (ينطبق على)",
+   "options": "Person\nRole",
+   "default": "Person",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Person (الشخص)",
+   "options": "User",
+   "depends_on": "eval:doc.applies_to=='Person'",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role (الدور)",
+   "options": "Role",
+   "depends_on": "eval:doc.applies_to=='Role'",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "line_pct",
+   "fieldtype": "Percent",
+   "label": "Max discount per item % (حد خصم الصنف %)",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "inv_pct",
+   "fieldtype": "Percent",
+   "label": "Max discount per invoice % (حد خصم الفاتورة %)",
+   "description": "Empty or 0: the same as per item."
+  },
+  {
+   "fieldname": "line_amt",
+   "fieldtype": "Currency",
+   "label": "Max discount amount per item (حد مبلغ خصم الصنف)",
+   "description": "Empty or 0: no amount limit (the percentage still holds)."
+  },
+  {
+   "fieldname": "inv_amt",
+   "fieldtype": "Currency",
+   "label": "Max discount amount per invoice (حد مبلغ خصم الفاتورة)",
+   "description": "Empty or 0: no amount limit (the percentage still holds)."
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason (السبب)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "set_by",
+   "fieldtype": "Link",
+   "label": "Set by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "set_on",
+   "fieldtype": "Datetime",
+   "label": "Set on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "user_creation",
+   "fieldtype": "Datetime",
+   "label": "User record created",
+   "read_only": 1,
+   "description": "Set by the server: a person's cap counts only for the user record it was made for."
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Discount Cap",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "title_field": "user"
+}

@@ -1,0 +1,165 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-11 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Anomaly",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "is_submittable": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "title_field": "rule_label",
+ "description": "F15 (D-083) الحاجات الغريبة: rows written by the daily anomaly run only; nobody writes, changes or deletes them. A branch manager sees his branch only, never an item about himself; cost items only for who sees cost.",
+ "field_order": [
+  "rule",
+  "rule_label",
+  "day",
+  "branch",
+  "actor",
+  "cost_rule",
+  "evidence",
+  "documents",
+  "figures",
+  "anomaly_key",
+  "people"
+ ],
+ "fields": [
+  {
+   "fieldname": "rule",
+   "fieldtype": "Data",
+   "label": "Rule",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "rule_label",
+   "fieldtype": "Data",
+   "label": "What",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "day",
+   "fieldtype": "Date",
+   "label": "Found on",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "actor",
+   "fieldtype": "Link",
+   "label": "Who",
+   "options": "User",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost_rule",
+   "fieldtype": "Check",
+   "label": "Reveals cost",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "evidence",
+   "fieldtype": "Small Text",
+   "label": "Evidence",
+   "read_only": 1
+  },
+  {
+   "fieldname": "documents",
+   "fieldtype": "Code",
+   "label": "Documents",
+   "read_only": 1
+  },
+  {
+   "fieldname": "figures",
+   "fieldtype": "Small Text",
+   "label": "Figures",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "people",
+   "fieldtype": "Table",
+   "label": "People",
+   "options": "PARIS Anomaly Person",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "permlevel": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "permlevel": 1
+  }
+ ],
+ "track_changes": 0,
+ "in_create": 1,
+ "read_only": 1
+}

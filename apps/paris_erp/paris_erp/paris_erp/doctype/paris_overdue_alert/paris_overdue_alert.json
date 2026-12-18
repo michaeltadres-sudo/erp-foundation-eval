@@ -1,0 +1,172 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "F7 (D-082): one row per customer and branch each time the overdue alert for that customer is due (owner's schedule: weekly, monthly or every N days; per-customer override). Written by the scheduled job only (paris_erp/overdue.py); read by the owner, the accountants and the branch manager of that branch (his own branches only); a cashier reads none. Nobody edits, deletes or exports a row.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "run_date",
+  "customer",
+  "customer_name",
+  "branch",
+  "column_break_1",
+  "overdue_amount",
+  "invoice_count",
+  "max_days_overdue",
+  "last_payment_date",
+  "aging_section",
+  "b_1_30",
+  "b_31_60",
+  "b_61_90",
+  "b_90_plus",
+  "invoices_section",
+  "invoices"
+ ],
+ "fields": [
+  {
+   "fieldname": "run_date",
+   "fieldtype": "Date",
+   "label": "Run date",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "read_only": 1,
+   "options": "Customer",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "read_only": 1,
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The warehouse of the POS Profile the invoices were sold in; empty for wholesale invoices without a POS Profile (seen chain-wide only)."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "overdue_amount",
+   "fieldtype": "Currency",
+   "label": "Overdue amount",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "invoice_count",
+   "fieldtype": "Int",
+   "label": "Overdue invoices",
+   "read_only": 1
+  },
+  {
+   "fieldname": "max_days_overdue",
+   "fieldtype": "Int",
+   "label": "Most days overdue",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_payment_date",
+   "fieldtype": "Date",
+   "label": "Last payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "aging_section",
+   "fieldtype": "Section Break",
+   "label": "Aging"
+  },
+  {
+   "fieldname": "b_1_30",
+   "fieldtype": "Currency",
+   "label": "1-30 days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "b_31_60",
+   "fieldtype": "Currency",
+   "label": "31-60 days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "b_61_90",
+   "fieldtype": "Currency",
+   "label": "61-90 days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "b_90_plus",
+   "fieldtype": "Currency",
+   "label": "Over 90 days",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoices_section",
+   "fieldtype": "Section Break",
+   "label": "Invoices"
+  },
+  {
+   "fieldname": "invoices",
+   "fieldtype": "Code",
+   "label": "Invoices (oldest first)",
+   "read_only": 1,
+   "options": "JSON"
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Overdue Alert",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "run_date",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "customer_name",
+ "in_create": 1,
+ "read_only": 1
+}

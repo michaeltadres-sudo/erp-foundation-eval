@@ -38,8 +38,19 @@ def _refuse_roles(user, extra):
 LISTED_ALLOWED_ROLES = CASHIER_ALLOWED_ROLES   # D-033 (R8-9): System Manager is not on the list; only the designated owner account is exempt
 
 
+def _check_keeper_roles(user, roles):
+    """D-075 / D-057: a PARIS Stock Keeper holds that role and nothing else (no cashier, manager, accountant, Stock / Purchase role). Allow-list, owner exempt."""
+    from paris_erp.stock_keeper_logic import keeper_forbidden_roles
+
+    extra = keeper_forbidden_roles(roles)
+    if extra and not is_owner(user):
+        frappe.throw(_("[ROLE_COMBINATION] {0} holds the PARIS Stock Keeper role, which combines with no other role; refused: {1}.").format(user, ", ".join(sorted(extra))),
+                     frappe.PermissionError, title=_("Stock keeper roles"))
+
+
 def _check_cashier_roles(user, roles, listed=None):
     roles = set(roles)
+    _check_keeper_roles(user, roles)
     if is_owner(user):
         return
     if CASHIER_ROLE in roles and roles - CASHIER_ALLOWED_ROLES:
@@ -157,6 +168,10 @@ def _validate_role_profile(doc):
     if frappe.flags.in_install or frappe.flags.in_migrate:
         return
     roles = {r.role for r in (doc.get("roles") or [])}
+    from paris_erp.stock_keeper_logic import keeper_forbidden_roles
+
+    if keeper_forbidden_roles(roles):
+        _check_keeper_roles(_("Role Profile {0}").format(doc.name), roles)
     if CASHIER_ROLE in roles and roles - CASHIER_ALLOWED_ROLES:
         _refuse_roles(_("Role Profile {0}").format(doc.name), roles - CASHIER_ALLOWED_ROLES)
     if roles - CASHIER_ALLOWED_ROLES and doc.name and frappe.db.exists("Role Profile", doc.name):

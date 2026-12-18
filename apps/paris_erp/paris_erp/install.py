@@ -28,12 +28,44 @@ def ensure_custom_fields():
 
 
 # Owner decisions D-025 #5 (1,500: a PROPOSED default) and #7.
-LIMIT_DEFAULTS = {"cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "setup_load_mode_days": 14, "mutual_approval_window_days": 7}
+LIMIT_DEFAULTS = {"season_required": 1, "cash_out_shift_limit": 1500, "gift_card_max_balance": 5000, "setup_load_mode_days": 14, "mutual_approval_window_days": 7}
+LIMIT_DEFAULTS.update({"supplier_price_alert_percent": 5, "supplier_price_require_approval": 0, "supplier_credit_note_days": 14})     # F13 (D-083)
+LIMIT_DEFAULTS["advance_owner_limit"] = 2000      # F16 (D-083): a PROPOSED default; the owner sets his own limit (an open owner decision)
+LIMIT_DEFAULTS["deposit_refund_rule"] = "Full refund"         # F21 (D-084): the refund rule until the owner chooses another (open owner decision)
+LIMIT_DEFAULTS["obligation_reminder_days"] = 7      # F34 (D-086): the owner's default reminder, days before a due date (his setting)
+LIMIT_DEFAULTS.update({"bank_rec_date_window_days": 3, "bank_rec_fee_tolerance": 0})      # F9 / D-083
+LIMIT_DEFAULTS["discount_floor_cost_percent"] = 100       # F37: the discount floor = the cost itself until the owner changes it
 
 
 def ensure_settings_default():
     # A Single has no stored value until it is first saved; store the documented defaults once.
-    for field, value in dict({FEATURE_FIELD: 1}, **LIMIT_DEFAULTS).items():
+    from paris_erp.supplier_score_logic import DEFAULTS as SSC_DEFAULTS      # F30 (D-086): a fresh install has the documented defaults, not 0
+    from paris_erp.cashflow_logic import DEFAULTS as CASHFLOW_DEFAULTS      # F26 (D-085): a fresh install stores the documented default (0)
+    from paris_erp.margin_logic import DEFAULTS as MARGIN_DEFAULTS      # F24 (D-085): a fresh install stores the documented default (0 = off)
+    from paris_erp.size_curve_logic import DEFAULTS as SZC_DEFAULTS      # F23 (D-085): a fresh install has the documented defaults, not 0
+    from paris_erp.auto_po_logic import DEFAULT_WEEKDAY as APO_DAY, DEFAULTS as APO_DEFAULTS      # F22 (D-085): defaults, not 0, on a fresh install
+    from paris_erp import morning_summary_logic
+    from paris_erp.dead_stock_logic import DEFAULTS as DSA_DEFAULTS      # F19 (D-084): a fresh install has the documented defaults, not 0
+    from paris_erp import anomaly_logic
+    from paris_erp.transfer_suggest_logic import DEFAULTS as TRS_DEFAULTS      # F18 (D-084): a fresh install has the documented defaults, not 0
+    from paris_erp.season_pack_logic import DEFAULTS as SPK_DEFAULTS      # F14 (D-083): a fresh install has the documented defaults, not 0
+
+    defaults = dict({FEATURE_FIELD: 1, "handover_late_hours": 24, "approvals_reminder_hours": 24, "damaged_supplier_notice": 0, "stocktake_small_max_pieces": 3, "stocktake_small_max_percent": 1}, **LIMIT_DEFAULTS, **SPK_DEFAULTS, **TRS_DEFAULTS, **DSA_DEFAULTS, **APO_DEFAULTS, apo_weekday=APO_DAY, **SZC_DEFAULTS, **MARGIN_DEFAULTS, **CASHFLOW_DEFAULTS, **SSC_DEFAULTS)
+    # F25 (D-085): handover_late_hours 24 above: an unconfirmed cash handover is late after 24 hours until the owner says otherwise
+    # F29 (D-086): approvals_reminder_hours 24 above: the inbox reminds the owner of requests waiting more than 24 hours until he says otherwise
+    # F31 (D-086): damaged_supplier_notice 0 above: supplier notices of damaged-goods claims are off until the owner switches them on
+    # F4 (D-079): the small-difference limits of the monthly stocktake (3 pieces per item, 1 % of the pieces counted) until the owner sets them (keys in the dict above)
+    defaults.update(anomaly_logic.defaults())        # F15: every anomaly rule on, at the documented threshold, from the first day
+    defaults.update(morning_summary_logic.defaults())        # F20: on at 08:00 with five numbers, from the first day
+    for field, value in defaults.items():
+        stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
+        if not stored:
+            frappe.db.set_single_value(SETTINGS, field, value)
+    # F11 (D-083): the monthly statements' owner settings (fresh installs do not run patches): OFF, the owner switches them on; no wholesale
+    # customer group is chosen for him (review Fable F11): until he picks one, only the customers he marks Always get a statement.
+    from paris_erp import statement_logic
+
+    for field, value in statement_logic.DEFAULTS.items():
         stored = frappe.db.sql("select value from `tabSingles` where doctype=%s and field=%s", (SETTINGS, field))
         if not stored:
             frappe.db.set_single_value(SETTINGS, field, value)
@@ -66,7 +98,7 @@ APPROVER_ROLE = "PARIS Branch Manager"
 
 # Owner decision D-026: the owner may approve a cross-branch return (#3); a cashier role that may never be combined with
 # an Accounts role (#5, paris_erp.roles).
-OTHER_ROLES = ("PARIS Owner", "PARIS Cashier")
+OTHER_ROLES = ("PARIS Owner", "PARIS Cashier", "PARIS Stock Keeper")      # D-075: the per-branch stock keeper
 
 
 def ensure_roles():
@@ -91,6 +123,13 @@ CASHIER_PERMS = {
     "UOM": ("read", "select"), "Currency": ("read", "select"), "Loyalty Program": ("read", "select"),
     "Customer Group": ("read", "select"), "Territory": ("read", "select"),
 }
+# D-075: the stock keeper works Stock Entry / Material Request of ONE branch (branch.py narrows every document and list to it). NO Stock Reconciliation, no ledger, no buying document,
+# no cost (cost_guard level 2). Reads the masters a stock document needs.
+KEEPER_PERMS = {
+    "Stock Entry": ("read", "write", "create", "submit"), "Material Request": ("read", "write", "create", "submit"),     # R1-M3: no print until a live test shows a print view hides cost
+    "Stock Entry Type": ("read", "select"), "Item": ("read", "select"), "Item Group": ("read", "select"), "UOM": ("read", "select"), "Warehouse": ("read", "select"),
+    "Company": ("read", "select"), "Batch": ("read", "select"), "Serial No": ("select",), "Department": ("read", "select"), "Project": ("select",),     # R1-M4 / m4: link pickers only; no Bin (a keeper is denied it anyway)
+}
 # A branch manager sets a customer's credit limit (credit_guard) and reviews sync issues / cash moves of his branch.
 MANAGER_PERMS = {"Customer": ("read", "write", "select")}
 # Review 2 (C01) / D-025 Q8: the PARIS limit fields of a POS Profile are permission level 1, System Manager only.
@@ -111,6 +150,8 @@ def _rules():
         out[(dt, CASHIER_ROLE, 0)] = ptypes
     for dt, ptypes in MANAGER_PERMS.items():
         out[(dt, APPROVER_ROLE, 0)] = ptypes
+    for dt, ptypes in KEEPER_PERMS.items():
+        out[(dt, "PARIS Stock Keeper", 0)] = ptypes
     out.update(LIMIT_LEVEL_PERMS)
     from paris_erp.cost_guard import cost_rules
 
@@ -178,8 +219,14 @@ def after_install():
     switch_on_at_install()      # review 8 R8-4: logged, with an end date (setup_load_mode_days, default 14)
     ensure_indexes()   # install marks patches as done without running them, so the index is created here too
     ensure_roles()
+    from paris_erp import role_screens
+
+    role_screens.ensure_roles()               # F36: PARIS Stock Keeper (D-075), PARIS Salesperson
     ensure_role_perms()
     ensure_company_figures()
+    from paris_erp import labels
+
+    labels.ensure_print_formats()      # F3
     from paris_erp.cost_guard import ensure_cost_fields
 
     ensure_cost_fields()
@@ -190,10 +237,15 @@ def after_install():
 
 def after_migrate():
     ensure_roles()
+    from paris_erp import role_screens
+
+    role_screens.ensure_roles()               # F36: PARIS Stock Keeper (D-075), PARIS Salesperson
     ensure_role_perms()
     ensure_company_figures()
     ensure_settings_default()
-    from paris_erp import capture_tools, cost_guard
+    from paris_erp import capture_tools, cost_guard, labels
+
+    labels.ensure_print_formats()             # F3
 
     cost_guard.ensure_cost_fields()           # D-057 RA-15
     capture_tools.purge()                     # D-057 NF-1: no recording survives a deploy

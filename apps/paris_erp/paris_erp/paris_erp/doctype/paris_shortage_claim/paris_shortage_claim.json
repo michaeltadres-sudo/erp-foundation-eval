@@ -1,0 +1,395 @@
+{
+ "actions": [],
+ "autoname": "format:SHC-{#####}",
+ "creation": "2026-12-12 12:00:00.000000",
+ "description": "D-100: supplier shortage claim (البضاعة الناقصة من المورد). Written by the server only (paris_erp.shortage_claim); never deleted or renamed. A deduction is a linked debit note (Update Stock off) or journal entry; nothing here moves stock.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "supplier",
+  "season",
+  "status",
+  "col1",
+  "purchase_invoice",
+  "pi_detail",
+  "purchase_receipt",
+  "pr_detail",
+  "paired",
+  "sec_qty",
+  "item_code",
+  "invoiced_qty",
+  "received_qty",
+  "short_qty",
+  "received_later_qty",
+  "col2",
+  "rate",
+  "short_value",
+  "requested_value",
+  "claim_value",
+  "reason",
+  "sec_appr",
+  "submitted_by",
+  "submitted_on",
+  "submission_note",
+  "supplier_approval_note",
+  "approval_document",
+  "approval_document_sha256",
+  "supplier_approved_value",
+  "approved_value",
+  "approved_by",
+  "approved_on",
+  "col3",
+  "rejection_note",
+  "rejected_by",
+  "rejected_on",
+  "closed_note",
+  "closed_by",
+  "closed_on",
+  "status_before_goods",
+  "sec_set",
+  "settlements",
+  "settled_value",
+  "remaining_value",
+  "created_by",
+  "created_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company / الشركة",
+   "read_only": 1,
+   "options": "Company",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier / المورد",
+   "read_only": 1,
+   "options": "Supplier",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "season",
+   "fieldtype": "Link",
+   "label": "Season / الموسم",
+   "read_only": 1,
+   "options": "PARIS Season",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "read_only": 1,
+   "options": "Draft\nSubmitted to supplier\nApproved by supplier\nPartly settled\nSettled\nRejected\nGoods received\nReversed",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "col1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "purchase_invoice",
+   "fieldtype": "Link",
+   "label": "Supplier invoice / فاتورة المورد",
+   "read_only": 1,
+   "options": "Purchase Invoice",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pi_detail",
+   "fieldtype": "Data",
+   "label": "Invoice line",
+   "read_only": 1
+  },
+  {
+   "fieldname": "purchase_receipt",
+   "fieldtype": "Link",
+   "label": "Purchase receipt / إذن الاستلام",
+   "read_only": 1,
+   "options": "Purchase Receipt"
+  },
+  {
+   "fieldname": "pr_detail",
+   "fieldtype": "Data",
+   "label": "Receipt line",
+   "read_only": 1
+  },
+  {
+   "fieldname": "paired",
+   "fieldtype": "Check",
+   "label": "Invoice line paired with the receipt line by this claim",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_qty",
+   "fieldtype": "Section Break",
+   "label": "Shortage / البضاعة الناقصة"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item / الصنف",
+   "read_only": 1,
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "invoiced_qty",
+   "fieldtype": "Float",
+   "label": "Invoiced qty / الكمية بالفاتورة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "received_qty",
+   "fieldtype": "Float",
+   "label": "Received qty / الكمية المستلمة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "short_qty",
+   "fieldtype": "Float",
+   "label": "Short qty / الكمية الناقصة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "received_later_qty",
+   "fieldtype": "Float",
+   "label": "Received later against the claim / استلم لاحقا",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "Net rate per stock unit / السعر الصافي",
+   "read_only": 1
+  },
+  {
+   "fieldname": "short_value",
+   "fieldtype": "Currency",
+   "label": "Short value / قيمة الناقص",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_value",
+   "fieldtype": "Currency",
+   "label": "Requested value / القيمة المطلوبة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "claim_value",
+   "fieldtype": "Currency",
+   "label": "Claim value / قيمة المطالبة",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason / السبب",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_appr",
+   "fieldtype": "Section Break",
+   "label": "Supplier / المورد"
+  },
+  {
+   "fieldname": "submitted_by",
+   "fieldtype": "Link",
+   "label": "Sent by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Sent on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submission_note",
+   "fieldtype": "Small Text",
+   "label": "Sending note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier_approval_note",
+   "fieldtype": "Small Text",
+   "label": "Supplier approval / موافقة المورد",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_document",
+   "fieldtype": "Attach",
+   "label": "Approval document / مستند الموافقة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_document_sha256",
+   "fieldtype": "Data",
+   "label": "Approval document SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier_approved_value",
+   "fieldtype": "Currency",
+   "label": "Value the supplier approved",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_value",
+   "fieldtype": "Currency",
+   "label": "Approved value (after goods received later) / القيمة المعتمدة",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approval recorded by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approval recorded on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rejection_note",
+   "fieldtype": "Small Text",
+   "label": "Supplier rejection / رفض المورد",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rejected_by",
+   "fieldtype": "Link",
+   "label": "Rejection recorded by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "rejected_on",
+   "fieldtype": "Datetime",
+   "label": "Rejection recorded on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_note",
+   "fieldtype": "Small Text",
+   "label": "Withdrawal reason / سبب السحب",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Withdrawn by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Withdrawn on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status_before_goods",
+   "fieldtype": "Data",
+   "label": "Status before the goods came",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_set",
+   "fieldtype": "Section Break",
+   "label": "Deductions / الخصم"
+  },
+  {
+   "fieldname": "settlements",
+   "fieldtype": "Table",
+   "label": "Deductions",
+   "read_only": 1,
+   "options": "PARIS Shortage Claim Settlement"
+  },
+  {
+   "fieldname": "settled_value",
+   "fieldtype": "Currency",
+   "label": "Deducted / المخصوم",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remaining_value",
+   "fieldtype": "Currency",
+   "label": "Remaining / المتبقي",
+   "read_only": 1
+  },
+  {
+   "fieldname": "created_by",
+   "fieldtype": "Link",
+   "label": "Created by",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "created_on",
+   "fieldtype": "Datetime",
+   "label": "Created on",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "allow_rename": 0,
+ "allow_import": 0,
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Shortage Claim",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "supplier",
+ "track_changes": 0,
+ "track_views": 0
+}

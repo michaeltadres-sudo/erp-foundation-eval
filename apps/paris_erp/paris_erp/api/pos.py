@@ -244,6 +244,9 @@ def _item_rows(profile, codes):
     prices = _prices(profile, [i.name for i in items])
     items = [i for i in items if i.name in prices]
     stock = _stock(profile, [i.name for i in items])
+    from paris_erp import stocktake
+
+    blind = stocktake.blind_warehouse(frappe.session.user, profile.warehouse)        # F4: a named counter of an open count sees no stock there
     names = [i.name for i in items]
     templates = {i.variant_of for i in items if i.variant_of}
     t_images = dict(frappe.get_all("Item", filters={"name": ["in", list(templates)]}, fields=["name", "image"], as_list=True)) if templates else {}
@@ -256,7 +259,7 @@ def _item_rows(profile, codes):
             barcodes.setdefault(b.parent, []).append(b.barcode)
     return [{"item_code": i.name, "item_name": i.item_name, "template": i.variant_of, "uom": i.stock_uom,
              "attributes": attrs.get(i.name, {}), "barcodes": barcodes.get(i.name, []), "price": prices[i.name],
-             "stock": stock.get(i.name, 0.0), "image": i.image or t_images.get(i.variant_of) or None}
+             "stock": None if blind else stock.get(i.name, 0.0), "image": i.image or t_images.get(i.variant_of) or None}
             for i in sorted(items, key=lambda x: x.name)]
 
 
@@ -310,6 +313,11 @@ def bootstrap(pos_profile: str, since: str | None = None):
         codes = frappe.get_all("Item", filters=filters, pluck="name")
     rows = _item_rows(profile, codes)
     shift = _open_shift(profile, required=False)
+    from paris_erp import sales_team
+
+    people = sales_team.pos_people(profile)        # F5 (D-091): the salesperson of each line is picked from this branch's
+    from paris_erp import discounts as DS
+
     cfilters = {"disabled": 0}
     if since:
         cfilters["modified"] = [">", since]
@@ -325,14 +333,16 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "price_list": profile.selling_price_list, "currency": profile.currency,
                     "max_discount_percent": flt(profile.get("paris_max_discount_percent")),
                     "max_discount_percent_for_me": _discount_cap(profile),
+                    "discounts": DS.bootstrap_info(profile),       # F37: my caps (% and amounts), the owner's reasons list; never the floor's value
                     "cash_move_cap": _cash_move_cap(profile), "is_manager": cint(_is_manager()),
                     "cash_out_shift_limit": _shift_cash_out_limit(profile), "gift_card_max": _gift_card_max(),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
-                    "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company})))},
+                    "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company}))),
+                    "salesperson_required": cint(bool(people))},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
                           for p in profile.payments],
-        "items": rows, "templates": _templates(rows),
+        "items": rows, "templates": _templates(rows), "sales_people": people,
         "customers": [{"customer": c.name, "customer_name": c.customer_name, "mobile": c.paris_mobile,
                        "loyalty_program": c.loyalty_program, "loyalty_points": cint(points.get(c.name) or 0),
                        "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
@@ -570,10 +580,11 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
     # Prices always come from the server (finding 2): now online, at the offline time on sync. A client price is ignored.
     prices = _price_at(profile, codes, when) if offline else _prices(profile, codes)
     client_price_differs = False
-    rows, list_total, net_total, need = [], 0.0, 0.0, {}
+    rows, plan_in, need = [], [], {}
     for i, x in enumerate(lines, start=1):
         qty, disc = _num(x.get("qty"), f"line {i} qty"), _num(x.get("discount_percentage"), f"line {i} discount")
-        if qty <= 0 or disc < 0 or disc > 100:
+        amt = _num(x.get("discount_amount"), f"line {i} discount amount")       # F37: a fixed amount per piece
+        if qty <= 0 or disc < 0 or disc > 100 or amt < 0:
             fail("BAD_PAYLOAD", f"line {i}: qty must be > 0 and discount between 0 and 100")
         price = prices.get(x["item_code"])
         if price is None:
@@ -581,26 +592,58 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                  + (f" at {when}" if offline else ""))
         if x.get("price") not in (None, "") and abs(flt(x.get("price")) - price) > TOL:
             client_price_differs = True
-        rate = L.money(price * (1 - disc / 100.0))
-        list_total += price * qty
-        net_total += rate * qty
         need[x["item_code"]] = need.get(x["item_code"], 0.0) + qty
-        rows.append({"item_code": x["item_code"], "qty": qty, "price_list_rate": price, "discount_percentage": disc, "rate": rate,
+        plan_in.append({"item_code": x["item_code"], "price": price, "qty": qty, "pct": disc, "amt": amt})
+        rows.append({"item_code": x["item_code"], "qty": qty, "price_list_rate": price, "discount_percentage": disc,
                      "warehouse": profile.warehouse, "paris_line_note": cstr(x.get("note")).strip() or None})
     inv_disc = _num(data.get("discount_percentage"), "invoice discount")
     if inv_disc < 0 or inv_disc > 100:
         fail("BAD_PAYLOAD", "invoice discount must be between 0 and 100")
-    errs = L.discount_errors([r["discount_percentage"] for r in rows], inv_disc, list_total, net_total * (1 - inv_disc / 100.0),
-                             _discount_cap(profile))
-    if errs:
-        fail("DISCOUNT_OVER_LIMIT", "; ".join(errs))
+    inv_amt = _num(data.get("discount_amount"), "invoice discount amount")
+    # F37 (D-091): line / invoice discounts as % or amount, the caps per role (% and amount), the floor, an approval above them
+    # (paris_erp.discounts). The invoice discount is folded into each line's net price (discount_logic.plan).
+    from paris_erp import discount_logic as DL
+    from paris_erp import discounts as DS
+
+    # F28 (D-085) + X28: a campaign discount code is the invoice discount the owner approved for the customers his campaign reached (limits,
+    # dates and the price floor checked on the server; never added to another invoice discount, typed as a percentage OR an amount; never
+    # offline). It is checked BEFORE the plan and its percent goes INTO the plan, so it reaches the invoice. D-122 (owner, 16 Dec 2026): the
+    # campaign's percent is owner-approved, so it is NOT measured against the cashier's (or anybody's) cap; the price floor is still checked on
+    # the whole sale, and every OTHER discount on the sale (the line discounts) keeps every F37 cap and approval (DS.evaluate campaign_pct).
+    camp, customer, plan_data = None, None, data
+    if cstr(data.get("campaign_code")).strip():
+        from paris_erp import campaigns as CAMP
+
+        customer = _resolve_customer(profile, data, phone, name)
+        try:
+            after_lines = DL.plan(plan_in)              # the net price per piece after the line discounts only (the code's floor check)
+        except DL.DiscountError as e:
+            fail(e.code, e.message)
+        camp = CAMP.check_code_for_sale(data.get("campaign_code"), customer, profile,
+                                        [{"item_code": pl["item_code"], "rate": pl["rate"]} for pl in after_lines["lines"]],
+                                        inv_disc + abs(inv_amt), offline=offline)
+        inv_disc = camp["percent"]
+        plan_data = dict(data, discount_percentage=inv_disc, discount_amount=0)
+
+    try:
+        ev = DS.evaluate(profile, plan_data, plan_in, offline=offline, campaign_pct=camp["percent"] if camp else 0)
+    except DL.DiscountError as e:
+        fail(e.code, e.message)
+    plan = ev["plan"]
+    for r, pl in zip(rows, plan["lines"]):
+        r["rate"] = pl["rate"]
+        if pl["unit_inv"] or pl["amt"]:
+            r["discount_percentage"] = min(99.99, round((pl["price"] - pl["rate"]) * 100.0 / pl["price"], 4)) if pl["price"] and pl["rate"] > 0 else (
+                100.0 if pl["price"] else 0.0)
+        r["paris_line_discount"], r["paris_invoice_discount_share"] = pl["unit_line"], pl["unit_inv"]
+    list_total, net_after = plan["gross"], plan["net"]
+    approval = ev["approval"]
     # D-029 #1: any discount above the CASHIER cap (only a manager's cap allows it) needs a clear reason, judged like
-    # every exception reason; the cashier's own cap above stays absolute (no reason lifts it).
+    # every exception reason; the cashier's own cap above stays absolute (no reason lifts it without an approval, F37).
     cashier_cap = flt(profile.get("paris_max_discount_percent"))
-    net_after = net_total * (1 - inv_disc / 100.0)
-    above_cashier = L.discount_errors([r["discount_percentage"] for r in rows], inv_disc, list_total, net_after, cashier_cap)
+    above_cashier = ev["cashier_errors"]
     discount_reason = cstr(data.get("discount_reason")).strip()
-    if above_cashier:
+    if above_cashier and not approval:
         if len(discount_reason) < 10:
             fail("DISCOUNT_REASON_REQUIRED", f"a discount above the cashier cap ({cashier_cap:g}%) needs a clear reason (at least 10 characters): "
                  + "; ".join(above_cashier))
@@ -608,13 +651,28 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         if bad:
             fail(bad[0], f"discount above the cashier cap: {bad[1]}")
 
+    # F5 (D-091): the salesperson of each line (the invoice's preselected; any line may name another of this branch); online every line of a
+    # branch that has salespeople needs one; a sale posted by sync_offline is never refused for a missing one (logged after posting)
+    from paris_erp import sales_team
+
+    try:
+        people, people_missing = sales_team.line_people(profile, data, lines, from_sync)     # sync_offline only (as AUD-2)
+    except ValueError as e:
+        fail(*e.args)
+    for r, sp in zip(rows, people):
+        r[sales_team.FIELD] = sp
+
     stock = _stock(profile, [c for c in need if cint(known[c].is_stock_item)])
-    short = [f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand" for c, q in need.items()
+    from paris_erp import stocktake
+
+    blind = stocktake.blind_warehouse(frappe.session.user, profile.warehouse)        # F4: the refusal names no stock to a counter of an open count
+    short = [(f"{c}: {q:g} wanted, not enough on hand" if blind else f"{c}: {q:g} wanted, {stock.get(c, 0.0):g} on hand") for c, q in need.items()
              if cint(known[c].is_stock_item) and q > stock.get(c, 0.0) + 1e-9]
     if short:
         fail("INSUFFICIENT_STOCK", "; ".join(short))
 
-    customer = _resolve_customer(profile, data, phone, name)
+    if customer is None:                                # a sale with a campaign code resolved its customer before the plan (X28)
+        customer = _resolve_customer(profile, data, phone, name)
 
     payments = []
     for p in _rows(data.get("payments"), "payments"):
@@ -653,7 +711,8 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         "doctype": SI, "company": profile.company, "customer": customer, "is_pos": 1, "is_created_using_pos": 1, "pos_profile": profile.name,
         "update_stock": 1, "posting_date": today(), "set_warehouse": profile.warehouse, "selling_price_list": profile.selling_price_list,
         "currency": profile.currency, "ignore_pricing_rule": 1, "taxes": [], "items": rows,
-        "additional_discount_percentage": inv_disc, "apply_discount_on": "Grand Total",
+        "paris_discount_reason_code": (approval or {}).get("reason_code") or (data.get("discount_reason_code") if DS._reason_ok(data.get("discount_reason_code")) else None),
+        "paris_discount_approval": (approval or {}).get("doc"), "paris_discount_approved_by": (approval or {}).get("by"),
         "account_for_change_amount": profile.account_for_change_amount or _payment_account(_cash_mode(profile, types), profile.company),
         "payments": [{"mode_of_payment": p["mode_of_payment"], "amount": p["amount"], "account": _payment_account(p["mode_of_payment"], profile.company)}
                      for p in payments],
@@ -693,6 +752,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
             fail("BAD_PHONE", f"{c_phone!r} is not an Egyptian mobile number")
         doc.paris_customer_name, doc.paris_customer_phone = c_name, c_phone
         if offline and from_sync:
+            doc.flags.paris_offline_sync = True     # F7 (D-082 / D-008): the owner's overdue block never refuses a synced offline sale (it is logged)
             # Owner decision 28 Nov 05:08: an offline credit sale is posted even above the limit (or with no limit), and
             # logged for review. ERPNext's own on_submit credit check would refuse it, so it is skipped for this document
             # only (instance attribute; the class method is untouched for every other invoice).
@@ -702,6 +762,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
                 doc.check_credit_limit = lambda: None
         else:
             _check_credit(customer, profile.company, s["unpaid"])
+            _check_overdue(customer)
     doc.flags.paris_gift_card_checked = bool(gift)
     doc.submit()
     # D-027 B / D-029 #1: a discount above the cashier cap is an exceptional discount in the owner's daily report:
@@ -711,13 +772,20 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         over = {r["item_code"]: r["discount_percentage"] for r in rows if flt(r["discount_percentage"]) > cashier_cap + 1e-9}
         amount = L.money(list_total - net_after)
         manager_cap = profile.get("paris_max_discount_percent_manager")
-        log("exceptional_discount", SI, doc.name, reason=discount_reason, pos_profile=profile.name,
+        log("exceptional_discount", SI, doc.name, reason=discount_reason or (approval or {}).get("reason_code"), pos_profile=profile.name,
             details={"cashier_cap": cashier_cap, "applied_cap": _discount_cap(profile), "lines_over_cap": over, "invoice_discount": inv_disc,
-                     "offline": cint(offline), "approved_by": frappe.session.user, "approver_role": APPROVER_ROLE if _is_manager() else None,
+                     "invoice_discount_amount": plan["invoice_discount"], "cashier_cap_errors": above_cashier, "approval": (approval or {}).get("doc"),
+                     "offline": cint(offline), "approved_by": (approval or {}).get("by") or frappe.session.user,
+                     "approver_role": "approval " + approval["method"] if approval else (APPROVER_ROLE if _is_manager() else None),
                      "before": {"list_total": L.money(list_total), "cashier_cap_percent": cashier_cap,
                                 "manager_cap_percent": None if manager_cap in (None, "") else flt(manager_cap)},
                      "after": {"net_total": flt(doc.net_total), "grand_total": flt(doc.grand_total), "discounts": over, "invoice_discount": inv_disc,
                                "discount_amount": amount, "effective_percent": round(amount * 100.0 / list_total, 2) if list_total else 0.0}})
+    if camp:
+        CAMP.record_use(camp, customer, doc, profile, amount=plan["invoice_discount"])     # X28: the discount the code gave (F37 folds it into the lines)
+    if people_missing:
+        sales_team.on_line_people_missing(doc.name, profile, people_missing)
+    DS.record(ev, doc.name, profile)
     if gift:
         add_entry(card.card_code, "Redeem", -gift_amount, sales_invoice=doc.name, pos_profile=profile.name,
                   pos_opening_entry=shift.name, mode_of_payment=GIFT_CARD_MODE)
@@ -736,6 +804,15 @@ def _credit_excess(customer, company, unpaid):
         return {"customer": customer, "credit_limit": limit, "outstanding_before": outstanding, "unpaid": unpaid,
                 "over_by": flt(outstanding + unpaid - limit, 2), "reason": "no credit limit" if limit <= 0 else "above the limit"}
     return None
+
+
+def _check_overdue(customer):
+    """F7 (D-082): the owner's optional rule (PARIS Settings, default OFF): no new online credit sale while the customer's overdue amount is above the threshold."""
+    from paris_erp import overdue
+
+    why = overdue.block_reason(customer)
+    if why:
+        fail("OVERDUE_BLOCK", f"customer {customer}: {why}; new credit sales wait until the overdue invoices are paid")
 
 
 def _check_credit(customer, company, unpaid):
@@ -1088,6 +1165,7 @@ def _submit_return(data, profile, uuid):
     for i in ret.items:
         i.qty = -wanted[i.sales_invoice_item]
         i.warehouse = profile.warehouse        # stock comes back into the receiving branch (D-025 #2)
+        i.paris_sales_person = sold[i.sales_invoice_item].get("paris_sales_person")     # F5 (D-091): deducted from the original line's salesperson
     ret.set_warehouse = profile.warehouse
     ret.pos_profile = profile.name             # the receiving branch's shift and drawer
     ret.is_pos, ret.is_created_using_pos, ret.update_stock = 1, 1, 1
@@ -1556,7 +1634,7 @@ _KIND = {"LOYALTY_OFFLINE": "Offline Redemption", "GIFT_CARD_OFFLINE": "Offline 
          "CREDIT_LIMIT": "Credit", "CREDIT_PHONE_REQUIRED": "Credit", "CREDIT_NOT_ALLOWED": "Credit", "BAD_PHONE": "Credit",
          "NO_OPEN_SHIFT": "Session", "OTHER_DAY": "Session", "OTHER_USER": "Session", "BEFORE_SHIFT": "Session",
          "OFFLINE_TIME": "Timestamp", "INSUFFICIENT_STOCK": "Stock",
-         "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "DISCOUNT_REASON_REQUIRED": "Price",
+         "PRICE_MISMATCH": "Price", "PRICE_UNKNOWN": "Price", "DISCOUNT_OVER_LIMIT": "Price", "DISCOUNT_REASON_REQUIRED": "Price", "DISCOUNT_BELOW_FLOOR": "Price", "DISCOUNT_NOT_ALLOWED": "Price",
          "REASON_QUALITY": "Price", "REASON_REPEATED": "Price", "PAYMENT_TOO_HIGH": "Payment",
          "UNKNOWN_ITEM": "Item", "NO_PRICE": "Item"}
 
@@ -1594,15 +1672,20 @@ def _review_draft(entry, profile):
         prices = _price_at(profile, codes, when) if when else {}
         current = _prices(profile, codes)
         types = _mode_types(profile)
+        from paris_erp import sales_team
+
+        draft_sp = sales_team.draft_people(profile, entry)        # F5: kept when it is this branch's salesperson
         items = []
-        for x in entry.get("items") or []:
+        for n, x in enumerate(entry.get("items") or []):
             c = cstr(x.get("item_code"))
             price = prices.get(c, current.get(c))
             if price is None or not frappe.db.exists("Item", c):
                 continue
-            items.append({"item_code": c, "qty": flt(x.get("qty")) or 1, "price_list_rate": price, "rate": price,
-                          "discount_percentage": flt(x.get("discount_percentage")), "warehouse": profile.warehouse,
-                          "paris_line_note": cstr(x.get("note")).strip() or None})
+            amt = min(abs(flt(x.get("discount_amount"))), price)          # F37: a fixed amount per piece is kept on the draft for review
+            items.append({"item_code": c, "qty": flt(x.get("qty")) or 1, "price_list_rate": price, "rate": price - amt if amt else price,
+                          "discount_percentage": 0 if amt else flt(x.get("discount_percentage")), "warehouse": profile.warehouse,
+                          "paris_line_note": cstr(x.get("note")).strip() or None,
+                          "paris_sales_person": draft_sp[n] if n < len(draft_sp) else None})
         if not items:
             frappe.db.rollback(save_point=sp)
             return None
@@ -1612,6 +1695,7 @@ def _review_draft(entry, profile):
             "posting_date": (when or str(now_datetime()))[:10], "posting_time": (when or str(now_datetime()))[11:19],
             "set_warehouse": profile.warehouse, "selling_price_list": profile.selling_price_list, "currency": profile.currency,
             "ignore_pricing_rule": 1, "taxes": [], "items": items, "additional_discount_percentage": flt(entry.get("discount_percentage")),
+            "discount_amount": 0 if flt(entry.get("discount_percentage")) else abs(flt(entry.get("discount_amount"))), "apply_discount_on": "Grand Total",
             "account_for_change_amount": profile.account_for_change_amount or _payment_account(_cash_mode(profile, types), profile.company),
             "payments": [{"mode_of_payment": p.get("mode_of_payment"), "amount": flt(p.get("amount")),
                           "account": _payment_account(p.get("mode_of_payment"), profile.company)}

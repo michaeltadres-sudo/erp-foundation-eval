@@ -13,10 +13,159 @@
   "setup_load_mode_days",
   "setup_load_mode_expires",
   "mutual_approval_window_days",
+  "discount_floor_cost_percent",
+  "reconcile_ai_extraction",
+  "bank_rec_date_window_days",
+  "bank_rec_fee_tolerance",
   "owner_account",
   "access_guard_mode",
+  "section_obligations",
+  "obligation_reminder_days",
+  "damaged_section",
+  "damaged_loss_account",
+  "damaged_supplier_notice",
+  "section_online_orders",
+  "online_order_customer",
+  "cod_receipt_account",
+  "cod_fee_account",
+  "section_cashflow",
+  "cashflow_min_balance",
+  "handover_section",
+  "handover_treasury_account",
+  "handover_owner_account",
+  "handover_transit_account",
+  "handover_late_hours",
+  "handover_shortage_account",
+  "handover_cash_over_account",
+  "handover_shortage_expense_account",
+  "section_margin",
+  "margin_min_percent",
+  "section_advances",
+  "advance_owner_limit",
+  "advance_account",
+  "advance_deduction_account",
+  "anomaly_section",
+  "anomaly_dup_invoice_on",
+  "anomaly_dup_invoice_threshold",
+  "anomaly_high_discount_on",
+  "anomaly_high_discount_threshold",
+  "anomaly_many_cancels_on",
+  "anomaly_many_cancels_threshold",
+  "anomaly_return_no_original_on",
+  "anomaly_return_no_original_threshold",
+  "anomaly_below_cost_on",
+  "anomaly_below_cost_threshold",
+  "anomaly_price_edited_on",
+  "anomaly_price_edited_threshold",
+  "anomaly_cash_diff_repeat_on",
+  "anomaly_cash_diff_repeat_threshold",
+  "anomaly_stock_adjust_on",
+  "anomaly_stock_adjust_threshold",
+  "anomaly_after_close_on",
+  "anomaly_after_close_threshold",
+  "anomaly_outside_hours_on",
+  "anomaly_outside_hours_threshold",
+  "anomaly_work_start",
+  "anomaly_work_end",
+  "supplier_watch_section",
+  "supplier_price_alert_percent",
+  "supplier_price_require_approval",
+  "supplier_credit_note_days",
+  "section_cheques",
+  "cheque_alert_days_ahead",
+  "cheque_collection_account",
+  "cheque_issued_account",
+  "overdue_section",
+  "overdue_default_credit_days",
+  "overdue_alert_schedule",
+  "overdue_alert_every_days",
+  "overdue_block_credit_sales",
+  "overdue_block_threshold",
   "limit_change_reason",
-  "stepup_required"
+  "stepup_required",
+  "stocktake_section",
+  "stocktake_small_max_pieces",
+  "stocktake_small_max_percent",
+  "section_approvals",
+  "approvals_reminder_hours",
+  "deposits_section",
+  "deposit_refund_rule",
+  "deposit_keep_percent",
+  "deposit_forfeit_account",
+  "morning_summary_section",
+  "morning_summary_on",
+  "morning_summary_hour",
+  "morning_summary_minute",
+  "morning_summary_column",
+  "morning_summary_sales",
+  "morning_summary_cash_diff",
+  "morning_summary_anomalies",
+  "morning_summary_overdue",
+  "morning_summary_cheques",
+  "morning_summary_dead_stock",
+  "morning_summary_stocktake",
+  "morning_summary_expenses",
+  "trs_section",
+  "trs_enabled",
+  "trs_run_weekday",
+  "trs_weeks",
+  "trs_min_cover_weeks",
+  "trs_target_cover_weeks",
+  "trs_max_cover_weeks",
+  "trs_column_break",
+  "trs_min_velocity",
+  "trs_min_qty",
+  "trs_season_only",
+  "trs_current_season",
+  "trs_excluded_branches",
+  "month_close_section",
+  "month_close_blocking",
+  "statements_section",
+  "statements_enabled",
+  "statement_day",
+  "statement_period",
+  "statement_customer_group",
+  "season_required",
+  "ssc_section",
+  "ssc_w_sell",
+  "ssc_w_margin",
+  "ssc_w_return",
+  "ssc_w_ontime",
+  "ssc_w_defect",
+  "ssc_column_break",
+  "ssc_margin_target",
+  "ssc_return_cap",
+  "ssc_grace_days",
+  "szc_section",
+  "szc_weeks",
+  "szc_min_per_branch",
+  "szc_leftover_ratio",
+  "szc_column_break",
+  "szc_size_attributes",
+  "szc_colour_attributes",
+  "szc_excluded_branches",
+  "apo_section",
+  "apo_weekday",
+  "apo_daily_check",
+  "apo_velocity_weeks",
+  "apo_cover_weeks",
+  "apo_column_break",
+  "apo_default_lead_days",
+  "apo_dead_days",
+  "apo_supplier_lead_days",
+  "apo_receive_warehouse",
+  "dsa_section",
+  "dsa_no_sale_days",
+  "dsa_sell_through_pct",
+  "dsa_min_age_days",
+  "dsa_column_break",
+  "dsa_markdown_pct",
+  "dsa_bundle_max_qty",
+  "dsa_return_suppliers",
+  "spk_section",
+  "spk_add_unbilled",
+  "spk_deduct_awaiting",
+  "spk_deduct_claims"
  ],
  "fields": [
   {
@@ -113,13 +262,1092 @@
    "permlevel": 1,
    "read_only": 1,
    "description": "D-047 WP3b (OD-7): while on and the access guard is in enforce mode, the owner's security actions need a code of his authenticator app entered in this session in the last ten minutes. Only the server (bench) can switch it off: docs/PARIS_WP3_ROLLBACK.md."
+  },
+  {
+   "fieldname": "season_required",
+   "fieldtype": "Check",
+   "label": "Season required on every purchase line",
+   "default": "1",
+   "permlevel": 1,
+   "description": "D-079: on. Only the owner/System Manager may switch it off."
+  },
+  {
+   "fieldname": "overdue_section",
+   "fieldtype": "Section Break",
+   "label": "Overdue receivables (F7, D-082)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "overdue_default_credit_days",
+   "fieldtype": "Int",
+   "label": "Default credit days",
+   "default": "30",
+   "permlevel": 1,
+   "description": "Days of credit for a credit invoice when the customer has none of his own (0 or empty: 30). A change needs the reason below and is logged."
+  },
+  {
+   "fieldname": "overdue_alert_schedule",
+   "fieldtype": "Select",
+   "label": "Overdue alert schedule",
+   "options": "Weekly\nMonthly\nEvery N days",
+   "default": "Weekly",
+   "permlevel": 1,
+   "description": "How often a customer's overdue alert is raised (a customer's own interval wins). Alerts appear in the app and are queued as WhatsApp messages (Pending, never sent here)."
+  },
+  {
+   "fieldname": "overdue_alert_every_days",
+   "fieldtype": "Int",
+   "label": "Every N days",
+   "default": "7",
+   "permlevel": 1,
+   "depends_on": "eval:doc.overdue_alert_schedule=='Every N days'"
+  },
+  {
+   "fieldname": "overdue_block_credit_sales",
+   "fieldtype": "Check",
+   "label": "Refuse new credit sales above the overdue threshold",
+   "default": "0",
+   "permlevel": 1,
+   "description": "Default OFF. When on, a new credit sale to a customer whose overdue amount is above the threshold is refused (an offline sale is still posted at sync and logged, D-008)."
+  },
+  {
+   "fieldname": "overdue_block_threshold",
+   "fieldtype": "Currency",
+   "label": "Overdue threshold",
+   "default": "0",
+   "permlevel": 1,
+   "depends_on": "overdue_block_credit_sales",
+   "description": "0 = any overdue amount."
+  },
+  {
+   "default": "0",
+   "description": "Off by default. When on, a photo or a scanned PDF statement is sent to the Claude API only to transcribe its lines (cost per statement; the site config needs paris_ai_api_key and paris_ai_model). Switched on by the owner only, with a reason; logged (D-082).",
+   "fieldname": "reconcile_ai_extraction",
+   "fieldtype": "Check",
+   "label": "Read photo and scanned statements with AI",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_cheques",
+   "fieldtype": "Section Break",
+   "label": "Post-dated cheques (F10) / الشيكات الآجلة"
+  },
+  {
+   "fieldname": "cheque_alert_days_ahead",
+   "fieldtype": "Int",
+   "label": "Cheques: alert this many days before they are due",
+   "permlevel": 1,
+   "default": "7",
+   "description": "F10 (D-083): every morning the cheques due within this many days (0 to 60) are sent to the owner and the branch's managers, once per cheque. Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "cheque_collection_account",
+   "fieldtype": "Link",
+   "label": "Account for cheques received, not yet cleared (شيكات تحت التحصيل)",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F10: a ledger account of type Bank kept for received cheques (not a real bank account). Owner only."
+  },
+  {
+   "fieldname": "cheque_issued_account",
+   "fieldtype": "Link",
+   "label": "Account for cheques issued, not yet cleared (شيكات صادرة)",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F10: a ledger account of type Bank kept for the cheques we issue (not a real bank account). Owner only."
+  },
+  {
+   "fieldname": "statements_section",
+   "fieldtype": "Section Break",
+   "label": "Monthly statements (كشوف الحساب الشهرية)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "statements_enabled",
+   "fieldtype": "Check",
+   "label": "Monthly statements on (تشغيل كشوف الحساب)",
+   "default": "0",
+   "permlevel": 1,
+   "description": "F11 (D-083): off until the owner switches it on. On the chosen day (or the first day after it, if the job missed it) a Draft batch of statements is made and the owner is alerted. Nothing is sent: the owner approves, then the WhatsApp messages wait (Pending)."
+  },
+  {
+   "fieldname": "statement_day",
+   "fieldtype": "Int",
+   "label": "Day of the month (يوم الإصدار)",
+   "default": "1",
+   "permlevel": 1,
+   "description": "1 to 28."
+  },
+  {
+   "fieldname": "statement_period",
+   "fieldtype": "Select",
+   "label": "Period (الفترة)",
+   "options": "Previous month\nPrevious 3 months\nLast 30 days",
+   "default": "Previous month",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "statement_customer_group",
+   "fieldtype": "Link",
+   "label": "Wholesale customer group (مجموعة عملاء الجملة)",
+   "options": "Customer Group",
+   "permlevel": 1,
+   "description": "Its customers (and its sub-groups') get a statement, plus every customer marked Always on the Customer; a customer marked Never gets none."
+  },
+  {
+   "fieldname": "supplier_watch_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier price alert and returns awaiting a credit note (F13)"
+  },
+  {
+   "fieldname": "supplier_price_alert_percent",
+   "fieldtype": "Float",
+   "label": "Supplier price change alert (%)",
+   "default": "5",
+   "permlevel": 1,
+   "description": "D-083 (F13): a purchase line whose price per stock unit (company currency, net of discounts) differs from the last purchase from the same supplier by more than this percent is flagged and listed for the owner. 0 to 100. Owner only; a new reason each change, logged."
+  },
+  {
+   "fieldname": "supplier_price_require_approval",
+   "fieldtype": "Check",
+   "label": "Supplier price change needs the owner's approval before posting",
+   "default": "0",
+   "permlevel": 1,
+   "description": "D-083 (F13): off (default): a price change never blocks posting, it is only flagged and listed. On: a purchase invoice / receipt (or a landed cost voucher) with an unapproved price change cannot be submitted by any route. Owner only; a new reason each change, logged."
+  },
+  {
+   "fieldname": "supplier_credit_note_days",
+   "fieldtype": "Int",
+   "label": "Days before a supplier return without a credit note is listed",
+   "default": "14",
+   "permlevel": 1,
+   "description": "D-083 (F13): goods returned to a supplier with no debit / credit note after this many days appear in the 'awaiting credit note' list and the owner's alerts. 1 to 365. Owner only; a new reason each change, logged."
+  },
+  {
+   "fieldname": "spk_section",
+   "fieldtype": "Section Break",
+   "label": "Season settlement pack (F14, D-083) / ملف تسوية نهاية الموسم",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "spk_add_unbilled",
+   "fieldtype": "Check",
+   "label": "Add goods received, not yet billed (U) / إضافة المستلم بدون فاتورة",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "spk_deduct_awaiting",
+   "fieldtype": "Check",
+   "label": "Deduct returns awaiting a credit note (A) / خصم المرتجع بانتظار إشعار دائن",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "spk_deduct_claims",
+   "fieldtype": "Check",
+   "label": "Deduct SUP-PL claims (K) / خصم مطالبات فرق السعر",
+   "default": "1",
+   "permlevel": 1,
+   "description": "P = B + U - A - K (proposal only; nothing posts)"
+  },
+  {
+   "fieldname": "anomaly_section",
+   "fieldtype": "Section Break",
+   "label": "الحاجات الغريبة / Anomaly rules (F15, owner only)",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "anomaly_dup_invoice_on",
+   "fieldtype": "Check",
+   "label": "فاتورة مكررة / Duplicate invoice: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_dup_invoice_threshold",
+   "fieldtype": "Float",
+   "label": "Duplicate invoice: threshold (minutes)",
+   "default": "10.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_high_discount_on",
+   "fieldtype": "Check",
+   "label": "خصم غير عادي / Unusual discount: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_high_discount_threshold",
+   "fieldtype": "Float",
+   "label": "Unusual discount: threshold (%)",
+   "default": "20.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_many_cancels_on",
+   "fieldtype": "Check",
+   "label": "إلغاءات أو مرتجعات كتير / Many cancellations or returns: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_many_cancels_threshold",
+   "fieldtype": "Float",
+   "label": "Many cancellations or returns: threshold (count)",
+   "default": "3.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_return_no_original_on",
+   "fieldtype": "Check",
+   "label": "مرتجع من غير فاتورة أو من فرع تاني / Return without invoice or from another branch: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_return_no_original_threshold",
+   "fieldtype": "Float",
+   "label": "Return without invoice or from another branch: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_below_cost_on",
+   "fieldtype": "Check",
+   "label": "بيع تحت التكلفة / Sale below cost: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_below_cost_threshold",
+   "fieldtype": "Float",
+   "label": "Sale below cost: threshold (%)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_price_edited_on",
+   "fieldtype": "Check",
+   "label": "سعر اتعدل على الكاشير / Price edited at the till: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_price_edited_threshold",
+   "fieldtype": "Float",
+   "label": "Price edited at the till: threshold (%)",
+   "default": "1.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_cash_diff_repeat_on",
+   "fieldtype": "Check",
+   "label": "فرق خزنة متكرر / Repeated cash difference: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_cash_diff_repeat_threshold",
+   "fieldtype": "Float",
+   "label": "Repeated cash difference: threshold (count in 7 days)",
+   "default": "2.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_stock_adjust_on",
+   "fieldtype": "Check",
+   "label": "تسوية مخزن / Stock adjustment: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_stock_adjust_threshold",
+   "fieldtype": "Float",
+   "label": "Stock adjustment: threshold (value)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_after_close_on",
+   "fieldtype": "Check",
+   "label": "تعديل أو إلغاء بعد قفل اليوم / Changed or cancelled after day close: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_after_close_threshold",
+   "fieldtype": "Float",
+   "label": "Changed or cancelled after day close: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_outside_hours_on",
+   "fieldtype": "Check",
+   "label": "شغل بره مواعيد العمل / Activity outside working hours: on",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "anomaly_outside_hours_threshold",
+   "fieldtype": "Float",
+   "label": "Activity outside working hours: threshold (not used)",
+   "default": "0.0",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_work_start",
+   "fieldtype": "Int",
+   "label": "Working hours start (minutes from midnight, 480 = 08:00)",
+   "default": "480",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "anomaly_work_end",
+   "fieldtype": "Int",
+   "label": "Working hours end (minutes from midnight, 1380 = 23:00)",
+   "default": "1380",
+   "permlevel": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "section_advances",
+   "fieldtype": "Section Break",
+   "label": "Employee advances (F16) / سلف الموظفين",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "advance_owner_limit",
+   "fieldtype": "Currency",
+   "label": "Advance owner limit / حد السلفة اللي محتاجة موافقة المالك",
+   "permlevel": 1,
+   "default": "2000",
+   "description": "An advance above this amount is approved by the owner himself. 0 or empty: every advance goes to the owner. Owner only, with a new reason (limit_change_reason), logged."
+  },
+  {
+   "fieldname": "advance_account",
+   "fieldtype": "Link",
+   "label": "Employee advances account / حساب سلف الموظفين",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Ledger asset account (not Receivable / Payable / Cash / Bank) the advances are paid into. Owner only."
+  },
+  {
+   "fieldname": "advance_deduction_account",
+   "fieldtype": "Link",
+   "label": "Deductions account / حساب الخصم من المرتبات",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Salaries expense or salaries payable account (not Receivable / Payable) charged when an instalment is deducted from pay. Owner only."
+  },
+  {
+   "fieldname": "month_close_section",
+   "fieldtype": "Section Break",
+   "label": "Month close (F17) / إقفال الشهر",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "month_close_blocking",
+   "fieldtype": "Small Text",
+   "label": "Blocking lines before closing a month / بنود تمنع إقفال الشهر",
+   "permlevel": 1,
+   "description": "F17 (D-083): the checklist lines that block closing a month until settled or waived with a written reason (comma separated). Empty: the defaults (drafts, open_shifts, cash_diff, bank_unreconciled, expenses_pending, stocktake_pending, negative_stock). 'none': no line blocks. Other lines: cheques_due, cheques_bounced, returns_no_credit, no_season, overdue_customers. Owner only, with a reason (logged)."
+  },
+  {
+   "fieldname": "trs_section",
+   "fieldtype": "Section Break",
+   "label": "Transfer suggestions between branches (F18, D-084) / اقتراحات النقل بين الفروع",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "trs_enabled",
+   "fieldtype": "Check",
+   "label": "Weekly transfer suggestions on / تشغيل الاقتراحات الأسبوعية",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_run_weekday",
+   "fieldtype": "Int",
+   "label": "Weekday of the run (0 Monday ... 5 Saturday, 6 Sunday) / يوم التشغيل",
+   "default": "5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_weeks",
+   "fieldtype": "Int",
+   "label": "Weeks of sales looked at / عدد أسابيع المبيعات",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Short below (weeks of stock) / ناقص إذا قل عن (أسابيع)",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_target_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Fill up to (weeks of stock) / يُكمَّل حتى (أسابيع)",
+   "default": "4",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_max_cover_weeks",
+   "fieldtype": "Float",
+   "label": "Overstocked above (weeks of stock) / زائد إذا زاد عن (أسابيع)",
+   "default": "8",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_velocity",
+   "fieldtype": "Float",
+   "label": "Sells: at least (units per week) / يُعتبر يُباع من (قطعة في الأسبوع)",
+   "default": "0.5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_min_qty",
+   "fieldtype": "Int",
+   "label": "Minimum quantity per transfer / أقل كمية للنقل",
+   "default": "3",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_season_only",
+   "fieldtype": "Check",
+   "label": "Only the current season's items / أصناف الموسم الحالي فقط",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_current_season",
+   "fieldtype": "Data",
+   "label": "Current season (e.g. Winter 2026) / الموسم الحالي",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "trs_excluded_branches",
+   "fieldtype": "Small Text",
+   "label": "Branches never used (one warehouse per line) / فروع مستبعدة",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_section",
+   "fieldtype": "Section Break",
+   "label": "Dead / slow stock alert (F19, D-084) / تنبيه البضاعة الراكدة والبطيئة",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "dsa_no_sale_days",
+   "fieldtype": "Int",
+   "label": "No sale for (days) / بدون بيع لمدة (يوم)",
+   "default": "60",
+   "permlevel": 1,
+   "description": "7-365"
+  },
+  {
+   "fieldname": "dsa_sell_through_pct",
+   "fieldtype": "Float",
+   "label": "Slow below this % of the season's stock sold / بطيء إذا قل البيع عن (٪ من بضاعة الموسم)",
+   "default": "20",
+   "permlevel": 1,
+   "description": "0-100"
+  },
+  {
+   "fieldname": "dsa_min_age_days",
+   "fieldtype": "Int",
+   "label": "Not slow before (days in the branch) / لا يعتبر بطيئاً قبل (يوم في الفرع)",
+   "default": "30",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_markdown_pct",
+   "fieldtype": "Float",
+   "label": "Suggested markdown % / نسبة التخفيض المقترحة",
+   "default": "20",
+   "permlevel": 1,
+   "description": "1-90; twice as deep (at most 70) when the stock is twice as old"
+  },
+  {
+   "fieldname": "dsa_bundle_max_qty",
+   "fieldtype": "Int",
+   "label": "Bundle when at most (pieces) / عرض مجمّع إذا بقي (قطع) أو أقل",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "dsa_return_suppliers",
+   "fieldtype": "Small Text",
+   "label": "Suppliers that accept returns (one per line) / موردون يقبلون المرتجع",
+   "permlevel": 1,
+   "description": "Empty = no return suggested"
+  },
+  {
+   "fieldname": "morning_summary_section",
+   "fieldtype": "Section Break",
+   "label": "ملخص الصباح على واتساب (المالك فقط)",
+   "permlevel": 1,
+   "collapsible": 1,
+   "description": "رسالة واحدة كل صباح للمالك بالأرقام التي يختارها (5 على الأكثر). تُحفظ في طابور واتساب ولا تُرسل حتى قرار واتساب الرسمي."
+  },
+  {
+   "fieldname": "morning_summary_on",
+   "fieldtype": "Check",
+   "label": "تشغيل ملخص الصباح",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_hour",
+   "fieldtype": "Int",
+   "label": "الساعة (0 إلى 23، بتوقيت القاهرة)",
+   "default": "8",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_minute",
+   "fieldtype": "Int",
+   "label": "الدقيقة (0 إلى 59)",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_column",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_sales",
+   "fieldtype": "Check",
+   "label": "مبيعات أمس لكل فرع مقابل نفس اليوم الأسبوع الماضي",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_cash_diff",
+   "fieldtype": "Check",
+   "label": "فروق النقدية",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_anomalies",
+   "fieldtype": "Check",
+   "label": "أهم الحالات غير المعتادة",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_overdue",
+   "fieldtype": "Check",
+   "label": "إجمالي المديونيات المتأخرة",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_cheques",
+   "fieldtype": "Check",
+   "label": "شيكات تستحق اليوم",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_dead_stock",
+   "fieldtype": "Check",
+   "label": "قيمة البضاعة الراكدة",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_stocktake",
+   "fieldtype": "Check",
+   "label": "فروق الجرد",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "morning_summary_expenses",
+   "fieldtype": "Check",
+   "label": "مصروفات تنتظر الموافقة",
+   "default": "1",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "deposits_section",
+   "fieldtype": "Section Break",
+   "label": "Customer deposits (F21)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "deposit_refund_rule",
+   "fieldtype": "Select",
+   "label": "Deposit refund rule",
+   "options": "Full refund\nKeep a percentage\nNo refund",
+   "default": "Full refund",
+   "permlevel": 1,
+   "description": "Owner only (step-up, reason, logged). What a cancelled deposit gives back to the customer. Another amount needs DEP-REFUND-OVERRIDE; never more than the deposit."
+  },
+  {
+   "fieldname": "deposit_keep_percent",
+   "fieldtype": "Percent",
+   "label": "Deposit kept (%)",
+   "permlevel": 1,
+   "depends_on": "eval:doc.deposit_refund_rule=='Keep a percentage'",
+   "description": "Owner only. 0 to 100."
+  },
+  {
+   "fieldname": "deposit_forfeit_account",
+   "fieldtype": "Link",
+   "label": "Kept deposits income account",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "Owner only. An Income ledger account; needed before any deposit is kept."
+  },
+  {
+   "fieldname": "apo_section",
+   "fieldtype": "Section Break",
+   "label": "Automatic purchase order suggestions (F22, D-085) / اقتراحات أوامر الشراء التلقائية",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "apo_weekday",
+   "fieldtype": "Select",
+   "label": "Weekly order day / يوم الطلب الأسبوعي",
+   "options": "Saturday\nSunday\nMonday\nTuesday\nWednesday\nThursday\nFriday",
+   "default": "Wednesday",
+   "permlevel": 1,
+   "description": "The weekly drafts are made this morning."
+  },
+  {
+   "fieldname": "apo_daily_check",
+   "fieldtype": "Check",
+   "label": "Also check every day when an item reaches its reorder point / فحص يومي عند الوصول لحد الطلب",
+   "default": "1",
+   "permlevel": 1,
+   "description": "Drafts only the items at their reorder point; nothing is sent to a supplier."
+  },
+  {
+   "fieldname": "apo_velocity_weeks",
+   "fieldtype": "Int",
+   "label": "Sales of the last (weeks) / المبيعات عن آخر (أسابيع)",
+   "default": "4",
+   "permlevel": 1,
+   "description": "1-26"
+  },
+  {
+   "fieldname": "apo_cover_weeks",
+   "fieldtype": "Int",
+   "label": "Order to cover (weeks of sales) / الطلب يغطي (أسابيع بيع)",
+   "default": "1",
+   "permlevel": 1,
+   "description": "1-12, on top of the supplier's lead time"
+  },
+  {
+   "fieldname": "apo_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "apo_default_lead_days",
+   "fieldtype": "Int",
+   "label": "Default supplier lead time (days) / مدة التوريد الافتراضية (يوم)",
+   "default": "7",
+   "permlevel": 1,
+   "description": "0-120"
+  },
+  {
+   "fieldname": "apo_dead_days",
+   "fieldtype": "Int",
+   "label": "Not ordered when nothing sold for (days) / لا يُطلب إذا لم يُبع منذ (يوم)",
+   "default": "60",
+   "permlevel": 1,
+   "description": "14-365 (dead stock)"
+  },
+  {
+   "fieldname": "apo_supplier_lead_days",
+   "fieldtype": "Small Text",
+   "label": "Lead time per supplier (Supplier | days, one per line) / مدة التوريد لكل مورد",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "apo_receive_warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "label": "Warehouse that receives the orders / مخزن استلام أوامر الشراء",
+   "permlevel": 1,
+   "description": "Empty = the default warehouse of Stock Settings"
+  },
+  {
+   "fieldname": "szc_section",
+   "fieldtype": "Section Break",
+   "label": "Size curve per branch (F23, D-085) / منحنى المقاسات لكل فرع",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "szc_weeks",
+   "fieldtype": "Int",
+   "label": "Weeks of sales looked at (no season chosen, and for the split) / عدد أسابيع المبيعات",
+   "default": "12",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_min_per_branch",
+   "fieldtype": "Int",
+   "label": "Minimum pieces per branch in a split / أقل عدد قطع للفرع في التوزيع",
+   "default": "2",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_leftover_ratio",
+   "fieldtype": "Float",
+   "label": "Left over below (part of the category's sell-through, 0-1) / زيادة إذا قل البيع عن (نسبة من بيع الصنف)",
+   "default": "0.5",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "szc_size_attributes",
+   "fieldtype": "Small Text",
+   "label": "Words that mark the size attribute (one per line) / كلمات خاصية المقاس",
+   "permlevel": 1,
+   "description": "Empty = Size / مقاس"
+  },
+  {
+   "fieldname": "szc_colour_attributes",
+   "fieldtype": "Small Text",
+   "label": "Words that mark the colour attribute (one per line) / كلمات خاصية اللون",
+   "permlevel": 1,
+   "description": "Empty = Color / Colour / لون"
+  },
+  {
+   "fieldname": "szc_excluded_branches",
+   "fieldtype": "Small Text",
+   "label": "Branches left out of a split (one warehouse per line) / فروع مستبعدة من التوزيع",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_margin",
+   "fieldtype": "Section Break",
+   "label": "Weekly gross margin (F24) / هامش الربح الأسبوعي"
+  },
+  {
+   "fieldname": "margin_min_percent",
+   "fieldtype": "Percent",
+   "label": "Minimum gross margin % (الحد الأدنى للهامش ٪)",
+   "permlevel": 1,
+   "default": "0",
+   "description": "F24 (D-085): items whose gross margin % in the period is below this are flagged (تحت الحد الأدنى للهامش). 0 = off (only losses are flagged). Owner only; a change needs a reason and is logged."
+  },
+  {
+   "fieldname": "handover_section",
+   "fieldtype": "Section Break",
+   "label": "Cash handover (D-085, owner only)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "handover_treasury_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Main treasury account",
+   "permlevel": 1,
+   "description": "Where a handover to the main treasury is posted once its receiver confirms (a Cash or Bank ledger, never a branch's cash account)."
+  },
+  {
+   "fieldname": "handover_owner_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Owner's cash account",
+   "permlevel": 1,
+   "description": "Where a handover to the owner himself is posted once he confirms."
+  },
+  {
+   "fieldname": "handover_transit_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash in transit account (courier)",
+   "permlevel": 1,
+   "description": "Where a handover to a courier is posted once the courier confirms."
+  },
+  {
+   "fieldname": "handover_late_hours",
+   "fieldtype": "Int",
+   "label": "Unconfirmed handover is late after (hours)",
+   "default": "24",
+   "permlevel": 1,
+   "description": "1 to 240. Each morning the owner gets one alert listing the handovers still unconfirmed after this many hours."
+  },
+  {
+   "fieldname": "handover_shortage_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Staff cash shortages account (عجز على الموظفين)",
+   "permlevel": 1,
+   "description": "D-121: a handover shortage is debited here with the sender as the Employee party, then deducted from his pay (F16). A ledger account of the Employee party type's account type (Receivable / Payable), Asset or Liability."
+  },
+  {
+   "fieldname": "handover_cash_over_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash over account (زيادة نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a handover excess (counted more than sent) is credited here. An Income ledger."
+  },
+  {
+   "fieldname": "handover_shortage_expense_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Cash shortage expense (مصروف عجز نقدية)",
+   "permlevel": 1,
+   "description": "D-121: a shortage the owner waives is booked here instead of on the employee. An Expense ledger."
+  },
+  {
+   "fieldname": "section_cashflow",
+   "fieldtype": "Section Break",
+   "label": "30-day cash flow forecast (F26) / توقع الكاش ٣٠ يوم"
+  },
+  {
+   "fieldname": "cashflow_min_balance",
+   "fieldtype": "Currency",
+   "label": "Minimum cash balance (الحد الأدنى للرصيد)",
+   "permlevel": 1,
+   "default": "0",
+   "description": "F26 (D-085): the forecast warns when a company's projected Cash + Bank balance goes under this amount in the next 30 days. 0 = warn only under zero. Owner only; a change needs a reason and is logged."
+  },
+  {
+   "fieldname": "section_online_orders",
+   "fieldtype": "Section Break",
+   "label": "Online orders (F27) / طلبات الأونلاين"
+  },
+  {
+   "fieldname": "online_order_customer",
+   "fieldtype": "Link",
+   "label": "Customer for online order invoices / عميل فواتير الأونلاين",
+   "options": "Customer",
+   "permlevel": 1,
+   "description": "F27 (D-085): the delivered online orders are invoiced to this customer (cash on delivery owed through the couriers). Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "cod_receipt_account",
+   "fieldtype": "Link",
+   "label": "Account receiving the couriers' COD money / حساب تحصيل شركات الشحن",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F27: a ledger account of type Bank or Cash; a posted courier settlement puts the net amount here. Owner only."
+  },
+  {
+   "fieldname": "cod_fee_account",
+   "fieldtype": "Link",
+   "label": "Courier fees account / حساب مصاريف الشحن",
+   "options": "Account",
+   "permlevel": 1,
+   "description": "F27: an Expense account for the fees a courier deducts in its settlement sheet. Owner only."
+  },
+  {
+   "fieldname": "section_approvals",
+   "fieldtype": "Section Break",
+   "label": "Owner approvals inbox (F29) / صندوق الموافقات"
+  },
+  {
+   "fieldname": "approvals_reminder_hours",
+   "fieldtype": "Int",
+   "label": "Approvals: remind me of requests waiting more than this many hours",
+   "permlevel": 1,
+   "default": "24",
+   "description": "F29 (D-086): every morning one reminder (desk alert and a WhatsApp message queued, never sent here) when requests wait longer than this (1 to 720 hours). Owner only; a change needs a reason."
+  },
+  {
+   "fieldname": "ssc_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier scorecard (F30, D-086) / تقييم الموردين",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "ssc_w_sell",
+   "fieldtype": "Float",
+   "label": "Weight: sell-through / وزن نسبة البيع",
+   "default": "35",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_margin",
+   "fieldtype": "Float",
+   "label": "Weight: gross margin / وزن هامش الربح",
+   "default": "25",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_return",
+   "fieldtype": "Float",
+   "label": "Weight: returns to supplier / وزن المرتجع للمورد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_ontime",
+   "fieldtype": "Float",
+   "label": "Weight: on-time delivery / وزن الالتزام بموعد التوريد",
+   "default": "15",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_w_defect",
+   "fieldtype": "Float",
+   "label": "Weight: defects (F31) / وزن العيوب",
+   "default": "10",
+   "permlevel": 1,
+   "description": "Used only when damaged goods (F31) are on the site."
+  },
+  {
+   "fieldname": "ssc_column_break",
+   "fieldtype": "Column Break",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_margin_target",
+   "fieldtype": "Float",
+   "label": "Margin that scores full marks (%) / هامش الربح للدرجة الكاملة",
+   "default": "40",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_return_cap",
+   "fieldtype": "Float",
+   "label": "Return / defect rate that scores zero (%) / نسبة المرتجع التي تعطي صفر",
+   "default": "20",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "ssc_grace_days",
+   "fieldtype": "Int",
+   "label": "Days late still on time / أيام سماح التوريد",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "damaged_section",
+   "fieldtype": "Section Break",
+   "label": "Damaged goods (F31, D-086)",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "damaged_loss_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Loss account for damaged-goods write-offs",
+   "permlevel": 1,
+   "description": "The owner's Expense ledger account a written-off damaged lot is posted to (owner only, a reason, step-up)."
+  },
+  {
+   "fieldname": "damaged_supplier_notice",
+   "fieldtype": "Check",
+   "label": "Queue a WhatsApp notice to the supplier of a claim (Pending, never sent here)",
+   "default": "0",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "section_obligations",
+   "fieldtype": "Section Break",
+   "label": "Fixed obligations (F34) / الالتزامات الثابتة",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "obligation_reminder_days",
+   "fieldtype": "Int",
+   "label": "Remind me N days before / نبهني قبل الميعاد بكام يوم",
+   "permlevel": 1,
+   "default": "7",
+   "description": "Default number of days before a due date (rent, licence, insurance...) when the owner is reminded (desk + WhatsApp queued). 0: on the day. An obligation may set its own number. Owner only, with a new reason (limit_change_reason), logged."
+  },
+  {
+   "fieldname": "stocktake_section",
+   "fieldtype": "Section Break",
+   "label": "Monthly stocktake (F4, D-079)"
+  },
+  {
+   "fieldname": "stocktake_small_max_pieces",
+   "fieldtype": "Int",
+   "label": "Stocktake: small difference, at most pieces per item",
+   "permlevel": 1,
+   "default": "3",
+   "description": "D-079: a count is SMALL (the branch manager may approve it) when every item differs by at most this many pieces AND the total difference is at most the percent below of the pieces counted; anything else goes to the owner. The owner's setting (his step-up, a new reason each time, logged before/after). Every difference still reaches the owner."
+  },
+  {
+   "fieldname": "stocktake_small_max_percent",
+   "fieldtype": "Float",
+   "label": "Stocktake: small difference, at most % of pieces counted",
+   "permlevel": 1,
+   "default": "1",
+   "description": "D-079: see the field above (default 1 %)."
+  },
+  {
+   "default": "3",
+   "description": "F9 / D-083: a bank statement line and a PARIS ERP voucher of the same amount match when their dates are at most this many days apart (0 to 15, default 3). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_date_window_days",
+   "fieldtype": "Int",
+   "label": "Bank reconciliation: date window (days)",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "F9 / D-083: a statement line up to this much smaller than our voucher (same sign) is paired as an amount difference (a bank fee taken from a transfer) instead of left unmatched. 0 = off (default). The owner's setting, with a reason; logged.",
+   "fieldname": "bank_rec_fee_tolerance",
+   "fieldtype": "Currency",
+   "label": "Bank reconciliation: fee tolerance",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "discount_floor_cost_percent",
+   "fieldtype": "Percent",
+   "label": "Discount floor (% of cost)",
+   "default": "100",
+   "permlevel": 1,
+   "description": "F37 (D-091): no discount may bring a piece's net price below this percentage of its cost (the branch's valuation rate) without the owner's approval (or a person he allows: DISC-FLOOR-APPROVE). 100 = the cost itself; 0 = no floor. The cashier never sees the cost: a sale below it is refused with DISCOUNT_BELOW_FLOOR only. Only the owner account changes it, with a reason like any limit."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-29 02:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

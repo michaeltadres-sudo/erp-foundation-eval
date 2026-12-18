@@ -214,7 +214,71 @@ WAREHOUSE_FIELDS = {  # doctype: (parent warehouse fields, child table doctype, 
     "Delivery Note": (("set_warehouse",), "Delivery Note Item", ("warehouse",)),
     "Sales Order": (("set_warehouse",), "Sales Order Item", ("warehouse",)),
     "Stock Reconciliation": (("set_warehouse",), "Stock Reconciliation Item", ("warehouse",)),
+    "Material Request": (("set_warehouse", "set_from_warehouse"), "Material Request Item", ("warehouse", "from_warehouse")),   # D-075
 }
+
+
+# ---------------------------------------------------------------- D-075: the per-branch stock keeper
+def keeper_branch(user=None):
+    """The ONE branch warehouse of a stock keeper (PARIS Stock Keeper row), or None: no role, no row, a disabled user, or a group warehouse."""
+    from paris_erp.stock_keeper_logic import KEEPER_ROLE
+
+    user = user or frappe.session.user
+    key = ("keeper", user)
+    c = _cache()
+    if key not in c:
+        c[key] = None
+        if user not in ("Guest", "Administrator") and KEEPER_ROLE in _roles(user) and frappe.db.table_exists("PARIS Stock Keeper"):
+            wh = frappe.db.get_value("PARIS Stock Keeper", {"user": user}, "warehouse") or None
+            c[key] = wh if wh and not frappe.db.get_value("Warehouse", wh, "is_group") else None       # R1-m5: a warehouse turned into a group ends the assignment
+    return c[key]
+
+
+def chain_stock_reader(user=None):
+    """D-075 part 2: True while the owner's STK-CHAIN grant of `user` is in force. Read from the database on every call (no cache): a revocation applies at once. READ only
+    (K / chain_read decides what): never a write, never cost."""
+    from paris_erp.capabilities import has_capability
+
+    return bool(has_capability(user or frappe.session.user, "STK-CHAIN"))
+
+
+def _is_keeper(user):
+    from paris_erp.stock_keeper_logic import KEEPER_ROLE
+
+    return KEEPER_ROLE in _roles(user)
+
+
+def _doc_sources_targets(doc):
+    """(source warehouses, target warehouses, is a transfer) of a Stock Entry / Material Request."""
+    items = doc.get("items") or []
+    if doc.doctype == "Stock Entry":
+        src = {doc.get("from_warehouse")} | {r.get("s_warehouse") for r in items}
+        tgt = {doc.get("to_warehouse")} | {r.get("t_warehouse") for r in items}
+        kind = doc.get("purpose") or doc.get("stock_entry_type")
+        return {w for w in src if w}, {w for w in tgt if w}, kind == "Material Transfer"
+    # Material Request: the branch is the requesting one (the warehouse that asks); from_warehouse is only the branch asked
+    tgt = {doc.get("set_warehouse")} | {r.get("warehouse") for r in items}
+    return set(), {w for w in tgt if w}, False
+
+
+def keeper_may(doc, write):
+    from paris_erp import stock_keeper_logic as K
+
+    branch = keeper_branch()
+    if not branch or doc.doctype not in K.KEEPER_DOCTYPES:
+        return False
+    if write:
+        new = _doc_sources_targets(doc)
+        old = None
+        if not doc.is_new():
+            before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+            if before is None and doc.get("name") and frappe.db.exists(doc.doctype, doc.name):
+                before = frappe.get_doc(doc.doctype, doc.name)          # R1-M2: the stored version, not only the incoming one
+            if before is not None:
+                old = _doc_sources_targets(before)
+        return K.may_change(doc.doctype, old, new, branch)
+    whs = warehouses_of_doc(doc)
+    return K.may_read(doc.doctype, whs, branch)
 
 
 def warehouses_of_doc(doc):
@@ -231,6 +295,15 @@ def has_permission_by_warehouse(doc, ptype=None, user=None, **kwargs):
     user = user or frappe.session.user
     if not is_restricted(user):
         return True
+    from paris_erp.stock_chain_logic import chain_read
+
+    if chain_read((doc.doctype, ptype or "read")) and chain_stock_reader(user):
+        return True          # D-075 part 2: the owner's chain-wide STOCK grant: read of Stock Entry / Material Request of every branch (never a write)
+    if _is_keeper(user):     # D-075: a keeper is judged by his branch only (never by POS Profiles); Stock Reconciliation / ledger: never
+        if user != frappe.session.user:
+            _cache().pop(("keeper", user), None)
+        write = ptype not in (None, "read", "select", "print", "email", "report", "export", "share")
+        return keeper_may(doc, write) if doc.doctype in ("Stock Entry", "Material Request") and not (write and ptype in ("cancel", "delete", "amend")) else False
     whs = warehouses_of_doc(doc)
     return bool(whs) and whs <= set(user_branches(user))
 
@@ -239,6 +312,19 @@ def q_by_warehouse(user=None, doctype=None):
     user = user or frappe.session.user
     if not doctype or not is_restricted(user):
         return ""
+    from paris_erp.stock_chain_logic import chain_read
+
+    if chain_read((doctype, "read")) and chain_stock_reader(user):
+        return ""            # D-075 part 2: chain-wide stock grant (read only; the write check is has_permission_by_warehouse / guard_stock_document)
+    if _is_keeper(user):     # D-075: a keeper lists the Stock Entry / Material Request that touch his branch (a transfer into it too); nothing else
+        branch = keeper_branch(user)
+        if not branch or doctype not in ("Stock Entry", "Material Request"):
+            return "1=0"
+        pf, child, cf = WAREHOUSE_FIELDS[doctype]
+        w = frappe.db.escape(branch)
+        parent = " or ".join(f"`tab{doctype}`.`{f}` = {w}" for f in pf)
+        rows = " or ".join(f"c.`{f}` = {w}" for f in cf)
+        return f"({parent} or exists (select 1 from `tab{child}` c where c.parent = `tab{doctype}`.`name` and ({rows})))"
     allowed = _in_list(user_branches(user))
     if not allowed:
         return "1=0"
@@ -259,9 +345,84 @@ def guard_stock_document(doc, method=None):
     Sales Order, Stock Reconciliation, Purchase Receipt or Material Request, through any route."""
     if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
         return
+    from paris_erp import stocktake
+
+    if stocktake.sanctioned(doc, method):         # F4: the one Material Issue / Receipt an approved stocktake posts
+        return
     if is_restricted(frappe.session.user):
+        from paris_erp import damaged
+
+        if damaged.sanctioned(doc, method):
+            return          # F31 (D-086): the very Material Transfer damaged.record is inserting / submitting (its own checks ran); nothing else
+        from paris_erp import stock_transfer
+
+        if stock_transfer.sanctioned(doc, method):
+            return          # D-084 (F18): the DRAFT D-075 transfer stock_transfer.make_draft_transfer is inserting (its own checks ran); submit / cancel / delete stay as below
+        if _is_keeper(frappe.session.user) and doc.doctype in ("Stock Entry", "Material Request") and method in (None, "validate", "before_submit", "on_trash"):
+            if method == "on_trash" and doc.get("docstatus") != 0:
+                pass                                              # a submitted document is never deleted by the keeper (nor cancelled: before_cancel falls through)
+            elif keeper_may(doc, True):
+                return
         frappe.throw(_("[BRANCH_STOCK_GUARD] A {0} is not made by branch staff: stock leaves a branch only through a sale or a "
                        "return on the PARIS cashier screen.").format(_(doc.doctype)), frappe.PermissionError, title=_("PARIS"))
+
+
+def guard_receipt_fields(doc, method=None):
+    """R1-B1, Stock Entry validate, for EVERY user (the owner too): the receipt-confirmation fields are set by confirm_receipt (db.set_value, no validate) and by before_submit
+    below; a value that arrives through a form, REST, a Data Import or a script is a forgery. Read-only in the form is not a control."""
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+        return
+    from paris_erp import stock_keeper_logic as K
+
+    is_new = doc.is_new()
+    stored = None if is_new else frappe.db.get_value("Stock Entry", doc.name, list(K.RECEIPT_FIELDS), as_dict=True)
+    incoming = {f: doc.get(f) for f in K.RECEIPT_FIELDS}
+    rows = [{K.RECEIPT_ROW_FIELD: r.get(K.RECEIPT_ROW_FIELD)} for r in doc.get("items") or []]
+    if not is_new:
+        # a child row's stored value is compared by the row's name: a row keeps its server-set count, a changed one is a forgery
+        have = {r.name: r.get(K.RECEIPT_ROW_FIELD) for r in frappe.get_all("Stock Entry Detail", filters={"parent": doc.name}, fields=["name", K.RECEIPT_ROW_FIELD], limit_page_length=0)}
+        rows = [{K.RECEIPT_ROW_FIELD: r.get(K.RECEIPT_ROW_FIELD)} for r in doc.get("items") or []
+                if str(r.get(K.RECEIPT_ROW_FIELD) or 0) != str(have.get(r.get("name")) or 0)]
+    bad = K.forged_receipt_fields(stored, incoming, rows, is_new)
+    if bad:
+        from paris_erp import audit_log
+
+        audit_log.defer("control_change_refused", "Stock Entry", doc.get("name"), reason="forged receipt confirmation",
+                        details={"control": "stock receipt confirmation", "fields": bad, "user": frappe.session.user})
+        frappe.throw(_("[RECEIPT_FORGED] The receipt confirmation is made by the receiving branch with confirm_receipt only ({0}).").format(", ".join(bad)), frappe.PermissionError, title=_("PARIS"))
+
+
+def mark_receipt_pending(doc, method=None):
+    """R1-B1, Stock Entry before_submit: an inter-branch transfer starts as Pending, set by the server (after guard_receipt_fields has refused any other value)."""
+    from paris_erp import stock_keeper_logic as K
+
+    src, tgt, transfer = _doc_sources_targets(doc)
+    if transfer and K.receipt_status_on_submit(src, tgt):
+        doc.paris_receipt_status = "Pending"
+
+
+def strip_keeper_response(response=None, request=None):
+    """R1-M3, after_request: a stock keeper's JSON answer never carries a cost / valuation key (ERPNext fills basic_rate / valuation_rate while it saves, and REST / savedocs return
+    the saved document). Fail closed: if the answer cannot be read, it is replaced."""
+    try:
+        user = frappe.session.user
+        if response is None or user in ("Guest", "Administrator") or not _is_keeper(user):
+            return
+        if "json" not in (getattr(response, "mimetype", "") or ""):
+            return
+        import json
+
+        try:
+            data = json.loads(response.get_data(as_text=True) or "null")
+        except ValueError:
+            response.set_data(b"{}")
+            return
+        from paris_erp.stock_keeper_logic import strip_cost
+
+        response.set_data(json.dumps(strip_cost(data), default=str))
+    except Exception:  # noqa: BLE001
+        if response is not None:
+            response.set_data(b"{}")
 
 
 def q_stock_ledger_entry(user=None, doctype=None):
@@ -282,6 +443,10 @@ def q_delivery_note(user=None, doctype=None):
 
 def q_sales_order(user=None, doctype=None):
     return q_by_warehouse(user, "Sales Order")
+
+
+def q_material_request(user=None, doctype=None):
+    return q_by_warehouse(user, "Material Request")
 
 
 def q_stock_reconciliation(user=None, doctype=None):
@@ -391,6 +556,12 @@ def q_gift_card(user=None, doctype=None):
 
 def q_whatsapp(user=None, doctype=None):
     user = user or frappe.session.user
+    from paris_erp import blind
+
+    if blind.owner_only_figures(user):
+        # D-036 (F7 Fable review): a message tied to no invoice is addressed to the owner (the overdue summary: chain-wide total, top
+        # debtors); a non-owner System Manager / Administrator who is no accountant reads only the customers' invoice messages
+        return "ifnull(`tabPARIS WhatsApp Message`.`sales_invoice`, '') != ''"
     if not is_restricted(user):
         return ""
     allowed = _in_list(allowed_profiles(user))

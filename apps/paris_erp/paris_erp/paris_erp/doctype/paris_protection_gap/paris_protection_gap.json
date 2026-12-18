@@ -1,0 +1,74 @@
+{
+ "actions": [],
+ "autoname": "format:PPG-{#####}",
+ "naming_rule": "Expression",
+ "creation": "2026-12-12 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "B4 (D-107): a period when sales were NOT protected by the standby server (standby down, slow, broken or switched over without a new standby). Owner-only; written by paris_erp.replica only.",
+ "field_order": [
+  "started",
+  "ended",
+  "reason",
+  "policy",
+  "first_sale",
+  "unprotected_sales",
+  "problems"
+ ],
+ "fields": [
+  {
+   "fieldname": "started",
+   "fieldtype": "Datetime",
+   "label": "Not protected from",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ended",
+   "fieldtype": "Datetime",
+   "label": "Protected again at",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Why",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "policy",
+   "fieldtype": "Data",
+   "label": "Policy at the time",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "first_sale",
+   "fieldtype": "Data",
+   "label": "First sale in the period",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "unprotected_sales",
+   "fieldtype": "Int",
+   "label": "Sales committed without the standby's acknowledgement (counted by the app)",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "problems",
+   "fieldtype": "Small Text",
+   "label": "Problems seen",
+   "in_list_view": 0
+  }
+ ],
+ "issingle": 0,
+ "links": [],
+ "modified": "2026-12-12 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Protection Gap",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

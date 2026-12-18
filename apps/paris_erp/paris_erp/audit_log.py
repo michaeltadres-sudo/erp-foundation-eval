@@ -19,7 +19,7 @@ def impersonator():
 
 
 SECRET_FIELDS = ("new_password", "api_secret", "reset_password_key", "password", "pwd", "otp_secret", "secret")
-OWNER_EVENTS = ("owner_account_change", "figures_grant", "caller_named_call", "chain_check")
+OWNER_EVENTS = ("owner_account_change", "figures_grant", "stock_chain_grant", "caller_named_call", "chain_check")
 SENSITIVE_EVENTS = ("control_change_refused", "limit_change", "credit_limit_change", "authority_change", "refund_mode_override", "cash_limit_approval")
 
 

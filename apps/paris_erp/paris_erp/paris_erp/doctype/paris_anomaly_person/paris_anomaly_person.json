@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-11 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Anomaly Person",
+ "istable": 1,
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "permissions": [],
+ "description": "F15: a user tied to an anomaly (made, changed, cancelled, approved or closed it). Nobody but the owner sees an item about himself.",
+ "field_order": [
+  "user"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "User",
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  }
+ ]
+}

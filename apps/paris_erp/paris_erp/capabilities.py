@@ -23,6 +23,17 @@ CAPABILITIES = {
     "STK-VIEW": "view stock records (and stock valuation)",
     "STK-SHARE": "share a stock record read-only",
     "STK-EXPORT": "export stock records",
+    "STK-LABELS": "print barcode labels of a receipt / transfer of the user's own branch (F3; default: branch manager, stock and purchase roles)",
+    "STK-CHAIN": "read the stock documents (Stock Entry, Material Request) of every branch (D-075 part 2; read only, no cost; granted per person by the owner alone)",
+    "IMP-RUN": "run the data import wizard: upload, map, preview, dry run, commit (setup mode only, D-032 (5))",
+    "IMP-REVERSE": "reverse a committed data import before go-live",
+    "IMP-PRESET": "save a data import column mapping as a reusable preset",
+    "BKP-VIEW": "read the backup status card",
+    "BKP-SETTINGS": "change the backup settings (time, retention, target, keys)",
+    "BKP-DOWNLOAD": "download an (encrypted) backup",
+    "BKP-RESTORE": "point-in-time restore of the data into a NEW site (B3, D-104); never over the live one",
+    "BKP-REPLICA": "change the standby server settings: policy strict / degrade, lag alert, wait time (B4, D-105/D-107)",
+    "BKP-SWITCHOVER": "ask for a switch-over to the standby server or back (B4, D-105); the promotion itself also needs the owner's switch-over code at the witness",
 }
 LEGACY = {"cashier.add": "CASH-ADD", "cashier.link_pos": "CASH-LINK", "cashier.move_pos": "CASH-MOVE", "cashier.enable_disable": "CASH-TOGGLE", "cashier.edit_perms": "CASH-EDIT",
           "purchase.view": "PUR-VIEW", "purchase.share_ro": "PUR-SHARE", "purchase.export": "PUR-EXPORT", "stock.view": "STK-VIEW", "stock.share_ro": "STK-SHARE",
@@ -51,8 +62,23 @@ def _never(user):
 
 
 def _granted(user, capability, scope):
-    """The explicit grant (D-054: the grant store is not built yet: no grant exists)."""
-    return False
+    """The explicit grant. The store holds one capability today: STK-CHAIN (PARIS Stock Chain Grant, sealed rows, the owner's alone). Every other capability: no grant exists.
+    Fail closed: no table, no row, no key, a bad seal, an expired or foreign row: False. Read from the database on every call: a revocation applies at once."""
+    if capability != "STK-CHAIN":
+        return False
+    if not frappe.db.table_exists("PARIS Stock Chain Grant"):
+        return False
+    try:
+        from paris_erp import clock
+        from paris_erp.stock_chain_logic import grant_valid
+        from paris_erp.paris_erp.doctype.paris_stock_chain_grant.paris_stock_chain_grant import seal_key
+
+        row = frappe.db.get_value("PARIS Stock Chain Grant", user, ["user", "user_creation", "granted_by", "granted_on", "valid_until", "reason", "seal"], as_dict=True)
+        if not row or not frappe.db.get_value("User", user, "enabled"):
+            return False
+        return grant_valid(row, user, frappe.db.get_value("User", user, "creation"), clock.today(), seal_key(), frappe.get_roles(user))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def has_capability(user, capability, scope=None):
@@ -76,6 +102,32 @@ def has_capability(user, capability, scope=None):
     if _never(user):
         return False
     return bool(_granted(user, capability, dict(scope or {})))
+
+
+DECISIONS = ("grant", "ask", "block")
+
+
+def _decision_key(capability):
+    return "paris_cap_" + canonical(capability)
+
+
+def decision(user, capability):
+    """D-097: the owner's per-person decision on a capability: 'grant', 'ask' (needs his approval) or 'block'; None = not set, the feature's own role default applies.
+    Stored per user (a user default) until the owner permissions screen brings the grant store; that screen writes through set_decision."""
+    if canonical(capability) is None or not user or user == "Guest":
+        return None
+    v = frappe.db.get_value("DefaultValue", {"parent": user, "defkey": _decision_key(capability)}, "defvalue")
+    return v if v in DECISIONS else None
+
+
+def set_decision(user, capability, value):
+    """Owner / bench only (callers check). value None clears. Does not change branch isolation, which no decision can lift."""
+    if canonical(capability) is None or value not in DECISIONS + (None,):
+        frappe.throw("unknown capability or decision")
+    key = _decision_key(capability)
+    frappe.db.delete("DefaultValue", {"parent": user, "defkey": key})
+    if value:
+        frappe.defaults.set_user_default(key, value, user=user)
 
 
 def share_capability(module, read_only):

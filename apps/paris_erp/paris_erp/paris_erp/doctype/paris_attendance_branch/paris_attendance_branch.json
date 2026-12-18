@@ -1,0 +1,179 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:branch",
+ "creation": "2026-12-12 20:00:00.000000",
+ "description": "F32 (D-086): per branch, the owner's check of a check-in (Wi-Fi / internet address range, GPS radius or both; owner only, with a reason, logged) and the branch's shift (the branch manager, his own branch). | إعداد حضور الفرع.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "branch",
+  "method",
+  "ip_ranges",
+  "latitude",
+  "longitude",
+  "radius_m",
+  "max_accuracy_m",
+  "location_reason",
+  "location_set_by",
+  "location_set_on",
+  "section_shift",
+  "shift_start",
+  "shift_end",
+  "grace_minutes",
+  "weekly_off",
+  "shift_reason",
+  "shift_set_by",
+  "shift_set_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch | الفرع",
+   "options": "Warehouse",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "method",
+   "fieldtype": "Select",
+   "label": "Check-in check | طريقة التحقق",
+   "options": "\nIP Range\nGPS Radius\nIP Range and GPS",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ip_ranges",
+   "fieldtype": "Small Text",
+   "label": "Branch internet addresses (Wi-Fi) | عناوين إنترنت الفرع",
+   "read_only": 1
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Branch latitude | خط عرض الفرع",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Branch longitude | خط طول الفرع",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "radius_m",
+   "fieldtype": "Int",
+   "label": "Radius (m) | نصف القطر (متر)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "max_accuracy_m",
+   "fieldtype": "Int",
+   "label": "Needed phone accuracy (m) | دقة الموبايل المطلوبة (متر)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason of the last check change | سبب آخر تغيير",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_set_by",
+   "fieldtype": "Link",
+   "label": "Check set by | حدده",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location_set_on",
+   "fieldtype": "Datetime",
+   "label": "Check set on | وقت التحديد",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_shift",
+   "fieldtype": "Section Break",
+   "label": "Shift | الوردية"
+  },
+  {
+   "fieldname": "shift_start",
+   "fieldtype": "Time",
+   "label": "Shift start | بداية الوردية",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_end",
+   "fieldtype": "Time",
+   "label": "Shift end | نهاية الوردية",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "grace_minutes",
+   "fieldtype": "Int",
+   "label": "Grace minutes | دقائق السماح",
+   "read_only": 1
+  },
+  {
+   "fieldname": "weekly_off",
+   "fieldtype": "Data",
+   "label": "Weekly days off | أيام الإجازة الأسبوعية",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason of the last shift change | سبب آخر تغيير للوردية",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_set_by",
+   "fieldtype": "Link",
+   "label": "Shift set by | حددها",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "shift_set_on",
+   "fieldtype": "Datetime",
+   "label": "Shift set on | وقت التحديد",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Attendance Branch",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "All",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

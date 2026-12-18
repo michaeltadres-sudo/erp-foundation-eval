@@ -34,7 +34,13 @@ from paris_erp import owner_guard
 EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 MONEY_DOCTYPES = {"Sales Invoice", "Sales Invoice Payment", "Sales Invoice Item", "POS Invoice", "POS Invoice Item", "POS Closing Entry",
                   "POS Opening Entry", "PARIS Cash Move", "PARIS Gift Card Entry", "Payment Entry", "Journal Entry", "GL Entry",
-                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet"}
+                  "Payment Ledger Entry", "Mode of Payment", "Sales Invoice Timesheet",
+                  "PARIS Cheque",      # F10 (D-083): post-dated cheques are money (totals and counts closed as for the others)
+                  "PARIS Branch Expense",      # F12 (D-083): branch expenses are money
+                  "PARIS Employee Advance", "PARIS Advance Deduction"}      # F16 (D-083): salaries are personal data and money
+MONEY_DOCTYPES |= {"PARIS Deposit", "PARIS Deposit Item"}     # F21 (D-084): deposits move the shift's cash: no total / count over them for a blind cashier
+MONEY_DOCTYPES |= {"PARIS Cash Handover"}     # F25 (D-085): cash handovers are money
+MONEY_DOCTYPES |= {"PARIS Obligation"}      # F34 (D-086): the owner's fixed obligations (rents, taxes, insurance) are company money
 NO_READ_DOCTYPES = {"Mode of Payment", "GL Entry", "Payment Ledger Entry", "Payment Entry", "Journal Entry", "Journal Entry Account"}
 SHIFT_DOCTYPES = {"POS Opening Entry", "POS Closing Entry"}
 BLOCKED_METHODS = {
@@ -459,7 +465,7 @@ def guard_aggregate_query(doctype):
 
 # Review 2 #11 (Q03, Sales Analytics / Item-wise Sales History / Stock Ledger): a branch user (cashier or branch
 # manager) runs no query / script report except these. Empty: the cashier works on the cashier screen only.
-REPORT_ALLOW = set()
+REPORT_ALLOW = {"PARIS Monthly Branch Expenses"}      # F12 (D-083): scoped to his own branches by paris_erp.expenses.monthly_report
 
 # Review 2 #4 (Q02): ERPNext's whitelisted closing helpers read any shift; a branch user may use them only for a POS
 # Profile of his own branch (a blind cashier gets none of them at all, BLOCKED_METHODS).
@@ -473,7 +479,10 @@ CLOSING_HELPERS = {"erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry
 LIMIT_FIELDS = ("paris_cash_out_shift_cap", "paris_cash_move_cap", "paris_max_discount_percent", "paris_max_discount_percent_manager")
 # Review 3 F3: the PARIS Settings controls (permission level 1) the same way.
 SETTINGS_FIELDS = ("enable_cash_difference_posting", "cash_out_shift_limit", "gift_card_max_balance", "setup_load_mode",
-                   "setup_load_mode_days", "mutual_approval_window_days")
+                   "setup_load_mode_days", "mutual_approval_window_days", "overdue_default_credit_days", "overdue_alert_every_days",
+                   "overdue_block_credit_sales", "overdue_block_threshold", "reconcile_ai_extraction", "cheque_alert_days_ahead",
+                   "advance_owner_limit", "obligation_reminder_days", "bank_rec_date_window_days", "bank_rec_fee_tolerance")
+SETTINGS_FIELDS += ("supplier_price_alert_percent", "supplier_price_require_approval", "supplier_credit_note_days")      # F13 (D-083)
 
 
 def _limit_change(path, fd):

@@ -16,7 +16,7 @@ on:
         required: false
         default: ""
   push:
-    branches: [paris-pos-api]
+    branches: [paris-pos-api, paris-integ]
     paths:
       - apps/paris_erp/**
       - tests/paris/**

@@ -37,5 +37,6 @@ def report():
         "custom_docperms_not_by_owner": [r.name for r in frappe.get_all("Custom DocPerm", fields=["name", "owner"], limit_page_length=1000) if r.name not in owner_users],
         "accountants": sorted(set(_holders("Accounts User")) | set(_holders("Accounts Manager"))),
         "figures_grants": frappe.get_all("PARIS Figures Grant", fields=["name", "user"], limit_page_length=200),
+        "stock_chain_grants": frappe.get_all("PARIS Stock Chain Grant", fields=["name", "user"], limit_page_length=200) if frappe.db.table_exists("PARIS Stock Chain Grant") else [],
         "mode": "audit",
     }

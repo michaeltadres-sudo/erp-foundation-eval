@@ -1,0 +1,257 @@
+{
+ "actions": [],
+ "autoname": "format:CMP-{#####}",
+ "creation": "2026-12-12 12:00:00.000000",
+ "description": "F28 (D-085): a seasonal customer campaign, prepared and approved by the owner, its WhatsApp messages only QUEUED (Pending), never sent (paris_erp.campaigns).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "occasion",
+  "status",
+  "starts_on",
+  "ends_on",
+  "template",
+  "section_segment",
+  "seg_branch",
+  "seg_item_group",
+  "seg_size",
+  "seg_min_spend",
+  "seg_spend_days",
+  "seg_lapsed_weeks",
+  "seg_birthday_days",
+  "section_code",
+  "discount_code",
+  "discount_percent",
+  "max_uses_per_customer",
+  "max_uses_total",
+  "valid_from",
+  "valid_until",
+  "section_approval",
+  "prepared_by",
+  "approved_by",
+  "approved_on",
+  "approved_fingerprint",
+  "queued_on",
+  "queued_count",
+  "skipped_count",
+  "closed_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title / اسم الحملة",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "occasion",
+   "fieldtype": "Select",
+   "label": "Occasion / المناسبة",
+   "options": "Eid al-Fitr\nEid al-Adha\nChristmas\nEaster\nBack to School\nSeason Launch\nEnd of Season Sale\nWin-back\nBirthday\nOther",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status / الحالة",
+   "options": "Draft\nApproved\nQueued\nClosed",
+   "default": "Draft",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Draft (مسودة) -> Approved (معتمدة من المالك) -> Queued (الرسائل في الطابور، لم ترسل) -> Closed (مقفولة). Changed only by the campaign actions."
+  },
+  {
+   "fieldname": "starts_on",
+   "fieldtype": "Date",
+   "label": "Occasion starts / بداية المناسبة"
+  },
+  {
+   "fieldname": "ends_on",
+   "fieldtype": "Date",
+   "label": "Occasion ends / نهاية المناسبة"
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Small Text",
+   "label": "Message (Arabic) / نص الرسالة",
+   "description": "Placeholders: {name} {code} {percent} {until} {branch}. Owner-edited; nothing is sent, messages are only queued (Pending)."
+  },
+  {
+   "fieldname": "section_segment",
+   "fieldtype": "Section Break",
+   "label": "Customers / العملاء"
+  },
+  {
+   "fieldname": "seg_branch",
+   "fieldtype": "Link",
+   "label": "Branch / الفرع",
+   "options": "Warehouse",
+   "description": "The branch of the customer's latest purchase."
+  },
+  {
+   "fieldname": "seg_item_group",
+   "fieldtype": "Link",
+   "label": "Bought category / اشترى من قسم",
+   "options": "Item Group"
+  },
+  {
+   "fieldname": "seg_size",
+   "fieldtype": "Data",
+   "label": "Bought size / المقاس"
+  },
+  {
+   "fieldname": "seg_min_spend",
+   "fieldtype": "Currency",
+   "label": "Spent at least / إجمالي مشترياته على الأقل"
+  },
+  {
+   "fieldname": "seg_spend_days",
+   "fieldtype": "Int",
+   "label": "Purchase window (days) / فترة المشتريات (أيام)",
+   "default": "365"
+  },
+  {
+   "fieldname": "seg_lapsed_weeks",
+   "fieldtype": "Int",
+   "label": "No purchase for (weeks) / لم يشتر منذ (أسابيع)",
+   "description": "Win-back: DM-35 = 4 weeks."
+  },
+  {
+   "fieldname": "seg_birthday_days",
+   "fieldtype": "Int",
+   "label": "Birthday within (days) / عيد ميلاده خلال (أيام)"
+  },
+  {
+   "fieldname": "section_code",
+   "fieldtype": "Section Break",
+   "label": "Discount code / كود الخصم"
+  },
+  {
+   "fieldname": "discount_code",
+   "fieldtype": "Data",
+   "label": "Code / الكود",
+   "description": "Optional. 4-20 letters or digits; one code belongs to one campaign forever."
+  },
+  {
+   "fieldname": "discount_percent",
+   "fieldtype": "Percent",
+   "label": "Discount % / نسبة الخصم"
+  },
+  {
+   "fieldname": "max_uses_per_customer",
+   "fieldtype": "Int",
+   "label": "Uses per customer / مرات الاستخدام لكل عميل",
+   "default": "1"
+  },
+  {
+   "fieldname": "max_uses_total",
+   "fieldtype": "Int",
+   "label": "Total uses (0 = no limit) / إجمالي مرات الاستخدام"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "Code valid from / الكود صالح من"
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "Code valid until / الكود صالح حتى"
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval / الاعتماد"
+  },
+  {
+   "fieldname": "prepared_by",
+   "fieldtype": "Link",
+   "label": "Prepared by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_fingerprint",
+   "fieldtype": "Data",
+   "label": "Approved content fingerprint",
+   "read_only": 1
+  },
+  {
+   "fieldname": "queued_on",
+   "fieldtype": "Datetime",
+   "label": "Queued on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "queued_count",
+   "fieldtype": "Int",
+   "label": "Messages queued",
+   "read_only": 1
+  },
+  {
+   "fieldname": "skipped_count",
+   "fieldtype": "Int",
+   "label": "Customers left out",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Closed on",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-12 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Campaign",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Sales Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  },
+  {
+   "role": "Sales User",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "title"
+}
