@@ -333,12 +333,12 @@ def run():
                                                                          last[0].sensitivity if last else "no row"))
 
         # ---------------------------------------------------------------- an invented number -> refused, the ready answer shown
-        reply["text"] = "المبيعات هتزيد 37% الأسبوع الجاي."
+        reply["text"] = "المبيعات هتزيد 9731 قطعة الأسبوع الجاي."
         r_inv = as_user(OWNER, lambda: AI.ask(question="توقعاتك؟"))
         check("invented_number_refused_ready_answer_shown", lambda: (r_inv["mode"] == "ready" and r_inv["reason"] == "number" and r_inv["answers"]
-                                                                     and "37" not in json.dumps(r_inv, ensure_ascii=False), r_inv["reason"]))
+                                                                     and "9731" not in json.dumps(r_inv, ensure_ascii=False), r_inv["reason"]))
         last2 = frappe.get_all("PARIS Audit Log", filters={"event": "ai_question"}, fields=["details"], order_by="creation desc", limit=1)
-        check("refused_answer_logged_with_the_number", lambda: (bool(last2) and '"number"' in last2[0].details and "37" in last2[0].details, ""))
+        check("refused_answer_logged_with_the_number", lambda: (bool(last2) and '"number"' in last2[0].details and "9731" in last2[0].details, ""))
         reply["text"] = "شوف التفاصيل على https://evil.example/x وركّز على الفروع."
         r_link = as_user(OWNER, lambda: AI.ask(question="رأيك؟"))
         check("link_in_answer_removed", lambda: (r_link["mode"] == "ai" and "evil" not in r_link["text"] and "http" not in r_link["text"], r_link.get("text", "")[:80]))
