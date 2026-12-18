@@ -101,3 +101,12 @@ Verdict: **PASS**.
   Note (low): `_full_backup_files` uses `tarfile.extractall` after checking flat names only; a member could still be a link/device. The tar comes from a
   checksum-verified PARIS backup and the copied bytes must match the File row's hash, so no foreign bytes can be placed; still, `extractall(ex, filter="data")`
   (or skipping non-regular members) would make it robust. Suggested as a follow-up, not a merge blocker.
+
+## Addendum 18 Dec evening: GEM-1 and FDEL-HARD (Duet) reviewed by Claude
+- **GEM-1 — PASS**. Gemini's G4 was a real defect, proven by a test: Frappe 16.60.2 decides a disk delete by content_hash only, so deleting a twin row on the
+  same file_url with another or no hash erased a protected file's bytes. `PARISFile._delete_file_on_disk` keeps the bytes while any other File row
+  points at the path (only the thumbnail goes); the last row deletes them as Frappe does; positive control proves an unshared file still loses its bytes.
+  G1 proven too (the refusal's commit also committed the caller's pending writes): refusals now use `audit_log.defer`, the only commit left is the
+  scheduled job's. G2 disproven (no doubled rows). Old test changes carry D-072 reasons (they required the commit that was the defect).
+- **FDEL-HARD — PASS**: `extract_flat_tar` validates every member before writing (regular, flat, unique), writes with O_EXCL|O_NOFOLLOW into a real
+  folder, and refuses the whole backup otherwise; the caller skips that source.
