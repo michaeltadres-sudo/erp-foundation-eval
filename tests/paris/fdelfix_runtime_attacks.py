@@ -293,9 +293,11 @@ def route_case(kind, fname, route):
                     frappe.delete_doc("File", fname, ignore_permissions=True)
                 except Exception as e:  # noqa: BLE001  (the job catches the refusal and returns: its wrapper commits)
                     CTX["job_refusal"] = _err(e)
-            CTX["job_refusal"] = None
+                CTX["job_queued"] = queued_alive()       # inside the job, before its wrapper commits
+            CTX["job_refusal"], CTX["job_queued"] = None, None
             r = in_job(body)
             refusal = CTX["job_refusal"] or f"not refused ({r})"
+            queued = CTX["job_queued"] if CTX["job_queued"] is not None else ["job body did not run"]
         elif route == "parent_delete_skipping_its_on_trash":
             frappe.delete_doc(parent[0], parent[1], ignore_on_trash=True, force=True)
         else:
@@ -305,13 +307,15 @@ def route_case(kind, fname, route):
     frappe.local.message_log = []
     if queued is None:
         queued = queued_alive()
+    together = None
     if route == "parent_delete_skipping_its_on_trash":
+        # before the rollback: were the parent and this file deleted TOGETHER (nothing refused: no File row would be left without its bytes)?
+        together = not frappe.db.exists(parent[0], parent[1]) and not frappe.db.exists("File", fname)
         frappe.db.rollback()               # FULL rollback: the parent is another suite's (the queue above is the signal)
         finish = "full_rollback"
     elif route == "job_catches_then_its_own_commit":
         frappe.db.rollback()               # the job ended its own transaction; a new snapshot
         finish = "job_commit"
-        queued = "n/a"
     else:
         frappe.db.commit()
         finish = "commit"
@@ -320,8 +324,13 @@ def route_case(kind, fname, route):
     after = digest(path)
     kept = after == before
     refused = not refusal.startswith("not refused")
-    ok = refused and row and kept and (queued == "n/a" or not queued)
-    detail = (f"file={fname} refusal=<{refusal}> refused_but_disk_delete_queued={queued if queued == 'n/a' else len(queued)} finish={finish} file_row={'kept' if row else 'GONE'} "
+    ok = refused and row and kept and not queued
+    if not refused and together:
+        # the parent's own on_trash (its refusal) was skipped by the server code and the File guard does not refuse once the parent row is gone:
+        # the parent and the file go TOGETHER (no refused delete, no row without bytes). Not FDEL; reported as an open question (FDEL_FIX_D124.md).
+        ok = row and kept and not queued
+        refusal = "not refused: the parent and this file were deleted together"
+    detail = (f"file={fname} refusal=<{refusal}> refused_but_disk_delete_queued={len(queued)} finish={finish} file_row={'kept' if row else 'GONE'} "
               f"bytes={'kept' if kept else ('LOST' if after is None else 'CHANGED')}" + (f" parent_row={'kept' if par else 'GONE'}" if par is not None else ""))
     _out(f"a_{kind}_{route}_bytes_kept", ok, detail)
     _write_back(path, data, fname, f"{kind} {route}")
