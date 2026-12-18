@@ -2238,6 +2238,18 @@
    "phase": 1,
    "ci": [],
    "task": "D-124 (Michael 18 Dec): fix FDEL (docs/reviews/FDEL_refused_delete_bytes.md) with options A + C. A) override_doctype_class 'File' in paris_erp (merged hooks already override Company and Customize Form; keep them) with on_trash that runs every PARIS File guard (bank_rec, expenses, season_pack, shortage_claim, damaged, obligations, statements) BEFORE calling Frappe's File.on_trash, so a refused delete never queues _delete_file_on_disk; keep the doc_event guards too; add a static test that fails if Frappe's File.on_trash signature/body hash changes (re-check on every Frappe upgrade). The 8 FDEL checks must turn PASS with their code unchanged (D-072); unprotected-file positive controls must still delete. C) a daily scheduled check (h2 files-check logic) that lists File rows whose bytes are missing on the live site, writes an audit row and queues an owner alert (queued only; WhatsApp sending waits for its own decision); restoring the bytes from the latest file batch / full backup is an owner action with step-up, logged, never automatic overwrite of an existing file. Tests first, fake data, independent review by Claude, then merge into paris-integ."
+  },
+  {
+   "id": "FDEL-HARD",
+   "branch": "paris-integ-fdelhard",
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Low hardening from Claude's review (RINT_17DEC addendum): in file_guard._full_backup_files extract only regular files (tarfile filter='data' or skip non-regular members) - a link or device member is refused; test with a crafted tar holding a symlink and a device member. Tests first, D-072."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
