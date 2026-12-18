@@ -75,6 +75,13 @@ def not_refused_by(fn, code):
     return True, "passed"
 
 
+def brief(r):
+    """Status and the refusal code / exception type of an HTTP answer: never the body (a developer-mode body carries a server traceback)."""
+    t = r.text or ""
+    m = re.search(r"\[[A-Z][A-Z_]+\]", t) or re.search(r"(PermissionError|ValidationError|AccessRefused|DoesNotExistError)", t)
+    return f"{r.status_code} {m.group(0) if m else ''}".strip()
+
+
 def as_user(user, fn):
     from paris_erp import branch as B
     frappe.set_user(user)
@@ -260,20 +267,33 @@ def http_checks(OWNER, U):
                           ("Terms and Conditions", {"title": f"TEST W6E H2 {TAG}", "terms": JIN}, "title")):
         r = ss.post(f"{url}/api/resource/{dt}", json={"doctype": dt, **body}, timeout=120)
         nm = dt.lower().replace(" ", "_")
-        check(f"http_sysmgr_{nm}_with_jinja_refused", lambda r=r: (r.status_code >= 400, f"{r.status_code} {r.text[:120]}"))
+        check(f"http_sysmgr_{nm}_with_jinja_refused", lambda r=r: (r.status_code >= 400, brief(r)))
         if r.status_code < 400:
             frappe.db.delete(dt, {key: body[key]})
             frappe.db.commit()
         plain = {**body, key: body[key] + " plain", ("response" if dt == "Email Template" else "terms"): "Plain text, no code."}
         rp = ss.post(f"{url}/api/resource/{dt}", json={"doctype": dt, **plain}, timeout=120)
-        check(f"http_sysmgr_plain_{nm}_allowed", lambda rp=rp: (rp.status_code == 200, f"{rp.status_code} {rp.text[:120]}"))
+        check(f"http_sysmgr_plain_{nm}_allowed", lambda rp=rp: (rp.status_code == 200, brief(rp)))
         if rp.status_code == 200:
             name = rp.json()["data"]["name"]
             rj = ss.put(f"{url}/api/resource/{dt}/{name}", json={("response" if dt == "Email Template" else "terms"): JIN}, timeout=120)
-            check(f"http_sysmgr_adding_jinja_to_plain_{nm}_refused", lambda rj=rj: (rj.status_code >= 400, f"{rj.status_code} {rj.text[:120]}"))
+            check(f"http_sysmgr_adding_jinja_to_plain_{nm}_refused", lambda rj=rj: (rj.status_code >= 400, brief(rj)))
             rd = ss.delete(f"{url}/api/resource/{dt}/{name}", timeout=120)
-            check(f"http_sysmgr_deletes_plain_{nm}", lambda rd=rd: (rd.status_code in (200, 202), rd.status_code))
+            check(f"http_sysmgr_deletes_plain_{nm}", lambda rd=rd: (rd.status_code in (200, 202), brief(rd)))
             frappe.db.delete(dt, {"name": name})
+            frappe.db.commit()
+
+    for dt, body, fld in (("Email Template", {"name": f"TEST W6E H3 {TAG}", "subject": "W6E", "response": "{{ 1 + 1 }}"}, "name"),
+                          ("Terms and Conditions", {"title": f"TEST W6E H4 {TAG}", "terms": "{{ 1 + 1 }}"}, "title"),
+                          ("Address Template", {"country": "Egypt", "template": "{{ address_line1 }}"}, "country")):
+        if dt == "Address Template" and frappe.db.exists("Address Template", "Egypt"):
+            _info("NOT TESTED: an Address Template for the test country already exists")
+            continue
+        r = ss.post(f"{url}/api/resource/{dt}", json={"doctype": dt, **body}, timeout=120)
+        nm = dt.lower().replace(" ", "_")
+        check(f"http_sysmgr_{nm}_harmless_jinja_refused_owner_only", lambda r=r: (r.status_code == 403 and "ACCESS_OWNER_ONLY" in r.text, brief(r)))
+        if r.status_code < 400:
+            frappe.db.delete(dt, {fld: body[fld]})
             frappe.db.commit()
 
     t = ss.post(f"{url}/api/resource/ToDo", json={"doctype": "ToDo", "description": f"TEST W6E {TAG}"}, timeout=60)
@@ -282,25 +302,25 @@ def http_checks(OWNER, U):
         r = ss.post(f"{url}/api/method/run_doc_method", data={"method": m, "docs": nbody(condition="frappe.db.sql('select 1')"),
                                                               "args": json.dumps({"preview_document": todo})}, timeout=120)
         hit = re.search(r"W6E\[(.*?)\]W6E", r.text or "")
-        check(f"http_sysmgr_{m}_refused", lambda r=r, hit=hit: (r.status_code >= 400 and not (hit and re.search(r"\d", hit.group(1))), f"{r.status_code} {r.text[:120]}"))
+        check(f"http_sysmgr_{m}_refused", lambda r=r, hit=hit: (r.status_code >= 400 and not (hit and re.search(r"\d", hit.group(1))), brief(r)))
     rv = ss.post(f"{url}/api/v2/method/run_doc_method", json={"method": "preview_message", "document": json.loads(nbody()), "kwargs": {"preview_document": todo}}, timeout=120)
     hv = re.search(r"W6E\[(.*?)\]W6E", rv.text or "")
-    check("http_sysmgr_v2_method_document_refused", lambda: (rv.status_code >= 400 and not (hv and re.search(r"\d", hv.group(1))), f"{rv.status_code} {rv.text[:120]}"))
+    check("http_sysmgr_v2_method_document_refused", lambda: (rv.status_code >= 400 and not (hv and re.search(r"\d", hv.group(1))), brief(rv)))
     r1 = ss.post(f"{url}/api/resource/Notification/x", data={"run_method": "preview_message", "preview_document": todo}, timeout=60)
-    check("http_sysmgr_v1_run_method_refused", lambda: (r1.status_code >= 400 and "W6E[" not in r1.text, f"{r1.status_code} {r1.text[:120]}"))
+    check("http_sysmgr_v1_run_method_refused", lambda: (r1.status_code >= 400 and "W6E[" not in r1.text, brief(r1)))
     r2 = ss.post(f"{url}/api/v2/document/Notification/x/method/preview_message", json={"preview_document": todo}, timeout=60)
-    check("http_sysmgr_v2_preview_refused", lambda: (r2.status_code >= 400 and "W6E[" not in r2.text, f"{r2.status_code} {r2.text[:120]}"))
+    check("http_sysmgr_v2_preview_refused", lambda: (r2.status_code >= 400 and "W6E[" not in r2.text, brief(r2)))
     rr = ss.get(f"{url}/api/method/frappe.desk.query_report.run", params={"report_name": "Stock Ledger", "filters": "{}"}, timeout=120)
-    check("http_sysmgr_stock_ledger_report_refused", lambda: (rr.status_code >= 400 and '"result"' not in rr.text, f"{rr.status_code} {rr.text[:120]}"))
+    check("http_sysmgr_stock_ledger_report_refused", lambda: (rr.status_code >= 400 and '"result"' not in rr.text, brief(rr)))
     rp = ss.post(f"{url}/api/resource/Prepared Report", json={"doctype": "Prepared Report", "report_name": "Stock Ledger", "filters": "{}"}, timeout=120)
-    check("http_sysmgr_prepared_stock_ledger_refused", lambda: (rp.status_code >= 400, f"{rp.status_code} {rp.text[:120]}"))
+    check("http_sysmgr_prepared_stock_ledger_refused", lambda: (rp.status_code >= 400, brief(rp)))
     if rp.status_code < 400:
         frappe.db.delete("Prepared Report", {"name": rp.json()["data"]["name"]})
     if OWNER in PW:
         so = login(OWNER)
         ro = so.post(f"{url}/api/method/run_doc_method", data={"method": "preview_message", "docs": nbody(message="Plain preview"),
                                                                "args": json.dumps({"preview_document": todo})}, timeout=120)
-        check("http_owner_preview_not_refused_by_the_rule", lambda: ("OWNER_TEMPLATE" not in ro.text, f"{ro.status_code} {ro.text[:120]}"))
+        check("http_owner_preview_not_refused_by_the_rule", lambda: ("OWNER_TEMPLATE" not in ro.text, brief(ro)))
     else:
         _info("NOT TESTED over HTTP for the owner: the designated owner is not a TEST user of this run")
     if todo != "x":
