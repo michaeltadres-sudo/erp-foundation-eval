@@ -18,6 +18,8 @@ Done
   once-a-day. The base run on paris-integ 0a46145 (50239247460, f29 at about 08:20 Cairo) passed them. This branch touches only the full-backup tar
   extraction, which F29 never calls. Suggested test hardening (not done here, D-072: an old test): the f29 suite should account for a reminder the real
   scheduler already queued today. paris-audit 50241128543 was still running when this was written.
+  Later (18 Dec 12:35 UTC): paris-audit 50241128543 ended `failure` with 10 FAIL checks; every one is also FAIL on the base paris-integ
+  0a46145 run 50239259256 (11 FAIL there: the same 10 + A2_C06). FDEL-HARD adds no new FAIL.
 
 Left / not tested
 - A restore from a real full backup holding a crafted member was not run on a live site (the pure tests use crafted tars; the runtime suite's restore uses
