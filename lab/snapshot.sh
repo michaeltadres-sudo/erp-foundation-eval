@@ -49,6 +49,8 @@ case "${1:-}" in
     $COMPOSE start $WEB > /dev/null 2>&1
     for i in $(seq 1 30); do st=$(docker inspect -f '{{.State.Status}}' frappe_docker-configurator-1 2>/dev/null); [ "$st" = exited ] && break; sleep 2; done
     bash scripts/apps_txt.sh --restart | tail -2
+    # the restart above can still be in progress ("container is restarting", run 50378173047): wait up to 90 s for the backend before reading apps.txt
+    for _ in $(seq 1 45); do $COMPOSE exec -T backend true > /dev/null 2>&1 && break; sleep 2; done
     $COMPOSE exec -T backend grep -qx paris_erp sites/apps.txt || { say "paris_erp is not in apps.txt after the restore"; exit 1; }
     wait_erp 60 || { say "ERPNext does not answer after the restore"; exit 1; }
     $COMPOSE exec -T backend bench --site frontend clear-cache > /dev/null 2>&1
