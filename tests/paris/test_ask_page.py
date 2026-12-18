@@ -86,3 +86,13 @@ def test_server_methods_are_get_only():
     assert all(a.strip() == 'methods=["GET"]' for a, _n in wl)
     assert "allow_guest" not in src and "ignore_permissions" not in src and ".insert(" not in src and ".save(" not in src
     assert "set_user(" not in src and "frappe.session.user =" not in src         # never elevated
+
+
+def test_methods_pass_the_static_audit_gate_check():
+    """paris-audit static (every_whitelisted_method_has_a_permission_gate) must not list ask.py: each method calls a recognised gate name."""
+    import subprocess
+    import sys
+    root = os.path.join(HERE, "..", "..", "apps", "paris_erp")
+    out = subprocess.run([sys.executable, os.path.join(HERE, "audit_static.py"), root], capture_output=True, text=True).stdout
+    line = next(ln for ln in out.splitlines() if "every_whitelisted_method_has_a_permission_gate" in ln)
+    assert "ask.py" not in line, line

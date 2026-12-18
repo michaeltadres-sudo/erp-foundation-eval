@@ -202,7 +202,7 @@ def run():
         return (list(m) == ["GET"], str(m))
     for name in ("questions", "branches", "answer"):
         check(f"{name}_is_whitelisted_get_only", lambda name=name: get_only(name))
-    for name in ("viewer", "gate", "refusal", "all_branches", "_sales", "_margin", "_refuse"):
+    for name in ("viewer", "gate", "_require_reader", "refusal", "all_branches", "_sales", "_margin", "_refuse"):
         check(f"not_callable_by_url_{name.strip('_')}", lambda name=name: refused(lambda: frappe.is_whitelisted(frappe.get_attr(f"paris_erp.ask.{name}"))))
 
     # ---------------------------------------------------------------- one sale in branch A (cashier API), shift opened and closed
