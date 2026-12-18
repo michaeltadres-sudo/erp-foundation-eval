@@ -143,7 +143,9 @@ def _d(s):
 
 def test_compare_periods_same_number_of_days_week_from_saturday():
     p = {x["key"]: x for x in L.compare_periods(_d("2026-12-18"))}        # a Friday
-    assert [x["key"] for x in L.compare_periods(_d("2026-12-18"))] == ["day", "week", "month", "year"]
+    # D-072 reason: Michael 19 Dec (queue PAI-1 item 16) adds today against the same weekday last week to this question
+    assert [x["key"] for x in L.compare_periods(_d("2026-12-18"))] == ["day", "wday", "week", "month", "year"]
+    assert p["wday"]["cur"] == (_d("2026-12-18"), _d("2026-12-18")) and p["wday"]["prev"] == (_d("2026-12-11"), _d("2026-12-11"))
     assert (p["day"]["cur"], p["day"]["prev"]) == ((_d("2026-12-18"), _d("2026-12-18")), (_d("2026-12-17"), _d("2026-12-17")))
     assert (p["week"]["cur"], p["week"]["prev"]) == ((_d("2026-12-12"), _d("2026-12-18")), (_d("2026-12-05"), _d("2026-12-11")))
     assert (p["month"]["cur"], p["month"]["prev"]) == ((_d("2026-12-01"), _d("2026-12-18")), (_d("2026-11-01"), _d("2026-11-18")))
@@ -189,3 +191,15 @@ def test_sales_compare_one_branch_has_no_branch_lines():
     a = L.sales_compare({"day": (0, 0), "week": (0, 0), "month": (0, 0), "year": (0, 0)}, {"WH-A": {}}, LABELS)
     assert _keys(a) and L.text_matches_figures(a)
     assert not [f for f in a["figures"] if f["label"] in ("فرع أ", "فرع ب")]
+
+
+def test_sales_compare_same_weekday_last_week_and_unique_labels():
+    totals = {"day": (1200, 1000), "wday": (1200, 1500), "week": (5000, 6000), "month": (20000, 18000), "year": (90000, 80000)}
+    per = {"WH-A": {"day": (700, 500), "wday": (700, 700)}, "WH-B": {"day": (500, 500), "wday": (500, 800)}}
+    a = L.sales_compare(totals, per, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    assert {"label": "نفس اليوم الأسبوع اللي فات", "value": "1,500 ج.م"} in a["figures"]
+    assert "1,500 ج.م" in a["text"] and "-20%" in a["text"]
+    labels = [f["label"] for f in a["figures"]]
+    assert len(labels) == len(set(labels))
+    assert "نفس اليوم" in {f["label"]: f["value"] for f in a["figures"]}["فرع ب"]
