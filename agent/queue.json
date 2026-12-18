@@ -2206,14 +2206,14 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "duet",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "id": "PAI-2",
    "branch": "paris-f-ask",
-   "task": "PARIS AI stage 2 (D-123/D-068, Michael 18 Dec: yes) - FIRST route: a read-only MCP server inside paris_erp so Michael asks from his own Claude app (his subscription, no API credit): tools = the same PAI-1 deterministic answers (aggregates only, no customer names/phones), owner-only token/OAuth, every call audit-logged, no write tool, rate-limited, off by default; tested on the test site with fake data; live use only after go-live on a real server (cost = Michael's approval). Second route kept as fallback: in-app text layer with the cheapest model via API (needs API credit and his approval). Tests use a mocked client."
+   "task": "PARIS AI stage 2 per D-126 (Michael 18 Dec): in-app assistant for owner and managers on the official FREE Gemini API (key only in site config/encrypted secret, never in code/logs; model id configurable). Facts = PAI-1 deterministic aggregates scoped by the asking user's permissions (branch manager: his branch). Never send names, phones, purchase cost, documents. The model writes analysis + suggestions as text only; no tool can write. Validator: every number in the answer must appear in the facts (normalised Arabic/Latin digits, separators, %); otherwise the answer is refused and the ready PAI-1 answer shown. Log every question/answer (audit, owner-sensitivity). Quota/terms/outage -> fallback to PAI-1, no error. Off by default; switched on per site by the owner. Tests use a mocked Gemini; prove: no personal field leaves, invented number refused, branch scope, no write path, fallback. MCP route (owner's own Claude app) stays as an optional extra later."
   },
   {
    "id": "T29b",
