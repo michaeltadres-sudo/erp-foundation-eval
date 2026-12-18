@@ -1007,3 +1007,8 @@ if "paris_erp.role_screens.before_request" in before_request:
     before_request.append("paris_erp.role_screens.before_request")
 # merged (paris-lab integration): entries the merged branch added inside the base definitions
 override_doctype_class['Customize Form'] = 'paris_erp.overrides.PARISCustomizeForm'
+# FDEL-FIX (D-124, Michael 18 Dec 2026, A + C; docs/reviews/FDEL_FIX_D124.md). A: the File controller runs every PARIS File guard BEFORE Frappe's
+# File.on_trash queues the disk delete (paris_erp.file_guard.PARISFile); the doc_events File guards above stay and run again after it. Company and
+# Customize Form keep their overrides. C: the daily check of File rows whose bytes are missing on the live site (audit row + queued owner alert).
+override_doctype_class["File"] = "paris_erp.file_guard.PARISFile"
+scheduler_events["cron"].setdefault("20 6 * * *", []).append("paris_erp.file_guard.scheduled")
