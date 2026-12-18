@@ -254,7 +254,17 @@ def run():
         check("system_manager_cannot_switch_on", lambda: refused(lambda: turn_on_as(U["sysmgr"]), "OWNER_ONLY"))
         check("accountant_cannot_switch_on", lambda: refused(lambda: turn_on_as(U["acc"]), "OWNER_ONLY"))
         check("administrator_cannot_switch_on_once_owner_designated", lambda: refused(lambda: turn_on_as("Administrator"), "OWNER_ONLY"))
-        check("owner_may_switch_on", lambda: (turn_on_as(OWNER) is None, ""))
+        # the owner's own switch needs his fresh step-up code when the access guard enforces (the f17 pattern: the code is simulated)
+        from paris_erp import access_control as AC
+        st0 = AC._stepup_needed
+        try:
+            AC._stepup_needed = lambda: True
+            check("owner_switch_on_needs_stepup", lambda: refused(lambda: turn_on_as(OWNER), "STEP_UP_REQUIRED") if AC.mode() == "enforce"
+                  else (True, "audit mode: no step-up"))
+            AC._stepup_needed = lambda: False
+            check("owner_may_switch_on_with_stepup", lambda: (turn_on_as(OWNER) is None, ""))
+        finally:
+            AC._stepup_needed = st0
         switch(True)
 
         def turn_off_as(user):
