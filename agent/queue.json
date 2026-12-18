@@ -2256,7 +2256,7 @@
    "branch": "paris-integ-gem1",
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
