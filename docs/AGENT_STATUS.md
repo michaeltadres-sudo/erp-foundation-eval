@@ -1,3 +1,21 @@
+# GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
+
+Done
+- Tests first (d45dd7b): `tests/paris/gem1_runtime_attacks.py` (suite paris_gem1, positive controls) and `tests/paris/test_gem1.py`.
+  Red paris-features 50258531638: G1 PROVEN (3 FAIL: a refused owner-only list / restore committed the caller's pending write);
+  G2 DISPROVEN (an allowed delete leaves one Comment and one Deleted Document, a refused one nothing twice: no change made);
+  G4 PROVEN for one state: deleting a twin File row with the same file_url but ANOTHER content_hash removed a bank statement file's bytes.
+- Fix (661e1df, apps/paris_erp only): G1: `_defer_refusal` writes the refusal row by audit_log.defer (same fields), no commit in `_gate()` or
+  `refuse()`. G4: `PARISFile._delete_file_on_disk` keeps the bytes (thumbnail only) while another File row points at the same file_url.
+- D-072 (old tests changed, reasons in comments): test_fdel_fix gate check now requires the deferred row and no commit;
+  fdelfix_runtime_attacks console()/attempt() flush the deferred rows after their rollback (the refusal row is still required).
+- Green on 661e1df: paris-features 50266847749 success (gem1 32/0, fdelfix 77/0, fdel 32/0, h2 35/0, unit PASS, no FAIL line at all);
+  paris-erp 50266852118 success; paris-pos-api 50266856294 success. paris-audit 50266859946 dispatched (result below when read).
+- Pure tests: 2558 passed, 1 skipped. Ruff clean.
+
+Left / not tested
+- Independent review by Claude, then the merge into paris-integ (integrator).
+- The worker path of audit_log.defer (outside a request) is not run in CI. G4 with two protected rows on one path is not tested.
 # H2-HARD (branch paris-integ-h2b, from paris-integ 8f4439e) — restore of the full backup's files: no folder made through a link (review RINT_17DEC, INT-H2 note, low)
 
 Done
