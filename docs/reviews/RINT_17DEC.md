@@ -85,3 +85,19 @@ Verdict: **PASS**.
   - check read permission;
   - scope to the caller's branches.
 - The amounts to deduct come from the GL balance that is still held, not from the handover rows. A waived or repaid shortage is not deducted twice.
+
+## Addendum 18 Dec: H2-HARD, T29b, FDEL-FIX (Duet) reviewed by Claude before merging into paris-integ
+- **H2-HARD — PASS**: each part of a member's folder is checked (a real folder, not a link, inside files/) before it is made; test with a pre-existing symlinked sub-folder.
+- **T29b — PASS**: the refusal was ERPNext core (`_get_item_details` checks Item read as the saver); the T29 fixture's buyer lacked Purchase User. The fixture
+  now uses the standard ERPNext buyer (D-072 reason in the test); no permission or hook was loosened, and a buyer with Purchase Manager alone is still refused
+  (proven). New rule in auto_po.before_submit_purchase_order: the person who made a PARIS PO draft does not approve it (FOUR_EYES), the owner may; refused
+  attempts logged. Stricter than before - flagged to Michael as an open question (D-072: the stronger option stays until he answers).
+- **FDEL-FIX (D-124 A + C) — PASS, one low hardening note**: PARISFile.on_trash runs the paris_erp File guards (hooks order + REQUIRED_GUARDS) before
+  Frappe's File.on_trash, so a refused delete never queues `_delete_file_on_disk`; other apps' hooks keep their place; the doc_events guards still run after
+  the controller (checks only, so the second run changes nothing). Frappe's on_trash is pinned (16.60.2 source + signature) and checked on every run.
+  Merged overrides: Company, Customize Form, File. Daily check (cron 06:20) only reads, writes one audit row + one Pending owner alert per day per finding.
+  Restore: owner + step-up + backup reader, never over an existing path (lexists), bytes must match the File row (size / content hash), from MAC/checksum
+  verified backups only, logged including refusals.
+  Note (low): `_full_backup_files` uses `tarfile.extractall` after checking flat names only; a member could still be a link/device. The tar comes from a
+  checksum-verified PARIS backup and the copied bytes must match the File row's hash, so no foreign bytes can be placed; still, `extractall(ex, filter="data")`
+  (or skipping non-regular members) would make it robust. Suggested as a follow-up, not a merge blocker.
