@@ -210,4 +210,6 @@ class AskAiPage:
         token = "".join(c for c in cstr(_csrf()) if c.isalnum() or c in "-_")
         with open(frappe.get_app_path("paris_erp", "public", "html", "ask_ai.html"), encoding="utf-8") as fh:
             body = fh.read().replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
-        return A.AskPage._headers(Response(body, status=200, mimetype="text/html"), nonce)
+        r = A.AskPage._headers(Response(body, status=200, mimetype="text/html"), nonce)
+        r.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"    # the voice button: this page's own microphone only
+        return r
