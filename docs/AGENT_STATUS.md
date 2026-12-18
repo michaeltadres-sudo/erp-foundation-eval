@@ -2200,6 +2200,11 @@ Left / open:
   `binlog.files_check` keeps only the first 200 names in `bad` while the site now has 206 missing files, so the test's own file is not in the list.
   A test-size limit of the H2 suite, not touched by PAI-1 (no file, no File row). Not changed here: for the H2 owner / integrator (check `count` or
   look the name up without the 200 cap).
+- paris-audit 50373197577 (on 9064406): static FAILed `every_whitelisted_method_has_a_permission_gate` for ask.py's three methods: their gate
+  function was named `gate`, which `tests/paris/audit_static.py` (GATES) does not recognise. Fixed without touching the audit test: test first
+  (`test_methods_pass_the_static_audit_gate_check`, red on the branch), then the gate renamed `_require_reader` (a real refusal, frappe.PermissionError,
+  as GATES' D-072 note describes), `gate` kept as the same function; behaviour unchanged. Locally audit_static is all PASS and the pure suite 2575/1 skipped.
+  The audit's integration job on 9064406 was left running (same code behaviour); re-dispatch paris-audit on the new head once it ends for a green static.
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).

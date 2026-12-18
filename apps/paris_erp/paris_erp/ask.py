@@ -118,8 +118,9 @@ def refusal(user=None):
     return "ASK_OWNER" if v["decision"] == "Ask" else "NOT_ALLOWED"
 
 
-def gate(what=WHAT):
-    """The gate of every method here: the viewer, or a refusal (logged)."""
+def _require_reader(what=WHAT):
+    """The gate of every method here: the viewer, or a refusal (logged, frappe.PermissionError). Named so paris-audit's static check
+    (GATES) sees it; gate is the same function."""
     v = viewer(frappe.session.user)
     if v["fixed"]:
         _refuse(v["fixed"], what)
@@ -129,6 +130,9 @@ def gate(what=WHAT):
         at = next((b for b, d in sorted(v["per_branch"].items()) if d == "Ask"), None)
         PR.require(ACTION, DEFAULT_ROLES, what, branch=at)            # [ASK_OWNER]: logged, the owner alerted
     _refuse("NOT_ALLOWED", what)
+
+
+gate = _require_reader
 
 
 def _branch(v, branch):
@@ -162,14 +166,14 @@ def _labels(names):
 @frappe.whitelist(methods=["GET"])
 def questions():
     """The fixed questions offered on this branch."""
-    gate()
+    _require_reader()
     return [{"id": q["id"], "title": q["title"], "needs_branch": q["needs_branch"]} for q in map(L.question, L.IDS) if _installed(q["id"])]
 
 
 @frappe.whitelist(methods=["GET"])
 def branches():
     """The branches this person may ask about. "" first when he may see more than one: every branch of his."""
-    v = gate()
+    v = _require_reader()
     names = all_branches() if v["chain"] else sorted(v["branches"])
     labels = _labels(names)
     out = [{"name": b, "label": labels.get(b, b)} for b in names]
@@ -184,7 +188,7 @@ def answer(question_id=None, branch=None):
     if not isinstance(question_id, str) or question_id not in L.IDS:
         frappe.throw(_("[BAD_QUESTION] {0}: unknown question.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
     q = L.question(question_id)
-    v = gate(f"{WHAT}: {question_id}")
+    v = _require_reader(f"{WHAT}: {question_id}")
     b = _branch(v, branch if q["needs_branch"] else None)
     if not _installed(question_id):
         frappe.throw(_("[NOT_AVAILABLE] {0}: this question is not available yet.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
