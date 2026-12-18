@@ -10,7 +10,7 @@ Done
 - D-072 (old tests changed, reasons in comments): test_fdel_fix gate check now requires the deferred row and no commit;
   fdelfix_runtime_attacks console()/attempt() flush the deferred rows after their rollback (the refusal row is still required).
 - Green on 661e1df: paris-features 50266847749 success (gem1 32/0, fdelfix 77/0, fdel 32/0, h2 35/0, unit PASS, no FAIL line at all);
-  paris-erp 50266852118 success; paris-pos-api 50266856294 success. paris-audit 50266859946 dispatched (result below when read).
+  paris-erp 50266852118 success; paris-pos-api 50266856294 success. paris-audit 50266859946 ended `failure` with 9 FAIL checks, all also FAIL on the base paris-integ 0a46145 run 50239259256: GEM-1 adds no new FAIL.
 - Pure tests: 2558 passed, 1 skipped. Ruff clean.
 
 Left / not tested
