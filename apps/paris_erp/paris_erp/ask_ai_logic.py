@@ -18,7 +18,7 @@ MAX_ANSWER = 2000
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,62}$")
 
 # the PAI-1 questions whose figures may be sent; margin (gross margin = sales - cost) is never sent
-AI_QUESTIONS = ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals")
+AI_QUESTIONS = ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "sales_compare")
 # per question: the figure labels that may be sent (None = every label, after the generic filters); a branch's own label is always allowed
 # where marked "branches"
 KEEP = {
@@ -30,6 +30,7 @@ KEEP = {
     "cashflow": None,
     "anomalies": None,
     "approvals": None,
+    "sales_compare": None,          # net sales per period and branch, changes in %: no name, no cost
 }
 # a figure whose label or value holds one of these is never sent, whatever the question
 COST_MARKS = ("تكلفة", "التكلفة", "بالتكلفة", "هامش", "القيمة التقريبية", "سعر الشراء", "cost", "margin", "fifo", "valuation", "purchase")
