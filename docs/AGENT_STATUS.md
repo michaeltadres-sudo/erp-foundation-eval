@@ -2357,3 +2357,14 @@ Installed in overlay mode (default) with no core change (frappe/erpnext ar.po ha
 added or reworded (e.g. Draft مشروع -> مسودة, Item السلعة -> صنف). PARIS Arabic screens and [CODE] refusals unchanged; stkphone 33/33 and wa1 suites
 pass with it. Recommend adopting in overlay mode only (overwrite mode writes into other apps' trees: never). Lab copy without locale/source (6.7 MB,
 not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits for his word. Doc docs/AR_trial.md, checks docs/lab/ar_trial_checks.txt.
+
+## OWNER DECISIONS 19 Dec 2026, later (relayed by the lead with Michael's own words, for the register)
+- 11:21 "اعملهم": private copies of the add-ons in the owner's GitHub. Done: michaeltadres-sudo/paris-addon-whatsapp (main = frappe/whatsapp 329e59b
+  + the one-line webhook fix for Frappe 16.60, f73c496; upstream-develop = 329e59b) and michaeltadres-sudo/paris-addon-arabic-translations
+  (main = ibrahim317/erpnext-arabic-full-translation a28c4f6). Both private, upstream licences (MIT) unchanged.
+- 11:23 "أيوه يعمله": build a guard so the Insights dashboards obey the owner's permission screen (every permission optional per person, set by
+  him), re-run the 13 bypass checks plus new ones, then report whether it can be adopted.
+- 11:25 "تمام موافق علي اللي مش هيتعمل": the not-doing list is approved (Mint, POS Awesome, POS Next not now, e-invoice until the accountant says).
+  And: try the board's latest items in the lab on fake data under the same rules (owner's copy, permission screen obeyed, tests + review):
+  frappe/webshop; Chatwoot shared inbox (is its AI reply free self-hosted?); ERPNext's own loyalty points, coupons and offers (e.g. buy 2 get
+  the 3rd discounted); virtual try-on (FASHN VTON 1.5) research only, stop and ask him with the cost before anything paid.
