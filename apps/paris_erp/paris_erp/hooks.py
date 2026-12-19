@@ -1031,3 +1031,7 @@ _cur = doc_events.setdefault("Version", {}).get("before_insert")
 doc_events["Version"]["before_insert"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.branch_target.guard_version"]
 before_request.append("paris_erp.branch_target.before_request")
 auth_hooks.append("paris_erp.branch_target.after_auth")
+# F36 (D-089) stays LAST in before_request: move it behind the guard lines appended above.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

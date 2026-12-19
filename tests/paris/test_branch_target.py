@@ -178,3 +178,11 @@ def test_module_adds_no_url_method_and_guards_every_route_by_name():
     assert "DT.lower()" in named and "SLUG" in named and "_doctypes_named" in named
     assert 'SLUG = "paris-branch-target"' in src and 'DT = "PARIS Branch Target"' in src
     assert "share" not in src.split("OWNER_PTYPES = ")[1].split("\n")[0] and "export" not in src.split("OWNER_PTYPES = ")[1].split("\n")[0]
+
+
+def test_f36_screen_guard_stays_last_after_the_pbt_lines():
+    """CI 50471762417 (WA-1, same shape): f36 hook_before_request_last fails when a guard is appended after F36's move-to-last block."""
+    src = open(os.path.join(APP, "hooks.py"), encoding="utf-8").read()
+    pbt = src.rindex('before_request.append("paris_erp.branch_target.before_request")')
+    last = src.rindex('    before_request.append("paris_erp.role_screens.before_request")')
+    assert last > pbt
