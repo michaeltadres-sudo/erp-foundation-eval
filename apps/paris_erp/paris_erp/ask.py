@@ -7,7 +7,7 @@
     paris_erp.ask.answer(question_id, branch=None) -> {"title", "as_of", "text", "figures": [{"label", "value"}], "link"}
 - Every answer is built from the feature's own read function, CALLED AS THE SIGNED-IN PERSON (no elevation): the feature's own permission,
   branch and cost rules apply unchanged (F7 overdue, F15 anomalies, F19 dead stock, F22 purchase suggestions, F24 margin, F26 cash forecast,
-  F29 approvals, F33 branch ranking, the daily report). This module only adds its own gate in front and narrows the rows to the branches
+  F29 approvals, F33 branch ranking, F18 transfer suggestions, F12 expenses, the daily report). This module only adds its own gate in front and narrows the rows to the branches
   this person may ask about. The Arabic sentences are templates (ask_logic.py); every number in a sentence is one of the answer's figures.
 - Read only: nothing is created or changed (the methods are GET only; a GET request is not committed). Nothing leaves the server.
 
@@ -39,7 +39,9 @@ SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_p
            "branch_rank": "paris_erp.branch_rank", "dead_stock": "paris_erp.dead_stock", "cashflow": "paris_erp.cashflow",
            "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin",
            "sales_compare": "paris_erp.daily_report", "where_now": "paris_erp.daily_report",
-           "avg_invoice": "paris_erp.daily_report", "cash_today": "paris_erp.expenses"}            # PAI-3: Michael, 18-19 Dec 2026
+           "avg_invoice": "paris_erp.daily_report", "cash_today": "paris_erp.expenses",            # PAI-3: Michael, 18-19 Dec 2026
+           "supplier_dues": "paris_erp.cashflow", "transfer_suggest": "paris_erp.transfer_suggest",
+           "top_sellers": "paris_erp.daily_report"}                                                  # PAI-4: Michael, 18-19 Dec 2026
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -514,9 +516,121 @@ def _cash_today(scope, v):
     return L.cash_today(rows, _labels([r["branch"] for r in rows]), total)
 
 
+# ---------------------------------------------------------------- PAI-4 (Michael, 18-19 Dec 2026)
+DUE_DAYS = 7          # "this week" of the supplier dues: from today to 7 days ahead
+
+
+def _supplier_dues(scope, v):
+    """The owner alone (no feature exposes the dues by supplier; F26's cash forecast reads them company-wide for the owner by default but never
+    names a supplier): every company's submitted purchase invoices still owed, each split by its payment schedule exactly as F26 does
+    (cashflow._schedules + cashflow_logic.allocate: what is paid consumes the earliest instalments), into overdue (due before today) and due
+    from today to DUE_DAYS ahead, per supplier. A payable, not an item cost. Read only."""
+    import datetime
+
+    from frappe.utils import flt, getdate
+
+    from paris_erp import cashflow as CF
+    from paris_erp import cashflow_logic as CL
+    from paris_erp import clock
+    from paris_erp.owner import is_owner
+
+    if not (v.get("owner") and is_owner(frappe.session.user)):
+        raise frappe.PermissionError("the supplier dues are the owner's")
+    today = clock.today()
+    end = today + datetime.timedelta(days=DUE_DAYS)
+    invs = frappe.get_all("Purchase Invoice", filters={"docstatus": 1, "outstanding_amount": [">", CL.TOL]},
+                          fields=["name", "supplier", "supplier_name", "posting_date", "due_date", "grand_total", "rounded_total", "outstanding_amount"],
+                          limit_page_length=0)
+    sched = CF._schedules("Purchase Invoice", [i.name for i in invs])
+    rows = []
+    for i in invs:
+        total = flt(i.rounded_total) or flt(i.grand_total)
+        over = week = 0.0
+        for d, a in CL.allocate(total, i.outstanding_amount, sched.get(i.name, []), getdate(i.due_date or i.posting_date)):
+            if d < today:
+                over += a
+            elif d <= end:
+                week += a
+        rows.append({"supplier": i.supplier_name or i.supplier, "overdue": over, "week": week})
+    return L.supplier_dues(rows)
+
+
+def _transfer_suggest(scope, v):
+    """F18's own list (transfer_suggest.list_suggestions, Open lines) read as this person: its gate (TRS-VIEW, the fixed refusals, a
+    branch-scoped person his own branches only, the other branch's figures dropped) decides; then narrowed to the lines touching the branches
+    of the question. A viewer who is not chain-wide here reads the other side of a line as "another branch" (never its name). Read only."""
+    from paris_erp import transfer_suggest as M
+
+    rep = M.list_suggestions(status="Open", limit=2000)
+    rows = rep.get("rows") or []
+    if scope is not None:
+        s = set(scope)
+        if rep.get("scope") != "chain" and not s & set(rep.get("scope") or ()):
+            raise frappe.PermissionError("no branch of the question is open to this person in the transfer suggestions")
+        rows = [r for r in rows if r.get("from_branch") in s or r.get("to_branch") in s]
+    visible = None if v.get("chain") else set(scope or ())
+    names = {b for r in rows for b in (r.get("from_branch"), r.get("to_branch")) if b and (visible is None or b in visible)}
+    lines = [{"item_code": r.get("item_code"), "item_name": r.get("item_name"), "from_branch": r.get("from_branch"), "to_branch": r.get("to_branch"),
+              "qty": r.get("qty")} for r in rows]
+    return L.transfer_suggest(lines, _labels(sorted(names)), visible)
+
+
+def _size_colour_words():
+    """The owner's size / colour attribute words of F23 (size_curve settings), else their defaults."""
+    from paris_erp import size_curve_logic as SL
+
+    try:
+        from paris_erp import size_curve
+
+        cfg = size_curve.settings()
+        return cfg["szc_size_attributes"], cfg["szc_colour_attributes"]
+    except Exception:  # noqa: BLE001
+        frappe.local.message_log = []
+        return SL.keywords(SL.TEXT_DEFAULTS["szc_size_attributes"]), SL.keywords(SL.TEXT_DEFAULTS["szc_colour_attributes"])
+
+
+def _top_sellers(scope, v):
+    """This week's (from Saturday) best and slowest sellers, pieces per item (variant) with its size and colour. The branches are the ones the
+    daily report's own gate gives this person (has_permission, as him); the rows are counted by the daily report's own rule (submitted sales
+    invoices of the branch's POS Profiles, returns off, item rows saved with their invoice: daily_report._trusted_children). Pieces only: no
+    price, cost or value is read into the answer. Read only."""
+    from paris_erp import clock
+    from paris_erp import daily_report as M
+    from paris_erp import size_curve_logic as SL
+
+    if scope is None:
+        shown = M.has_permission()[0]
+    else:
+        shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
+    shown = sorted(set(shown))
+    start, end = [p for p in L.compare_periods(clock.today()) if p["key"] == "week"][0]["cur"]
+    profiles = B.profiles_of_branches(shown)
+    names = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "is_return": 0, "pos_profile": ["in", profiles],
+                                                     "posting_date": ["between", [start, end]]}, pluck="name", limit_page_length=0) if profiles else []
+    agg = {}
+    for part in range(0, len(names), 500):
+        for it in M._trusted_children("Sales Invoice Item", "Sales Invoice", names[part:part + 500], ["item_code", "item_name", "qty"]):
+            if not it.item_code:
+                continue
+            a = agg.setdefault(it.item_code, {"item_code": it.item_code, "item_name": it.item_name or it.item_code, "qty": 0.0})
+            a["qty"] += float(it.qty or 0)
+    if agg:
+        size_keys, colour_keys = _size_colour_words()
+        attrs = {}
+        codes = sorted(agg)
+        for part in range(0, len(codes), 500):
+            for a in frappe.get_all("Item Variant Attribute", filters={"parent": ["in", codes[part:part + 500]], "parenttype": "Item"},
+                                    fields=["parent", "attribute", "attribute_value"], order_by="parent asc, idx asc", limit_page_length=0):
+                attrs.setdefault(a.parent, []).append((a.attribute, a.attribute_value))
+        for code, a in agg.items():
+            a["size"], a["colour"] = SL.size_colour(attrs.get(code, []), size_keys, colour_keys)
+    return L.top_sellers(list(agg.values()), shown, _labels(shown))
+
+
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
             "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now,
-            "avg_invoice": _avg_invoice, "cash_today": _cash_today}
+            "avg_invoice": _avg_invoice, "cash_today": _cash_today, "supplier_dues": _supplier_dues, "transfer_suggest": _transfer_suggest,
+            "top_sellers": _top_sellers}
 
 
 # ---------------------------------------------------------------- the page

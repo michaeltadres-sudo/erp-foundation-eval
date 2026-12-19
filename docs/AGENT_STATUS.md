@@ -2301,3 +2301,17 @@ Done (tests first in a commit of their own, then the code):
   nor the cash; an EXP-VIEW Block refuses Q13; cashier, Guest, Administrator, non-owner System Manager (D-036) refused; answers write nothing.
 Left: CI result of paris-features on paris-integ-pai3; independent review; merge into paris-integ.
 Not tested: a real phone; real data; branches that share one cash account show the same cash on each branch line (the total counts it once).
+
+## PAI-4: three more Ask PARIS questions (Michael 18-19 Dec 2026), branch paris-integ-pai4 (base paris-integ-pai3 2ccc7b4)
+Done (tests first in a commit of their own, then the code):
+- Q14 `supplier_dues` "مستحقات الموردين الأسبوع ده": the owner only (no feature names dues per supplier), F26's own payment-schedule split,
+  overdue + due within 7 days, largest first. Q15 `transfer_suggest` "اقتراحات التحويل بين الفروع": F18 list_suggestions as the person
+  (TRS-VIEW), narrowed to the question's branches; the other side reads "فرع تاني" for a viewer who is not chain-wide. Q16 `top_sellers`
+  "الأكتر والأقل مبيعًا": this week's pieces per variant (size / colour) inside the daily report's own gate; pieces only.
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the pai1 HTTP question count (13 -> 16), PAI-2's `AI_QUESTIONS`
+  equality (the three are not sent to the model), and the branch-B loop.
+- Pure suite 2665 passed / 1 skipped. Lab: pai1 runtime 194 PASS / 0 FAIL (docs/lab/pai4_checks.txt), 50 of them pai4_*: independent reads
+  (Payment Schedule outstanding, Open transfer lines, week's invoice rows), manager for A never sees B nor two other branches, supplier dues
+  refused to everyone but the owner, cashier / Guest / Administrator / non-owner System Manager (D-036) refused, answers write nothing.
+Left: CI result of paris-features on paris-integ-pai4; independent review; merge. Owner to confirm: hiding the other branch's name in Q15.
+Not tested: a real phone; real data volumes (Q15 reads at most 2000 lines; Q16 reads every item row of the week); several currencies in Q14.
