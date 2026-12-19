@@ -2202,7 +2202,8 @@ Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 doe
   50291331730 (RB13a, RB_REC, RB6b, RC_B01, RD00) plus six PoC controls that the fix flips on purpose: poc_expect RA15_{audit,enforce}_admin_
   {2d item prices, 4c stock balance, 4d stock ledger} expected PROVEN ("Administrator still reads"); with an owner designated (the PoC designates
   one) T02 closes those reports to Administrator (D-036). poc_expect.json updated to NOT-PROVEN with the D-072 reason (the PoC itself untouched).
-  Next: paris-audit again on this head, then the independent review (lead Claude) and merge (lead).
+- paris-audit 50423985492 on 65351b7: static green; integration failures = RB13a, RB_REC, RB6b, RC_B01, RD00 only (the base set of 50291331730
+  without T01 / T02 / X01); poc_expect all as expected. Next: the independent review (lead Claude), then merge (lead).
 
 **Not tested**
 - The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
