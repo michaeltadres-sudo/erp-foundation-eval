@@ -2290,6 +2290,13 @@ Left / open:
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
 
+## WP6 (queue, D-128 priority 4) = WP6E, on paris-integ-wp6 (19 Dec 2026)
+The queue's WP6 (close T01, T02, X01) is the work already done as WP6E on paris-f-wp6 (Michael's 18 Dec decision, section below). paris-integ-wp6 =
+paris-integ 33fd9f3 (with PAI-1 / PAI-2) + paris-f-wp6 merged (only AGENT_STATUS conflicted). Evidence on paris-f-wp6: paris-features 50384222094
+(paris_wp6e 73/73) and 50423988390 green; paris-audit 50423985492: review11 T01, T02 and review13 X01 PASS with their code unchanged, PoC
+expectations as updated (D-072 reason in poc_expect.json), the only failures RB13a, RB_REC, RB6b, RC_B01, RD00 (the base set). Owner keeps his
+access (positive controls in paris_wp6e). Local on the merge: 2672 passed / 1 skipped, audit_static PASS. CI on this branch follows.
+
 ## WP6E (18 Dec 2026): T01, T02, X01 closed early on test copies, branch paris-f-wp6
 
 Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 does not redo these three.**
