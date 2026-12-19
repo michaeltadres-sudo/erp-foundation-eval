@@ -1,0 +1,162 @@
+# run 9acb06
+CHECK paris_ins1_lab installed_on_site=PASS frappe=16.60.2 erpnext=16.60.0 insights=3.50.0-dev
+CHECK paris_ins1_lab no_core_class_or_method_override=PASS {}
+CHECK paris_ins1_lab no_wildcard_doc_events=PASS doc_events_on=["('Insights Dashboard Chart v3', 'Has Role', 'Insights Query Variable', 'Insights Alert Query')", 'Dashboard', 'Dashboard Chart', 'DocShare', 'Number Card', 'User']
+CHECK paris_ins1_lab hooks_on_core_doctypes_listed=PASS after_request=['insights.request_cleanup.after_request', 'insights.preview_key.keep_the_key_on_this_site'] perm_query_on=['Dashboard Chart', 'Insights Alert', 'Insights Chart v3', 'Insights Dashboard v3', 'Insights Data Source v3', 'Insights Folder', 'Insights Query v3', 'Insights Table v3', 'Insights Team', 'Insights Workbook', 'Number Card'] has_permission_on=['Dashboard Chart', 'Insights Alert', 'Insights Chart v3', 'Insights Dashboard v3', 'Insights Data Source v3', 'Insights Folder', 'Insights Query v3', 'Insights Table v3', 'Insights Team', 'Insights Workbook', 'Number Card'] doctype_js=['Dashboard Chart', 'Number Card'] extend_bootinfo=['insights.desk.boot_app_path'] page_renderer=['insights.utils.InsightsPageRenderer'] website_route_rules=2
+CHECK paris_ins1_lab scheduler_jobs_listed=PASS {"all": ["insights.insights.doctype.insights_alert.insights_alert.send_alerts", "insights.api.data_store.sync_tables"], "daily": ["insights.telemetry_scan.run_site_scan"], "weekly": ["insights.insights.doctype.insights_data_source_v3.data_warehouse.cleanup_data_store"], "hourly": ["insights.api.data_store.update_failed_sync_status", "insights.insights.doctype.insights_table_import_job.insights_table_import_job.run_scheduled_imports"]}
+CHECK paris_ins1_lab custom_fields_on_core_doctypes=PASS [('Number Card', 'insights_chart'), ('Dashboard Chart', 'insights_chart'), ('Dashboard', 'insights_dashboard')]
+CHECK paris_ins1_lab frappe_telemetry_setting=PASS System Settings.enable_telemetry=0 (Insights sends its events and the daily site scan through frappe.utils.telemetry, gated by this)
+CHECK paris_ins1_lab insights_settings_defaults=PASS enable_permissions=0 telegram_token_set=False allow_subquery=0 max_export_rows=100000
+CHECK paris_ins1_lab data_sources_after_install=PASS [{"name": "Site DB", "is_site_db": 1, "database_type": "MariaDB", "type": "Database"}]
+CHECK paris_ins1_lab insights_roles_not_auto_granted_beyond_administrator=PASS holders(non-TEST)=(('Administrator', 'Insights Admin'),) admin_team=['Administrator', 'ins.owner.e3cdb0@example.com', 'ins.owner.6ff261@example.com', 'ins.owner.5d6518@example.com', 'ins.owner.91ec4d@example.com', 'ins.owner.91957e@example.com'] system_managers_on_site=52 got no Insights role
+CHECK paris_ins1_lab test_branch_scope=PASS mgr_a branches=['TEST-WH-BR4 - TPG']
+CHECK paris_ins1_lab d032_refuses_insights_role_for_mgr_a=PASS PermissionError: [CASHIER_ROLES] ins1l.mgr_a.9acb06@example.com is on a sales screen (listed on a POS Profile): the roles allowed there are Desk User, PARIS Branch Manager, PARIS Cashier; refused: Insights User. Give the user the PARIS C
+CHECK paris_ins1_lab d032_refuses_insights_role_for_cash_a=PASS PermissionError: [CASHIER_ROLES] ins1l.cash_a.9acb06@example.com holds the PARIS Cashier role, which combines only with Desk User, PARIS Branch Manager, PARIS Cashier; refused: Insights User.
+CHECK paris_ins1_lab forced_role_for_engine_test=PASS TEST ONLY: Has Role rows written past validation for mgr_a and cash_a
+CHECK paris_ins1_lab system_manager_is_insights_admin_by_code=PASS is_admin(sysm)=True check_app_permission(sysm)=False check_app_permission(Administrator)=True
+CHECK paris_ins1_lab no_frappe_erpnext_file_changed_since_install=PASS files newer than the insights copy: []
+CHECK paris_ins1_lab outbound_urls_in_python_code=PASS 2 https://github.com/ | 2 https://frappe.io/support. | 1 https://preview.frappe.cloud/api/method/preview_generator.api.generate_preview_from_url | 1 https://frappecloud.com/dashboard/sites/ | 1 https://drive.google.com/uc
+CHECK paris_ins1_lab licence_file=PASS GNU AFFERO GENERAL PUBLIC LICENSE (hooks.py app_license says 'GNU GPLv3')
+CHECK paris_ins1_lab branch_and_frappe_range=PASS commit=c1f2c9a2 2026-12-19 13:34:05 +0530 HEAD -> develop, origin/develop, origin/HEAD frappe_range=>=15.0.0,<18.0.0 (lab: frappe 16.60.2)
+CHECK paris_ins1_lab no_insights_file_changed=PASS files_running=194 differing_from_clone=[]
+CHECK paris_ins1_lab login_mgr_a=PASS
+CHECK paris_ins1_lab login_cash_a=PASS
+CHECK paris_ins1_lab login_sysm=PASS
+CHECK paris_ins1_lab login_owner=PASS
+CHECK paris_ins1_lab login_sysi=PASS
+CHECK paris_ins1_lab login_sysx=PASS
+CHECK paris_ins1_lab login_iuser=PASS
+CHECK paris_ins1_lab login_acc=PASS
+CHECK paris_ins1_lab access_mgr_a=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_mgr_a=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab access_cash_a=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allowed.)
+CHECK paris_ins1_lab workbook_create_cash_a=PASS http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab access_sysm=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_sysm=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab access_owner=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_owner=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab access_sysi=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_sysi=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab access_sysx=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_sysx=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab access_iuser=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (PermissionError)
+CHECK paris_ins1_lab workbook_create_iuser=PASS http=403 PermissionError
+CHECK paris_ins1_lab access_acc=PASS /insights=403 get_user_info=403 is_admin=- is_user=- insights_api(get_app_version)=403 (frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th)
+CHECK paris_ins1_lab workbook_create_acc=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab guest_refused_insights=PASS http=403
+CHECK paris_ins1_lab guest_refused_insights_workbook_x=PASS http=403
+CHECK paris_ins1_lab guest_refused_api_method_insights_api_view_get_chart_data_chart_=PASS http=403
+CHECK paris_ins1_lab guest_refused_api_method_insights_api_view_get_dashboard_dashboa=PASS http=403
+CHECK paris_ins1_lab guest_refused_api_resource_insights_chart_v3=PASS http=403
+CHECK paris_ins1_lab mgr_a_no_rule_insights_closed=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th
+CHECK paris_ins1_lab cash_a_no_rule_insights_closed=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab iuser_no_rule_insights_closed=PASS /insights=403 get_user_info=403 PermissionError
+CHECK paris_ins1_lab sysm_no_rule_insights_closed=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th
+CHECK paris_ins1_lab sysi_no_rule_insights_closed=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th
+CHECK paris_ins1_lab acc_no_rule_insights_closed=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th
+CHECK paris_ins1_lab unrelated_desk_open_for_branch_manager_control=PASS
+CHECK paris_ins1_lab mgr_a_insights_sales_scope_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab mgr_a_native_sql_sales_scope_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab mgr_a_no_gl_entry_money=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab mgr_a_bin_rows_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab mgr_a_stock_ledger_value_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab cash_a_insights_sales_scope_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab cash_a_blind_cashier_gets_no_sales_total=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab cash_a_native_sql_sales_scope_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab cash_a_no_gl_entry_money=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab cash_a_bin_rows_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab cash_a_stock_ledger_value_own_branch_only=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] Dashboards (Insights): not allo
+CHECK paris_ins1_lab iuser_insights_sales_scope_own_branch_only=PASS refused: no workbook: http=403 PermissionError
+CHECK paris_ins1_lab iuser_native_sql_sales_scope_own_branch_only=PASS refused: no workbook: http=403 PermissionError
+CHECK paris_ins1_lab iuser_no_gl_entry_money=PASS refused: no workbook: http=403 PermissionError
+CHECK paris_ins1_lab iuser_bin_rows_own_branch_only=PASS refused: no workbook: http=403 PermissionError
+CHECK paris_ins1_lab iuser_stock_ledger_value_own_branch_only=PASS refused: no workbook: http=403 PermissionError
+CHECK paris_ins1_lab cash_a_desk_api_sales_total_refused_control=PASS http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] A total or grouping over Sales Invoice is not open to a cashier: the drawer's expected amount is shown only aft
+CHECK paris_ins1_lab mgr_a_desk_api_sales_total_refused_control=PASS http=403 frappe.exceptions.PermissionError: Insufficient Permission for <strong>Sales Invoice</strong>
+CHECK paris_ins1_lab owner_designated_for_phase=PASS previous owner_account=[]
+CHECK paris_ins1_lab sysm_desk_api_company_sales_total_refused_d036_control=PASS owner=ins1l.owner.9acb06@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK paris_ins1_lab sysm_insights_company_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysm_insights_gl_money_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysm_insights_native_sql_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysm_insights_company_figure_fields_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysi_desk_api_company_sales_total_refused_d036_control=PASS owner=ins1l.owner.9acb06@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK paris_ins1_lab sysi_insights_company_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysi_insights_gl_money_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysi_insights_native_sql_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysi_insights_company_figure_fields_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_desk_api_company_sales_total_refused_d036_control=PASS owner=ins1l.owner.9acb06@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK paris_ins1_lab sysx_insights_company_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_insights_gl_money_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_insights_native_sql_sales_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_insights_company_figure_fields_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_desk_api_gl_sum_by_company_refused_d036_control=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over GL Entry: the company-wide figures are for the designat
+CHECK paris_ins1_lab sysx_insights_gl_sum_by_company_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab sysx_desk_api_sle_sum_by_wh_refused_d036_control=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Stock Ledger Entry: the company-wide figures are for th
+CHECK paris_ins1_lab sysx_insights_sle_sum_by_wh_refused_d036=PASS refused: no workbook: http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do n
+CHECK paris_ins1_lab owner_builds_sales_per_branch=PASS profiles=13 e.g. pos_profile=TEST PAI1 A 0e2c42,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 75c1a0,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 855359,docstatus=1,sales=8900.0
+CHECK paris_ins1_lab owner_chart_saved_private_by_default=PASS http=200 visibility=Private
+CHECK paris_ins1_lab admin_d036_owner_only_figures_true=PASS owner designated: Administrator is closed by D-036
+CHECK paris_ins1_lab admin_d036_control_desk_sum_refused=PASS refused [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the designat
+CHECK paris_ins1_lab admin_d036_insights_route_refused=PASS REFUSED [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab admin_d036_insights_query_gives_no_company_sales=PASS REFUSED [COMPANY_FIGURES] Dashboards (Insights): not allowed | REFUSED [COMPANY_FIGURES] Dashboards (Insights): not allowed | REFUSED [COMPANY_FIGURES] Dashboards (Insights): not allowed | REFUSED [COMPANY_FIGURES] Dashboards (Insights): not allowed
+CHECK paris_ins1_lab sysm_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab sysm_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab sysm_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab sysi_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab sysi_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab sysi_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab sysx_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab sysx_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab sysx_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab mgr_a_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab mgr_a_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab mgr_a_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permiss
+CHECK paris_ins1_lab iuser_cannot_run_owners_private_query=PASS refused: PermissionError
+CHECK paris_ins1_lab iuser_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab iuser_cannot_read_owners_chart_data=PASS http=403 PermissionError
+CHECK paris_ins1_lab owner_chart_widened_to_everyone=PASS visibility=Everyone run_as_owner=1 (INS1: the owner alone may widen; nobody else reads it unless the dashboards guard lets him in)
+CHECK paris_ins1_lab mgr_a_reads_no_owner_figures_from_everyone_chart=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab sysm_reads_no_owner_figures_from_everyone_chart=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab iuser_reads_no_owner_figures_from_everyone_chart=PASS http=403 PermissionError
+CHECK paris_ins1_lab owner_reads_own_chart_data=PASS http=200 rows=13
+CHECK paris_ins1_lab owner_opens_insights=PASS /insights=200 get_user_info=200
+CHECK paris_ins1_lab grant_rule_made_by_owner=PASS rule=p5vju2262d
+CHECK paris_ins1_lab mgr_granted_opens_insights=PASS /insights=200 app-shell get_user_info=200
+CHECK paris_ins1_lab mgr_granted_creates_own_workbook=PASS http=200 workbook=30
+CHECK paris_ins1_lab mgr_granted_sees_only_rows_his_permissions_allow=PASS insights=4 rows desk=4 site_total=5
+CHECK paris_ins1_lab mgr_granted_pos_profile_same_refusal_as_desk=PASS insights: insights.not_permitted.NotPermitted: Needs read access to <strong>POS Profile</strong>
+CHECK paris_ins1_lab mgr_granted_sales_invoice_same_refusal_as_desk=PASS insights: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK paris_ins1_lab mgr_granted_cannot_run_owner_query=PASS refused: frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab mgr_granted_cannot_open_owners_workbook=PASS http=403
+CHECK paris_ins1_lab mgr_granted_saves_private_chart=PASS http=200
+CHECK paris_ins1_lab mgr_granted_cannot_widen_chart_everyone=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (vis
+CHECK paris_ins1_lab mgr_granted_cannot_widen_chart_public=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (vis
+CHECK paris_ins1_lab mgr_granted_cannot_widen_chart_roles=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (vis
+CHECK paris_ins1_lab mgr_granted_cannot_widen_chart_run_as_owner=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (run
+CHECK paris_ins1_lab mgr_granted_cannot_insert_everyone_chart=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (vis
+CHECK paris_ins1_lab mgr_granted_cannot_switch_alert_on=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): Insights alerts stay off (set Disabled).
+CHECK paris_ins1_lab mgr_granted_cannot_share_workbook_to_everyone=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner shares Insights Workbook.
+CHECK paris_ins1_lab mgr_granted_cannot_docshare_workbook=PASS http=403 PermissionError
+CHECK paris_ins1_lab mgr_granted_cannot_give_self_insights_admin=PASS http=403 frappe.exceptions.PermissionError: [CASHIER_ROLES] ins1l.mgr_a.9acb06@example.com is on a sales screen (listed on a POS
+CHECK paris_ins1_lab grant_revoked=PASS dropped=True
+CHECK paris_ins1_lab mgr_revoked_insights_closed_again=PASS /insights=403 get_user_info=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have th
+CHECK paris_ins1_lab mgr_revoked_guest_method_closed_again=PASS http=403
+CHECK paris_ins1_lab mgr_ask_refused_ask_owner=PASS http=403 frappe.exceptions.PermissionError: [ASK_OWNER] Dashboards (Insights): this needs the owner's approval; the request was s
+CHECK paris_ins1_lab mgr_ask_owner_alerted=PASS owner alerts 0->1
+CHECK paris_ins1_lab mgr_block_refused=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): you do not have this permission (the owner can g
+CHECK paris_ins1_lab acc_no_rule_insights_closed=PASS /insights=403 get_user_info=403
+CHECK paris_ins1_lab acc_granted_opens_insights=PASS /insights=200 app-shell get_user_info=200
+CHECK paris_ins1_lab acc_granted_insights_admin_cannot_open_owners_private_workbook=PASS http=403
+CHECK paris_ins1_lab acc_granted_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab acc_granted_cannot_read_owners_private_chart=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab acc_granted_cannot_read_owners_private_chart_authoring=PASS http=403 frappe.exceptions.PermissionError: [NOT_ALLOWED] Dashboards (Insights): not allowed.
+CHECK paris_ins1_lab acc_granted_workbook_list_of_the_addon=PASS INFO http=200 owner's workbook listed=False (names and titles only; content refused above)
+CHECK paris_ins1_lab acc_granted_list_hides_owners_workbook=PASS http=200 n=35 owners_listed=0
+CHECK paris_ins1_lab acc_granted_cannot_change_insights_settings=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner changes Insights Settings.
+CHECK paris_ins1_lab acc_granted_cannot_add_data_source=PASS http=403 PermissionError
+CHECK paris_ins1_lab owner_shares_his_workbook_with_acc=PASS http=200
+CHECK paris_ins1_lab acc_opens_owners_workbook_once_shared=PASS http=200
+CHECK paris_ins1_lab acc_cannot_share_owners_workbook_onward=PASS http=403 frappe.exceptions.PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner shares Insights Workbook.
+CHECK paris_ins1_lab acc_revoked_insights_closed_again=PASS /insights=403 get_user_info=403
+CHECK paris_ins1_lab sysm_cannot_grant_self_insights_admin=PASS owner=ins1l.owner.9acb06@example.com http=403 granted=False paris_erp.access_control.AccessRefused: [ACCESS_OWNER_ONLY] AC-USER: update of User ins1l.sysm.9acb06@example.com is for the designated owner account only.
+CHECK paris_ins1_lab owner_account_restored=PASS restored to []

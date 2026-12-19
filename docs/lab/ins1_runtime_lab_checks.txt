@@ -1,0 +1,195 @@
+INFO paris_ins1 branch A=TEST-WH-BR4 - TPG profiles=TEST INS1 A 7c4ef9,TEST INS1 S 7c4ef9 owner=none roles_made=[]
+CHECK paris_ins1 hooked_before_request=PASS
+CHECK paris_ins1 hooked_after_auth=PASS
+CHECK paris_ins1 f36_role_screens_still_last=PASS ['paris_erp.branch_target.before_request', 'paris_erp.dash_guard.before_request', 'paris_erp.role_screens.before_request']
+CHECK paris_ins1 guard_functions_not_callable_by_url=PASS
+CHECK paris_ins1 before_designation_administrator_is_owner_open_page=PASS got=open
+CHECK paris_ins1 before_designation_administrator_is_owner_open_page_deep=PASS got=open
+CHECK paris_ins1 before_designation_administrator_is_owner_open_page_www=PASS got=open
+CHECK paris_ins1 before_designation_administrator_is_owner_open_method=PASS got=open
+CHECK paris_ins1 before_designation_system_manager_no_rule_refused=PASS got=NOT_ALLOWED
+CHECK paris_ins1 owner_designated_for_this_block=PASS
+CHECK paris_ins1 owner_open_page=PASS got=open
+CHECK paris_ins1 owner_open_page_deep=PASS got=open
+CHECK paris_ins1 owner_open_page_www=PASS got=open
+CHECK paris_ins1 owner_open_method=PASS got=open
+CHECK paris_ins1 owner_open_guest_method=PASS got=open
+CHECK paris_ins1 owner_open_method_by_cmd=PASS got=open
+CHECK paris_ins1 owner_open_resource=PASS got=open
+CHECK paris_ins1 owner_open_v2_document=PASS got=open
+CHECK paris_ins1 owner_open_client_get_list=PASS got=open
+CHECK paris_ins1 owner_open_reportview=PASS got=open
+CHECK paris_ins1 owner_open_getdoc=PASS got=open
+CHECK paris_ins1 owner_open_run_doc_method_docs=PASS got=open
+CHECK paris_ins1 owner_open_child_parent=PASS got=open
+CHECK paris_ins1 owner_open_export=PASS got=open
+CHECK paris_ins1 owner_open_print=PASS got=open
+CHECK paris_ins1 guest_refused_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_guest_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_method_by_cmd=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_resource=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_v2_document=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_client_get_list=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_reportview=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_getdoc=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_run_doc_method_docs=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_child_parent=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_export=PASS got=NOT_ALLOWED
+CHECK paris_ins1 guest_refused_print=PASS got=NOT_ALLOWED
+CHECK paris_ins1 unrelated_open_branch_manager_no_rule_item_resource=PASS got=open
+CHECK paris_ins1 unrelated_open_branch_manager_no_rule_item_list=PASS got=open
+CHECK paris_ins1 unrelated_open_branch_manager_no_rule_ask_questions=PASS got=open
+CHECK paris_ins1 unrelated_open_branch_manager_no_rule_desk_page=PASS got=open
+CHECK paris_ins1 unrelated_open_cashier_item_resource=PASS got=open
+CHECK paris_ins1 unrelated_open_cashier_item_list=PASS got=open
+CHECK paris_ins1 unrelated_open_cashier_ask_questions=PASS got=open
+CHECK paris_ins1 unrelated_open_cashier_desk_page=PASS got=open
+CHECK paris_ins1 unrelated_open_guest_ask_questions=PASS got=open
+CHECK paris_ins1 unrelated_open_guest_desk_page=PASS got=open
+CHECK paris_ins1 branch_manager_no_rule_refused_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_guest_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_method_by_cmd=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_resource=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_v2_document=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_client_get_list=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_reportview=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_getdoc=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_run_doc_method_docs=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_child_parent=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_export=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_no_rule_refused_print=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_branch_a_open_page=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_page_deep=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_page_www=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_method=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_guest_method=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_method_by_cmd=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_resource=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_v2_document=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_client_get_list=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_reportview=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_getdoc=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_run_doc_method_docs=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_child_parent=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_export=PASS got=open
+CHECK paris_ins1 branch_manager_grant_branch_a_open_print=PASS got=open
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_guest_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_grant_removed_refused_again_method_by_cmd=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_page=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_page_deep=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_page_www=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_method=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_guest_method=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_ask_refused_ask_owner_method_by_cmd=PASS got=ASK_OWNER
+CHECK paris_ins1 branch_manager_block_refused_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_block_refused_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_block_refused_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_block_refused_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_block_refused_guest_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_block_refused_method_by_cmd=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_branch_block_beats_general_grant_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_branch_block_beats_general_grant_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_branch_block_beats_general_grant_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 branch_manager_general_grant_open_page=PASS got=open
+CHECK paris_ins1 branch_manager_general_grant_open_page_deep=PASS got=open
+CHECK paris_ins1 branch_manager_general_grant_open_page_www=PASS got=open
+CHECK paris_ins1 branch_manager_general_grant_open_method=PASS got=open
+CHECK paris_ins1 branch_manager_general_grant_open_guest_method=PASS got=open
+CHECK paris_ins1 branch_manager_general_grant_open_method_by_cmd=PASS got=open
+CHECK paris_ins1 cashier_refused_even_with_grant_page=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_page_deep=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_page_www=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_method=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_guest_method=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_method_by_cmd=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_resource=PASS got=BLIND_COUNT
+CHECK paris_ins1 cashier_refused_even_with_grant_v2_document=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_page=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_page_deep=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_page_www=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_method=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_guest_method=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_method_by_cmd=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_resource=PASS got=BLIND_COUNT
+CHECK paris_ins1 mgr_s_refused_even_with_grant_v2_document=PASS got=BLIND_COUNT
+CHECK paris_ins1 sysmgr_refused_even_with_grant_page=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_page_deep=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_page_www=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_method=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_guest_method=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_method_by_cmd=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_resource=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 sysmgr_refused_even_with_grant_v2_document=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_page=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_page_deep=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_page_www=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_method=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_guest_method=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_method_by_cmd=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_resource=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 administrator_refused_owner_designated_v2_document=PASS got=COMPANY_FIGURES
+CHECK paris_ins1 no_role_refused_blind_page=PASS got=BLIND_COUNT
+CHECK paris_ins1 no_role_refused_blind_page_deep=PASS got=BLIND_COUNT
+CHECK paris_ins1 no_role_refused_blind_page_www=PASS got=BLIND_COUNT
+CHECK paris_ins1 no_role_refused_blind_method=PASS got=BLIND_COUNT
+CHECK paris_ins1 accountant_sm_no_rule_refused_page=PASS got=NOT_ALLOWED
+CHECK paris_ins1 accountant_sm_no_rule_refused_page_deep=PASS got=NOT_ALLOWED
+CHECK paris_ins1 accountant_sm_no_rule_refused_page_www=PASS got=NOT_ALLOWED
+CHECK paris_ins1 accountant_sm_no_rule_refused_method=PASS got=NOT_ALLOWED
+CHECK paris_ins1 accountant_sm_granted_open_page=PASS got=open
+CHECK paris_ins1 accountant_sm_granted_open_page_deep=PASS got=open
+CHECK paris_ins1 accountant_sm_granted_open_page_www=PASS got=open
+CHECK paris_ins1 accountant_sm_granted_open_method=PASS got=open
+CHECK paris_ins1 accountant_sm_granted_open_guest_method=PASS got=open
+CHECK paris_ins1 accountant_sm_granted_open_method_by_cmd=PASS got=open
+CHECK paris_ins1 fixed_refusal_logged=PASS 333->334
+CHECK paris_ins1 granted_cannot_widen_chart_everyone=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Everyone).
+CHECK paris_ins1 owner_may_widen_chart_everyone=PASS
+CHECK paris_ins1 granted_cannot_widen_chart_public=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Public).
+CHECK paris_ins1 owner_may_widen_chart_public=PASS
+CHECK paris_ins1 granted_cannot_widen_chart_roles=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Roles).
+CHECK paris_ins1 owner_may_widen_chart_roles=PASS
+CHECK paris_ins1 granted_cannot_widen_chart_run_as_owner=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (run as owner).
+CHECK paris_ins1 owner_may_widen_chart_run_as_owner=PASS
+CHECK paris_ins1 granted_private_chart_saves=PASS
+CHECK paris_ins1 granted_cannot_widen_dashboard_everyone=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Everyone).
+CHECK paris_ins1 owner_may_widen_dashboard_everyone=PASS
+CHECK paris_ins1 granted_cannot_widen_dashboard_public=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Public).
+CHECK paris_ins1 owner_may_widen_dashboard_public=PASS
+CHECK paris_ins1 granted_cannot_widen_dashboard_roles=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (visibility Roles).
+CHECK paris_ins1 owner_may_widen_dashboard_roles=PASS
+CHECK paris_ins1 granted_cannot_widen_dashboard_run_as_owner=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner widens a chart or a dashboard (run as owner).
+CHECK paris_ins1 owner_may_widen_dashboard_run_as_owner=PASS
+CHECK paris_ins1 granted_private_dashboard_saves=PASS
+CHECK paris_ins1 granted_cannot_share_insights_doc=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner shares Insights Workbook.
+CHECK paris_ins1 administrator_cannot_share_insights_doc_to_everyone=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner shares Insights Workbook.
+CHECK paris_ins1 owner_may_share_insights_doc=PASS
+CHECK paris_ins1 share_of_other_doctype_not_this_guard=PASS
+CHECK paris_ins1 alert_enabled_refused_even_owner=PASS PermissionError: [NOT_ALLOWED] Dashboards (Insights): Insights alerts stay off (set Disabled).
+CHECK paris_ins1 alert_disabled_saves=PASS
+CHECK paris_ins1 granted_cannot_write_insights_settings=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner changes Insights Settings.
+CHECK paris_ins1 owner_writes_insights_settings=PASS
+CHECK paris_ins1 granted_cannot_write_insights_team=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner changes Insights Team.
+CHECK paris_ins1 owner_writes_insights_team=PASS
+CHECK paris_ins1 granted_cannot_write_insights_data_source_v3=PASS PermissionError: [OWNER_ONLY] Dashboards (Insights): only the owner changes Insights Data Source v3.
+CHECK paris_ins1 owner_writes_insights_data_source_v3=PASS
+CHECK paris_ins1 role_refused_to_person_without_grant=PASS PermissionError: [NOT_ALLOWED] Insights User for ins1.plain.7c4ef9@example.com: the owner first gives the dashboards to this person from his permission screen (DASH-VIEW); refused (BLIND_COUNT).
+CHECK paris_ins1 role_refused_to_d036_system_manager=PASS PermissionError: [NOT_ALLOWED] Insights Admin for ins1.sys.7c4ef9@example.com: the owner first gives the dashboards to this person from his permission screen (DASH-VIEW); refused (COMPANY_FIGURES).
+CHECK paris_ins1 role_given_to_granted_person=PASS
+CHECK paris_ins1 owner_gives_himself_insights_admin=PASS
+CHECK paris_ins1 has_role_alone_refused_without_grant=PASS PermissionError: [NOT_ALLOWED] Insights Admin for ins1.plain.7c4ef9@example.com: the owner first gives the dashboards to this person from his permission screen (DASH-VIEW); refused (BLIND_COUNT).
+CHECK paris_ins1 query_conditions_other_doctype_empty=PASS
+CHECK paris_ins1 query_conditions_owner_empty=PASS
+CHECK paris_ins1 query_conditions_names_owner_and_user=PASS
+INFO paris_ins1 the add-on is installed here: content checks run in tests/lab/ins1_lab_run.py
+CHECK paris_ins1 owner_account_restored=PASS

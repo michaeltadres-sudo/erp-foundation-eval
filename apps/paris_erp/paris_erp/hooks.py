@@ -1019,3 +1019,28 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# INS1 (D-097 DASH-VIEW, Michael 19 Dec 2026): the dashboards add-on Insights follows the owner's permission screen (paris_erp.dash_guard). Every
+# route of the add-on needs DASH-VIEW (owner only by default; Guest, a blind user, a cashier and D-036 users are refused whatever the rule); no
+# widening (visibility, run as owner, shares, settings / teams / data sources, Insights roles) by anybody but the owner; alerts stay off; the
+# owner's private workbooks stay his even for an Insights admin. No import of the add-on; with it absent nothing changes.
+before_request.append("paris_erp.dash_guard.before_request")
+auth_hooks.append("paris_erp.dash_guard.after_auth")
+# before_validate too: the add-on's own validate may refuse first (an alert with no recipient) and hide PARIS's answer
+_INS1_EVENTS = [(("Insights Chart v3", "Insights Dashboard v3"), ("before_validate", "validate"), "paris_erp.dash_guard.guard_visibility"),
+                (("Insights Alert",), ("before_validate", "validate"), "paris_erp.dash_guard.guard_alert"),
+                (("DocShare",), ("validate",), "paris_erp.dash_guard.guard_share"),
+                (("Insights Settings", "Insights Team", "Insights Data Source v3"), ("validate", "on_trash"), "paris_erp.dash_guard.guard_owner_only"),
+                (("User",), ("validate",), "paris_erp.dash_guard.guard_user_roles"),
+                (("Has Role",), ("validate",), "paris_erp.dash_guard.guard_has_role")]
+for _dts, _evs, _fn in _INS1_EVENTS:
+    for _dt in _dts:
+        _de = doc_events.setdefault(_dt, {})
+        for _ev in _evs:
+            _de[_ev] = _as_list(_de.get(_ev)) + [_fn]
+for _dt in ("Insights Workbook", "Insights Query v3", "Insights Chart v3", "Insights Dashboard v3", "Insights Folder", "Insights Alert"):
+    has_permission[_dt] = _as_list(has_permission.get(_dt)) + ["paris_erp.dash_guard.has_permission"]
+    permission_query_conditions[_dt] = _as_list(permission_query_conditions.get(_dt)) + ["paris_erp.dash_guard.query_conditions"]
+# F36 (D-089) stays LAST in before_request: move it behind the INS1 lines appended above.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

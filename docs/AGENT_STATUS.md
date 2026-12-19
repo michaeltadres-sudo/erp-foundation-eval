@@ -2289,3 +2289,17 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## INS1 — dashboards add-on (Insights) follows the owner's permission screen (DASH-VIEW), branch paris-integ-ins1 (base paris-integ 33fd9f3), 19 Dec 2026
+Owner's words (Michael, 19 Dec): every permission is optional for any person; we add or remove it by permissions. Details: docs/features/INS1.md.
+Done:
+- `paris_erp/dash_guard.py` + `dash_guard_logic.py`, lines appended to hooks.py (F36 kept last). Action DASH-VIEW (owner only by default, Grant /
+  Ask / Block per person and branch); fixed refusals Guest, blind (cashier, manager in his open shift), D-036; every add-on route per request;
+  no widening (visibility, run as owner, DocShare, settings / teams / data sources, Insights roles) but by the owner; alerts kept off; the owner's
+  private workbooks closed to an Insights admin (has_permission, list conditions, and per request on the add-on's own API). No core or add-on change.
+- Tests first (8f92be4, e798988): pure 156, suite 2799 passed / 1 skipped. Runtime `paris_ins1` (works without the add-on): lab 193/193.
+  Lab HTTP run 161/161 (docs/lab/ins1_checks.txt): the trial's 13 bypasses now refused.
+Left:
+- D-032 keeps Insights roles off anyone on a sales screen, so a branch manager cannot use the add-on even with DASH-VIEW: owner decision.
+- CI on paris-integ-ins1 dispatched, not awaited. Independent review (D-093).
+Not tested: a real phone; desk islands (Dashboard Chart / Number Card) of the add-on (not built in the lab); a bench-console Python call (not a route).
