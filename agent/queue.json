@@ -2374,6 +2374,18 @@
    "phase": 1,
    "ci": [],
    "task": "D-129 hosting runbook (paper only, rent nothing): docs/HOSTING_RUNBOOK.md in plain Arabic + exact commands: Hetzner primary (Germany) and Oracle Always Free standby (Arm: check every image/app of the stack runs on arm64), firewall, TLS domain, the B1-B4 backup/PITR/standby stack (D-103..D-107) on real servers, Google Drive + Backblaze B2 targets, the drill (kill primary, switch-over, switch-back, restore to a minute) and a go/no-go checklist. Mobile-only steps for Michael to create the accounts. Starts after OPS-1/OPS-2/WP6."
+  },
+  {
+   "id": "PAI-2b",
+   "branch": "paris-integ-pai2b",
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Small follow-up from Claude's PAI-2 review: the /ask-ai page shows under the question box \"ما تكتبش أسماء عملاء أو أرقام تليفونات في السؤال\" (the question goes to Google as typed). Page text only + a page test."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
