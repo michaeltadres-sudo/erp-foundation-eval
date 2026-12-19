@@ -2350,6 +2350,18 @@
    "id": "OPS-2",
    "branch": "paris-integ-ops2",
    "task": "D-128 (c): prepare the stocktake of the PARIS branch (first real branch). Using the existing stocktake feature: a plan in plain Arabic (docs/OPS2_paris_stocktake.md) - items/barcodes/seasons to load first, how counting is done on phones with the barcode camera, blind count, recount of differences, owner approval, opening stock posting; a dry run in the Owner Lab with fake data at Paris-branch scale; list what Michael must prepare (item list, prices, sizes/colours, staff, date). No real data enters anything without Michael's approval. Independent review by Claude."
+  },
+  {
+   "id": "WP6",
+   "branch": "paris-integ-wp6",
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "task": "Close the 3 open WP6 findings before any real operation (D-128 priority 4; failing in every full regression): review11 T01 (R11-4: Jinja in Email Template / Print Format / Letter Head runs frappe.db.sql - company totals - for a System Manager and Administrator), review11 T02 (R11-6: Administrator runs Stock Ledger via query_report.run / a REST Prepared Report while SLE counts are refused) and review13 X01. Follow docs/PARIS_ACCESS_IMPLEMENTATION_PLAN.md (R11-4, R11-6) and the review13 notes; the existing failing checks must turn PASS with their code unchanged (D-072); owner keeps his access (positive controls); if the only fix would take something the owner needs, report it to Michael (plain Arabic) and keep the stronger option. Independent review by Claude."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
