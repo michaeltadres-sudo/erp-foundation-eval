@@ -189,9 +189,10 @@ def test_answer_is_cleaned_of_links_and_capped():
 
 
 # ---------------------------------------------------------------- review note 1 (19 Dec): names typed into the question
-def test_name_windows_cover_one_to_four_words():
-    w = X.name_windows("كلم منى عادل الشريف بكرة")
+def test_name_windows_cover_one_to_six_words():
+    w = X.name_windows("كلم منى عادل الشريف بكرة؟")
     assert "منى" in w and "منى عادل" in w and "منى عادل الشريف" in w and "كلم منى عادل الشريف" in w
+    assert "كلم منى عادل الشريف بكرة" in w and X.MAX_WORDS >= 6          # a full name like "TEST PAI2 Mona Adel tag" (5 words) is covered
     assert len(w) <= X.MAX_WINDOWS
 
 

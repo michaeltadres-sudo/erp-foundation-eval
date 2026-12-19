@@ -130,6 +130,24 @@ def _log(question, mode, reason, text=None, invented=None, facts=None, branch=No
         frappe.log_error(title="paris_erp ask_ai", message="the question could not be logged")
 
 
+NAME_FIELDS = (("Customer", "customer_name"), ("Supplier", "supplier_name"), ("Employee", "employee_name"), ("Sales Person", "sales_person_name"),
+               ("Contact", "full_name"))
+
+
+def _known_names(q):
+    """The names of customers, suppliers, employees, sales people and contacts that the question contains (looked up by its word runs only:
+    nothing is returned or shown; used to remove them before the question leaves the server)."""
+    windows = list(X.name_windows(q))
+    if not windows:
+        return set()
+    found = set()
+    for dt, field in NAME_FIELDS:
+        try:
+            found.update(n for n in frappe.get_all(dt, filters={field: ["in", windows]}, pluck=field, limit=50) if n)
+        except Exception:  # noqa: BLE001  (a doctype or field missing on this site: that list is skipped)
+            frappe.local.message_log = []
+    return found
+
 # ---------------------------------------------------------------- the methods
 @frappe.whitelist(methods=["GET"])
 def status():
@@ -143,6 +161,7 @@ def ask(question=None, branch=None):
     """{"mode": "ai"|"ready", "reason", "text" (ai), "answers" (ready: the PAI-1 answers), "as_of"}. 403 refused, 417 no question."""
     v = _require_reader(f"{WHAT}: ask")
     q = X.scrub_question(question)
+    q = X.scrub_names(q, _known_names(q))        # review note 1 (19 Dec): no customer / supplier / staff name typed into the question reaches Google
     if not q:
         frappe.throw(_("[BAD_QUESTION] {0}: write a question.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
     b = A._branch(v, branch)
