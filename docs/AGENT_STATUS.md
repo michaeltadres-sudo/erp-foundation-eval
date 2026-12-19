@@ -2327,7 +2327,7 @@ Done (tests first in a commit of their own, then the code):
   pieces; ended targets shown 7 days; no target -> no figure. Not sent to the AI model.
 - Old tests only gained, each with its D-072 reason: the fixed ID list, the PAI-4 IDS slice, PAI-2's AI_QUESTIONS equality, the HTTP count 16 -> 17.
 - Pure suite 2699 passed / 1 skipped; ruff clean; audit_static 0 FAIL. Lab (docs/lab/pbt_checks.txt): paris_pbt 305 PASS / 0 FAIL, paris_pai1 215 PASS / 0 FAIL.
-Left: paris-features CI result on paris-integ-pai5 (dispatched, not awaited); independent review; merge into paris-integ; the owner's two
+Left: paris-features CI result on paris-integ-pai5 (run 50475892453 on 9936fb3, dispatched, not awaited); independent review; merge into paris-integ; the owner's two
 confirmations in PBT.md (figures kept out of the audit row; days left count today).
 Not tested: a real phone; Administrator over HTTP (no password in the test; his routes are refused by the request guard, tested in the console);
 comments / attachments added on a target's form (the desk timeline) are not specially guarded.
