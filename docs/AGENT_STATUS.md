@@ -18,3 +18,9 @@ Runtime round 2 (run 49777367214): 32 suites PASS, 20 FAIL, all test-fixture or 
   enrolment harness (A2_N01/N02: the third code fell outside the server window, STEP_UP_BAD_CODE; passed in 50239259256). A2_C06 (owner code found in the
   exceptions digest by the loose "%otp%<code>%" pattern) did not recur in 50291331730; the scan now prints the text around any code hit.
 - **Duet: start PAI-1 now** (server + /ask page per docs/JULES_TASK_01.md), base paris-integ. Then PAI-2 (D-126), AI-1..AI-4 (D-127). Also UPG-1664, GEM-1, FDEL-HARD.
+
+## 19 Dec 2026 10:00 Cairo — plan until 22 Dec (Michael's Claude subscription may end then; he may renew on a lower plan)
+Lead Claude's order (D-128 focus): 1) Ask PARIS into the Owner Lab (check scheduled ~11:07 Cairo); 2) review OPS-1 cashier + offline; 3) review OPS-2
+PARIS stocktake plan; 4) close the 3 open WP6 findings T01, T02, X01 before any real operation; 5) review UPG-1664.
+After 22 Dec on a lower plan: Duet keeps building from agent/queue.json; the lead Claude does short reviews only; no hourly polling; GitHub CI is
+unaffected. Everything needed to continue is here, in agent/queue.json, docs/PARIS_MASTER_PLAN.md (decisions up to D-128) and docs/reviews/RINT_17DEC.md.
