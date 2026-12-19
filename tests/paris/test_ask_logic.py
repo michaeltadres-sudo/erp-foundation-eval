@@ -22,7 +22,8 @@ def test_fixed_question_list():
     # the nine stay as they were, in the same order.
     assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare",
                      "where_now",      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
-                     "avg_invoice", "cash_today")      # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
+                     "avg_invoice", "cash_today",      # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
+                     "supplier_dues", "transfer_suggest", "top_sellers")      # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)
@@ -357,3 +358,129 @@ def test_cash_today_one_branch_owner_and_empty():
     figs = {f["label"]: f["value"] for f in a["figures"]}
     assert figs["الخزنة دلوقتي"] == "800 ج.م" and "مصروفات مستنية موافقة" in figs
     assert L.cash_today([], LABELS)["figures"] == []
+
+
+# ---------------------------------------------------------------- PAI-4 (D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers)
+def test_pai4_questions_listed():
+    assert L.question("supplier_dues") == {"id": "supplier_dues", "title": "مستحقات الموردين الأسبوع ده", "needs_branch": False, "link": None}
+    assert L.question("transfer_suggest") == {"id": "transfer_suggest", "title": "اقتراحات التحويل بين الفروع", "needs_branch": True, "link": None}
+    assert L.question("top_sellers") == {"id": "top_sellers", "title": "الأكتر والأقل مبيعًا", "needs_branch": True, "link": None}
+    assert L.IDS[-3:] == ("supplier_dues", "transfer_suggest", "top_sellers")
+
+
+def _figs(a):
+    return {f["label"]: f["value"] for f in a["figures"]}
+
+
+def test_supplier_dues_largest_first_top3_rest_counted():
+    rows = [{"supplier": "Nile Tex", "overdue": 1000, "week": 500}, {"supplier": "Delta 2", "overdue": 0, "week": 4000},
+            {"supplier": "Cairo Yarn", "overdue": 200, "week": 0}, {"supplier": "Alex Buttons", "overdue": 0, "week": 100},
+            {"supplier": "Giza Zip", "overdue": 50, "week": 25}, {"supplier": "Paid Off", "overdue": 0, "week": 0}]
+    a = L.supplier_dues(rows)
+    assert _keys(a) and L.text_matches_figures(a)
+    f = _figs(a)
+    assert f["مستحق خلال أسبوع"] == "4,625 ج.م" and f["متأخر عن ميعاده"] == "1,250 ج.م" and f["إجمالي المستحق"] == "5,875 ج.م"
+    assert f["عدد الموردين"] == "5"                     # a supplier with nothing due is not counted
+    names = [x["label"] for x in a["figures"] if x["label"] in ("Nile Tex", "Delta 2", "Cairo Yarn", "Alex Buttons", "Giza Zip")]
+    assert names == ["Delta 2", "Nile Tex", "Cairo Yarn"]            # largest first, three by name
+    assert f["Delta 2"] == "4,000 ج.م" and f["Nile Tex"] == "1,500 ج.م (منها 1,000 ج.م متأخر)"
+    assert f["موردين تانيين"] == "2"
+    assert "Delta 2" in a["text"] and "Alex Buttons" not in a["text"] and "Giza Zip" not in a["text"]
+    assert "4,625 ج.م" in a["text"] and "1,250 ج.م" in a["text"]
+    labels = [x["label"] for x in a["figures"]]
+    assert len(labels) == len(set(labels))
+
+
+def test_supplier_dues_none_and_ties_and_bad_values():
+    n = L.supplier_dues([])
+    assert _keys(n) and n["figures"] == [] and L.text_matches_figures(n)
+    z = L.supplier_dues([{"supplier": "X", "overdue": 0, "week": 0}, {"supplier": "Y", "overdue": None, "week": "bad"}])
+    assert z["figures"] == [] and L.text_matches_figures(z)
+    t = L.supplier_dues([{"supplier": "B", "week": 100}, {"supplier": "A", "week": 100}])
+    assert [x["label"] for x in t["figures"] if x["label"] in ("A", "B")] == ["A", "B"]       # a tie: by name
+    one = L.supplier_dues([{"supplier": "Only 1", "overdue": 0, "week": 300}])
+    assert L.text_matches_figures(one) and "موردين تانيين" not in _figs(one) and _figs(one)["عدد الموردين"] == "1"
+
+
+def test_supplier_dues_same_name_twice_is_one_supplier():
+    a = L.supplier_dues([{"supplier": "S", "overdue": 10, "week": 0}, {"supplier": "S", "overdue": 0, "week": 5}])
+    assert _figs(a)["عدد الموردين"] == "1" and _figs(a)["S"] == "15 ج.م (منها 10 ج.م متأخر)" and L.text_matches_figures(a)
+
+
+def _ln(item, src, dst, qty, name=None):
+    return {"item_code": item, "item_name": name or item, "from_branch": src, "to_branch": dst, "qty": qty}
+
+
+def test_transfer_suggest_keeps_the_feature_order_top3_rest_counted():
+    lines = [_ln("I-1", "WH-A", "WH-B", 4, "Shirt 7"), _ln("I-2", "WH-B", "WH-A", 10), _ln("I-3", "WH-A", "WH-B", 2), _ln("I-4", "WH-B", "WH-A", 1),
+             _ln("I-5", "WH-A", "WH-B", 0)]
+    a = L.transfer_suggest(lines, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    f = _figs(a)
+    assert f["عدد الاقتراحات"] == "4" and f["إجمالي القطع"] == "17" and f["اقتراحات تانية"] == "1"      # a line of 0 pieces is no suggestion
+    tops = [x for x in a["figures"] if ": من " in x["label"]]
+    assert [x["label"] for x in tops] == ["Shirt 7: من فرع أ لـ فرع ب", "I-2: من فرع ب لـ فرع أ", "I-3: من فرع أ لـ فرع ب"]   # the feature's order
+    assert [x["value"] for x in tops] == ["4 قطعة", "10 قطعة", "2 قطعة"]
+    assert "Shirt 7" in a["text"] and "I-4" not in a["text"]
+    assert not [x for x in a["figures"] if any(w in x["label"].lower() for w in L.COST_WORDS)]
+
+
+def test_transfer_suggest_hides_a_branch_outside_the_viewer_scope():
+    lines = [_ln("I-1", "WH-A", "WH-B", 3), _ln("I-2", "WH-C", "WH-A", 2)]
+    a = L.transfer_suggest(lines, {"WH-A": "فرع أ", "WH-B": "فرع ب", "WH-C": "فرع ج"}, visible={"WH-A"})
+    blob = a["text"] + " ".join(x["label"] + x["value"] for x in a["figures"])
+    assert "فرع ب" not in blob and "فرع ج" not in blob and "WH-B" not in blob and "WH-C" not in blob
+    assert "I-1: من فرع أ لـ فرع تاني" in _figs(a) and "I-2: من فرع تاني لـ فرع أ" in _figs(a) and L.text_matches_figures(a)
+    # two lines that read the same once hidden keep distinct labels
+    b = L.transfer_suggest([_ln("I-1", "WH-A", "WH-B", 3), _ln("I-1", "WH-A", "WH-C", 2)], LABELS, visible={"WH-A"})
+    labels = [x["label"] for x in b["figures"]]
+    assert len(labels) == len(set(labels)) and L.text_matches_figures(b)
+    full = L.transfer_suggest(lines, {"WH-A": "فرع أ", "WH-B": "فرع ب", "WH-C": "فرع ج"})
+    assert "فرع ج" in full["text"]
+
+
+def test_transfer_suggest_none():
+    a = L.transfer_suggest([], LABELS)
+    assert _keys(a) and a["figures"] == [] and L.text_matches_figures(a) and a["text"]
+
+
+def _it(code, qty, size=None, colour=None, name=None):
+    return {"item_code": code, "item_name": name or code, "qty": qty, "size": size, "colour": colour}
+
+
+def test_top_sellers_best_and_slowest_with_size_and_colour():
+    rows = [_it("M01-BLK-S", 9, "S", "BLK", "Shirt"), _it("M01-RED-M", 2, "M", "RED", "Shirt"), _it("CAP", 5), _it("M02-BLU-L", 9, "L", "BLU", "Pant"),
+            _it("SOCK", 1, None, "WHT"), _it("BELT", 3, "90", None), _it("TIE", 0)]
+    a = L.top_sellers(rows, ["WH-A"], LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    f = _figs(a)
+    assert f["عدد الأصناف اللي اتباعت"] == "6" and f["إجمالي القطع"] == "29" and f["الفرع"] == "فرع أ"
+    best = [x for x in a["figures"] if x["label"].startswith("الأكتر مبيعًا: ")]
+    slow = [x for x in a["figures"] if x["label"].startswith("الأقل مبيعًا: ")]
+    assert [x["label"] for x in best] == ["الأكتر مبيعًا: Shirt (مقاس S، لون BLK)", "الأكتر مبيعًا: Pant (مقاس L، لون BLU)", "الأكتر مبيعًا: CAP"]
+    assert [x["value"] for x in best] == ["9 قطعة", "9 قطعة", "5 قطعة"]
+    assert [x["label"] for x in slow] == ["الأقل مبيعًا: SOCK (لون WHT)", "الأقل مبيعًا: Shirt (مقاس M، لون RED)", "الأقل مبيعًا: BELT (مقاس 90)"]
+    assert "مقاس S، لون BLK" in a["text"] and "فرع أ" in a["text"]
+    assert not [x for x in a["figures"] if any(w in x["label"].lower() for w in L.COST_WORDS)]
+
+
+def test_top_sellers_few_items_never_repeat_and_no_size_marker():
+    a = L.top_sellers([_it("A1", 3), _it("B2", 1, "(no size)", "(no colour)"), _it("C3", 2)], ["WH-A", "WH-B"], LABELS)
+    f = _figs(a)
+    assert L.text_matches_figures(a) and f["عدد الفروع"] == "2"
+    best = [x["label"] for x in a["figures"] if x["label"].startswith("الأكتر")]
+    slow = [x["label"] for x in a["figures"] if x["label"].startswith("الأقل")]
+    assert len(best) == 3 and slow == [] and "(no size)" not in a["text"] and "no colour" not in a["text"]
+    b = L.top_sellers([_it("A1", 3), _it("B2", 1), _it("C3", 2), _it("D4", 7), _it("E5", 4)], ["WH-A"], LABELS)
+    slow = [x["label"] for x in b["figures"] if x["label"].startswith("الأقل")]
+    assert slow == ["الأقل مبيعًا: B2", "الأقل مبيعًا: C3"]            # only what is not already among the best
+    none = L.top_sellers([], ["WH-A"], LABELS)
+    assert _keys(none) and none["figures"] == [] and L.text_matches_figures(none)
+    nob = L.top_sellers([], [], LABELS)
+    assert nob["figures"] == [] and nob["text"]
+
+
+def test_top_sellers_same_description_twice_stays_distinct():
+    a = L.top_sellers([_it("X-1", 5, "S", None, "Dress"), _it("X-2", 4, "S", None, "Dress")], ["WH-A"], LABELS)
+    labels = [x["label"] for x in a["figures"]]
+    assert len(labels) == len(set(labels)) and L.text_matches_figures(a)

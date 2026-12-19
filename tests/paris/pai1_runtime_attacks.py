@@ -13,6 +13,13 @@ of its invoices and their item rows; the branch cash equals an independent GL su
 read of PARIS Branch Expense (one auto-posted and one waiting expense made here); the cash figure is the owner's alone (a granted branch manager
 and a granted accountant get the expenses only, never branch B); an EXP-VIEW Block on branch A refuses the question; a cashier, Guest,
 Administrator and a non-owner System Manager (D-036) are refused; these answers write nothing.
+PAI-4 (D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers): three unpaid purchase invoices (overdue, due this week, due
+later), TEST transfer suggestion lines (A to B, B to A, and two other branches) and a sale of a variant (size and colour) in branch A are made here;
+the owner's supplier dues equal an independent read of the Payment Schedule outstanding, the transfer suggestions an independent read of the Open
+lines, the best and slowest sellers an independent read of this week's invoice rows; supplier_dues is the owner's alone (a granted branch
+manager and accountant are refused); a branch manager granted ASK-VIEW for branch A only (and TRS-VIEW for A) never sees branch B nor the two
+other branches (the other side of a line is "فرع تاني"); without TRS-VIEW the transfer feature refuses him; the accountant meets the daily
+report's gate for top_sellers; a cashier, Guest, Administrator and a non-owner System Manager (D-036) are refused; these answers write nothing.
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
@@ -251,6 +258,134 @@ def make_expenses(OWNER, user, branch, profile):
     return rec(120), rec(900)
 
 
+# ---------------------------------------------------------------- PAI-4 helpers (D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers)
+COUNTED_PAI4 = COUNTED + ("Purchase Invoice", "Payment Schedule", "PARIS Transfer Suggestion", "Sales Invoice Item", "GL Entry")
+
+
+def counts_pai4():
+    out = []
+    for dt in COUNTED_PAI4:
+        try:
+            out.append(frappe.db.count(dt))
+        except Exception:  # noqa: BLE001
+            out.append(None)
+    return tuple(out)
+
+
+def make_purchase_invoice(supplier, item, amount, posting, due):
+    cc = frappe.get_cached_value("Company", COMPANY, "cost_center")
+    exp = frappe.get_cached_value("Company", COMPANY, "default_expense_account")
+    season = (frappe.get_all("PARIS Season", filters={"enabled": 1}, pluck="name", order_by="name asc", limit=1) or [None])[0]
+    for _i in range(40):          # a purchase line needs a season (D-079): a TEST one when the site has none
+        if season:
+            break
+        y = 2050 + secrets.randbelow(49)
+        if not frappe.db.exists("PARIS Season", f"Summer {y}"):
+            season = frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": y, "season_name": f"Summer {y}",
+                                     "start_date": str(frappe.utils.add_days(posting, -60)), "end_date": str(frappe.utils.add_days(posting, 60)),
+                                     "enabled": 1}).insert(ignore_permissions=True).name
+    pi = frappe.get_doc({"doctype": "Purchase Invoice", "supplier": supplier, "company": COMPANY, "set_posting_time": 1, "posting_date": posting,
+                         "due_date": due, "bill_no": f"TEST-PAI4-{TAG}-{secrets.token_hex(3)}", "update_stock": 0,
+                         "items": [{"item_code": item, "qty": 1, "rate": amount, "expense_account": exp, "cost_center": cc, "paris_season": season}]})
+    pi.flags.ignore_permissions = True
+    pi.insert()
+    pi.submit()
+    return pi.name
+
+
+def dues_independent(day, days=7):
+    """PAI-4: an independent read of what is owed to suppliers, from ERPNext's own Payment Schedule outstanding of each submitted unpaid
+    purchase invoice (an invoice with no schedule row: its outstanding on its due date): {supplier: [overdue, due within the week]}."""
+    end = frappe.utils.add_days(day, days)
+    out = {}
+    invs = frappe.db.sql("""select name, supplier, due_date, posting_date, outstanding_amount from `tabPurchase Invoice` where docstatus = 1
+                            and outstanding_amount > 0.005""", as_dict=True)
+    for i in invs:
+        rows = frappe.db.sql("""select due_date, outstanding from `tabPayment Schedule` where parenttype = 'Purchase Invoice' and parent = %s""",
+                             (i.name,), as_dict=True)
+        parts = [(r.due_date, flt(r.outstanding)) for r in rows] if rows else [(i.due_date or i.posting_date, flt(i.outstanding_amount))]
+        o = out.setdefault(i.supplier, [0.0, 0.0])
+        for d, a in parts:
+            d = frappe.utils.getdate(d)
+            if d < day:
+                o[0] += a
+            elif d <= frappe.utils.getdate(end):
+                o[1] += a
+    return {k: v for k, v in out.items() if v[0] + v[1] > 0.005}
+
+
+def make_transfer_lines(lines):
+    """PAI-4: TEST transfer suggestion lines written the way the weekly analysis writes them (server flag, sealed)."""
+    from paris_erp import transfer_suggest as TS
+    key = TS.seal_key()
+    names = []
+    for item, src, dst, qty, benefit in lines:
+        doc = frappe.get_doc({"doctype": TS.DT, "run_id": f"TEST-PAI4-{TAG}", "status": "Open", "item_code": item,
+                              "item_name": frappe.db.get_value("Item", item, "item_name"), "from_branch": src, "to_branch": dst, "qty": qty,
+                              "expected_extra_units": benefit, "reason_code": "TEST", "reason": f"TEST PAI4 {TAG}", "src_free": 50, "tgt_free": 0,
+                              "run_on": frappe.utils.now_datetime(), "run_by": "Administrator"})
+        doc.flags.paris_trs = True
+        doc.flags.ignore_permissions = True
+        doc.flags.ignore_links = True
+        doc.insert()
+        TS._reseal(doc.name, key)
+        names.append(doc.name)
+    return names
+
+
+def open_lines(branches=None):
+    """PAI-4: an independent read of the Open transfer suggestion lines (touching these branches when given), in the feature's own order."""
+    rows = frappe.db.sql("""select item_code, item_name, from_branch, to_branch, qty from `tabPARIS Transfer Suggestion` where status = 'Open'
+                            order by expected_extra_units desc, item_code asc, name asc""", as_dict=True)
+    return [r for r in rows if flt(r.qty) > 0 and (branches is None or r.from_branch in branches or r.to_branch in branches)]
+
+
+def week_sales(profiles, start, end):
+    """PAI-4: an independent read of the week's pieces per item on submitted sales (not return) invoices of these profiles."""
+    if not profiles:
+        return {}
+    rows = frappe.db.sql("""select sii.item_code, sum(sii.qty) from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+                            where sii.parenttype = 'Sales Invoice' and si.docstatus = 1 and si.is_return = 0 and si.pos_profile in %s
+                            and si.posting_date between %s and %s group by sii.item_code""", (tuple(profiles), start, end))
+    return {r[0]: flt(r[1]) for r in rows if flt(r[1]) > 0}
+
+
+def sell_variant(cashier, profile, warehouse, qty):
+    """PAI-4: a variant with a size and a colour (TEST Size / TEST Color) stocked in the branch and sold there through the cashier API, in a
+    shift of its own. Returns (item_code, size, colour)."""
+    from paris_erp.api import pos as POS
+    v = frappe.db.sql("""select i.name from tabItem i join `tabItem Price` p on p.item_code = i.name and p.price_list = 'TEST RETAIL'
+                         where ifnull(i.variant_of, '') != '' and i.disabled = 0 and i.is_stock_item = 1
+                         and exists (select 1 from `tabItem Variant Attribute` a where a.parent = i.name and a.attribute like '%%Size%%' and ifnull(a.attribute_value, '') != '')
+                         and exists (select 1 from `tabItem Variant Attribute` a where a.parent = i.name and a.attribute like '%%Colo%%' and ifnull(a.attribute_value, '') != '')
+                         order by i.name limit 1""")
+    if not v:
+        return None
+    code = v[0][0]
+    attrs = {a.attribute: a.attribute_value for a in frappe.get_all("Item Variant Attribute", filters={"parent": code}, fields=["attribute", "attribute_value"])}
+    size = next(val for k, val in attrs.items() if "size" in k.lower())
+    colour = next(val for k, val in attrs.items() if "colo" in k.lower())
+    cc = frappe.get_cached_value("Company", COMPANY, "cost_center")
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY,
+                         "items": [{"item_code": code, "qty": qty + 5, "t_warehouse": warehouse, "basic_rate": 10, "cost_center": cc}]})
+    se.insert(ignore_permissions=True)
+    se.submit()
+    op = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": frappe.utils.getdate(frappe.utils.nowdate()),
+                         "company": COMPANY, "pos_profile": profile, "user": cashier, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}]})
+    op.insert(ignore_permissions=True)
+    op.submit()
+    frappe.db.commit()
+    rate = flt(frappe.db.get_value("Item Price", {"price_list": "TEST RETAIL", "item_code": code}, "price_list_rate"))
+    payload = {"client_uuid": str(uuid.uuid4()), "pos_profile": profile, "items": [{"item_code": code, "qty": qty, "discount_percentage": 0}],
+               "payments": [{"mode_of_payment": "Cash", "amount": flt(rate * qty, 2)}]}
+    inv = as_user(cashier, lambda: POS.submit_invoice(json.dumps(payload)))["invoice"]
+    frappe.db.commit()
+    total = flt(frappe.db.get_value("Sales Invoice", inv, "rounded_total")) or flt(frappe.db.get_value("Sales Invoice", inv, "grand_total"))
+    as_user(cashier, lambda: POS.close_shift(profile, counted=json.dumps({"Cash": flt(500 + total, 2)})))
+    frappe.db.commit()
+    return code, size, colour
+
+
 def run():
     from paris_erp import ask as A
     from paris_erp import ask_logic as L
@@ -325,6 +460,7 @@ def run():
 
     had_owner = OW.owner_account()
     rules = []
+    P4 = {"pis": [], "lines": []}         # PAI-4 TEST data, cancelled / superseded at the end
     try:
         if not had_owner:
             check("d033_administrator_is_owner_before_designation", lambda: (A.viewer("Administrator")["chain"], ""))
@@ -339,6 +475,41 @@ def run():
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
             _out("pai3_setup_expenses_posted_and_waiting", False, _err(e))
+        # ---------------------------------------------------------------- PAI-4 setup (D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers)
+        add = frappe.utils.add_days
+        try:
+            sup = frappe.get_all("Supplier", filters={"disabled": 0}, pluck="name", order_by="name asc", limit=1)[0]
+            base_it = frappe.get_all("Item", filters={"is_stock_item": 1, "has_variants": 0, "disabled": 0}, fields=["item_group", "stock_uom"], limit=1)[0]
+            svc = f"TEST-PAI4-SVC-{TAG}"
+            frappe.get_doc({"doctype": "Item", "item_code": svc, "item_name": f"TEST PAI4 service {TAG}", "item_group": base_it.item_group,
+                            "stock_uom": base_it.stock_uom, "is_stock_item": 0, "include_item_in_manufacturing": 0}).insert(ignore_permissions=True)
+
+            def pis():
+                return [make_purchase_invoice(sup, svc, 700, add(TODAY, -10), add(TODAY, -3)), make_purchase_invoice(sup, svc, 450, TODAY, add(TODAY, 3)),
+                        make_purchase_invoice(sup, svc, 999, TODAY, add(TODAY, 20))]
+            P4["pis"] = pis()           # as Administrator (the TEST owner has no Accounts role to read the accounts of the invoice)
+            frappe.db.commit()
+            check("pai4_setup_purchase_invoices_overdue_week_later", lambda: (len(P4["pis"]) == 3, ""))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _out("pai4_setup_purchase_invoices_overdue_week_later", False, _err(e))
+        others = [b for b in A.all_branches() if b not in (wa, wb)]
+        P4["c"], P4["d"] = (others[0], others[1]) if len(others) >= 2 else (None, None)
+        try:
+            lines = [(I1, wa, wb, 3, 9003), (I1, wb, wa, 2, 9002)] + ([(I1, P4["c"], P4["d"], 5, 9001)] if P4["c"] else [])
+            P4["lines"] = make_transfer_lines(lines)
+            frappe.db.commit()
+            check("pai4_setup_transfer_lines", lambda: (len(P4["lines"]) == len(lines), f"{len(P4['lines'])} lines, other branches {bool(P4['c'])}"))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _out("pai4_setup_transfer_lines", False, _err(e))
+        try:
+            P4["variant"] = sell_variant(U["cashier"], PA, wa, 40)
+            check("pai4_setup_variant_sold_in_branch_a", lambda: (bool(P4["variant"]), str(P4["variant"])))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            P4["variant"] = None
+            _out("pai4_setup_variant_sold_in_branch_a", False, _err(e))
 
         # ---------------------------------------------------------------- the owner: every question answered, read only
         qs = as_user(OWNER, A.questions)
@@ -429,6 +600,83 @@ def run():
             return got == want and L.text_matches_figures(a), f"want {want} got {got}"
         check("pai3_owner_cash_today_chain_counts_each_account_once", cash_chain)
         check("pai3_owner_answers_write_nothing", lambda: (counts() == c3, f"{c3} -> {counts()}"))
+
+        # ---------------------------------------------------------------- PAI-4 owner (D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers)
+        c5 = counts_pai4()
+
+        def figs_of(a):
+            return {f["label"]: f["value"] for f in a["figures"]}
+
+        def dues_owner():
+            a = as_user(OWNER, lambda: A.answer("supplier_dues"))
+            f = figs_of(a)
+            ind = dues_independent(TODAY)
+            over, week = sum(v[0] for v in ind.values()), sum(v[1] for v in ind.values())
+            want = {"متأخر عن ميعاده": L.format_money(over), "مستحق خلال أسبوع": L.format_money(week), "إجمالي المستحق": L.format_money(over + week),
+                    "عدد الموردين": L.format_count(len(ind))}
+            ok = over >= 700 and week >= 450 and all(f.get(k) == v for k, v in want.items()) and L.text_matches_figures(a)
+            return ok, f"want {want} got {f}"[:300]
+        check("pai4_owner_supplier_dues_equal_independent_payment_schedule_read", dues_owner)
+
+        def dues_top():
+            a = as_user(OWNER, lambda: A.answer("supplier_dues"))
+            ind = dues_independent(TODAY)
+            big = max(v[0] + v[1] for v in ind.values())
+            vals = [f["value"] for f in a["figures"] if f["label"] not in ("متأخر عن ميعاده", "مستحق خلال أسبوع", "إجمالي المستحق", "عدد الموردين", "موردين تانيين")]
+            return bool(vals) and vals[0].startswith(L.format_money(big)) and len(vals) <= 3, f"want {L.format_money(big)} got {vals[:3]}"
+        check("pai4_owner_supplier_dues_largest_first", dues_top)
+        check("pai4_owner_supplier_dues_ignores_branch_choice", lambda: (lambda a: (L.question("supplier_dues")["needs_branch"] is False
+                                                                                   and a["title"] == L.question("supplier_dues")["title"], ""))(
+            as_user(OWNER, lambda: A.answer("supplier_dues", wa))))
+
+        def trs_owner(branches):
+            def inner():
+                a = as_user(OWNER, lambda: A.answer("transfer_suggest", branches[0] if branches else None))
+                f = figs_of(a)
+                ind = open_lines(set(branches) if branches else None)
+                tops = [x for x in a["figures"] if ": من " in x["label"]]
+                ok = (f.get("عدد الاقتراحات") == L.format_count(len(ind)) and f.get("إجمالي القطع") == L.format_count(sum(flt(r.qty) for r in ind))
+                      and bool(tops) and tops[0]["value"] == f"{L.format_count(ind[0].qty)} قطعة" and (ind[0].item_name or ind[0].item_code) in tops[0]["label"]
+                      and "فرع تاني" not in a["text"] and L.text_matches_figures(a))
+                return ok, f"{len(ind)} lines; {f}"[:300]
+            return inner
+        check("pai4_owner_transfer_suggest_chain_equals_independent_read", trs_owner(None))
+        check("pai4_owner_transfer_suggest_branch_a_equals_independent_read", trs_owner([wa]))
+
+        wk = [p for p in L.compare_periods(TODAY) if p["key"] == "week"][0]["cur"]
+
+        def top_owner():
+            a = as_user(OWNER, lambda: A.answer("top_sellers", wa))
+            f = figs_of(a)
+            ind = week_sales(B.profiles_of_branches([wa]), wk[0], wk[1])
+            best = sorted(ind.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+            bests = [x for x in a["figures"] if x["label"].startswith("الأكتر مبيعًا: ")]
+            ok = (f.get("إجمالي القطع") == L.format_count(sum(ind.values())) and f.get("عدد الأصناف اللي اتباعت") == L.format_count(len(ind))
+                  and bool(bests) and bests[0]["value"] == f"{L.format_count(best[1])} قطعة" and L.text_matches_figures(a)
+                  and "ج.م" not in a["text"] + json.dumps(a["figures"], ensure_ascii=False))
+            return ok, f"want {best} total {sum(ind.values())} got {bests[:1]} {f.get('إجمالي القطع')}"
+        check("pai4_owner_top_sellers_branch_a_equals_independent_read_no_money", top_owner)
+
+        def top_variant():
+            if not P4.get("variant"):
+                return False, "no variant sold"
+            code, size, colour = P4["variant"]
+            name = frappe.db.get_value("Item", code, "item_name") or code
+            a = as_user(OWNER, lambda: A.answer("top_sellers", wa))
+            hit = [x for x in a["figures"] if name in x["label"] and f"مقاس {size}" in x["label"] and f"لون {colour}" in x["label"]]
+            return bool(hit) and f"مقاس {size}" in a["text"], str(hit)[:160]
+        check("pai4_owner_top_sellers_shows_size_and_colour", top_variant)
+
+        def top_chain():
+            a = as_user(OWNER, lambda: A.answer("top_sellers"))
+            ind = {}
+            for b in A.all_branches():
+                for k, q in week_sales(B.profiles_of_branches([b]), wk[0], wk[1]).items():
+                    ind[k] = ind.get(k, 0) + q
+            f = figs_of(a)
+            return f.get("إجمالي القطع") == L.format_count(sum(ind.values())) and L.text_matches_figures(a), f"want {sum(ind.values())} got {f.get('إجمالي القطع')}"
+        check("pai4_owner_top_sellers_chain_equals_independent_read", top_chain)
+        check("pai4_owner_answers_write_nothing", lambda: (counts_pai4() == c5, f"{c5} -> {counts_pai4()}"))
         check("cashflow_ignores_branch", lambda: (as_user(OWNER, lambda: A.answer("cashflow", wa))["title"] == L.question("cashflow")["title"], ""))
 
         # ---------------------------------------------------------------- bad input
@@ -452,6 +700,11 @@ def run():
                 check(f"pai3_{q3}_refused_{key}", lambda key=key, code=code, q3=q3: refused(lambda: as_user(U[key], lambda: A.answer(q3)), code))
             check(f"pai3_{q3}_refused_administrator_d036", lambda q3=q3: refused(lambda: as_user("Administrator", lambda: A.answer(q3))))
             check(f"pai3_{q3}_refused_guest", lambda q3=q3: refused(lambda: as_user("Guest", lambda: A.answer(q3))))
+        for q4 in ("supplier_dues", "transfer_suggest", "top_sellers"):          # PAI-4
+            for key, code in (("plain", None), ("cashier", None), ("sysmgr", "COMPANY_FIGURES"), ("mgr_a", "NOT_ALLOWED"), ("acc", "NOT_ALLOWED")):
+                check(f"pai4_{q4}_refused_{key}", lambda key=key, code=code, q4=q4: refused(lambda: as_user(U[key], lambda: A.answer(q4)), code))
+            check(f"pai4_{q4}_refused_administrator_d036", lambda q4=q4: refused(lambda: as_user("Administrator", lambda: A.answer(q4))))
+            check(f"pai4_{q4}_refused_guest", lambda q4=q4: refused(lambda: as_user("Guest", lambda: A.answer(q4))))
         check("answer_refused_guest", lambda: refused(lambda: as_user("Guest", lambda: A.answer("sales_today"))))
 
         def impersonated():
@@ -483,10 +736,15 @@ def run():
         rules.append(rule(OWNER, U["cashier"], "Grant"))
         check("cashier_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("sales_today"))))
         check("pai3_cashier_cash_today_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("cash_today"))))
+        for q4 in ("supplier_dues", "transfer_suggest", "top_sellers"):          # PAI-4
+            check(f"pai4_cashier_{q4}_refused_even_with_grant", lambda q4=q4: refused(lambda: as_user(U["cashier"], lambda: A.answer(q4))))
         rules.append(rule(OWNER, U["sysmgr"], "Grant"))
         check("system_manager_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("sales_today")), "COMPANY_FIGURES"))
         check("pai3_system_manager_cash_today_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("cash_today")),
                                                                                               "COMPANY_FIGURES"))
+        for q4 in ("supplier_dues", "transfer_suggest", "top_sellers"):          # PAI-4
+            check(f"pai4_system_manager_{q4}_refused_even_with_grant_d036", lambda q4=q4: refused(lambda: as_user(U["sysmgr"], lambda: A.answer(q4)),
+                                                                                                   "COMPANY_FIGURES"))
         rules.append(rule(OWNER, U["acc"], "Ask"))
         check("ask_rule_refused_ask_owner", lambda: refused(lambda: as_user(U["acc"], lambda: A.answer("sales_today")), "ASK_OWNER"))
 
@@ -509,7 +767,8 @@ def run():
                 return (lab_b not in blob or lab_b == lab_a), a["text"][:100]
             return inner
         for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare", "where_now",
-                  "avg_invoice", "cash_today"):       # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
+                  "avg_invoice", "cash_today",        # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
+                  "supplier_dues", "transfer_suggest", "top_sellers"):       # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers
             check(f"granted_manager_{q}_never_shows_branch_b", scoped(q))
 
         def sales_own():
@@ -555,6 +814,40 @@ def run():
         check("pai3_blocked_expenses_leave_avg_invoice_open", lambda: (bool(as_user(U["mgr_a"], lambda: A.answer("avg_invoice"))["text"]), ""))
         drop_rule(OWNER, exp_block)
 
+        # PAI-4: the branch manager granted ASK-VIEW for branch A only
+        check("pai4_granted_manager_supplier_dues_refused_owner_only", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("supplier_dues")), "NOT_ALLOWED"))
+        check("pai4_granted_manager_transfer_refused_without_trs_view", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("transfer_suggest")),
+                                                                                      "NOT_ALLOWED"))
+        check("pai4_granted_manager_top_sellers_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("top_sellers", wb)), "NOT_YOUR_BRANCH"))
+        check("pai4_granted_manager_transfer_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("transfer_suggest", wb)),
+                                                                                "NOT_YOUR_BRANCH"))
+        rules.append(action_rule(OWNER, U["mgr_a"], "TRS-VIEW", "Grant", branch=wa))
+        c6 = counts_pai4()
+        lab_c = (frappe.db.get_value("Warehouse", P4["c"], "warehouse_name") or P4["c"]) if P4.get("c") else None
+        lab_d = (frappe.db.get_value("Warehouse", P4["d"], "warehouse_name") or P4["d"]) if P4.get("d") else None
+
+        def mgr_trs():
+            a = as_user(U["mgr_a"], lambda: A.answer("transfer_suggest"))
+            f = figs_of(a)
+            blob = a["text"] + json.dumps(a["figures"], ensure_ascii=False)
+            ind = open_lines({wa})
+            leak = [x for x in (lab_b, lab_c, lab_d, wb, P4.get("c"), P4.get("d")) if x and x != lab_a and x != wa and x in blob]
+            ok = (not leak and f.get("عدد الاقتراحات") == L.format_count(len(ind)) and f.get("إجمالي القطع") == L.format_count(sum(flt(r.qty) for r in ind))
+                  and "فرع تاني" in blob and L.text_matches_figures(a))
+            return ok, f"leak {leak}; {len(ind)} lines; {a['text'][:120]}"
+        check("pai4_granted_manager_transfer_only_branch_a_other_side_hidden", mgr_trs)
+
+        def mgr_top():
+            a = as_user(U["mgr_a"], lambda: A.answer("top_sellers"))
+            f = figs_of(a)
+            ind = week_sales(B.profiles_of_branches([wa]), wk[0], wk[1])
+            blob = a["text"] + json.dumps(a["figures"], ensure_ascii=False)
+            ok = (f.get("إجمالي القطع") == L.format_count(sum(ind.values())) and (lab_b not in blob or lab_b == lab_a) and "ج.م" not in blob
+                  and L.text_matches_figures(a))
+            return ok, f"want {sum(ind.values())} got {f.get('إجمالي القطع')}"
+        check("pai4_granted_manager_top_sellers_is_branch_a_no_money", mgr_top)
+        check("pai4_granted_manager_answers_write_nothing", lambda: (counts_pai4() == c6, f"{c6} -> {counts_pai4()}"))
+
         rules.append(rule(OWNER, U["acc_g"], "Grant"))
         check("granted_accountant_questions", lambda: (len(as_user(U["acc_g"], A.questions)) == len(L.IDS), ""))
         check("granted_accountant_branches_chain", lambda: (as_user(U["acc_g"], A.branches)[0]["name"] == "", ""))
@@ -570,6 +863,22 @@ def run():
                 return True, "refused by the expenses gate: " + _err(e)[:80]
             return not [f for f in a["figures"] if "الخزنة" in f["label"]] and "الخزنة فيها" not in a["text"], str(a["figures"])[:160]
         check("pai3_granted_accountant_cash_today_never_the_cash", acc_cash)
+        # PAI-4: the accountant granted ASK-VIEW still meets each feature's own gate
+        check("pai4_granted_accountant_supplier_dues_refused_owner_only", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("supplier_dues")), "NOT_ALLOWED"))
+        check("pai4_granted_accountant_top_sellers_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("top_sellers"))))
+
+        def acc_trs():
+            from paris_erp import transfer_suggest as TS
+            try:
+                own = as_user(U["acc_g"], lambda: TS.list_suggestions())
+            except frappe.PermissionError:
+                own = None
+            if own is None:
+                return refused(lambda: as_user(U["acc_g"], lambda: A.answer("transfer_suggest")))
+            a = as_user(U["acc_g"], lambda: A.answer("transfer_suggest"))
+            n = len([r for r in own["rows"] if flt(r.get("qty")) > 0])
+            return figs_of(a).get("عدد الاقتراحات", "0") == L.format_count(n) or (n == 0 and not a["figures"]), f"feature {n} rows; {a['text'][:80]}"
+        check("pai4_granted_accountant_transfer_follows_the_feature_gate", acc_trs)
 
         # ---------------------------------------------------------------- the page by URL (renderer)
         def page(user, path="ask"):
@@ -594,6 +903,22 @@ def run():
         frappe.db.commit()
         http_checks(OWNER, U, wa)
     finally:
+        try:
+            from paris_erp import transfer_suggest as TS
+            for n in P4.get("lines") or []:
+                TS._set_line(n, {"status": "Superseded"})        # PAI-4 TEST lines leave the Open list
+
+            def cancel_pis():
+                for n in P4.get("pis") or []:
+                    d = frappe.get_doc("Purchase Invoice", n)
+                    d.flags.ignore_permissions = True
+                    d.cancel()
+            if P4.get("pis"):
+                cancel_pis()
+            frappe.db.commit()
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"PAI-4 TEST data not cleaned: {_err(e)}")
         for n in rules:
             try:
                 if frappe.db.exists("PARIS Permission Rule", n):
@@ -651,7 +976,8 @@ def http_checks(OWNER, U, wa):
         dq = so.get(url + "/api/method/paris_erp.ask.questions", timeout=60)
         # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10; 19 Dec "إحنا فين دلوقتي؟" makes it 11
         # D-072: Michael 18-19 Dec adds avg_invoice and cash_today: 13
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 13, dq.status_code))
+        # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers: 16
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 16, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)

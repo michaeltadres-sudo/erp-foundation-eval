@@ -88,7 +88,10 @@ def test_margin_question_is_never_sent():
     # D-072 reason (19 Dec, PAI-3): the two new PAI-1 questions are not sent to the model either until Michael decides: cash_today carries the
     # treasury balance, avg_invoice stays with it (nothing new leaves the server)
     assert "cash_today" not in X.AI_QUESTIONS and "avg_invoice" not in X.AI_QUESTIONS
-    assert set(X.AI_QUESTIONS) == set(L.IDS) - {"margin", "where_now", "avg_invoice", "cash_today"}
+    # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers (PAI-4); not sent to the model either until Michael decides:
+    # supplier_dues names suppliers and what the company owes them, the other two stay with it (nothing new leaves the server)
+    assert not {"supplier_dues", "transfer_suggest", "top_sellers"} & set(X.AI_QUESTIONS)
+    assert set(X.AI_QUESTIONS) == set(L.IDS) - {"margin", "where_now", "avg_invoice", "cash_today", "supplier_dues", "transfer_suggest", "top_sellers"}
     assert X.safe_facts("where_now", L.where_now({"WH-A": {}}, {"sales": 1, "purchases": 2, "profit": 3, "cash": 4, "receivable": 5, "payable": 6,
                                                                "stock": 7}), set()) is None
     assert X.safe_facts("margin", L.margin({"totals": {"sales": 1000, "margin": 400, "margin_pct": 40}}), set()) is None
