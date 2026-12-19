@@ -23,7 +23,8 @@ def test_fixed_question_list():
     assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare",
                      "where_now",      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
                      "avg_invoice", "cash_today",      # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
-                     "supplier_dues", "transfer_suggest", "top_sellers")      # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers
+                     "supplier_dues", "transfer_suggest", "top_sellers",      # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers
+                     "branch_target")      # D-072: Michael 18-19 Dec adds branch_target (the owner's branch target against what was achieved)
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)
@@ -365,7 +366,8 @@ def test_pai4_questions_listed():
     assert L.question("supplier_dues") == {"id": "supplier_dues", "title": "مستحقات الموردين الأسبوع ده", "needs_branch": False, "link": None}
     assert L.question("transfer_suggest") == {"id": "transfer_suggest", "title": "اقتراحات التحويل بين الفروع", "needs_branch": True, "link": None}
     assert L.question("top_sellers") == {"id": "top_sellers", "title": "الأكتر والأقل مبيعًا", "needs_branch": True, "link": None}
-    assert L.IDS[-3:] == ("supplier_dues", "transfer_suggest", "top_sellers")
+    # D-072: Michael 18-19 Dec adds branch_target after them (PBT), so the three are now the three before the last
+    assert L.IDS[13:16] == ("supplier_dues", "transfer_suggest", "top_sellers")
 
 
 def _figs(a):
@@ -484,3 +486,85 @@ def test_top_sellers_same_description_twice_stays_distinct():
     a = L.top_sellers([_it("X-1", 5, "S", None, "Dress"), _it("X-2", 4, "S", None, "Dress")], ["WH-A"], LABELS)
     labels = [x["label"] for x in a["figures"]]
     assert len(labels) == len(set(labels)) and L.text_matches_figures(a)
+
+
+# ---------------------------------------------------------------- PBT (D-072: Michael 18-19 Dec adds branch_target: the owner's branch target)
+import datetime  # noqa: E402
+
+TODAY = datetime.date(2026, 12, 19)
+
+
+def _t(branch="WH-A", occasion="عيد", start="2026-12-10", end="2027-01-06", target=100000, got=45000, tp=0, pieces=None):
+    return {"branch": branch, "occasion": occasion, "from_date": datetime.date.fromisoformat(start), "to_date": datetime.date.fromisoformat(end),
+            "target_value": target, "achieved": got, "target_pieces": tp, "pieces": pieces}
+
+
+def test_branch_target_question_listed():
+    assert L.question("branch_target") == {"id": "branch_target", "title": "هدف الفرع قصاد المحقق", "needs_branch": True,
+                                           "link": "/app/paris-branch-target"}
+    assert L.IDS[-1] == "branch_target"
+
+
+def test_branch_target_running_percent_remaining_days_and_per_day():
+    a = L.branch_target([_t()], ["WH-A"], LABELS, TODAY)
+    assert _keys(a) and L.text_matches_figures(a)
+    f = _figs(a)
+    h = "فرع أ، عيد"
+    assert f[f"{h}: الفترة"] == "2026-12-10 لـ 2027-01-06" and f[f"{h}: الهدف"] == "100,000 ج.م" and f[f"{h}: المحقق"] == "45,000 ج.م"
+    assert f[f"{h}: نسبة التحقيق"] == "45%" and f[f"{h}: الباقي"] == "55,000 ج.م"
+    assert f[f"{h}: الأيام الباقية"] == "19"                   # 19 Dec to 6 Jan, today counted
+    assert f[f"{h}: المطلوب في اليوم"] == "2,894.74 ج.م"        # 55,000 / 19
+    assert "فاضل 55,000 ج.م في 19 يوم" in a["text"] and "45%" in a["text"]
+    assert not [x for x in a["figures"] if "قطع" in x["label"]]           # no pieces target: no pieces figure
+    assert not [x for x in a["figures"] if any(w in x["label"].lower() for w in L.COST_WORDS)]
+
+
+def test_branch_target_reached_and_last_day():
+    a = L.branch_target([_t(got=120000)], ["WH-A"], LABELS, TODAY)
+    f = _figs(a)
+    assert f["فرع أ، عيد: نسبة التحقيق"] == "120%" and "فرع أ، عيد: الباقي" not in f and "فرع أ، عيد: المطلوب في اليوم" not in f
+    assert "الهدف اتحقق" in a["text"] and L.text_matches_figures(a)
+    last = L.branch_target([_t(end="2026-12-19")], ["WH-A"], LABELS, TODAY)
+    assert _figs(last)["فرع أ، عيد: الأيام الباقية"] == "1" and _figs(last)["فرع أ، عيد: المطلوب في اليوم"] == "55,000 ج.م"
+
+
+def test_branch_target_ended_shows_what_was_missing_no_days():
+    a = L.branch_target([_t(start="2026-11-20", end="2026-12-16", got=80000)], ["WH-A"], LABELS, TODAY)
+    f = _figs(a)
+    assert f["فرع أ، عيد: الباقي"] == "20,000 ج.م" and "فرع أ، عيد: الأيام الباقية" not in f and "فرع أ، عيد: المطلوب في اليوم" not in f
+    assert "خلصت" in a["text"] and L.text_matches_figures(a)
+
+
+def test_branch_target_pieces_when_set():
+    a = L.branch_target([_t(tp=500, pieces=200)], ["WH-A"], LABELS, TODAY)
+    f = _figs(a)
+    assert f["فرع أ، عيد: هدف القطع"] == "500" and f["فرع أ، عيد: القطع المتباعة"] == "200" and f["فرع أ، عيد: نسبة القطع"] == "40%"
+    assert f["فرع أ، عيد: القطع الباقية"] == "300" and f["فرع أ، عيد: القطع المطلوبة في اليوم"] == "15.8"        # 300 / 19
+    assert L.text_matches_figures(a)
+    done = L.branch_target([_t(tp=500, pieces=650)], ["WH-A"], LABELS, TODAY)
+    assert "فرع أ، عيد: القطع الباقية" not in _figs(done) and L.text_matches_figures(done)
+
+
+def test_branch_target_none_names_no_figure():
+    one = L.branch_target([], ["WH-A"], {"WH-A": "فرع 7"}, TODAY)
+    assert _keys(one) and one["figures"] == [] and not L.numbers_in(one["text"]) and one["text"]
+    many = L.branch_target([], ["WH-A", "WH-B"], LABELS, TODAY)
+    assert many["figures"] == [] and not L.numbers_in(many["text"]) and many["text"] != one["text"]
+
+
+def test_branch_target_branches_without_a_target_are_counted_never_named():
+    a = L.branch_target([_t()], ["WH-A", "WH-B", "WH-C"], {"WH-A": "فرع أ", "WH-B": "فرع ب", "WH-C": "فرع ج"}, TODAY)
+    assert _figs(a)["فروع من غير هدف"] == "2" and "فرع ب" not in a["text"] and "فرع ج" not in a["text"] and L.text_matches_figures(a)
+
+
+def test_branch_target_digits_in_names_and_two_targets_of_one_branch():
+    labels = {"WH-A": "فرع 12 مول 3"}
+    a = L.branch_target([_t(occasion="عيد 2027"), _t(occasion="عيد 2027", start="2026-11-01", end="2026-12-14", got=10)], ["WH-A"], labels, TODAY)
+    labels_seen = [x["label"] for x in a["figures"]]
+    assert len(labels_seen) == len(set(labels_seen)) and L.text_matches_figures(a)
+    assert a["text"].index("2026-11-01") < a["text"].index("2026-12-10")          # by start
+
+
+def test_branch_target_bad_values_do_not_break():
+    a = L.branch_target([_t(target=0, got=None), _t(branch="WH-B", target="x", got="y", tp="z")], ["WH-A", "WH-B"], LABELS, TODAY)
+    assert _keys(a) and L.text_matches_figures(a)

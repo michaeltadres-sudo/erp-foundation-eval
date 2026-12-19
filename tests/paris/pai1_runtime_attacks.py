@@ -20,6 +20,13 @@ lines, the best and slowest sellers an independent read of this week's invoice r
 manager and accountant are refused); a branch manager granted ASK-VIEW for branch A only (and TRS-VIEW for A) never sees branch B nor the two
 other branches (the other side of a line is "فرع تاني"); without TRS-VIEW the transfer feature refuses him; the accountant meets the daily
 report's gate for top_sellers; a cashier, Guest, Administrator and a non-owner System Manager (D-036) are refused; these answers write nothing.
+PBT (D-072: Michael 18-19 Dec adds branch_target, "هدف الفرع قصاد المحقق"): the owner's TEST targets made here (branch A running, branch B
+ended 3 days ago and one ended long ago): what was achieved equals an independent read of the Sales Invoices of the period (drawer amount,
+returns off), the pieces an independent read of the item rows of non-return invoices; percent, what remains, days left (today counted) and
+what is needed per day follow from them; the target that ended 3 days ago is shown as ended, the older one not; a branch with no target gets a
+sentence with no figure; every number in the text is a figure; the owner alone: a plain user, a cashier (even granted), a non-owner System
+Manager (even granted, D-036), a branch manager and an accountant (even granted ASK-VIEW), Administrator and Guest are refused; the answers
+write nothing.
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
@@ -401,6 +408,55 @@ def sell_variant(cashier, profile, warehouse, qty):
     return code, size, colour
 
 
+# ---------------------------------------------------------------- PBT helpers (D-072: Michael 18-19 Dec adds branch_target)
+PBT = "PARIS Branch Target"
+COUNTED_PBT = COUNTED_PAI4 + (PBT, "Deleted Document", "DocShare")
+
+
+def counts_pbt():
+    out = []
+    for dt in COUNTED_PBT:
+        try:
+            out.append(frappe.db.count(dt))
+        except Exception:  # noqa: BLE001
+            out.append(None)
+    return tuple(out)
+
+
+def make_target(owner_user, branch, start, end, value, pieces=0):
+    def mk():
+        return frappe.get_doc({"doctype": PBT, "branch": branch, "occasion": f"TEST PAI5 عيد {TAG}", "from_date": str(start), "to_date": str(end),
+                               "target_value": value, "target_pieces": pieces}).insert().name
+    name = as_user(owner_user, mk)
+    frappe.db.commit()
+    return name
+
+
+def drop_test_targets(owner_user, branches):
+    """The TEST targets of earlier runs on these branches (they would overlap this run's)."""
+    for n in frappe.get_all(PBT, filters={"branch": ["in", list(branches)], "occasion": ["like", "TEST PAI5%"]}, pluck="name"):
+        as_user(owner_user, lambda n=n: frappe.delete_doc(PBT, n))
+    frappe.db.commit()
+
+
+def target_sales(profiles, start, end):
+    """PBT: an independent read of the net sales of these profiles from start to end (the drawer amount: rounded total, else grand total;
+    returns are negative)."""
+    if not profiles:
+        return 0.0
+    return flt(frappe.db.sql("""select coalesce(sum(case when rounded_total != 0 then rounded_total else grand_total end), 0) from `tabSales Invoice`
+                                where docstatus = 1 and pos_profile in %s and posting_date between %s and %s""", (tuple(profiles), start, end))[0][0])
+
+
+def target_pieces(profiles, start, end):
+    """PBT: an independent read of the pieces sold: the item rows of submitted non-return invoices of these profiles from start to end."""
+    if not profiles:
+        return 0.0
+    return flt(frappe.db.sql("""select coalesce(sum(sii.qty), 0) from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+                                where sii.parenttype = 'Sales Invoice' and si.docstatus = 1 and si.is_return = 0 and si.pos_profile in %s
+                                and si.posting_date between %s and %s""", (tuple(profiles), start, end))[0][0])
+
+
 def run():
     from paris_erp import ask as A
     from paris_erp import ask_logic as L
@@ -697,6 +753,70 @@ def run():
             return f.get("إجمالي القطع") == L.format_count(sum(ind.values())) and L.text_matches_figures(a), f"want {sum(ind.values())} got {f.get('إجمالي القطع')}"
         check("pai4_owner_top_sellers_chain_equals_independent_read", top_chain)
         check("pai4_owner_answers_write_nothing", lambda: (counts_pai4() == c5, f"{c5} -> {counts_pai4()}"))
+
+        # ---------------------------------------------------------------- PBT owner (D-072: Michael 18-19 Dec adds branch_target)
+        P5 = {}
+        try:
+            drop_test_targets(OWNER, [wa, wb])
+            check("pai5_owner_branch_target_branch_b_without_target_no_figure", lambda: (lambda a: (a["figures"] == [] and not L.numbers_in(a["text"])
+                                                                                                    and bool(a["text"]), a["text"]))(
+                as_user(OWNER, lambda: A.answer("branch_target", wb))))
+            P5["a"] = (add(TODAY, -3), add(TODAY, 10))
+            P5["ta"] = make_target(OWNER, wa, P5["a"][0], P5["a"][1], 10000000, 100000)
+            P5["tb_old"] = make_target(OWNER, wb, add(TODAY, -40), add(TODAY, -21), 2000)
+            P5["tb"] = make_target(OWNER, wb, add(TODAY, -20), add(TODAY, -3), 1000)
+            check("pai5_setup_targets", lambda: (all(P5.get(k) for k in ("ta", "tb_old", "tb")), str(P5)[:200]))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _out("pai5_setup_targets", False, _err(e))
+        c7 = counts_pbt()
+
+        def pbt_a():
+            a = as_user(OWNER, lambda: A.answer("branch_target", wa))
+            f = figs_of(a)
+            start, end = P5["a"]
+            got = target_sales(B.profiles_of_branches([wa]), start, TODAY)
+            h = [k[:-len(": المحقق")] for k in f if k.endswith(": المحقق")]
+            if len(h) != 1:
+                return False, str(f)[:200]
+            h = h[0]
+            left = round(10000000 - got, 2)
+            days = (frappe.utils.getdate(end) - TODAY).days + 1
+            want = {f"{h}: الهدف": L.format_money(10000000), f"{h}: المحقق": L.format_money(got), f"{h}: نسبة التحقيق": L.format_pct(got / 10000000 * 100),
+                    f"{h}: الباقي": L.format_money(left), f"{h}: الأيام الباقية": L.format_count(days), f"{h}: المطلوب في اليوم": L.format_money(left / days),
+                    f"{h}: الفترة": f"{start} لـ {end}"}
+            ok = all(f.get(k) == v for k, v in want.items()) and L.text_matches_figures(a) and a["title"] == "هدف الفرع قصاد المحقق" and got > 0
+            return ok, f"want {want} got {f}"[:400]
+        check("pai5_owner_branch_target_branch_a_equals_independent_sales_read", pbt_a)
+
+        def pbt_pieces():
+            a = as_user(OWNER, lambda: A.answer("branch_target", wa))
+            f = figs_of(a)
+            sold = target_pieces(B.profiles_of_branches([wa]), P5["a"][0], TODAY)
+            got = [v for k, v in f.items() if k.endswith(": القطع المتباعة")]
+            tgt = [v for k, v in f.items() if k.endswith(": هدف القطع")]
+            return got == [L.format_count(sold)] and tgt == [L.format_count(100000)] and sold > 0, f"want {sold} got {got} {tgt}"
+        check("pai5_owner_branch_target_pieces_equal_independent_read", pbt_pieces)
+
+        def pbt_b():
+            a = as_user(OWNER, lambda: A.answer("branch_target", wb))
+            f = figs_of(a)
+            got = target_sales(B.profiles_of_branches([wb]), add(TODAY, -20), add(TODAY, -3))
+            periods = [v for k, v in f.items() if k.endswith(": الفترة")]
+            ok = (periods == [f"{add(TODAY, -20)} لـ {add(TODAY, -3)}"] and not [k for k in f if k.endswith(": الأيام الباقية")]
+                  and [v for k, v in f.items() if k.endswith(": المحقق")] == [L.format_money(got)] and L.text_matches_figures(a))
+            return ok, f"{periods} {a['text'][:160]}"
+        check("pai5_owner_branch_target_ended_3_days_ago_shown_older_not", pbt_b)
+
+        def pbt_chain():
+            a = as_user(OWNER, lambda: A.answer("branch_target"))
+            f = figs_of(a)
+            heads = [k for k in f if k.endswith(": المحقق")]
+            others = len(A.all_branches()) - 2
+            ok = len(heads) == 2 and L.text_matches_figures(a) and (f.get("فروع من غير هدف") == L.format_count(others) if others else "فروع من غير هدف" not in f)
+            return ok, f"{heads} {f.get('فروع من غير هدف')} of {others}"
+        check("pai5_owner_branch_target_chain_both_targets_others_counted", pbt_chain)
+        check("pai5_owner_branch_target_answers_write_nothing", lambda: (counts_pbt() == c7, f"{c7} -> {counts_pbt()}"))
         check("cashflow_ignores_branch", lambda: (as_user(OWNER, lambda: A.answer("cashflow", wa))["title"] == L.question("cashflow")["title"], ""))
 
         # ---------------------------------------------------------------- bad input
@@ -725,6 +845,11 @@ def run():
                 check(f"pai4_{q4}_refused_{key}", lambda key=key, code=code, q4=q4: refused(lambda: as_user(U[key], lambda: A.answer(q4)), code))
             check(f"pai4_{q4}_refused_administrator_d036", lambda q4=q4: refused(lambda: as_user("Administrator", lambda: A.answer(q4))))
             check(f"pai4_{q4}_refused_guest", lambda q4=q4: refused(lambda: as_user("Guest", lambda: A.answer(q4))))
+        # PBT (D-072: Michael 18-19 Dec adds branch_target): the owner's alone
+        for key, code in (("plain", None), ("cashier", None), ("sysmgr", "COMPANY_FIGURES"), ("mgr_a", "NOT_ALLOWED"), ("acc", "NOT_ALLOWED")):
+            check(f"pai5_branch_target_refused_{key}", lambda key=key, code=code: refused(lambda: as_user(U[key], lambda: A.answer("branch_target")), code))
+        check("pai5_branch_target_refused_administrator_d036", lambda: refused(lambda: as_user("Administrator", lambda: A.answer("branch_target"))))
+        check("pai5_branch_target_refused_guest", lambda: refused(lambda: as_user("Guest", lambda: A.answer("branch_target"))))
         check("answer_refused_guest", lambda: refused(lambda: as_user("Guest", lambda: A.answer("sales_today"))))
 
         def impersonated():
@@ -758,6 +883,7 @@ def run():
         check("pai3_cashier_cash_today_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("cash_today"))))
         for q4 in ("supplier_dues", "transfer_suggest", "top_sellers"):          # PAI-4
             check(f"pai4_cashier_{q4}_refused_even_with_grant", lambda q4=q4: refused(lambda: as_user(U["cashier"], lambda: A.answer(q4))))
+        check("pai5_cashier_branch_target_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("branch_target"))))
         rules.append(rule(OWNER, U["sysmgr"], "Grant"))
         check("system_manager_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("sales_today")), "COMPANY_FIGURES"))
         check("pai3_system_manager_cash_today_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("cash_today")),
@@ -765,6 +891,8 @@ def run():
         for q4 in ("supplier_dues", "transfer_suggest", "top_sellers"):          # PAI-4
             check(f"pai4_system_manager_{q4}_refused_even_with_grant_d036", lambda q4=q4: refused(lambda: as_user(U["sysmgr"], lambda: A.answer(q4)),
                                                                                                    "COMPANY_FIGURES"))
+        check("pai5_system_manager_branch_target_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("branch_target")),
+                                                                                                "COMPANY_FIGURES"))
         rules.append(rule(OWNER, U["acc"], "Ask"))
         check("ask_rule_refused_ask_owner", lambda: refused(lambda: as_user(U["acc"], lambda: A.answer("sales_today")), "ASK_OWNER"))
 
@@ -867,6 +995,12 @@ def run():
             return ok, f"want {sum(ind.values())} got {f.get('إجمالي القطع')}"
         check("pai4_granted_manager_top_sellers_is_branch_a_no_money", mgr_top)
         check("pai4_granted_manager_answers_write_nothing", lambda: (counts_pai4() == c6, f"{c6} -> {counts_pai4()}"))
+        # PBT: the branch manager granted ASK-VIEW for branch A still never reads the owner's target, nor writes anything
+        c8 = counts_pbt()
+        check("pai5_granted_manager_branch_target_refused_owner_only", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("branch_target")), "NOT_ALLOWED"))
+        check("pai5_granted_manager_branch_target_branch_a_refused_owner_only", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("branch_target", wa)),
+                                                                                               "NOT_ALLOWED"))
+        check("pai5_granted_manager_branch_target_writes_nothing", lambda: (counts_pbt() == c8, f"{c8} -> {counts_pbt()}"))
 
         rules.append(rule(OWNER, U["acc_g"], "Grant"))
         check("granted_accountant_questions", lambda: (len(as_user(U["acc_g"], A.questions)) == len(L.IDS), ""))
@@ -885,6 +1019,7 @@ def run():
         check("pai3_granted_accountant_cash_today_never_the_cash", acc_cash)
         # PAI-4: the accountant granted ASK-VIEW still meets each feature's own gate
         check("pai4_granted_accountant_supplier_dues_refused_owner_only", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("supplier_dues")), "NOT_ALLOWED"))
+        check("pai5_granted_accountant_branch_target_refused_owner_only", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("branch_target")), "NOT_ALLOWED"))
         check("pai4_granted_accountant_top_sellers_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("top_sellers"))))
 
         def acc_trs():
@@ -923,6 +1058,12 @@ def run():
         frappe.db.commit()
         http_checks(OWNER, U, wa)
     finally:
+        try:
+            if OW.owner_account():
+                drop_test_targets(OW.owner_account(), [wa, wb])         # PBT TEST targets of this run, while the owner is still designated
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"PBT TEST targets not removed: {_err(e)}")
         try:
             from paris_erp import transfer_suggest as TS
             for n in P4.get("lines") or []:
@@ -997,7 +1138,8 @@ def http_checks(OWNER, U, wa):
         # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10; 19 Dec "إحنا فين دلوقتي؟" makes it 11
         # D-072: Michael 18-19 Dec adds avg_invoice and cash_today: 13
         # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers: 16
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 16, dq.status_code))
+        # D-072: Michael 18-19 Dec adds branch_target (PBT): 17
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 17, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)
