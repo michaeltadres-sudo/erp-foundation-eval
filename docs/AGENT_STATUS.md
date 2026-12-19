@@ -2228,3 +2228,64 @@ Full record: docs/reviews/BASE_REG.md.
 
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
+
+## PAI-2 — "اسأل باريس" with the free Gemini API (D-126), branch paris-f-ask-ai (base paris-f-ask 16c81a3), 18 Dec 2026
+Details: docs/features/PAI2.md. Own branch so PAI-1 can be reviewed and merged first; merge PAI-1, then this.
+Done (tests first 2072068 + cbfc883, code d3c0a5b): `ask_ai.py`, `ask_ai_logic.py`, `public/html/ask_ai.html` (/ask-ai), PARIS Settings
+`ask_ai_enabled` (off, permission level 1, owner-only to switch on), hooks (page + settings validate / on_update), one button on /ask.
+Key and model only in the site config (`paris_gemini_api_key`, `paris_gemini_model`). Local: pure suite 2609 passed / 1 skipped, audit_static all
+PASS, ruff clean. Old tests: none changed.
+Voice (Michael 18 Dec): b652248 test, 4436e4e code: a mic button on /ask-ai, the phone's own speech recognition (webkitSpeechRecognition, ar-EG)
+fills the question box; nothing sent until he presses اسأل; no audio recorded or uploaded; Permissions-Policy microphone=(self). Free.
+93be7bb: the owner's switch-on needs his step-up code when enforcing (CI showed it); runtime check refused without, allowed with (f17 pattern).
+CI on 9d4b76f: paris-features 50417792636 green: pai2 56/56, pai1 105/105; paris-erp 50404056951 and paris-pos-api 50404059865 green (on d3c0a5b).
+Left: independent review (D-093), then a real key on the lab site by Michael (Google AI Studio, free) to try it by hand.
+Not tested: a real Gemini call, a real phone, answers in real Arabic from a real model, a daily cap per person (none yet).
+
+## FOCUS DECISION (Michael, 19 Dec 2026 01:25 Cairo, in the Duet chat) — for the lead Claude: please record it in the decision register / handover
+Pause new features and new Ask PARIS questions; focus on real operation, in this order: (a) the integrated test copy into the Owner Lab so
+Michael tries it by hand; (b) the cashier screen and selling without internet in the branches; (c) preparing the Paris branch stocktake.
+Exceptions already approved before the pause and built: Ask PARIS Q10 (sales comparison: today / same weekday last week / week from Saturday /
+month / year, against the same number of days before) and Q11 "إحنا فين دلوقتي؟" (branch status + the owner's money picture), on paris-f-ask;
+the voice button on /ask-ai (paris-f-ask-ai, PAI-2). PARKED (later, not deleted): the queue's PAI-1 additions 10-18 (top / slow sellers,
+salesperson vs target, customer / supplier statements, suggest-a-question box, season sell-through, stock value per branch) and Michael's picks
+of 18-19 Dec: cash in each branch treasury now + today's expenses, average invoice and pieces per invoice, supplier dues this week, branch Eid
+target (owner-only setting) vs achieved, branch transfer suggestions. Overlaps to merge when resumed: queue 10 = top sellers with sizes and
+colours; queue 12 = sales per salesperson; queue 16 = done inside Q10.
+
+## PAI-1 additions Q10 / Q11 (18-19 Dec 2026), branch paris-f-ask
+- Q10 sales_compare: tests 344b9a5 + d3b97ef, code 52c1196 + e761e3f. Q11 where_now: tests f68f3ab + c3e5dd5 + 534becb, code f974cfa + a52ddc1
+  (a52ddc1: the branch count of the sentence became a figure of its own; CI 50411712338 found it unbacked on one data set).
+- CI on 534becb: paris-features 50417624699 green, pai1 105/105. paris-audit 50373197577 (on 79b85a1): static failed only on the gate name
+  (fixed 16c81a3); integration failures == the base set of 50291331730 exactly (T01 T02 X01 RB13a RB_REC RB6b RC_B01 RD00), no new FAIL.
+  paris-audit 50420405501 dispatched on 534becb. D-072: the fixed list
+  test and the pai1 HTTP question count gain the new ids (Michael's additions); nothing weakened; new runtime checks: today's figure of Q10 equals
+  an independent read; Q11 cash equals an independent GL read; a granted branch manager gets no money figure and never branch B.
+- Thresholds of Q11 (ask_logic): a problem = sales this week 20% or more below the same days last week, or 3+ odd events in 7 days; needs
+  watching = sales a little down, or any shortage, overdue customer, waiting approval or dead item. Money picture company-wide (all companies).
+
+## PAI-1 — "اسأل باريس" (Ask PARIS) stage 1, fixed questions, no AI model (D-123), branch paris-f-ask, 18 Dec 2026
+Base paris-integ 98e0feb. Details: docs/features/PAI1.md.
+Done (tests first: tests in bd83401, code in 79b85a1):
+- `paris_erp/ask.py` (gate ASK-VIEW, default nobody but the owner; three GET-only methods `questions`, `branches`, `answer`; page `/ask` by
+  `page_renderer`), `ask_logic.py` (pure: nine fixed questions and their Arabic sentences), `public/html/ask.html` (phone page), one line in hooks.py.
+- Each answer is read from the feature's own read function as the person who asked (T3, F22, F7, F33, F19, F26, F15, F29, F24): every feature keeps its gate.
+- Page served by `page_renderer` (like F26) and not by `www/` files as docs/JULES_TASK_01.md proposed: server-side refusal before any HTML and a CSP with
+  a per-request nonce. If Jules's `www/ask` files ever arrive they clash on the address and on `tests/paris/test_ask_page.py` (same name).
+- Tests: `tests/paris/test_ask_logic.py` (13) and `tests/paris/test_ask_page.py` (9), pure; runtime suite `paris_pai1` (`tests/paris/pai1_runtime_attacks.py`).
+  Old tests: none changed.
+- CI on 79b85a1: paris-features 50364389746: unit 2574 passed / 1 skipped, **pai1 95/95 PASS** (HTTP checks included), every other suite green except
+  h2 (2 FAIL, see below); paris-erp 50364452502 and paris-pos-api 50364456786 green. paris-audit dispatched on the same commit.
+Left / open:
+- h2 `files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them` FAILs here ('FAIL', 206, 'PASS'), green on paris-integ 98e0feb:
+  `binlog.files_check` keeps only the first 200 names in `bad` while the site now has 206 missing files, so the test's own file is not in the list.
+  A test-size limit of the H2 suite, not touched by PAI-1 (no file, no File row). Not changed here: for the H2 owner / integrator (check `count` or
+  look the name up without the 200 cap).
+- paris-audit 50373197577 (on 9064406): static FAILed `every_whitelisted_method_has_a_permission_gate` for ask.py's three methods: their gate
+  function was named `gate`, which `tests/paris/audit_static.py` (GATES) does not recognise. Fixed without touching the audit test: test first
+  (`test_methods_pass_the_static_audit_gate_check`, red on the branch), then the gate renamed `_require_reader` (a real refusal, frappe.PermissionError,
+  as GATES' D-072 note describes), `gate` kept as the same function; behaviour unchanged. Locally audit_static is all PASS and the pure suite 2575/1 skipped.
+  The audit's integration job on 9064406 was left running (same code behaviour); re-dispatch paris-audit on the new head once it ends for a green static.
+- Independent review (D-093).
+- PAI-2 (AI model): not started, needs Michael's cost approval.
+Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).

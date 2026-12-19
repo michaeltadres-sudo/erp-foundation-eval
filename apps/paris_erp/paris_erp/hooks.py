@@ -1012,3 +1012,10 @@ override_doctype_class['Customize Form'] = 'paris_erp.overrides.PARISCustomizeFo
 # Customize Form keep their overrides. C: the daily check of File rows whose bytes are missing on the live site (audit row + queued owner alert).
 override_doctype_class["File"] = "paris_erp.file_guard.PARISFile"
 scheduler_events["cron"].setdefault("20 6 * * *", []).append("paris_erp.file_guard.scheduled")
+page_renderer.append("paris_erp.ask.AskPage")                                  # PAI-1 (D-123): "اسأل باريس" /ask
+# PAI-2 (D-126): "اسأل باريس" with the free Gemini API, /ask-ai; the owner alone switches it on (PARIS Settings ask_ai_enabled), logged.
+page_renderer.append("paris_erp.ask_ai.AskAiPage")
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
+_cur = doc_events["PARIS Settings"].get("on_update")
+doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
