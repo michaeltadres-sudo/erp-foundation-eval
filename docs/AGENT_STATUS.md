@@ -2342,3 +2342,12 @@ Works: installs with no core change (extends the Notification class); only Syste
 Findings (proven, not fixed, need the lead/Michael): (1) v1.8.0+ webhook uses frappe.whitelist(rate_limit=None) -> HTTP 417 on Frappe 16.60.2, no incoming at all; one-line fork patch proven in the lab; v1.7.0 lacks the webhook-secret and permission fixes. (2) D-036: with an owner designated, a non-owner System Manager reads WA Message, WA Log, WA Profile over HTTP (200; control PARIS Stocktake Line 403). Adoption needs the WA doctypes under the D-036 guard (tests first).
 Cost (Michael's decision): Meta business account + number; per-message charges (Egypt, Oct 2026, via a reseller's rate page: marketing ~$0.064, utility ~$0.0036, first 1000 service replies/month free); business-started messages need Meta-approved templates. Stopped here, as he asked.
 Proposed register row: "WhatsApp sending: frappe/whatsapp as a fork in the owner's repos (MIT), the webhook line patched until the Frappe upgrade, WA doctypes under D-036; no Meta account or spending before the owner's yes."
+
+## Insights trial (frappe/insights, AGPL-3.0, develop c1f2c9a2) — owner-only dashboards, local lab, 19 Dec 2026, branch paris-integ-ops2
+Runs on Frappe 16.60.2 with no core change (frontend built on host; sqlglot 30.33 kept). 92 PASS / 13 FAIL (docs/lab/insights_trial_checks.txt), the FAILs being findings:
+its own aggregates bypass PARIS per-request guards: a blind cashier with the Insights role gets branch sales totals (D-034); with an owner designated a
+non-owner System Manager (Auditor + Stock User) and Administrator read GL / SLE sums and company sales (D-036); an "Everyone" + run-as-owner chart
+leaks the owner's figures to a branch manager and a System Manager; a System Manager with Insights User opens the owner's Private workbook.
+Rows of site tables do follow Frappe permission queries (branch rules hold). Guard needed before adoption: owner-only /insights*, insights.* methods
+(incl. guest insights.api.view.*), "Insights *" doctype routes; Insights roles to the owner only; Private-only charts/dashboards, no run-as-owner;
+alerts off. Not recommended now; "Ask PARIS" (17 questions) covers owner figures within the rules. Doc docs/INSIGHTS_trial.md.
