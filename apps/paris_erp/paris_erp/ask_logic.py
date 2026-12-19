@@ -26,6 +26,7 @@ QUESTIONS = (
     ("supplier_dues", "مستحقات الموردين الأسبوع ده", False, None),                            # Michael, 18-19 Dec 2026 (PAI-4)
     ("transfer_suggest", "اقتراحات التحويل بين الفروع", True, None),                          # Michael, 18-19 Dec 2026 (PAI-4)
     ("top_sellers", "الأكتر والأقل مبيعًا", True, None),                                      # Michael, 18-19 Dec 2026 (PAI-4)
+    ("branch_target", "هدف الفرع قصاد المحقق", True, "/app/paris-branch-target"),             # Michael, 18-19 Dec 2026 (PBT)
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -600,6 +601,81 @@ def top_sellers(rows, branches=None, labels=None):
     if sparts:
         text += f" الأقل مبيعًا: {'، '.join(sparts)}."
     return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- PBT (Michael, 18-19 Dec 2026): the owner's branch target against what was achieved
+def _day(v):
+    import datetime
+
+    if isinstance(v, datetime.datetime):
+        return v.date()
+    if isinstance(v, datetime.date):
+        return v
+    return datetime.date.fromisoformat(str(v)[:10])
+
+
+def branch_target(rows, branches=None, labels=None, today=None):
+    """rows: the targets shown today [{branch, occasion, from_date, to_date, target_value, achieved (net sales from from_date to
+    min(today, to_date)), target_pieces (0 = none), pieces (sold in that span; read only when target_pieces is set)}]; branches: the
+    branches of the question. Per target: achieved, percent, what remains and, while it runs, the days left (today counted) and what is needed
+    per day. No target -> a sentence that names no figure. A branch of the question with no target is counted, never named."""
+    import datetime
+
+    today = _day(today or datetime.date.today())
+    rows = sorted(rows or [], key=lambda r: (_label(r.get("branch"), labels), str(_day(r.get("from_date")))))
+    branches = list(branches or [])
+    if not rows:
+        if len(branches) > 1:
+            return _answer("مفيش هدف متحدد لأي فرع من الفروع دي دلوقتي.", [])
+        return _answer("مفيش هدف متحدد للفرع ده دلوقتي.", [])
+    figs, parts, seen = [], [], {}
+    for r in rows:
+        start, end = _day(r.get("from_date")), _day(r.get("to_date"))
+        target, got = _num(r.get("target_value")), _num(r.get("achieved"))
+        head = f"{_label(r.get('branch'), labels)}، {str(r.get('occasion') or '-')}"
+        seen[head] = seen.get(head, 0) + 1
+        if seen[head] > 1:
+            head = f"{head} ({start})"
+        pct = format_pct(got / target * 100 if target > 0 else 0)
+        left = round(target - got, 2)
+        days = (end - today).days + 1 if today <= end else 0
+        tv, gv = format_money(target), format_money(got)
+        figs += [_fig(f"{head}: الفترة", f"{start} لـ {end}"), _fig(f"{head}: الهدف", tv), _fig(f"{head}: المحقق", gv), _fig(f"{head}: نسبة التحقيق", pct)]
+        text = f"{head} ({start} لـ {end}): الهدف {tv} والمحقق {gv} يعني {pct}"
+        if left <= 0:
+            text += "، الهدف اتحقق"
+        else:
+            lv = format_money(left)
+            figs.append(_fig(f"{head}: الباقي", lv))
+            if days > 0:
+                dv, need = format_count(days), format_money(left / days)
+                figs += [_fig(f"{head}: الأيام الباقية", dv), _fig(f"{head}: المطلوب في اليوم", need)]
+                text += f"، فاضل {lv} في {dv} يوم يعني {need} في اليوم"
+            else:
+                text += f"، الفترة خلصت وكان ناقص {lv}"
+        tp = int(round(_num(r.get("target_pieces"))))
+        if tp > 0:
+            sold = _num(r.get("pieces"))
+            pleft = round(tp - sold, 2)
+            ptv, psv, ppct = format_count(tp), format_count(sold), format_pct(sold / tp * 100)
+            figs += [_fig(f"{head}: هدف القطع", ptv), _fig(f"{head}: القطع المتباعة", psv), _fig(f"{head}: نسبة القطع", ppct)]
+            text += f". القطع: الهدف {ptv} واتباع {psv} يعني {ppct}"
+            if pleft > 0:
+                plv = format_count(pleft)
+                figs.append(_fig(f"{head}: القطع الباقية", plv))
+                if days > 0:
+                    pneed = format_ratio(pleft / days)
+                    figs.append(_fig(f"{head}: القطع المطلوبة في اليوم", pneed))
+                    text += f"، فاضل {plv} قطعة يعني {pneed} في اليوم"
+                else:
+                    text += f"، وكان ناقص {plv} قطعة"
+        parts.append(text + ".")
+    without = len({b for b in branches} - {r.get("branch") for r in rows})
+    if without:
+        n = format_count(without)
+        figs.append(_fig("فروع من غير هدف", n))
+        parts.append(f"و{n} فرع من غير هدف متحدد.")
+    return _answer(" ".join(parts), figs)
 
 
 def numbers_in(text):

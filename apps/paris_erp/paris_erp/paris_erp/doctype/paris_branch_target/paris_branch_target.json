@@ -1,0 +1,114 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "format:PBT-{#####}",
+ "creation": "2026-12-19 12:00:00.000000",
+ "description": "PBT (D-072, Michael 18-19 Dec 2026): the owner's sales target of ONE branch for one period (an occasion, e.g. the Eid season), compared with what was achieved in Ask PARIS. The owner alone reads and writes it (paris_erp.branch_target).",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "branch",
+  "occasion",
+  "from_date",
+  "to_date",
+  "target_value",
+  "target_pieces",
+  "note",
+  "set_by",
+  "set_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "label": "Branch",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "occasion",
+   "fieldtype": "Data",
+   "label": "Occasion",
+   "length": 140,
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_value",
+   "fieldtype": "Currency",
+   "label": "Target (sales value)",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_pieces",
+   "fieldtype": "Int",
+   "label": "Target (pieces, optional)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "Note"
+  },
+  {
+   "fieldname": "set_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Set By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "set_on",
+   "fieldtype": "Datetime",
+   "label": "Set On",
+   "read_only": 1
+  }
+ ],
+ "is_submittable": 0,
+ "istable": 0,
+ "links": [],
+ "modified": "2026-12-19 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Branch Target",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "title_field": "occasion"
+}

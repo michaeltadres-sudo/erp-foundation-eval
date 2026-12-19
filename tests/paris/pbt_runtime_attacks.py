@@ -198,8 +198,9 @@ def run():
                 frappe.db.commit()
                 return not frappe.db.exists(DT, n), n
             check("d033_administrator_is_the_owner_before_designation", admin_owner)
+            # refused by the document hook (Frappe's "not allowed via controller permission check"), before the controller's own [OWNER_ONLY]
             check("d033_system_manager_refused_before_designation", lambda: refused(lambda: insert_as(U["sysmgr"], target(WA, add_days(TODAY, 310),
-                                                                                                                       add_days(TODAY, 311), 10)), "OWNER_ONLY"))
+                                                                                                                       add_days(TODAY, 311), 10))))
             frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
             frappe.db.commit()
@@ -313,6 +314,7 @@ def run():
                   ("data_export", "/api/method/frappe.core.doctype.data_export.exporter.export_data", {"doctype": DT, "with_data": "1"}),
                   ("getdoc", "/api/method/frappe.desk.form.load.getdoc", {"doctype": DT, "name": T1}),
                   ("desk_page", "/app/paris-branch-target", {}), ("desk_form", f"/app/paris-branch-target/{T1}", {}),
+                  ("desk16_page", "/desk/paris-branch-target", {}), ("desk16_new", "/desk/paris-branch-target/new", {}),
                   ("share", "/api/method/frappe.share.add", {"doctype": DT, "name": T1, "user": U["plain"]}),
                   ("fields_in_text", "/api/method/frappe.client.get_list", {"doctype": "Warehouse", "fields": json.dumps([f"`tab{DT}`.`target_value`"])}),
                   ("insert", "/api/method/frappe.client.insert", {"doc": json.dumps({"doctype": DT, "branch": WA})}))
@@ -451,14 +453,19 @@ def http_checks(OWNER, U, T1, WA):
         check(f"http_{key}_client_get_refused", lambda r2=r2: (r2.status_code == 403 and "60000" not in r2.text, r2.status_code))
         r3 = s.get(url + "/app/paris-branch-target", allow_redirects=False, timeout=60)
         check(f"http_{key}_desk_page_refused", lambda r3=r3: (r3.status_code == 403, r3.status_code))
+        r5 = s.get(url + "/desk/paris-branch-target", allow_redirects=False, timeout=60)          # Frappe 16's desk path (/app redirects to it)
+        check(f"http_{key}_desk16_page_refused", lambda r5=r5: (r5.status_code == 403, r5.status_code))
         r4 = s.post(rest, json={"branch": WA, "occasion": "x", "from_date": "2099-01-01", "to_date": "2099-01-02", "target_value": 5}, timeout=60)
         check(f"http_{key}_rest_insert_refused", lambda r4=r4: (r4.status_code == 403, r4.status_code))
     if OWNER in PW:
         so = login(OWNER)
         ro = so.get(rest, params={"fields": json.dumps(["name", "target_value"]), "limit_page_length": 0}, timeout=60)
         check("http_owner_rest_list_200", lambda: (ro.status_code == 200 and T1 in ro.text, ro.status_code))
-        rp = so.get(url + "/app/paris-branch-target", allow_redirects=False, timeout=60)
-        check("http_owner_desk_page_200", lambda: (rp.status_code == 200, rp.status_code))
+        rp = so.get(url + "/app/paris-branch-target", allow_redirects=False, timeout=60)          # the link of the question: /app redirects to /desk
+        check("http_owner_desk_link_redirects_to_desk", lambda: (rp.status_code in (301, 302) and "/desk/paris-branch-target" in rp.headers.get("Location", ""),
+                                                                f"{rp.status_code} {rp.headers.get('Location')}"))
+        rd = so.get(url + "/desk/paris-branch-target/new", allow_redirects=False, timeout=60)
+        check("http_owner_desk_form_200", lambda: (rd.status_code == 200, rd.status_code))
     else:
         _info("NOT TESTED over HTTP for the owner: the designated owner is not a TEST user of this run")
 

@@ -7,7 +7,7 @@
     paris_erp.ask.answer(question_id, branch=None) -> {"title", "as_of", "text", "figures": [{"label", "value"}], "link"}
 - Every answer is built from the feature's own read function, CALLED AS THE SIGNED-IN PERSON (no elevation): the feature's own permission,
   branch and cost rules apply unchanged (F7 overdue, F15 anomalies, F19 dead stock, F22 purchase suggestions, F24 margin, F26 cash forecast,
-  F29 approvals, F33 branch ranking, F18 transfer suggestions, F12 expenses, the daily report). This module only adds its own gate in front and narrows the rows to the branches
+  F29 approvals, F33 branch ranking, F18 transfer suggestions, F12 expenses, the daily report, the owner's branch targets). This module only adds its own gate in front and narrows the rows to the branches
   this person may ask about. The Arabic sentences are templates (ask_logic.py); every number in a sentence is one of the answer's figures.
 - Read only: nothing is created or changed (the methods are GET only; a GET request is not committed). Nothing leaves the server.
 
@@ -41,7 +41,8 @@ SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_p
            "sales_compare": "paris_erp.daily_report", "where_now": "paris_erp.daily_report",
            "avg_invoice": "paris_erp.daily_report", "cash_today": "paris_erp.expenses",            # PAI-3: Michael, 18-19 Dec 2026
            "supplier_dues": "paris_erp.cashflow", "transfer_suggest": "paris_erp.transfer_suggest",
-           "top_sellers": "paris_erp.daily_report"}                                                  # PAI-4: Michael, 18-19 Dec 2026
+           "top_sellers": "paris_erp.daily_report",                                                  # PAI-4: Michael, 18-19 Dec 2026
+           "branch_target": "paris_erp.branch_target"}                                               # PBT: Michael, 18-19 Dec 2026
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -627,10 +628,50 @@ def _top_sellers(scope, v):
     return L.top_sellers(list(agg.values()), shown, _labels(shown))
 
 
+# ---------------------------------------------------------------- PBT (Michael, 18-19 Dec 2026)
+def _pieces_sold(branch, start, end):
+    """Pieces sold in the branch from start to end, as the daily report counts them: the item rows (saved with their invoice:
+    daily_report._trusted_children) of submitted, non-return sales invoices of the branch's POS Profiles."""
+    from paris_erp import daily_report as M
+
+    profiles = B.profiles_of_branches([branch])
+    if not profiles:
+        return 0.0
+    names = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "is_return": 0, "pos_profile": ["in", profiles],
+                                                     "posting_date": ["between", [start, end]]}, pluck="name", limit_page_length=0)
+    total = 0.0
+    for part in range(0, len(names), 500):
+        total += sum(float(it.qty or 0) for it in M._trusted_children("Sales Invoice Item", "Sales Invoice", names[part:part + 500], ["qty"]))
+    return round(total, 2)
+
+
+def _branch_target(scope, v):
+    """The owner alone (the targets are his: paris_erp.branch_target): each target of the question's branches shown today (its period holds
+    today, or ended in the last 7 days) against the net sales of the branch from its start to today (or its end), by the same rule as the
+    sales comparison (_period_sales: the drawer amount of submitted invoices, returns off); pieces too when the target has them. Read only."""
+    from paris_erp import branch_target as T
+    from paris_erp import clock
+    from paris_erp.owner import is_owner
+
+    if not (v.get("owner") and is_owner(frappe.session.user)):
+        raise frappe.PermissionError("the branch targets are the owner's")
+    today = clock.today()
+    branches = all_branches() if scope is None else list(scope)
+    rows = []
+    for t in T.current_targets(branches, today):
+        upto = min(today, t.to_date)
+        span = [{"key": "t", "cur": (t.from_date, upto), "prev": (t.from_date, upto)}]
+        achieved = _period_sales([t.branch], span)[0]["t"][0]
+        pieces = _pieces_sold(t.branch, t.from_date, upto) if int(t.target_pieces or 0) > 0 else None
+        rows.append({"branch": t.branch, "occasion": t.occasion, "from_date": t.from_date, "to_date": t.to_date, "target_value": t.target_value,
+                     "achieved": achieved, "target_pieces": int(t.target_pieces or 0), "pieces": pieces})
+    return L.branch_target(rows, branches, _labels(branches), today)
+
+
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
             "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now,
             "avg_invoice": _avg_invoice, "cash_today": _cash_today, "supplier_dues": _supplier_dues, "transfer_suggest": _transfer_suggest,
-            "top_sellers": _top_sellers}
+            "top_sellers": _top_sellers, "branch_target": _branch_target}
 
 
 # ---------------------------------------------------------------- the page

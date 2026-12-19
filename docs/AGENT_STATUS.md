@@ -2315,3 +2315,19 @@ Done (tests first in a commit of their own, then the code):
   refused to everyone but the owner, cashier / Guest / Administrator / non-owner System Manager (D-036) refused, answers write nothing.
 Left: CI result of paris-features on paris-integ-pai4; independent review; merge. Owner to confirm: hiding the other branch's name in Q15.
 Not tested: a real phone; real data volumes (Q15 reads at most 2000 lines; Q16 reads every item row of the week); several currencies in Q14.
+
+## PBT: the owner's branch target vs achieved (Michael 18-19 Dec 2026), branch paris-integ-pai5 (base paris-integ-pai4 ae174c7)
+Done (tests first in a commit of their own, then the code):
+- New doctype PARIS Branch Target (branch, occasion, from / to, target value, optional pieces, note, set_by / set_on by the server), the owner's
+  alone: list / document hooks, the controller refuses every write by anyone else (Administrator included once an owner is designated, D-036;
+  before that Administrator is the owner, D-033), the request guard refuses every route naming it; never shared, no Version rows, Deleted
+  Document keeps no figure; one PARIS Audit Log row per create / change / delete (no figures, a fingerprint). Rules: period <= 120 days, end >=
+  start, target > 0, pieces >= 0, a PARIS branch only, no overlap per branch. docs/features/PBT.md.
+- Ask PARIS Q17 `branch_target` "هدف الفرع قصاد المحقق" (owner only): achieved by `_period_sales`, percent, remaining, days left, per day,
+  pieces; ended targets shown 7 days; no target -> no figure. Not sent to the AI model.
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the PAI-4 IDS slice, PAI-2's AI_QUESTIONS equality, the HTTP count 16 -> 17.
+- Pure suite 2699 passed / 1 skipped; ruff clean; audit_static 0 FAIL. Lab (docs/lab/pbt_checks.txt): paris_pbt 305 PASS / 0 FAIL, paris_pai1 215 PASS / 0 FAIL.
+Left: paris-features CI result on paris-integ-pai5 (dispatched, not awaited); independent review; merge into paris-integ; the owner's two
+confirmations in PBT.md (figures kept out of the audit row; days left count today).
+Not tested: a real phone; Administrator over HTTP (no password in the test; his routes are refused by the request guard, tested in the console);
+comments / attachments added on a target's form (the desk timeline) are not specially guarded.

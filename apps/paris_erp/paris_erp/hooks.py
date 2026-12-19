@@ -1019,3 +1019,15 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# PBT (D-072: Michael 18-19 Dec 2026 adds the branch target): PARIS Branch Target is the owner's alone (paris_erp.branch_target, docs/features/PBT.md):
+# list and document hooks, never shared (the owner included), no change history; Administrator skips the permission hooks, so the request guard
+# refuses every request naming it by anyone but the owner (D-036) and the controller refuses every write. Shared keys are APPENDED to.
+permission_query_conditions["PARIS Branch Target"] = "paris_erp.branch_target.q_target"
+has_permission["PARIS Branch Target"] = "paris_erp.branch_target.has_permission"
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = ["paris_erp.branch_target.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+_cur = doc_events.setdefault("Version", {}).get("before_insert")
+doc_events["Version"]["before_insert"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.branch_target.guard_version"]
+before_request.append("paris_erp.branch_target.before_request")
+auth_hooks.append("paris_erp.branch_target.after_auth")
