@@ -2292,16 +2292,16 @@ Not tested: a real phone and network, real data volumes, screenshots (no browser
 
 ## OWNER DECISIONS 19 Dec 2026 (Michael, Duet chat, relayed) — for the lead Claude: please add them to the decision register / handover
 Proposed rows (Duet cannot edit the register on main):
-1. **Add-ons before building** (08:54 Cairo 10:54): where a free open-source ERPNext add-on does the job, prefer it to building from scratch; each is tried
+1. **Add-ons before building** (10:54 Cairo): where a free open-source ERPNext add-on does the job, prefer it to building from scratch; each is tried
    in the lab on fake data first; nothing installed outside the lab before his approval. Comparison: docs/ADDONS_COMPARISON.md.
-2. **Ownership, standing rule** (08:55): the program stays his. Any add-on adopted must let him keep a full copy of its code in his own repos and run
+2. **Ownership, standing rule** (10:55 Cairo): the program stays his. Any add-on adopted must let him keep a full copy of its code in his own repos and run
    it on any server, with no account, subscription or outside service needed for it to work (an outside service only where the job itself is
    outside, e.g. WhatsApp through Meta, and then with his approval of the cost). For each add-on record: licence, forkable into his repo, hosted / paid
    dependency, conditions on selling PARIS ERP later (MIT none; GPL-3 source to whoever gets the program; AGPL-3 also to network users of it).
-3. **Three tracks in parallel, superseding the 19 Dec 01:25 "pause new features"** (09:00-09:01): (a) keep the operation order (lab hand trial,
+3. **Three tracks in parallel, superseding the 19 Dec 01:25 "pause new features"** (11:00-11:01 Cairo): (a) keep the operation order (lab hand trial,
    cashier + offline, Paris stocktake prep); (b) resume new smart features on fake / test data in the lab, add-ons preferred, under rule 2;
    (c) AI reports on his real Sahl data: a separate task, not Duet. Operation-order work must not stall for (b).
-4. **Vendor-independence test, last step of the plan** (08:57, "finish everything first"): rebuild PARIS ERP from scratch on a fresh test server using
+4. **Vendor-independence test, last step of the plan** (10:57 Cairo, "finish everything first"): rebuild PARIS ERP from scratch on a fresh test server using
    only his repos (ERPNext + paris_erp + setup files + a backup restore of fake data) and confirm it runs. Not started.
 5. **Hasr (mobile stocktake add-on): not adopted as is** (proposed; his approval pending): proven in the lab, docs/OPS2_hasr_trial.md. Keep F4 as the
    stocktake engine and build a phone counting screen with the camera on F4 (no Hasr code copied).
@@ -2317,3 +2317,12 @@ Reconciliation collapses FIFO lots (1080 vs 1100 on the same 20 pieces; F4 keeps
 Permission only (a supervisor without one reads every branch's quantities and values); D-036 bypass over HTTP with an owner designated (control:
 PARIS Stocktake Line refused 403 to the same System Manager); D-032 keeps Hasr roles off sales-screen users; approval needs Stock Reconciliation rights.
 Not tested: Hasr's phone screens in a browser, its offline queue, its receiving / transfer / return modules.
+
+## OPS-2 — Paris branch stocktake preparation (D-128 (c)), branch paris-integ-ops2, 19 Dec 2026
+Done: plan in plain Arabic docs/OPS2_paris_stocktake.md; dry run tests/paris/ops2_runtime_attacks.py (suite paris_ops2, 1500 variants / 8194 pieces,
+two blind counters, grid + 1188 scans, second count, reasons, owner approval, opening stock as ONE Material Receipt at the loaded cost, FIFO kept,
+alert queued). Local lab run 15/15 PASS (docs/lab/ops2_dryrun_checks.txt); paris-features on this branch to follow.
+Found (reported to Michael, not changed: stock rules are his): from an empty branch F4 sends every item over 3 pieces to a second count (941/1500)
+and never rechecks items of 1-3 pieces (4/10 deliberate miscounts posted); every opening line needs a reason; the opening fills the shrinkage
+report. Proposed "opening count" mode waits for his decision. His 2 Dec condition still open: stock by size/colour or by model, item codes reviewed.
+Next (Michael's yes 19 Dec 11:09 Cairo): phone counting screen with the camera on top of F4.
