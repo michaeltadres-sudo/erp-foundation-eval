@@ -294,22 +294,37 @@ def make_purchase_invoice(supplier, item, amount, posting, due):
 
 
 def dues_independent(day, days=7):
-    """PAI-4: an independent read of what is owed to suppliers, from ERPNext's own Payment Schedule outstanding of each submitted unpaid
-    purchase invoice (an invoice with no schedule row: its outstanding on its due date): {supplier: [overdue, due within the week]}."""
-    end = frappe.utils.add_days(day, days)
+    """PAI-4: an independent read of what is owed to suppliers, by the cash forecast's documented rule (F26, cashflow_logic.allocate), written
+    out here from the raw tables: each submitted unpaid purchase invoice's Payment Schedule rows (due date, amount) in date order; what is already
+    paid (rounded or grand total minus outstanding) consumes the earliest rows; the rest is scaled to the outstanding; an invoice with no
+    schedule row: its outstanding on its due date. {supplier: [overdue, due within the week]}.
+    (CI 50474137898: Payment Schedule.outstanding is not reduced by a payment made without a payment term, so it is not the rule.)"""
+    end = frappe.utils.getdate(frappe.utils.add_days(day, days))
     out = {}
-    invs = frappe.db.sql("""select name, supplier, due_date, posting_date, outstanding_amount from `tabPurchase Invoice` where docstatus = 1
-                            and outstanding_amount > 0.005""", as_dict=True)
+    invs = frappe.db.sql("""select name, supplier, due_date, posting_date, outstanding_amount, grand_total, rounded_total from `tabPurchase Invoice`
+                            where docstatus = 1 and outstanding_amount > 0.005""", as_dict=True)
     for i in invs:
-        rows = frappe.db.sql("""select due_date, outstanding from `tabPayment Schedule` where parenttype = 'Purchase Invoice' and parent = %s""",
-                             (i.name,), as_dict=True)
-        parts = [(r.due_date, flt(r.outstanding)) for r in rows] if rows else [(i.due_date or i.posting_date, flt(i.outstanding_amount))]
+        rows = frappe.db.sql("""select due_date, payment_amount from `tabPayment Schedule` where parenttype = 'Purchase Invoice' and parent = %s
+                                and due_date is not null""", (i.name,), as_dict=True)
+        owed = flt(i.outstanding_amount)
+        if rows:
+            rows = sorted(((frappe.utils.getdate(r.due_date), flt(r.payment_amount)) for r in rows), key=lambda x: x[0])
+            paid = max(0.0, (flt(i.rounded_total) or flt(i.grand_total)) - owed)
+            left = []
+            for d, a in rows:
+                take = min(a, paid)
+                paid -= take
+                if a - take > 0.005:
+                    left.append((d, a - take))
+            s = sum(a for _, a in left)
+            parts = [(d, round(a * owed / s, 2)) for d, a in left] if s > 0.005 else [(rows[-1][0], owed)]
+        else:
+            parts = [(frappe.utils.getdate(i.due_date or i.posting_date), owed)]
         o = out.setdefault(i.supplier, [0.0, 0.0])
         for d, a in parts:
-            d = frappe.utils.getdate(d)
             if d < day:
                 o[0] += a
-            elif d <= frappe.utils.getdate(end):
+            elif d <= end:
                 o[1] += a
     return {k: v for k, v in out.items() if v[0] + v[1] > 0.005}
 
@@ -504,12 +519,17 @@ def run():
             frappe.db.rollback()
             _out("pai4_setup_transfer_lines", False, _err(e))
         try:
-            P4["variant"] = sell_variant(U["cashier"], PA, wa, 40)
-            check("pai4_setup_variant_sold_in_branch_a", lambda: (bool(P4["variant"]), str(P4["variant"])))
+            # in a TEST branch of its own (CI 50474137898: 40 pieces sold in the shared branch A pushed t3's sold item out of the daily top five)
+            P4["wv"] = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"TEST PAI4 V {TAG}", "company": COMPANY}).insert(ignore_permissions=True).name
+            U["cashier_v"] = make_user("cashv", ["PARIS Cashier"])
+            P4["pv"] = make_profile("V", P4["wv"], [U["cashier_v"]], cust)
+            frappe.db.commit()
+            P4["variant"] = sell_variant(U["cashier_v"], P4["pv"], P4["wv"], 40)
+            check("pai4_setup_variant_sold_in_its_own_branch", lambda: (bool(P4["variant"]), str(P4["variant"])))
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
             P4["variant"] = None
-            _out("pai4_setup_variant_sold_in_branch_a", False, _err(e))
+            _out("pai4_setup_variant_sold_in_its_own_branch", False, _err(e))
 
         # ---------------------------------------------------------------- the owner: every question answered, read only
         qs = as_user(OWNER, A.questions)
@@ -662,7 +682,7 @@ def run():
                 return False, "no variant sold"
             code, size, colour = P4["variant"]
             name = frappe.db.get_value("Item", code, "item_name") or code
-            a = as_user(OWNER, lambda: A.answer("top_sellers", wa))
+            a = as_user(OWNER, lambda: A.answer("top_sellers", P4["wv"]))
             hit = [x for x in a["figures"] if name in x["label"] and f"مقاس {size}" in x["label"] and f"لون {colour}" in x["label"]]
             return bool(hit) and f"مقاس {size}" in a["text"], str(hit)[:160]
         check("pai4_owner_top_sellers_shows_size_and_colour", top_variant)
