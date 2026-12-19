@@ -66,7 +66,7 @@ def test_add_count_takes_the_scan_id_and_answers_a_repeat_once():
     assert "client_uuid" in [a.arg for a in f.args.args]
     body = ast.unparse(f)
     assert "check_uuid" in body and "duplicate" in body
-    assert body.index("_d036(") < body.index("duplicate")          # the D-036 gate before any answer, a repeat included
+    assert body.index("_d036(") < body.index("'duplicate': 1")          # the D-036 gate before any answer, a repeat included
 
 
 def test_my_counts_is_gated_and_shows_no_quantity():
@@ -89,7 +89,7 @@ def test_page_files_and_hook():
 
 def test_page_renderer_headers_and_gate():
     p = PAGE.read_text()
-    assert 'PATH = "stocktake"' in p
+    assert 'PATH = "stocktake"' in p and 'DECODER = "stocktake/decoder.js"' in p and "application/javascript" in p
     assert "Content-Security-Policy" in p and "nonce-" in p and "frame-ancestors 'none'" in p
     assert "Permissions-Policy" in p and "camera=(self)" in p
     assert "_d036_blind" in p and "STK-COUNT" in p
@@ -110,7 +110,7 @@ def test_no_outside_resource_and_nonce_on_every_script_and_style():
     for tag in re.findall(r"<(?:script|style)\b[^>]*>", h, re.I):
         assert 'nonce="{{NONCE}}"' in tag, tag
     srcs = re.findall(r"<script\b[^>]*\bsrc=\"([^\"]+)\"", h)
-    assert srcs == ["/assets/paris_erp/vendor/zxing/index.min.js"]
+    assert srcs == ["/stocktake/decoder.js"]          # served by the page renderer: an app installed at runtime has no /assets build
 
 
 def test_page_uses_only_the_counting_methods():

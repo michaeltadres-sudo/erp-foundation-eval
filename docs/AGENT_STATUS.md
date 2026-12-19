@@ -2326,3 +2326,12 @@ Found (reported to Michael, not changed: stock rules are his): from an empty bra
 and never rechecks items of 1-3 pieces (4/10 deliberate miscounts posted); every opening line needs a reason; the opening fills the shrinkage
 report. Proposed "opening count" mode waits for his decision. His 2 Dec condition still open: stock by size/colour or by model, item codes reviewed.
 Next (Michael's yes 19 Dec 11:09 Cairo): phone counting screen with the camera on top of F4.
+
+## STK-PHONE — phone camera counting screen on F4 (Michael's yes 19 Dec 11:09 Cairo), branch paris-integ-ops2
+Done: /stocktake phone page (camera via BarcodeDetector or vendored ZXing 0.21.3 Apache-2.0, typed scan, offline queue on the phone,
+undo, search), add_count client_uuid (same scan counted once, scope re-checked on a repeat), my_counts (no quantities), field client_uuid.
+Hasr: ideas only, no code. F4 rules unchanged (blind, recount >3, owner tiers, Material Issue/Receipt so FIFO kept).
+Tests first 7b99789. Pure 2668 passed / 1 skipped. Lab runtime paris_stkphone 33/33 (docs/lab/stkphone_checks.txt).
+Browser e2e 13/13 incl. the camera reading an EAN-13 video (docs/lab/stk_phone_ui_checks.txt). Doc: docs/features/STK_PHONE.md.
+Not tested: a real phone camera, iPhone Safari (ZXing path), faded labels.
+For the lead: please add tests/paris/stocktake_phone_e2e.py to a workflow (needs the playwright image, like paris-pos-ui); I cannot edit workflows.

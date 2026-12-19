@@ -153,9 +153,9 @@ def run():
         check("same_scan_id_counted_once", lambda: (len(entries(ST, U["mgr_a"])) == 1 and a2.get("duplicate") == 1 and a2["entry"] == a1["entry"]
                                                     and a2["counted_total"] == 1, f"{a1} {a2}"))
         check("first_scan_not_marked_duplicate", lambda: (not a1.get("duplicate"), ""))
-        a3 = as_user(U["mgr_a"], lambda: S.add_count(ST, 4, item_code=I2, client_uuid=secrets.token_hex(12)))
+        a3 = as_user(U["mgr_a"], lambda: S.add_count(ST, 1, item_code=I2, client_uuid=secrets.token_hex(12)))
         frappe.db.commit()
-        check("new_id_counts_again", lambda: (a3["counted_total"] == 4 and len(entries(ST, U["mgr_a"])) == 2, ""))
+        check("new_id_counts_again", lambda: (a3["counted_total"] == 1 and len(entries(ST, U["mgr_a"])) == 2, ""))
         b1 = as_user(U["mgr_a2"], lambda: S.add_count(ST, None, barcode=BC1, client_uuid=uid))
         frappe.db.commit()
         check("another_counters_same_id_is_his_own_entry", lambda: (not b1.get("duplicate") and b1["entry"] != a1["entry"]
@@ -171,6 +171,7 @@ def run():
         check("repeat_refused_cashier", lambda: refused(lambda: as_user(U["cashier"], lambda: S.add_count(ST, None, barcode=BC1, client_uuid=uid))))
 
         # ---------------------------------------------------------------- after submission: a queued repeat is answered, a new scan refused
+        # (the counts stay within the 3-piece limit against an empty branch: I1 2 pieces, I2 3, so the submission makes the lines, no second count)
         as_user(U["mgr_a"], lambda: S.submit(ST))
         frappe.db.commit()
         st = frappe.db.get_value(DT, ST, "status")
@@ -244,15 +245,15 @@ def http_checks(U, ST2):
     p = s.get(url + "/stocktake", allow_redirects=False, timeout=30)
     check("http_manager_page_200", lambda: (p.status_code == 200 and "camera=(self)" in p.headers.get("Permissions-Policy", ""), p.status_code))
     item = frappe.get_all("Item Barcode", filters={"parent": ["like", f"TEST-STKP-I2-{TAG}"]}, pluck="barcode")[0]
-    hdr = {"X-Frappe-CSRF-Token": s.cookies.get("csrf_token") or ""}
+    import re
+    tok = re.search(r'name="csrf-token" content="([A-Za-z0-9_-]*)"', p.text)          # the page hands its own session token to its script
+    hdr = {"X-Frappe-CSRF-Token": tok.group(1) if tok else ""}
+    check("http_page_carries_the_session_token", lambda: (bool(tok and tok.group(1)), ""))
     m = s.get(url + "/api/method/paris_erp.stocktake.my_counts", timeout=30)
-    if m.ok:
-        csrf = m.headers.get("X-Frappe-CSRF-Token")
-        if csrf:
-            hdr["X-Frappe-CSRF-Token"] = csrf
     uid = secrets.token_hex(12)
     r1 = s.post(url + "/api/method/paris_erp.stocktake.add_count", data={"name": ST2, "barcode": item, "client_uuid": uid}, headers=hdr, timeout=60)
     r2 = s.post(url + "/api/method/paris_erp.stocktake.add_count", data={"name": ST2, "barcode": item, "client_uuid": uid}, headers=hdr, timeout=60)
+    frappe.db.commit()          # a fresh read: the web worker wrote these rows in its own transaction
     n = frappe.db.count(CDT, {"stocktake": ST2, "voided": 0})
     check("http_same_scan_twice_counted_once", lambda: (r1.ok and r2.ok and n == 1 and r2.json()["message"].get("duplicate") == 1,
                                                         f"{r1.status_code} {r2.status_code} entries={n} {r2.text[:160]}"))

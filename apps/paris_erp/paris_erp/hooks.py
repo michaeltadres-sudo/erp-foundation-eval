@@ -1013,6 +1013,7 @@ override_doctype_class['Customize Form'] = 'paris_erp.overrides.PARISCustomizeFo
 override_doctype_class["File"] = "paris_erp.file_guard.PARISFile"
 scheduler_events["cron"].setdefault("20 6 * * *", []).append("paris_erp.file_guard.scheduled")
 page_renderer.append("paris_erp.ask.AskPage")                                  # PAI-1 (D-123): "اسأل باريس" /ask
+page_renderer.append("paris_erp.stocktake_page.StocktakePage")                  # STK-PHONE (Michael 19 Dec): the phone counting screen /stocktake
 # PAI-2 (D-126): "اسأل باريس" with the free Gemini API, /ask-ai; the owner alone switches it on (PARIS Settings ask_ai_enabled), logged.
 page_renderer.append("paris_erp.ask_ai.AskAiPage")
 _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
