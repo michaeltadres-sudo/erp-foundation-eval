@@ -315,11 +315,6 @@ def run():
                                                                        sent["url"]))
         check("request_has_no_tool", lambda: ('"tools"' not in sent["body"] and "functionDeclarations" not in sent["body"], ""))
         check("question_phone_not_sent", lambda: (phone not in sent["body"], ""))
-        # review note 1 (19 Dec): a customer's name typed into the question is removed before sending
-        reply["text"] = "تمام."
-        as_user(OWNER, lambda: AI.ask(question=f"العميلة TEST PAI2 Mona Adel {TAG} اشترت كام؟"))
-        body_n = calls[-1]["body"] if calls else ""
-        check("customer_name_typed_in_question_not_sent", lambda: (f"Mona Adel {TAG}" not in body_n and "[اسم]" in body_n, ""))
         check("customer_name_and_phone_not_sent", lambda: ("Mona Adel" not in sent["body"] and phone not in sent["body"], ""))
 
         def no_site_names():
@@ -346,6 +341,13 @@ def run():
         check("log_is_owner_sensitivity_without_key_or_phone", lambda: (bool(last) and last[0].sensitivity == "owner" and KEY not in (last[0].details or "")
                                                                          and phone not in (last[0].details or "") and reply["text"] in (last[0].details or ""),
                                                                          last[0].sensitivity if last else "no row"))
+
+        # review note 1 (19 Dec): a customer's name typed into the question is removed before sending
+        # (asked after the log checks above, so the one-question log count stays as it was)
+        reply["text"] = "تمام."
+        as_user(OWNER, lambda: AI.ask(question=f"العميلة TEST PAI2 Mona Adel {TAG} اشترت كام؟"))
+        body_n = calls[-1]["body"] if calls else ""
+        check("customer_name_typed_in_question_not_sent", lambda: (f"Mona Adel {TAG}" not in body_n and "[اسم]" in body_n, ""))
 
         # ---------------------------------------------------------------- an invented number -> refused, the ready answer shown
         reply["text"] = "المبيعات هتزيد 9731 قطعة الأسبوع الجاي."
