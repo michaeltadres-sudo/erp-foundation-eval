@@ -1023,3 +1023,7 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 # to Administrator and a non-accountant System Manager once an owner is designated. No import of the add-on; with it absent nothing changes.
 before_request.append("paris_erp.whatsapp_guard.before_request")
 auth_hooks.append("paris_erp.whatsapp_guard.after_auth")
+# F36 (D-089) stays LAST in before_request: move it behind the guard lines appended above.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

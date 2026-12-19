@@ -80,3 +80,11 @@ def test_guard_functions_exist():
     tree = ast.parse((PKG / "whatsapp_guard.py").read_text())
     names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
     assert {"refuse_request", "before_request", "after_auth"} <= names
+
+
+def test_f36_screen_guard_stays_last_after_the_wa1_lines():
+    """CI 50471762417: f36 hook_before_request_last failed because the WA-1 lines were appended after F36's move-to-last block."""
+    src = (PKG / "hooks.py").read_text()
+    wa = src.rindex('before_request.append("paris_erp.whatsapp_guard.before_request")')
+    last = src.rindex('    before_request.append("paris_erp.role_screens.before_request")')
+    assert last > wa
