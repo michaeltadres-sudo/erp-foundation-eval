@@ -2289,3 +2289,29 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## WP6E (18 Dec 2026): T01, T02, X01 closed early on test copies, branch paris-f-wp6
+
+Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 does not redo these three.**
+
+**Done**
+- Tests first (1490df9), then code (9a73b95): Jinja Email / Address Template and Terms and Conditions are owner-only code; Notification preview is owner-only
+  on every route; Stock Ledger / Stock Balance closed to Administrator and non-owner System Managers once an owner is designated.
+- Local: tests/paris/test_*.py 2581 passed, 1 skipped; ruff clean on the changed files.
+- review11_attacks.py and review13_attacks.py unchanged (acceptance tests).
+- CI on 2a2aa4c: paris-erp 50375619739 and paris-pos-api 50375624012 green; paris-features 50375615030 unit green, paris_wp6e 71/71 PASS but the suite
+  counted 3 tracebacks: its own HTTP check details printed 403 bodies that carry the server's traceback. Fixed in the suite only (status and refusal
+  code printed, never the body) and three harmless-Jinja (`{{ 1 + 1 }}`) HTTP checks added, since ERPNext itself already refuses frappe.db.sql in Terms.
+- CI on the fix: paris-features 50384222094 unit green, runtime green: **paris_wp6e 73/73 PASS, tracebacks=0**; every other suite PASS (h2 included).
+
+**Left**
+- paris-audit 50375627838 (on 2a2aa4c): static green; **review11 T01, T02 and review13 X01 now PASS**. The other failures are the base set of
+  50291331730 (RB13a, RB_REC, RB6b, RC_B01, RD00) plus six PoC controls that the fix flips on purpose: poc_expect RA15_{audit,enforce}_admin_
+  {2d item prices, 4c stock balance, 4d stock ledger} expected PROVEN ("Administrator still reads"); with an owner designated (the PoC designates
+  one) T02 closes those reports to Administrator (D-036). poc_expect.json updated to NOT-PROVEN with the D-072 reason (the PoC itself untouched).
+- paris-audit 50423985492 on 65351b7: static green; integration failures = RB13a, RB_REC, RB6b, RC_B01, RD00 only (the base set of 50291331730
+  without T01 / T02 / X01); poc_expect all as expected. Next: the independent review (lead Claude), then merge (lead).
+
+**Not tested**
+- The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
+
