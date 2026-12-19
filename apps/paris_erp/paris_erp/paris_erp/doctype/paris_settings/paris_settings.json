@@ -15,6 +15,7 @@
   "mutual_approval_window_days",
   "discount_floor_cost_percent",
   "reconcile_ai_extraction",
+  "ask_ai_enabled",
   "bank_rec_date_window_days",
   "bank_rec_fee_tolerance",
   "owner_account",
@@ -325,6 +326,14 @@
    "fieldname": "reconcile_ai_extraction",
    "fieldtype": "Check",
    "label": "Read photo and scanned statements with AI",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "PAI-2 (D-126): off by default. When on, a question asked on /ask-ai is answered by Google's free Gemini API from the program's own totals only (never a name, a phone, a cost or a document); every number of the answer must be one of those totals, else the ready answer is shown. The site config needs paris_gemini_api_key (paris_gemini_model optional). Switched on by the owner only; logged.",
+   "fieldname": "ask_ai_enabled",
+   "fieldtype": "Check",
+   "label": "Ask PARIS: AI answers (free Gemini)",
    "permlevel": 1
   },
   {
@@ -1347,7 +1356,7 @@
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-18 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

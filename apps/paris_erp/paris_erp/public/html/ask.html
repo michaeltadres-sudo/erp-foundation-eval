@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<meta name="robots" content="noindex">
+<title>PARIS - اسأل باريس</title>
+<!-- PAI-1 (D-123) "اسأل باريس": fixed questions, no free text, no AI. This page holds no figure: it calls three GET methods
+     (paris_erp.ask.questions, paris_erp.ask.branches, paris_erp.ask.answer) and writes their answers as text only (docs/JULES_TASK_01.md). -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
+header{position:sticky;top:0;background:#0b3d91;color:#fff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;z-index:2}
+header h1{font-size:19px;margin:0}
+main{padding:10px;max-width:560px;margin:0 auto}
+button{font:inherit;cursor:pointer}
+.q{display:block;width:100%;min-height:56px;text-align:right;background:#fff;color:#111;border:0;border-radius:14px;padding:14px 16px;margin-bottom:10px;
+   font-size:18px;font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.q:active{background:#e8eefb}
+.back{min-height:44px;min-width:44px;background:#fff;color:#0b3d91;border:0;border-radius:10px;padding:8px 14px;font-weight:700}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h2{font-size:19px;margin:0 0 10px}
+.text{font-size:18px;line-height:1.7;margin:0 0 12px}
+.fig{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #eee;padding:9px 0;font-size:16px}
+.fig .v{font-weight:800;white-space:nowrap;direction:ltr;unicode-bidi:isolate}
+.when{font-size:14px;color:#555;margin-top:10px}
+.open{display:block;width:100%;min-height:48px;margin-top:12px;background:#0b3d91;color:#fff;border:0;border-radius:12px;font-weight:700;font-size:17px}
+.msg{text-align:center;padding:30px 10px;color:#555}
+.err{text-align:center;padding:20px 10px;color:#b3261e;font-weight:700}
+.sub{font-size:15px;color:#555;margin:4px 0 12px}
+</style>
+</head>
+<body>
+<header><h1 id="head">اسأل باريس</h1><button class="back" id="back" type="button" hidden>رجوع</button></header>
+<main id="main"><div class="msg">بيحمّل...</div></main>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var M = "/api/method/paris_erp.ask.";
+  var main = document.getElementById("main");
+  var back = document.getElementById("back");
+  var head = document.getElementById("head");
+  var branchList = null;
+  var stack = [];
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function clear() { while (main.firstChild) { main.removeChild(main.firstChild); } }
+  function show(nodes, title, canGoBack) {
+    clear();
+    head.textContent = title || "اسأل باريس";
+    nodes.forEach(function (n) { main.appendChild(n); });
+    back.hidden = !canGoBack;
+    window.scrollTo(0, 0);
+  }
+  function failed(status) {
+    return el("div", "err", status === 403 ? "مش مسموح لك تشوف ده" : "حصلت مشكلة، جرّب تاني");
+  }
+  function get(method, params) {
+    var q = params ? "?" + new URLSearchParams(params).toString() : "";
+    return fetch(M + method + q, {method: "GET", credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}})
+      .then(function (r) {
+        if (!r.ok) { var e = new Error("http"); e.status = r.status; throw e; }
+        return r.json();
+      })
+      .then(function (j) { return j && j.message; });
+  }
+  function goBack() {
+    stack.pop();
+    var prev = stack.pop();
+    if (prev) { prev(); } else { home(); }
+  }
+  back.addEventListener("click", goBack);
+
+  function home() {
+    stack = [home];
+    show([el("div", "msg", "بيحمّل...")], "اسأل باريس", false);
+    get("questions").then(function (qs) {
+      if (!Array.isArray(qs) || !qs.length) { show([el("div", "msg", "مفيش أسئلة متاحة دلوقتي")], "اسأل باريس", false); return; }
+      var nodes = qs.map(function (q) {
+        var b = el("button", "q", q.title);
+        b.type = "button";
+        b.addEventListener("click", function () { pick(q); });
+        return b;
+      });
+      var ai = el("button", "open", "اسأل بالكلام (تجريبي)");
+      ai.type = "button";
+      ai.addEventListener("click", function () { window.location.assign("/ask-ai"); });
+      nodes.push(ai);
+      show(nodes, "اسأل باريس", false);
+    }).catch(function (e) { show([failed(e.status)], "اسأل باريس", false); });
+  }
+
+  function branches() {
+    if (branchList) { return Promise.resolve(branchList); }
+    return get("branches").then(function (b) { branchList = Array.isArray(b) ? b : []; return branchList; });
+  }
+
+  function pick(q) {
+    if (!q.needs_branch) { ask(q, null); return; }
+    var view = function () {
+      stack.push(view);
+      show([el("div", "msg", "بيحمّل...")], q.title, true);
+      branches().then(function (list) {
+        if (list.length <= 1) { stack.pop(); ask(q, list.length ? list[0].name : null); return; }
+        var nodes = [el("div", "sub", "اختار الفرع")];
+        list.forEach(function (br) {
+          var b = el("button", "q", br.label);
+          b.type = "button";
+          b.addEventListener("click", function () { ask(q, br.name); });
+          nodes.push(b);
+        });
+        show(nodes, q.title, true);
+      }).catch(function (e) { show([failed(e.status)], q.title, true); });
+    };
+    view();
+  }
+
+  function ask(q, branch) {
+    var view = function () {
+      stack.push(view);
+      show([el("div", "msg", "بيحمّل...")], q.title, true);
+      var p = {question_id: q.id};
+      if (branch) { p.branch = branch; }
+      get("answer", p).then(function (a) {
+        var card = el("div", "card");
+        card.appendChild(el("h2", null, a.title));
+        card.appendChild(el("p", "text", a.text));
+        (a.figures || []).forEach(function (f) {
+          var row = el("div", "fig");
+          row.appendChild(el("span", null, f.label));
+          row.appendChild(el("span", "v", f.value));
+          card.appendChild(row);
+        });
+        card.appendChild(el("div", "when", "آخر تحديث: " + a.as_of));
+        var link = typeof a.link === "string" ? a.link : "";
+        if (link.charAt(0) === "/" && link.charAt(1) !== "/" && link.indexOf("\\") < 0) {
+          var o = el("button", "open", "افتح التقرير");
+          o.type = "button";
+          o.addEventListener("click", function () { window.location.assign(link); });
+          card.appendChild(o);
+        }
+        show([card], q.title, true);
+      }).catch(function (e) { show([failed(e.status)], q.title, true); });
+    };
+    view();
+  }
+
+  home();
+})();
+</script>
+</body>
+</html>

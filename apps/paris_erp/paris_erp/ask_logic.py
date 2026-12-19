@@ -1,0 +1,416 @@
+"""PAI-1 "اسأل باريس" stage 1 (D-123): the Arabic answers, built from templates. Pure Python (no Frappe), tested in tests/paris/test_ask_logic.py.
+
+Every answer is {"text", "figures": [{"label", "value"}]}. The numbers in the text are the very strings of the figures (format_money / format_count),
+so a figure and the sentence can never disagree, and stage 2 (PAI-2) can check a model's sentence against the figures. No answer carries a
+person's name except the customer names of the overdue list (the owner's own collection list); an anomaly never names who did it. A cost
+figure (margin, purchase value) appears only when the feature itself returned it to this viewer."""
+
+CURRENCY = "ج.م"
+TOP = 3                     # how many lines an answer lists by name (the rest is counted)
+
+# (id, Arabic title, needs_branch, link): the fixed list of questions. needs_branch: the page offers the branch picker.
+QUESTIONS = (
+    ("sales_today", "مبيعات النهارده", True, "/app/paris-daily-report"),
+    ("reorder", "النواقص واقتراحات الشراء", True, None),
+    ("overdue", "العملاء المتأخرين في الدفع", True, None),
+    ("branch_rank", "ترتيب الفروع الشهر ده", True, "/app/paris-branch-rank"),
+    ("dead_stock", "البضاعة الراكدة", True, None),
+    ("cashflow", "توقع الكاش ٣٠ يوم", False, "/paris-cashflow"),
+    ("anomalies", "الحاجات الغريبة (آخر ٧ أيام)", True, None),
+    ("approvals", "الموافقات المستنية", True, "/app/paris-approvals"),
+    ("margin", "هامش الربح الأسبوع ده", True, None),
+    ("sales_compare", "مقارنة المبيعات بالفترة اللي فاتت", True, "/app/paris-daily-report"),     # Michael, 18 Dec 2026
+    ("where_now", "إحنا فين دلوقتي؟", True, None),                                            # Michael, 19 Dec 2026
+)
+IDS = tuple(q[0] for q in QUESTIONS)
+# keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
+COST_WORDS = ("cost", "fifo", "margin", "purchase", "valuation")
+
+
+def question(qid):
+    for q in QUESTIONS:
+        if q[0] == qid:
+            return {"id": q[0], "title": q[1], "needs_branch": q[2], "link": q[3]}
+    raise ValueError("unknown question")
+
+
+def _num(x):
+    try:
+        v = float(x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if v != v else v          # NaN -> 0
+
+
+def format_money(x):
+    v = round(_num(x), 2)
+    if v == int(v):
+        s = f"{abs(int(v)):,}"
+    else:
+        s = f"{abs(v):,.2f}"
+    return f"{'-' if v < 0 else ''}{s} {CURRENCY}"
+
+
+def format_count(x):
+    return f"{int(round(_num(x))):,}"
+
+
+def format_pct(x):
+    v = round(_num(x), 1)
+    return f"{v:g}%"
+
+
+def _fig(label, value):
+    return {"label": str(label), "value": str(value)}
+
+
+def _label(branch, labels):
+    return (labels or {}).get(branch) or branch or "-"
+
+
+def _answer(text, figures):
+    return {"text": text, "figures": figures}
+
+
+# ---------------------------------------------------------------- one builder per question
+def sales_today(reports, labels=None):
+    """reports: the daily report's per-branch reports ({"branch", "sales": {"count", "net_total", ...}})."""
+    if not reports:
+        return _answer("مفيش فروع تقدر تشوف مبيعاتها.", [])
+    figs, total, count = [], 0.0, 0
+    for r in reports:
+        s = r.get("sales") or {}
+        total += _num(s.get("net_total"))
+        count += int(_num(s.get("count")))
+        figs.append(_fig(_label(r.get("branch"), labels), format_money(s.get("net_total"))))
+    t, c = format_money(total), format_count(count)
+    if len(reports) > 1:
+        figs.insert(0, _fig("الإجمالي", t))
+        figs.append(_fig("عدد الفروع", format_count(len(reports))))
+        text = f"صافي مبيعات النهارده في {format_count(len(reports))} فروع {t} من {c} فاتورة."
+    else:
+        text = f"صافي مبيعات النهارده في {_label(reports[0].get('branch'), labels)} {t} من {c} فاتورة."
+    figs.append(_fig("عدد الفواتير", c))
+    return _answer(text, figs)
+
+
+def reorder_chain(suppliers):
+    """auto_po chain view: suppliers [{supplier, lines, qty, at_reorder_point, amount (cost readers only)}]."""
+    rows = [s for s in (suppliers or []) if _num(s.get("qty")) > 0]
+    if not rows:
+        return _answer("مفيش اقتراحات شراء دلوقتي.", [])
+    qty = sum(_num(s.get("qty")) for s in rows)
+    lines = sum(int(_num(s.get("lines"))) for s in rows)
+    figs = [_fig("عدد الموردين", format_count(len(rows))), _fig("عدد الأصناف", format_count(lines)), _fig("إجمالي القطع المقترحة", format_count(qty))]
+    text = f"فيه {format_count(lines)} صنف محتاجين طلب شراء من {format_count(len(rows))} مورد، بإجمالي {format_count(qty)} قطعة."
+    if all("amount" in s for s in rows):
+        amt = format_money(sum(_num(s.get("amount")) for s in rows))
+        figs.append(_fig("القيمة التقريبية", amt))
+        text += f" القيمة التقريبية {amt}."
+    for s in sorted(rows, key=lambda s: -_num(s.get("qty")))[:TOP]:
+        figs.append(_fig(s.get("supplier") or "-", f"{format_count(s.get('qty'))} قطعة"))
+    return _answer(text, figs)
+
+
+def reorder_branches(rows, labels=None):
+    """auto_po branch view: branch_rows [{item_code, branch, need, ...}] (no cost)."""
+    need = [r for r in (rows or []) if _num(r.get("need")) > 0]
+    if not need:
+        return _answer("مفيش نواقص محتاجة طلب دلوقتي.", [])
+    qty = sum(_num(r.get("need")) for r in need)
+    figs = [_fig("عدد الأصناف الناقصة", format_count(len(need))), _fig("القطع المطلوبة", format_count(qty))]
+    per = {}
+    for r in need:
+        per[r.get("branch")] = per.get(r.get("branch"), 0) + _num(r.get("need"))
+    for b, q in sorted(per.items(), key=lambda x: -x[1]):
+        figs.append(_fig(_label(b, labels), f"{format_count(q)} قطعة"))
+    text = f"فيه {format_count(len(need))} صنف ناقص محتاجين {format_count(qty)} قطعة."
+    return _answer(text, figs)
+
+
+def overdue(rows):
+    """overdue list rows [{customer_name, overdue_amount, max_days_overdue, ...}]."""
+    rows = [r for r in (rows or []) if _num(r.get("overdue_amount")) > 0]
+    if not rows:
+        return _answer("مفيش عملاء متأخرين في الدفع.", [])
+    total = format_money(sum(_num(r.get("overdue_amount")) for r in rows))
+    n = format_count(len(rows))
+    oldest = format_count(max(_num(r.get("max_days_overdue")) for r in rows))
+    figs = [_fig("عدد العملاء", n), _fig("إجمالي المتأخر", total), _fig("أقدم تأخير (يوم)", oldest)]
+    for r in sorted(rows, key=lambda r: -_num(r.get("overdue_amount")))[:TOP]:
+        figs.append(_fig(r.get("customer_name") or r.get("customer") or "-", format_money(r.get("overdue_amount"))))
+    text = f"فيه {n} عميل متأخرين في الدفع بإجمالي {total}، وأقدم تأخير {oldest} يوم."
+    return _answer(text, figs)
+
+
+def branch_rank(rows, labels=None, chain=True):
+    """branch ranking rows [{branch, position, n, summary}] (a manager: his own rows only)."""
+    rows = sorted(rows or [], key=lambda r: (int(_num(r.get("position"))), str(r.get("branch"))))
+    if not rows:
+        return _answer("مفيش ترتيب للفروع لسه الشهر ده.", [])
+    n = format_count(rows[0].get("n") or len(rows))
+    figs = [_fig(_label(r.get("branch"), labels), f"المركز {format_count(r.get('position'))} من {n}") for r in rows]
+    if chain and len(rows) > 1:
+        text = f"الأول الشهر ده {_label(rows[0].get('branch'), labels)}، والأخير {_label(rows[-1].get('branch'), labels)}، من {n} فروع."
+    else:
+        r = rows[0]
+        text = f"{_label(r.get('branch'), labels)} في المركز {format_count(r.get('position'))} من {n} فروع."
+    return _answer(text, figs)
+
+
+def dead_stock(rows, labels=None):
+    """dead stock rows [{branch, qty, reason, fifo_value (cost readers only)}]."""
+    rows = rows or []
+    if not rows:
+        return _answer("مفيش بضاعة راكدة دلوقتي.", [])
+    qty = sum(_num(r.get("qty")) for r in rows)
+    figs = [_fig("عدد الأصناف", format_count(len(rows))), _fig("إجمالي القطع", format_count(qty))]
+    text = f"فيه {format_count(len(rows))} صنف راكد بإجمالي {format_count(qty)} قطعة."
+    if rows and all("fifo_value" in r for r in rows):
+        v = format_money(sum(_num(r.get("fifo_value")) for r in rows))
+        figs.append(_fig("قيمتها بالتكلفة", v))
+        text += f" قيمتها بالتكلفة {v}."
+    per = {}
+    for r in rows:
+        per[r.get("branch")] = per.get(r.get("branch"), 0) + _num(r.get("qty"))
+    for b, q in sorted(per.items(), key=lambda x: -x[1])[:TOP]:
+        figs.append(_fig(_label(b, labels), f"{format_count(q)} قطعة"))
+    return _answer(text, figs)
+
+
+def cashflow(companies):
+    """cash forecast companies [{company, lowest {date, balance}, end_balance, below, first_below, warning}]."""
+    if not companies:
+        return _answer("مفيش شركات في التوقع.", [])
+    figs, parts = [], []
+    for c in companies:
+        name = c.get("company") or "-"
+        low = c.get("lowest") or {}
+        end = format_money(c.get("end_balance"))
+        lowest = format_money(low.get("balance"))
+        figs.append(_fig(f"{name}: الرصيد بعد ٣٠ يوم", end))
+        figs.append(_fig(f"{name}: أقل رصيد", f"{lowest} يوم {low.get('date') or '-'}"))
+        part = f"{name}: الرصيد المتوقع بعد ٣٠ يوم {end}، وأقل رصيد {lowest} يوم {low.get('date') or '-'}"
+        if c.get("below"):
+            figs.append(_fig(f"{name}: أول يوم تحت الحد الأدنى", c.get("first_below") or "-"))
+            part += f"، وهينزل تحت الحد الأدنى يوم {c.get('first_below') or '-'}"
+        parts.append(part + ".")
+    return _answer(" ".join(parts), figs)
+
+
+def anomalies(rows, labels=None):
+    """anomaly rows [{rule_label, branch, ...}]: counted per kind and branch, never who did it."""
+    rows = rows or []
+    if not rows:
+        return _answer("مفيش حاجات غريبة اتسجلت في آخر أسبوع.", [])
+    per = {}
+    for r in rows:
+        k = r.get("rule_label") or r.get("rule") or "-"
+        per[k] = per.get(k, 0) + 1
+    figs = [_fig("الإجمالي", format_count(len(rows)))] + [_fig(k, format_count(v)) for k, v in sorted(per.items(), key=lambda x: -x[1])]
+    br = {}
+    for r in rows:
+        br[r.get("branch")] = br.get(r.get("branch"), 0) + 1
+    top = max(br.items(), key=lambda x: (x[1], str(x[0])))
+    figs.append(_fig(f"في {_label(top[0], labels)}", format_count(top[1])))
+    text = f"اتسجل {format_count(len(rows))} حاجة غريبة في آخر أسبوع، أكترها في {_label(top[0], labels)} ({format_count(top[1])})."
+    return _answer(text, figs)
+
+
+def approvals(items):
+    """approvals inbox items [{label, amount, age_hours, ...}]."""
+    items = items or []
+    if not items:
+        return _answer("مفيش موافقات مستنياك.", [])
+    per = {}
+    for i in items:
+        k = i.get("label") or i.get("source") or "-"
+        per[k] = per.get(k, 0) + 1
+    oldest = format_count(max(_num(i.get("age_hours")) for i in items))
+    figs = [_fig("الإجمالي", format_count(len(items))), _fig("أقدم طلب (ساعة)", oldest)]
+    figs += [_fig(k, format_count(v)) for k, v in sorted(per.items(), key=lambda x: -x[1])]
+    text = f"فيه {format_count(len(items))} موافقة مستنية، أقدمها من {oldest} ساعة."
+    return _answer(text, figs)
+
+
+def margin(rep):
+    """the gross margin report {totals {sales, margin, margin_pct}, prev_totals, flagged}."""
+    t = (rep or {}).get("totals") or {}
+    if not _num(t.get("sales")):
+        return _answer("مفيش مبيعات الأسبوع ده لسه عشان نحسب الهامش.", [])
+    sales, mg, pct = format_money(t.get("sales")), format_money(t.get("margin")), format_pct(t.get("margin_pct"))
+    figs = [_fig("المبيعات", sales), _fig("هامش الربح", mg), _fig("نسبة الهامش", pct)]
+    text = f"مبيعات الأسبوع ده {sales} وهامش الربح {mg} يعني {pct}."
+    p = (rep or {}).get("prev_totals") or {}
+    if _num(p.get("sales")):
+        pp = format_pct(p.get("margin_pct"))
+        figs.append(_fig("نسبة الهامش الأسبوع اللي فات", pp))
+        text += f" الأسبوع اللي فات كانت {pp}."
+    flagged = (rep or {}).get("flagged") or []
+    if flagged:
+        figs.append(_fig("أصناف محتاجة مراجعة", format_count(len(flagged))))
+        text += f" فيه {format_count(len(flagged))} صنف محتاجين مراجعة."
+    return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- the tenth question (Michael, 18 Dec 2026): net sales against the period before
+WEEK_START = 5          # Saturday (Monday = 0): the week of the shops
+PERIODS = (             # key, now, the same days before (figure label), the period before (sentence), short word (branch line)
+    ("day", "النهارده", "امبارح", "امبارح", "النهارده"),
+    ("wday", "", "نفس اليوم الأسبوع اللي فات", "نفس اليوم الأسبوع اللي فات", "نفس اليوم"),     # Michael 19 Dec: no figure of its own for today
+    ("week", "الأسبوع ده", "نفس الأيام من الأسبوع اللي فات", "لنفس الأيام من الأسبوع اللي فات", "الأسبوع"),
+    ("month", "الشهر ده", "نفس الأيام من الشهر اللي فات", "لنفس الأيام من الشهر اللي فات", "الشهر"),
+    ("year", "السنة دي", "نفس الأيام من السنة اللي فاتت", "لنفس الأيام من السنة اللي فاتت", "السنة"),
+)
+
+
+def _back_months(d, n):
+    import calendar
+    import datetime
+
+    y, m = d.year, d.month - n
+    while m < 1:
+        m += 12
+        y -= 1
+    return datetime.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def compare_periods(today):
+    """[{key, now, prev_label, prev_words, short, cur: (start, end), prev: (start, end)}]: so far in this day / week (from Saturday) / month /
+    year, against the same number of days of the one before (cut at the end of a shorter month, 28 February for a leap day)."""
+    import datetime
+
+    one = datetime.timedelta(days=1)
+    ws = today - datetime.timedelta(days=(today.weekday() - WEEK_START) % 7)
+    m1 = today.replace(day=1)
+    pm1 = _back_months(m1, 1)
+    pm_end = _back_months(today, 1)
+    y1 = today.replace(month=1, day=1)
+    py_end = today.replace(year=today.year - 1, day=28) if (today.month, today.day) == (2, 29) else today.replace(year=today.year - 1)
+    spans = {"day": ((today, today), (today - one, today - one)), "wday": ((today, today), (today - 7 * one, today - 7 * one)), "week": ((ws, today), (ws - 7 * one, today - 7 * one)),
+             "month": ((m1, today), (pm1, pm_end if pm_end.month == pm1.month else pm1)),
+             "year": ((y1, today), (y1.replace(year=y1.year - 1), py_end))}
+    return [{"key": k, "now": now, "prev_label": pl, "prev_words": pw, "short": sh, "cur": spans[k][0], "prev": spans[k][1]}
+            for k, now, pl, pw, sh in PERIODS]
+
+
+def change_text(cur, prev):
+    cur, prev = _num(cur), _num(prev)
+    if not prev:
+        return "جديد" if cur else "-"
+    pct = (cur - prev) / abs(prev) * 100
+    return f"{'+' if pct >= 0 else '-'}{format_pct(abs(pct))}"
+
+
+def sales_compare(totals, per_branch=None, labels=None):
+    """totals {key: (current, before)} net sales; per_branch {branch: {key: (current, before)}}: a line per branch when there are two or more."""
+    figs, parts = [], []
+    for k, now, pl, pw, _sh in PERIODS:
+        cur, prev = (totals or {}).get(k) or (0, 0)
+        c, p, ch = format_money(cur), format_money(prev), change_text(cur, prev)
+        if not now:          # today against the same weekday last week: today's own figure is already there
+            figs += [_fig(pl, p), _fig(f"التغيير عن {pw}", ch)]
+            parts.append(f"وقدام {p} {pw}" + (f" ({ch})" if ch != "-" else "") + ".")
+            continue
+        figs += [_fig(now, c), _fig(pl, p), _fig(f"التغيير عن {pw.replace('لنفس الأيام من ', '')}", ch)]
+        parts.append(f"{now} {c} مقابل {p} {pw}" + (f" ({ch})" if ch != "-" else "") + ".")
+    branches = per_branch or {}
+    if len(branches) > 1:
+        for b in sorted(branches, key=lambda b: _label(b, labels)):
+            v = branches[b] or {}
+            figs.append(_fig(_label(b, labels), " · ".join(f"{sh} {change_text(*(v.get(k) or (0, 0)))}" for k, _n, _pl, _pw, sh in PERIODS)))
+    return _answer(" ".join(parts), figs)
+
+
+# ---------------------------------------------------------------- "إحنا فين دلوقتي؟" (Michael, 19 Dec 2026): the overall picture
+STATUS_WORDS = {"good": "كويس", "watch": "محتاج متابعة", "problem": "فيه مشكلة"}
+DROP_PROBLEM = -20.0         # sales this week down by 20% or more against the same days last week: a problem
+ANOMALY_PROBLEM = 3          # three or more odd events in the last 7 days: a problem
+MONEY = (("sales", "المبيعات (الشهر ده)"), ("purchases", "المشتريات (الشهر ده)"), ("profit", "المكسب أو الخسارة (الشهر ده)"),
+         ("cash", "الفلوس اللي معانا (خزن وبنوك)"), ("receivable", "لينا عند العملاء"), ("payable", "علينا للموردين"),
+         ("stock", "البضاعة اللي عندنا (بالتكلفة)"))
+
+
+def branch_status(b):
+    """(good | watch | problem, [reasons]) from what is known of one branch: week (sales now, same days last week), shortages, dead (stock),
+    anomalies (7 days), approvals (waiting), overdue (customers). A missing part counts for nothing."""
+    b = b or {}
+    reasons, level = [], 0
+    week = b.get("week")
+    if week and _num(week[1]):
+        pct = (_num(week[0]) - _num(week[1])) / abs(_num(week[1])) * 100
+        if pct < 0:
+            reasons.append(f"المبيعات {change_text(*week)} عن نفس الأيام الأسبوع اللي فات")
+            level = max(level, 2 if pct <= DROP_PROBLEM else 1)
+    for key, words, problem_at in (("anomalies", "حاجة غريبة", ANOMALY_PROBLEM), ("shortages", "صنف ناقص", None), ("overdue", "عميل متأخر في الدفع", None),
+                                   ("approvals", "موافقة مستنية", None), ("dead", "صنف راكد", None)):
+        n = int(_num(b.get(key)))
+        if n > 0:
+            reasons.append(f"{format_count(n)} {words}")
+            level = max(level, 2 if problem_at and n >= problem_at else 1)
+    return ("good", "watch", "problem")[level], reasons
+
+
+def where_now(branches, money=None, labels=None):
+    """branches {branch: parts for branch_status}; money {sales, purchases, profit, cash, receivable, payable, stock} (None = not shown to
+    this person; a None value = not available in the program). Every number of the sentence is one of the figures."""
+    figs, counts = [], {"good": 0, "watch": 0, "problem": 0}
+    lines = []
+    for br in sorted(branches or {}, key=lambda x: _label(x, labels)):
+        st, reasons = branch_status(branches[br])
+        counts[st] += 1
+        lines.append(_fig(_label(br, labels), STATUS_WORDS[st] + (": " + "، ".join(reasons) if reasons else "")))
+    n = len(lines)
+    figs += [_fig("عدد الفروع", format_count(n)), _fig("فروع كويسة", format_count(counts["good"])), _fig("فروع محتاجة متابعة", format_count(counts["watch"])),
+             _fig("فروع فيها مشكلة", format_count(counts["problem"]))] + lines
+    text = (f"عندك {format_count(n)} فروع: {format_count(counts['good'])} كويسين، {format_count(counts['watch'])} محتاجين متابعة، "
+            f"و{format_count(counts['problem'])} فيهم مشكلة.") if n else "مفيش فروع تقدر تشوفها."
+    if money is None:
+        return _answer(text + " الأرقام المالية (المكسب والفلوس والديون والبضاعة) لصاحب الشغل بس.", figs)
+    shown = {}
+    for key, label in MONEY:
+        v = money.get(key)
+        shown[key] = None if v is None else format_money(abs(_num(v)) if key == "profit" else v)
+        figs.append(_fig(label, "مش متاح" if v is None else format_money(v)))
+    parts = []
+    if shown["sales"]:
+        parts.append(f"الشهر ده بعنا بـ{shown['sales']}" + (f" واشترينا بـ{shown['purchases']}" if shown["purchases"] else ""))
+    if shown["profit"] is not None:
+        parts.append(("كسبانين " if _num(money["profit"]) >= 0 else "خسرانين ") + shown["profit"])
+    if shown["cash"]:
+        parts.append(f"معانا {shown['cash']} في الخزن والبنوك")
+    if shown["receivable"] is not None and shown["payable"] is not None:
+        parts.append(f"لينا {shown['receivable']} عند العملاء وعلينا {shown['payable']} للموردين")
+    if shown["stock"]:
+        parts.append(f"وعندنا بضاعة بـ{shown['stock']} بالتكلفة")
+    text += " " + "، ".join(parts) + "." if parts else ""
+    if money.get("cash") is not None and money.get("payable") is not None:
+        if _num(money["payable"]) > _num(money["cash"]):
+            text += " اللي علينا أكتر من اللي معانا، فخلي بالك من مواعيد الدفع."
+        else:
+            text += " الفلوس اللي معانا تغطي اللي علينا للموردين."
+    if money.get("profit") is not None and _num(money["profit"]) < 0:
+        text += " الشهر ده لسه خسران لحد دلوقتي."
+    missing = [label for key, label in MONEY if money.get(key) is None]
+    if missing:
+        text += " مش متاح في البرنامج: " + "، ".join(missing) + "."
+    return _answer(text, figs)
+
+
+def numbers_in(text):
+    """The numeric tokens of a sentence (digits with , and .), for the check that each one is a figure's."""
+    out, cur = [], ""
+    for ch in str(text) + " ":
+        if ch.isdigit() or (cur and ch in ",." and cur[-1].isdigit()):
+            cur += ch
+        else:
+            if cur:
+                out.append(cur.rstrip(",."))
+            cur = ""
+    return out
+
+
+def text_matches_figures(ans):
+    """True when every number in the text appears in a figure's value (or label). Stage 2 will check a model's sentence the same way."""
+    blob = " ".join(f"{f['label']} {f['value']}" for f in ans.get("figures") or [])
+    return all(n in blob for n in numbers_in(ans.get("text")))
