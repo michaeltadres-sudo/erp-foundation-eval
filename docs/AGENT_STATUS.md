@@ -2189,8 +2189,11 @@ Done (tests first 2072068 + cbfc883, code d3c0a5b): `ask_ai.py`, `ask_ai_logic.p
 `ask_ai_enabled` (off, permission level 1, owner-only to switch on), hooks (page + settings validate / on_update), one button on /ask.
 Key and model only in the site config (`paris_gemini_api_key`, `paris_gemini_model`). Local: pure suite 2609 passed / 1 skipped, audit_static all
 PASS, ruff clean. Old tests: none changed.
-Left: CI (paris-features with suite paris_pai2, paris-erp, paris-pos-api), independent review (D-093), then a real key on the lab site by Michael
-(Google AI Studio, free) to try it by hand.
+Voice (Michael 18 Dec): b652248 test, 4436e4e code: a mic button on /ask-ai, the phone's own speech recognition (webkitSpeechRecognition, ar-EG)
+fills the question box; nothing sent until he presses اسأل; no audio recorded or uploaded; Permissions-Policy microphone=(self). Free.
+93be7bb: the owner's switch-on needs his step-up code when enforcing (CI showed it); runtime check refused without, allowed with (f17 pattern).
+CI on 9d4b76f: paris-features 50417792636 green: pai2 56/56, pai1 105/105; paris-erp 50404056951 and paris-pos-api 50404059865 green (on d3c0a5b).
+Left: independent review (D-093), then a real key on the lab site by Michael (Google AI Studio, free) to try it by hand.
 Not tested: a real Gemini call, a real phone, answers in real Arabic from a real model, a daily cap per person (none yet).
 
 ## FOCUS DECISION (Michael, 19 Dec 2026 01:25 Cairo, in the Duet chat) — for the lead Claude: please record it in the decision register / handover
