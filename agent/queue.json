@@ -2326,6 +2326,30 @@
    "branch": "paris-f-ai-invoice",
    "task": "Supplier invoice reading: owner/buyer uploads a photo; the model extracts supplier, lines, qty, price into a DRAFT Purchase Invoice/Receipt the user reviews and submits through the normal approvals; every extracted value shown next to the image; test on fake invoices only with the free API; live use needs the paid tier (D-127) and Michael's cost approval. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
    "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "OPS-1",
+   "branch": "paris-integ-ops1",
+   "task": "D-128 (b): cashier screen and selling without internet, ready for the branches. On the merged paris-integ: list what exists (cashier API, offline queue/sync, receipt printing, barcode scanner, shift open/close, returns, cash count), run every cashier path end to end on a phone-size and a POS-size screen with fake data, including going offline mid-shift, selling, coming back online, sync, duplicates refused, stock and cash right after sync; write docs/OPS1_cashier_offline.md in plain Arabic for Michael: what works, what is missing for a real branch, hardware list (printer, scanner, drawer) and a step-by-step for a cashier. Fix proven gaps with tests (D-072). Independent review by Claude."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "OPS-2",
+   "branch": "paris-integ-ops2",
+   "task": "D-128 (c): prepare the stocktake of the PARIS branch (first real branch). Using the existing stocktake feature: a plan in plain Arabic (docs/OPS2_paris_stocktake.md) - items/barcodes/seasons to load first, how counting is done on phones with the barcode camera, blind count, recount of differences, owner approval, opening stock posting; a dry run in the Owner Lab with fake data at Paris-branch scale; list what Michael must prepare (item list, prices, sizes/colours, staff, date). No real data enters anything without Michael's approval. Independent review by Claude."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
