@@ -1,0 +1,8 @@
+chatwoot_trial (TEST lab only) - Chatwoot Community v4.21.0-ce
+Start:   cd /home/claude/lab/chatwoot_trial && docker compose -p chatwoot_trial -f docker-compose.trial.yaml start
+         (first time ever: ... up -d ; db was prepared with: run --rm rails bundle exec rails db:chatwoot_prepare)
+Open:    http://127.0.0.1:3300  (login test.admin@example.test, password in scripts/seed_test.rb)
+Re-test: bash scripts/api_checks.sh   (writes check_log.txt; webhook + AI checks were run by hand, see check_log.txt)
+Stop:    docker compose -p chatwoot_trial -f docker-compose.trial.yaml stop   (volumes kept)
+Wipe:    docker compose -p chatwoot_trial -f docker-compose.trial.yaml down -v   (deletes TEST data)
+Files:   docker-compose.trial.yaml, .env (TEST secrets, chmod 600), seed.json (TEST tokens), scripts/, stats_snapshot.txt, src/ (v4.21.0 source, shallow clone)
