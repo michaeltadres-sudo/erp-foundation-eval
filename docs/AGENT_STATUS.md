@@ -2198,7 +2198,11 @@ Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 doe
 - CI on the fix: paris-features 50384222094 unit green, runtime green: **paris_wp6e 73/73 PASS, tracebacks=0**; every other suite PASS (h2 included).
 
 **Left**
-- paris-audit 50375627838 (static green; integration running: review11 T01/T02, review13 X01) and the independent review (lead Claude), then merge (lead).
+- paris-audit 50375627838 (on 2a2aa4c): static green; **review11 T01, T02 and review13 X01 now PASS**. The other failures are the base set of
+  50291331730 (RB13a, RB_REC, RB6b, RC_B01, RD00) plus six PoC controls that the fix flips on purpose: poc_expect RA15_{audit,enforce}_admin_
+  {2d item prices, 4c stock balance, 4d stock ledger} expected PROVEN ("Administrator still reads"); with an owner designated (the PoC designates
+  one) T02 closes those reports to Administrator (D-036). poc_expect.json updated to NOT-PROVEN with the D-072 reason (the PoC itself untouched).
+  Next: paris-audit again on this head, then the independent review (lead Claude) and merge (lead).
 
 **Not tested**
 - The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
