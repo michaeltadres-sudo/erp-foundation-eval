@@ -21,7 +21,8 @@ def test_fixed_question_list():
     # D-072 reason (18 Dec 2026): Michael added a tenth question, the sales comparison (today / week / month / year against the one before);
     # the nine stay as they were, in the same order.
     assert L.IDS == ("sales_today", "reorder", "overdue", "branch_rank", "dead_stock", "cashflow", "anomalies", "approvals", "margin", "sales_compare",
-                     "where_now")      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
+                     "where_now",      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
+                     "avg_invoice", "cash_today")      # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)
@@ -255,3 +256,104 @@ def test_where_now_branch_count_is_its_own_figure():
     blob = " ".join(f"{f['label']} {f['value']}" for f in a["figures"] if f["label"] != "عدد الفروع")
     assert "7" not in blob                       # without its own figure the 7 of the sentence would be unbacked
     assert L.text_matches_figures(a)
+
+
+# ---------------------------------------------------------------- PAI-3 (D-072: Michael 18-19 Dec adds avg_invoice and cash_today)
+def test_new_questions_listed():
+    a, c = L.question("avg_invoice"), L.question("cash_today")
+    assert a == {"id": "avg_invoice", "title": "متوسط الفاتورة والقطع في الفاتورة", "needs_branch": True, "link": "/app/paris-daily-report"}
+    assert c == {"id": "cash_today", "title": "الخزنة والمصروفات النهارده", "needs_branch": True, "link": None}
+
+
+def test_format_ratio():
+    assert L.format_ratio(2.5) == "2.5"
+    assert L.format_ratio(3) == "3"
+    assert L.format_ratio(1.666) == "1.7"
+    assert L.format_ratio(None) == "0" and L.format_ratio("x") == "0" and L.format_ratio(float("nan")) == "0"
+    assert L.format_ratio(1234.25) == "1,234.2" or L.format_ratio(1234.25) == "1,234.3"
+    assert "%" not in L.format_ratio(2.5)
+
+
+def _rep(branch, count, total, sold):
+    return {"branch": branch, "sales": {"count": count, "total": total, "average": round(total / count, 2) if count else 0.0, "net_total": total},
+            "pieces": {"sold": sold, "per_invoice": round(sold / count, 2) if count else 0.0}}
+
+
+def test_avg_invoice_chain_is_total_over_count_not_average_of_averages():
+    reps = [_rep("WH-A", 3, 900, 9), _rep("WH-B", 1, 500, 1)]
+    a = L.avg_invoice(reps, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["متوسط الفاتورة (كل الفروع)"] == "350 ج.م"            # 1,400 / 4, not (300 + 500) / 2
+    assert figs["قطع في الفاتورة (كل الفروع)"] == "2.5"              # 10 / 4
+    assert figs["عدد الفواتير"] == "4" and figs["عدد القطع"] == "10" and figs["عدد الفروع"] == "2"
+    assert figs["فرع أ: متوسط الفاتورة"] == "300 ج.م" and figs["فرع أ: قطع في الفاتورة"] == "3"
+    assert figs["فرع ب: متوسط الفاتورة"] == "500 ج.م" and figs["فرع ب: قطع في الفاتورة"] == "1"
+    assert "350 ج.م" in a["text"] and "2.5" in a["text"]
+    labels = [f["label"] for f in a["figures"]]
+    assert len(labels) == len(set(labels))
+
+
+def test_avg_invoice_one_branch_and_no_sales():
+    one = L.avg_invoice([_rep("WH-A", 3, 1000, 7)], LABELS)
+    assert _keys(one) and L.text_matches_figures(one)
+    figs = {f["label"]: f["value"] for f in one["figures"]}
+    assert figs["متوسط الفاتورة"] == "333.33 ج.م" and figs["قطع في الفاتورة"] == "2.3" and "فرع أ" in one["text"]
+    assert not [f for f in one["figures"] if f["label"].startswith("فرع")]
+    none = L.avg_invoice([_rep("WH-A", 0, 0, 0)], LABELS)
+    assert _keys(none) and none["figures"] == [] and L.text_matches_figures(none)
+    assert L.avg_invoice([], LABELS)["figures"] == []
+    # a branch without a pieces block (an older report) counts no pieces, never fails
+    old = L.avg_invoice([{"branch": "WH-A", "sales": {"count": 2, "total": 100}}], LABELS)
+    assert {f["label"]: f["value"] for f in old["figures"]}["قطع في الفاتورة"] == "0" and L.text_matches_figures(old)
+
+
+def test_avg_invoice_multi_branch_with_one_empty_branch():
+    a = L.avg_invoice([_rep("WH-A", 2, 300, 4), _rep("WH-B", 0, 0, 0)], LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["متوسط الفاتورة (كل الفروع)"] == "150 ج.م" and figs["فرع ب: متوسط الفاتورة"] == "0 ج.م"
+
+
+def test_cash_today_owner_sees_cash_and_expenses():
+    rows = [{"branch": "WH-A", "cash": 12500, "spent": 300, "spent_count": 2, "pending": 1},
+            {"branch": "WH-B", "cash": -40.5, "spent": 0, "spent_count": 0, "pending": 0}]
+    a = L.cash_today(rows, LABELS, cash_total=12459.5)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["إجمالي الخزنة دلوقتي"] == "12,459.50 ج.م" and figs["إجمالي مصروفات النهارده"] == "300 ج.م"
+    assert figs["فرع أ: الخزنة دلوقتي"] == "12,500 ج.م" and figs["فرع ب: الخزنة دلوقتي"] == "-40.50 ج.م"
+    assert figs["عدد المصروفات"] == "2" and figs["مصروفات مستنية موافقة"] == "1" and figs["عدد الفروع"] == "2"
+    assert "12,459.50 ج.م" in a["text"] and "300 ج.م" in a["text"]
+    labels = [f["label"] for f in a["figures"]]
+    assert len(labels) == len(set(labels))
+
+
+def test_cash_today_chain_cash_total_is_the_given_one():
+    """Two branches sharing one cash account: the reader gives the total of the distinct accounts (not the sum of the branch lines)."""
+    rows = [{"branch": "WH-A", "cash": 1000, "spent": 0, "spent_count": 0, "pending": 0}, {"branch": "WH-B", "cash": 1000, "spent": 0, "spent_count": 0, "pending": 0}]
+    a = L.cash_today(rows, LABELS, cash_total=1000)
+    assert {f["label"]: f["value"] for f in a["figures"]}["إجمالي الخزنة دلوقتي"] == "1,000 ج.م" and L.text_matches_figures(a)
+    b = L.cash_today(rows, LABELS)
+    assert {f["label"]: f["value"] for f in b["figures"]}["إجمالي الخزنة دلوقتي"] == "2,000 ج.م"
+
+
+def test_cash_today_without_cash_never_names_the_treasury_figure():
+    rows = [{"branch": "WH-A", "spent": 250, "spent_count": 1, "pending": 2}]
+    a = L.cash_today(rows, LABELS)
+    assert _keys(a) and L.text_matches_figures(a)
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert not [k for k in figs if "الخزنة" in k]
+    assert figs["مصروفات النهارده"] == "250 ج.م" and figs["مصروفات مستنية موافقة"] == "2"
+    assert "250 ج.م" in a["text"] and "صاحب الشغل" in a["text"]
+    # cash given for one row only (never happens): treated as not shown, nothing leaks
+    mixed = L.cash_today([dict(rows[0], cash=None), {"branch": "WH-B", "spent": 0, "spent_count": 0, "pending": 0}], LABELS)
+    assert not [f for f in mixed["figures"] if "الخزنة" in f["label"]] and L.text_matches_figures(mixed)
+
+
+def test_cash_today_one_branch_owner_and_empty():
+    a = L.cash_today([{"branch": "WH-A", "cash": 800, "spent": 0, "spent_count": 0, "pending": 0}], LABELS)
+    assert _keys(a) and L.text_matches_figures(a) and "فرع أ" in a["text"] and "800 ج.م" in a["text"]
+    figs = {f["label"]: f["value"] for f in a["figures"]}
+    assert figs["الخزنة دلوقتي"] == "800 ج.م" and "مصروفات مستنية موافقة" in figs
+    assert L.cash_today([], LABELS)["figures"] == []

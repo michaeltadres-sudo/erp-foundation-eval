@@ -8,12 +8,19 @@ manager selling in his own open shift (blind) even with a Grant rule, Administra
 figure; an Ask rule refuses with ASK_OWNER; a branch manager granted ASK-VIEW for branch A only sees branch A only (branch B refused, "every
 branch" narrowed to A), and the features' own gates still hold for him (margin, cash forecast); an accountant granted ASK-VIEW still meets the
 daily report's own gate. Bad input: an unknown question, a list or dict as question or branch, a branch that does not exist.
+PAI-3 (D-072: Michael 18-19 Dec adds avg_invoice and cash_today): the average invoice and pieces per invoice of branch A equal an independent read
+of its invoices and their item rows; the branch cash equals an independent GL sum of its own cash accounts and today's expenses an independent
+read of PARIS Branch Expense (one auto-posted and one waiting expense made here); the cash figure is the owner's alone (a granted branch manager
+and a granted accountant get the expenses only, never branch B); an EXP-VIEW Block on branch A refuses the question; a cashier, Guest,
+Administrator and a non-owner System Manager (D-036) are refused; these answers write nothing.
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
 import re
 import secrets
+import struct
 import uuid
+import zlib
 
 import frappe
 from frappe.utils import flt
@@ -164,6 +171,86 @@ def sales_of(profiles, day):
     return DL.sales_block(inv)["net_total"]
 
 
+def avg_of(profiles, day):
+    """PAI-3: an independent read of the day's submitted non-return invoices of these profiles and of their item rows: (count, total, pieces)."""
+    from paris_erp import daily_report_logic as DL
+    if not profiles:
+        return 0, 0.0, 0.0
+    inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles]},
+                         fields=["name", "is_return", "grand_total", "rounded_total"])
+    s = DL.sales_block(inv)
+    names = [i.name for i in inv if not i.is_return]
+    pieces = flt(frappe.db.sql("""select coalesce(sum(qty), 0) from `tabSales Invoice Item` where parenttype = 'Sales Invoice' and parent in %s""",
+                               (tuple(names),))[0][0]) if names else 0.0
+    return s["count"], s["total"], pieces
+
+
+def cash_gl(accounts, day):
+    """PAI-3: an independent GL sum (debit - credit, not cancelled, up to the day) of these accounts."""
+    if not accounts:
+        return 0.0
+    return flt(frappe.db.sql("""select coalesce(sum(debit - credit), 0) from `tabGL Entry` where is_cancelled = 0 and posting_date <= %s
+                                and account in %s""", (day, tuple(accounts)))[0][0])
+
+
+def branch_cash_accounts(branch):
+    return sorted({a for a in frappe.db.sql_list("""select account_for_change_amount from `tabPOS Profile` where warehouse = %s and disabled = 0""",
+                                                  (branch,)) if a})
+
+
+def expenses_of(branch, day):
+    """PAI-3: an independent read of PARIS Branch Expense: (posted amount, posted count, waiting count) of the branch dated that day."""
+    r = frappe.db.sql("""select coalesce(sum(case when status = 'Posted' then amount else 0 end), 0), coalesce(sum(status = 'Posted'), 0),
+                         coalesce(sum(status = 'Pending Approval'), 0) from `tabPARIS Branch Expense` where branch = %s and expense_date = %s""",
+                      (branch, day))[0]
+    return flt(r[0]), int(r[1] or 0), int(r[2] or 0)
+
+
+def png(extra):
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+            + chunk(b"tEXt", b"t\x00" + extra) + chunk(b"IEND", b""))
+
+
+def action_rule(owner_user, user, action, decision, branch=None):
+    def mk():
+        r = frappe.get_doc({"doctype": "PARIS Permission Rule", "user": user, "action": action, "decision": decision, "branch": branch,
+                            "reason": f"TEST PAI3 rule for run {TAG} ({action} {decision})"})
+        r.insert(ignore_permissions=True)
+        return r.name
+    name = as_user(owner_user, mk)
+    frappe.db.commit()
+    return name
+
+
+def make_expenses(OWNER, user, branch, profile):
+    """PAI-3: one expense under the owner's limit (posted at once) and one above it (waiting), recorded by the branch manager with his receipt."""
+    from paris_erp import expenses as X
+    exp_parent = frappe.get_all("Account", filters={"company": COMPANY, "is_group": 1, "root_type": "Expense"}, pluck="name", order_by="lft desc", limit=1)[0]
+    acc = frappe.get_doc({"doctype": "Account", "account_name": f"TEST PAI3 Exp {TAG}", "parent_account": exp_parent, "company": COMPANY, "is_group": 0})
+    acc.insert(ignore_permissions=True)
+
+    def cat():
+        c = frappe.get_doc({"doctype": "PARIS Expense Category", "category_name": f"TEST PAI3 {TAG}", "enabled": 1, "expense_account": acc.name,
+                            "auto_approve_limit": 500, "monthly_auto_cap": 0, "change_reason": f"TEST PAI3 category for the run {TAG}"})
+        c.insert()
+        return c.name
+    category = as_user(OWNER, cat)
+    frappe.db.commit()
+    cash = frappe.db.get_value("POS Profile", profile, "account_for_change_amount")
+
+    def rec(amount):
+        def go():
+            f = frappe.get_doc({"doctype": "File", "file_name": f"pai3-{TAG}-{secrets.token_hex(4)}.png", "is_private": 1, "content": png(secrets.token_hex(12).encode())})
+            f.insert(ignore_permissions=True)
+            return X.record(branch=branch, category=category, amount=amount, receipt=f.file_url, cash_account=cash, note=f"TEST PAI3 {TAG}")
+        out = as_user(user, go)
+        frappe.db.commit()
+        return out
+    return rec(120), rec(900)
+
+
 def run():
     from paris_erp import ask as A
     from paris_erp import ask_logic as L
@@ -246,6 +333,12 @@ def run():
             frappe.db.commit()
         OWNER = OW.owner_account()
         check("owner_designated_for_this_block", lambda: (bool(OWNER), ""))
+        try:
+            e1, e2 = make_expenses(OWNER, U["mgr_a"], wa, PA)
+            check("pai3_setup_expenses_posted_and_waiting", lambda: ((e1["status"], e2["status"]) == ("Posted", "Pending Approval"), f"{e1['status']} {e2['status']}"))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _out("pai3_setup_expenses_posted_and_waiting", False, _err(e))
 
         # ---------------------------------------------------------------- the owner: every question answered, read only
         qs = as_user(OWNER, A.questions)
@@ -288,6 +381,54 @@ def run():
             want = L.format_money(cash_gl)
             return figs.get("الفلوس اللي معانا (خزن وبنوك)") == want and L.text_matches_figures(a), f"want {want} got {figs.get('الفلوس اللي معانا (خزن وبنوك)')}"
         check("owner_where_now_cash_equals_independent_gl_read", where_owner)
+
+        # ---------------------------------------------------------------- PAI-3 (D-072: Michael 18-19 Dec adds avg_invoice and cash_today)
+        c3 = counts()
+
+        def avg_a():
+            a = as_user(OWNER, lambda: A.answer("avg_invoice", wa))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            n, total, pieces = avg_of(B.profiles_of_branches([wa]), TODAY)
+            want = {"متوسط الفاتورة": L.format_money(total / n if n else 0), "قطع في الفاتورة": L.format_ratio(pieces / n if n else 0),
+                    "عدد الفواتير": L.format_count(n), "عدد القطع": L.format_count(pieces)}
+            ok = n > 0 and all(figs.get(k) == v for k, v in want.items()) and L.text_matches_figures(a)
+            return ok, f"want {want} got {figs}"
+        check("pai3_owner_avg_invoice_branch_a_equals_independent_read", avg_a)
+
+        def avg_chain():
+            a = as_user(OWNER, lambda: A.answer("avg_invoice"))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            n = total = pieces = 0
+            for b in A.all_branches():
+                x = avg_of(B.profiles_of_branches([b]), TODAY)
+                n, total, pieces = n + x[0], total + x[1], pieces + x[2]
+            if len(A.all_branches()) < 2 or not n:
+                return n > 0, f"branches {len(A.all_branches())} invoices {n}"
+            want = L.format_money(total / n)
+            return figs.get("متوسط الفاتورة (كل الفروع)") == want and L.text_matches_figures(a), f"want {want} got {figs.get('متوسط الفاتورة (كل الفروع)')}"
+        check("pai3_owner_avg_invoice_chain_is_total_over_count", avg_chain)
+
+        def cash_a():
+            a = as_user(OWNER, lambda: A.answer("cash_today", wa))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            accs = branch_cash_accounts(wa)
+            spent, n, waiting = expenses_of(wa, TODAY)
+            want = {"الخزنة دلوقتي": L.format_money(cash_gl(accs, TODAY)), "مصروفات النهارده": L.format_money(spent), "عدد المصروفات": L.format_count(n),
+                    "مصروفات مستنية موافقة": L.format_count(waiting)}
+            ok = bool(accs) and all(figs.get(k) == v for k, v in want.items()) and L.text_matches_figures(a)
+            return ok, f"want {want} got {figs}"
+        check("pai3_owner_cash_today_branch_a_equals_independent_gl_and_expense_read", cash_a)
+        check("pai3_owner_cash_today_counts_the_expenses_made_here", lambda: (lambda x: (x[1] >= 1 and x[2] >= 1, str(x)))(expenses_of(wa, TODAY)))
+
+        def cash_chain():
+            a = as_user(OWNER, lambda: A.answer("cash_today"))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            accs = sorted({x for b in A.all_branches() for x in branch_cash_accounts(b)})
+            want = L.format_money(cash_gl(accs, TODAY))
+            got = figs.get("إجمالي الخزنة دلوقتي") or figs.get("الخزنة دلوقتي")
+            return got == want and L.text_matches_figures(a), f"want {want} got {got}"
+        check("pai3_owner_cash_today_chain_counts_each_account_once", cash_chain)
+        check("pai3_owner_answers_write_nothing", lambda: (counts() == c3, f"{c3} -> {counts()}"))
         check("cashflow_ignores_branch", lambda: (as_user(OWNER, lambda: A.answer("cashflow", wa))["title"] == L.question("cashflow")["title"], ""))
 
         # ---------------------------------------------------------------- bad input
@@ -306,6 +447,11 @@ def run():
             for m, call in (("questions", lambda: A.questions()), ("branches", lambda: A.branches()), ("answer", lambda: A.answer("sales_today"))):
                 check(f"{m}_refused_{key}", lambda key=key, code=code, call=call: refused(lambda: as_user(U[key], call), code))
         check("answer_refused_administrator_d036", lambda: refused(lambda: as_user("Administrator", lambda: A.answer("sales_today"))))
+        for q3 in ("avg_invoice", "cash_today"):          # PAI-3
+            for key, code in (("plain", None), ("cashier", None), ("sysmgr", "COMPANY_FIGURES"), ("mgr_a", "NOT_ALLOWED")):
+                check(f"pai3_{q3}_refused_{key}", lambda key=key, code=code, q3=q3: refused(lambda: as_user(U[key], lambda: A.answer(q3)), code))
+            check(f"pai3_{q3}_refused_administrator_d036", lambda q3=q3: refused(lambda: as_user("Administrator", lambda: A.answer(q3))))
+            check(f"pai3_{q3}_refused_guest", lambda q3=q3: refused(lambda: as_user("Guest", lambda: A.answer(q3))))
         check("answer_refused_guest", lambda: refused(lambda: as_user("Guest", lambda: A.answer("sales_today"))))
 
         def impersonated():
@@ -336,8 +482,11 @@ def run():
         check("blind_manager_refused_even_with_grant", lambda: refused(lambda: as_user(U["mgr_s"], lambda: A.answer("sales_today")), "BLIND_COUNT"))
         rules.append(rule(OWNER, U["cashier"], "Grant"))
         check("cashier_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("sales_today"))))
+        check("pai3_cashier_cash_today_refused_even_with_grant", lambda: refused(lambda: as_user(U["cashier"], lambda: A.answer("cash_today"))))
         rules.append(rule(OWNER, U["sysmgr"], "Grant"))
         check("system_manager_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("sales_today")), "COMPANY_FIGURES"))
+        check("pai3_system_manager_cash_today_refused_even_with_grant_d036", lambda: refused(lambda: as_user(U["sysmgr"], lambda: A.answer("cash_today")),
+                                                                                              "COMPANY_FIGURES"))
         rules.append(rule(OWNER, U["acc"], "Ask"))
         check("ask_rule_refused_ask_owner", lambda: refused(lambda: as_user(U["acc"], lambda: A.answer("sales_today")), "ASK_OWNER"))
 
@@ -359,7 +508,8 @@ def run():
                 blob = a["text"] + json.dumps(a["figures"], ensure_ascii=False)
                 return (lab_b not in blob or lab_b == lab_a), a["text"][:100]
             return inner
-        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare", "where_now"):
+        for q in ("sales_today", "overdue", "branch_rank", "dead_stock", "anomalies", "approvals", "reorder", "sales_compare", "where_now",
+                  "avg_invoice", "cash_today"):       # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
             check(f"granted_manager_{q}_never_shows_branch_b", scoped(q))
 
         def sales_own():
@@ -371,6 +521,32 @@ def run():
             as_user(U["mgr_a"], lambda: A.answer("where_now"))))
         check("granted_manager_margin_still_refused_by_feature", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("margin"))))
         check("granted_manager_cashflow_still_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cashflow"))))
+        # PAI-3: the branch manager granted for branch A only
+        c4 = counts()
+        check("pai3_granted_manager_cash_today_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cash_today", wb)), "NOT_YOUR_BRANCH"))
+        check("pai3_granted_manager_avg_invoice_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("avg_invoice", wb)), "NOT_YOUR_BRANCH"))
+
+        def mgr_cash():
+            a = as_user(U["mgr_a"], lambda: A.answer("cash_today"))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            spent, n, waiting = expenses_of(wa, TODAY)
+            no_cash = not [k for k in figs if "الخزنة" in k] and "الخزنة فيها" not in a["text"]
+            ok = no_cash and figs.get("مصروفات النهارده") == L.format_money(spent) and figs.get("مصروفات مستنية موافقة") == L.format_count(waiting)
+            return ok and L.text_matches_figures(a), str(figs)[:200]
+        check("pai3_granted_manager_cash_today_expenses_only_never_the_cash", mgr_cash)
+
+        def mgr_avg():
+            a = as_user(U["mgr_a"], lambda: A.answer("avg_invoice"))
+            figs = {f["label"]: f["value"] for f in a["figures"]}
+            n, total, pieces = avg_of(B.profiles_of_branches([wa]), TODAY)
+            return figs.get("متوسط الفاتورة") == L.format_money(total / n if n else 0) and L.text_matches_figures(a), str(figs)[:200]
+        check("pai3_granted_manager_avg_invoice_is_branch_a", mgr_avg)
+        check("pai3_granted_manager_answers_write_nothing", lambda: (counts() == c4, f"{c4} -> {counts()}"))
+        exp_block = action_rule(OWNER, U["mgr_a"], "EXP-VIEW", "Block", branch=wa)
+        rules.append(exp_block)
+        check("pai3_granted_manager_cash_today_refused_when_exp_view_blocked", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cash_today"))))
+        check("pai3_blocked_expenses_leave_avg_invoice_open", lambda: (bool(as_user(U["mgr_a"], lambda: A.answer("avg_invoice"))["text"]), ""))
+        drop_rule(OWNER, exp_block)
 
         rules.append(rule(OWNER, U["acc_g"], "Grant"))
         check("granted_accountant_questions", lambda: (len(as_user(U["acc_g"], A.questions)) == len(L.IDS), ""))
@@ -378,6 +554,15 @@ def run():
         check("granted_accountant_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("sales_today"))))
         check("granted_accountant_compare_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("sales_compare"))))
         check("granted_accountant_margin_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("margin"))))
+        check("pai3_granted_accountant_avg_invoice_daily_report_gate_still_holds", lambda: refused(lambda: as_user(U["acc_g"], lambda: A.answer("avg_invoice"))))
+
+        def acc_cash():
+            try:
+                a = as_user(U["acc_g"], lambda: A.answer("cash_today"))
+            except frappe.PermissionError as e:
+                return True, "refused by the expenses gate: " + _err(e)[:80]
+            return not [f for f in a["figures"] if "الخزنة" in f["label"]] and "الخزنة فيها" not in a["text"], str(a["figures"])[:160]
+        check("pai3_granted_accountant_cash_today_never_the_cash", acc_cash)
 
         # ---------------------------------------------------------------- the page by URL (renderer)
         def page(user, path="ask"):
@@ -458,7 +643,8 @@ def http_checks(OWNER, U, wa):
         check("http_owner_answer_200", lambda: (do.status_code == 200 and "ج.م" in do.json()["message"]["text"], f"{do.status_code} {do.text[:160]}"))
         dq = so.get(url + "/api/method/paris_erp.ask.questions", timeout=60)
         # D-072 reason (18 Dec 2026): Michael added the tenth question (sales comparison); the count is now 10; 19 Dec "إحنا فين دلوقتي؟" makes it 11
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 11, dq.status_code))
+        # D-072: Michael 18-19 Dec adds avg_invoice and cash_today: 13
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 13, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)
