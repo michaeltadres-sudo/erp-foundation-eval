@@ -315,6 +315,11 @@ def run():
                                                                        sent["url"]))
         check("request_has_no_tool", lambda: ('"tools"' not in sent["body"] and "functionDeclarations" not in sent["body"], ""))
         check("question_phone_not_sent", lambda: (phone not in sent["body"], ""))
+        # review note 1 (19 Dec): a customer's name typed into the question is removed before sending
+        reply["text"] = "تمام."
+        as_user(OWNER, lambda: AI.ask(question=f"العميلة TEST PAI2 Mona Adel {TAG} اشترت كام؟"))
+        body_n = calls[-1]["body"] if calls else ""
+        check("customer_name_typed_in_question_not_sent", lambda: (f"Mona Adel {TAG}" not in body_n and "[اسم]" in body_n, ""))
         check("customer_name_and_phone_not_sent", lambda: ("Mona Adel" not in sent["body"] and phone not in sent["body"], ""))
 
         def no_site_names():
