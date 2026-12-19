@@ -245,3 +245,13 @@ def test_where_now_loss_missing_figures_and_no_money_for_others():
     assert _keys(b) and L.text_matches_figures(b)
     assert not [f for f in b["figures"] if "ج.م" in f["value"]]          # a branch manager: no money figure at all
     assert "صاحب الشغل" in b["text"]
+
+
+def test_where_now_branch_count_is_its_own_figure():
+    """CI 19 Dec: the count of branches in the sentence was in no figure (it matched another figure by chance on one site, not on another)."""
+    br = {f"WH-{i}": ({"anomalies": 3} if i < 3 else {}) for i in range(7)}       # 4 good, 3 with a problem: no other figure holds a 7
+    a = L.where_now(br, None, {})
+    assert {"label": "عدد الفروع", "value": "7"} in a["figures"]
+    blob = " ".join(f"{f['label']} {f['value']}" for f in a["figures"] if f["label"] != "عدد الفروع")
+    assert "7" not in blob                       # without its own figure the 7 of the sentence would be unbacked
+    assert L.text_matches_figures(a)

@@ -361,7 +361,7 @@ def where_now(branches, money=None, labels=None):
         counts[st] += 1
         lines.append(_fig(_label(br, labels), STATUS_WORDS[st] + (": " + "، ".join(reasons) if reasons else "")))
     n = len(lines)
-    figs += [_fig("فروع كويسة", format_count(counts["good"])), _fig("فروع محتاجة متابعة", format_count(counts["watch"])),
+    figs += [_fig("عدد الفروع", format_count(n)), _fig("فروع كويسة", format_count(counts["good"])), _fig("فروع محتاجة متابعة", format_count(counts["watch"])),
              _fig("فروع فيها مشكلة", format_count(counts["problem"]))] + lines
     text = (f"عندك {format_count(n)} فروع: {format_count(counts['good'])} كويسين، {format_count(counts['watch'])} محتاجين متابعة، "
             f"و{format_count(counts['problem'])} فيهم مشكلة.") if n else "مفيش فروع تقدر تشوفها."
