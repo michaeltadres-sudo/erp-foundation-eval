@@ -2351,3 +2351,9 @@ leaks the owner's figures to a branch manager and a System Manager; a System Man
 Rows of site tables do follow Frappe permission queries (branch rules hold). Guard needed before adoption: owner-only /insights*, insights.* methods
 (incl. guest insights.api.view.*), "Insights *" doctype routes; Insights roles to the owner only; Private-only charts/dashboards, no run-as-owner;
 alerts off. Not recommended now; "Ask PARIS" (17 questions) covers owner figures within the rules. Doc docs/INSIGHTS_trial.md.
+
+## Arabic translation trial (ibrahim317/erpnext-arabic-full-translation, MIT, a28c4f6 of 15 Dec 2026), local lab, 19 Dec 2026, branch paris-integ-ops2
+Installed in overlay mode (default) with no core change (frappe/erpnext ar.po hashes unchanged). Catalog 31,717 messages vs 16,576 base; 26,176
+added or reworded (e.g. Draft مشروع -> مسودة, Item السلعة -> صنف). PARIS Arabic screens and [CODE] refusals unchanged; stkphone 33/33 and wa1 suites
+pass with it. Recommend adopting in overlay mode only (overwrite mode writes into other apps' trees: never). Lab copy without locale/source (6.7 MB,
+not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits for his word. Doc docs/AR_trial.md, checks docs/lab/ar_trial_checks.txt.
