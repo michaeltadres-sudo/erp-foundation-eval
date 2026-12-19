@@ -54,6 +54,14 @@ if [ -n "${CODESPACE_NAME:-}" ] && [ -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOM
 else
   say "not in a Codespace: passkey origin left to the site's own URL"
 fi
+# D-126 trial (Michael 19 Dec): the owner's own free Gemini key, stored by him as the Codespaces secret GEMINI_API_KEY, goes to the site config
+# through stdin (never on a command line, never printed). The AI page stays OFF until the owner switches it on himself (step-up).
+if [ -n "${GEMINI_API_KEY:-}" ]; then
+  printf '%s' "$GEMINI_API_KEY" | $B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "import json,sys; p=\"frontend/site_config.json\"; c=json.load(open(p)); c[\"paris_gemini_api_key\"]=sys.stdin.read().strip(); json.dump(c,open(p,\"w\"),indent=1)"' \
+    && say "Gemini key: set from the Codespaces secret (the AI page is still off)" || say "Gemini key: could not be set"
+else
+  say "Gemini key: none (Codespaces secret GEMINI_API_KEY not set); the AI page shows the ready answers"
+fi
 $B bench --site frontend execute paris_erp.access_control.set_mode --kwargs "{'mode': 'enforce', 'reason': 'Owner Lab: protections on, as in operation (fake data only)'}" 2>&1 | tail -1 | redact | cut -c1-200
 mode=$($B bench --site frontend execute frappe.db.get_single_value --args "['PARIS Settings', 'access_guard_mode']" 2>/dev/null | tr -d '\r' | tail -1)
 [ "$mode" = "enforce" ] || die "access guard mode is '$mode', not enforce"
