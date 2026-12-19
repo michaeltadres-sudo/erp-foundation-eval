@@ -38,7 +38,8 @@ WHAT = "Ask PARIS"
 SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_po", "overdue": "paris_erp.overdue",
            "branch_rank": "paris_erp.branch_rank", "dead_stock": "paris_erp.dead_stock", "cashflow": "paris_erp.cashflow",
            "anomalies": "paris_erp.anomaly", "approvals": "paris_erp.approvals", "margin": "paris_erp.margin",
-           "sales_compare": "paris_erp.daily_report", "where_now": "paris_erp.daily_report"}
+           "sales_compare": "paris_erp.daily_report", "where_now": "paris_erp.daily_report",
+           "avg_invoice": "paris_erp.daily_report", "cash_today": "paris_erp.expenses"}            # PAI-3: Michael, 18-19 Dec 2026
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -442,8 +443,80 @@ def _where_now(scope, v):
     return L.where_now(parts, money, _labels(shown))
 
 
+# ---------------------------------------------------------------- PAI-3 (Michael, 18-19 Dec 2026)
+def _avg_invoice(scope, v):
+    """Today's average invoice and pieces per invoice, from the daily report read as this person (its own gate decides the branches)."""
+    from paris_erp import daily_report as M
+
+    if scope is None:
+        reports = M.get_daily_report()["branches"]
+    else:
+        reports = [r for _b, rep in _per_branch(lambda b: M.get_daily_report(branch=b), scope) for r in rep["branches"]]
+    return L.avg_invoice(reports, _labels([r.get("branch") for r in reports]))
+
+
+def _cash_balance(accounts, today):
+    """The GL balance (debit - credit, not cancelled, up to today) of these accounts. Read only."""
+    from frappe.query_builder.functions import Coalesce, Sum
+
+    if not accounts:
+        return 0.0
+    GE = frappe.qb.DocType("GL Entry")
+    v = (frappe.qb.from_(GE).select(Coalesce(Sum(GE.debit - GE.credit), 0).as_("v"))
+         .where((GE.is_cancelled == 0) & (GE.posting_date <= today) & GE.account.isin(list(accounts)))).run(as_dict=True)[0].v
+    return round(float(v or 0), 2)
+
+
+def _expenses_today(branch, today):
+    """The branch's expenses dated today, as the expenses feature itself counts them: Posted (its monthly report counts only these) and the
+    ones waiting (Pending Approval). Read only."""
+    from frappe.query_builder.functions import Count, Sum
+
+    from paris_erp import expenses as X
+
+    E = frappe.qb.DocType(X.DT)
+    rows = (frappe.qb.from_(E).select(E.status, Sum(E.amount).as_("amount"), Count(E.name).as_("n"))
+            .where((E.branch == branch) & (E.expense_date == today) & E.status.isin(["Posted", "Pending Approval"]))
+            .groupby(E.status)).run(as_dict=True)
+    by = {r.status: r for r in rows}
+    posted, waiting = by.get("Posted"), by.get("Pending Approval")
+    return {"spent": round(float(posted.amount or 0), 2) if posted else 0.0, "spent_count": int(posted.n or 0) if posted else 0,
+            "pending": int(waiting.n or 0) if waiting else 0}
+
+
+def _cash_today(scope, v):
+    """For each branch of the scope: today's expenses, for a branch where this person may view expenses (expenses.allowed EXP-VIEW, as him:
+    branch isolation and D-036 included); the cash in the branch's own cash accounts now (expenses.branch_accounts, a GL balance) for the
+    owner alone. Every branch refused -> the refusal (_per_branch). Read only."""
+    from paris_erp import clock
+    from paris_erp import expenses as X
+    from paris_erp.owner import is_owner
+
+    user = frappe.session.user
+    owner = bool(v.get("owner")) and bool(is_owner(user))
+    today = clock.today()
+    branches = all_branches() if scope is None else list(scope)
+
+    def one(b):
+        if not X.allowed(user, "EXP-VIEW", b):
+            raise frappe.PermissionError("the expenses of this branch are not open to this person")
+        return _expenses_today(b, today)
+    got = _per_branch(one, branches)
+    rows, accounts = [], set()
+    for b, e in got:
+        row = dict(e, branch=b)
+        if owner:
+            accs = X.branch_accounts(b)
+            accounts.update(accs)
+            row["cash"] = _cash_balance(accs, today)
+        rows.append(row)
+    total = _cash_balance(sorted(accounts), today) if owner else None
+    return L.cash_today(rows, _labels([r["branch"] for r in rows]), total)
+
+
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
-            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now}
+            "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now,
+            "avg_invoice": _avg_invoice, "cash_today": _cash_today}
 
 
 # ---------------------------------------------------------------- the page

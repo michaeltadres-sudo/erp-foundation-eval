@@ -21,6 +21,8 @@ QUESTIONS = (
     ("margin", "هامش الربح الأسبوع ده", True, None),
     ("sales_compare", "مقارنة المبيعات بالفترة اللي فاتت", True, "/app/paris-daily-report"),     # Michael, 18 Dec 2026
     ("where_now", "إحنا فين دلوقتي؟", True, None),                                            # Michael, 19 Dec 2026
+    ("avg_invoice", "متوسط الفاتورة والقطع في الفاتورة", True, "/app/paris-daily-report"),    # Michael, 18-19 Dec 2026 (PAI-3)
+    ("cash_today", "الخزنة والمصروفات النهارده", True, None),                                 # Michael, 18-19 Dec 2026 (PAI-3)
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -58,6 +60,14 @@ def format_count(x):
 def format_pct(x):
     v = round(_num(x), 1)
     return f"{v:g}%"
+
+
+def format_ratio(x):
+    """A plain number with one decimal at most (pieces per invoice): 2.5, 3, 1,234.5. No % sign, no currency."""
+    v = round(_num(x), 1)
+    if v == int(v):
+        return f"{int(v):,}"
+    return f"{v:,.1f}"
 
 
 def _fig(label, value):
@@ -394,6 +404,74 @@ def where_now(branches, money=None, labels=None):
     missing = [label for key, label in MONEY if money.get(key) is None]
     if missing:
         text += " مش متاح في البرنامج: " + "، ".join(missing) + "."
+    return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- PAI-3 (Michael, 18-19 Dec 2026): average invoice, and the cash and expenses of today
+def avg_invoice(reports, labels=None):
+    """reports: the daily report's per-branch reports ({"branch", "sales": {"count", "total"}, "pieces": {"sold"}}). The average is the sales
+    total over the count of sales invoices (returns off, the daily report's own rule); over several branches: their totals over their counts,
+    never an average of the averages. Pieces per invoice the same way."""
+    rows = [(r.get("branch"), int(_num((r.get("sales") or {}).get("count"))), _num((r.get("sales") or {}).get("total")),
+             _num((r.get("pieces") or {}).get("sold"))) for r in (reports or [])]
+    n = sum(c for _b, c, _t, _p in rows)
+    if not n:
+        return _answer("مفيش فواتير بيع النهارده لسه.", [])
+    total = sum(t for _b, _c, t, _p in rows)
+    pieces = sum(p for _b, _c, _t, p in rows)
+    avg, ppi, cnt, pcs = format_money(total / n), format_ratio(pieces / n), format_count(n), format_count(pieces)
+    if len(rows) > 1:
+        figs = [_fig("متوسط الفاتورة (كل الفروع)", avg), _fig("قطع في الفاتورة (كل الفروع)", ppi), _fig("عدد الفواتير", cnt), _fig("عدد القطع", pcs),
+                _fig("عدد الفروع", format_count(len(rows)))]
+        for b, c, t, p in sorted(rows, key=lambda x: _label(x[0], labels)):
+            figs.append(_fig(f"{_label(b, labels)}: متوسط الفاتورة", format_money(t / c if c else 0)))
+            figs.append(_fig(f"{_label(b, labels)}: قطع في الفاتورة", format_ratio(p / c if c else 0)))
+        where = f"في {format_count(len(rows))} فروع"
+    else:
+        figs = [_fig("متوسط الفاتورة", avg), _fig("قطع في الفاتورة", ppi), _fig("عدد الفواتير", cnt), _fig("عدد القطع", pcs),
+                _fig("الفرع", _label(rows[0][0], labels))]           # the branch name of the sentence (it may hold a digit) is a figure too
+        where = f"في {_label(rows[0][0], labels)}"
+    text = f"متوسط الفاتورة النهارده {where} {avg}، و{ppi} قطعة في الفاتورة، من {cnt} فاتورة و{pcs} قطعة."
+    return _answer(text, figs)
+
+
+def cash_today(rows, labels=None, cash_total=None):
+    """rows [{branch, cash (the owner only; absent or None otherwise), spent (posted expenses dated today), spent_count, pending (waiting)}].
+    The cash figure shows only when every row carries one (the reader gives it to the owner alone). cash_total: the cash of the branches'
+    distinct cash accounts (two branches sharing one account are counted once); None = the sum of the rows."""
+    rows = list(rows or [])
+    if not rows:
+        return _answer("مفيش فروع تقدر تشوف مصروفاتها.", [])
+    show = all(r.get("cash") is not None for r in rows)
+    spent = format_money(sum(_num(r.get("spent")) for r in rows))
+    n = format_count(sum(_num(r.get("spent_count")) for r in rows))
+    pending = int(sum(_num(r.get("pending")) for r in rows))
+    p = format_count(pending)
+    if len(rows) > 1:
+        cash = format_money(cash_total if cash_total is not None else sum(_num(r.get("cash")) for r in rows)) if show else None
+        figs = ([_fig("إجمالي الخزنة دلوقتي", cash)] if show else []) + [_fig("إجمالي مصروفات النهارده", spent), _fig("عدد المصروفات", n),
+                                                                       _fig("مصروفات مستنية موافقة", p), _fig("عدد الفروع", format_count(len(rows)))]
+        for r in sorted(rows, key=lambda r: _label(r.get("branch"), labels)):
+            lb = _label(r.get("branch"), labels)
+            if show:
+                figs.append(_fig(f"{lb}: الخزنة دلوقتي", format_money(r.get("cash"))))
+            figs.append(_fig(f"{lb}: مصروفات النهارده", format_money(r.get("spent"))))
+            if _num(r.get("pending")) > 0:
+                figs.append(_fig(f"{lb}: مستنية موافقة", format_count(r.get("pending"))))
+        where = f"في {format_count(len(rows))} فروع"
+    else:
+        cash = format_money(rows[0].get("cash")) if show else None
+        figs = ([_fig("الخزنة دلوقتي", cash)] if show else []) + [_fig("مصروفات النهارده", spent), _fig("عدد المصروفات", n), _fig("مصروفات مستنية موافقة", p),
+                                                               _fig("الفرع", _label(rows[0].get("branch"), labels))]
+        where = f"في {_label(rows[0].get('branch'), labels)}"
+    if show:
+        text = f"{where} الخزنة فيها دلوقتي {cash}، ومصروفات النهارده {spent} في {n} مصروف."
+    else:
+        text = f"مصروفات النهارده {where} {spent} في {n} مصروف."
+    if pending:
+        text += f" وفيه {p} مصروف مستني موافقة."
+    if not show:
+        text += " رصيد الخزنة لصاحب الشغل بس."
     return _answer(text, figs)
 
 

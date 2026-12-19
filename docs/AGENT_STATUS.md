@@ -2289,3 +2289,15 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## PAI-3: two more Ask PARIS questions (Michael 18-19 Dec 2026), branch paris-integ-pai3 (base paris-integ 33fd9f3)
+Done (tests first in a commit of their own, then the code):
+- Q12 `avg_invoice` "متوسط الفاتورة والقطع في الفاتورة" (daily report; new top-level `report["pieces"]` = daily_report_logic.pieces_block;
+  `report["sales"]` unchanged) and Q13 `cash_today` "الخزنة والمصروفات النهارده" (F12 expenses as the person; branch cash for the owner only).
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the pai1 HTTP question count (11 -> 13), and PAI-2's `AI_QUESTIONS`
+  equality (the two new questions are not sent to the model).
+- Pure suite 2655 passed / 1 skipped (base 2643 / 1 here). Lab (local ERPNext, site frontend): pai1 runtime 139 PASS / 0 FAIL, of them 30
+  PAI-3 checks (docs/lab/pai3_checks.txt): independent reads of invoices, item rows, GL and expenses; branch manager granted for A never sees B
+  nor the cash; an EXP-VIEW Block refuses Q13; cashier, Guest, Administrator, non-owner System Manager (D-036) refused; answers write nothing.
+Left: CI result of paris-features on paris-integ-pai3; independent review; merge into paris-integ.
+Not tested: a real phone; real data; branches that share one cash account show the same cash on each branch line (the total counts it once).

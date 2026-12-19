@@ -67,6 +67,14 @@ def sales_block(invoices):
             "net_total": money(total - returned), "average": money(total / len(sales)) if sales else 0.0}
 
 
+def pieces_block(invoices, items):
+    """PAI-3 (Michael, 18-19 Dec 2026): the pieces sold on the day's SALES (the item rows of non-return invoices; a return and a row of an
+    unknown invoice are not counted) and pieces per sales invoice. Its own top-level key: report["sales"] stays as it was."""
+    sale_names = {i["name"] for i in invoices if not i.get("is_return")}
+    sold = money(sum(float(it.get("qty") or 0) for it in items if it.get("parent") in sale_names))
+    return {"sold": sold, "per_invoice": money(sold / len(sale_names)) if sale_names else 0.0}
+
+
 def discount_block(invoices, items):
     """Discounts given on the day's SALES (returns give a discount back; they are not counted): the line discounts (list price above
     the price sold at, times the quantity) and the discounts on the invoice total."""
@@ -177,7 +185,7 @@ def build(branch, day, invoices, items, payments, closings, open_shifts, out_of_
     oos = sorted(({"item_code": x["item_code"], "item_name": x.get("item_name") or x["item_code"], "actual_qty": money(x.get("actual_qty"))}
                   for x in out_of_stock), key=lambda x: str(x["item_code"]))
     report = {"branch": branch, "company": company, "day": str(day), "sales": sales, "discounts": discount_block(invoices, items),
-              "payments": payments_block(payments), "drawer": drawer, "top_items": top_items(invoices, items), "out_of_stock": oos,
+              "payments": payments_block(payments), "drawer": drawer, "top_items": top_items(invoices, items), "pieces": pieces_block(invoices, items), "out_of_stock": oos,
               "alerts": alerts(sales, drawer, oos, events, pending_moves)}
     assert_no_cost(report)
     return report

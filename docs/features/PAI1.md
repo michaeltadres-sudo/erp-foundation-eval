@@ -22,6 +22,12 @@ called **as the person who asked** (no elevation), so each feature keeps its own
 | 7 | الحاجات الغريبة (آخر ٧ أيام) | F15 anomalies `anomaly_list(7 days)`: counts per kind and branch, never the person's name | yes |
 | 8 | الموافقات المستنية | F29 approvals inbox `inbox` | yes |
 | 9 | هامش الربح الأسبوع ده | F24 margin `get_margin(week)` | yes |
+| 10 | مقارنة المبيعات بالفترة اللي فاتت | net sales by the daily report's rule, today / week / month / year against the period before (Michael, 18-19 Dec) | yes |
+| 11 | إحنا فين دلوقتي؟ | each branch in one word from the features' own reads; the money picture for the owner only (Michael, 19 Dec) | yes |
+| 12 | متوسط الفاتورة والقطع في الفاتورة | T3 daily report `get_daily_report`: sales total / sales invoice count (returns off), pieces = its new top-level `pieces` block (qty of the item rows of non-return invoices); several branches: their totals over their counts, never an average of averages (PAI-3, Michael 18-19 Dec) | yes |
+| 13 | الخزنة والمصروفات النهارده | F12 branch expenses: per branch where `expenses.allowed(user, "EXP-VIEW", branch)`, the Posted expenses dated today (count and amount) and the count waiting (Pending Approval); **the cash now (GL balance of `expenses.branch_accounts(branch)`) for the owner only**, each cash account counted once in the total. Every branch refused -> [NOT_ALLOWED] (PAI-3, Michael 18-19 Dec) | yes |
+
+PAI-3 note: questions 12 and 13 are not in PAI-2's `AI_QUESTIONS` (nothing new is sent to the model until Michael decides).
 
 A question whose feature is not installed answers **[NOT_AVAILABLE]**. Every number in the sentence is one of the card's figures (checked by
 `ask_logic.text_matches_figures` in the tests); the page writes the server's text as is and computes nothing.

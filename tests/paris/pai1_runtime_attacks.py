@@ -521,7 +521,14 @@ def run():
             as_user(U["mgr_a"], lambda: A.answer("where_now"))))
         check("granted_manager_margin_still_refused_by_feature", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("margin"))))
         check("granted_manager_cashflow_still_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cashflow"))))
-        # PAI-3: the branch manager granted for branch A only
+        # PAI-3: the branch manager granted for branch A only. The [ASK_OWNER] alert of ask_rule_refused_ask_owner above is written by the
+        # background worker (permission_rules._queue_ask, no request in the console): wait for it (up to 30 s) so it does not land in this window.
+        import time
+        for _i in range(30):
+            frappe.db.commit()
+            if frappe.db.exists("Notification Log", {"subject": ["like", f"PARIS permission request: {U['acc']}%"]}):
+                break
+            time.sleep(1)
         c4 = counts()
         check("pai3_granted_manager_cash_today_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("cash_today", wb)), "NOT_YOUR_BRANCH"))
         check("pai3_granted_manager_avg_invoice_branch_b_refused", lambda: refused(lambda: as_user(U["mgr_a"], lambda: A.answer("avg_invoice", wb)), "NOT_YOUR_BRANCH"))
