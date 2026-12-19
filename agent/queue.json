@@ -2278,50 +2278,54 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "parked",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "id": "AI-1",
    "branch": "paris-f-ai-brief",
-   "task": "AI morning brief: on top of the F20 morning summary, the model writes at most 3 actions for today from the computed facts (sales vs last week per branch, items about to run out, unusual discounts/returns/cash differences). Queued for WhatsApp like F20 (sending waits for its own decision). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2."
+   "task": "AI morning brief: on top of the F20 morning summary, the model writes at most 3 actions for today from the computed facts (sales vs last week per branch, items about to run out, unusual discounts/returns/cash differences). Queued for WhatsApp like F20 (sending waits for its own decision). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
   },
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "parked",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "id": "AI-2",
    "branch": "paris-f-ai-cashier",
-   "task": "Cashier pattern watch: rank cashiers/shifts by computed signals already logged (discounts, returns, voids, end-of-shift returns, cash differences vs branch norm); the model explains each lead in plain Arabic; owner-only; wording is 'check this', never an accusation; no names leave the server (pseudonymous ids to the model, names put back after). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2."
+   "task": "Cashier pattern watch: rank cashiers/shifts by computed signals already logged (discounts, returns, voids, end-of-shift returns, cash differences vs branch norm); the model explains each lead in plain Arabic; owner-only; wording is 'check this', never an accusation; no names leave the server (pseudonymous ids to the model, names put back after). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
   },
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "parked",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "id": "AI-3",
    "branch": "paris-f-ai-deadstock",
-   "task": "Dead-stock action plan: for F19 dead items the model suggests transfer (F18 data), markdown % within the owner's floor, or bundle with a fast seller; suggestions only, each with the facts it used. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2."
+   "task": "Dead-stock action plan: for F19 dead items the model suggests transfer (F18 data), markdown % within the owner's floor, or bundle with a fast seller; suggestions only, each with the facts it used. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
   },
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "parked",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "id": "AI-4",
    "branch": "paris-f-ai-invoice",
-   "task": "Supplier invoice reading: owner/buyer uploads a photo; the model extracts supplier, lines, qty, price into a DRAFT Purchase Invoice/Receipt the user reviews and submits through the normal approvals; every extracted value shown next to the image; test on fake invoices only with the free API; live use needs the paid tier (D-127) and Michael's cost approval. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2."
+   "task": "Supplier invoice reading: owner/buyer uploads a photo; the model extracts supplier, lines, qty, price into a DRAFT Purchase Invoice/Receipt the user reviews and submits through the normal approvals; every extracted value shown next to the image; test on fake invoices only with the free API; live use needs the paid tier (D-127) and Michael's cost approval. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
