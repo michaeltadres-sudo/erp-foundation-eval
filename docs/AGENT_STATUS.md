@@ -2289,3 +2289,25 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## OPS-1 — cashier screen and selling without internet, ready for the branches (D-128 (b)), branch paris-integ-ops1 (base paris-integ 33fd9f3), 19 Dec 2026
+Done:
+- Listed what exists (docs/PARIS_POS_UI.md, docs/PARIS_POS_API.md): cashier API, offline queue and `sync_offline` (duplicates answered
+  `duplicate`), 80 mm receipt, keyboard-wedge scanner, shift open / blind close, returns, cash in / out. Plain-Arabic paper for Michael:
+  docs/OPS1_cashier_offline.md (what works, what is missing for a real branch, hardware, cashier steps).
+- Tests first (200f8a2) in tests/paris/pos_ui_e2e.py: U17d (after the offline sale and its lost-answer resend: branch stock down by exactly one,
+  the invoice holds the cash taken and the change; U17 only records the stock before) and U20a-e (the same cashier on a 390x844 touch screen:
+  no sideways overflow, main controls inside the width, an online sale, an offline sale that syncs once with stock down by one, the blind close).
+  No old check changed.
+- Proven gap fixed (d302772): the screen's three fixed columns (500 + 250 px + catalogue) were wider than a phone. A `@media (max-width: 760px)`
+  block in paris_pos.css stacks them (search, cart with Pay, number pad), lets the screen scroll up and down only, makes dialogs full-screen and
+  narrows the payment / customer / result grids. The 1366x768 layout is unchanged (U01-U19 unchanged and green).
+- Evidence: paris-pos-ui e2e with the app of 33fd9f3 (input app_commit) and the new tests, run 50466583393: 27 PASS / 3 FAIL, the three new
+  phone checks (overflow 376 px; #pp-search, #pp-pay-btn, #pp-net outside the width; the sale could not be clicked). Same tests on d302772,
+  run 50466585024: **32 / 32 PASS** (U01-U20, U17d included).
+Left / open for Michael (in the paper, not decided here):
+- Real site on an HTTPS domain (offline reload needs it; HOST-1); real item list and the stocktake (OPS-2); a large customer list needs paging.
+- ERPNext's own shift opening needs the cashier to hold Sales Manager (docs/PARIS_POS_UI.md): a broad role, flagged for a decision, not changed.
+- Receipt printer, cash drawer (opened by the printer) and scanner not tried on real hardware; printing from a phone browser to a Bluetooth printer
+  needs a helper app (not tried). Michael said the cashiers work on computers (26 Nov), so the paper recommends a PC per branch, the phone as backup.
+Not tested: real devices, real network drops (the browser's offline switch is used), real data volumes.
