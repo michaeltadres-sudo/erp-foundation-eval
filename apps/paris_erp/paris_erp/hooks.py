@@ -1019,3 +1019,7 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# WA-1 (owner request 19 Dec): D-036 for the WhatsApp add-on (frappe/whatsapp): its "WA ..." records and "whatsapp." methods are refused per request
+# to Administrator and a non-accountant System Manager once an owner is designated. No import of the add-on; with it absent nothing changes.
+before_request.append("paris_erp.whatsapp_guard.before_request")
+auth_hooks.append("paris_erp.whatsapp_guard.after_auth")

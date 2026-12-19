@@ -2289,3 +2289,11 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## WA-1 — D-036 for the WhatsApp add-on, branch paris-integ-wa1 (base paris-integ 33fd9f3), 19 Dec 2026
+Why: lab trial (paris-integ-ops2, docs/WA_trial.md) proved a non-owner System Manager reads WA Message / WA Log / WA Profile with an owner designated.
+Go-ahead relayed by the lead 09:34Z ("the two free WhatsApp fixes, lab/test branches"; enforces D-036, no new decision).
+Done: whatsapp_guard(_logic).py + 2 hook lines; tests first 693e774; pure 2675 passed / 1 skipped; lab with the add-on: paris_wa1 28/28 and HTTP 14/14
+(docs/lab/wa1_checks.txt). Second fix (webhook rate_limit, HTTP 417 on Frappe 16.60.2) is a one-line patch of the add-on
+(docs/lab/patches/whatsapp_v1.9.0_webhook_frappe16.patch), proven in the lab only; it belongs in a fork in the owner's GitHub, which needs his word.
+Not tested: CI with the add-on installed (not in the CI image); DocShare of a WA record.

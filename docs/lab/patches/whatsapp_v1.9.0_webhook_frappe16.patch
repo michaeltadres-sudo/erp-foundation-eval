@@ -1,0 +1,11 @@
+--- a/whatsapp/whatsapp/webhook.py
++++ b/whatsapp/whatsapp/webhook.py
+@@ -29,7 +29,7 @@
+ 
+ 
+ # nosemgrep: guest-whitelisted-method
+-@frappe.whitelist(allow_guest=True, methods=["GET", "POST"], rate_limit=None)
++@frappe.whitelist(allow_guest=True, methods=["GET", "POST"])  # LAB PATCH: Frappe 16.60 whitelist() has no rate_limit
+ def handler():
+ 	"""Dispatch Meta webhook requests: GET verifies, POST delivers events."""
+ 	if frappe.request.method == "GET":
