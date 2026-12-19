@@ -2205,7 +2205,11 @@ target (owner-only setting) vs achieved, branch transfer suggestions. Overlaps t
 colours; queue 12 = sales per salesperson; queue 16 = done inside Q10.
 
 ## PAI-1 additions Q10 / Q11 (18-19 Dec 2026), branch paris-f-ask
-- Q10 sales_compare: tests 344b9a5 + d3b97ef, code 52c1196 + e761e3f. Q11 where_now: tests f68f3ab, code (next commit). D-072: the fixed list
+- Q10 sales_compare: tests 344b9a5 + d3b97ef, code 52c1196 + e761e3f. Q11 where_now: tests f68f3ab + c3e5dd5 + 534becb, code f974cfa + a52ddc1
+  (a52ddc1: the branch count of the sentence became a figure of its own; CI 50411712338 found it unbacked on one data set).
+- CI on 534becb: paris-features 50417624699 green, pai1 105/105. paris-audit 50373197577 (on 79b85a1): static failed only on the gate name
+  (fixed 16c81a3); integration failures == the base set of 50291331730 exactly (T01 T02 X01 RB13a RB_REC RB6b RC_B01 RD00), no new FAIL.
+  paris-audit 50420405501 dispatched on 534becb. D-072: the fixed list
   test and the pai1 HTTP question count gain the new ids (Michael's additions); nothing weakened; new runtime checks: today's figure of Q10 equals
   an independent read; Q11 cash equals an independent GL read; a granted branch manager gets no money figure and never branch B.
 - Thresholds of Q11 (ask_logic): a problem = sales this week 20% or more below the same days last week, or 3+ odd events in 7 days; needs
