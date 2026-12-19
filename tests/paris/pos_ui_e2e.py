@@ -1,5 +1,5 @@
 """End-to-end test of the PARIS cashier screen (desk page /desk/paris-pos, docs/PARIS_POS_UI.md) in a real browser,
-as the cashier, at 1366x768. Every check asserts on the SERVER state read through ERPNext's REST API as Administrator
+as the cashier, at 1366x768 (U01-U19), then again on a phone-size screen, 390x844 (U20, OPS-1). Every check asserts on the SERVER state read through ERPNext's REST API as Administrator
 (not only on what the screen shows). TEST data only: branch TEST-WH-BR3, POS Profile "TEST POS UI".
 Evidence: "CHECK paris_pos_ui <name>=PASS|FAIL|NOT TESTED ..." lines, "PAGETEXT <step>: ..." lines, and screenshots in
 evidence/pos_ui_*.png. A step that raises is recorded as FAIL with the exception, so a missing screen gives FAIL lines.
