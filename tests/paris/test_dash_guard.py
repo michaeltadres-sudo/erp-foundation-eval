@@ -270,7 +270,8 @@ def test_hooks_module_evaluates_with_role_screens_last_and_the_guard_present():
         ns = {"__name__": "paris_erp.hooks"}
         try:
             exec(compile((PKG / "hooks.py").read_text(), str(PKG / "hooks.py"), "exec"), ns)
-        except Exception as exc:  # noqa: BLE001
+        # D-072: Michael 19 Dec (INS1): tightened, only a missing Frappe piece skips; any other error in hooks.py (a KeyError) now fails
+        except (ImportError, AttributeError) as exc:
             pytest.skip(f"hooks.py needs more of Frappe to evaluate here: {type(exc).__name__}")
     finally:
         if saved is None:
@@ -297,3 +298,58 @@ def test_hooks_module_evaluates_with_role_screens_last_and_the_guard_present():
 def test_no_frappe_or_erpnext_or_insights_file_in_this_change():
     """No core change: the guard lives in paris_erp only (the repository carries no copy of frappe, erpnext or insights)."""
     assert not (ROOT / "apps" / "insights").exists()
+
+
+# ---------------------------------------------------------------- the owner's private content on the add-on's own API (lab: an Insights admin
+# granted DASH-VIEW read the owner's Private chart through insights.api.view.get_chart_data, which checks the add-on's own rules only)
+@pytest.mark.parametrize("path,fd,want", [
+    ("/api/method/insights.api.view.get_chart_data", {"chart": "c1"}, [("Insights Chart v3", "c1")]),
+    ("/api/method/insights.api.view.get_chart_data", {"chart": "c1", "dashboard": "d1"}, [("Insights Chart v3", "c1"), ("Insights Dashboard v3", "d1")]),
+    ("/api/method/insights.api.authoring.get_chart_data", {"query": "q1", "chart_name": "c1"}, [("Insights Chart v3", "c1"), ("Insights Query v3", "q1")]),
+    ("/api/method/insights.api.workbooks.get_share_permissions", {"workbook_name": "w1"}, [("Insights Workbook", "w1")]),
+    ("/api/method/insights.api.x", {"workbook": "w1", "dashboard_name": "d2", "query_name": "q2"},
+     [("Insights Dashboard v3", "d2"), ("Insights Query v3", "q2"), ("Insights Workbook", "w1")]),
+    ("/api/method/insights.api.run_doc_method", {"docs": '{"doctype": "Insights Query v3", "name": "q3"}'}, [("Insights Query v3", "q3")]),
+    ("/api/method/frappe.desk.form.load.getdoc", {"doctype": "Insights Workbook", "name": "w2"}, [("Insights Workbook", "w2")]),
+    ("/api/method/frappe.client.get", {"doctype": "Insights Chart v3", "name": "c2"}, [("Insights Chart v3", "c2")]),
+    ("/api/method/x", {"dt": "Insights Alert", "dn": "a1"}, [("Insights Alert", "a1")]),
+    ("/api/resource/Insights Workbook/w3", {}, [("Insights Workbook", "w3")]),
+    ("/api/resource/Insights%20Chart%20v3/c3", {}, [("Insights Chart v3", "c3")]),
+    ("/api/v2/document/Insights Query v3/q4", {}, [("Insights Query v3", "q4")]),
+    ("/api/v2/document/Insights Query v3/q4/method/execute", {}, [("Insights Query v3", "q4")]),
+    ("/api/resource/Insights Workbook", {}, []),
+    ("/api/method/frappe.client.get", {"doctype": "Item", "name": "i"}, []),
+    ("/api/method/insights.api.view.get_chart_data", {"chart": ["c1"]}, []),
+    ("/api/method/insights.api.view.get_chart_data", {"chart": ""}, []),
+    ("/insights", {}, []),
+])
+def test_content_refs(path, fd, want):
+    assert sorted(logic().content_refs(path, fd)) == sorted(want)
+
+
+def test_guard_checks_the_owners_private_content_per_request():
+    src = (PKG / "dash_guard.py").read_text()
+    assert "content_refs" in src and "_refuse_private" in src
+
+
+def test_alert_and_visibility_guards_run_before_the_addons_own_validate():
+    """Lab: the add-on's own validate refused the alert first (no recipient), so PARIS's rule was never reached: it runs at before_validate too."""
+    import types
+
+    stub = types.ModuleType("frappe")
+    saved = sys.modules.get("frappe")
+    sys.modules["frappe"] = stub
+    try:
+        ns = {"__name__": "paris_erp.hooks"}
+        exec(compile((PKG / "hooks.py").read_text(), str(PKG / "hooks.py"), "exec"), ns)
+    finally:
+        if saved is None:
+            sys.modules.pop("frappe", None)
+        else:
+            sys.modules["frappe"] = saved
+    de = ns["doc_events"]
+    for dt, fn in (("Insights Alert", "paris_erp.dash_guard.guard_alert"), ("Insights Chart v3", "paris_erp.dash_guard.guard_visibility"),
+                   ("Insights Dashboard v3", "paris_erp.dash_guard.guard_visibility")):
+        for ev in ("before_validate", "validate"):
+            v = de[dt][ev]
+            assert fn in ([v] if isinstance(v, str) else v), (dt, ev)
