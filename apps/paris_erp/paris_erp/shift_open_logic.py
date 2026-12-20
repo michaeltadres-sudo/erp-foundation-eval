@@ -78,3 +78,29 @@ def opening_rows(opening_cash, modes, cash_mode, maximum=MAX_OPENING_PER_MODE):
             raise OpeningError("BAD_PAYLOAD", "this POS Profile has no cash mode: give the opening amount per mode of payment")
         given[cash_mode] = amount(value, "opening cash", maximum)
     return [{"mode_of_payment": m, "opening_amount": given.get(m, 0.0)} for m in modes]
+
+
+def document_rows(rows, modes, maximum=MAX_OPENING_PER_MODE):
+    """SHIFT-1 fix (D-132, same checks on every route): the balance rows of a POS Opening Entry a branch user saves himself (REST insert,
+    frappe.client, ERPNext's create_opening_voucher, a submit of a draft). `rows` is a list of {"mode_of_payment", "opening_amount"} as
+    the document holds them: every mode must be one of the profile's, given at most once, and every amount passes amount() (a missing
+    amount is 0, as Frappe stores it). A mode of the profile left out opens at 0, as ERPNext allows. Answer: {mode: amount}."""
+    modes = list(dict.fromkeys(m for m in (modes or []) if m))
+    if not modes:
+        raise OpeningError("POS_PROFILE_NO_MODES", "the POS Profile has no mode of payment")
+    if rows is None:
+        rows = []
+    if not isinstance(rows, (list, tuple)):
+        raise OpeningError("BAD_PAYLOAD", "the opening rows are not a list")
+    out = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise OpeningError("BAD_PAYLOAD", "an opening row is not an object")
+        mode = row.get("mode_of_payment")
+        if not isinstance(mode, str) or mode not in modes:
+            raise OpeningError("BAD_PAYLOAD", f"mode of payment {mode!r} is not on this POS Profile")
+        if mode in out:
+            raise OpeningError("BAD_PAYLOAD", f"mode of payment {mode!r} is given more than once")
+        value = row.get("opening_amount")
+        out[mode] = amount(0 if value is None else value, f"opening amount of {mode}", maximum)
+    return out

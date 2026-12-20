@@ -113,10 +113,10 @@ def ensure_roles():
 CASHIER_ROLE = "PARIS Cashier"
 CASHIER_PERMS = {
     "Sales Invoice": ("read", "write", "create", "submit", "print"),
-    # SHIFT-1 (D-132, Michael 20 Dec 2026): no create; the shift is opened by paris_erp.api.pos.open_shift (shift_open.py). write and submit
-    # stay: ERPNext's closing saves the submitted opening's state with the cashier's permissions (Frappe checks submit for a change after
-    # submit); shift_guard derives that state, and shift_open.guard_opening refuses his submit of any opening outside open_shift.
-    "POS Opening Entry": ("read", "write", "submit"),
+    # SHIFT-1 (D-132, Michael 20 Dec 2026): the rights held before SHIFT-1, unchanged; every opening the cashier makes, by open_shift or
+    # by any other route, passes the same narrow PARIS checks (shift_open.check_opening, guard_opening). write and submit: ERPNext's
+    # closing also saves the submitted opening's state with his permissions (shift_guard derives that state).
+    "POS Opening Entry": ("read", "write", "create", "submit"),
     "POS Closing Entry": ("read", "write", "create", "submit"),
     "POS Profile": ("read", "select"),
     "Customer": ("read", "create", "select"),
@@ -178,9 +178,9 @@ def ensure_company_figures():
     frappe.clear_cache(doctype="Company")
 
 
-# SHIFT-1 (D-132): rights a PARIS role held before and must no longer hold (a site installed earlier still has them set to 1; every migrate
-# switches them off again).
-WITHDRAWN_PERMS = {("POS Opening Entry", CASHIER_ROLE, 0): ("create", "cancel", "delete", "amend")}
+# SHIFT-1 (D-132): rights a PARIS role must not hold (a site set by hand still may have them set to 1; every migrate switches them off
+# again). The cashier never cancels, deletes or amends a shift; he keeps create / submit behind the shift_open checks.
+WITHDRAWN_PERMS = {("POS Opening Entry", CASHIER_ROLE, 0): ("cancel", "delete", "amend")}
 
 
 def ensure_withdrawn():

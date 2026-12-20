@@ -713,9 +713,14 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
 - Makes and submits the POS Opening Entry itself (ignore_permissions inside the writing guard `shift_open._opening`; ERPNext's validation
   and the month lock still run), logs `shift_opened` with the amounts. Answer: `{"name", "period_start_date", "user", "pos_profile",
   "status": "Open", "balance_details"}` (no expected figure).
-- The PARIS Cashier has no create right on POS Opening Entry, and `shift_open.guard_opening` refuses (`SHIFT_OPEN_PATH`, logged) any opening a
-  branch-restricted user makes another way (ERPNext `create_opening_voucher`, `/api/resource`, `frappe.client`, a submit of a draft made for
-  him, a code path with ignore_permissions). The owner, Accounts Manager / User and Administrator keep their direct path.
+- Any other route a branch-restricted user takes (his own `/api/resource` insert as before SHIFT-1, `frappe.client`, ERPNext
+  `create_opening_voucher`, a submit of a draft, a code path with ignore_permissions) passes the SAME checks (`shift_open.check_opening`,
+  document hooks `guard_opening` before insert / submit): own name only (`PERMISSION`), the codes above, the same locks; a valid one is
+  logged `shift_opened` (`log_opening`). The PARIS Cashier keeps the rights it held before SHIFT-1 (read / write / create / submit; never
+  cancel / delete / amend). The owner, Accounts Manager / User and Administrator keep their direct path (ERPNext's checks, unchanged).
+- Log rows: `shift_opened` before `{"open shift": "no"}`, after `{"open shift": <name>, "pos_profile", "opening": {mode: amount}}`;
+  `shift_open_refused` transaction `POS Opening Entry (new)` (or the draft's name), before `{"open shift": <his open shift or "no">}`,
+  after `{"open shift": "refused", "code"}`.
 
 ### `close_shift(pos_profile, counted=None, preview=0)` (review finding 3)
 - `preview=1` → `{"shift", "modes": [{"mode_of_payment", "opening_amount", "invoice_payments", "drawer_moves", "expected_amount"}], "moves": [...], "pending_approval": [...]}`.

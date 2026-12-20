@@ -64,8 +64,8 @@ JavaScript needs **no build step and no asset copy**. Chosen: plain JS. `scripts
 
 ## Shift
 - Open (SHIFT-1, owner decision D-132, 20 Dec 2026): the screen calls the contract's `open_shift(pos_profile, opening_cash)`
-  with the counted cash for the cash mode and 0 for the others. The cashier holds no Sales Manager role and no create right on
-  POS Opening Entry; the server checks him, locks, and makes the shift itself (docs/features/SHIFT1.md). The screen refuses
+  with the counted cash for the cash mode and 0 for the others. The cashier holds no Sales Manager role; the server checks him,
+  locks, and makes the shift itself (docs/features/SHIFT1.md); any other route he takes meets the same checks. The screen refuses
   to open when bootstrap shows another open shift; the server refuses it too (SHIFT_OPEN_ELSEWHERE / SHIFT_ALREADY_OPEN).
 - Close: the contract's `close_shift(preview=1)` shows opening, sales, drawer moves and the expected amount per mode;
   the cashier types the counted cash; `close_shift(counted)` closes. The screen blocks the closing while invoices wait
