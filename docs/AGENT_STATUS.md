@@ -2486,3 +2486,45 @@ Left / for Michael and the reviewer:
 Not tested: browser e2e and the full paris-audit / paris-erp suites (CI dispatched), the owner's own shift on the lab (no designated owner there;
 review3 T01 covers it), a closed month, real devices.
 Independent review by Claude.
+## HOST-1 — hosting runbook (D-129), paper only, branch paris-integ-host1 (base paris-integ), 20 Dec 2026
+Nothing rented, no account created, nothing paid, nobody contacted. File: `docs/HOSTING_RUNBOOK.md` (plain Egyptian Arabic for Michael, exact commands for the programmer).
+Done:
+- Sections: summary; rules; glossary; layout (A = Hetzner Nuremberg primary, B = Oracle Always Free Arm standby, witness); what to rent and why; price table with
+  source + date (Hetzner CX33 EUR 8.99/month incl. IPv4, CAX21 10.99, CPX32 35.99 NBG1, CX23 5.99, all pages read "currently unavailable" on 20 Dec; Oracle A1
+  2 OCPU / 12 GB, 200 GB block, 10 TB egress, idle-reclaim rule; B2 10 GB free then USD 6.95/TB; R2 10 GB free; Drive API free, 750 GB/day); arm64 check;
+  mobile-only account steps (Hetzner, Oracle, B2, domain + Cloudflare DNS, second backup place, alert e-mail) with traps; server setup (OS, users, SSH keys,
+  ufw / iptables + cloud firewalls, Docker, native MariaDB 11.8 with `paris_replica.sh cnf`, internal TLS with `paris_replica.sh certs`, image, compose + Traefik
+  TLS, site creation, `mute_emails`); B1-B4 + B6 on the real servers with the repo's commands and settings; the drill (14 steps: kill primary, switch-over,
+  switch-back, restore to a minute into a NEW site, consistency incl. treasury, stock, invoices, files); go/no-go checklist; open questions; not tested.
+- arm64: frappe/erpnext:v16.60.0, mariadb:11.8, redis 6.2/8.6-alpine, traefik:v3.8, python:3.12-slim = arm64 in the Docker Hub manifests. The arm64 ERPNext image
+  was pulled and inspected without running: frappe 16.60.2, erpnext 16.60.0, bench python, mariadb-binlog, mariadb-dump, wkhtmltopdf, chromium-headless-shell
+  all ELF aarch64. paris_erp is pure Python (no own dependencies).
+- FOUND (pinned frappe_docker cf568a8): `compose.yaml` forces `platform: linux/amd64` on 7 services -> an arm64 override file is in the runbook (9.7).
+  Also `pull_policy: always` -> `PULL_POLICY=never` for a locally built image.
+- FOUND (B1 Drive target, not a code change here): Google's docs say "Service accounts don't have storage quota and can't own files" -> B1's service-account
+  Drive target cannot upload into a personal (gmail.com) Drive; there is also no setter / field for `drive_credentials`. And location 1 accepts only
+  Local / Google Drive, location 2 is the only S3 slot -> "two places" needs a decision and a small code task (runbook section 7 / 10.2).
+- Image recipe (FROM frappe/erpnext:v16.60.0 + paris_erp, assets symlink) built locally on amd64: apps = erpnext, frappe, paris_erp; import OK; /assets/paris_erp present.
+Left:
+- Michael's decisions (below), then rental two weeks before the Paris branch opens with a fresh price check (D-129 (4)), then the drill, then go/no-go.
+- Code task for the second backup place (R2 in slot 1, or Drive via OAuth / shared drive) with tests first and an independent review.
+Not tested:
+- No command of the runbook ran on a real server; host mode of paris_replica.sh / watchdog / systemd / SSH epoch write (already NOT TESTED in B6.5).
+- The image was not built on arm64 (no emulator here) and not run as a full site; MariaDB 11.8 apt repo on Ubuntu arm64 not confirmed.
+- bench new-site / bench backup with require_secure_transport=ON; real Drive, real B2 (delete / hidden versions); the 5-minute rsync of the sites volume to B (new).
+- Prices, "currently unavailable", "B2 without a card", "Pay As You Go is not idle-reclaimed" = to re-check (marked لازم يتراجع in the file).
+Open questions for Michael (OPEN, not decided; listed in the runbook section 14):
+1. Second backup place: Cloudflare R2 (small code change) / paid Google Workspace shared drive / code change to upload to his own Drive with OAuth?
+2. Witness: on the primary server (free; switch-over then needs him to power the primary off in the Hetzner app and say FENCED) or a small server in a third place (about EUR 6/month)?
+3. Oracle home region (permanent): Amsterdam or Frankfurt?
+4. Upgrade the Oracle account to Pay As You Go (card attached, USD 1 budget alert) to lower the idle-reclaim risk?
+5. Domain: an existing company domain or buy one (about USD 10/year)? Subdomain `erp`?
+6. Watchdog last resort (stop the database when it cannot fence): keep on?
+7. Primary: CX33 (Intel/AMD) or CAX21 (Arm, about EUR 2 more, same CPU type as the standby)?
+8. Copy the site files to the standby every 5 minutes, or restore attachments from the backups at switch-over (slower)?
+9. Alert e-mail account and recipients.
+10. Who is the programmer doing the install, and with which temporary access?
+
+- **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
+- **Owner question (Michael, 20 Dec 2026 13:59 Cairo: "3 برضه مقترح جيد ليه لا" / "الدرايف بتاعي")**: his own Drive (OAuth) as a THIRD, extra place beside R2. Duet's view in runbook 7.1: yes as an extra place, not instead of R2 (15 GB shared with Gmail -> daily copy only, keep 7, cap about 3 GB, no 5-minute logs; consent must be in production status or the refresh token expires in 7 days; also stops if he revokes it or after 6 months unused -> late alert required; account loss takes it too; trash must be emptied; larger code task than R2). Waits for his word to queue it (lead).
+- **Owner decision (Michael, 20 Dec 2026 14:16 Cairo: "لأ كفاية Cloudflare")**: no Drive place; backups go to B2 + R2 only.
