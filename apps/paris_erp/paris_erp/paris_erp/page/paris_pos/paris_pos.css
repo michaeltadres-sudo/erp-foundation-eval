@@ -191,7 +191,6 @@
 .pp-np-approval { grid-column: 1 / -1; padding: 6px; border: 1px dashed #b45309; background: #fff7ed; border-radius: 6px; }
 .pp-np-approval.active { background: #b45309; color: #fff; }
 .pp-approval input, .pp-approval select { min-width: 0; flex: 1; }
-<<<<<<< HEAD
 
 /* OPS-1: phone-size screens (a branch phone instead of a cashier PC). One column: search, cart with the pay button, number
    pad; the screen scrolls up and down, never sideways; dialogs take the whole screen. The 1366x768 layout above is unchanged. */
@@ -224,8 +223,6 @@
 	.pp-closetable td, .pp-closetable th, .pp-rettable td, .pp-rettable th { padding: 4px; font-size: 13px; }
 	.pp-actions { flex-wrap: wrap; }
 }
-=======
 /* EXCH-1 (D-130 / D-131): the exchange dialog */
 .pp-exsum { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; font-size: 15px; }
 .pp-exsettle { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
->>>>>>> origin/paris-integ-exch
