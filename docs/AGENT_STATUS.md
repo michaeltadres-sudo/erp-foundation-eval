@@ -2289,3 +2289,27 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## SHIFT-1 — the cashier opens his shift without Sales Manager (D-132 option A, Michael 20 Dec 2026), branch paris-integ-shift (base paris-integ 33fd9f3)
+Details: docs/features/SHIFT1.md.
+Done (tests first: 8a1c681; code in the next commit):
+- `paris_erp.api.pos.open_shift(pos_profile, opening_cash)` (POST only, no Guest) → `shift_open.check_caller` + `_profile` + `shift_open.open_for`:
+  PARIS Cashier listed on the enabled profile of a branch, amounts (`shift_open_logic`, <= 500,000 per mode), User + POS Profile row locks and a
+  locking re-read of open shifts, insert + submit with ignore_permissions inside the writing guard `_opening()`, audit row `shift_opened`.
+- `shift_open.guard_opening` (POS Opening Entry before_insert / before_submit, appended in hooks.py): a branch-restricted user outside the guard is
+  refused `[SHIFT_OPEN_PATH]` and logged. PARIS Cashier keeps read / write / submit on POS Opening Entry, no create (`WITHDRAWN_PERMS`,
+  `ensure_withdrawn` at every migrate). Closing path unchanged. The cashier screen calls open_shift.
+- Finding: on 33fd9f3 the cashier never needed Sales Manager (OPS-1 point 5 was out of date): PARIS Cashier could create / submit a shift directly
+  by any route. Proven in the lab (docs/lab/shift1_checks_before_code.txt).
+- Lab (site frontend): pure suite 2692 passed / 1 skipped; paris_shift1 77/77 PASS (docs/lab/shift1_checks.txt), 17 PASS / 30 FAIL before the code;
+  negative control without the locks: 4 parallel openings → 4 shifts (with them: 1).
+- Old tests (D-072, reason D-132 in each): the cashier-session shift setup of the HTTP suites goes through tests/paris/shift_open_compat.py
+  (same amounts and answer shape; REST fallback on app code without open_shift). No check changed. pos_api_test run against the dirty lab:
+  48/55, the 7 failures are lab state (old open shift on profile B from an earlier run, repeated reasons the same day, customer and item counts),
+  not this change.
+Left / for Michael:
+- Ceiling of the opening amount (500,000 EGP per mode): his number if he wants another.
+- ERPNext's create_opening_voucher (the owner's direct path) has no lock: the negative control shows parallel openings race; the owner path was
+  left unchanged as D-132 says.
+Not tested: browser e2e (paris-pos-ui dispatched), paris-audit / paris-erp suites with the changed setup (not run), a closed month, real devices.
+Independent review by Claude.

@@ -30,6 +30,7 @@ COMPANY = "TEST PARIS GROUP"
 OPENING = "POS Opening Entry"
 TAG = secrets.token_hex(3)
 PW = {}
+DRAFTS = []
 
 
 def _out(name, ok, detail=""):
@@ -162,7 +163,7 @@ def run():
     # ---------------------------------------------------------------- no Sales Manager, none of its powers
     roles = set(frappe.get_roles(U["cash_a"]))
     check("cashier_has_no_sales_manager_role", lambda: ("Sales Manager" not in roles and "Sales User" not in roles, str(sorted(roles))))
-    for dt, ptype in (("POS Opening Entry", "create"), ("POS Opening Entry", "submit"), ("POS Opening Entry", "cancel"), ("POS Opening Entry", "delete"),
+    for dt, ptype in (("POS Opening Entry", "create"), ("POS Opening Entry", "cancel"), ("POS Opening Entry", "delete"),
                       ("Sales Order", "create"), ("Quotation", "create"), ("Pricing Rule", "create"), ("Sales Person", "create"), ("Customer", "write"),
                       ("POS Profile", "write"), ("Item Price", "write"), ("Sales Invoice", "cancel"), ("Territory", "create"), ("Customer Group", "create")):
         check(f"cashier_no_{ptype}_{dt.replace(' ', '_').lower()}",
@@ -210,7 +211,18 @@ def run():
         d.flags.ignore_permissions = True
         d.insert()
     check("branch_manager_ignore_permissions_path_refused", lambda: refused(lambda: as_user(U["mgr_a"], mgr_flag), "SHIFT_OPEN_PATH"))
-    check("other_ways_wrote_no_opening", lambda: (n_openings(U["cash_a"]) == n0, ""))
+
+    def owner_draft_cashier_submits():
+        d = frappe.get_doc(dict(body, docstatus=0))
+        d.insert(ignore_permissions=True)          # a draft made for him (Administrator here)
+        frappe.db.commit()
+        DRAFTS.append(d.name)
+        return as_user(U["cash_a"], lambda: frappe.get_doc(OPENING, d.name).submit())
+    check("cashier_submit_of_a_draft_made_for_him_refused", lambda: refused(owner_draft_cashier_submits, "SHIFT_OPEN_PATH"))
+    for dn in DRAFTS:
+        frappe.delete_doc(OPENING, dn, ignore_permissions=True, force=True)
+    frappe.db.commit()
+    check("other_ways_wrote_no_opening", lambda: (frappe.db.count(OPENING, {"user": U["cash_a"], "docstatus": 1}) == 0, ""))
 
     # ---------------------------------------------------------------- the opening
     r = opn(U["cash_a"], PA, "1500")

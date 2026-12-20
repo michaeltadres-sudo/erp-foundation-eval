@@ -2,7 +2,8 @@
 the code. The cashier never gets Sales Manager; paris_erp.api.pos.open_shift opens the shift after its own checks, inserting and
 submitting the POS Opening Entry with ignore_permissions only inside the PARIS writing guard (shift_open._opening), logged; a
 POS Opening Entry made any other way by a branch-restricted user is refused by a document hook; the PARIS Cashier keeps only
-read / write on POS Opening Entry (write: ERPNext's closing saves the opening's state, guarded by shift_guard)."""
+read / write / submit on POS Opening Entry, no create (write and submit: ERPNext's closing saves the submitted opening's state, and
+Frappe checks submit for that change; shift_guard derives the state, guard_opening refuses his submit of any opening outside open_shift)."""
 import ast
 import os
 import re
@@ -121,7 +122,7 @@ def test_SS7_guard_lets_chain_wide_users_through_and_refuses_branch_staff():
     assert "is_restricted" in g and "in_opening" in g and "PermissionError" in g
 
 
-def test_SS8_cashier_keeps_only_read_write_on_opening():
+def test_SS8_cashier_has_no_create_on_opening():
     tree = ast.parse(_read(INSTALL))
     perms = None
     withdrawn = None
@@ -131,12 +132,13 @@ def test_SS8_cashier_keeps_only_read_write_on_opening():
                 perms = ast.literal_eval(n.value)
             if n.targets[0].id == "WITHDRAWN_PERMS":
                 withdrawn = n.value
-    assert perms is not None and tuple(perms["POS Opening Entry"]) == ("read", "write")
+    assert perms is not None and tuple(perms["POS Opening Entry"]) == ("read", "write", "submit")
     assert perms["POS Closing Entry"] == ("read", "write", "create", "submit"), "closing keeps its existing path"
     assert withdrawn is not None, "the old create / submit rows of existing sites are switched off"
     w = ast.unparse(withdrawn)
-    for p in ("create", "submit", "cancel"):
+    for p in ("create", "cancel"):
         assert p in w
+    assert "submit" not in w, "the closing needs submit on the opening (change after submit)"
     assert "ensure_withdrawn" in ast.unparse(_func(INSTALL, "ensure_role_perms"))
 
 

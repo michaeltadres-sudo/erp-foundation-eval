@@ -1354,6 +1354,19 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
     return out
 
 
+# ---------------------------------------------------------------- shift opening (SHIFT-1, owner decision D-132)
+@frappe.whitelist(methods=["POST"])
+def open_shift(pos_profile: str, opening_cash: str | float | None = None):
+    """The cashier opens his own shift (D-132 option A): opening_cash is the cash in the drawer (a number, for the profile's
+    cash mode) or {"Cash": 1500, "TEST Card": 0, ...}. The checks, the locks, the guarded insert and the log are in
+    paris_erp.shift_open.open_for. Answer: {name, period_start_date, user, pos_profile, status, balance_details}."""
+    from paris_erp import shift_open
+
+    shift_open.check_caller(pos_profile, fail)     # D-132: a cashier (PARIS Cashier) listed on this enabled profile, logged refusals
+    _profile(pos_profile)                          # the cashier API's own gate (review finding 11)
+    return shift_open.open_for(pos_profile, opening_cash, fail)
+
+
 # ---------------------------------------------------------------- shift closing (finding 3)
 def _shift_numbers(profile, shift):
     from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_session_invoices

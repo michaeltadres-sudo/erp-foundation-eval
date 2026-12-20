@@ -26,6 +26,7 @@ import requests  # noqa: E402
 import stepup_auto  # noqa: E402
 from d041_fixtures import bench, bench_json, designated_owner, sql  # noqa: E402
 from erp_api import ABBR, COMPANY, S, URL, get_doc, get_list, wh  # noqa: E402
+from shift_open_compat import post_opening  # noqa: E402  (D-072: D-132 SHIFT-1, Michael 20 Dec 2026: a cashier's shift opens through open_shift)
 from erp_setup import ensure_pos_masters  # noqa: E402
 
 stepup_auto.OFF = True          # raw observations: no automatic second factor for anybody
@@ -240,7 +241,7 @@ def setup():
 
     # ---------------- shifts and sales
     def open_shift(sess, user, profile):
-        r = sess.post(f"{URL}/api/resource/POS Opening Entry", json={
+        r = post_opening(sess, URL, json={
             "doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY, "pos_profile": profile, "user": user,
             "docstatus": 1, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}, {"mode_of_payment": "TEST Card", "opening_amount": 0}]}, timeout=120)
         if r.status_code >= 400:

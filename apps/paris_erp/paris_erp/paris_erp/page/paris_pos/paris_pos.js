@@ -1,7 +1,8 @@
 /* PARIS cashier screen: Frappe desk page /desk/paris-pos (docs/PARIS_POS_UI.md).
  * Plain JavaScript, no build step: Frappe serves this file through `getpage` and keeps it in localStorage.
- * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with ERPNext's own
- * create_opening_voucher (the contract has no open method) and closed with the contract's close_shift.
+ * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with the contract's open_shift
+ * (SHIFT-1, owner decision D-132: the cashier holds no Sales Manager role and no right to make a POS Opening Entry himself)
+ * and closed with the contract's close_shift.
  * Offline: the bootstrap is cached in IndexedDB under a key made of site + server build + app versions + profile;
  * other keys are deleted on start. Unsent invoices live in their own store, keyed by client UUID, and are never
  * deleted automatically while not synced. The page itself is kept loadable offline by /paris-pos-sw.js. */
@@ -10,7 +11,6 @@
 
 	const SCHEMA = "1";
 	const API_POS = "paris_erp.api.pos.";
-	const OPEN_SHIFT = "erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher";
 	const SCAN_MAX_GAP = 60; // ms between keys of a keyboard-wedge scanner
 	const SCAN_MIN_LEN = 4;
 	const PHONE_RE = /^01[0125][0-9]{8}$/;
@@ -21,6 +21,13 @@
 		POS_SETTINGS_INVOICE_TYPE: "إعدادات نقطة البيع يجب أن تستخدم فاتورة المبيعات (Sales Invoice). راجع مدير النظام.",
 		NO_OPEN_SHIFT: "لا توجد وردية مفتوحة باسمك اليوم. افتح وردية أولاً.",
 		SHIFT_OPEN_ELSEWHERE: "توجد وردية مفتوحة لمستخدم آخر أو من يوم سابق على نقطة البيع هذه. يجب إغلاقها أولاً.",
+		// SHIFT-1 (D-132): the server's own shift opening
+		SHIFT_ALREADY_OPEN: "لديك وردية مفتوحة بالفعل (هنا أو على نقطة بيع أخرى). أغلقها أولاً.",
+		SHIFT_BUSY: "يتم الآن حفظ فتح وردية أخرى. حدّث الصفحة وحاول مرة أخرى.",
+		OPENING_TOO_LARGE: "مبلغ بداية الوردية أكبر من الحد المسموح. راجع الرقم.",
+		NOT_A_CASHIER: "هذا الحساب ليس كاشيرًا. فتح الوردية للكاشير فقط.",
+		SHIFT_OPEN_PATH: "تُفتح الوردية من شاشة الكاشير فقط.",
+		POS_PROFILE_SETUP: "نقطة البيع هذه غير مربوطة بمخزن فرع. راجع مدير النظام.",
 		BAD_PAYLOAD: "بيانات ناقصة أو غير صحيحة.",
 		UNKNOWN_ITEM: "الصنف غير معروف أو غير قابل للبيع.",
 		ITEM_NOT_FOUND: "لم يتم العثور على صنف بهذا الباركود أو الكود.",
@@ -1988,11 +1995,9 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 			if (cash < 0) return boxError("pp-open-error", { code: "BAD_PAYLOAD", detail: "المبلغ لا يكون سالبًا" });
 			const cm = cashModes()[0];
 			try {
-				const r = await call(OPEN_SHIFT, {
-					pos_profile: S.profile,
-					company: S.boot.profile.company,
-					balance_details: JSON.stringify((S.boot.payment_modes || []).map((x) => ({ mode_of_payment: x.mode_of_payment, opening_amount: x.mode_of_payment === cm ? cash : 0 }))),
-				});
+				const opening = {};
+				(S.boot.payment_modes || []).forEach((x) => (opening[x.mode_of_payment] = x.mode_of_payment === cm ? cash : 0));
+				const r = await pos("open_shift", { pos_profile: S.profile, opening_cash: JSON.stringify(opening) });
 				S.boot.open_shift = { name: r.name, period_start_date: r.period_start_date, user: r.user || S.user };
 				saveBoot();
 				closeModal("pp-shift-open");

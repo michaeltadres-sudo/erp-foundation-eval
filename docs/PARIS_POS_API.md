@@ -701,6 +701,22 @@ By number (exact) or by posting date (and optional phone). Up to 50 submitted no
   or rejects it. Others → `PERMISSION`.
 - Every move of the shift (and every gift-card sale) is written onto the closing (`POS Closing Entry.paris_cash_moves`).
 
+### `open_shift(pos_profile, opening_cash)` (SHIFT-1, owner decision D-132, 20 Dec 2026) — POST only
+- `opening_cash`: a plain number (the cash in the drawer, for the profile's cash mode; the other modes open at 0) or
+  `{"Cash": 1500, "TEST Card": 0}`. Each amount: >= 0, at most 2 decimals, at most 500,000 per mode
+  (`shift_open_logic.MAX_OPENING_PER_MODE`); NaN / infinity / text / exponent / boolean / a mode not on the profile → `BAD_PAYLOAD`,
+  above the ceiling → `OPENING_TOO_LARGE`.
+- The caller holds PARIS Cashier and is listed on the profile; the profile exists, is enabled and has a branch warehouse of its company.
+  Otherwise `PERMISSION` / `NOT_A_CASHIER` / `BAD_PAYLOAD` / `POS_PROFILE_SETUP` (logged as `shift_open_refused`).
+- Locks the caller's User row then the POS Profile row and re-reads the open shifts with a locking read: an open shift of his own anywhere →
+  `SHIFT_ALREADY_OPEN`; another open shift on the profile → `SHIFT_OPEN_ELSEWHERE`; a lock conflict → `SHIFT_BUSY` (try again).
+- Makes and submits the POS Opening Entry itself (ignore_permissions inside the writing guard `shift_open._opening`; ERPNext's validation
+  and the month lock still run), logs `shift_opened` with the amounts. Answer: `{"name", "period_start_date", "user", "pos_profile",
+  "status": "Open", "balance_details"}` (no expected figure).
+- The PARIS Cashier has no create right on POS Opening Entry, and `shift_open.guard_opening` refuses (`SHIFT_OPEN_PATH`, logged) any opening a
+  branch-restricted user makes another way (ERPNext `create_opening_voucher`, `/api/resource`, `frappe.client`, a submit of a draft made for
+  him, a code path with ignore_permissions). The owner, Accounts Manager / User and Administrator keep their direct path.
+
 ### `close_shift(pos_profile, counted=None, preview=0)` (review finding 3)
 - `preview=1` → `{"shift", "modes": [{"mode_of_payment", "opening_amount", "invoice_payments", "drawer_moves", "expected_amount"}], "moves": [...], "pending_approval": [...]}`.
 - Otherwise `counted = {"Cash": 1234.5, ...}` (a mode left out counts as expected) makes and submits the POS Closing

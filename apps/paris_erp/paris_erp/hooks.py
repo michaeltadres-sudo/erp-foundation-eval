@@ -1019,3 +1019,8 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# SHIFT-1 (D-132, Michael 20 Dec 2026, option A): a cashier / branch user opens a POS shift only through paris_erp.api.pos.open_shift; a POS Opening
+# Entry made any other way by a branch-restricted user is refused and logged (shift_open.guard_opening). Owner / accountants unchanged.
+for _ev in ("before_insert", "before_submit"):
+    _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
+    doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open.guard_opening"]

@@ -16,6 +16,7 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import ABBR, ADMIN_PW, COMPANY, S, URL, _err, call, get_doc, get_list, wh  # noqa: E402
+from shift_open_compat import post_opening  # noqa: E402  (D-072: D-132 SHIFT-1, Michael 20 Dec 2026: a cashier's shift opens through open_shift)
 from erp_setup import ensure_pos_masters  # noqa: E402
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "main"
@@ -41,6 +42,14 @@ def insert_as(sess, doc):
     r = sess.post(f"{URL}/api/resource/{doc['doctype']}", json=doc, timeout=900)
     if r.status_code >= 400:
         raise _err("insert " + doc["doctype"], r)
+    return r.json()["data"]
+
+def insert_opening(sess, doc):
+    """D-072: D-132 (Michael 20 Dec 2026, SHIFT-1): a cashier's shift opens through paris_erp.api.pos.open_shift (the cashier no longer
+    makes a POS Opening Entry himself); same amounts, same answer shape as insert_as."""
+    r = post_opening(sess, URL, json=doc, timeout=300)
+    if r.status_code >= 400:
+        raise RuntimeError(f"insert {doc['doctype']} -> {r.status_code}: {r.text[:300]}")
     return r.json()["data"]
 
 
@@ -147,7 +156,7 @@ def sell(profile, warehouse, mode, sess=S):
 def open_session(profile, user="Administrator", sess=S, cash=500.0, extra_modes=()):
     rows = [{"mode_of_payment": "Cash", "opening_amount": cash}, {"mode_of_payment": "TEST Card", "opening_amount": 0}]
     rows += [{"mode_of_payment": m, "opening_amount": 0} for m in extra_modes]
-    return insert_as(sess, {"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
+    return (insert_as if sess is S else insert_opening)(sess, {"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
                             "pos_profile": profile, "user": user, "docstatus": 1, "balance_details": rows})
 
 

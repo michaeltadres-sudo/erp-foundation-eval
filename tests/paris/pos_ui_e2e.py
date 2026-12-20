@@ -699,10 +699,9 @@ def U18c_return_of_another_branch_with_manager_approval(pg):
         put_profile_users(PROFILE, users + [mgr])
     so = requests.Session()
     so.post(BASE + "/api/method/login", data={"usr": other, "pwd": pw2}, timeout=60).raise_for_status()
-    so.post(f"{BASE}/api/resource/POS Opening Entry", json={"doctype": "POS Opening Entry", "period_start_date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                                            "posting_date": datetime.date.today().isoformat(), "company": COMPANY, "pos_profile": other_profile,
-                                                            "user": other, "docstatus": 1,
-                                                            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]}, timeout=120)
+    # D-072: D-132 (Michael 20 Dec 2026, SHIFT-1): a cashier no longer makes a POS Opening Entry himself (no create right, guard_opening);
+    # he opens his shift through paris_erp.api.pos.open_shift. Same shift as before (Cash 0 on the other profile); the check is unchanged.
+    so.post(f"{BASE}/api/method/{API}open_shift", data={"pos_profile": other_profile, "opening_cash": "0"}, timeout=120)
     bins = get_list("Bin", ["item_code", "actual_qty"], {"warehouse": f"{other_wh} - {comp['abbr']}", "actual_qty": [">=", 1]})
     sku = next(b["item_code"] for b in sorted(bins, key=lambda b: b["item_code"]) if b["item_code"] in PRICE and b["item_code"] not in USED)
     USED.add(sku)
