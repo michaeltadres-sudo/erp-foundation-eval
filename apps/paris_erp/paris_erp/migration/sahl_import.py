@@ -331,13 +331,14 @@ def _actual(plan, config):
                              "group by item_code", (wh,))
         out["stock"][src] = {r[0]: (float(r[1] or 0), round(float(r[2] or 0), 4)) for r in rows if abs(float(r[1] or 0)) > 1e-9 or abs(float(r[2] or 0)) > 0.005}
     held_parties = {S.party_name(h["kind"], h["source"], h["raw"].get("code")) for h in plan["held"] if h["kind"] in ("customers", "suppliers") and h["raw"].get("code")}
-    for area, party_type, sign in (("receivables", "Customer", "debit - credit"), ("payables", "Supplier", "credit - debit")):
+    for area, party_type in (("receivables", "Customer"), ("payables", "Supplier")):
         parties = sorted(set(plan["expected"][area]) | {p for p in held_parties if (p.split("-", 3)[2] == "C") == (party_type == "Customer")})
         if not parties:
             continue
-        rows = frappe.db.sql(f"select party, sum({sign}) from `tabGL Entry` where party_type = %s and party in %s and is_cancelled = 0 group by party",  # noqa: S608 (sign is one of two constants)
+        rows = frappe.db.sql("select party, sum(debit - credit) from `tabGL Entry` where party_type = %s and party in %s and is_cancelled = 0 group by party",
                              (party_type, tuple(parties)))
-        out[area] = {r[0]: round(float(r[1] or 0), 4) for r in rows if abs(float(r[1] or 0)) > 0.005}
+        sign = 1 if party_type == "Customer" else -1          # a supplier's balance is what we owe: credit - debit
+        out[area] = {r[0]: round(sign * float(r[1] or 0), 4) for r in rows if abs(float(r[1] or 0)) > 0.005}
     return out
 
 

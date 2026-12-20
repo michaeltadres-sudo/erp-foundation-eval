@@ -151,7 +151,7 @@ After the run (inside the rolled-back savepoint for a dry run) `_actual()` reads
 
 ### What was tested (fake data only)
 - Pure: 43 tests (`tests/paris/test_mig1_sahl.py`); the whole pure suite 2686 passed, 1 skipped.
-- Lab: new separate site `mig1.localhost` (ERPNext 16.60.0 / Frappe 16.60.2, paris_erp as in the lab containers + only `migration/`), 41/41 checks, three runs on the same copy (each run its own code suffix).
+- Lab: new separate site `mig1.localhost` (ERPNext 16.60.0 / Frappe 16.60.2, paris_erp as in the lab containers + only `migration/`), 41/41 checks, four runs on the same copy (each run its own code suffix).
 - CI: `paris-features` runs `mig1_runtime_attacks.py` on its throwaway site with all other suites.
 
 ### Not tested / limits

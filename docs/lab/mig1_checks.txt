@@ -1,5 +1,5 @@
-# MIG-1 runtime checks, lab site mig1.localhost (separate copy: ERPNext 16.60.0 / Frappe 16.60.2 + paris_erp as in the lab containers, only paris_erp/migration/ added), 2026-12-20T20:51Z
-# command: bench --site mig1.localhost console < tests/paris/mig1_runtime_attacks.py (whole file as one module); third run on the same copy (each run uses its own code suffix)
+# MIG-1 runtime checks, lab site mig1.localhost (separate copy: ERPNext 16.60.0 / Frappe 16.60.2 + paris_erp as in the lab containers, only paris_erp/migration/ added), 2026-12-20T20:53Z
+# command: bench --site mig1.localhost console < tests/paris/mig1_runtime_attacks.py (whole file as one module); fourth run on the same copy (each run uses its own code suffix)
 CHECK paris_mig1 not_whitelisted=PASS
 CHECK paris_mig1 dry_run_ok=PASS
 CHECK paris_mig1 dry_run_left_nothing=PASS
