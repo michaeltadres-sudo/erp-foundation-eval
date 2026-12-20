@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F28 (D-085) SEASONAL CUSTOMER CAMPAIGNS: desk page /desk/paris-campaigns (docs/features/F28.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.campaigns.screen / save_campaign / preview / approve / reopen / queue_messages / close / campaign_report / recipients.
  * Every rule is the server's (who may prepare, approve, see which branch, the opt-out, the limits): this page only shows what it is given.

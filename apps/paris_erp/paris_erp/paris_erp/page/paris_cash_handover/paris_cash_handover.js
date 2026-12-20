@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F25 (D-085) CASH HANDOVER: desk page /desk/paris-cash-handover (docs/features/F25.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.cash_handover.send / confirm / reject / cancel / my_list / options / pending_list. Every check is the server's (who may
  * send, who may receive, which branch, the amounts): this page only shows what it is given. Open to any signed-in desk user: the server

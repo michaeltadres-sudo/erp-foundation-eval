@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* PARIS cashier screen: Frappe desk page /desk/paris-pos (docs/PARIS_POS_UI.md).
  * Plain JavaScript, no build step: Frappe serves this file through `getpage` and keeps it in localStorage.
  * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with the contract's open_shift
@@ -16,7 +18,7 @@
 	const PHONE_RE = /^01[0125][0-9]{8}$/;
 
 	// HELP-1 (D-133 (2)): the help of this screen and of the exchange (help/paris_pos.json, help/exchange.json), put into this page script by the
-	// server's include, so they open with no internet and no server call; the panel is drawn by paris_help.js (appended to this script by hooks.page_js).
+	// server's include, so they open with no internet and no server call; the panel is drawn by paris_help.js (included at the top of this script).
 	const HELP_POS = JSON.parse(`{% include "paris_erp/help/paris_pos.json" %}`);
 	const HELP_EXCHANGE = JSON.parse(`{% include "paris_erp/help/exchange.json" %}`);
 	function showHelp(h) {

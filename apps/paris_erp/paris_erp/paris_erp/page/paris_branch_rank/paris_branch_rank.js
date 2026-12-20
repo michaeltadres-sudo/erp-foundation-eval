@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F33 (D-086) MONTHLY BRANCH RANKING: desk page /desk/paris-branch-rank (docs/features/F33.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.branch_rank.get_ranking. Every check is the server's: the owner gets every branch, a branch manager only his own card and
  * position (no margin, no cost, no other branch); this page only shows what it is given. Open to any signed-in desk user. */

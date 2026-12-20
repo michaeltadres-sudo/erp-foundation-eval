@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* T3 DAILY BRANCH REPORT: desk page /app/paris-daily-report (docs/features/T3.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.daily_report.get_daily_report (every rule is the server's: who may read, which branch, no cost). This page only shows
  * what it is given; a refusal is shown as the server's message. */

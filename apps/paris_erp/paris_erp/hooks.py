@@ -1027,8 +1027,7 @@ for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_op
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
 # HELP-1 (D-133 (2), Michael 20 Dec 2026): a short Arabic help behind a (؟) on every PARIS screen (paris_erp.help_text, help/<key>.json,
-# docs/features/HELP1.md). The helper is a desk asset; on the cashier screen it is also appended to the page script, so the help opens from the
-# screen's offline copy with no server call. The purchase suggestion help is shown only on the program's draft orders (paris_auto_po).
-app_include_js.append("/assets/paris_erp/js/paris_help.js")
-page_js = {"paris-pos": ["public/js/paris_help.js"]}
+# docs/features/HELP1.md). Each PARIS page, form and report script takes the shared helper and its own help file through Frappe's server-side
+# include (no /assets file: a runtime install has no asset build, and the cashier screen opens it offline from its own page script). Only the
+# purchase suggestion help needs a hook: it is shown on the program's draft Purchase Orders (paris_auto_po).
 doctype_js["Purchase Order"] = "public/js/paris_purchase_order_help.js"

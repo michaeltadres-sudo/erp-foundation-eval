@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 // F32 (D-086): staff attendance from the phone. Arabic, right to left, phone first. The server decides everything (time, branch check,
 // scope); this page only asks the phone for ONE location reading when the employee taps, and only when his branch's check needs it.
 frappe.pages["paris-attendance"].on_page_load = function (wrapper) {

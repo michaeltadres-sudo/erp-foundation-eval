@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F29 (D-086) OWNER APPROVALS INBOX: desk page /desk/paris-approvals (docs/features/F29.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.approvals.inbox / decide. Every check is the server's and each decision is taken by the document's OWN approve / reject
  * method (the same rules, codes and step-up as on the document itself): this page only shows what it is given. */

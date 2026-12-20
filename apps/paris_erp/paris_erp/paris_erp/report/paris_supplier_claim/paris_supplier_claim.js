@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 frappe.query_reports["PARIS Supplier Claim"] = {
 	filters: [
 		{ fieldname: "view", label: __("View"), fieldtype: "Select", default: "Owner", reqd: 1, options: "Owner\nSupplier\nPrice drops" },

@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F20 MORNING OWNER SUMMARY: desk page /app/paris-morning-summary (docs/features/F20.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.morning_summary.preview (the owner's alone; every rule is the server's). This page only shows what it is given. */
 frappe.pages["paris-morning-summary"].on_page_load = function (wrapper) {

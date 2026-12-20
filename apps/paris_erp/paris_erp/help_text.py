@@ -4,9 +4,9 @@ tests/paris/test_help1_static.py and, on a real site, tests/paris/help1_runtime_
 - The text of each screen is ONE file, help/<key>.json (title, 2-4 lines, one warning, field hints), so it is easy to change: edit the file,
   nothing else. It is static text: no figure, no name, no document, no link is ever put into it.
 - Desk pages, forms and reports take it through Frappe's own server-side include (`{% include "paris_erp/help/<key>.json" %}` inside a
-  JavaScript template literal, read by JSON.parse); the shared helper public/js/paris_help.js draws the (؟) button and the right-to-left panel
-  with text only. The cashier screen carries its help, the exchange help and the helper inside its own page script (hooks.page_js), so they
-  work from the screen's offline copy with no server call.
+  JavaScript template literal, read by JSON.parse); the shared helper public/js/paris_help.js, included at the top of the same script, draws
+  the (؟) button and the right-to-left panel with text only. So the cashier screen carries its help, the exchange help and the helper inside
+  its own page script: they work from the screen's offline copy with no server call.
 - The public pages (owner home, Ask PARIS, stocktake, advances, cash flow, obligations) are rendered on the server: their HTML holds the
   placeholder {{PARIS_HELP}}, which inject() replaces with html_block(key), HTML-escaped, a <details> element (no script), styled under the
   page's own CSP nonce ({{NONCE}} is replaced by the page afterwards)."""

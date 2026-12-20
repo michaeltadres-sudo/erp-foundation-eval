@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F17 (D-083) PRE-MONTH-CLOSE CHECKLIST: desk page /desk/paris-month-close (docs/features/F17.md). Arabic, right to left, made for a phone.
  * Server: paris_erp.month_close.checklist / close_month / reopen_month / explain_cash_difference. Every check is the server's: this page only shows
  * what it is given. A [STEP_UP_REQUIRED] answer is handled by public/js/paris_stepup.js (the code dialog, then the request is sent again once). */

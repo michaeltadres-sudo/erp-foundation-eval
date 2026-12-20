@@ -1,3 +1,5 @@
+// HELP-1: the shared (؟) helper (public/js/paris_help.js) is put on the line below by the server's include, so it travels with this script
+// {% include "paris_erp/public/js/paris_help.js" %}
 /* F36 (D-089) SIMPLE SCREEN PER ROLE: desk page /desk/paris-home (docs/features/F36.md). Arabic, right to left, made for a 360px phone.
  * Server: paris_erp.role_screens.my_workspace. This page only shows what it is given; every button's target checks its own rules, and
  * whatever is not shown here is refused by the server too (paris_erp.role_screens: hidden is not a permission). */
