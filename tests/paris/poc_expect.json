@@ -262,8 +262,8 @@
   "why": "control: Administrator still reads the value on every path that exists (unchanged)"
  },
  "RA15_audit_admin_2d_report_item_prices": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_audit_admin_2e_report_item_price_stock": {
   "want": "PROVEN",
@@ -294,12 +294,12 @@
   "why": "control: Administrator still reads the value on every path that exists (unchanged)"
  },
  "RA15_audit_admin_4c_report_stock_balance": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_audit_admin_4d_report_stock_ledger": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_audit_admin_4e_get_valuation_rate_BR4": {
   "want": "PROVEN",
@@ -646,8 +646,8 @@
   "why": "control: Administrator still reads the value on every path that exists (unchanged)"
  },
  "RA15_enforce_admin_2d_report_item_prices": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_enforce_admin_2e_report_item_price_stock": {
   "want": "PROVEN",
@@ -678,12 +678,12 @@
   "why": "control: Administrator still reads the value on every path that exists (unchanged)"
  },
  "RA15_enforce_admin_4c_report_stock_balance": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_enforce_admin_4d_report_stock_ledger": {
-  "want": "PROVEN",
-  "why": "control: Administrator still reads the value on every path that exists (unchanged)"
+  "want": "NOT-PROVEN",
+  "why": "D-072 reason, WP6E (Michael 18 Dec 2026, review11 T02): once an owner is designated (this PoC designates one) Administrator no longer reads the Stock Balance, Stock Ledger and Item Prices reports (company stock value and buying prices, D-036); the old control flips"
  },
  "RA15_enforce_admin_4e_get_valuation_rate_BR4": {
   "want": "PROVEN",

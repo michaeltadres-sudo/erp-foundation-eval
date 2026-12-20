@@ -128,6 +128,9 @@ CODE_BEARING = {
     "Translation": None, "Onboarding Step": None, "Studio App File": None, "Flow Agent": None, "Flow Skill": None,
     # D-062 (NEW-A2-2): an automation runs work in the background under an identity: the owner's alone to configure
     "Automation Flow": None, "Flow Trigger": None,
+    # WP6E (Michael's decision of 18 Dec 2026, review 11 T01): a server template with Jinja runs as whoever renders it (frappe.render_template over the
+    # stored text): the owner's alone to write, change or delete. A template with plain text stays an ordinary document (template_guard_logic.JINJA_FIELDS)
+    "Email Template": "template_has_jinja", "Address Template": "template_has_jinja", "Terms and Conditions": "template_has_jinja",
 }
 # Doctypes with Code / HTML Editor / unfiltered fields that do NOT run them in a browser: logs and stored data (shown escaped or never), and server-side expression layers that
 # are recorded for WP6 / OD-A2-4 (D-057 (8): not closed in this round). The census fails on any doctype in none of the lists.
@@ -141,7 +144,7 @@ CODE_INERT = (
     "Repost Accounting Ledger", "Company", "Repost Item Valuation", "Bank Statement Import", "Shareholder", "Task", "SMS Center", "Request for Quotation",
     "Sidebar", "Custom Sidebar", "Workspace Sidebar",
 )
-CODE_WP6 = ("Email Template", "Address Template", "Assignment Rule", "Webhook", "Workflow",
+CODE_WP6 = ("Assignment Rule", "Webhook", "Workflow",
             # server-side formulas / conditions evaluated by safe_eval (the X01 class, WP6): recorded, not closed in this round
             "Financial Report Template", "Inventory Dimension", "Service Level Agreement", "Quality Inspection Template", "Quality Inspection", "Supplier Scorecard Period",
             "Supplier Scorecard", "Supplier Scorecard Criteria", "Pricing Rule")        # server templates / expressions (T01 / X01 class)
