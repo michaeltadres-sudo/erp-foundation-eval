@@ -474,13 +474,32 @@ def _round_total(name, round_no, item_code):
 
 
 @frappe.whitelist(methods=["POST"])
-def add_count(name: str, qty, item_code: str | None = None, barcode: str | None = None):
+def add_count(name: str, qty=None, item_code: str | None = None, barcode: str | None = None, client_uuid: str | None = None):
     """A named counter adds counted pieces (scan: barcode, qty 1 by default; grid: item_code and qty). Returns the counted total of that item in
-    this round (counted pieces only: never the system quantity)."""
+    this round (counted pieces only: never the system quantity).
+    STK-PHONE: `client_uuid` is the phone's id of this one entry. The same id sent again by the same counter (offline queue, lost answer) adds
+    nothing and answers `duplicate: 1` with the first entry, also once the count is submitted (so the phone can drop it from its queue; then
+    without any total)."""
     user = frappe.session.user
     _d036(user, _(WHAT["STK-COUNT"]))
     has_permission("STK-COUNT")
+    try:
+        uid = L.check_uuid(client_uuid)
+    except ValueError as e:
+        _bad(str(e))
     st = _lock(name)
+    if uid:
+        dup = frappe.db.get_value(CDT, {"stocktake": st.name, "counter": user, "client_uuid": uid},
+                                  ["name", "item_code", "item_name", "qty", "count_round"], as_dict=True)
+        if dup:
+            has_permission("STK-COUNT", branch=st.branch, name=st.name)
+            if not _in_scope(user, st.branch) or not _named(user, _counters(st.counters)):
+                _refuse(_("You are not named as a counter of {0}.").format(st.name), "STK_NOT_A_COUNTER")
+            out = {"entry": dup.name, "item_code": dup.item_code, "item_name": dup.item_name, "qty": cint(dup.qty), "round": cint(dup.count_round) or 1,
+                   "duplicate": 1}
+            if st.status in L.OPEN and (cint(dup.count_round) or 1) == (cint(st.count_round) or 1):
+                out["counted_total"] = _round_total(st.name, cint(st.count_round) or 1, dup.item_code)
+            return out
     _counter_gate(st, user)
     try:
         q = L.check_qty(1 if qty in (None, "") and barcode else qty)
@@ -494,7 +513,8 @@ def add_count(name: str, qty, item_code: str | None = None, barcode: str | None 
         _bad(_("{0} is not on the second-count list.").format(item.name), "STK_NOT_IN_RECOUNT")
     with _writing():
         e = frappe.get_doc({"doctype": CDT, "stocktake": st.name, "branch": st.branch, "count_round": rnd, "item_code": item.name,
-                            "item_name": item.item_name, "qty": q, "source": "Scan" if barcode else "Grid", "counter": user, "counted_on": now_datetime()})
+                            "item_name": item.item_name, "qty": q, "source": "Scan" if barcode else "Grid", "counter": user, "counted_on": now_datetime(),
+                            "client_uuid": uid})
         e.flags.ignore_permissions = True
         e.insert()
     return {"entry": e.name, "item_code": item.name, "item_name": item.item_name, "qty": q, "round": rnd,
@@ -519,6 +539,24 @@ def void_count(entry: str):
     with _writing():
         frappe.db.set_value(CDT, e.name, "voided", 1, update_modified=False)
     return {"entry": e.name, "voided": 1}
+
+
+@frappe.whitelist(methods=["GET"])
+def my_counts():
+    """STK-PHONE: the open counts (counting or second count) the person is named on, for the phone screen. Branch, status and round only:
+    no quantity of any kind."""
+    user = frappe.session.user
+    _d036(user, _(WHAT["STK-COUNT"]))
+    has_permission("STK-COUNT")
+    rows = frappe.get_all(DT, filters={"status": ["in", list(L.OPEN)]}, fields=["name", "branch", "status", "count_round", "counters", "posting_date"],
+                          order_by="creation desc", limit_page_length=200)
+    out = []
+    for r in rows:
+        if not _named(user, _counters(r.counters)) or not _in_scope(user, r.branch) or not _allowed("STK-COUNT", user, r.branch):
+            continue
+        out.append({"name": r.name, "branch": r.branch, "status": r.status, "status_ar": L.STATUS_AR.get(r.status), "round": cint(r.count_round) or 1,
+                    "posting_date": str(r.posting_date)})
+    return {"counts": out}
 
 
 @frappe.whitelist(methods=["GET", "POST"])

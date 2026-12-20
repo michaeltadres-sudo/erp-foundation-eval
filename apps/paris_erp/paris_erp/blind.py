@@ -196,7 +196,7 @@ def report_doc_guard(doc, method=None):
     if not getattr(frappe.local, "request", None) or not owner_only_figures():
         return
     name = doc.get("report_name") or doc.get("report")
-    if _report_blocked(name):
+    if _company_report_blocked(name):
         _closed(f"{doc.doctype} of the report {name}")
 
 
@@ -213,11 +213,11 @@ def company_wide_guard(path, fd, cmd):
     if cmd in REPORT_ATTACHMENT_METHODS:
         doctype, arg, field = REPORT_ATTACHMENT_METHODS[cmd]
         ref = fd.get(arg)
-        if isinstance(ref, str) and _report_blocked(frappe.db.get_value(doctype, ref, field)):
+        if isinstance(ref, str) and _company_report_blocked(frappe.db.get_value(doctype, ref, field)):
             _closed(f"{cmd} of {doctype} {ref}")
     if path.startswith("/private/files/"):
         f = frappe.db.get_value("File", {"file_url": unquote(path)}, ["attached_to_doctype", "attached_to_name"], as_dict=True)
-        if f and f.attached_to_doctype == "Prepared Report" and _report_blocked(frappe.db.get_value("Prepared Report", f.attached_to_name, "report_name")):
+        if f and f.attached_to_doctype == "Prepared Report" and _company_report_blocked(frappe.db.get_value("Prepared Report", f.attached_to_name, "report_name")):
             _closed("The attachment of a Prepared Report")
     if cmd == "frappe.desk.notifications.get_open_count" and dt == "Company":
         _closed("Company transaction counts")
@@ -231,7 +231,7 @@ def company_wide_guard(path, fd, cmd):
         text = _text(fd.get("fields")) + _text(fd.get("fieldname")) + _text(fd.get("filters")) + _text(fd.get("order_by")) + _text(fd.get("group_by"))
         if any(f in text for f in COMPANY_FIGURE_FIELDS) or "*" in _text(fd.get("fields")):
             _closed("Company figure fields")
-    if cmd in REPORT_METHODS and _report_blocked(fd.get("report_name")):
+    if cmd in REPORT_METHODS and _company_report_blocked(fd.get("report_name")):
         _closed(f"Report {fd.get('report_name')}")
 
 
@@ -409,6 +409,18 @@ def _report_blocked(name):
         return False
     r = frappe.db.get_value("Report", name, ["module", "ref_doctype"], as_dict=True)
     return bool(r) and (r.module in REPORT_MODULES or r.ref_doctype in MONEY_DOCTYPES)
+
+
+def _company_report_blocked(name):
+    """WP6E (review 11 T02), for the owner-only figures rule (company_wide_guard, report_doc_guard): a report is closed when its module is Accounts / Selling
+    or its reference doctype is a money doctype OR a volume doctype (Stock Ledger, Stock Balance: their rows carry the valuation and the sales volume).
+    The blind branch rules (check_method) keep _report_blocked and their allow-list."""
+    if not name or not isinstance(name, str):
+        return False
+    from paris_erp import template_guard_logic as TL
+
+    r = frappe.db.get_value("Report", name, ["module", "ref_doctype"], as_dict=True)
+    return bool(r) and TL.report_closed(r.module, r.ref_doctype, REPORT_MODULES, MONEY_DOCTYPES, VOLUME_DOCTYPES)
 
 
 AGG_WORDS = re.compile(r"(?<![\w])(sum|count|avg|min|max|group_concat|distinct|stddev|variance)(?![\w])", re.I)
@@ -788,6 +800,10 @@ def apply_rules(user, path, fd, cmd, http, inner=False):
     if user and user != "Guest" and cmd in DISPATCH_ARGUMENTS:
         guard_dispatch(cmd, fd, user)
     caller_named_rule(user, cmd, path, fd, http)
+    if user and user != "Guest":
+        from paris_erp import template_guard
+
+        template_guard.request_rule(user, "" if inner else path, cmd, fd)    # WP6E (X01): a Notification preview is the owner's alone, Administrator included
     if not user or user in ("Guest", "Administrator"):
         return
     # review 9 R9-5: the legacy route (any path with cmd=<method>, handled by frappe.handler) gets the same rules as /api/

@@ -161,6 +161,34 @@ def scrub_question(q):
     return q[:MAX_QUESTION]
 
 
+MAX_WORDS = 6            # a name of up to six words (review note 1, 19 Dec)
+MAX_WINDOWS = 400
+_PUNCT = "؟?!.,،:;()[]«»\"'"
+
+
+def name_windows(q):
+    """Every run of 1 to MAX_WORDS consecutive words of the question (punctuation trimmed): the candidates looked up as names."""
+    words = [w.strip(_PUNCT) for w in str(q or "").split()]
+    words = [w for w in words if w]
+    out = set()
+    for i in range(len(words)):
+        for n in range(1, MAX_WORDS + 1):
+            if i + n <= len(words):
+                out.add(" ".join(words[i:i + n]))
+                if len(out) >= MAX_WINDOWS:
+                    return out
+    return out
+
+
+def scrub_names(q, names):
+    """The question with every known name (3 letters or more, whole words only, the longest first) replaced by [اسم]."""
+    if not q or not names:
+        return q or ""
+    for name in sorted((n for n in names if isinstance(n, str) and len(n.strip()) >= 3), key=len, reverse=True):
+        # an Arabic one-letter prefix (و ف ب ل ك) may stick to the name ("ونور"): it stays, the name goes
+        q = re.sub(r"(?<!\w)([وفبلك]?)" + re.escape(name.strip()) + r"(?!\w)", r"\1[اسم]", q)
+    return q
+
 def valid_model(m):
     return isinstance(m, str) and bool(MODEL_RE.match(m))
 

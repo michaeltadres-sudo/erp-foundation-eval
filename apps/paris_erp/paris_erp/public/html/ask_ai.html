@@ -141,6 +141,7 @@ button{font:inherit;cursor:pointer}
       branches.forEach(function (b) { var o = el("option", null, b.label); o.value = b.name; pick.appendChild(o); });
       main.appendChild(pick);
     }
+    main.appendChild(el("div", "sub", "ما تكتبش أسماء عملاء أو موردين أو أرقام تليفونات: السؤال بيروح لـGoogle (البرنامج بيشيل الأسماء اللي يعرفها)."));
     var go = el("button", "open", "اسأل");
     go.type = "button";
     main.appendChild(go);

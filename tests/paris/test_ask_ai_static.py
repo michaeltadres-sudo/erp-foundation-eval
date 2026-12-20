@@ -116,3 +116,14 @@ def test_voice_button_uses_the_phones_own_speech_recognition():
     assert "call(" not in mic_part and "fetch(" not in mic_part          # the words only fill the box
     assert "MediaRecorder" not in h and "getUserMedia" not in h            # no audio recorded or uploaded by the page
     assert "microphone=(self)" in _read(PY)                                 # the page allows its own microphone, nothing else
+
+
+def test_page_asks_not_to_write_names_and_server_removes_known_names():
+    """Review note 1 (19 Dec): the question is sent to Google as typed; the page says not to write names, and the server removes the names of
+    customers, suppliers, employees, sales people and contacts it knows before sending."""
+    h = _read(HTML)
+    assert "ما تكتبش أسماء" in h
+    src = _read(PY)
+    assert "X.scrub_names(" in src and "_known_names(" in src
+    for dt in ('"Customer"', '"Supplier"', '"Employee"', '"Sales Person"', '"Contact"'):
+        assert dt in src, dt

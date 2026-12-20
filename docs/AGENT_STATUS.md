@@ -2289,3 +2289,135 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## OPS-1 — cashier screen and selling without internet, ready for the branches (D-128 (b)), branch paris-integ-ops1 (base paris-integ 33fd9f3), 19 Dec 2026
+Done:
+- Listed what exists (docs/PARIS_POS_UI.md, docs/PARIS_POS_API.md): cashier API, offline queue and `sync_offline` (duplicates answered
+  `duplicate`), 80 mm receipt, keyboard-wedge scanner, shift open / blind close, returns, cash in / out. Plain-Arabic paper for Michael:
+  docs/OPS1_cashier_offline.md (what works, what is missing for a real branch, hardware, cashier steps).
+- Tests first (200f8a2) in tests/paris/pos_ui_e2e.py: U17d (after the offline sale and its lost-answer resend: branch stock down by exactly one,
+  the invoice holds the cash taken and the change; U17 only records the stock before) and U20a-e (the same cashier on a 390x844 touch screen:
+  no sideways overflow, main controls inside the width, an online sale, an offline sale that syncs once with stock down by one, the blind close).
+  No old check changed.
+- Proven gap fixed (d302772): the screen's three fixed columns (500 + 250 px + catalogue) were wider than a phone. A `@media (max-width: 760px)`
+  block in paris_pos.css stacks them (search, cart with Pay, number pad), lets the screen scroll up and down only, makes dialogs full-screen and
+  narrows the payment / customer / result grids. The 1366x768 layout is unchanged (U01-U19 unchanged and green).
+- Evidence: paris-pos-ui e2e with the app of 33fd9f3 (input app_commit) and the new tests, run 50466583393: 27 PASS / 3 FAIL, the three new
+  phone checks (overflow 376 px; #pp-search, #pp-pay-btn, #pp-net outside the width; the sale could not be clicked). Same tests on d302772,
+  run 50466585024: **32 / 32 PASS** (U01-U20, U17d included).
+Left / open for Michael (in the paper, not decided here):
+- Real site on an HTTPS domain (offline reload needs it; HOST-1); real item list and the stocktake (OPS-2); a large customer list needs paging.
+- ERPNext's own shift opening needs the cashier to hold Sales Manager (docs/PARIS_POS_UI.md): a broad role, flagged for a decision, not changed.
+- Receipt printer, cash drawer (opened by the printer) and scanner not tried on real hardware; printing from a phone browser to a Bluetooth printer
+  needs a helper app (not tried). Michael said the cashiers work on computers (26 Nov), so the paper recommends a PC per branch, the phone as backup.
+Not tested: real devices, real network drops (the browser's offline switch is used), real data volumes.
+## WP6 (queue, D-128 priority 4) = WP6E, on paris-integ-wp6 (19 Dec 2026)
+The queue's WP6 (close T01, T02, X01) is the work already done as WP6E on paris-f-wp6 (Michael's 18 Dec decision, section below). paris-integ-wp6 =
+paris-integ 33fd9f3 (with PAI-1 / PAI-2) + paris-f-wp6 merged (only AGENT_STATUS conflicted). Evidence on paris-f-wp6: paris-features 50384222094
+(paris_wp6e 73/73) and 50423988390 green; paris-audit 50423985492: review11 T01, T02 and review13 X01 PASS with their code unchanged, PoC
+expectations as updated (D-072 reason in poc_expect.json), the only failures RB13a, RB_REC, RB6b, RC_B01, RD00 (the base set). Owner keeps his
+access (positive controls in paris_wp6e). Local on the merge: 2672 passed / 1 skipped, audit_static PASS. CI on this branch follows.
+
+## WP6E (18 Dec 2026): T01, T02, X01 closed early on test copies, branch paris-f-wp6
+
+Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 does not redo these three.**
+
+**Done**
+- Tests first (1490df9), then code (9a73b95): Jinja Email / Address Template and Terms and Conditions are owner-only code; Notification preview is owner-only
+  on every route; Stock Ledger / Stock Balance closed to Administrator and non-owner System Managers once an owner is designated.
+- Local: tests/paris/test_*.py 2581 passed, 1 skipped; ruff clean on the changed files.
+- review11_attacks.py and review13_attacks.py unchanged (acceptance tests).
+- CI on 2a2aa4c: paris-erp 50375619739 and paris-pos-api 50375624012 green; paris-features 50375615030 unit green, paris_wp6e 71/71 PASS but the suite
+  counted 3 tracebacks: its own HTTP check details printed 403 bodies that carry the server's traceback. Fixed in the suite only (status and refusal
+  code printed, never the body) and three harmless-Jinja (`{{ 1 + 1 }}`) HTTP checks added, since ERPNext itself already refuses frappe.db.sql in Terms.
+- CI on the fix: paris-features 50384222094 unit green, runtime green: **paris_wp6e 73/73 PASS, tracebacks=0**; every other suite PASS (h2 included).
+
+**Left**
+- paris-audit 50375627838 (on 2a2aa4c): static green; **review11 T01, T02 and review13 X01 now PASS**. The other failures are the base set of
+  50291331730 (RB13a, RB_REC, RB6b, RC_B01, RD00) plus six PoC controls that the fix flips on purpose: poc_expect RA15_{audit,enforce}_admin_
+  {2d item prices, 4c stock balance, 4d stock ledger} expected PROVEN ("Administrator still reads"); with an owner designated (the PoC designates
+  one) T02 closes those reports to Administrator (D-036). poc_expect.json updated to NOT-PROVEN with the D-072 reason (the PoC itself untouched).
+- paris-audit 50423985492 on 65351b7: static green; integration failures = RB13a, RB_REC, RB6b, RC_B01, RD00 only (the base set of 50291331730
+  without T01 / T02 / X01); poc_expect all as expected. Next: the independent review (lead Claude), then merge (lead).
+
+**Not tested**
+- The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
+
+## OWNER DECISIONS 19 Dec 2026 (Michael, Duet chat, relayed) — for the lead Claude: please add them to the decision register / handover
+Proposed rows (Duet cannot edit the register on main):
+1. **Add-ons before building** (10:54 Cairo): where a free open-source ERPNext add-on does the job, prefer it to building from scratch; each is tried
+   in the lab on fake data first; nothing installed outside the lab before his approval. Comparison: docs/ADDONS_COMPARISON.md.
+2. **Ownership, standing rule** (10:55 Cairo): the program stays his. Any add-on adopted must let him keep a full copy of its code in his own repos and run
+   it on any server, with no account, subscription or outside service needed for it to work (an outside service only where the job itself is
+   outside, e.g. WhatsApp through Meta, and then with his approval of the cost). For each add-on record: licence, forkable into his repo, hosted / paid
+   dependency, conditions on selling PARIS ERP later (MIT none; GPL-3 source to whoever gets the program; AGPL-3 also to network users of it).
+3. **Three tracks in parallel, superseding the 19 Dec 01:25 "pause new features"** (11:00-11:01 Cairo): (a) keep the operation order (lab hand trial,
+   cashier + offline, Paris stocktake prep); (b) resume new smart features on fake / test data in the lab, add-ons preferred, under rule 2;
+   (c) AI reports on his real Sahl data: a separate task, not Duet. Operation-order work must not stall for (b).
+4. **Vendor-independence test, last step of the plan** (10:57 Cairo, "finish everything first"): rebuild PARIS ERP from scratch on a fresh test server using
+   only his repos (ERPNext + paris_erp + setup files + a backup restore of fake data) and confirm it runs. Not started.
+5. **Hasr (mobile stocktake add-on): not adopted as is** (proposed; his approval pending): proven in the lab, docs/OPS2_hasr_trial.md. Keep F4 as the
+   stocktake engine and build a phone counting screen with the camera on F4 (no Hasr code copied).
+6. **Payroll, for later (no build now)**: not in PARIS ERP (Excel today). Candidate: the official Frappe HR app (frappe/hrms, GPL-3): salary, commission,
+   advances and their monthly deduction, BELLA piece pay or monthly pay. To check when it starts: the share of commission held back for returns as in
+   his Excel sheet.
+
+## OPS-2 / Hasr lab trial (owner request 19 Dec), branch paris-integ-ops2 (base paris-integ 33fd9f3)
+Done: Hasr 1.0.0 (commit 955d281, GPL-3.0) installed next to paris_erp on a local Docker lab of the CI stack (ERPNext 16.60.0, frappe 16.60.2,
+enforcement on, TEST dataset); install clean, no core override. Trial scripts tests/lab/hasr_trial_console.py and tests/lab/hasr_http.py (not run by
+CI: the CI site has no Hasr), output docs/lab/hasr_trial_checks.txt, plain-Arabic result docs/OPS2_hasr_trial.md. Proven conflicts: Stock
+Reconciliation collapses FIFO lots (1080 vs 1100 on the same 20 pieces; F4 keeps them); no owner alert on a difference; branch scope by ERPNext User
+Permission only (a supervisor without one reads every branch's quantities and values); D-036 bypass over HTTP with an owner designated (control:
+PARIS Stocktake Line refused 403 to the same System Manager); D-032 keeps Hasr roles off sales-screen users; approval needs Stock Reconciliation rights.
+Not tested: Hasr's phone screens in a browser, its offline queue, its receiving / transfer / return modules.
+
+## OPS-2 — Paris branch stocktake preparation (D-128 (c)), branch paris-integ-ops2, 19 Dec 2026
+Done: plan in plain Arabic docs/OPS2_paris_stocktake.md; dry run tests/paris/ops2_runtime_attacks.py (suite paris_ops2, 1500 variants / 8194 pieces,
+two blind counters, grid + 1188 scans, second count, reasons, owner approval, opening stock as ONE Material Receipt at the loaded cost, FIFO kept,
+alert queued). Local lab run 15/15 PASS (docs/lab/ops2_dryrun_checks.txt); paris-features on this branch to follow.
+Found (reported to Michael, not changed: stock rules are his): from an empty branch F4 sends every item over 3 pieces to a second count (941/1500)
+and never rechecks items of 1-3 pieces (4/10 deliberate miscounts posted); every opening line needs a reason; the opening fills the shrinkage
+report. Proposed "opening count" mode waits for his decision. His 2 Dec condition still open: stock by size/colour or by model, item codes reviewed.
+Next (Michael's yes 19 Dec 11:09 Cairo): phone counting screen with the camera on top of F4.
+
+## STK-PHONE — phone camera counting screen on F4 (Michael's yes 19 Dec 11:09 Cairo), branch paris-integ-ops2
+Done: /stocktake phone page (camera via BarcodeDetector or vendored ZXing 0.21.3 Apache-2.0, typed scan, offline queue on the phone,
+undo, search), add_count client_uuid (same scan counted once, scope re-checked on a repeat), my_counts (no quantities), field client_uuid.
+Hasr: ideas only, no code. F4 rules unchanged (blind, recount >3, owner tiers, Material Issue/Receipt so FIFO kept).
+Tests first 7b99789. Pure 2668 passed / 1 skipped. Lab runtime paris_stkphone 33/33 (docs/lab/stkphone_checks.txt).
+Browser e2e 13/13 incl. the camera reading an EAN-13 video (docs/lab/stk_phone_ui_checks.txt). Doc: docs/features/STK_PHONE.md.
+Not tested: a real phone camera, iPhone Safari (ZXing path), faded labels.
+For the lead: please add tests/paris/stocktake_phone_e2e.py to a workflow (needs the playwright image, like paris-pos-ui); I cannot edit workflows.
+
+## WA trial — frappe/whatsapp (MIT, v1.9.0 of 17 Dec 2026) in the local lab, owner request 19 Dec (track b), branch paris-integ-ops2
+Local Meta stand-in only (tests/lab/wa_mock.py): nothing left the lab, no Meta account, no cost. Evidence docs/lab/wa_trial_checks.txt (32 PASS, 4 FAIL = 2 findings). Doc docs/WA_trial.md.
+Works: installs with no core change (extends the Notification class); only System Manager reads WA records; a text goes out and is marked Sent; token encrypted, header only, not in WA Log; signed webhook only (unsigned/wrong signature 401, no log rows); a customer's "stop" lands as an incoming WA Message (fixes the D-110 gap once wired); prototype bridge PARIS WhatsApp Message -> WA Message sends a pending customer row, leaves owner-only rows.
+Findings (proven, not fixed, need the lead/Michael): (1) v1.8.0+ webhook uses frappe.whitelist(rate_limit=None) -> HTTP 417 on Frappe 16.60.2, no incoming at all; one-line fork patch proven in the lab; v1.7.0 lacks the webhook-secret and permission fixes. (2) D-036: with an owner designated, a non-owner System Manager reads WA Message, WA Log, WA Profile over HTTP (200; control PARIS Stocktake Line 403). Adoption needs the WA doctypes under the D-036 guard (tests first).
+Cost (Michael's decision): Meta business account + number; per-message charges (Egypt, Oct 2026, via a reseller's rate page: marketing ~$0.064, utility ~$0.0036, first 1000 service replies/month free); business-started messages need Meta-approved templates. Stopped here, as he asked.
+Proposed register row: "WhatsApp sending: frappe/whatsapp as a fork in the owner's repos (MIT), the webhook line patched until the Frappe upgrade, WA doctypes under D-036; no Meta account or spending before the owner's yes."
+
+## Insights trial (frappe/insights, AGPL-3.0, develop c1f2c9a2) — owner-only dashboards, local lab, 19 Dec 2026, branch paris-integ-ops2
+Runs on Frappe 16.60.2 with no core change (frontend built on host; sqlglot 30.33 kept). 92 PASS / 13 FAIL (docs/lab/insights_trial_checks.txt), the FAILs being findings:
+its own aggregates bypass PARIS per-request guards: a blind cashier with the Insights role gets branch sales totals (D-034); with an owner designated a
+non-owner System Manager (Auditor + Stock User) and Administrator read GL / SLE sums and company sales (D-036); an "Everyone" + run-as-owner chart
+leaks the owner's figures to a branch manager and a System Manager; a System Manager with Insights User opens the owner's Private workbook.
+Rows of site tables do follow Frappe permission queries (branch rules hold). Guard needed before adoption: owner-only /insights*, insights.* methods
+(incl. guest insights.api.view.*), "Insights *" doctype routes; Insights roles to the owner only; Private-only charts/dashboards, no run-as-owner;
+alerts off. Not recommended now; "Ask PARIS" (17 questions) covers owner figures within the rules. Doc docs/INSIGHTS_trial.md.
+
+## Arabic translation trial (ibrahim317/erpnext-arabic-full-translation, MIT, a28c4f6 of 15 Dec 2026), local lab, 19 Dec 2026, branch paris-integ-ops2
+Installed in overlay mode (default) with no core change (frappe/erpnext ar.po hashes unchanged). Catalog 31,717 messages vs 16,576 base; 26,176
+added or reworded (e.g. Draft مشروع -> مسودة, Item السلعة -> صنف). PARIS Arabic screens and [CODE] refusals unchanged; stkphone 33/33 and wa1 suites
+pass with it. Recommend adopting in overlay mode only (overwrite mode writes into other apps' trees: never). Lab copy without locale/source (6.7 MB,
+not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits for his word. Doc docs/AR_trial.md, checks docs/lab/ar_trial_checks.txt.
+
+## OWNER DECISIONS 19 Dec 2026, later (relayed by the lead with Michael's own words, for the register)
+- 11:21 "اعملهم": private copies of the add-ons in the owner's GitHub. Done: michaeltadres-sudo/paris-addon-whatsapp (main = frappe/whatsapp 329e59b
+  + the one-line webhook fix for Frappe 16.60, f73c496; upstream-develop = 329e59b) and michaeltadres-sudo/paris-addon-arabic-translations
+  (main = ibrahim317/erpnext-arabic-full-translation a28c4f6). Both private, upstream licences (MIT) unchanged.
+- 11:23 "أيوه يعمله": build a guard so the Insights dashboards obey the owner's permission screen (every permission optional per person, set by
+  him), re-run the 13 bypass checks plus new ones, then report whether it can be adopted.
+- 11:25 "تمام موافق علي اللي مش هيتعمل": the not-doing list is approved (Mint, POS Awesome, POS Next not now, e-invoice until the accountant says).
+  And: try the board's latest items in the lab on fake data under the same rules (owner's copy, permission screen obeyed, tests + review):
+  frappe/webshop; Chatwoot shared inbox (is its AI reply free self-hosted?); ERPNext's own loyalty points, coupons and offers (e.g. buy 2 get
+  the 3rd discounted); virtual try-on (FASHN VTON 1.5) research only, stop and ask him with the cost before anything paid.

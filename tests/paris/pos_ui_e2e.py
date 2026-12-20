@@ -1,5 +1,5 @@
 """End-to-end test of the PARIS cashier screen (desk page /desk/paris-pos, docs/PARIS_POS_UI.md) in a real browser,
-as the cashier, at 1366x768. Every check asserts on the SERVER state read through ERPNext's REST API as Administrator
+as the cashier, at 1366x768 (U01-U19), then again on a phone-size screen, 390x844 (U20, OPS-1). Every check asserts on the SERVER state read through ERPNext's REST API as Administrator
 (not only on what the screen shows). TEST data only: branch TEST-WH-BR3, POS Profile "TEST POS UI".
 Evidence: "CHECK paris_pos_ui <name>=PASS|FAIL|NOT TESTED ..." lines, "PAGETEXT <step>: ..." lines, and screenshots in
 evidence/pos_ui_*.png. A step that raises is recorded as FAIL with the exception, so a missing screen gives FAIL lines.
@@ -564,6 +564,7 @@ def U16_cash_out_needs_reason(pg):
 def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
     ctx = pg.context
     sku = pick_variant("TEST-M06", USED)
+    ST["offline_sku"], ST["offline_stock_before"] = sku, onhand(sku, BRANCH)      # read by U17d (OPS-1)
     # the page must be controlled by its service worker before the internet goes, or a reload cannot work offline
     try:
         pg.wait_for_function("() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)", timeout=30000)
@@ -623,6 +624,18 @@ def U17_offline_sale_queue_survives_reload_and_syncs_once(pg):
     R.check("U17c_offline_invoice_synced_exactly_once", ([(r["docstatus"], r["grand_total"]) for r in rows],
                                                           [x["status"] for x in queue(pg) if x["client_uuid"] == u]),
             ([(1, float(PRICE[sku]))], ["synced"]))
+
+
+@step
+def U17d_offline_sale_moves_stock_and_cash_once(pg):
+    """OPS-1: after the offline sale syncs (and its lost-answer resend), the branch stock went down by exactly one piece and
+    the invoice carries the cash taken and the change given, read on the server."""
+    u, sku = ST["offline_uuid"], ST["offline_sku"]
+    rows = invoices({"paris_client_uuid": u})
+    pays = inv_payments(rows[0]["name"]) if len(rows) == 1 else {}
+    R.check("U17d_offline_sale_moves_stock_and_cash_once",
+            (len(rows), ST["offline_stock_before"] - onhand(sku, BRANCH), pays.get("Cash"), rows[0].get("change_amount") if rows else None),
+            (1, 1, float(PRICE[sku] + 50), 50.0))
 
 
 @step
@@ -826,6 +839,143 @@ def U19_close_shift(pg):
             (before, shown, shown_diff, cl.get("docstatus"), cash_row.get("expected_amount"), cash_row.get("closing_amount"), cash_row.get("difference"),
              bool(cl.get("paris_cash_difference_je")), get_doc("POS Opening Entry", shift["name"])["status"], open_shift()),
             ({"expected_element": 0, "blind_note": 1, "expected_in_text": False}, expected, -20.0, 1, expected, expected - 20, -20.0, True, "Closed", None))
+
+
+PHONE = {"width": 390, "height": 844}
+
+
+def overflow(pg):
+    """Horizontal overflow of the page and of the cashier screen, in CSS pixels (0 = none)."""
+    return pg.evaluate("""() => { const r = document.querySelector('#pp-root'); const w = window.innerWidth;
+        return Math.max(0, document.documentElement.scrollWidth - w, r ? r.scrollWidth - r.clientWidth : 0); }""")
+
+
+def off_screen(pg, sels):
+    """The selectors whose element, scrolled into view, is hidden or sticks out of the phone's width (empty = all fit)."""
+    bad = []
+    for sel in sels:
+        loc = pg.locator(sel).first
+        try:
+            loc.scroll_into_view_if_needed(timeout=5000)
+            bb = loc.bounding_box()
+        except Exception:  # noqa: BLE001
+            bb = None
+        if not bb or not loc.is_visible() or bb["x"] < -1 or bb["x"] + bb["width"] > PHONE["width"] + 1 or bb["width"] < 20:
+            bad.append(sel)
+    return bad
+
+
+def phone_sell(pg, sku, cash, fit=None):
+    """On the phone the cashier finds the piece with the search box (no scanner) and pays cash. `fit` collects the payment
+    dialog's controls that do not fit the phone's width."""
+    pg.fill("#pp-search", sku)
+    pg.wait_for_selector(f".pp-result[data-item='{sku}']", timeout=T)
+    pg.click(f".pp-result[data-item='{sku}']")
+    pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+    pg.fill("#pp-search", "")
+    pg.click("#pp-pay-btn")
+    pg.wait_for_selector("#pp-pay.open", timeout=T)
+    if fit is not None:
+        shot(pg, "20_phone_pay")
+        fit.extend(off_screen(pg, [".pp-pay-amt[data-mode='Cash']", "#pp-pay-confirm"]))
+        fit.append(overflow(pg))
+    pg.fill(".pp-pay-amt[data-mode='Cash']", str(cash))
+    pg.click("#pp-pay-confirm")
+
+
+@step
+def U20_phone_size_sell_offline_sync_close(pg):
+    """OPS-1: the same cashier on a phone-size screen (390x844, touch): nothing sticks out sideways, the main buttons fit,
+    one sale online, one sale with the internet off that syncs once when it comes back (stock down by one each), and the
+    shift closes. Separate checks so each gap is named."""
+    br = pg.context.browser
+    ctx = br.new_context(viewport=PHONE, is_mobile=True, has_touch=True, device_scale_factor=2, locale="ar-EG", timezone_id="Africa/Cairo")
+    ctx.add_init_script("window.print = () => {};")
+    ph = ctx.new_page()
+    ph.set_default_timeout(T)
+    ph.on("pageerror", lambda e: print(f"INFO paris_pos_ui phone pageerror: {str(e)[:400]}", flush=True))
+    try:
+        r = ctx.request.post(BASE + "/api/method/login", form={"usr": CASHIER, "pwd": PW})
+        info(f"phone login http {r.status}")
+        ph.goto(BASE + PAGE)
+        ph.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
+        ph.wait_for_selector("#pp-shift-open.open", timeout=T)
+        shot(ph, "20_phone_open")
+        R.check("U20a_phone_shift_dialog_fits", (overflow(ph), off_screen(ph, ["#pp-open-cash", "#pp-open-btn"])), (0, []))
+        ph.fill("#pp-open-cash", "300")
+        ph.click("#pp-open-btn")
+        ph.wait_for_selector("#pp-shift-open.open", state="detached", timeout=T)
+        ph.wait_for_selector("#pp-shift-name[data-shift]", timeout=T)
+        shot(ph, "20_phone_main")
+        page_text(ph, "U20_phone_main")
+        key = ["#pp-search", "#pp-cust-btn", "#pp-pay-btn", "#pp-sync-btn", "#pp-net", "#pp-return-btn", "#pp-cash-btn", "#pp-close-btn"]
+        R.check("U20b_phone_main_screen_fits", (overflow(ph), off_screen(ph, key)), (0, []))
+        # one sale online
+        s1 = pick_variant("TEST-M07", USED)
+        b1 = onhand(s1, BRANCH)
+        pay_fit = []
+        phone_sell(ph, s1, PRICE[s1], fit=pay_fit)
+        ph.wait_for_selector("#pp-done.open[data-status='created']", timeout=T)
+        pay_fit.extend(off_screen(ph, ["#pp-done-new"]))
+        inv1 = ph.get_attribute("#pp-done", "data-invoice")
+        ph.click("#pp-done-new")
+        R.check("U20c_phone_online_sale", ((invoices({"name": inv1}) or [{}])[0].get("docstatus"), b1 - onhand(s1, BRANCH), overflow(ph), pay_fit),
+                (1, 1, 0, [0]))
+        # one sale with the internet off, then back online
+        s2 = pick_variant("TEST-M07", USED)
+        b2 = onhand(s2, BRANCH)
+        try:
+            ph.wait_for_function("() => !!(navigator.serviceWorker && navigator.serviceWorker.controller)", timeout=30000)
+        except Exception:  # noqa: BLE001
+            pass
+        ctx.set_offline(True)
+        ph.wait_for_selector("#pp-net[data-online='0']", timeout=T)
+        u = ph.evaluate("() => window.parisPOS.activeCart().uuid")
+        phone_sell(ph, s2, PRICE[s2])
+        ph.wait_for_selector("#pp-done.open[data-status='queued']", timeout=T)
+        queued_on_server = len(invoices({"paris_client_uuid": u}))
+        ph.click("#pp-done-new")
+        shot(ph, "20_phone_offline")
+        ctx.set_offline(False)
+        ph.wait_for_selector("#pp-net[data-online='1']", timeout=60000)
+        ph.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced')",
+                             arg=u, timeout=60000, polling=1000)
+        ph.evaluate("(u) => window.parisPOS.markPendingForRetry(u)", u)
+        ph.click("#pp-sync-btn")
+        ph.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced' && x.attempts >= 2)",
+                             arg=u, timeout=60000, polling=1000)
+        sync_fit = off_screen(ph, ["#pp-sync-close"]) if ph.locator("#pp-sync-close").count() else []
+        shot(ph, "20_phone_synced")
+        if ph.locator("#pp-sync-close").count():
+            ph.click("#pp-sync-close")
+        rows = invoices({"paris_client_uuid": u})
+        R.check("U20d_phone_offline_sale_syncs_once",
+                (queued_on_server, [(r["docstatus"], r["grand_total"]) for r in rows], b2 - onhand(s2, BRANCH), sync_fit),
+                (0, [(1, float(PRICE[s2]))], 1, []))
+        # close the phone shift (blind count, the exact expected cash)
+        sh = open_shift()
+        start = get_doc("POS Opening Entry", sh["name"])["period_start_date"]
+        end = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
+        sess = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=start, end=end, pos_profile=PROFILE, user=CASHIER)
+        expected = round(300 + sum(p["amount"] for p in sess["payments"] if p["mode_of_payment"] == "Cash"), 2)
+        ph.click("#pp-close-btn")
+        ph.wait_for_selector("#pp-close.open .pp-close-count[data-mode='Cash']", timeout=T)
+        close_fit = off_screen(ph, [".pp-close-count[data-mode='Cash']", "#pp-close-submit"])
+        ph.fill(".pp-close-count[data-mode='Cash']", f"{expected:g}")
+        ph.click("#pp-close-submit")
+        ph.wait_for_selector("#pp-close-result[data-closing]", timeout=60000)
+        name = ph.get_attribute("#pp-close-result", "data-closing")
+        shot(ph, "20_phone_closed")
+        cl = get_doc("POS Closing Entry", name) if name else {}
+        row = next((x for x in cl.get("payment_reconciliation", []) if x["mode_of_payment"] == "Cash"), {})
+        R.check("U20e_phone_close_shift", (close_fit, cl.get("docstatus"), row.get("expected_amount"), row.get("difference"), open_shift()),
+                ([], 1, expected, 0.0, None))
+    finally:
+        try:
+            ctx.set_offline(False)
+            ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main():

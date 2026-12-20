@@ -1,0 +1,87 @@
+# board_trial checks, 2026-12-19T12:14:17Z. TEST data only, lab site 'frontend'. Scripts in this folder: a_web_http.py, bt_check_a_console.py, bt_static_and_settings.py, b_pos_http.py, bt_inspect_b.py (setup: bt_setup.py, bt_setup_b.py, bt_rules.py).
+CHECK board_trial A_webshop_licence=PASS GPL-3.0 (webshop); payments app it requires: MIT
+CHECK board_trial A_webshop_version_matches_frappe=PASS webshop branch version-16 (pyproject: frappe>=16,<17; erpnext>=16,<17; payments<17), app __version__=0.0.1; site frappe=16.60.2 erpnext=16.60.0 payments=16.0.2
+CHECK board_trial A_webshop_no_core_file_change=PASS ships as its own app; no file of frappe/erpnext is edited. BUT it replaces core classes: {"webshop": {"override_doctype_class": {"Payment Request": ["webshop.webshop.doctype.override_doctype.payment_request.PaymentRequest"], "Item Group": ["webshop.webshop.doctype.override_doctype.item_group.WebshopItemGroup"], "Item": ["webshop.webshop.doctype.override_doctype.item.WebshopItem"]}}, "payments": {"extend_doctype_class": {"Web Form": ["payments.overrides.payment_webform.PaymentWebForm"]}, "override_whitelisted_methods": {"frappe.website.doctype.web_form.web_form.accept": ["payments.overrides.payment_webform.accept"]}}}
+CHECK board_trial A_webshop_hooks_listed=PASS doc_events on Item,Price List,Quotation,Sales Taxes and Charges Template,Tax Rule; website_generators=['Website Item', 'Item Group']; on_session_creation=['webshop.webshop.utils.portal.update_debtors_account', 'webshop.webshop.shopping_cart.utils.set_cart_count']; payments scheduler(all)=['payments.payment_gateways.doctype.razorpay_settings.razorpay_settings.capture_payment']
+CHECK board_trial A_webshop_override_no_clash_with_paris=PASS classes overridden twice: none (PARIS overrides Company, Customize Form, File)
+CHECK board_trial A_setting_stock_off_hides_count=PASS show_stock_availability=0 -> guest product_info keys=['price', 'qty', 'sales_uom', 'uom']
+CHECK board_trial A_setting_hide_price_for_guest_hides_any_price=PASS hide_price_for_guest=1 -> unpublished item price={}
+INFO board_trial Webshop Settings restored to {"show_stock_availability": 1, "hide_price_for_guest": 0, "login_required_to_view_products": 0}
+CHECK board_trial A_guest_sees_price=PASS http=200 price=80.0 (list 200; TEST 60% rule active)
+CHECK board_trial A_web_price_respects_owner_floor=FAIL guest web price=80.0 discount=60.0% (cost/floor 120; a TEST 60% Pricing Rule reaches the public price unchecked)
+CHECK board_trial A_guest_stock_count_hidden_when_setting_off=FAIL show_quantity_in_website=0 but the guest JSON has stock_qty=29.0 (exact count of the branch) show_stock_qty=0
+CHECK board_trial A_guest_branch_name_hidden=FAIL items=3 website_warehouse values=['TEST-WH-BR4 - TPG']
+CHECK board_trial A_guest_listing_no_cost=PASS no valuation/buying/purchase field in the listing JSON
+CHECK board_trial A_guest_other_branches_stock_not_exposed=PASS stock_qty=29.0 = TEST-WH-BR4 only (29.0); BR5 not added in
+CHECK board_trial A_guest_unpublished_item_price_hidden=FAIL unpublished TEST-M01-BEG-2XL: http=200 price={"price_list_rate": 220.0, "currency": "EGP", "formatted_price": "\u00a3 or \u062c.\u0645 220.00", "currency_symbol": "\ stock=0.0
+CHECK board_trial A_guest_rest_Customer_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Sales_Order_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Quotation_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Bin_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Item_Price_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Company_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Sales_Invoice_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Stock_Ledger_Entry_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Website_Item_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Coupon_Code_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_rest_Pricing_Rule_closed=PASS http=403 rows=0
+CHECK board_trial A_guest_cannot_probe_coupon_codes=FAIL valid code -> http 500 ''; invalid -> http 417 'Please enter a valid coupon code' (different answers = a guest can test whether a code exists)
+CHECK board_trial A_page_all-products_renders=PASS http=200
+CHECK board_trial A_page_test-bt-webshop_renders=PASS http=200
+CHECK board_trial A_customer_cart_makes_quotation=PASS http=200 quotation=SAL-QTN-2026-00004 
+CHECK board_trial A_customer_request_for_quotation=PASS http=200 -> SAL-QTN-2026-00004 
+CHECK board_trial A_customer_place_order_makes_sales_order=PASS http=200 -> SAL-ORD-2026-00003 
+CHECK board_trial A_customer_coupon_accepted=PASS http=200 coupon applied to SAL-QTN-2026-00006
+CHECK board_trial A_customer2_place_order_with_rule_and_coupon=PASS http=200 -> SAL-ORD-2026-00004 
+CHECK board_trial A_customer2_cannot_read_other_Sales_Order=PASS http=403
+CHECK board_trial A_customer2_cannot_read_other_Quotation=PASS http=403
+CHECK board_trial A_customer2_cannot_open_other_order_page=PASS http=403 item_shown=False
+CHECK board_trial A_customer2_list_Customer=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Sales_Order=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Quotation=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Sales_Invoice=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Bin=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Item_Price=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Stock_Ledger_Entry=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_Company=PASS http=403 rows=0 []
+CHECK board_trial A_customer2_list_GL_Entry=PASS http=403 rows=0 []
+CHECK board_trial A_web_order_so1_lands_as=PASS SAL-ORD-2026-00003: submitted Sales Order (from Quotation, order_type=Shopping Cart) customer=TEST BT Web Customer warehouses=['TEST-WH-BR4 - TPG']
+CHECK board_trial A_web_order_so1_recorded_as_customer=FAIL owner=Administrator modified_by=Administrator (webshop writes the cart as Administrator)
+CHECK board_trial A_web_order_so1_respects_floor=FAIL below-cost lines=[('TEST-BT-TSHIRT', 80.0)] coupon=None PARIS log rows=[] approvals=none
+CHECK board_trial A_web_order_so2_lands_as=PASS SAL-ORD-2026-00004: submitted Sales Order (from Quotation, order_type=Shopping Cart) customer=TEST BT Web Customer 2 warehouses=['TEST-WH-BR4 - TPG']
+CHECK board_trial A_web_order_so2_recorded_as_customer=FAIL owner=Administrator modified_by=Administrator (webshop writes the cart as Administrator)
+CHECK board_trial A_web_order_so2_respects_floor=FAIL below-cost lines=[('TEST-BT-JEANS', 200.0), ('TEST-BT-TSHIRT', 80.0)] coupon=TEST BT WEB50 PARIS log rows=[] approvals=none
+CHECK board_trial A_billing_web_order_below_floor_needs_owner=PASS refused PermissionError: [DISCOUNT_OVER_LIMIT] TEST-BT-JEANS: line discount 50.00% is above the 0% limit; TEST-BT-TSHIRT: line discount 60.00% is above the 0% limit; line 1 is below the price floor the owner set; line 2 is below the price f
+CHECK board_trial B_test_shift_open=PASS shift={'name': 'POS-OPE-2026-00033', 'period_start_date': '2026-12-19 12:12:29', 'user': 'pos.cashier@test.example'} POS-OPE-2026-00033
+CHECK board_trial B_cashier_screen_prices_are_list_prices=PASS screen prices={'TEST-BT-JEANS': 400.0, 'TEST-BT-POLO': 200.0, 'TEST-BT-SCARF': 100.0, 'TEST-BT-TSHIRT': 200.0} (rules active: TSHIRT -60%, JEANS -10%; the screen shows what the server will charge)
+CHECK board_trial B_cashier_sale_ok=PASS {'invoice': 'ACC-SINV-2026-00061', 'grand_total': 1300.0, 'paid_amount': 1300.0}
+CHECK board_trial B_cashier_ignores_pricing_rules_coupon_offer=PASS grand_total=1300.0 (list 1300; with ERPNext rules it would be 600*0.8333+360+80+80=1020)
+CHECK board_trial B_cashier_redeems_points=PASS {'invoice': 'ACC-SINV-2026-00062', 'grand_total': 100.0, 'paid_amount': 100.0, 'loyalty_points_redeemed': 50}
+CHECK board_trial B_cashier_floor_and_cap_still_hold=PASS refused=True answer=DISCOUNT_OVER_LIMIT
+CHECK board_trial B_cashier_cannot_create_Pricing_Rule=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_create_Coupon_Code=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_create_Loyalty_Program=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_create_Promotional_Scheme=PASS http=403 {"exception":"frappe.exceptions.PermissionError: [ROLE_SCOPE] Promotional Scheme is outside your screen: what your scree
+CHECK board_trial B_cashier_cannot_change_Pricing_Rule=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_change_Coupon_Code=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_change_Loyalty_Program=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_cashier_cannot_change_Promotional_Scheme=PASS http=403 {"exception":"frappe.exceptions.PermissionError: [ROLE_SCOPE] Promotional Scheme is outside your screen: what your scree
+CHECK board_trial B_cashier_cannot_change_Customer=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.cashier@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_create_Pricing_Rule=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_create_Coupon_Code=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_create_Loyalty_Program=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_create_Promotional_Scheme=PASS http=403 {"exception":"frappe.exceptions.PermissionError: [ROLE_SCOPE] Promotional Scheme is outside your screen: what your scree
+CHECK board_trial B_branch_manager_cannot_change_Pricing_Rule=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_change_Coupon_Code=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_change_Loyalty_Program=PASS http=403 {"exc_type":"PermissionError","_server_messages":"[\"{\\\"message\\\":\\\"User <strong>pos.manager@test.example</strong>
+CHECK board_trial B_branch_manager_cannot_change_Promotional_Scheme=PASS http=403 {"exception":"frappe.exceptions.PermissionError: [ROLE_SCOPE] Promotional Scheme is outside your screen: what your scree
+CHECK board_trial B_branch_manager_cannot_change_Customer=FAIL http=200 {"data":{"name":"TEST BT Loyal Desk","owner":"Administrator","creation":"2026-12-19 14:11:50.181222","modified":"2026-12
+CHECK board_trial B_cashier_invoice_has_no_pricing_rule_or_coupon=PASS ACC-SINV-2026-00061 ignore_pricing_rule=1 coupon=None rows=[('TEST-BT-POLO', 3.0, 200.0, ''), ('TEST-BT-JEANS', 1.0, 400.0, ''), ('TEST-BT-TSHIRT', 1.0, 200.0, ''), ('TEST-BT-SCARF', 1.0, 100.0, '')]
+CHECK board_trial B_cashier_sale_earns_points=PASS ACC-SINV-2026-00061 entries=[{'loyalty_points': 130, 'loyalty_program': 'TEST BT Loyalty', 'customer': 'TEST BT Loyal'}] (1300/10 = 130 expected)
+CHECK board_trial B_cashier_redemption_booked=PASS ACC-SINV-2026-00062 loyalty_amount=50.0 entries=[{'loyalty_points': -50}, {'loyalty_points': 5}]
+CHECK board_trial B_desk_offers_apply_automatically=PASS rows(item,qty,list,rate,disc%)=[('TEST-BT-POLO', 3.0, 200.0, 166.66, 16.67), ('TEST-BT-JEANS', 1.0, 400.0, 360.0, 10.0), ('TEST-BT-SCARF', 1.0, 100.0, 80.0, 20.0)]
+CHECK board_trial B_desk_coupon_applies=PASS SCARF row=[('TEST-BT-SCARF', 1.0, 100.0, 80.0, 20.0)]
+CHECK board_trial B_desk_non_owner_offer_needs_owner_approval=PASS test.admin (System Manager, not owner): ('refused', 'PermissionError: [DISCOUNT_OVER_LIMIT] TEST-BT-POLO: line discount 16.67% is above the 0% limit; TEST-BT-JEANS: line discount 10.00% is above the 0% limit; TEST-BT-SCARF: line discount 20.00% is above the 0% limit: as')
+CHECK board_trial B_desk_owner_invoice_with_offers_earns_points=PASS ('submitted', 'ACC-SINV-2026-00063') total=939.98 points=[{'loyalty_points': 93}]
+CHECK board_trial B_desk_redeem_points=PASS ('submitted', 'ACC-SINV-2026-00064') loyalty_amount=20.0
+INFO board_trial loyalty balance after (cashier customer) = {'customer': 'TEST BT Loyal', 'loyalty_program': 'TEST BT Loyalty', 'points': 85, 'conversion_factor': 1.0, 'value': 85.0, 'company': 'TEST PARIS GROUP', 'expense_account': 'TEST Loyalty Expense - TPG', 'cost_center': 'Main - TPG'}

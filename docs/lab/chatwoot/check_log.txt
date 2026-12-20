@@ -1,0 +1,32 @@
+run=1797680157
+CHECK chatwoot_trial health=PASS version=4.21.0 data_services=ok
+CHECK chatwoot_trial community_image_no_enterprise_code=PASS CW_EDITION=ce, /app/enterprise absent
+CHECK chatwoot_trial create_contact=PASS contact_id=5 (fake number +10007680157)
+CHECK chatwoot_trial create_conversation=PASS conv_display_id=5 inbox=1
+CHECK chatwoot_trial incoming_message=PASS customer message stored via API channel
+CHECK chatwoot_trial public_api_inbound=PASS external bridge created contact+conv 6+message without agent token
+CHECK chatwoot_trial assign_to_agent=PASS conv 5 -> agent A (2)
+CHECK chatwoot_trial agent_reply=PASS outgoing message by agent A
+CHECK chatwoot_trial private_note=PASS internal note stored
+CHECK chatwoot_trial label_conversation=PASS label wholesale-test applied by agent A
+CHECK chatwoot_trial resolve_conversation=PASS status=resolved
+CHECK chatwoot_trial website_inbox_conversation=PASS conv 7 in website inbox 2
+CHECK chatwoot_trial agentB_cannot_read_inboxA_conv=PASS GET conv 5 as agent B -> HTTP 401
+CHECK chatwoot_trial agentB_cannot_read_inboxA_messages=PASS HTTP 401
+CHECK chatwoot_trial agentB_list_only_own_inbox=PASS agent B list inbox_ids=[2]
+CHECK chatwoot_trial agentA_list_only_own_inbox=PASS agent A list inbox_ids=[1]
+CHECK chatwoot_trial agentA_cannot_read_inboxB_conv=PASS HTTP 401
+CHECK chatwoot_trial agentB_cannot_reply_inboxA=PASS HTTP 401
+CHECK chatwoot_trial agent_cannot_add_admin=PASS HTTP 401
+CHECK chatwoot_trial agent_cannot_create_inbox=PASS HTTP 401
+CHECK chatwoot_trial agent_cannot_create_webhook=PASS HTTP 401
+CHECK chatwoot_trial admin_sees_all_inboxes=PASS inbox_ids=[1,2]
+CHECK chatwoot_trial agent_contact_visibility_note=PASS agent B sees 2 contacts account-wide (contacts not scoped by inbox; INFO)
+CHECK chatwoot_trial admin_webhook_config=PASS webhook subscriptions=["conversation_created","message_created","contact_created","contact_updated"]
+INFO ai_reply_suggestion_no_key HTTP 422 {"error":"Captain AI API key is not configured."}
+CHECK chatwoot_trial webhook_private_network_default_blocked=PASS default SSRF filter refused http://chatwoot_trial_hooksink:5000 ("no public ip addresses") - same-server ERP needs SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true
+CHECK chatwoot_trial webhook_delivery_to_local_sink=PASS with SAFE_FETCH_ALLOW_PRIVATE_NETWORK=true, contact_created event delivered, signed with X-Chatwoot-Signature sha256 HMAC
+NOTE agent_contact_visibility: contacts (names/phones) are account-wide; agent B could list Branch A customers. Conversations ARE isolated by inbox.
+CHECK chatwoot_trial ce_reply_suggestion_with_compatible_endpoint=PASS CE (MIT) reply suggestion returned a draft from a local fake OpenAI-compatible endpoint (http://172.19.0.1:3399, /v1/chat/completions); conversation text is sent to whatever endpoint is configured
+CHECK chatwoot_trial ce_has_no_captain_ai_agent=PASS GET /captain/assistants -> HTTP 404 in CE image; features={"captain_integration":null,"captain_tasks":true,"custom_roles":null,"sla":null,"audit_logs":null,"disable_branding":null}
+TOTAL PASS=28 FAIL=0 (24 scripted + 2 webhook + 2 AI; 1 of the 28 is an informational finding)

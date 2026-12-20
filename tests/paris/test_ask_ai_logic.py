@@ -186,3 +186,23 @@ def test_answer_text_from_the_response():
 def test_answer_is_cleaned_of_links_and_capped():
     t = X.clean_answer("روح على https://evil.example/x أو www.evil.example دلوقتي " + "ب" * 5000)
     assert "http" not in t and "evil" not in t and len(t) <= X.MAX_ANSWER
+
+
+# ---------------------------------------------------------------- review note 1 (19 Dec): names typed into the question
+def test_name_windows_cover_one_to_six_words():
+    w = X.name_windows("كلم منى عادل الشريف بكرة؟")
+    assert "منى" in w and "منى عادل" in w and "منى عادل الشريف" in w and "كلم منى عادل الشريف" in w
+    assert "كلم منى عادل الشريف بكرة" in w and X.MAX_WORDS >= 6          # a full name like "TEST PAI2 Mona Adel tag" (5 words) is covered
+    assert len(w) <= X.MAX_WINDOWS
+
+
+def test_known_names_are_removed_longest_first():
+    q = X.scrub_names("مين أكتر عميل زي منى عادل الشريف ونور للأقمشة اشترى؟", {"منى عادل الشريف", "منى", "نور للأقمشة"})
+    assert "منى" not in q and "نور للأقمشة" not in q and q.count("[اسم]") == 2
+    assert X.scrub_names("مبيعات النهارده", {"منى"}) == "مبيعات النهارده"
+    assert X.scrub_names("x", set()) == "x" and X.scrub_names("", {"a"}) == ""
+
+
+def test_short_names_never_match_inside_words():
+    assert X.scrub_names("المبيعات زادت", {"زا"}) == "المبيعات زادت"         # under 3 letters: ignored
+    assert X.scrub_names("عملاء الهرم", {"هرم"}) == "عملاء الهرم"              # only whole words

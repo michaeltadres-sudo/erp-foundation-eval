@@ -1,0 +1,13 @@
+CHECK paris_stk_phone_ui login=PASS expected=200 actual=200
+CHECK paris_stk_phone_ui page_200=PASS expected=200 actual=200
+CHECK paris_stk_phone_ui decoder_loaded_under_csp=PASS expected=True actual=True
+CHECK paris_stk_phone_ui pick_screen_fits=PASS expected=(0, []) actual=(0, [])
+CHECK paris_stk_phone_ui count_screen_fits=PASS expected=(0, []) actual=(0, [])
+CHECK paris_stk_phone_ui camera_reads_the_barcode_and_counts=PASS expected=(True, True, True) actual=(True, True, True)
+CHECK paris_stk_phone_ui typed_scan_counted_on_server=PASS expected=2 actual=2
+CHECK paris_stk_phone_ui offline_scans_wait_on_the_phone=PASS expected=(2, 2) actual=(2, 2)
+CHECK paris_stk_phone_ui back_online_each_scan_counted_once=PASS expected=4 actual=4
+CHECK paris_stk_phone_ui resent_scan_not_counted_again=PASS expected=4 actual=4
+CHECK paris_stk_phone_ui undo_last_entry=PASS expected=3 actual=3
+CHECK paris_stk_phone_ui no_system_quantity_on_the_page=PASS expected=False actual=False
+CHECK paris_stk_phone_ui no_script_errors=PASS expected=[] actual=[]

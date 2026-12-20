@@ -1,0 +1,46 @@
+CHECK wa_trial installed_on_site=PASS
+CHECK wa_trial no_core_class_or_method_override=PASS {} {}
+INFO wa_trial extends_core_class {"Notification": ["whatsapp.whatsapp.notification_channel.WhatsAppNotificationMixin"]}
+INFO wa_trial daily_jobs ["whatsapp.whatsapp.doctype.wa_template.wa_template.sync_all", "whatsapp.whatsapp.flows.sync.sync_active_accounts", "whatsapp.whatsapp.doctype.wa_account.wa_account.refresh_all_profiles"]
+INFO wa_trial read_roles WA Message ['System Manager']
+INFO wa_trial read_roles WA Account ['System Manager']
+INFO wa_trial read_roles WA Profile ['System Manager']
+INFO wa_trial read_roles WA Log ['System Manager']
+INFO wa_trial read_roles WA Settings ['System Manager']
+CHECK wa_trial branch_manager_cannot_read_messages=PASS
+CHECK wa_trial branch_manager_cannot_read_the_account_token=PASS
+CHECK wa_trial cashier_cannot_read_messages=PASS
+CHECK wa_trial cashier_cannot_read_the_account_token=PASS
+CHECK wa_trial accounts_manager_cannot_read_messages=PASS
+CHECK wa_trial accounts_manager_cannot_read_the_account_token=PASS
+INFO wa_trial paris_queue_readers ['Accounts Manager', 'Sales Manager', 'System Manager']
+CHECK wa_trial account_saved=PASS TEST PARIS fb5e60
+CHECK wa_trial token_not_stored_in_plain_text=PASS
+CHECK wa_trial message_marked_sent=PASS Sent wamid.TEST.3
+CHECK wa_trial one_request_to_the_mock=PASS posts=1 all=1
+CHECK wa_trial request_to_the_account_number=PASS /v26.0/TEST626802553/messages
+CHECK wa_trial token_only_in_the_header=PASS
+CHECK wa_trial payload_is_text_to_the_customer=PASS {'messaging_product': 'whatsapp', 'recipient_type': 'individual', 'to': '+201080663143', 'type': 'text', 'text': {'preview_url': False, 'body': 'TEST شكرا لزيار
+CHECK wa_trial token_not_in_its_logs=PASS rows=13
+CHECK wa_trial customer_phone_in_its_logs_owner_note=PASS the log keeps phone and text (System Manager only, cleared after 60 days)
+CHECK wa_trial bridge_sends_a_pending_customer_row=PASS Sent
+CHECK wa_trial bridge_leaves_owner_only_rows=PASS skipped row=yes
+CHECK wa_trial bridge_made_one_request=PASS 1
+INFO wa_trial paris_queue_pending_rows_left_untouched 9
+CHECK wa_trial done=PASS tag=fb5e60
+CHECK wa_trial http_webhook_on_frappe_16_60_unpatched=FAIL 417 whitelist() got an unexpected keyword argument 'rate_limit' (frappe/whatsapp v1.8.0+; one-line lab patch below)
+INFO wa_trial lab_patch webhook.py: rate_limit=None removed from @frappe.whitelist (lab copy only)
+CHECK wa_trial http_verify_wrong_token_refused=PASS 403
+CHECK wa_trial http_verify_right_token_answers_the_challenge=PASS 200 4711
+CHECK wa_trial http_unsigned_event_refused=PASS 401
+CHECK wa_trial http_wrong_signature_refused=PASS 401
+CHECK wa_trial http_refused_events_made_no_message=PASS 0 -> 0
+CHECK wa_trial http_stranger_cannot_fill_the_log=PASS log rows 18 -> 18 after 2 refused events, -> 18 after 20 junk posts (no rate limit)
+CHECK wa_trial http_signed_event_accepted=PASS 200 {"content_type":"text/plain","message":"ok"}
+CHECK wa_trial http_customer_stop_reply_lands_as_incoming_message=PASS incoming 'stop' rows=1
+CHECK wa_trial http_same_event_twice_stored_once=PASS 200 rows 1 -> 1
+CHECK wa_trial http_d036_control_system_manager_refused_paris_lines=PASS 403
+CHECK wa_trial http_d036_system_manager_not_owner_refused_wa_message=FAIL 200 {"data":[{"name":"5df859dcjh"}]}
+CHECK wa_trial http_d036_system_manager_not_owner_refused_wa_log=FAIL 200 {"data":[{"name":"5dfv1vcjen"}]}
+CHECK wa_trial http_d036_system_manager_not_owner_refused_wa_profile=FAIL 200 {"data":[{"name":"5dejf2aa2e"}]}
+CHECK wa_trial http_branch_manager_refused_messages=PASS 403

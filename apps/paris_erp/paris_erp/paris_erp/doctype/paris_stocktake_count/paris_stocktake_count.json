@@ -15,7 +15,8 @@
   "source",
   "counter",
   "counted_on",
-  "voided"
+  "voided",
+  "client_uuid"
  ],
  "fields": [
   {
@@ -86,12 +87,21 @@
    "fieldtype": "Check",
    "label": "Voided by the counter",
    "read_only": 1
+  },
+  {
+   "description": "STK-PHONE: the phone's id of this entry; the same id from the same counter is counted once.",
+   "fieldname": "client_uuid",
+   "fieldtype": "Data",
+   "label": "Scan id (phone)",
+   "length": 64,
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "is_submittable": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-12 15:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Stocktake Count",
