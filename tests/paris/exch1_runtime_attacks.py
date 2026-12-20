@@ -23,6 +23,7 @@ SYS = "paris_exch1"
 COMPANY = "TEST PARIS GROUP"
 TAG = secrets.token_hex(3)
 PASSWORDS = {}
+ITEMS = []      # this run's own TEST items: disabled at the end (see run())
 SETTINGS_KEYS = ("owner_account", "discount_floor_cost_percent", "exchange_window_days", "exchange_offline_limit", "exchange_cash_limit")
 
 
@@ -108,6 +109,7 @@ def make_item(key, group, price, cost=50):
     frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": group, "stock_uom": "Nos", "is_stock_item": 1,
                     "valuation_rate": cost}).insert(ignore_permissions=True)
     frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": "TEST RETAIL", "price_list_rate": price}).insert(ignore_permissions=True)
+    ITEMS.append(code)
     return code
 
 
@@ -172,6 +174,27 @@ def run():
             set_setting(k, v[0][0] if v else None)
         frappe.db.commit()
         _info("settings restored")
+        _leave_no_item_first()
+
+
+def _leave_no_item_first():
+    """Cross-suite hygiene (CI run 50584258107, f22 daily_run_once_per_day): several later suites (f7, f8, f11, f15, f17) take "the first enabled
+    item with a TEST RETAIL price, by item code"; this suite's items (TEST-EXCH1-...) sort before the others' and were taken instead, which changed
+    what those suites did to the site (f17 no longer stocked the F14 suite's item, so f22's daily purchase run found it at its reorder point).
+    This run's own TEST items are disabled once its checks are done (their documents, stock and prices stay), so a later suite picks what it picks
+    without this suite. Only TEST-EXCH1 items of this run; nothing of the owner's."""
+    try:
+        for code in ITEMS:
+            frappe.db.set_value("Item", code, "disabled", 1, update_modified=False)
+        frappe.db.commit()
+        first = [i for i in frappe.get_all("Item Price", filters={"price_list": "TEST RETAIL", "price_list_rate": [">", 0]}, pluck="item_code",
+                                           order_by="item_code asc", limit=20)
+                 if frappe.db.get_value("Item", i, "has_variants") == 0 and not frappe.db.get_value("Item", i, "disabled")][:1]
+        _out("cleanup_no_exch1_item_is_the_first_priced_item", bool(ITEMS) and not any(i in ITEMS for i in first),
+             f"{len(ITEMS)} disabled; first priced item now {first}")
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _out("cleanup_no_exch1_item_is_the_first_priced_item", False, _err(e))
 
 
 def _run(rules):

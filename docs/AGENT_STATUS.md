@@ -2,18 +2,33 @@
 
 Done
 - Tests first (commit "EXCH-1 tests first"): `tests/paris/test_exchange_logic.py` (pure rules), `tests/paris/test_exchange_static.py`,
-  `tests/paris/exch1_runtime_attacks.py` (suite paris_exch1, 74 checks incl. two simultaneous HTTP syncs). No existing test changed (D-072).
+  `tests/paris/exch1_runtime_attacks.py` (suite paris_exch1, 77 checks incl. two simultaneous HTTP syncs). No existing test changed (D-072).
 - Code: `exchange_logic.py` (pure), `exchange.py` (submit_exchange, exchange_lookup, store_credit_balance, request_exchange_cash_approval,
   sync_one), `api/pos.py` (internal `exchange` argument of `_build_and_submit`, SC- card bound to its customer, kind "exchange" routed in
   `_sync_one`, bootstrap `exchange` info), PARIS Settings (3 owner fields, owner-only + logged in limits.py), PARIS Sync Issue type "Exchange",
   daily report / exceptions labels, cashier page button and dialog, offline queue entry.
 - Store credit reuses the gift card ledger (PARIS Gift Card "SC-..." per customer); no new doctype.
 - Finding fixed: the owner's daily exceptions report failed (AttributeError) on a day with a permission_rule audit row (exceptions_report._after_amount).
-- Local lab (site frontend with the lab's SHIFT-1 / PAI-3 work kept, files merged by patch): paris_exch1 74/74 PASS (docs/lab/exch1_checks.txt);
+- Local lab (site frontend with the lab's SHIFT-1 / PAI-3 work kept, files merged by patch): paris_exch1 77/77 PASS (docs/lab/exch1_checks.txt);
   regression f37 207/207, f5 140/140, f28 119/119; pure 2667 passed, 1 skipped; ruff clean.
+
+- CI fix round (20 Dec, after paris-features run 50584258107 failed f22 / f29):
+  - f22 `daily_run_once_per_day`: ROOT CAUSE proven by two read-only CI probe runs (50604293897 with exch1, 50609871208 without): f17 (and f7, f8,
+    f11, f15) use "the first enabled item with a TEST RETAIL price, by item code". Without exch1 that is the F14 suite's item M1, which f17 then
+    stocks (+5 in TEST-WH-BR4), so at f22 time M1 has 8 pieces and is not at its reorder point. exch1's items (TEST-EXCH1-...) sort first, f17 took
+    one of them, M1 stayed at 1 piece = at its reorder point, and f22's daily run drafted a second order (F14's supplier). Fix in the exch1 suite
+    only: its own TEST items are disabled when its checks are done (new check `cleanup_no_exch1_item_is_the_first_priced_item`). No old test changed.
+  - f29 `c5_*` (attempt 2 only): NOT caused by EXCH-1. The scheduler's 09:00 Cairo job `approvals.scheduled` ran inside that CI run (site created
+    08:35, f29 at 09:16 Cairo) and queued the owner's reminder of the day; a fresh site always has a stale item (the previous month not closed, the
+    `month_close` source), so any run whose site exists across 09:00 Cairo fails these two checks. Attempt 1 (same code) and the probe run with exch1
+    passed them. Not fixable in EXCH-1; needs the owner's / Claude's call (CI without the scheduler, or f29 tolerant of the scheduler's reminder).
+  - Owner's report rows (review 5 N03 / audit H02): the `exchange` and `exchange_cash_back` rows had no reason when the cashier wrote no note, and
+    `exchange_sync_flagged` had no before / after. Fixed (`exchange_logic.log_reason`, `flag_states`; pure tests) and proven by two new runtime
+    checks that FAIL on the old code and pass now.
 
 Left / not tested
 - Independent review by Claude; CI runs dispatched on paris-integ-exch (see the report).
+- The two POS shifts the exch1 suite opens stay open (TEST branches only); the store-credit Mode of Payment "Gift Card" it creates when missing stays.
 - The exchange dialog of the cashier page is not browser-tested (no browser here); pos_ui_e2e has no exchange step yet.
 - Offline: the screen's estimate of the returned value is the cached list price (stricter than the server); an offline exchange with a forged
   negative payment gets a Sync Issue but no review draft.

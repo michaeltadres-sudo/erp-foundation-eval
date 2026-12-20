@@ -62,6 +62,10 @@
   `EVENT_exchange_sync_flagged`, his Sync Issue list, and the owner's exceptions. A resent batch finds the same issue.
 - **Permissions (D-097)**: `EXC-EXCHANGE`, `EXC-CASH-BACK`; default Grant to every cashier of the till (as a return); the owner's rule can Ask or Block.
 - **Logged**: `exchange` (every exchange: ids, values, lines, direction, offline), `exchange_cash_back`, `exchange_sync_flagged`.
+  Every row is complete in the owner's exceptions report (review 5 N03 / audit H02): employee, branch, transaction, action, before, after, reason,
+  timestamp. The reason is the cashier's note, else what happened ("استبدال <id> على فاتورة <invoice>: ..."; a cash back adds its approval's reason or
+  that it was within the owner's limit); a flagged offline exchange has before "made offline on the till" / after "not posted: waits for the branch
+  manager's review" with the code and the review draft. Checks `owner_report_has_every_exch1_row`, `owner_report_exch1_rows_complete`.
 - **Owner settings** (PARIS Settings, owner only, a fresh reason, logged as limit changes): `exchange_window_days` (14), `exchange_offline_limit` (5),
   `exchange_cash_limit` (500). The bootstrap carries the window and the offline limit to the till.
 - **Screen**: button «استبدال» (the new pieces are the current cart), lookup online, scan of the returned pieces offline (cached list price as the
@@ -79,3 +83,5 @@ amount: the owner's daily exceptions report could not open on a day the owner ch
 - A cross-branch exchange is refused (a cross-branch return with approval, then a sale, still works).
 - Offline the screen does not know what was paid: it asks the new pieces to cost at least the cached list price of the returned ones (stricter
   than the server for a discounted piece). If a list price was lowered after the sale, an exchange can pass the screen and be flagged at sync.
+- Test hygiene: the runtime suite disables its own TEST items when its checks are done, because later suites take "the first priced item by code"
+  and the TEST-EXCH1 items sort first (this changed f17's choice and, through it, f22's daily purchase run; see docs/AGENT_STATUS.md).
