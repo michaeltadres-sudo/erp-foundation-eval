@@ -1,3 +1,30 @@
+# MON-1 (branch paris-integ-mon1, from paris-integ 33fd9f3) — watching the program + the update routine (D-133 (3)); docs/MON1_watch_and_update.md
+
+Done
+- Tests first (8d83e8e): `test_mon1_health_logic.py`, `test_mon1_update_logic.py` (recorded GitHub answers), `test_mon1_watchdog.py` (injected readers, dry run, a local
+  127.0.0.1 server for the real ping), `test_mon1_static.py`, runtime `mon1_runtime_attacks.py` (suite paris_mon1). No old test changed (D-072 not needed).
+- Code (325ca7e): `health_logic.py` (pure, shared with the watchdog), `health.py` (5-minute job, owner page /paris-health, settings, morning line),
+  `update_check_logic.py` / `update_check.py` (monthly + daily security look, Arabic report, lanes WAITING_LAB -> WAITING_OWNER -> APPROVED/REJECTED, no apply),
+  `scripts/paris_health_watchdog.py` (outside the site, standard library, dry run by default), doctypes PARIS Health Settings / Health Event / Update Report
+  (no role permissions, owner-only hooks + before_request / after_auth for D-036, no share, server-written), hooks appended (F36 kept last), morning summary
+  `build_message(..., health_line=None)` (feature detection, default unchanged).
+- Lab (shared, 20 Dec): 105 CHECK PASS, 0 FAIL (docs/lab/mon1_checks.txt): 95 runtime (stopped scheduler, slow responses, low disk, no worker, failed jobs
+  incl. one real failed Scheduled Job Log row, queue backlog, error rate, late backup shown not re-alerted, 2-hour gap, new tag + security release by recorded
+  answers, lanes, refusals for System Manager / accountant / plain / branch manager / Guest / Administrator after designation, nothing sent: SMTP recorder unused,
+  every WhatsApp row of the run Pending + owner-only) + 10 outside-watchdog checks in the backend container (site "down" = an unused port, no container touched).
+  The real 5-minute job runs in the lab (its first real run found: disk 11.4% free = warn, see below).
+- Found while building: Scheduled Job Log rows exist only for job types that keep a log, so the scheduler check reads `last_execution` of Scheduled Job Type.
+
+Left / not tested
+- CI on 325ca7e: paris-features 50678962405 success (unit green; runtime suite paris_mon1 checks=94 failed=0 — the 95th line, doctypes_installed, is the
+  first output and sits behind the console prompt, as in the lab; no FAIL in any suite); paris-erp 50678964028 success; paris-audit 50678965850 still
+  running when this was written (static job green; integration ~5 h): compare its FAIL set with the base set of paris-integ-exch 50614282062.
+- Not tested: real e-mail sending (off by default; the B6 sender is reused unchanged); the watchdog on a real separate host / cron; RAM/disk readers on the
+  real server; the lab-test step of an update (a throwaway stack with the new tags + full regression needs a workflow change, which Duet may not make:
+  proposed in the doc); a live GitHub call (the lab has no route to api.github.com: the hourly job records one "Check failed" monthly report a month there).
+- The lab disk is at 11.4% free (warn; alarm at 10%).
+- Questions for Michael: the alert thresholds (doc part one), who else gets the alerts, the day/hour of the monthly check (default the 1st, 04:00).
+
 # GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
 
 Done
