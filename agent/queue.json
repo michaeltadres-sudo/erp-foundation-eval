@@ -3,6 +3,18 @@
  "daily_cap_usd": 30,
  "tasks": [
   {
+   "base": "paris-lab",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "TRIAL-HOST",
+   "branch": "paris-lab-trialhost",
+   "task": "D-135: permanent phone trial copy on Oracle Always Free with Michael live. Follow docs/briefs/TRIAL_HOST.md exactly. Michael-interactive: do Part A only when he is present in chat."
+  },
+  {
    "base": "paris-integ",
    "model": "claude-duet",
    "status": "duet",
