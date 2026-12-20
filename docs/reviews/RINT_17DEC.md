@@ -120,3 +120,10 @@ Verdict: **PASS**.
   Notes: (1) the person's own question is sent as typed (phones/e-mails removed); a customer name typed into the question would reach Google -
   the page should say "don't write customer names" (small follow-up). (2) Numbers written in words are not checked (documented limit).
 - **PAI-1 — PASS** (Duet's runs: pai1 105/105, audit = base set). The per-question builders reuse each feature's own read as the person.
+
+## Addendum 20 Dec: WP6, OPS-1, OPS-2, PAI-2b (Duet) — Claude
+- **WP6 — PASS**: T01 (server templates with Jinja are the owner's alone to create/change/delete, stored text counts, plain-text templates stay
+  ordinary), X01 (Notification preview methods owner-only on every route incl. run_doc_method spellings and /api/v2), T02 (Stock Ledger / Stock Balance
+  and any report over a volume doctype closed for owner-only-figures users on run/export/prepared/attachment). Duet's audit: base set minus T01/T02/X01.
+- **OPS-1 — PASS** (cashier UI e2e 32/32 incl. phone size; report for Michael). **OPS-2 — PASS** (stocktake plan + 1500-item dry run, phone-camera
+  counting). **PAI-2b — PASS** (page warning; the server also removes known customer/supplier names from the question before sending).
