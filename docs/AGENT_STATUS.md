@@ -1,3 +1,29 @@
+# FAC-1 lab trial of Frappe Assistant Core (branch paris-integ-fac, from paris-integ 33fd9f3) — owner choice 20 Dec 2026; see docs/FAC_trial.md
+
+Done
+- Add-on v3.4.1 (AGPL-3.0-or-later, no account needed for its MCP server) installed in the local lab with scripts/app_runtime.sh. installed_apps was reordered so paris_erp.role_screens.before_request stays last. No change to apps/paris_erp.
+- Runtime trial with no AI model: tests/lab/fac_trial_run.py and tests/lab/fac_setup_console.py call each MCP tool over HTTP as TEST owner, non-owner System Manager, Administrator, branch manager A, cashier A (open shift) and accountant, with PARIS's REST route as the control.
+- Evidence: docs/lab/fac_trial_checks.txt, 56 PASS / 22 FAIL. FAILs:
+  - write tools on by default (4);
+  - blind count bypass (4);
+  - D-036 (5, plus 3 through the SQL tool, which is off by default);
+  - customer names / phones to the model (2);
+  - logging (2);
+  - guest OAuth client registration (1);
+  - one PARIS gap of its own: the company stock value is readable by a non-owner System Manager with Stock User on PARIS's own REST route.
+- Held: branch isolation, cost hidden from branch staff, the owner's D-097 Block rule, the PARIS validation of a self-grant.
+- Lab left with FAC installed read-only: write / privileged tools, migration and data_science OFF. Keys, owner designation, TEST shift, rule and OAuth client cleaned up.
+
+Left / needs the owner
+- Recommendation: not now. If adopted, decisions needed:
+  - owner-only access (small guard on the endpoint path);
+  - pinned read-only config;
+  - mirroring calls into PARIS Audit Log;
+  - names / phones / cost reaching the AI provider (a filter is a hard security design question: the owner switches the model first);
+  - exposing the ERP to the internet.
+- The PARIS stock-value gap is reported, not fixed (owner's decision first).
+- Not tested: a real AI client, OAuth end to end, FAC Chat (paid FAC Cloud), the visualization / data-science extras, whether FAC's after_migrate re-enables tools.
+
 # GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
 
 Done
