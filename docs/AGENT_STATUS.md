@@ -2328,3 +2328,5 @@ Open questions for Michael (OPEN, not decided; listed in the runbook section 14)
 8. Copy the site files to the standby every 5 minutes, or restore attachments from the backups at switch-over (slower)?
 9. Alert e-mail account and recipients.
 10. Who is the programmer doing the install, and with which temporary access?
+
+- **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
