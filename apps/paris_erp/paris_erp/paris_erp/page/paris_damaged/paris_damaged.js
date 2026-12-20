@@ -6,6 +6,8 @@ frappe.pages["paris-damaged"].on_page_load = function (wrapper) {
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const M = "paris_erp.damaged.";
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "البضاعة التالفة", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_damaged.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_damaged.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	const status = page.add_field({ fieldname: "status", label: "الحالة", fieldtype: "Select",
 		options: ["", "Recorded", "Claimed from supplier", "To sell as defective", "Written off"], change: () => load() });

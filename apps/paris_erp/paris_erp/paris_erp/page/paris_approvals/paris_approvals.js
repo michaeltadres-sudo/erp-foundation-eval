@@ -7,6 +7,8 @@ frappe.pages["paris-approvals"].on_page_load = function (wrapper) {
 	const money = (v) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	const STATE = { ok: "", not_installed: "غير مركّب بعد", no_access: "غير متاح لك", error: "خطأ في التحميل", owner_only: "للمالك فقط" };
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "صندوق الموافقات", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_approvals.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_approvals.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	page.set_primary_action("تحديث", () => load());
 

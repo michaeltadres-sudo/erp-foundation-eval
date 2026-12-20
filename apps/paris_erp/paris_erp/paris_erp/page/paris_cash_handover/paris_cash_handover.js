@@ -13,6 +13,8 @@ frappe.pages["paris-cash-handover"].on_page_load = function (wrapper) {
 	const STATUS = { "Pending": "بانتظار التأكيد", "Confirmed": "تم الاستلام", "Confirmed with Difference": "تم الاستلام بفرق",
 		"Rejected": "مرفوض", "Cancelled": "ملغى" };
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "تسليم النقدية", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_cash_handover.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_cash_handover.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	page.set_primary_action("تسليم نقدية جديد", () => send());
 	page.add_inner_button("كل التسليمات غير المؤكدة", () => pending());

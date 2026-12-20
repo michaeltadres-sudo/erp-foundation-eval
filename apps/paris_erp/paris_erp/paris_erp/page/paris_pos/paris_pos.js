@@ -15,6 +15,14 @@
 	const SCAN_MIN_LEN = 4;
 	const PHONE_RE = /^01[0125][0-9]{8}$/;
 
+	// HELP-1 (D-133 (2)): the help of this screen and of the exchange (help/paris_pos.json, help/exchange.json), put into this page script by the
+	// server's include, so they open with no internet and no server call; the panel is drawn by paris_help.js (appended to this script by hooks.page_js).
+	const HELP_POS = JSON.parse(`{% include "paris_erp/help/paris_pos.json" %}`);
+	const HELP_EXCHANGE = JSON.parse(`{% include "paris_erp/help/exchange.json" %}`);
+	function showHelp(h) {
+		if (window.paris_help) window.paris_help.panel(h);
+	}
+
 	// ------------------------------------------------------------------ Arabic messages for the server's codes
 	const AR = {
 		PERMISSION: "ليست لديك صلاحية على نقطة البيع هذه.",
@@ -651,6 +659,7 @@
   <div class="pp-brand">PARIS <span>نقطة البيع</span></div>
   <div class="pp-headinfo"><span id="pp-profile-name"></span><span id="pp-shift-name"></span><span id="pp-user"></span></div>
   <div class="pp-headbtns">
+    <button class="pp-btn pp-help" id="pp-help-btn" type="button" title="شرح الشاشة" aria-label="شرح الشاشة">؟</button>
     <button class="pp-btn" id="pp-return-btn">مرتجع</button>
     <button class="pp-btn" id="pp-exchange-btn">استبدال</button>
     <button class="pp-btn" id="pp-cash-btn">نقدية داخل/خارج</button>
@@ -1985,7 +1994,8 @@ ${x.lines
 		const m = modal(
 			"pp-exch",
 			"استبدال",
-			`<div class="pp-muted">القطع الجديدة هي الفاتورة الحالية (${fmt(cartTotals(c).payable)}). اكتب أو امسح رقم الفاتورة الأصلية ثم اختر القطع اللي راجعة.</div>
+			`<button class="pp-btn pp-help" id="pp-ex-help" type="button" title="شرح الاستبدال" aria-label="شرح الاستبدال">؟</button>
+<div class="pp-muted">القطع الجديدة هي الفاتورة الحالية (${fmt(cartTotals(c).payable)}). اكتب أو امسح رقم الفاتورة الأصلية ثم اختر القطع اللي راجعة.</div>
 <div class="pp-retfind"><input id="pp-ex-inv" placeholder="رقم الفاتورة الأصلية"><button class="pp-btn pp-primary" id="pp-ex-load">تحميل</button></div>
 <div id="pp-ex-lines"></div>
 <div id="pp-ex-off" class="pp-hidden"><div class="pp-warnbox">بدون إنترنت: امسح كود كل قطعة راجعة. القطع الجديدة لازم تكون بنفس السعر أو أغلى، والفرق يتدفع. لا يُصرف أي مبلغ من الدرج.</div>
@@ -1995,6 +2005,7 @@ ${x.lines
 <div class="pp-actions"><button class="pp-btn" data-close="pp-exch">إغلاق</button><button class="pp-btn pp-primary" id="pp-ex-confirm" disabled>تأكيد الاستبدال</button></div>`,
 			{ cls: "pp-wide" }
 		);
+		m.querySelector("#pp-ex-help").addEventListener("click", () => showHelp(HELP_EXCHANGE));
 		const err = m.querySelector("#pp-ex-error");
 		const newTotal = () => cartTotals(cart()).payable;
 		const backValue = () => r2(st.back.reduce((a, b) => a + b.qty * b.piece, 0));
@@ -2606,6 +2617,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			}
 			openPay();
 		});
+		R.querySelector("#pp-help-btn").addEventListener("click", () => showHelp(HELP_POS));
 		R.querySelector("#pp-return-btn").addEventListener("click", openReturn);
 		R.querySelector("#pp-exchange-btn").addEventListener("click", openExchange);
 		R.querySelector("#pp-cash-btn").addEventListener("click", openCash);

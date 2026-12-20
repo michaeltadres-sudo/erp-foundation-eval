@@ -18,6 +18,7 @@ from frappe import _
 from frappe.utils import cint, cstr, now_datetime
 from werkzeug.wrappers import Response
 
+from paris_erp import help_text
 from paris_erp import ask as A
 from paris_erp import ask_ai_logic as X
 from paris_erp.ask import _require_reader
@@ -228,7 +229,7 @@ class AskAiPage:
         nonce = secrets.token_urlsafe(16)
         token = "".join(c for c in cstr(_csrf()) if c.isalnum() or c in "-_")
         with open(frappe.get_app_path("paris_erp", "public", "html", "ask_ai.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
+            body = help_text.inject(fh.read(), "ask_ai").replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)      # HELP-1: the page's help (static text, escaped)
         r = A.AskPage._headers(Response(body, status=200, mimetype="text/html"), nonce)
         r.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"    # the voice button: this page's own microphone only
         return r

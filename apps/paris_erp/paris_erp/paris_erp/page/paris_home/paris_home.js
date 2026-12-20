@@ -5,6 +5,8 @@ frappe.pages["paris-home"].on_page_load = function (wrapper) {
 	"use strict";
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "شاشتي", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_home.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_home.json" %}`));
 	const $body = $('<div dir="rtl" class="paris-home" style="text-align:right;max-width:520px;margin:auto;padding:4px"></div>').appendTo(page.main);
 	$("<style>").text(
 		".paris-home .ph-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}" +

@@ -65,3 +65,10 @@ function download(frm, fmt) {
 	const url = `/api/method/${M}export?name=${encodeURIComponent(frm.doc.name)}&fmt=${fmt}`;
 	window.open(url);
 }
+
+// HELP-1 (D-133 (2)): the (؟) of this form and the hints of its key fields; the text is help/paris_reconciliation.json, put into this script by the server's include
+frappe.ui.form.on("PARIS Reconciliation", {
+	refresh(frm) {
+		if (window.paris_help) window.paris_help.form(frm, JSON.parse(`{% include "paris_erp/help/paris_reconciliation.json" %}`));
+	},
+});

@@ -4,6 +4,8 @@ frappe.pages["paris-morning-summary"].on_page_load = function (wrapper) {
 	"use strict";
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "ملخص الصباح للمالك", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_morning_summary.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_morning_summary.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:640px;margin:auto"></div>').appendTo(page.main);
 	page.set_primary_action("تحديث", () => load());
 	page.set_secondary_action("الإعدادات", () => frappe.set_route("Form", "PARIS Settings"));

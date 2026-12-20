@@ -16,6 +16,8 @@ import secrets
 import frappe
 from werkzeug.wrappers import Response
 
+from paris_erp import help_text
+
 PATH = "stocktake"
 DECODER = "stocktake/decoder.js"
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
@@ -73,5 +75,5 @@ class StocktakePage:
         nonce = secrets.token_urlsafe(16)
         token = "".join(c for c in str(_csrf() or "") if c.isalnum() or c in "-_")
         with open(frappe.get_app_path("paris_erp", "public", "html", "stocktake.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
+            body = help_text.inject(fh.read(), "stocktake").replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)      # HELP-1: the page's help (static text, escaped)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)

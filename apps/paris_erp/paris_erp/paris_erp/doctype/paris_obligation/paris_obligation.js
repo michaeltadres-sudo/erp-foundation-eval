@@ -44,3 +44,10 @@ frappe.ui.form.on("PARIS Obligation", {
 		}
 	},
 });
+
+// HELP-1 (D-133 (2)): the (؟) of this form and the hints of its key fields; the text is help/paris_obligation.json, put into this script by the server's include
+frappe.ui.form.on("PARIS Obligation", {
+	refresh(frm) {
+		if (window.paris_help) window.paris_help.form(frm, JSON.parse(`{% include "paris_erp/help/paris_obligation.json" %}`));
+	},
+});

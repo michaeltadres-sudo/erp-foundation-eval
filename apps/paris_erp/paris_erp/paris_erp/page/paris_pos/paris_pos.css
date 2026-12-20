@@ -226,3 +226,6 @@
 /* EXCH-1 (D-130 / D-131): the exchange dialog */
 .pp-exsum { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; font-size: 15px; }
 .pp-exsettle { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+/* HELP-1: the (؟) buttons of the screen and of the exchange dialog */
+.pp-btn.pp-help { font-weight: 700; min-width: 34px; }
+#pp-ex-help { float: left; margin: 0 0 6px 6px; }

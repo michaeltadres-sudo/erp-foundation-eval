@@ -1,0 +1,7 @@
+// Copyright (c) 2026, PARIS GROUP and contributors
+// HELP-1 (D-133 (2)): the (؟) of this form and the hints of its key fields; the text is help/paris_campaign.json, put into this script by the server's include
+frappe.ui.form.on("PARIS Campaign", {
+	refresh(frm) {
+		if (window.paris_help) window.paris_help.form(frm, JSON.parse(`{% include "paris_erp/help/paris_campaign.json" %}`));
+	},
+});

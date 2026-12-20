@@ -30,6 +30,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime
 
+from paris_erp import help_text
 from paris_erp import branch as B
 from paris_erp import clock
 from paris_erp import obligation_logic as L
@@ -830,5 +831,5 @@ class ObligationsPage:
             return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
         nonce = secrets.token_urlsafe(16)
         with open(frappe.get_app_path("paris_erp", "public", "html", "obligations.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce)
+            body = help_text.inject(fh.read(), "obligations").replace("{{NONCE}}", nonce)      # HELP-1: the page's help (static text, escaped)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)

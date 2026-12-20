@@ -35,3 +35,10 @@ frappe.ui.form.on("PARIS Online Order", {
 				message: [r.message.customer_name, r.message.phone, r.message.governorate, r.message.address].map((x) => frappe.utils.escape_html(x || "")).join("<br>") }) }));
 	},
 });
+
+// HELP-1 (D-133 (2)): the (؟) of this form and the hints of its key fields; the text is help/paris_online_order.json, put into this script by the server's include
+frappe.ui.form.on("PARIS Online Order", {
+	refresh(frm) {
+		if (window.paris_help) window.paris_help.form(frm, JSON.parse(`{% include "paris_erp/help/paris_online_order.json" %}`));
+	},
+});

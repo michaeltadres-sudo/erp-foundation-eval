@@ -7,6 +7,8 @@ frappe.pages["paris-campaigns"].on_page_load = function (wrapper) {
 	"use strict";
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "حملات المناسبات", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_campaigns.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_campaigns.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	const STATUS = { Draft: ["مسودة", "gray"], Approved: ["معتمدة", "blue"], Queued: ["الرسائل في الانتظار", "green"], Closed: ["مقفولة", "darkgrey"] };
 	let S = null;

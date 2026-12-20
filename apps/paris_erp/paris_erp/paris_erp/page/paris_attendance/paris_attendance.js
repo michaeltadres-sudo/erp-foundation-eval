@@ -2,6 +2,8 @@
 // scope); this page only asks the phone for ONE location reading when the employee taps, and only when his branch's check needs it.
 frappe.pages["paris-attendance"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("الحضور والانصراف"), single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_attendance.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_attendance.json" %}`));
 	const $b = $(`<div dir="rtl" class="paris-att" style="max-width:560px;margin:0 auto;font-size:16px"></div>`).appendTo(page.main);
 	const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
 	const hm = (v) => (v ? esc(String(v).slice(11, 16)) : "-");

@@ -13,6 +13,8 @@ frappe.pages["paris-branch-rank"].on_page_load = function (wrapper) {
 		CASH_HANDOVER_NOT_AVAILABLE: "فروق تسليم النقدية: غير متاحة بعد (فروق إقفال الوردية محسوبة)", DEAD_STOCK_IS_TODAY: "البضاعة الراكدة = قائمة اليوم",
 		UNCOSTED_SALES: "بعض المبيعات بدون تكلفة معروفة (خارج مجمل الربح)" };
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "ترتيب الفروع الشهري", single_column: true });
+	// HELP-1 (D-133 (2)): the (؟) of this page; its text is help/paris_branch_rank.json, put into this script by the server's include
+	if (window.paris_help) window.paris_help.page(page, JSON.parse(`{% include "paris_erp/help/paris_branch_rank.json" %}`));
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	const month = page.add_field({ fieldname: "month", fieldtype: "Data", label: "الشهر (سنة-شهر)", change: () => load() });
 	page.add_inner_button("تحديث", () => load());

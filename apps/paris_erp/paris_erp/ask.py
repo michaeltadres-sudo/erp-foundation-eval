@@ -25,6 +25,7 @@ from frappe import _
 from frappe.utils import cstr, now_datetime
 from werkzeug.wrappers import Response
 
+from paris_erp import help_text
 from paris_erp import ask_logic as L
 from paris_erp import branch as B
 from paris_erp import permission_rules as PR
@@ -477,5 +478,5 @@ class AskPage:
             return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
         nonce = secrets.token_urlsafe(16)
         with open(frappe.get_app_path("paris_erp", "public", "html", "ask.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce)
+            body = help_text.inject(fh.read(), "ask").replace("{{NONCE}}", nonce)      # HELP-1: the page's help (static text, escaped)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)

@@ -30,6 +30,7 @@ from frappe import _
 from frappe.utils import add_days, cstr, now_datetime
 from werkzeug.wrappers import Response
 
+from paris_erp import help_text
 from paris_erp import owner_home_logic as L
 
 PATH = "paris-home"
@@ -384,5 +385,5 @@ class OwnerHomePage:
             return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
         nonce = secrets.token_urlsafe(16)
         with open(HTML, encoding="utf-8") as f:
-            body = f.read().replace("{{NONCE}}", nonce)
+            body = help_text.inject(f.read(), "owner_home").replace("{{NONCE}}", nonce)      # HELP-1: the page's help (static text, escaped)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)
