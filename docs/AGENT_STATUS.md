@@ -2421,3 +2421,26 @@ not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits 
   And: try the board's latest items in the lab on fake data under the same rules (owner's copy, permission screen obeyed, tests + review):
   frappe/webshop; Chatwoot shared inbox (is its AI reply free self-hosted?); ERPNext's own loyalty points, coupons and offers (e.g. buy 2 get
   the 3rd discounted); virtual try-on (FASHN VTON 1.5) research only, stop and ask him with the cost before anything paid.
+## SHIFT-1 — the cashier opens his shift without Sales Manager (D-132 option A, Michael 20 Dec 2026), branch paris-integ-shift (base paris-integ 33fd9f3)
+Details: docs/features/SHIFT1.md.
+Done (first build: tests 8a1c681, code 6523e9c; regression fix: tests first, then code, 20 Dec):
+- `paris_erp.api.pos.open_shift(pos_profile, opening_cash)` (POST only, no Guest): `shift_open.check_opening` (PARIS Cashier listed on the enabled
+  profile of his branch, own name, amounts <= 500,000 per mode, User + POS Profile row locks and a locking re-read of open shifts), insert + submit
+  inside the writing guard, audit row `shift_opened`. The cashier screen calls it. Closing path unchanged.
+- Every other route a branch-restricted user takes (REST insert, frappe.client, create_opening_voucher, draft submit, ignore_permissions code) passes
+  the SAME `check_opening` in the POS Opening Entry hooks (`guard_opening` before insert / submit, `log_opening` on submit). PARIS Cashier keeps the
+  rights of 33fd9f3 (read / write / create / submit; cancel / delete / amend withdrawn). Owner / accountants / Administrator unchanged.
+- Regression fix for paris-audit run 50573030157 (5 new failures): the copied-unchanged PoC / review files and the other old tests SHIFT-1 had
+  edited are back to their 33fd9f3 bytes (compat helper removed; no old test changed now); the owner's own opening (review3 T01) is his unchanged
+  path again; `shift_opened` / `shift_open_refused` rows carry before / after and the refusal its transaction (H02, N03).
+- Lab (site frontend): paris_shift1 103/103 PASS (docs/lab/shift1_checks.txt); negative control without the document-route checks 30 FAIL and 4
+  parallel REST inserts → 4 shifts (docs/lab/shift1_checks_negative_control.txt); review3_attacks.py unchanged 11/11 PASS incl. T01; review5 N03: all
+  176 shift rows written after the fix complete (docs/lab/shift1_old_suites_lab.txt). Pure suite 2697 passed / 1 skipped.
+Left / for Michael and the reviewer:
+- Ceiling of the opening amount (500,000 EGP per mode): his number if he wants another.
+- Design choice to review: other routes are checked, not refused (6523e9c refused them). Versus 33fd9f3 nothing is looser; versus 6523e9c a cashier's
+  own valid REST insert is accepted again (the old suites rely on it).
+- ERPNext's create_opening_voucher by the owner (chain-wide path) still has no PARIS lock (left unchanged as D-132 says).
+Not tested: browser e2e and the full paris-audit / paris-erp suites (CI dispatched), the owner's own shift on the lab (no designated owner there;
+review3 T01 covers it), a closed month, real devices.
+Independent review by Claude.
