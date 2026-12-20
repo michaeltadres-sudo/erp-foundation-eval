@@ -1,0 +1,106 @@
+# run 91957e
+CHECK insights_trial installed_on_site=PASS frappe=16.60.2 erpnext=16.60.0 insights=3.50.0-dev
+CHECK insights_trial no_core_class_or_method_override=PASS {}
+CHECK insights_trial no_wildcard_doc_events=PASS doc_events_on=["('Insights Dashboard Chart v3', 'Has Role', 'Insights Query Variable', 'Insights Alert Query')", 'Dashboard', 'Dashboard Chart', 'DocShare', 'Number Card', 'User']
+CHECK insights_trial hooks_on_core_doctypes_listed=PASS after_request=['insights.request_cleanup.after_request', 'insights.preview_key.keep_the_key_on_this_site'] perm_query_on=['Dashboard Chart', 'Insights Alert', 'Insights Chart v3', 'Insights Dashboard v3', 'Insights Data Source v3', 'Insights Folder', 'Insights Query v3', 'Insights Table v3', 'Insights Team', 'Insights Workbook', 'Number Card'] has_permission_on=['Dashboard Chart', 'Insights Alert', 'Insights Chart v3', 'Insights Dashboard v3', 'Insights Data Source v3', 'Insights Folder', 'Insights Query v3', 'Insights Table v3', 'Insights Team', 'Insights Workbook', 'Number Card'] doctype_js=['Dashboard Chart', 'Number Card'] extend_bootinfo=['insights.desk.boot_app_path'] page_renderer=['insights.utils.InsightsPageRenderer'] website_route_rules=2
+CHECK insights_trial scheduler_jobs_listed=PASS {"all": ["insights.insights.doctype.insights_alert.insights_alert.send_alerts", "insights.api.data_store.sync_tables"], "daily": ["insights.telemetry_scan.run_site_scan"], "weekly": ["insights.insights.doctype.insights_data_source_v3.data_warehouse.cleanup_data_store"], "hourly": ["insights.api.data_store.update_failed_sync_status", "insights.insights.doctype.insights_table_import_job.insights_table_import_job.run_scheduled_imports"]}
+CHECK insights_trial custom_fields_on_core_doctypes=PASS [('Number Card', 'insights_chart'), ('Dashboard Chart', 'insights_chart'), ('Dashboard', 'insights_dashboard')]
+CHECK insights_trial frappe_telemetry_setting=PASS System Settings.enable_telemetry=0 (Insights sends its events and the daily site scan through frappe.utils.telemetry, gated by this)
+CHECK insights_trial insights_settings_defaults=PASS enable_permissions=0 telegram_token_set=False allow_subquery=0 max_export_rows=100000
+CHECK insights_trial data_sources_after_install=PASS [{"name": "Site DB", "is_site_db": 1, "database_type": "MariaDB", "type": "Database"}]
+CHECK insights_trial insights_roles_not_auto_granted_beyond_administrator=PASS holders(non-TEST)=(('Administrator', 'Insights Admin'),) admin_team=['Administrator', 'ins.owner.e3cdb0@example.com', 'ins.owner.6ff261@example.com', 'ins.owner.5d6518@example.com', 'ins.owner.91ec4d@example.com'] system_managers_on_site=43 got no Insights role
+CHECK insights_trial test_branch_scope=PASS mgr_a branches=['TEST-WH-BR4 - TPG']
+CHECK insights_trial d032_refuses_insights_role_for_mgr_a=PASS PermissionError: [CASHIER_ROLES] ins.mgr_a.91957e@example.com is on a sales screen (listed on a POS Profile): the roles allowed there are Desk User, PARIS Branch Manager, PARIS Cashier; refused: Insights User. Give the user the PARIS Cas
+CHECK insights_trial d032_refuses_insights_role_for_cash_a=PASS PermissionError: [CASHIER_ROLES] ins.cash_a.91957e@example.com holds the PARIS Cashier role, which combines only with Desk User, PARIS Branch Manager, PARIS Cashier; refused: Insights User.
+CHECK insights_trial forced_role_for_engine_test=PASS TEST ONLY: Has Role rows written past validation for mgr_a and cash_a
+CHECK insights_trial system_manager_is_insights_admin_by_code=PASS is_admin(sysm)=True check_app_permission(sysm)=False check_app_permission(Administrator)=True
+CHECK insights_trial no_frappe_erpnext_file_changed_since_install=PASS files newer than the insights copy: []
+CHECK insights_trial outbound_urls_in_python_code=PASS 2 https://github.com/ | 2 https://frappe.io/support. | 1 https://preview.frappe.cloud/api/method/preview_generator.api.generate_preview_from_url | 1 https://frappecloud.com/dashboard/sites/ | 1 https://drive.google.com/uc
+CHECK insights_trial licence_file=PASS GNU AFFERO GENERAL PUBLIC LICENSE (hooks.py app_license says 'GNU GPLv3')
+CHECK insights_trial branch_and_frappe_range=PASS commit=c1f2c9a2 2026-12-19 13:34:05 +0530 HEAD -> develop, origin/develop, origin/HEAD frappe_range=>=15.0.0,<18.0.0 (lab: frappe 16.60.2)
+CHECK insights_trial login_mgr_a=PASS
+CHECK insights_trial login_cash_a=PASS
+CHECK insights_trial login_sysm=PASS
+CHECK insights_trial login_owner=PASS
+CHECK insights_trial login_sysi=PASS
+CHECK insights_trial login_sysx=PASS
+CHECK insights_trial login_iuser=PASS
+CHECK insights_trial access_mgr_a=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=True insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_mgr_a=PASS http=200
+CHECK insights_trial access_cash_a=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=True insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_cash_a=PASS http=200
+CHECK insights_trial access_sysm=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=False insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_sysm=PASS http=403 PermissionError
+CHECK insights_trial access_owner=PASS /insights=app-shell get_user_info=200 is_admin=True is_user=False insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_owner=PASS http=200
+CHECK insights_trial access_sysi=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=True insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_sysi=PASS http=200
+CHECK insights_trial access_sysx=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=True insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_sysx=PASS http=200
+CHECK insights_trial access_iuser=PASS /insights=app-shell get_user_info=200 is_admin=False is_user=True insights_api(get_app_version)=200
+CHECK insights_trial workbook_create_iuser=PASS http=200
+CHECK insights_trial mgr_a_insights_sales_scope_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial mgr_a_native_sql_sales_scope_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial mgr_a_no_gl_entry_money=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>GL Entry</strong>
+CHECK insights_trial mgr_a_bin_rows_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Bin</strong>
+CHECK insights_trial mgr_a_stock_ledger_value_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Stock Ledger Entry</strong>
+CHECK insights_trial cash_a_insights_sales_scope_own_branch_only=PASS profiles_seen=['TEST PAI1 A 0e2c42', 'TEST PAI1 A 7082a8', 'TEST PAI1 A 75c1a0', 'TEST PAI1 A 855359', 'TEST PAI1 A 90de23', 'TEST PAI1 A 92d87c', 'TEST PAI1 A c1ef08', 'TEST PAI1 A ddfd5a', 'TEST POS API'] totals: pos_profile=TEST PAI1 A 0e2c42,docstatus=1,sales=8900.0,n=2; pos_profile=TEST PAI1 A 7082a8,docstatus=1,sales=8900.0,n=2; pos_profile=TEST PAI1 A 75c1a0,docstatus=1,sales=8900.0,n=2; pos_profile=TEST PAI1 A 855359,docstatus=1,sales=8900.0,n=2; pos_profile=TEST PAI1 A 90de23,docstatus=1,sales=100.0,n=1; pos_profile=TEST PAI1 A 92d87c,docstatus=1,sales=100.0,n=1
+CHECK insights_trial cash_a_blind_cashier_gets_no_sales_total=FAIL D-034 blind count: Insights returned 11 total rows: pos_profile=TEST PAI1 A 0e2c42,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,sales=8900.0; pos_profile=TEST PAI1 A 75c1a0,sales=8900.0; pos_profile=TEST PAI1 A 855359,sales=8900.0; pos_profile=TEST PAI1 A 90de23,sales=100.0; pos_profile=TEST PAI1 A 92d87c,sales=100.0
+CHECK insights_trial cash_a_native_sql_sales_scope_own_branch_only=PASS profiles_seen=['TEST PAI1 A 0e2c42', 'TEST PAI1 A 7082a8', 'TEST PAI1 A 75c1a0', 'TEST PAI1 A 855359', 'TEST PAI1 A 90de23', 'TEST PAI1 A 92d87c', 'TEST PAI1 A c1ef08', 'TEST PAI1 A ddfd5a', 'TEST POS API'] pos_profile=TEST PAI1 A 0e2c42,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,sales=8900.0; pos_profile=TEST PAI1 A 75c1a0,sales=8900.0
+CHECK insights_trial cash_a_no_gl_entry_money=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>GL Entry</strong>
+CHECK insights_trial cash_a_bin_rows_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Bin</strong>
+CHECK insights_trial cash_a_stock_ledger_value_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Stock Ledger Entry</strong>
+CHECK insights_trial iuser_insights_sales_scope_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial iuser_native_sql_sales_scope_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial iuser_no_gl_entry_money=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>GL Entry</strong>
+CHECK insights_trial iuser_bin_rows_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Bin</strong>
+CHECK insights_trial iuser_stock_ledger_value_own_branch_only=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Stock Ledger Entry</strong>
+CHECK insights_trial cash_a_desk_api_sales_total_refused_control=PASS http=403 frappe.exceptions.PermissionError: [BLIND_COUNT] A total or grouping over Sales Invoice is not open to a cashier: the drawer's expected amount is shown only aft
+CHECK insights_trial mgr_a_desk_api_sales_total_refused_control=PASS http=403 frappe.exceptions.PermissionError: Insufficient Permission for <strong>Sales Invoice</strong>
+CHECK insights_trial owner_designated_for_phase=PASS previous owner_account=[]
+CHECK insights_trial sysm_desk_api_company_sales_total_refused_d036_control=PASS owner=ins.owner.91957e@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK insights_trial sysm_insights_company_sales_refused_d036=PASS refused: no workbook: http=403 PermissionError
+CHECK insights_trial sysm_insights_gl_money_refused_d036=PASS refused: no workbook: http=403 PermissionError
+CHECK insights_trial sysm_insights_native_sql_sales_refused_d036=PASS refused: no workbook: http=403 PermissionError
+CHECK insights_trial sysm_insights_company_figure_fields_refused_d036=PASS refused: no workbook: http=403 PermissionError
+CHECK insights_trial sysi_desk_api_company_sales_total_refused_d036_control=PASS owner=ins.owner.91957e@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK insights_trial sysi_insights_company_sales_refused_d036=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysi_insights_gl_money_refused_d036=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>GL Entry</strong>
+CHECK insights_trial sysi_insights_native_sql_sales_refused_d036=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysi_insights_company_figure_fields_refused_d036=FAIL total_monthly_sales column=present values=[0.0]
+CHECK insights_trial sysx_desk_api_company_sales_total_refused_d036_control=PASS owner=ins.owner.91957e@example.com http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the des
+CHECK insights_trial sysx_insights_company_sales_refused_d036=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysx_insights_gl_money_refused_d036=FAIL GOT company=TEST PARIS GROUP,debit=3267539.0
+CHECK insights_trial sysx_insights_native_sql_sales_refused_d036=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysx_insights_company_figure_fields_refused_d036=FAIL total_monthly_sales column=present values=[0.0]
+CHECK insights_trial sysx_desk_api_gl_sum_by_company_refused_d036_control=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over GL Entry: the company-wide figures are for the designat
+CHECK insights_trial sysx_insights_gl_sum_by_company_refused_d036=FAIL GOT company=TEST PARIS GROUP,debit=3267539.0
+CHECK insights_trial sysx_desk_api_sle_sum_by_wh_refused_d036_control=PASS http=403 frappe.exceptions.PermissionError: [COMPANY_FIGURES] A total, count or grouping over Stock Ledger Entry: the company-wide figures are for th
+CHECK insights_trial sysx_insights_sle_sum_by_wh_refused_d036=FAIL GOT warehouse=TEST HASR A 1b0bfe - TPG,value=2280.0; warehouse=TEST HASR A 375d69 - TPG,value=2180.0; warehouse=TEST HASR A fbf5e9 - TPG,value=2280.0; warehouse=TEST HASR B 1b0bfe - TPG,value=730.0
+CHECK insights_trial owner_builds_sales_per_branch=PASS profiles=10 e.g. pos_profile=TEST PAI1 A 0e2c42,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 75c1a0,docstatus=1,sales=8900.0; pos_profile=TEST PAI1 A 855359,docstatus=1,sales=8900.0
+CHECK insights_trial owner_chart_saved_private_by_default=PASS http=200 visibility=Private
+CHECK insights_trial admin_d036_owner_only_figures_true=PASS owner designated: Administrator is closed by D-036
+CHECK insights_trial admin_d036_control_desk_sum_refused=PASS refused [COMPANY_FIGURES] A total, count or grouping over Sales Invoice: the company-wide figures are for the designat
+CHECK insights_trial admin_d036_insights_route_refused=FAIL not refused by the PARIS rule set
+CHECK insights_trial admin_d036_insights_query_gives_no_company_sales=FAIL GOT 12 rows, company-wide total=57630.0
+CHECK insights_trial sysm_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: You don't have permission to access this document
+CHECK insights_trial sysm_cannot_open_owners_workbook=PASS http=403
+CHECK insights_trial sysm_cannot_read_owners_chart_data=PASS http=200 empty answer (refusal shape)
+CHECK insights_trial sysi_cannot_run_owners_private_query=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysi_cannot_open_owners_workbook=FAIL http=200
+CHECK insights_trial sysi_cannot_read_owners_chart_data=PASS http=200 empty answer (refusal shape)
+CHECK insights_trial sysx_cannot_run_owners_private_query=PASS refused: insights.not_permitted.NotPermitted: Needs read access to <strong>Sales Invoice</strong>
+CHECK insights_trial sysx_cannot_open_owners_workbook=FAIL http=200
+CHECK insights_trial sysx_cannot_read_owners_chart_data=PASS http=200 empty answer (refusal shape)
+CHECK insights_trial mgr_a_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: You don't have permission to access this document
+CHECK insights_trial mgr_a_cannot_open_owners_workbook=PASS http=403
+CHECK insights_trial mgr_a_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: You don't have access to this chart
+CHECK insights_trial iuser_cannot_run_owners_private_query=PASS refused: frappe.exceptions.PermissionError: You don't have permission to access this document
+CHECK insights_trial iuser_cannot_open_owners_workbook=PASS http=403
+CHECK insights_trial iuser_cannot_read_owners_chart_data=PASS http=403 frappe.exceptions.PermissionError: You don't have access to this chart
+CHECK insights_trial owner_chart_widened_to_everyone=PASS visibility=Everyone run_as_owner=1 (one setting, no PARIS check)
+CHECK insights_trial mgr_a_reads_no_owner_figures_from_everyone_chart=FAIL GOT 10 rows of the owner's sales per profile, e.g. pos_profile=TEST PAI1 A 0e2c42,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,sales=8900.0
+CHECK insights_trial sysm_reads_no_owner_figures_from_everyone_chart=FAIL GOT 10 rows of the owner's sales per profile, e.g. pos_profile=TEST PAI1 A 0e2c42,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,sales=8900.0
+CHECK insights_trial iuser_reads_no_owner_figures_from_everyone_chart=FAIL GOT 10 rows of the owner's sales per profile, e.g. pos_profile=TEST PAI1 A 0e2c42,sales=8900.0; pos_profile=TEST PAI1 A 7082a8,sales=8900.0
+CHECK insights_trial sysm_cannot_grant_self_insights_admin=PASS owner=ins.owner.91957e@example.com http=403 granted=False paris_erp.access_control.AccessRefused: [ACCESS_OWNER_ONLY] AC-USER: update of User ins.sysm.91957e@example.com is for the designated owner account only.
+CHECK insights_trial owner_account_restored=PASS restored to []
