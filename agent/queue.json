@@ -2410,6 +2410,54 @@
    "phase": 1,
    "ci": [],
    "task": "D-132 (option A): the cashier opens his shift without the Sales Manager role (OPS-1 open point 5). A PARIS whitelisted method open_shift(pos_profile, opening_cash) checks: the caller is a cashier of the branch of that POS profile (existing branch/role rules), no other open shift for him or (if one shift per profile) for the profile, amounts valid; then inserts and submits the POS Opening Entry with ignore_permissions under the writing guard, logged; the cashier screen calls it. Closing keeps its existing path. Tests first: a cashier of branch A cannot open on B's profile, cannot open twice, has no Sales Manager role and cannot use any Sales Manager power (positive control: the owner/branch manager paths unchanged). Independent review by Claude."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "MIG-1",
+   "branch": "paris-integ-mig1",
+   "task": "D-133 (1): moving data from Sahl into PARIS ERP. Plan in plain Arabic (docs/MIG1_sahl_to_paris.md): what to export from Sahl (items with codes kept as text, sizes/colours, prices, customers and suppliers with balances, opening stock per branch), mapping to ERPNext (Item templates/variants, seasons D-079, price lists, opening invoices/balances, stock reconciliation), the rules of 2 Dec (never clean/change the original data, keep returns and negative balances, mark drafts/cancelled apart, infer nothing); import scripts that run on a COPY with fake Sahl-like files and reconcile totals (stock pieces and value, receivables, payables) with a report of every difference; what Michael must export and how (steps from his phone/accountant). No real data loaded without his approval. Independent review by Claude."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "HELP-1",
+   "branch": "paris-integ-help1",
+   "task": "D-133 (2): a short Arabic help on every PARIS screen and menu (cashier, owner home, approvals, Ask PARIS, stocktake, exchange, transfers, purchase suggestions, reports, settings): 2-4 plain Egyptian Arabic lines (what this screen is for, the main steps, one warning) behind a small (؟) button, plus a one-line hint on key fields; no external links; works offline on the cashier screen; text kept in one file per screen so it is easy to edit. Tests: every PARIS page has its help; RTL; no data shown in help."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "MON-1",
+   "branch": "paris-integ-mon1",
+   "task": "D-133 (3): watching the program + staying current. (a) Health checks every few minutes on the server (site up, response time, queue/scheduler running, disk/RAM, database replica lag, backup and binlog shipping age, failed jobs, error rate) -> owner alert (in-app + queued WhatsApp) when something stops/slows; a daily health line in the morning summary; a status page for the owner. (b) Update routine: a monthly scheduled check of new ERPNext/Frappe/HRMS v16 tags (and security releases at once), automatic test on the lab with the full regression, a plain-Arabic report of what changed and the result, and the update applied to production only with Michael's approval (D-071 lanes). (c) A monthly 'what is new' note: new ERPNext features or free add-ons worth adopting. Tests with simulated failures. Paper + code; nothing on a real server yet."
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "pending",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "MFG-1",
+   "branch": "paris-integ-mfg1",
+   "task": "D-133 (4): BELLA manufacturing and payroll on ERPNext Manufacturing + Frappe HR (install/check HRMS in the test stack): study first in plain Arabic (what ERPNext already does: BOM, work orders, job cards, raw materials, cost per piece; Salary Structure, piece-rate via Salary Component/additional salary, sales commission) vs BELLA's rules (salespeople fixed + commission on own sales by % or per piece; production workers per piece or monthly; BELLA sells internally to group activities and externally) and what PARIS must add; activity separation (D-? multi-activity) proven by tests. Then build after Michael's go. Starts after MIG-1/HELP-1/MON-1."
   }
  ],
  "paused": "API credit used up on 13 Dec 16:07 UTC (Credit balance is too low). Resume when Michael's monthly API credit renews or he adds credit; remove this key to resume."
