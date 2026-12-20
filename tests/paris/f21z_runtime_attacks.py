@@ -38,6 +38,12 @@ def run():
     out("season", json.dumps(frappe.db.get_value("PARIS Season", season, ["start_date", "end_date"], as_dict=True) if season else None, default=str))
     out("today", str(AP._today()))
     out("open_shifts", str(frappe.db.count("POS Opening Entry", {"docstatus": 1, "status": "Open"})))
+    out("pos_invoice_type", str(frappe.db.get_single_value("POS Settings", "invoice_type")))
+    out("plan_daily", json.dumps({k: [x["item_code"] for x in v] for k, v in AP.L.draft_plan(lines, "daily").items()})[:1200])
+    out("open_paris_drafts", json.dumps(AP.open_drafts())[:800])
+    out("gift_card_mode", json.dumps(frappe.db.get_value("Mode of Payment", "Gift Card", ["type", "enabled"], as_dict=True), default=str))
+    real_lines, _n = AP.compute(AP.settings())
+    out("m1_line_real_settings", json.dumps([x for x in real_lines if x["item_code"] == code], default=str)[:900])
     out("all_at_point", json.dumps([(x["item_code"], x["supplier"]) for x in lines if x["suggested"] > 0 and x["at_reorder_point"]])[:1500])
 
 
