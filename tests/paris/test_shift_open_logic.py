@@ -88,3 +88,41 @@ def test_SO14_error_message_carries_the_code():
     with pytest.raises(L.OpeningError) as e:
         rows(-3)
     assert str(e.value).startswith("[BAD_PAYLOAD]")
+
+
+# ---------------------------------------------------------------- the rows of a document a branch user saves himself (regression fix)
+def drows(rows, modes=MODES):
+    return L.document_rows(rows, modes)
+
+
+def dcode(rows, modes=MODES):
+    return code(lambda: L.document_rows(rows, modes))
+
+
+def test_SO_D1_document_rows_as_the_old_suites_send_them():
+    assert drows([{"mode_of_payment": "Cash", "opening_amount": 500}, {"mode_of_payment": "TEST Card", "opening_amount": 0}]) == {"Cash": 500.0, "TEST Card": 0.0}
+    assert drows([{"mode_of_payment": "Cash", "opening_amount": 0}]) == {"Cash": 0.0}
+    assert drows([{"mode_of_payment": "Cash", "opening_amount": None}]) == {"Cash": 0.0}
+    assert drows([]) == {} and drows(None) == {}
+
+
+def test_SO_D2_document_rows_refused():
+    assert dcode([{"mode_of_payment": "Bitcoin", "opening_amount": 1}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": 1}, {"mode_of_payment": "Cash", "opening_amount": 2}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": -1}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": float("nan")}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": math.inf}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": "1e5"}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": 10.123}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": True}]) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": 10 ** 9}]) == "OPENING_TOO_LARGE"
+    assert dcode([{"mode_of_payment": None, "opening_amount": 1}]) == "BAD_PAYLOAD"
+    assert dcode(["Cash"]) == "BAD_PAYLOAD"
+    assert dcode({"Cash": 1}) == "BAD_PAYLOAD"
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": 1}], modes=[]) == "POS_PROFILE_NO_MODES"
+
+
+def test_SO_D3_same_ceiling_as_the_cashier_screen():
+    top = L.MAX_OPENING_PER_MODE
+    assert drows([{"mode_of_payment": "Cash", "opening_amount": top}]) == {"Cash": top}
+    assert dcode([{"mode_of_payment": "Cash", "opening_amount": top + 0.01}]) == "OPENING_TOO_LARGE"

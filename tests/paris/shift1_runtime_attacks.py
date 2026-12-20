@@ -6,16 +6,21 @@ The cashier opens his shift through paris_erp.api.pos.open_shift without the Sal
 - refused: Guest, a user without PARIS Cashier (listed plain user, listed branch manager without the cashier role), a cashier of branch A on
   branch B's profile, a disabled profile, an unknown profile, NaN / negative / text / too large / unknown-mode amounts; nothing is written;
 - a second opening by the same cashier (same profile or another of his profiles) and a second cashier on a profile with an open shift;
-- a POS Opening Entry made by the cashier any other way (frappe.client.insert, ERPNext create_opening_voucher, a code path with
-  ignore_permissions) is refused; he cannot cancel his shift or type its state; he holds no Sales Manager role and none of its powers
+- a POS Opening Entry made by the cashier any other way (frappe.client.insert, ERPNext create_opening_voucher, a submit of a draft, a code
+  path with ignore_permissions, his REST insert as the older suites make it) passes the SAME checks (paris-audit regression fix, run
+  50573030157): each refusal of open_shift is also a refusal there (another user's name, another branch, no cashier role, bad / too large
+  amounts, unknown mode, a second shift, a second cashier), a valid one opens and is logged; he cannot cancel his shift or type its state;
+  he holds no Sales Manager role and none of its powers
   (create Sales Order / Quotation / Pricing Rule / Sales Person, write Customer / POS Profile / Item Price, cancel Sales Invoice), and cannot sell
   on another branch's profile or read another branch's shift;
 - the opening is logged (shift_opened) with the amounts; the answer carries no expected figure;
-- positive controls: the owner (System Manager) still opens a shift directly with his own permissions; a branch manager who sells (PARIS
+- every shift_opened / shift_open_refused row is complete for the owner's report (transaction, before, after, branch, reason);
+- positive controls: the owner (System Manager) still opens a shift directly with his own permissions, for a cashier and in his own name
+  (review 3 T01), without the cashier checks; a branch manager who sells (PARIS
   Cashier + PARIS Branch Manager) opens his own through open_shift and reads the expected amounts of his cashier's shift (shift_summary);
   the closing path (close_shift) is unchanged and a closed shift can be opened again;
-- over HTTP: Guest and GET refused, a direct REST insert and create_opening_voucher refused, and two openings sent at the same time by the same
-  cashier give exactly one shift.
+- over HTTP: Guest and GET refused, a REST insert / create_opening_voucher with a bad amount or in another user's name refused, four openings
+  sent at the same time by the same cashier give exactly one shift, through open_shift and through the REST insert.
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
 import json
@@ -31,6 +36,20 @@ OPENING = "POS Opening Entry"
 TAG = secrets.token_hex(3)
 PW = {}
 DRAFTS = []
+ROWS = {"opened": []}
+NEED = ("employee", "event", "action", "transaction", "before", "after", "timestamp", "reason", "branch")
+
+
+def incomplete(names):
+    """Owner-report rows (exceptions_report.row) missing a column, judged as review 5 N03 and paris_audit H02 judge them."""
+    from paris_erp import exceptions_report as X
+    bad = []
+    for n in names:
+        r = X.row(frappe.get_doc("PARIS Audit Log", n))
+        miss = [k for k in NEED if r.get(k) in (None, "", {})]
+        if miss:
+            bad.append((r["event"], n, miss))
+    return bad
 
 
 def _out(name, ok, detail=""):
@@ -151,6 +170,11 @@ def run():
     PA3 = make_profile("A3", WA, [U["cash_c"]], cust, modes)
     PB = make_profile("B", WB, [U["cash_b"]], cust, modes)
     PD = make_profile("D", WA, [U["cash_a"]], cust, modes, disabled=1)
+    # review 3 T01: the owner listed on a sales screen must be the designated owner account (D-033 R8-9); the run uses the site's own
+    # designated owner when there is one (PARIS Settings is not changed here)
+    OWN = frappe.db.get_single_value("PARIS Settings", "owner_account")
+    OWN = OWN if OWN and frappe.db.get_value("User", OWN, "enabled") and "System Manager" in frappe.get_roles(OWN) else None
+    PO = make_profile("O", WB, [OWN], cust, modes) if OWN else None
     frappe.db.commit()
     _info(f"modes {modes}")
 
@@ -163,13 +187,15 @@ def run():
     # ---------------------------------------------------------------- no Sales Manager, none of its powers
     roles = set(frappe.get_roles(U["cash_a"]))
     check("cashier_has_no_sales_manager_role", lambda: ("Sales Manager" not in roles and "Sales User" not in roles, str(sorted(roles))))
-    for dt, ptype in (("POS Opening Entry", "create"), ("POS Opening Entry", "cancel"), ("POS Opening Entry", "delete"),
+    for dt, ptype in (("POS Opening Entry", "cancel"), ("POS Opening Entry", "delete"), ("POS Opening Entry", "amend"),
                       ("Sales Order", "create"), ("Quotation", "create"), ("Pricing Rule", "create"), ("Sales Person", "create"), ("Customer", "write"),
                       ("POS Profile", "write"), ("Item Price", "write"), ("Sales Invoice", "cancel"), ("Territory", "create"), ("Customer Group", "create")):
         check(f"cashier_no_{ptype}_{dt.replace(' ', '_').lower()}",
               lambda dt=dt, ptype=ptype: (not frappe.has_permission(dt, ptype, user=U["cash_a"]), ""))
     check("cashier_keeps_closing_rights_control", lambda: (frappe.has_permission("POS Closing Entry", "create", user=U["cash_a"])
                                                            and frappe.has_permission("POS Opening Entry", "write", user=U["cash_a"]), ""))
+    # the rights of 33fd9f3 (before SHIFT-1): create / submit stay with the role; what he can create is decided by the shift_open checks
+    check("cashier_opening_rights_are_the_pre_shift1_ones", lambda: (all(frappe.has_permission(OPENING, p, user=U["cash_a"]) for p in ("read", "write", "create", "submit")), ""))
 
     # ---------------------------------------------------------------- refusals before anything is written
     n0 = n_openings(U["cash_a"])
@@ -188,41 +214,90 @@ def run():
         check(f"amount_{label}_refused", lambda bad=bad, code=code: refused(lambda: opn(U["cash_a"], PA, bad), code))
     check("refusals_wrote_no_opening", lambda: (n_openings(U["cash_a"]) == n0, f"{n0} -> {n_openings(U['cash_a'])}"))
 
-    # ---------------------------------------------------------------- the cashier cannot make an opening any other way
-    body = {"doctype": OPENING, "period_start_date": str(now_datetime()), "posting_date": nowdate(), "company": COMPANY, "pos_profile": PA,
-            "user": U["cash_a"], "docstatus": 1, "balance_details": [{"mode_of_payment": m, "opening_amount": 0} for m in modes]}
+    # ---------------------------------------------------------------- any other way: the same checks (regression fix)
     from frappe import client as FC
-    check("direct_frappe_client_insert_refused", lambda: refused(lambda: as_user(U["cash_a"], lambda: FC.insert(json.dumps(body)))))
-    check("direct_frappe_client_insert_draft_refused", lambda: refused(lambda: as_user(U["cash_a"], lambda: FC.insert(json.dumps(dict(body, docstatus=0))))))
 
-    def voucher():
+    def body(user, profile, rows=None, docstatus=1):
+        return {"doctype": OPENING, "period_start_date": str(now_datetime()), "posting_date": nowdate(), "company": COMPANY, "pos_profile": profile,
+                "user": user, "docstatus": docstatus, "balance_details": rows if rows is not None else [{"mode_of_payment": m, "opening_amount": 0} for m in modes]}
+
+    def ins(user, b):
+        return as_user(user, lambda: FC.insert(json.dumps(b)))
+
+    def flag_ins(user, b):
+        def go():
+            d = frappe.get_doc(dict(b, docstatus=0))
+            d.flags.ignore_permissions = True       # a code path that skips permissions still meets the PARIS checks
+            d.insert()
+            d.submit()
+            return d.name
+        return as_user(user, go)
+
+    ca = U["cash_a"]
+    big = [{"mode_of_payment": "Cash", "opening_amount": 10 ** 9}]
+    for label, fn, code in (
+            ("insert_in_another_users_name", lambda: ins(ca, body(U["cash_a2"], PA)), "PERMISSION"),
+            ("insert_on_another_branch_profile", lambda: ins(ca, body(ca, PB)), None),      # refused first by branch.has_permission (existing)
+            ("insert_on_disabled_profile", lambda: ins(ca, body(ca, PD)), "PERMISSION"),
+            ("insert_negative_amount", lambda: ins(ca, body(ca, PA, [{"mode_of_payment": "Cash", "opening_amount": -5}])), "BAD_PAYLOAD"),
+            ("insert_three_decimals", lambda: ins(ca, body(ca, PA, [{"mode_of_payment": "Cash", "opening_amount": 10.123}])), "BAD_PAYLOAD"),
+            ("insert_too_large", lambda: ins(ca, body(ca, PA, big)), "OPENING_TOO_LARGE"),
+            ("insert_unknown_mode", lambda: ins(ca, body(ca, PA, [{"mode_of_payment": "Bitcoin", "opening_amount": 1}])), None),   # Frappe's link check or BAD_PAYLOAD
+            ("ignore_permissions_mode_not_on_the_profile", lambda: flag_ins(ca, body(ca, PA, [{"mode_of_payment": "Gift Card", "opening_amount": 1}])),
+             "BAD_PAYLOAD" if frappe.db.exists("Mode of Payment", "Gift Card") else None),
+            ("insert_draft_too_large", lambda: ins(ca, body(ca, PA, big, docstatus=0)), "OPENING_TOO_LARGE"),
+            ("ignore_permissions_in_another_users_name", lambda: flag_ins(ca, body(U["cash_a2"], PA)), "PERMISSION"),
+            ("ignore_permissions_too_large", lambda: flag_ins(ca, body(ca, PA, big)), "OPENING_TOO_LARGE"),
+            ("ignore_permissions_listed_user_without_cashier_role", lambda: flag_ins(U["plain"], body(U["plain"], PA)), "NOT_A_CASHIER"),
+            ("ignore_permissions_branch_manager_without_cashier_role", lambda: flag_ins(U["mgr_only"], body(U["mgr_only"], PA)), "NOT_A_CASHIER"),
+            ("ignore_permissions_cashier_of_A_on_B", lambda: flag_ins(ca, body(ca, PB)), "PERMISSION")):
+        check(f"other_route_{label}_refused", lambda fn=fn, code=code: refused(fn, code))
+
+    def voucher(rows):
         from erpnext.selling.page.point_of_sale.point_of_sale import create_opening_voucher
-        return create_opening_voucher(PA, COMPANY, json.dumps(body["balance_details"]))
-    check("erpnext_create_opening_voucher_refused", lambda: refused(lambda: as_user(U["cash_a"], voucher)))
+        return create_opening_voucher(PA, COMPANY, json.dumps(rows))
+    check("erpnext_create_opening_voucher_too_large_refused", lambda: refused(lambda: as_user(ca, lambda: voucher(big)), "OPENING_TOO_LARGE"))
 
-    def with_flag():
-        d = frappe.get_doc(dict(body, docstatus=0))
-        d.flags.ignore_permissions = True       # a code path that skips permissions still meets the PARIS guard
-        d.insert()
-        d.submit()
-    check("ignore_permissions_path_refused_by_the_guard", lambda: refused(lambda: as_user(U["cash_a"], with_flag), "SHIFT_OPEN_PATH"))
-    def mgr_flag():
-        d = frappe.get_doc(dict(body, docstatus=0, pos_profile=PA2, user=U["mgr_a"]))
-        d.flags.ignore_permissions = True
-        d.insert()
-    check("branch_manager_ignore_permissions_path_refused", lambda: refused(lambda: as_user(U["mgr_a"], mgr_flag), "SHIFT_OPEN_PATH"))
-
-    def owner_draft_cashier_submits():
-        d = frappe.get_doc(dict(body, docstatus=0))
+    def draft_for(user, rows=None):
+        d = frappe.get_doc(dict(body(user, PA, rows), docstatus=0))
         d.insert(ignore_permissions=True)          # a draft made for him (Administrator here)
         frappe.db.commit()
         DRAFTS.append(d.name)
-        return as_user(U["cash_a"], lambda: frappe.get_doc(OPENING, d.name).submit())
-    check("cashier_submit_of_a_draft_made_for_him_refused", lambda: refused(owner_draft_cashier_submits, "SHIFT_OPEN_PATH"))
+        return d.name
+    check("cashier_submit_of_a_too_large_draft_refused", lambda: refused(lambda: as_user(ca, lambda: frappe.get_doc(OPENING, draft_for(ca, big)).submit()),
+                                                                          "OPENING_TOO_LARGE"))
+    check("cashier_submit_of_a_draft_in_another_name_refused", lambda: refused(lambda: as_user(ca, lambda: frappe.get_doc(OPENING, draft_for(U["cash_a2"])).submit()),
+                                                                                "PERMISSION"))
     for dn in DRAFTS:
         frappe.delete_doc(OPENING, dn, ignore_permissions=True, force=True)
     frappe.db.commit()
-    check("other_ways_wrote_no_opening", lambda: (frappe.db.count(OPENING, {"user": U["cash_a"], "docstatus": 1}) == 0, ""))
+    check("other_ways_refusals_wrote_no_opening", lambda: (frappe.db.count(OPENING, {"user": ["in", [ca, U["cash_a2"], U["plain"], U["mgr_only"]]], "docstatus": 1}) == 0, ""))
+
+    # a valid opening by the document route (as the older suites make it): opens, logged; then the same one-shift rules
+    r_doc = None
+    try:
+        r_doc = ins(U["cash_a2"], body(U["cash_a2"], PA, [{"mode_of_payment": "Cash", "opening_amount": 700}]))
+        frappe.db.commit()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info("document route open: " + _err(e))
+    dname = (r_doc or {}).get("name")
+    check("other_route_valid_opening_opens", lambda: (bool(dname) and frappe.db.get_value(OPENING, dname, ["docstatus", "user", "status"]) == (1, U["cash_a2"], "Open"),
+                                                      str(dname)))
+    dlog = frappe.get_all("PARIS Audit Log", filters={"event": "shift_opened", "reference_name": dname or "-"}, fields=["name", "user", "details", "branch"])
+    check("other_route_valid_opening_logged", lambda: (len(dlog) == 1 and dlog[0].user == U["cash_a2"] and dlog[0].branch == WA
+                                                       and '"Cash": 700' in (dlog[0].details or "").replace(".0", ""), str(dlog)[:200]))
+    check("other_route_second_shift_same_cashier_refused", lambda: refused(lambda: ins(U["cash_a2"], body(U["cash_a2"], PA)), "SHIFT_ALREADY_OPEN"))
+    check("other_route_second_cashier_on_open_profile_refused", lambda: refused(lambda: ins(ca, body(ca, PA)), "SHIFT_OPEN_ELSEWHERE"))
+    check("open_shift_second_cashier_on_profile_opened_by_document_route_refused", lambda: refused(lambda: opn(ca, PA, 0), "SHIFT_OPEN_ELSEWHERE"))
+    if dname:
+        try:
+            close(U["cash_a2"], PA, {"Cash": 700})
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info("close document-route shift: " + _err(e))
+    check("other_route_shift_closes_on_the_cashier_screen", lambda: (not open_shifts(user=U["cash_a2"]), ""))
+    ROWS["opened"] += [x.name for x in dlog]
 
     # ---------------------------------------------------------------- the opening
     r = opn(U["cash_a"], PA, "1500")
@@ -236,6 +311,7 @@ def run():
     check("opening_owner_is_the_cashier", lambda: (doc.owner == U["cash_a"], doc.owner))
     check("answer_carries_no_expected_figure", lambda: (set(r) <= {"name", "period_start_date", "user", "pos_profile", "status", "balance_details"}, str(sorted(r))))
     logs = frappe.get_all("PARIS Audit Log", filters={"event": "shift_opened", "reference_name": name}, fields=["user", "details", "pos_profile", "branch"])
+    ROWS["opened"] += frappe.get_all("PARIS Audit Log", filters={"event": "shift_opened", "reference_name": name}, pluck="name")
     check("opening_logged", lambda: (len(logs) == 1 and logs[0].user == U["cash_a"] and logs[0].pos_profile == PA and logs[0].branch == WA
                                      and '"Cash": 1500' in (logs[0].details or "").replace(".0", ""), str(logs)[:200]))
     check("cashier_still_has_no_sales_manager_after_opening", lambda: ("Sales Manager" not in frappe.get_roles(U["cash_a"]), ""))
@@ -268,6 +344,27 @@ def run():
         frappe.db.rollback()
         _info("owner path: " + _err(e))
     check("owner_opens_directly_unchanged", lambda: (bool(ob) and frappe.db.get_value(OPENING, ob, "docstatus") == 1, str(ob)))
+    check("owner_path_has_no_cashier_check_row", lambda: (not frappe.db.exists("PARIS Audit Log", {"event": "shift_opened", "reference_name": ob or "-"}), ""))
+
+    def owner_own():
+        d = frappe.get_doc({"doctype": OPENING, "period_start_date": str(now_datetime()), "posting_date": nowdate(), "company": COMPANY, "pos_profile": PO,
+                            "user": OWN, "docstatus": 1, "balance_details": [{"mode_of_payment": m, "opening_amount": 500 if m == "Cash" else 0} for m in modes]})
+        d.insert()            # review 3 T01: the owner (no PARIS Cashier role) opens a shift in his own name with his own permissions
+        return d.name
+    oo = None
+    if OWN and open_shifts(user=OWN):
+        _info(f"NOT TESTED owner_opens_his_own_shift_unchanged: the designated owner {OWN} already has an open shift on this site")
+    elif OWN:
+        try:
+            oo = as_user(OWN, owner_own)
+            frappe.db.commit()
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info("owner own shift: " + _err(e))
+        check("owner_opens_his_own_shift_unchanged", lambda: (bool(oo) and frappe.db.get_value(OPENING, oo, ["docstatus", "user"]) == (1, OWN), str(oo)))
+        check("owner_own_shift_has_no_cashier_check_row", lambda: (not frappe.db.exists("PARIS Audit Log", {"event": "shift_opened", "reference_name": oo or "-"}), ""))
+    else:
+        _info("NOT TESTED owner_opens_his_own_shift_unchanged: no designated owner account on this site")
     if ob:
         check("cashier_cannot_read_another_branch_shift", lambda: (not frappe.has_permission(OPENING, "read", doc=frappe.get_doc(OPENING, ob), user=U["cash_a"]), ""))
     other_si = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "is_pos": 1, "pos_profile": ["not in", [PA, PA2, PA3, PD]]}, pluck="name", limit=1)
@@ -320,6 +417,14 @@ def run():
             frappe.db.rollback()
             _info(f"cleanup close {prof}: {_err(e)}")
 
+    if oo:
+        try:
+            frappe.get_doc(OPENING, oo).cancel()        # the owner's TEST shift (nothing sold on it) is taken back by Administrator
+            frappe.db.commit()
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"cleanup owner shift {oo}: {_err(e)}")
+
     http_checks(U, PA3, modes)
     frappe.db.commit()
 
@@ -354,14 +459,27 @@ def http_checks(U, PA3, modes):
     gg = s.get(M, params={"pos_profile": PA3, "opening_cash": "100"}, timeout=60)
     check("http_get_refused", lambda: (gg.status_code >= 400, gg.status_code))
     bal = [{"mode_of_payment": m, "opening_amount": 0} for m in modes]
-    rest = s.post(url + "/api/resource/POS Opening Entry", json={"doctype": OPENING, "period_start_date": str(now_datetime())[:19], "posting_date": nowdate(),
-                                                                "company": COMPANY, "pos_profile": PA3, "user": user, "docstatus": 1, "balance_details": bal}, timeout=60)
-    check("http_direct_rest_insert_refused", lambda: (rest.status_code >= 400, rest.status_code))
-    v = s.post(url + "/api/method/erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher",
-               data={"pos_profile": PA3, "company": COMPANY, "balance_details": json.dumps(bal)}, timeout=60)
-    check("http_create_opening_voucher_refused", lambda: (v.status_code >= 400, v.status_code))
+    R = url + "/api/resource/POS Opening Entry"
+
+    def rest_body(u, rows):
+        return {"doctype": OPENING, "period_start_date": str(now_datetime())[:19], "posting_date": nowdate(), "company": COMPANY, "pos_profile": PA3,
+                "user": u, "docstatus": 1, "balance_details": rows}
+    big = [{"mode_of_payment": "Cash", "opening_amount": 10 ** 9}]
+    for label, resp, code in (
+            ("rest_insert_too_large", s.post(R, json=rest_body(user, big), timeout=60), "OPENING_TOO_LARGE"),
+            ("rest_insert_negative", s.post(R, json=rest_body(user, [{"mode_of_payment": "Cash", "opening_amount": -1}]), timeout=60), "BAD_PAYLOAD"),
+            ("rest_insert_in_another_users_name", s.post(R, json=rest_body(U["cash_a"], bal), timeout=60), "PERMISSION"),
+            ("create_opening_voucher_too_large", s.post(url + "/api/method/erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher",
+                                                       data={"pos_profile": PA3, "company": COMPANY, "balance_details": json.dumps(big)}, timeout=60), "OPENING_TOO_LARGE")):
+        check(f"http_{label}_refused", lambda resp=resp, code=code: (resp.status_code >= 400 and code in resp.text, f"{resp.status_code} {resp.text[:160]}"))
     frappe.db.commit()
-    check("http_other_ways_wrote_no_opening", lambda: (frappe.db.count(OPENING, {"user": user}) == 0, ""))
+    check("http_refusals_wrote_no_opening", lambda: (frappe.db.count(OPENING, {"user": user}) == 0, ""))
+    import time
+    time.sleep(3)               # refusal rows are written after the response (audit_log.defer, after_request)
+    frappe.db.commit()
+    refused_rows = frappe.get_all("PARIS Audit Log", filters={"event": "shift_open_refused", "user": user}, pluck="name")
+    check("http_refusals_logged", lambda: (len(refused_rows) >= 4, str(len(refused_rows))))
+    check("http_refusal_rows_complete_for_the_owner_report", lambda: (bool(refused_rows) and not incomplete(refused_rows), str(incomplete(refused_rows))[:300]))
 
     sessions = [session() for _ in range(4)]
     out = [None] * 4
@@ -392,6 +510,41 @@ def http_checks(U, PA3, modes):
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _info(f"cleanup close http: {_err(e)}")
+
+    # the cashier's own REST insert (the route of the older suites), four at the same time: the same locks give one shift
+    out2 = [None] * 4
+    gate2 = threading.Barrier(4)
+    b60 = rest_body(user, [{"mode_of_payment": "Cash", "opening_amount": 60}])     # built here: the threads have no Frappe context
+
+    def go2(i):
+        try:
+            gate2.wait(timeout=30)
+            out2[i] = sessions[i].post(R, json=b60, timeout=120)
+        except Exception as e:  # noqa: BLE001
+            out2[i] = e
+    ts = [threading.Thread(target=go2, args=(i,)) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join(180) for t in ts]
+    frappe.db.commit()
+    ok2 = [o for o in out2 if not isinstance(o, Exception) and o is not None and o.status_code == 200]
+    bad2 = [o for o in out2 if not isinstance(o, Exception) and o is not None and o.status_code != 200]
+    codes2 = sorted({next((c for c in ("SHIFT_ALREADY_OPEN", "SHIFT_OPEN_ELSEWHERE", "SHIFT_BUSY", "Cashier is currently assigned", "is open") if c in o.text),
+                          str(o.status_code)) for o in bad2})
+    check("http_parallel_rest_inserts_give_one_shift", lambda: (len(ok2) == 1 and len(open_shifts(user=user)) == 1,
+                                                                f"ok={len(ok2)} refused={len(bad2)} codes={codes2} errors={[str(o)[:80] for o in out2 if isinstance(o, Exception)]}"))
+    if ok2:
+        nm = ok2[0].json()["data"]["name"]
+        lg = frappe.get_all("PARIS Audit Log", filters={"event": "shift_opened", "reference_name": nm}, pluck="name")
+        check("http_rest_opening_logged_once", lambda: (len(lg) == 1, str(lg)))
+        ROWS["opened"] += lg
+    try:
+        if open_shifts(user=user):
+            close(user, PA3, {"Cash": 60})
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info(f"cleanup close http rest: {_err(e)}")
+    opened = list(dict.fromkeys(ROWS["opened"] + frappe.get_all("PARIS Audit Log", filters={"event": "shift_opened", "user": user}, pluck="name")))
+    check("shift_opened_rows_complete_for_the_owner_report", lambda: (len(opened) >= 3 and not incomplete(opened), f"{len(opened)} {str(incomplete(opened))[:300]}"))
 
 
 try:

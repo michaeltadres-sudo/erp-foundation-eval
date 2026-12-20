@@ -34,7 +34,6 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import ABBR, COMPANY, URL, get_doc, get_list, onhand, wh  # noqa: E402
-from shift_open_compat import post_opening  # noqa: E402  (D-072: D-132 SHIFT-1, Michael 20 Dec 2026: a cashier's shift opens through open_shift)
 from erp_api import call as _erp_call  # noqa: E402
 from erp_api import insert as _erp_insert  # noqa: E402
 from erp_setup import ensure_pos_masters  # noqa: E402
@@ -183,14 +182,6 @@ def insert_as(sess, doc):
         raise RuntimeError(f"insert {doc['doctype']} -> {r.status_code}: {r.text[:300]}")
     return r.json()["data"]
 
-def insert_opening(sess, doc):
-    """D-072: D-132 (Michael 20 Dec 2026, SHIFT-1): a cashier's shift opens through paris_erp.api.pos.open_shift (the cashier no longer
-    makes a POS Opening Entry himself); same amounts, same answer shape as insert_as."""
-    r = post_opening(sess, URL, json=doc, timeout=300)
-    if r.status_code >= 400:
-        raise RuntimeError(f"insert {doc['doctype']} -> {r.status_code}: {r.text[:300]}")
-    return r.json()["data"]
-
 
 def try_setup(label, fn):
     try:
@@ -271,7 +262,7 @@ def ensure_profile(name, warehouse, users, default_user):
 
 
 def open_shift(profile, sess, user):
-    return insert_opening(sess, {"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
+    return insert_as(sess, {"doctype": "POS Opening Entry", "period_start_date": now(), "posting_date": today, "company": COMPANY,
                             "pos_profile": profile, "user": user, "docstatus": 1,
                             "balance_details": [{"mode_of_payment": "Cash", "opening_amount": OPENING_CASH},
                                                 {"mode_of_payment": "TEST Card", "opening_amount": 0},

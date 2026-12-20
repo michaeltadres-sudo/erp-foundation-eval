@@ -15,7 +15,6 @@ import requests
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import Report  # noqa: E402
 from erp_api import COMPANY, S, URL, call, get_doc, get_list, wh  # noqa: E402
-from shift_open_compat import post_opening  # noqa: E402  (D-072: D-132 SHIFT-1, Michael 20 Dec 2026: a cashier's shift opens through open_shift)
 from owner_fixture import fixture_session as FX  # noqa: E402  (D-051 RA-11: a POS Profile fixture is the designated owner's act)
 
 R = Report("paris_review6")
@@ -109,7 +108,7 @@ def take(warehouse=W, min_qty=3):
 
 
 def open_shift(profile_name, k):
-    r = post_opening(SS[k], URL, json={
+    r = SS[k].post(f"{URL}/api/resource/POS Opening Entry", json={
         "doctype": "POS Opening Entry", "period_start_date": now(-5), "posting_date": today, "company": COMPANY, "pos_profile": profile_name, "user": U[k],
         "docstatus": 1, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}, {"mode_of_payment": "TEST Card", "opening_amount": 0},
                                             {"mode_of_payment": "Gift Card", "opening_amount": 0}]}, timeout=120)

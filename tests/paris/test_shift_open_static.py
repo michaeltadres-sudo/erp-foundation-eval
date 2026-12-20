@@ -1,9 +1,10 @@
-"""SHIFT-1 (owner decision D-132, 20 Dec 2026, option A): static checks of the cashier's narrow shift-opening path. Written before
+"""SHIFT-1 (owner decision D-132, 20 Dec 2026, option A): static checks of the cashier's narrow shift-opening checks. Written before
 the code. The cashier never gets Sales Manager; paris_erp.api.pos.open_shift opens the shift after its own checks, inserting and
-submitting the POS Opening Entry with ignore_permissions only inside the PARIS writing guard (shift_open._opening), logged; a
-POS Opening Entry made any other way by a branch-restricted user is refused by a document hook; the PARIS Cashier keeps only
-read / write / submit on POS Opening Entry, no create (write and submit: ERPNext's closing saves the submitted opening's state, and
-Frappe checks submit for that change; shift_guard derives the state, guard_opening refuses his submit of any opening outside open_shift)."""
+submitting the POS Opening Entry with ignore_permissions only inside the PARIS writing guard (shift_open._opening), logged. Fix of the
+paris-audit regressions (run 50573030157): a POS Opening Entry a branch-restricted user makes any other way (his REST insert as before
+SHIFT-1, frappe.client, create_opening_voucher, ignore_permissions code) passes the SAME checks (shift_open.check_opening, shared code)
+in document hooks, and is logged with before / after; the owner's path is unchanged; the PARIS Cashier keeps the rights it held before
+SHIFT-1 (read / write / create / submit; never cancel / delete / amend)."""
 import ast
 import os
 import re
@@ -66,7 +67,7 @@ def test_SS3_ignore_permissions_only_inside_the_writing_guard():
 
 
 def test_SS4_row_locks_and_locked_recheck():
-    fn = ast.unparse(_func(MOD, "open_for"))
+    fn = ast.unparse(_func(MOD, "check_opening"))       # shared by open_for and the document route
     src = _read(MOD)
     assert "_lock(" in fn
     lock = ast.unparse(_func(MOD, "_lock"))
@@ -76,9 +77,19 @@ def test_SS4_row_locks_and_locked_recheck():
 
 def test_SS5_logged():
     fn = ast.unparse(_func(MOD, "open_for"))
-    assert "shift_opened" in fn and "audit_log" in fn
-    guard = ast.unparse(_func(MOD, "guard_opening"))
-    assert "shift_open_refused" in guard
+    assert "_log_opened(" in fn
+    lo = ast.unparse(_func(MOD, "_log_opened"))
+    assert "shift_opened" in lo and "audit_log" in lo
+    assert "shift_open_refused" in ast.unparse(_func(MOD, "_refuse"))
+    assert "_log_opened(" in ast.unparse(_func(MOD, "log_opening"))
+
+
+def test_SS5b_every_log_row_has_before_and_after():
+    """paris-audit H02 / review 5 N03: every owner-report row carries before / after (and a refusal its transaction)."""
+    lo, rf = ast.unparse(_func(MOD, "_log_opened")), ast.unparse(_func(MOD, "_refuse"))
+    for src in (lo, rf):
+        assert "'before'" in src and "'after'" in src, src[:200]
+    assert "ref or '(new)'" in rf, "a refusal names the transaction (the opening, or (new) before it exists)"
 
 
 def _hooks_ns():
@@ -109,20 +120,31 @@ def _hooks_ns():
 
 def test_SS6_document_hook_on_pos_opening_entry():
     de = _hooks_ns()["doc_events"]["POS Opening Entry"]
-    for ev in ("before_insert", "before_submit"):
+    for ev, fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
         cur = de[ev] if isinstance(de[ev], list) else [de[ev]]
-        assert "paris_erp.shift_open.guard_opening" in cur, (ev, cur)
+        assert "paris_erp.shift_open." + fn in cur, (ev, cur)
     # the existing guards stay: the derived shift state (R9-1) and, where wired, the month lock
     assert "paris_erp.shift_guard.before_update_after_submit" in (de["before_update_after_submit"] if isinstance(de["before_update_after_submit"], list)
                                                                   else [de["before_update_after_submit"]])
 
 
-def test_SS7_guard_lets_chain_wide_users_through_and_refuses_branch_staff():
+def test_SS7_guard_lets_chain_wide_users_through_and_checks_branch_staff():
     g = ast.unparse(_func(MOD, "guard_opening"))
-    assert "is_restricted" in g and "in_opening" in g and "PermissionError" in g
+    c = ast.unparse(_func(MOD, "_checked_here"))
+    assert "_checked_here()" in g and "is_restricted" in c and "in_opening" in c
+    assert "check_opening(" in g and "doc_user=" in g and "doc_rows=" in g, "the document route runs the same checks"
+    assert "PermissionError" in ast.unparse(_func(MOD, "_doc_fail"))
 
 
-def test_SS8_cashier_has_no_create_on_opening():
+def test_SS7b_one_set_of_checks_for_both_routes():
+    co = ast.unparse(_func(MOD, "check_opening"))
+    for part in ("check_caller(", "_lock(", "_open_now(", "SHIFT_ALREADY_OPEN", "SHIFT_OPEN_ELSEWHERE", "SHIFT_BUSY", "document_rows(", "opening_rows("):
+        assert part in co, part
+    assert "check_opening(" in ast.unparse(_func(MOD, "open_for"))
+    assert "doc_user != user" in co, "a shift only in his own name"
+
+
+def test_SS8_cashier_rights_on_opening_as_before_shift1():
     tree = ast.parse(_read(INSTALL))
     perms = None
     withdrawn = None
@@ -132,13 +154,14 @@ def test_SS8_cashier_has_no_create_on_opening():
                 perms = ast.literal_eval(n.value)
             if n.targets[0].id == "WITHDRAWN_PERMS":
                 withdrawn = n.value
-    assert perms is not None and tuple(perms["POS Opening Entry"]) == ("read", "write", "submit")
+    # the rights of 33fd9f3 (before SHIFT-1): nothing wider; the checks are in the document hooks
+    assert perms is not None and tuple(perms["POS Opening Entry"]) == ("read", "write", "create", "submit")
     assert perms["POS Closing Entry"] == ("read", "write", "create", "submit"), "closing keeps its existing path"
-    assert withdrawn is not None, "the old create / submit rows of existing sites are switched off"
+    assert withdrawn is not None
     w = ast.unparse(withdrawn)
-    for p in ("create", "cancel"):
+    for p in ("cancel", "delete", "amend"):
         assert p in w
-    assert "submit" not in w, "the closing needs submit on the opening (change after submit)"
+    assert "submit" not in w and "create" not in w
     assert "ensure_withdrawn" in ast.unparse(_func(INSTALL, "ensure_role_perms"))
 
 
