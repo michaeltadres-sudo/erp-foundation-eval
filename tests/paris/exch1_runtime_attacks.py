@@ -359,6 +359,8 @@ def _run(rules):
     ri = exch(S6, [{"item_code": I2, "qty": 1}], [ln(I3)], settle="cash")
     check("cash_back_within_limit", lambda: (ri["cash_back"] == 90 and pays(ri["return_invoice"]) == {"Gift Card": -60.0, "Cash": -90.0} and card_balance(C) == 30,
                                              f"{ri} {pays(ri['return_invoice'])}"))
+    check("cash_back_ledger_and_stock", lambda: (lambda g5: (abs(g5.get(CASH, 0) + 90) < 0.01 and abs(g5.get(GC, 0)) < 0.01 and sle(ri["return_invoice"]) == {(I2, WA): 1.0}
+                                                             and sle(ri["sale_invoice"]) == {(I3, WA): -1.0}, json.dumps(g5)))(gl([ri["return_invoice"], ri["sale_invoice"]])))
     check("cash_back_logged", lambda: bool(frappe.db.exists("PARIS Audit Log", {"event": "exchange_cash_back", "reference_name": ri["return_invoice"]})))
     set_setting("exchange_cash_limit", 50)
     S7 = sell([ln(I2)], 150, cust=C)
@@ -384,15 +386,19 @@ def _run(rules):
     check("exchange_approval_is_not_a_return_approval", lambda: refused(lambda: as_user(U["cashier"], lambda: P.submit_return(json.dumps(
         {"client_uuid": str(uuid.uuid4()), "pos_profile": PA, "original_invoice": S8, "lines": [{"row": r8.name, "qty": 1}], "approval": ap8["approval"],
          "refund_mode": "Cash"})))))
-    check("approval_bound_to_its_sale", lambda: refused(lambda: exch(S6, [{"item_code": I2, "qty": 1}], [ln(I3)], settle="cash", approval=ap8["approval"])))
+    S16 = sell([ln(I2)], 150, cust=C)
+    check("approval_bound_to_its_sale", lambda: refused(lambda: exch(S16, [{"item_code": I2, "qty": 1}], [ln(I3)], settle="cash", approval=ap8["approval"]), "APPROVAL_INVALID"))
     set_setting("exchange_cash_limit", None)
     S9 = sell([ln(I2)], 120, cust=C, gift={"card_code": SC, "amount": 30})
     check("cash_back_of_a_card_paid_sale_refused", lambda: refused(lambda: exch(S9, [{"item_code": I2, "qty": 1}], [ln(I3)], settle="cash"), "EXCHANGE_CASH_NOT_CASH_SALE"))
     cl = frappe.get_doc("Customer", C)
     cl.append("credit_limits", {"company": COMPANY, "credit_limit": 5000})
+    cl.paris_credit_limit_reason = f"TEST EXCH1 credit limit for the credit-sale exchange check of run {TAG}"
     cl.save(ignore_permissions=True)
     frappe.db.commit()
     S10 = sell([ln(I2)], 0, cust=C)
+    # with a credit limit the sale path would accept an unpaid difference as credit: an exchange still refuses it (no credit on an exchange)
+    check("higher_underpaid_credit_customer_refused", lambda: refused(lambda: exch(S16, [{"item_code": I2, "qty": 1}], [ln(I2), ln(I3)], pay=20), "EXCHANGE_UNPAID"))
     check("lower_on_a_credit_sale_refused", lambda: refused(lambda: exch(S10, [{"item_code": I2, "qty": 1}], [ln(I3)]), "EXCHANGE_LOWER_NOT_ALLOWED"))
 
     # ---------------------------------------------------------------- O: D-097 the owner's per-person rule
@@ -459,14 +465,56 @@ def _run(rules):
     check("forged_gift_card_in_payload_ignored", lambda: (pays(r14["sale_invoice"]) == {"Gift Card": 150.0, "Cash": 60.0} and card_balance(C) == bal14,
                                                           f"{pays(r14['sale_invoice'])} {card_balance(C)} {bal14}"))
 
+    # ---------------------------------------------------------------- two devices at the SAME moment over HTTP (row lock), and one batch sent twice at once
+    base_url = _find_base()
+    if not base_url:
+        _out("http_concurrency", False, "no HTTP route to the site from the console")
+    else:
+        import threading
+        set_setting("exchange_offline_limit", 50)
+
+        def race(entries):
+            sessions = [_web(base_url, U["cashier"]) for _ in entries]
+            gate, out = threading.Barrier(len(entries)), [None] * len(entries)
+
+            def go(i):
+                gate.wait()
+                r = sessions[i].post(base_url + "/api/method/paris_erp.api.pos.sync_offline", data={"batch": json.dumps([entries[i]])}, timeout=180)
+                try:
+                    out[i] = (r.json().get("message") or {}).get("results", [{}])[0]
+                except Exception:  # noqa: BLE001
+                    out[i] = {"status": f"http {r.status_code}", "text": r.text[:200]}
+            ts = [threading.Thread(target=go, args=(i,)) for i in range(len(entries))]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+            frappe.db.commit()
+            return out
+        S17 = sell([ln(I2)], 150, cust=C)
+        got = race([offline_entry(S17, [{"item_code": I2, "qty": 1}], [ln(I2)]), offline_entry(S17, [{"item_code": I2, "qty": 1}], [ln(I2)])])
+        st = sorted(x.get("status") for x in got)
+        check("http_two_devices_same_piece_at_once", lambda: (len(returns_of(S17)) == 1 and st.count("created") == 1 and any(x in st for x in ("review", "retry")),
+                                                              str([(x.get("status"), x.get("code")) for x in got])))
+        S18 = sell([ln(I2)], 150, cust=C)
+        same = offline_entry(S18, [{"item_code": I2, "qty": 1}], [ln(I2)])
+        got2 = race([same, same])
+        st2 = sorted(x.get("status") for x in got2)
+        check("http_same_exchange_twice_at_once", lambda: (len(returns_of(S18)) == 1 and st2.count("created") == 1 and all(x in ("created", "duplicate", "retry") for x in st2)
+                                                           and frappe.db.count("Sales Invoice", {"paris_client_uuid": ["like", same["client_uuid"] + "%"], "docstatus": 1}) == 2,
+                                                           str([(x.get("status"), x.get("code"), x.get("invoice"), x.get("return_invoice"), (x.get("exchange") or {}).get("status")) for x in got2])))
+        set_setting("exchange_offline_limit", None)
+
     # ---------------------------------------------------------------- the branch manager's review list and the owner's exceptions
     rep = as_user(U["mgr_a"], lambda: get_daily_report(nowdate(), WA))
     codes = [a["code"] for b in rep["branches"] for a in b["alerts"]]
     check("branch_manager_daily_report_shows_flagged", lambda: ("EVENT_exchange_sync_flagged" in codes, str(codes)[:200]))
     mine = as_user(U["mgr_a"], lambda: frappe.get_list("PARIS Sync Issue", filters={"client_uuid": E2["client_uuid"]}, pluck="name"))
     check("branch_manager_sees_the_issue", lambda: (mine == [i2], str(mine)))
-    ex_rows = [r for r in XR.collect(nowdate()) if r.get("event") == "exchange_sync_flagged"]
-    check("owner_exceptions_show_flagged", lambda: (len(ex_rows) >= 6, str(len(ex_rows))))
+    # the owner's exceptions of the day, which also hold today's permission_rule row ("after" is the decision text): EXCH-1 found that such a
+    # row made the whole report fail (AttributeError); fixed in exceptions_report._after_amount
+    check("owner_exceptions_show_flagged", lambda: (lambda rows_: (len(rows_) >= 6, str(len(rows_))))(
+        [r for r in XR.collect(nowdate()) if r.get("event") == "exchange_sync_flagged"]))
+    check("owner_exceptions_survive_a_permission_rule_row", lambda: (lambda rows_: (bool(rows_) and rows_[0]["amount"] is None, str(rows_[:1])[:160]))(
+        [r for r in XR.collect(nowdate()) if r.get("event") == "permission_rule" and r.get("reference_name") == rn]))
 
     # ---------------------------------------------------------------- the cashier stays blind and gains nothing
     def gift_list():
@@ -477,6 +525,27 @@ def _run(rules):
     check("bootstrap_exchange_info", lambda: (boot["profile"]["exchange"] == {"window_days": 14, "offline_limit": 5, "settles": ["store_credit", "cash"]},
                                               json.dumps(boot["profile"]["exchange"])))
     _info(f"sales {S1} {S2} {S11}; exchanges {ra['sale_invoice']} {rh['sale_invoice']}; started {T0}")
+
+
+def _find_base():
+    import requests
+    hdr = {"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site}
+    for b in ("http://127.0.0.1:8000", "http://backend:8000", "http://frontend:8080", "http://localhost:8080"):
+        try:
+            r = requests.get(b + "/api/method/ping", headers=hdr, timeout=15)
+            if r.status_code == 200 and "pong" in r.text:
+                return b
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _web(base, user):
+    import requests
+    s = requests.Session()
+    s.headers.update({"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site, "Accept": "application/json"})
+    s.post(base + "/api/method/login", data={"usr": user, "pwd": PASSWORDS[user]}, timeout=60)
+    return s
 
 
 def _list_or_refused(fn):
