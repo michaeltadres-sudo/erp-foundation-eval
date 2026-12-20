@@ -1,0 +1,50 @@
+# HELP-1 lab checks, 2026-12-20T20:59Z, local lab site frontend (ERPNext 16.60.0 / Frappe 16.60.2)
+# app: lab files (base 33fd9f3 + other tasks' changes) with only HELP-1's diff 91103ab..0f3de67 applied on top, in all six containers; hooks.py: HELP-1 block appended, nothing else touched
+# run: bench --site frontend console < tests/paris/help1_runtime_attacks.py
+CHECK paris_help1 help_files_count_at_least_38=PASS 39
+CHECK paris_help1 help_files_all_valid=PASS {}
+CHECK paris_help1 page_paris_approvals_script_has_help=PASS 11267 chars
+CHECK paris_help1 page_paris_attendance_script_has_help=PASS 13942 chars
+CHECK paris_help1 page_paris_branch_rank_script_has_help=PASS 10512 chars
+CHECK paris_help1 page_paris_campaigns_script_has_help=PASS 16699 chars
+CHECK paris_help1 page_paris_cash_handover_script_has_help=PASS 16651 chars
+CHECK paris_help1 page_paris_daily_report_script_has_help=PASS 13018 chars
+CHECK paris_help1 page_paris_damaged_script_has_help=PASS 13873 chars
+CHECK paris_help1 page_paris_home_script_has_help=PASS 10980 chars
+CHECK paris_help1 page_paris_month_close_script_has_help=PASS 12651 chars
+CHECK paris_help1 page_paris_morning_summary_script_has_help=PASS 9796 chars
+CHECK paris_help1 page_paris_pos_script_has_help=PASS 128645 chars exchange+helper=True
+CHECK paris_help1 form_paris_backup_settings_script_has_help=PASS 7396 chars
+CHECK paris_help1 form_paris_bank_statement_script_has_help=PASS 12086 chars
+CHECK paris_help1 form_paris_branch_expense_script_has_help=PASS 8624 chars
+CHECK paris_help1 form_paris_campaign_script_has_help=PASS 7268 chars
+CHECK paris_help1 form_paris_cheque_script_has_help=PASS 7505 chars
+CHECK paris_help1 form_paris_cod_settlement_script_has_help=PASS 8046 chars
+CHECK paris_help1 form_paris_deposit_script_has_help=PASS 10018 chars
+CHECK paris_help1 form_paris_employee_advance_script_has_help=PASS 7515 chars
+CHECK paris_help1 form_paris_obligation_script_has_help=PASS 9766 chars
+CHECK paris_help1 form_paris_online_order_script_has_help=PASS 9618 chars
+CHECK paris_help1 form_paris_reconciliation_script_has_help=PASS 9777 chars
+CHECK paris_help1 form_paris_settings_script_has_help=PASS 7515 chars
+CHECK paris_help1 form_paris_statement_batch_script_has_help=PASS 9931 chars
+CHECK paris_help1 form_paris_stocktake_script_has_help=PASS 7551 chars
+CHECK paris_help1 form_paris_transfer_suggestion_script_has_help=PASS 7652 chars
+CHECK paris_help1 form_purchase_suggestions_script_has_help=PASS 30539 chars
+CHECK paris_help1 report_paris_monthly_branch_expenses_script_has_help=PASS get_script
+CHECK paris_help1 report_paris_overdue_receivables_script_has_help=PASS get_script
+CHECK paris_help1 report_paris_season_sell_through_script_has_help=PASS get_script
+CHECK paris_help1 report_paris_supplier_claim_script_has_help=PASS get_script
+CHECK paris_help1 hook_no_helper_asset_needed=PASS
+CHECK paris_help1 hook_doctype_js_purchase_order=PASS
+CHECK paris_help1 hook_role_screens_guard_still_last=PASS ['paris_erp.role_screens.before_request']
+INFO paris_help1 public pages rendered as Administrator (no owner designated)
+CHECK paris_help1 www_every_public_page_has_a_renderer_here=PASS []
+CHECK paris_help1 www_advances_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_ask_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_ask_ai_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_cashflow_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_obligations_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_owner_home_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 www_stocktake_renders_static_help=PASS status=200 nonce=yes
+CHECK paris_help1 http_guest_gets_no_help_page=PASS 302
+# browser: NOT TESTED in the lab (no browser can be downloaded here); the cashier step U21 runs in paris-pos-ui CI

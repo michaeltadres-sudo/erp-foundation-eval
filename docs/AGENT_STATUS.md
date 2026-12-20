@@ -2528,3 +2528,24 @@ Open questions for Michael (OPEN, not decided; listed in the runbook section 14)
 - **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
 - **Owner question (Michael, 20 Dec 2026 13:59 Cairo: "3 برضه مقترح جيد ليه لا" / "الدرايف بتاعي")**: his own Drive (OAuth) as a THIRD, extra place beside R2. Duet's view in runbook 7.1: yes as an extra place, not instead of R2 (15 GB shared with Gmail -> daily copy only, keep 7, cap about 3 GB, no 5-minute logs; consent must be in production status or the refresh token expires in 7 days; also stops if he revokes it or after 6 months unused -> late alert required; account loss takes it too; trash must be emptied; larger code task than R2). Waits for his word to queue it (lead).
 - **Owner decision (Michael, 20 Dec 2026 14:16 Cairo: "لأ كفاية Cloudflare")**: no Drive place; backups go to B2 + R2 only.
+## HELP-1 — شرح قصير بالعربي جوه كل شاشة (D-133 (2), Michael 20 Dec 2026), branch paris-integ-help1 (base paris-integ 91103ab)
+**للمالك:** كل شاشة فيها دلوقتي زرار (؟) بيفتح شرح قصير بالمصري: الشاشة بتعمل إيه، الخطوات، تنبيه واحد، وسطر لكل خانة مهمة. 39 شاشة
+(الكاشير والاستبدال، شاشتي، الرئيسية، الموافقات، اسأل باريس، الجرد، النقل بين الفروع، اقتراحات الشراء، التقارير، الإعدادات، وباقي الشاشات).
+من غير لينكات ومن غير أي رقم أو اسم من بياناتك. شرح الكاشير بيفتح والنت قاطع. كل شاشة ليها ملف نص لوحده سهل يتعدل. بيانات تجريبية بس.
+Details: docs/features/HELP1.md.
+Done (tests first c01172b / 638ea5c / 31936d0, code b210b6f / 0f3de67):
+- 39 help files `apps/paris_erp/paris_erp/help/<key>.json` (11 desk pages, exchange dialog, 7 public pages, 4 reports, 15 PARIS forms, purchase
+  suggestion drafts); text written from each screen's code and feature doc; every «label» quoted is checked to exist in that screen's code.
+- Helper `public/js/paris_help.js` (text only, RTL, no server call) and the help file reach every page / form / report script through Frappe's
+  server-side include (no /assets file: the lab serves none for a runtime install); public pages through `{{PARIS_HELP}}` +
+  `help_text.inject` (escaped `<details>`, CSP nonce). Cashier: (؟) in the header and in the exchange dialog, inside its offline page script.
+  One hook added (`doctype_js["Purchase Order"]`); role_screens.before_request still last.
+- Pure suite 2950 passed / 1 skipped (test_help1_static 167). Lab (site frontend, only HELP-1's diff applied on top of the lab files):
+  paris_help1 45/45 PASS (docs/lab/help1_checks.txt). CI: paris-pos-ui 50680026671 success (33/33 incl. new step U21: the cashier (؟) opens offline,
+  RTL, no link, no server request); paris-erp 50679148984 success; paris-features 50679147183 and paris-audit 50679150976 (see below).
+Left / for Michael and the reviewer:
+- Wording is a first draft: Michael may want words changed; each screen's file is the only place to edit.
+- Left out on purpose (logs, setup lists, documents worked from their own page) are listed in docs/features/HELP1.md.
+Not tested: the panel on a real phone; the (؟) of desk pages / forms / reports in a browser (checked on the served scripts and by running each
+rendered script in node; only the cashier ran in a browser, in CI); the purchase suggestion help on a real marked draft.
+Independent review by Claude.
