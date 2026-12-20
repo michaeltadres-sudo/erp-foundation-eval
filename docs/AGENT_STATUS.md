@@ -2289,3 +2289,9 @@ Left / open:
 - Independent review (D-093).
 - PAI-2 (AI model): not started, needs Michael's cost approval.
 Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## STORE-1 — cashier screen keeps its offline data (Michael, 20 Dec 2026 16:01 Cairo: "أيوه ضيفه"), branch paris-integ-store1 (base paris-integ)
+- Done: paris_pos.js asks the browser to keep the site's data (navigator.storage.persisted / persist) at start and every 5 minutes, reads the free space (estimate), and shows a warning box (#pp-storage-warn) when the device is low (under 200 MB free or over 90% of the browser's allowance) or when unsent sales exist and the browser did not agree to keep the data. Advice only: selling never stops. Exposed for tests: window.parisPOS.storage(), renderStorage(sim).
+- Tests: tests/paris/test_pos_storage_static.py (8, failed before the code), browser step U01c in tests/paris/pos_ui_e2e.py (new step; no existing check changed).
+- Not tested: real low space on a phone; whether a phone's Chrome grants "persist" for this site (Chrome decides by its own rules, e.g. the screen added to the home screen); Safari on iPhone.
+- Open (owner asked 20 Dec 16:03 to study it): a second copy of the unsent sales on the same device or on a second device in the shop; study in docs/OPS1_offline_copy_study.md.

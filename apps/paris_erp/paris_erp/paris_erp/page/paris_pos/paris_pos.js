@@ -634,6 +634,7 @@
   </div>
 </header>
 <div id="pp-msg" class="pp-msg pp-hidden" data-code=""></div>
+<div id="pp-storage-warn" class="pp-warnbox pp-hidden" data-reason=""></div>
 <main class="pp-main">
   <section class="pp-cartcol">
     <div class="pp-tabs" id="pp-tabs"></div>
@@ -2104,6 +2105,7 @@ ${(sum.modes || [])
 
 	// ------------------------------------------------------------------ offline queue sync
 	function renderSyncBadge() {
+		renderStorageWarn();      // STORE-1: the "not kept" warning depends on unsent sales
 		const el = document.getElementById("pp-sync");
 		if (!el) return;
 		const pending = S.queue.filter((e) => e.status === "pending").length;
@@ -2341,6 +2343,55 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 		});
 	}
 
+	// ------------------------------------------------------------------ device storage (STORE-1, Michael 20 Dec 2026)
+	// Sales made without internet wait in IndexedDB on this device until they reach the server. The screen asks the browser to keep
+	// that data (navigator.storage.persist) and warns the cashier when the device is short of space. Advice only: selling never stops.
+	const STORAGE_MIN_FREE = 200 * 1024 * 1024;     // less than 200 MB free on the device is low
+	const STORAGE_MAX_USED = 0.9;                    // or more than 90% of what the browser allows this site
+	function storageLow(st) {
+		if (!st || !st.quota) return false;
+		const free = st.quota - (st.usage || 0);
+		return free < STORAGE_MIN_FREE || (st.usage || 0) / st.quota > STORAGE_MAX_USED;
+	}
+	function renderStorageWarn(sim) {
+		const b = document.getElementById("pp-storage-warn");
+		if (!b) return;
+		const st = sim || S.storage;
+		const pending = (S.queue || []).some((e) => e.status === "pending");
+		let reason = "";
+		let text = "";
+		if (storageLow(st)) {
+			reason = "low";
+			text = "مساحة الجهاز قليلة. فضّي مساحة (صور أو تطبيقات مش محتاجها) علشان البيع اللي من غير نت ما يضيعش، وما تمسحش بيانات المتصفح.";
+		} else if (st && st.supported && st.persisted === false && pending) {
+			reason = "not_kept";
+			text = "فيه بيع لسه ما اتبعتش، والمتصفح ممكن يمسحه لو المساحة قلت. ما تمسحش بيانات المتصفح، وشغّل النت في أقرب وقت.";
+		}
+		b.dataset.reason = reason;
+		b.textContent = text;
+		b.classList.toggle("pp-hidden", !reason);
+	}
+	async function checkStorage() {
+		const st = { checked: false, supported: false, persisted: null, quota: 0, usage: 0 };
+		try {
+			const ns = navigator.storage;
+			if (ns && ns.persisted && ns.persist && ns.estimate) {
+				st.supported = true;
+				st.persisted = await ns.persisted();
+				if (!st.persisted) st.persisted = await ns.persist();
+				const e = await ns.estimate();
+				st.quota = Number(e.quota || 0);
+				st.usage = Number(e.usage || 0);
+			}
+		} catch (e) {
+			st.error = String((e && e.message) || e).slice(0, 120);
+		}
+		st.checked = true;
+		S.storage = st;
+		renderStorageWarn();
+		return st;
+	}
+
 	// ------------------------------------------------------------------ start
 	async function start(wrapper) {
 		S.site = (frappe.boot && (frappe.boot.sitename || (frappe.boot.sysdefaults && frappe.boot.sysdefaults.sitename))) || location.host;
@@ -2356,6 +2407,8 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			syncNow,
 			cacheKey: () => S.cacheKey,
 			sw: () => S.sw,
+			storage: () => S.storage,
+			renderStorage: renderStorageWarn,
 		};
 		document.addEventListener("keydown", onKeyDown, true);
 		window.addEventListener("online", () => ping());
@@ -2386,6 +2439,8 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			S.root.dataset.ready = "1";
 			if (!S.sw) registerSW();
 			setInterval(ping, 20000);
+			checkStorage();
+			setInterval(() => checkStorage(), 5 * 60 * 1000);
 			setInterval(() => S.queue.some((e) => e.status === "pending") && syncNow(), 20000);
 			if (S.online) syncNow();
 		} catch (e) {
