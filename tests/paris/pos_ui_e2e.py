@@ -990,8 +990,11 @@ def U21_help_opens_offline_rtl_without_a_server_call(pg):
     sent = []
 
     def on_req(r):
-        if r.url.startswith(BASE) and "ping" not in r.url:
-            sent.append(r.url.replace(BASE, "")[:120])
+        # D-072 reason (HELP-1's own new step, before any merge): run 50679152733 saw the browser fetch the desk's own font files
+        # (/assets/frappe/css/fonts/...) to draw the panel's bold title; a static file is not a server call for help, so /assets is left out.
+        path = r.url.replace(BASE, "")
+        if r.url.startswith(BASE) and "ping" not in r.url and not path.startswith("/assets/"):
+            sent.append(path[:120])
     ctx.set_offline(True)
     try:
         pg.wait_for_selector("#pp-net[data-online='0']", timeout=T)
