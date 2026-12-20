@@ -978,6 +978,49 @@ def U20_phone_size_sell_offline_sync_close(pg):
             pass
 
 
+@step
+def U21_help_opens_offline_rtl_without_a_server_call(pg):
+    """HELP-1 (D-133 (2)), a new step (no existing check changed): with the internet off, the (؟) of the cashier screen opens the screen's Arabic help
+    from the page's own offline copy: right to left, the text of help/paris_pos.json, no link, and no request to the server while it opens."""
+    want = json.loads((pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp" / "help" / "paris_pos.json").read_text(encoding="utf-8"))
+    ctx = pg.context
+    if "/desk/paris-pos" not in pg.url:
+        pg.goto(BASE + "/desk/paris-pos")
+        pg.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
+    sent = []
+
+    def on_req(r):
+        if r.url.startswith(BASE) and "ping" not in r.url:
+            sent.append(r.url.replace(BASE, "")[:120])
+    ctx.set_offline(True)
+    try:
+        pg.wait_for_selector("#pp-net[data-online='0']", timeout=T)
+        pg.reload(wait_until="domcontentloaded", timeout=60000)
+        pg.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
+        pg.evaluate("() => document.querySelectorAll('#pp-root .pp-modal').forEach(m => m.remove())")
+        pg.on("request", on_req)
+        pg.click("#pp-help-btn")
+        pg.wait_for_selector("#paris-help-panel", timeout=T)
+        panel = pg.evaluate("""() => { const p = document.getElementById('paris-help-panel');
+            return {dir: p.getAttribute('dir'), lang: p.getAttribute('lang'), text: p.innerText, links: p.querySelectorAll('a').length,
+                    visible: !!(p.offsetWidth || p.offsetHeight)}; }""")
+        shot(pg, "21_help_offline")
+        page_text(pg, "U21_help_offline")
+        pg.click("#paris-help-panel .paris-help-x")
+        closed = pg.locator("#paris-help-panel").count() == 0
+        pg.remove_listener("request", on_req)
+        text = " ".join(panel["text"].split())
+        has_all = want["title"] in text and want["warning"] in text and all(" ".join(x.split()) in text for x in want["lines"])
+        R.check("U21_help_opens_offline_rtl_no_server_call", (panel["dir"], panel["lang"], panel["visible"], panel["links"], has_all, closed, sent),
+                ("rtl", "ar", True, 0, True, True, []))
+    finally:
+        ctx.set_offline(False)
+        try:
+            pg.wait_for_selector("#pp-net[data-online='1']", timeout=60000)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main():
     info(f"setup: {ensure_paris_pos(PROFILE, BRANCH, CASHIER, PW)} company {COMPANY}")
     with sync_playwright() as p:
