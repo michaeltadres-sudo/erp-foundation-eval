@@ -1,0 +1,27 @@
+# SHIFT-1 regression fix: old suites run unchanged against the lab (site frontend, 20 Dec 2026, code of this commit on top of the lab's EXCH-1 / PAI-3 / INS1 / PBT code)
+# review3_attacks.py (byte-identical to 33fd9f3):
+CHECK paris_review3 B01_closing_helpers_through_v1_and_v2_routes=PASS expected={'api_method': 'refused', 'api_v1_method': 'refused', 'api_v2_method': 'refused', 'other_branch_v2': 'none'} actual={'api
+CHECK paris_review3 B02_aggregate_of_own_shift_through_v1_resource=PASS expected={'api_resource': 'refused', 'api_v1_resource': 'refused', 'api_v2_document': 'refused'} actual={'api_resource': 'refuse
+CHECK paris_review3 B03_reports_through_v2_for_legacy_role_cashier=PASS expected={'v1': 'refused', 'v2': 'refused'} actual={'v1': 'refused', 'v2': 'refused'}
+CHECK paris_review3 S01_other_stock_routes_and_masters=PASS expected={'pc_pick_list': 'denied', 'pc_stock_reservation': 'denied', 'pc_item_price_edit': 'denied', 'pc_item_edit': 'denied', 'pc_pricing_
+CHECK paris_review3 R01_unusual_users_read_nothing=PASS expected={'guest_invoice': 'none'} actual={'guest_invoice': 'none'}
+CHECK paris_review3 R02_cashier_with_indirect_accounting_roles=PASS expected={'cashier_plus_auditor_created': 'denied', 'cashier_plus_owner_created': 'denied', 'role_profile_gives_cashier_accounts_use
+CHECK paris_review3 T01_approval_forgery_and_owner_both_sides=PASS expected={'pc_set_status': 'denied', 'm1_set_status': 'denied', 'acm_set_status': 'denied', 'own_set_status': 'denied', 'owner_patch_
+CHECK paris_review3 E01_control_changes_are_exceptions=PASS expected={'turn_off_logged': True, 'cancel_without_reason_refused_unchanged': True, 'gift_card_cancel_logged': True, 'cash_move_cancel_logge
+CHECK paris_review3 E02_digest_and_log_tamper=PASS expected={'acm_set_value': 'denied', 'acm_delete': 'denied', 'own_set_value': 'denied', 'own_delete': 'denied', 'm1_set_value': 'denied', 'm1_delete'
+CHECK paris_review3 E03_reason_quality_bypasses=PASS expected={'lorem': 'refused', 'two_letter_pairs': 'refused', 'homoglyph_test': 'refused', 'arabic_no_clear_reason': 'refused', 'zero_width_a': 'ref
+CHECK paris_review3 E04_report_day_is_cairo_day=PASS expected={'time_zone': 'Africa/Cairo', 'newest_log_in_today_report': True} actual={'time_zone': 'Africa/Cairo', 'newest_log_in_today_report': True}
+# review5_attacks.py (byte-identical to 33fd9f3):
+CHECK paris_review5 F1a_closing_helper_and_report_routes=FAIL expected={'method': 'refused', 'v1': 'refused', 'v2': 'refused', 'v2_trailing': 'refused', 'v1_get': 'refused', 'v2_doctype': 'refused', '
+CHECK paris_review5 F1b_aggregates_in_dict_syntax_and_other_shapes=PASS expected={'resource_dict': 'refused', 'v1_resource_dict': 'refused', 'v2_document_dict': 'refused', 'client_get_list_dict': 'ref
+CHECK paris_review5 F2_cashier_role_combinations=PASS expected={'rest_Auditor': 'denied', 'rest_PARIS Owner': 'denied', 'rest_Stock User': 'denied', 'v2_Auditor': 'denied', 'has_role_insert_PARIS_Owne
+CHECK paris_review5 F2b_branch_manager_plus_cashier_escalation=PASS expected={'self_approve_own_cash_out': 'denied', 'other_branch_expected': 'PERMISSION', 'other_branch_invoices_v2': 'refused', 'deci
+CHECK paris_review5 F3_each_control_change_is_a_report_row=PASS expected={'accountant_posting_off': 'denied', 'accountant_posting_off_v2_set_value': 'denied', 'posting_still_on': True, 'report_events'
+CHECK paris_review5 F4_reason_quality_after_fix=PASS expected={'ab_cd_ef_gh': 'refused', 'arabic_keyboard_mash': 'refused', 'arabic_i_dont_know_why': 'refused', 'mixed_script_test': 'refused', 'repeat
+CHECK paris_review5 F5_price_and_stock_guards=PASS expected={'pc_pricing_rule': 'denied', 'pc_promotional_scheme': 'denied', 'pc_pick_list': 'denied', 'pc_stock_entry_v2': 'denied', 'pc_item_price_put
+CHECK paris_review5 N01_normal_cash_outs_are_not_blocked=PASS expected={'Petty cash': 'created', 'Goods purchase': 'created', 'Operating expenses': 'created', 'Electricity': 'created', 'Shipping': 'cr
+CHECK paris_review5 N02_cancel_and_credit_reasons_cannot_be_bypassed=PASS expected={'desk_cancel_without_reason': 'denied', 'api_cancel_filler_reason': 'REASON_QUALITY', 'manager_cancels': 'PERMISSION
+CHECK paris_review5 N03_report_rows_are_complete=FAIL expected={'rows': True, 'incomplete_rows': []} actual={'rows': True, 'incomplete_rows': [('advance_cash_reason', ('before', 'after', 'branch'), 'f
+# N03 on the lab: every shift_opened / shift_open_refused row written after this fix was deployed is complete; the incomplete rows are older:
+N03SHIFT rows of today written by 6523e9c code before the fix: 58 incomplete; written after the fix (this run, review3, review5): 176 complete, 0 incomplete
+# The other incomplete N03 rows (advance_cash_reason ...) and F1a accountant_still_works come from the lab's other features / state (both PASS in CI run 50573030157 on 6523e9c); not caused by this change.

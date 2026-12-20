@@ -127,3 +127,8 @@ Verdict: **PASS**.
   and any report over a volume doctype closed for owner-only-figures users on run/export/prepared/attachment). Duet's audit: base set minus T01/T02/X01.
 - **OPS-1 — PASS** (cashier UI e2e 32/32 incl. phone size; report for Michael). **OPS-2 — PASS** (stocktake plan + 1500-item dry run, phone-camera
   counting). **PAI-2b — PASS** (page warning; the server also removes known customer/supplier names from the question before sending).
+
+## Addendum 20 Dec evening: SHIFT-1, EXCH-1, HOST-1 (Duet) - Claude
+- **SHIFT-1 - PASS**: open_shift checks the caller is a PARIS Cashier listed on the profile, branch of the profile is his, same company, no open shift (locking reads on user+profile), opening rows valid; insert+submit only inside the writing guard; the same check runs on every other route as doc_events; owner/accounts paths unchanged.
+- **EXCH-1 - PASS**: one exchange = return of old lines + new sale linked; value of the returned pieces -> the customer store-credit card; N>=R difference paid in, never money out (online+offline); N<R online only: credit default or cash under return rules (cash-paid original, window, four-eyes above the cash limit); original invoice row locked FOR UPDATE, already-returned checked across branches; offline queued and re-checked once at sync, failures become sync issues for review; offline limit per shift.
+- **HOST-1 - PASS** (paper runbook, nothing rented).

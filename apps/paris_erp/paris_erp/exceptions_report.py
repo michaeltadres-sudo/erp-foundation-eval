@@ -77,6 +77,10 @@ LABELS = {
     "backup_download": "A backup file was downloaded",
     "backup_restore": "A point-in-time restore was requested (B3: into a NEW site)",
     "backup_alert": "BACKUP problem (failed, late, drill failed or settings change refused)",
+    # EXCH-1 (D-130 / D-131)
+    "exchange": "Exchange at the till (return of old pieces + sale of new ones)",
+    "exchange_cash_back": "Exchange for a cheaper piece paid back in cash (D-131)",
+    "exchange_sync_flagged": "OFFLINE EXCHANGE NOT POSTED: waits for the branch manager's review (D-130)",
 }
 URGENT = ("stock_chain_grant", "backup_alert", "config_drift", "emergency_requested", "emergency_approved", "integrity_restored",
           "emergency_approver", "emergency_expired", "emergency_restored", "emergency_cancelled")
@@ -118,7 +122,14 @@ def row(log, names=None):
             "action": _action(log.event, det, log.reference_doctype), "before": det.get("before"), "after": det.get("after"),
             "reason": log.reason, "requested_by": det.get("requested_by"),
             "decision": (det.get("decision") or "").lower() or None,       # review 8 R8-6: approved / rejected
-            "amount": det.get("amount") if det.get("amount") is not None else (det.get("after") or {}).get("amount")}
+            "amount": det.get("amount") if det.get("amount") is not None else _after_amount(det)}
+
+
+def _after_amount(det):
+    """EXCH-1 finding: a row whose "after" is not a dict (a permission_rule row stores the decision there, e.g. "Block") made the whole day's
+    report fail with AttributeError; such a row simply has no amount."""
+    after = det.get("after")
+    return after.get("amount") if isinstance(after, dict) else None
 
 
 APPROVAL_EVENTS = ("cash_limit_approval", "cross_branch_approval", "return_approval")

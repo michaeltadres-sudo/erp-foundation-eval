@@ -23,6 +23,8 @@ EVENT_LABELS = {
     "cash_move_cancel": "إلغاء حركة نقدية مُرحّلة",
     "gift_card_cancel": "إلغاء بيع أو شحن كارت هدية",
     "pos_exception": "عملية بيع أو إقفال من خارج شاشة الكاشير",
+    "exchange_cash_back": "استبدال بقطعة أرخص وفرق اترد نقدي",          # EXCH-1 (D-131)
+    "exchange_sync_flagged": "استبدال بدون نت لم يُسجّل: محتاج مراجعة المدير",    # EXCH-1 (D-130)
 }
 
 

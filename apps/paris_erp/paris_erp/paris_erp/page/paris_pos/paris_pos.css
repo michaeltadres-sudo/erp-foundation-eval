@@ -223,3 +223,6 @@
 	.pp-closetable td, .pp-closetable th, .pp-rettable td, .pp-rettable th { padding: 4px; font-size: 13px; }
 	.pp-actions { flex-wrap: wrap; }
 }
+/* EXCH-1 (D-130 / D-131): the exchange dialog */
+.pp-exsum { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; font-size: 15px; }
+.pp-exsettle { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }

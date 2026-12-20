@@ -1,3 +1,45 @@
+# EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
+
+Done
+- Tests first (commit "EXCH-1 tests first"): `tests/paris/test_exchange_logic.py` (pure rules), `tests/paris/test_exchange_static.py`,
+  `tests/paris/exch1_runtime_attacks.py` (suite paris_exch1, 77 checks incl. two simultaneous HTTP syncs). No existing test changed (D-072).
+- Code: `exchange_logic.py` (pure), `exchange.py` (submit_exchange, exchange_lookup, store_credit_balance, request_exchange_cash_approval,
+  sync_one), `api/pos.py` (internal `exchange` argument of `_build_and_submit`, SC- card bound to its customer, kind "exchange" routed in
+  `_sync_one`, bootstrap `exchange` info), PARIS Settings (3 owner fields, owner-only + logged in limits.py), PARIS Sync Issue type "Exchange",
+  daily report / exceptions labels, cashier page button and dialog, offline queue entry.
+- Store credit reuses the gift card ledger (PARIS Gift Card "SC-..." per customer); no new doctype.
+- Finding fixed: the owner's daily exceptions report failed (AttributeError) on a day with a permission_rule audit row (exceptions_report._after_amount).
+- Local lab (site frontend with the lab's SHIFT-1 / PAI-3 work kept, files merged by patch): paris_exch1 77/77 PASS (docs/lab/exch1_checks.txt);
+  regression f37 207/207, f5 140/140, f28 119/119; pure 2667 passed, 1 skipped; ruff clean.
+
+- CI fix round (20 Dec, after paris-features run 50584258107 failed f22 / f29):
+  - f22 `daily_run_once_per_day`: ROOT CAUSE proven by two read-only CI probe runs (50604293897 with exch1, 50609871208 without): f17 (and f7, f8,
+    f11, f15) use "the first enabled item with a TEST RETAIL price, by item code". Without exch1 that is the F14 suite's item M1, which f17 then
+    stocks (+5 in TEST-WH-BR4), so at f22 time M1 has 8 pieces and is not at its reorder point. exch1's items (TEST-EXCH1-...) sort first, f17 took
+    one of them, M1 stayed at 1 piece = at its reorder point, and f22's daily run drafted a second order (F14's supplier). Fix in the exch1 suite
+    only: its own TEST items are disabled when its checks are done (new check `cleanup_no_exch1_item_is_the_first_priced_item`). No old test changed.
+  - f29 `c5_*` (attempt 2 only): NOT caused by EXCH-1. The scheduler's 09:00 Cairo job `approvals.scheduled` ran inside that CI run (site created
+    08:35, f29 at 09:16 Cairo) and queued the owner's reminder of the day; a fresh site always has a stale item (the previous month not closed, the
+    `month_close` source), so any run whose site exists across 09:00 Cairo fails these two checks. Attempt 1 (same code) and the probe run with exch1
+    passed them. Not fixable in EXCH-1; needs the owner's / Claude's call (CI without the scheduler, or f29 tolerant of the scheduler's reminder).
+  - Owner's report rows (review 5 N03 / audit H02): the `exchange` and `exchange_cash_back` rows had no reason when the cashier wrote no note, and
+    `exchange_sync_flagged` had no before / after. Fixed (`exchange_logic.log_reason`, `flag_states`; pure tests) and proven by two new runtime
+    checks that FAIL on the old code and pass now.
+
+Left / not tested
+- Independent review by Claude; CI runs dispatched on paris-integ-exch (see the report).
+- The two POS shifts the exch1 suite opens stay open (TEST branches only); the store-credit Mode of Payment "Gift Card" it creates when missing stays.
+- The exchange dialog of the cashier page is not browser-tested (no browser here); pos_ui_e2e has no exchange step yet.
+- Offline: the screen's estimate of the returned value is the cached list price (stricter than the server); an offline exchange with a forged
+  negative payment gets a Sync Issue but no review draft.
+- Not built: exchange of another branch's sale (refused), exchange of a credit / points sale for a cheaper piece (refused), a store-credit expiry.
+
+Proposed decisions (for Michael, "proposed", not in the register)
+- P1: exchange window 14 days and cash back without the manager's approval up to 500 EGP (owner settings, defaults only).
+- P2: a cheaper exchange gives cash only when the original sale was paid in cash only; a card / gift card sale gives store credit (or a normal return).
+- P3: a cheaper exchange of a sale with an open debt or loyalty points redeemed is refused (equal-or-higher, or a normal return).
+- P4: no exchange of another branch's sale at the till (branch isolation; the cross-branch return with approval stays).
+
 # GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
 
 Done
@@ -2421,3 +2463,68 @@ not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits 
   And: try the board's latest items in the lab on fake data under the same rules (owner's copy, permission screen obeyed, tests + review):
   frappe/webshop; Chatwoot shared inbox (is its AI reply free self-hosted?); ERPNext's own loyalty points, coupons and offers (e.g. buy 2 get
   the 3rd discounted); virtual try-on (FASHN VTON 1.5) research only, stop and ask him with the cost before anything paid.
+## SHIFT-1 — the cashier opens his shift without Sales Manager (D-132 option A, Michael 20 Dec 2026), branch paris-integ-shift (base paris-integ 33fd9f3)
+Details: docs/features/SHIFT1.md.
+Done (first build: tests 8a1c681, code 6523e9c; regression fix: tests first, then code, 20 Dec):
+- `paris_erp.api.pos.open_shift(pos_profile, opening_cash)` (POST only, no Guest): `shift_open.check_opening` (PARIS Cashier listed on the enabled
+  profile of his branch, own name, amounts <= 500,000 per mode, User + POS Profile row locks and a locking re-read of open shifts), insert + submit
+  inside the writing guard, audit row `shift_opened`. The cashier screen calls it. Closing path unchanged.
+- Every other route a branch-restricted user takes (REST insert, frappe.client, create_opening_voucher, draft submit, ignore_permissions code) passes
+  the SAME `check_opening` in the POS Opening Entry hooks (`guard_opening` before insert / submit, `log_opening` on submit). PARIS Cashier keeps the
+  rights of 33fd9f3 (read / write / create / submit; cancel / delete / amend withdrawn). Owner / accountants / Administrator unchanged.
+- Regression fix for paris-audit run 50573030157 (5 new failures): the copied-unchanged PoC / review files and the other old tests SHIFT-1 had
+  edited are back to their 33fd9f3 bytes (compat helper removed; no old test changed now); the owner's own opening (review3 T01) is his unchanged
+  path again; `shift_opened` / `shift_open_refused` rows carry before / after and the refusal its transaction (H02, N03).
+- Lab (site frontend): paris_shift1 103/103 PASS (docs/lab/shift1_checks.txt); negative control without the document-route checks 30 FAIL and 4
+  parallel REST inserts → 4 shifts (docs/lab/shift1_checks_negative_control.txt); review3_attacks.py unchanged 11/11 PASS incl. T01; review5 N03: all
+  176 shift rows written after the fix complete (docs/lab/shift1_old_suites_lab.txt). Pure suite 2697 passed / 1 skipped.
+Left / for Michael and the reviewer:
+- Ceiling of the opening amount (500,000 EGP per mode): his number if he wants another.
+- Design choice to review: other routes are checked, not refused (6523e9c refused them). Versus 33fd9f3 nothing is looser; versus 6523e9c a cashier's
+  own valid REST insert is accepted again (the old suites rely on it).
+- ERPNext's create_opening_voucher by the owner (chain-wide path) still has no PARIS lock (left unchanged as D-132 says).
+Not tested: browser e2e and the full paris-audit / paris-erp suites (CI dispatched), the owner's own shift on the lab (no designated owner there;
+review3 T01 covers it), a closed month, real devices.
+Independent review by Claude.
+## HOST-1 — hosting runbook (D-129), paper only, branch paris-integ-host1 (base paris-integ), 20 Dec 2026
+Nothing rented, no account created, nothing paid, nobody contacted. File: `docs/HOSTING_RUNBOOK.md` (plain Egyptian Arabic for Michael, exact commands for the programmer).
+Done:
+- Sections: summary; rules; glossary; layout (A = Hetzner Nuremberg primary, B = Oracle Always Free Arm standby, witness); what to rent and why; price table with
+  source + date (Hetzner CX33 EUR 8.99/month incl. IPv4, CAX21 10.99, CPX32 35.99 NBG1, CX23 5.99, all pages read "currently unavailable" on 20 Dec; Oracle A1
+  2 OCPU / 12 GB, 200 GB block, 10 TB egress, idle-reclaim rule; B2 10 GB free then USD 6.95/TB; R2 10 GB free; Drive API free, 750 GB/day); arm64 check;
+  mobile-only account steps (Hetzner, Oracle, B2, domain + Cloudflare DNS, second backup place, alert e-mail) with traps; server setup (OS, users, SSH keys,
+  ufw / iptables + cloud firewalls, Docker, native MariaDB 11.8 with `paris_replica.sh cnf`, internal TLS with `paris_replica.sh certs`, image, compose + Traefik
+  TLS, site creation, `mute_emails`); B1-B4 + B6 on the real servers with the repo's commands and settings; the drill (14 steps: kill primary, switch-over,
+  switch-back, restore to a minute into a NEW site, consistency incl. treasury, stock, invoices, files); go/no-go checklist; open questions; not tested.
+- arm64: frappe/erpnext:v16.60.0, mariadb:11.8, redis 6.2/8.6-alpine, traefik:v3.8, python:3.12-slim = arm64 in the Docker Hub manifests. The arm64 ERPNext image
+  was pulled and inspected without running: frappe 16.60.2, erpnext 16.60.0, bench python, mariadb-binlog, mariadb-dump, wkhtmltopdf, chromium-headless-shell
+  all ELF aarch64. paris_erp is pure Python (no own dependencies).
+- FOUND (pinned frappe_docker cf568a8): `compose.yaml` forces `platform: linux/amd64` on 7 services -> an arm64 override file is in the runbook (9.7).
+  Also `pull_policy: always` -> `PULL_POLICY=never` for a locally built image.
+- FOUND (B1 Drive target, not a code change here): Google's docs say "Service accounts don't have storage quota and can't own files" -> B1's service-account
+  Drive target cannot upload into a personal (gmail.com) Drive; there is also no setter / field for `drive_credentials`. And location 1 accepts only
+  Local / Google Drive, location 2 is the only S3 slot -> "two places" needs a decision and a small code task (runbook section 7 / 10.2).
+- Image recipe (FROM frappe/erpnext:v16.60.0 + paris_erp, assets symlink) built locally on amd64: apps = erpnext, frappe, paris_erp; import OK; /assets/paris_erp present.
+Left:
+- Michael's decisions (below), then rental two weeks before the Paris branch opens with a fresh price check (D-129 (4)), then the drill, then go/no-go.
+- Code task for the second backup place (R2 in slot 1, or Drive via OAuth / shared drive) with tests first and an independent review.
+Not tested:
+- No command of the runbook ran on a real server; host mode of paris_replica.sh / watchdog / systemd / SSH epoch write (already NOT TESTED in B6.5).
+- The image was not built on arm64 (no emulator here) and not run as a full site; MariaDB 11.8 apt repo on Ubuntu arm64 not confirmed.
+- bench new-site / bench backup with require_secure_transport=ON; real Drive, real B2 (delete / hidden versions); the 5-minute rsync of the sites volume to B (new).
+- Prices, "currently unavailable", "B2 without a card", "Pay As You Go is not idle-reclaimed" = to re-check (marked لازم يتراجع in the file).
+Open questions for Michael (OPEN, not decided; listed in the runbook section 14):
+1. Second backup place: Cloudflare R2 (small code change) / paid Google Workspace shared drive / code change to upload to his own Drive with OAuth?
+2. Witness: on the primary server (free; switch-over then needs him to power the primary off in the Hetzner app and say FENCED) or a small server in a third place (about EUR 6/month)?
+3. Oracle home region (permanent): Amsterdam or Frankfurt?
+4. Upgrade the Oracle account to Pay As You Go (card attached, USD 1 budget alert) to lower the idle-reclaim risk?
+5. Domain: an existing company domain or buy one (about USD 10/year)? Subdomain `erp`?
+6. Watchdog last resort (stop the database when it cannot fence): keep on?
+7. Primary: CX33 (Intel/AMD) or CAX21 (Arm, about EUR 2 more, same CPU type as the standby)?
+8. Copy the site files to the standby every 5 minutes, or restore attachments from the backups at switch-over (slower)?
+9. Alert e-mail account and recipients.
+10. Who is the programmer doing the install, and with which temporary access?
+
+- **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
+- **Owner question (Michael, 20 Dec 2026 13:59 Cairo: "3 برضه مقترح جيد ليه لا" / "الدرايف بتاعي")**: his own Drive (OAuth) as a THIRD, extra place beside R2. Duet's view in runbook 7.1: yes as an extra place, not instead of R2 (15 GB shared with Gmail -> daily copy only, keep 7, cap about 3 GB, no 5-minute logs; consent must be in production status or the refresh token expires in 7 days; also stops if he revokes it or after 6 months unused -> late alert required; account loss takes it too; trash must be emptied; larger code task than R2). Waits for his word to queue it (lead).
+- **Owner decision (Michael, 20 Dec 2026 14:16 Cairo: "لأ كفاية Cloudflare")**: no Drive place; backups go to B2 + R2 only.
