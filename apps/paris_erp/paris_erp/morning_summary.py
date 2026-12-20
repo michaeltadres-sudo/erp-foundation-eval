@@ -247,11 +247,24 @@ def _people_names():
     return frappe.get_all("Customer", pluck="customer_name", limit_page_length=0)
 
 
+def _health_line():
+    """MON-1 (D-133 (3)): the program's health line (feature detection: absent when paris_erp.health is not installed or fails)."""
+    if not _has_module("paris_erp.health"):
+        return None
+    try:
+        from paris_erp import health
+
+        return health.morning_line()
+    except Exception as exc:  # noqa: BLE001
+        frappe.log_error(title="paris_erp morning summary source", message=f"health: {type(exc).__name__}")
+        return None
+
+
 def build(today=None, cfg=None):
     today = getdate(today or clock.today())
     cfg = cfg or settings()
     f = facts(cfg["picks"], today)
-    text, used, skipped = L.build_message(str(today), cfg["picks"], f, names=_people_names())
+    text, used, skipped = L.build_message(str(today), cfg["picks"], f, names=_people_names(), health_line=_health_line())
     return {"text": text, "used": used, "skipped": skipped, "day": str(today)}
 
 

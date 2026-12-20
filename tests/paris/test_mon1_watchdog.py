@@ -209,7 +209,7 @@ def test_main_dry_run_end_to_end_with_a_local_server(tmp_path):
     th.start()
     port = srv.server_address[1]
     p = tmp_path / "w.ini"
-    p.write_text(f"[watchdog]\nname = t\nsite_url = http://127.0.0.1:{port}\nconfirm_runs = 1\ndisk_paths = {tmp_path}\nstate_file = {tmp_path}/s.json\n"
+    p.write_text(f"[watchdog]\nname = t\nsite_url = http://127.0.0.1:{port}\nconfirm_runs = 1\ndisk_paths = {tmp_path}\ndisk_warn_pct = 2\ndisk_bad_pct = 1\nram_warn_pct = 2\nram_bad_pct = 1\nstate_file = {tmp_path}/s.json\n"
                  f"outbox_file = {tmp_path}/outbox.jsonl\nstatus_file = {tmp_path}/status.json\n")
     os.chmod(p, 0o600)
     assert W.main([str(p)]) == 0

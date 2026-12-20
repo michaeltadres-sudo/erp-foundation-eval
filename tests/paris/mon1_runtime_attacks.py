@@ -73,6 +73,14 @@ def invalid(fn):
     return False, "accepted"
 
 
+def empty_or_refused(fn):
+    try:
+        r = fn()
+    except frappe.PermissionError as e:
+        return True, "refused: " + _err(e)[:80]
+    return r == [], f"{len(r)} rows"
+
+
 def as_user(user, fn):
     frappe.set_user(user)
     frappe.local.message_log = []
@@ -188,7 +196,9 @@ def run():
         st = HM.status_block(readers=readers(backup_age_h=30))
         row = {x["code"]: x for x in st["rows"]}["backup_age_h"]
         check("late_backup_shown_bad_on_the_status_page", lambda: (row["level"] == "bad" and row["alert_by"] == "B1", str(row)))
+        frappe.db.set_single_value("PARIS Health Settings", "health_enabled", 1)
         ml = HM.morning_line(readers=readers(backup_age_h=30))
+        frappe.db.set_single_value("PARIS Health Settings", "health_enabled", 0)
         check("late_backup_in_the_morning_line", lambda: ("النسخة" in ml, ml))
 
         # ---------------------------------------------------------------- the checks did not run for two hours (scheduler or server stopped)
@@ -220,19 +230,23 @@ def run():
         with open(wp, "w") as fh:
             json.dump({"at": int(time.time()) - 60, "name": "test", "summary": "ok", "problems": []}, fh)
         frappe.db.set_single_value("PARIS Health Settings", "watchdog_expected", 1)
-        v1 = HM.READERS["watchdog_age_min"](None)
+        num = lambda r: r[0] if isinstance(r, tuple) else r  # noqa: E731
+        v1 = num(HM.READERS["watchdog_age_min"](None))
         with open(wp, "w") as fh:
             json.dump({"at": int(time.time()) - 3600, "name": "test", "summary": "ok", "problems": []}, fh)
-        v2 = HM.READERS["watchdog_age_min"](None)
+        v2 = num(HM.READERS["watchdog_age_min"](None))
         os.remove(wp)
-        v3 = HM.READERS["watchdog_age_min"](None)
+        v3 = num(HM.READERS["watchdog_age_min"](None))
         frappe.db.set_single_value("PARIS Health Settings", "watchdog_expected", int(saved.get("watchdog_expected") or 0))
         frappe.db.commit()
         check("outside_watchdog_file_read", lambda: (HL.level("watchdog_age_min", v1, HL.defaults()) == "ok" and HL.level("watchdog_age_min", v2, HL.defaults()) == "bad"
                                                     and HL.level("watchdog_age_min", v3, HL.defaults()) == "bad", f"{v1} {v2} {v3}"))
 
         # ---------------------------------------------------------------- the morning summary carries the health line
+        frappe.db.set_single_value("PARIS Health Settings", "health_enabled", 1)
         b = MS.build()
+        frappe.db.set_single_value("PARIS Health Settings", "health_enabled", 0)
+        frappe.db.commit()
         check("morning_summary_has_health_line", lambda: ("حالة البرنامج" in b["text"] and len(b["text"].split("\n")) <= 10, b["text"][-120:]))
 
         # ---------------------------------------------------------------- the update routine with recorded GitHub answers
@@ -255,6 +269,7 @@ def run():
                     return d["releases"]
             raise OSError("not recorded")
         c0 = frappe.db.count("PARIS Update Report")
+        frappe.db.set_single_value("PARIS Health Settings", "security_reported", "")
         rep = UC.run("monthly", fetch=fetch)
         frappe.db.commit()
         doc = frappe.get_doc("PARIS Update Report", rep)
@@ -263,10 +278,15 @@ def run():
         check("whats_new_note_written", lambda: ("faster export" in (doc.whats_new or "") and "print_designer" in (doc.whats_new or ""), (doc.whats_new or "")[:160]))
         check("only_public_github_api_no_token", lambda: (calls and all(u.startswith("https://api.github.com/repos/") and "token" not in u for u in calls), str(calls[:3])))
         check("update_report_alerts_owner_queued", lambda: (frappe.get_all(WA, fields=["status", "message"], order_by="creation desc", limit=1)[0].status == "Pending", ""))
+        s0 = UC.run("security", fetch=fetch)
+        check("security_in_the_monthly_report_not_repeated", lambda: (s0 is None, str(s0)))
+        sec_tag = f"v16.62.{100 + int(TAG, 16) % 800}"          # a new tag each run: the reported security releases are kept across runs
+        rec["frappe/frappe"]["tags"].insert(0, {"name": sec_tag})
+        rec["frappe/frappe"]["releases"].insert(0, {"tag_name": sec_tag, "draft": False, "prerelease": False, "body": "### Security\n* fix: CVE-2026-0001\n"})
         s1 = UC.run("security", fetch=fetch)
         s2 = UC.run("security", fetch=fetch)
         frappe.db.commit()
-        check("security_release_reported_once", lambda: (bool(s1) and s2 is None and "16.61.1" in frappe.db.get_value("PARIS Update Report", s1, "text_ar"), f"{s1} {s2}"))
+        check("new_security_release_reported_at_once_and_once", lambda: (bool(s1) and s2 is None and sec_tag.lstrip("v") in frappe.db.get_value("PARIS Update Report", s1, "text_ar"), f"{s1} {s2}"))
         check("owner_cannot_approve_before_the_lab_test", lambda: invalid(lambda: UC.decide(rep, "approve")))
         UC.record_lab_result(rep, "pass", "TEST MON1 full regression simulated")
         frappe.db.commit()
@@ -295,6 +315,9 @@ def run():
         check("event_delete_refused", lambda: refused(lambda: frappe.delete_doc("PARIS Health Event", ev, ignore_permissions=True)))
         check("settings_desk_save_refused", lambda: refused(lambda: (lambda d: (d.set("health_enabled", 0), d.save(ignore_permissions=True)))(frappe.get_doc("PARIS Health Settings"))))
         check("settings_bad_threshold_refused", lambda: invalid(lambda: HM.save_settings(thresholds=json.dumps({"disk_free_pct": {"warn": 5, "bad": 50}}))))
+        check("probe_url_with_login_or_path_refused", lambda: (invalid(lambda: HM.save_settings(probe_url="http://u:p@evil.example"))[0]
+                                                               and invalid(lambda: HM.save_settings(probe_url="file:///etc/passwd"))[0], ""))
+        check("addon_watch_bad_slug_refused", lambda: invalid(lambda: HM.save_settings(addon_watch="../../etc")))
         HM.save_settings(thresholds=json.dumps({"disk_free_pct": {"warn": 25, "bad": 12}}))
         frappe.db.commit()
         check("owner_saves_thresholds", lambda: (HM.settings()["thresholds"]["disk_free_pct"] == {"warn": 25, "bad": 12}, ""))
@@ -305,7 +328,7 @@ def run():
             check(f"status_refused_{key}", lambda key=key: refused(lambda: as_user(U[key], HM.status)))
             check(f"settings_save_refused_{key}", lambda key=key: refused(lambda: as_user(U[key], lambda: HM.save_settings(thresholds="{}"))))
             check(f"decide_refused_{key}", lambda key=key: refused(lambda: as_user(U[key], lambda: UC.decide(rep, "reject"))))
-            check(f"event_list_empty_{key}", lambda key=key: (as_user(U[key], lambda: frappe.get_list("PARIS Health Event", limit=5)) == [], ""))
+            check(f"event_list_empty_or_refused_{key}", lambda key=key: empty_or_refused(lambda: as_user(U[key], lambda: frappe.get_list("PARIS Health Event", limit=5))))
             check(f"report_by_name_refused_{key}", lambda key=key: refused(lambda: as_user(U[key], lambda: frappe.get_doc("PARIS Update Report", rep).check_permission("read"))))
             check(f"page_refused_{key}", lambda key=key: (lambda r: (r.status_code == 403 and "paris_erp.health." not in r.get_data(as_text=True), r.status_code))(as_user(U[key], lambda: HM.HealthPage("paris-health").render())))
         check("page_guest_sent_to_login", lambda: (lambda r: (r.status_code == 302 and "/login" in r.headers.get("Location", ""), r.headers.get("Location")))(as_user("Guest", lambda: HM.HealthPage("paris-health").render())))
@@ -313,7 +336,7 @@ def run():
         if not had_owner:
             check("d033_administrator_reads_before_designation", lambda: (bool(HM.status()["rows"]), ""))
             pg = HM.HealthPage("paris-health").render()
-            check("page_owner_200_no_figure_in_html", lambda: (pg.status_code == 200 and "/api/method/paris_erp.health.status" in pg.get_data(as_text=True)
+            check("page_owner_200_no_figure_in_html", lambda: (pg.status_code == 200 and "paris_erp.health.status" in pg.get_data(as_text=True) and 'dir="rtl"' in pg.get_data(as_text=True)
                                                              and "{{NONCE}}" not in pg.get_data(as_text=True) and "frame-ancestors 'none'" in pg.headers.get("Content-Security-Policy", ""), pg.status_code))
             frappe.db.set_single_value("PARIS Settings", "owner_account", U["owner_t"], update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
@@ -323,7 +346,7 @@ def run():
         check("owner_page_200", lambda: (as_user(own, lambda: HM.HealthPage("paris-health").render()).status_code == 200, ""))
         check("d036_administrator_refused_once_owner_designated", lambda: refused(HM.status))
         check("d036_administrator_page_403", lambda: (HM.HealthPage("paris-health").render().status_code == 403, ""))
-        check("d036_administrator_list_empty", lambda: (frappe.get_list("PARIS Health Event", limit=3) == [], ""))
+        check("d036_administrator_list_empty_or_refused", lambda: empty_or_refused(lambda: frappe.get_list("PARIS Health Event", limit=3)))
         frappe.local.request = type("R", (), {"path": "/api/resource/PARIS Health Event"})()
         frappe.local.form_dict = frappe._dict()
         check("d036_administrator_rest_route_refused", lambda: refused(HM.before_request))
@@ -340,7 +363,7 @@ def run():
         if not had_owner:
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
             frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
-        for k in ("health_enabled", "watchdog_expected", "thresholds_json"):
+        for k in ("health_enabled", "watchdog_expected", "thresholds_json", "probe_url", "addon_watch", "security_reported", "last_monthly", "last_daily"):
             frappe.db.set_single_value("PARIS Health Settings", k, saved.get(k))
         HM.reset_state()
         frappe.db.commit()

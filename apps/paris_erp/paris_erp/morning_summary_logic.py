@@ -189,8 +189,9 @@ def assert_no_personal(text, names=()):
     return True
 
 
-def build_message(day, picks, facts, names=()):
+def build_message(day, picks, facts, names=(), health_line=None):
     """day: the morning (YYYY-MM-DD text); picks: metric ids; facts: {id: dict, or None when the feature is not installed or failed}.
+    health_line (MON-1, D-133 (3)): the program's health line (paris_erp.health.morning_line), always the last line when given.
     Returns (text, used ids, skipped ids). At most MAX_LINES lines; never a personal detail."""
     lines = [f"PARIS - ملخص صباح {day}"]
     used, skipped = [], []
@@ -205,6 +206,8 @@ def build_message(day, picks, facts, names=()):
         used.append(mid)
     if not used:
         lines.append("لا توجد أرقام متاحة من البنود المختارة.")
+    if health_line:
+        lines.append(" ".join(str(health_line).split())[:200])
     if len(lines) > MAX_LINES:
         raise ValueError(f"{len(lines)} lines: at most {MAX_LINES}")
     text = "\n".join(lines)

@@ -1,0 +1,112 @@
+# MON-1 lab run, 20 Dec 2026 (lab /home/claude/lab/erp, site frontend, frappe 16.60.2 / erpnext 16.60.0, fake data, owner not designated: Administrator per D-033; the test designates a TEST owner for the D-036 block and puts it back)
+# tests/paris/mon1_runtime_attacks.py piped into bench --site frontend console:
+CHECK paris_mon1 doctypes_installed=PASS
+INFO paris_mon1 owner=Administrator (D-033) alert_email_enabled=0
+CHECK paris_mon1 healthy_run_no_alert=PASS []
+CHECK paris_mon1 heartbeat_file_written_for_the_outside_watchdog=PASS /home/frappe/frappe-bench/sites/frontend/private/paris_health.hb
+CHECK paris_mon1 heartbeat_file_private=PASS 0o100600
+CHECK paris_mon1 scheduler_stopped_alerts_once=PASS [] [('raise', 'scheduler_age_min', 'تنبيه: المهام المجدولة (آخر مهمة اشتغلت): 2.1 ساعة (الحد 30 دقيقة)')] []
+CHECK paris_mon1 alert_is_one_whatsapp_one_notification_one_event=PASS (132, 240, 27)->(133, 241, 28)
+CHECK paris_mon1 whatsapp_only_queued_pending_owner_only=PASS Pending 1
+CHECK paris_mon1 whatsapp_text_plain_arabic=PASS PARIS - تنبيه: المهام المجدولة (آخر مهمة اشتغلت): 2.1 ساعة (الحد 30 دقيقة)
+CHECK paris_mon1 scheduler_back_one_recovery_note=PASS [] [('clear', 'scheduler_age_min', 'رجع طبيعي: المهام المجدولة (آخر مهمة اشتغلت): 1 دقيقة')] []
+CHECK paris_mon1 recovery_note_queued_pending=PASS PARIS - رجع طبيعي: المهام المجدولة (آخر مهمة اشتغلت): 1 دقيقة
+CHECK paris_mon1 slow_responses_alert=PASS [] [('raise', 'response_ms', 'تنبيه: سرعة رد البرنامج: 7.2 ثانية (الحد 4 ثانية)')]
+CHECK paris_mon1 slow_alert_text_in_seconds=PASS
+CHECK paris_mon1 low_disk_reading_alerts=PASS [] [('raise', 'disk_free_pct', 'تنبيه: المساحة الفاضية على الهارد: 4% (الحد 10%)')]
+CHECK paris_mon1 no_background_worker_alerts=PASS [] [('raise', 'workers', 'تنبيه: عمال الخلفية الشغالين: 0 (الحد 0)')]
+CHECK paris_mon1 failed_jobs_alert=PASS [] [('raise', 'failed_jobs_1h', 'تنبيه: مهام فشلت آخر ساعة: 6 (الحد 5)')]
+CHECK paris_mon1 queue_backlog_alerts=PASS [] [('raise', 'queue_wait_s', 'تنبيه: انتظار المهام في الطابور: 33 دقيقة (الحد 15 دقيقة)')]
+CHECK paris_mon1 error_rate_alerts=PASS [] [('raise', 'errors_1h', 'تنبيه: أخطاء البرنامج آخر ساعة: 400 (الحد 100)')]
+CHECK paris_mon1 late_backup_not_alerted_twice_b1_owns_it=PASS []
+CHECK paris_mon1 late_backup_shown_bad_on_the_status_page=PASS {'code': 'backup_age_h', 'label': 'عمر آخر نسخة احتياطية', 'level': 'bad', 'value': 30, 'value_text': '30 ساعة', 'warn_text': '7 ساعة', 'bad_text': '13 ساعة', 'alert_by': 'B1', 'note': ''}
+CHECK paris_mon1 late_backup_in_the_morning_line=PASS • حالة البرنامج: مشكلة دلوقتي: النسخة الاحتياطية
+CHECK paris_mon1 gap_found_after_the_fact=PASS [('gap', 'health_gap', 'تنبيه: فحص البرنامج ماشتغلش حوالي 2 ساعة (يا السيرفر يا المهام المجدولة كانت واقفة)، ورجع دلوقتي')]
+INFO paris_mon1 real readings: {"response_ms": ["unknown", null], "scheduler_age_min": ["ok", 2], "workers": ["ok", 2], "queue_wait_s": ["ok", 0], "disk_free_pct": ["warn", 11.4], "ram_free_pct": ["ok", 90.9], "replica_lag_s": ["off", null], "backup_age_h": ["off", null], "binlog_age_min": ["off", null], "failed_jobs_1h": ["warn", 2], "errors_1h": ["ok", 0], "watchdog_age_min": ["off", null]}
+CHECK paris_mon1 real_readers_answer=PASS {'response_ms': 'unknown', 'scheduler_age_min': 'ok', 'workers': 'ok', 'queue_wait_s': 'ok', 'disk_free_pct': 'warn', 'ram_free_pct': 'ok', 'replica_lag_s': 'off', 'backup_age_h': 'off', 'binlog_age_min': 'off', 'failed_jobs_1h': 'warn', 'errors_1h': 'ok', 'watchdog_age_min': 'off'}
+CHECK paris_mon1 real_failed_job_counted=PASS 2->3
+CHECK paris_mon1 outside_watchdog_file_read=PASS 1 60 99999
+CHECK paris_mon1 morning_summary_has_health_line=PASS ق اليوم: لا يوجد
+CHECK paris_mon1 new_tag_found_report_waits_for_the_lab=PASS Waiting for the lab test PARIS - تقرير التحديثات الشهري
+CHECK paris_mon1 report_mentions_security_and_owner_approval=PASS
+CHECK paris_mon1 whats_new_note_written=PASS PARIS - الجديد في ERPNext والإضافات المجانية
+CHECK paris_mon1 only_public_github_api_no_token=PASS ['https://api.github.com/repos/frappe/frappe/tags?per_page=100', 'https://api.github.com/repos/frappe/frappe/releases?per_page=30', 'https://api.github.com/repos/frappe/erpnext/tags?per_page=100']
+CHECK paris_mon1 update_report_alerts_owner_queued=PASS
+CHECK paris_mon1 security_in_the_monthly_report_not_repeated=PASS None
+CHECK paris_mon1 new_security_release_reported_at_once_and_once=PASS UPD-06552 None
+CHECK paris_mon1 owner_cannot_approve_before_the_lab_test=PASS ValidationError: [UPDATE_LANE] 'approve' is not allowed when the report is 'Waiting for the lab test'
+CHECK paris_mon1 lab_pass_waits_for_owner=PASS
+CHECK paris_mon1 owner_approval_applies_nothing=PASS
+CHECK paris_mon1 installed_versions_unchanged=PASS 16.60.2
+CHECK paris_mon1 lab_result_not_callable_by_url=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.update_check.record_lab_result</strong> is not whitelisted.</div>
+CHECK paris_mon1 lab_result_refused_in_a_request=PASS PermissionError: record_lab_result is for the bench console only
+CHECK paris_mon1 update_check_failed_fetch_reported=PASS
+CHECK paris_mon1 nothing_sent_smtp_recorder_unused=PASS 0 mail call(s), alert e-mail on=0
+CHECK paris_mon1 every_whatsapp_row_of_the_run_only_queued=PASS 13 rows, statuses ['Pending']
+CHECK paris_mon1 event_insert_by_hand_refused=PASS PermissionError: [OWNER_ONLY] A health event is written by the health job only.
+CHECK paris_mon1 report_insert_by_hand_refused=PASS PermissionError: [OWNER_ONLY] An update report is written by the update routine only.
+CHECK paris_mon1 event_delete_refused=PASS PermissionError: [OWNER_ONLY] A health event is not deleted.
+CHECK paris_mon1 settings_desk_save_refused=PASS PermissionError: [OWNER_ONLY] The health settings are changed on the owner's health page only.
+CHECK paris_mon1 settings_bad_threshold_refused=PASS ValidationError: [BAD_SETTING] disk_free_pct: the warning (5) must not be below the alarm (50)
+CHECK paris_mon1 probe_url_with_login_or_path_refused=PASS
+CHECK paris_mon1 addon_watch_bad_slug_refused=PASS ValidationError: [BAD_SETTING] add-ons: at most 10, each written owner/repo
+CHECK paris_mon1 owner_saves_thresholds=PASS
+CHECK paris_mon1 threshold_change_logged=PASS
+CHECK paris_mon1 status_refused_sysmgr=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 settings_save_refused_sysmgr=PASS PermissionError: [OWNER_ONLY] A change of the program health settings is for the owner only.
+CHECK paris_mon1 decide_refused_sysmgr=PASS PermissionError: [OWNER_ONLY] A decision on an update is for the owner only.
+CHECK paris_mon1 event_list_empty_or_refused_sysmgr=PASS 0 rows
+CHECK paris_mon1 report_by_name_refused_sysmgr=PASS PermissionError: raise_no_permission_to:674 < _handle_permission_failure:659 < check_permission:638 < <lambda>:321
+CHECK paris_mon1 page_refused_sysmgr=PASS 403
+CHECK paris_mon1 status_refused_acc=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 settings_save_refused_acc=PASS PermissionError: [OWNER_ONLY] A change of the program health settings is for the owner only.
+CHECK paris_mon1 decide_refused_acc=PASS PermissionError: [OWNER_ONLY] A decision on an update is for the owner only.
+CHECK paris_mon1 event_list_empty_or_refused_acc=PASS refused: PermissionError: Insufficient Permission for <strong>PARIS Health Event</strong>
+CHECK paris_mon1 report_by_name_refused_acc=PASS PermissionError: has_permission:650 < check_doctype_permission:933 < _handle_permission_failure:658 < check_permission:638
+CHECK paris_mon1 page_refused_acc=PASS 403
+CHECK paris_mon1 status_refused_plain=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 settings_save_refused_plain=PASS PermissionError: [OWNER_ONLY] A change of the program health settings is for the owner only.
+CHECK paris_mon1 decide_refused_plain=PASS PermissionError: [OWNER_ONLY] A decision on an update is for the owner only.
+CHECK paris_mon1 event_list_empty_or_refused_plain=PASS refused: PermissionError: Insufficient Permission for <strong>PARIS Health Event</strong>
+CHECK paris_mon1 report_by_name_refused_plain=PASS PermissionError: has_permission:650 < check_doctype_permission:933 < _handle_permission_failure:658 < check_permission:638
+CHECK paris_mon1 page_refused_plain=PASS 403
+CHECK paris_mon1 status_refused_mgr=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 settings_save_refused_mgr=PASS PermissionError: [OWNER_ONLY] A change of the program health settings is for the owner only.
+CHECK paris_mon1 decide_refused_mgr=PASS PermissionError: [OWNER_ONLY] A decision on an update is for the owner only.
+CHECK paris_mon1 event_list_empty_or_refused_mgr=PASS refused: PermissionError: Insufficient Permission for <strong>PARIS Health Event</strong>
+CHECK paris_mon1 report_by_name_refused_mgr=PASS PermissionError: has_permission:650 < check_doctype_permission:933 < _handle_permission_failure:658 < check_permission:638
+CHECK paris_mon1 page_refused_mgr=PASS 403
+CHECK paris_mon1 page_guest_sent_to_login=PASS /login?redirect-to=/paris-health
+CHECK paris_mon1 status_refused_guest=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 d033_administrator_reads_before_designation=PASS
+CHECK paris_mon1 page_owner_200_no_figure_in_html=PASS 200
+CHECK paris_mon1 owner_reads_status=PASS
+CHECK paris_mon1 owner_page_200=PASS
+CHECK paris_mon1 d036_administrator_refused_once_owner_designated=PASS PermissionError: [OWNER_ONLY] The program health page is for the owner only.
+CHECK paris_mon1 d036_administrator_page_403=PASS
+CHECK paris_mon1 d036_administrator_list_empty_or_refused=PASS 0 rows
+CHECK paris_mon1 d036_administrator_rest_route_refused=PASS PermissionError: [OWNER_ONLY] The health and update records is for the owner only.
+CHECK paris_mon1 share_refused=PASS PermissionError: [OWNER_ONLY] The health and update records are not shared.
+CHECK paris_mon1 not_callable_by_url_run=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.run</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_scheduled=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.scheduled</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_reset_state=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.reset_state</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_set_last_run=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.set_last_run</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_run_readings=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.run_readings</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_status_block=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.status_block</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_morning_line=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health.morning_line</strong> is not whitelisted.</div>
+CHECK paris_mon1 not_callable_by_url_deliver=PASS PermissionError: <p>You are not permitted to access this resource. Login to access</p><div>Function <strong>paris_erp.health._deliver</strong> is not whitelisted.</div>
+CHECK paris_mon1 status_is_get_only=PASS
+CHECK paris_mon1 save_is_post_only=PASS
+INFO paris_mon1 settings restored (health_enabled=None)
+INFO paris_mon1 end of script
+# outside watchdog (scripts/paris_health_watchdog.py) inside the backend container, dry run, the site 'down' simulated by a port nobody listens on (no container touched):
+CHECK paris_mon1 lab_watchdog_site_up_ok=PASS OK warn app_health_age_min=ok,disk_free_pct=warn,ram_free_pct=ok,response_ms=ok,site_up=ok
+CHECK paris_mon1 lab_watchdog_status_file_written=PASS {"at": 1797800106, "name": "lab-up", "summary": "warn", "problems": []}
+CHECK paris_mon1 lab_watchdog_status_file_private=PASS 
+CHECK paris_mon1 lab_watchdog_nothing_in_outbox_when_healthy=PASS 
+CHECK paris_mon1 lab_watchdog_site_down_alerted_once=PASS RAISE site_up (dry-run (not sent))
+CHECK paris_mon1 lab_watchdog_dry_run_not_sent=PASS {"at": 1797800107, "name": "lab-down", "kind": "raise", "code": "site_up", "text": "تنبيه: الموقع مش بيرد - URLError: <urlopen error [Errno 111] Connection refused>", "sent": "dry-run
+CHECK paris_mon1 lab_watchdog_recovery_once=PASS CLEAR site_up (dry-run (not sent))
+CHECK paris_mon1 lab_watchdog_app_heartbeat_old_alerted=PASS RAISE app_health_age_min (dry-run (not sent))
+CHECK paris_mon1 lab_watchdog_config_must_be_private=PASS 
+CHECK paris_mon1 lab_inapp_reads_outside_watchdog_file=PASS (0, 'lab-up: warn')

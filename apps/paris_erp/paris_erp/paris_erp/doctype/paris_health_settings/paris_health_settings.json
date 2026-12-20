@@ -1,0 +1,123 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "MON-1 (D-133 (3)): the owner's settings of the program's health watch and update routine (thresholds, the monthly update check, the watched free add-ons) and the job's own state. Owner-only; changed through paris_erp.health.save_settings only (logged); never through the desk.",
+ "field_order": [
+  "health_enabled",
+  "thresholds_json",
+  "probe_url",
+  "watchdog_expected",
+  "watchdog_status_file",
+  "update_check_enabled",
+  "update_day",
+  "update_hour",
+  "addon_watch",
+  "state_json",
+  "last_run",
+  "last_monthly",
+  "last_daily",
+  "security_reported"
+ ],
+ "fields": [
+  {
+   "fieldname": "health_enabled",
+   "fieldtype": "Check",
+   "label": "Health checks on (every 5 minutes)",
+   "default": "1"
+  },
+  {
+   "fieldname": "thresholds_json",
+   "fieldtype": "Code",
+   "label": "Thresholds (JSON: code -> warn / bad, confirm_runs, gap_minutes)",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "probe_url",
+   "fieldtype": "Data",
+   "label": "Address the health job times (empty: the site's own address)"
+  },
+  {
+   "fieldname": "watchdog_expected",
+   "fieldtype": "Check",
+   "label": "An outside watchdog is installed (alert when its status file is missing or old)",
+   "default": "0"
+  },
+  {
+   "fieldname": "watchdog_status_file",
+   "fieldtype": "Data",
+   "label": "Outside watchdog status file (empty: sites/<site>/private/paris_health_watchdog.json)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "update_check_enabled",
+   "fieldtype": "Check",
+   "label": "Monthly update check on",
+   "default": "1"
+  },
+  {
+   "fieldname": "update_day",
+   "fieldtype": "Int",
+   "label": "Monthly update check: day of month",
+   "default": "1"
+  },
+  {
+   "fieldname": "update_hour",
+   "fieldtype": "Int",
+   "label": "Monthly update check and daily security look: hour (PARIS time)",
+   "default": "4"
+  },
+  {
+   "fieldname": "addon_watch",
+   "fieldtype": "Small Text",
+   "label": "Free add-ons watched for the monthly note (owner/repo, one per line)"
+  },
+  {
+   "fieldname": "state_json",
+   "fieldtype": "Code",
+   "label": "Job state (alerts open, counters)",
+   "options": "JSON",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "last_run",
+   "fieldtype": "Float",
+   "label": "Last health run (UNIX time)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_monthly",
+   "fieldtype": "Date",
+   "label": "Last monthly update check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_daily",
+   "fieldtype": "Date",
+   "label": "Last daily security look",
+   "read_only": 1
+  },
+  {
+   "fieldname": "security_reported",
+   "fieldtype": "Small Text",
+   "label": "Security releases already reported",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-20 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Health Settings",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

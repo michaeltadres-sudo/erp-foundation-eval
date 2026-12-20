@@ -1019,3 +1019,23 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# MON-1 (D-133 (3)): watching the program and the update routine (paris_erp.health, paris_erp.update_check; docs/MON1_watch_and_update.md).
+# The health job every 5 minutes, the update check hourly (monthly on the owner's day / daily security look); the owner's page /paris-health;
+# the three doctypes are the owner's alone (Administrator once an owner is designated: before_request / after_auth, D-036); nothing is shared.
+scheduler_events.setdefault("cron", {}).setdefault("*/5 * * * *", []).append("paris_erp.health.scheduled")
+scheduler_events["cron"].setdefault("40 * * * *", []).append("paris_erp.update_check.scheduled")
+page_renderer.append("paris_erp.health.HealthPage")
+permission_query_conditions["PARIS Health Settings"] = "paris_erp.health.query_conditions"
+has_permission["PARIS Health Settings"] = "paris_erp.health.has_permission"
+permission_query_conditions["PARIS Health Event"] = "paris_erp.health.query_conditions"
+has_permission["PARIS Health Event"] = "paris_erp.health.has_permission"
+permission_query_conditions["PARIS Update Report"] = "paris_erp.health.query_conditions"
+has_permission["PARIS Update Report"] = "paris_erp.health.has_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.health.guard_share"]
+before_request.append("paris_erp.health.before_request")
+auth_hooks.append("paris_erp.health.after_auth")
+# F36 (D-089): the simple-screen refusal stays LAST in before_request.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

@@ -1,0 +1,110 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "MON-1 (D-133 (3), D-071): the monthly ERPNext / Frappe / HRMS update report, an at-once security report, and the monthly 'what is new' note. Owner-only; written by paris_erp.update_check only. Statuses follow the D-071 lanes: waiting for the lab test, then for Michael; nothing is ever applied by the application.",
+ "field_order": [
+  "kind",
+  "status",
+  "checked_at",
+  "installed",
+  "findings",
+  "text_ar",
+  "whats_new",
+  "lab_result",
+  "lab_note",
+  "decided_by",
+  "decided_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "monthly\nsecurity",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Data",
+   "label": "Status",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "label": "Checked at",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "installed",
+   "fieldtype": "Code",
+   "label": "Installed versions",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "findings",
+   "fieldtype": "Code",
+   "label": "Findings",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "text_ar",
+   "fieldtype": "Small Text",
+   "label": "Report (Arabic)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "whats_new",
+   "fieldtype": "Small Text",
+   "label": "What is new (Arabic)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lab_result",
+   "fieldtype": "Data",
+   "label": "Lab test result",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lab_note",
+   "fieldtype": "Small Text",
+   "label": "Lab test note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Data",
+   "label": "Decided by",
+   "read_only": 1
+  },
+  {
+   "fieldname": "decided_at",
+   "fieldtype": "Datetime",
+   "label": "Decided at",
+   "read_only": 1
+  }
+ ],
+ "issingle": 0,
+ "links": [],
+ "modified": "2026-12-20 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Update Report",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "format:UPD-{#####}",
+ "naming_rule": "Expression"
+}

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<meta name="robots" content="noindex">
+<meta name="csrf-token" content="{{CSRF}}">
+<title>PARIS - حالة البرنامج</title>
+<!-- MON-1 (D-133 (3)): the owner's status page. The page holds no figure; it calls paris_erp.health.status (GET), paris_erp.health.save_settings
+     and paris_erp.update_check.decide (POST) and writes every answer as text only (textContent). -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
+header{position:sticky;top:0;background:#0b3d91;color:#fff;padding:12px 14px;z-index:2}
+header h1{font-size:19px;margin:0}
+main{padding:10px;max-width:560px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h2{font-size:18px;margin:0 0 10px}
+.big{font-size:20px;font-weight:800;margin:0}
+.row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #eee;padding:9px 0;font-size:16px}
+.row .v{font-weight:800;white-space:nowrap}
+.ok{color:#1b7a3a}.warn{color:#9a6a00}.bad{color:#b3261e}.off,.unknown{color:#777}
+.sub{font-size:14px;color:#555;margin:4px 0}
+.pre{white-space:pre-wrap;font-size:15px;line-height:1.6;margin:8px 0}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:10px;border:0;padding:8px 14px;font-weight:700}
+.pri{background:#0b3d91;color:#fff}.sec{background:#fff;color:#0b3d91;border:1px solid #c9d1e3}
+input,textarea{font:inherit;border:1px solid #c9d1e3;border-radius:10px;padding:6px;width:5.5em}
+textarea{width:100%;min-height:70px}
+.th{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;border-top:1px solid #eee;padding:6px 0;font-size:15px}
+.msg{text-align:center;padding:30px 10px;color:#555}
+.err{color:#b3261e;font-weight:700}
+</style>
+</head>
+<body>
+<header><h1>حالة البرنامج</h1></header>
+<main id="main"><div class="msg">بيحمّل...</div></main>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var main = document.getElementById("main");
+  var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  var WORD = {ok: "تمام", warn: "ملاحظة", bad: "مشكلة", off: "مش مفعّل", unknown: "مقدرتش أقرا"};
+  var KIND = {raise: "تنبيه", clear: "رجع طبيعي", gap: "توقف"};
+  var BY = {B1: "النسخ الاحتياطي بيبعت تنبيهه بنفسه", B3: "سجل التعديلات بيبعت تنبيهه بنفسه", B4: "السيرفر الاحتياطي بيبعت تنبيهه بنفسه"};
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function call(method, params, post) {
+    var q = !post && params ? "?" + new URLSearchParams(params).toString() : "";
+    var opt = {method: post ? "POST" : "GET", credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}};
+    if (post) {
+      opt.headers["Content-Type"] = "application/x-www-form-urlencoded";
+      opt.headers["X-Frappe-CSRF-Token"] = token;
+      opt.body = new URLSearchParams(params).toString();
+    }
+    return fetch("/api/method/" + method + q, opt).then(function (r) {
+      if (!r.ok) { var e = new Error("http"); e.status = r.status; throw e; }
+      return r.json();
+    }).then(function (j) { return j && j.message; });
+  }
+  function card(title) {
+    var c = el("div", "card");
+    if (title) { c.appendChild(el("h2", null, title)); }
+    main.appendChild(c);
+    return c;
+  }
+  function load() {
+    call("paris_erp.health.status").then(draw, function (e) {
+      main.textContent = "";
+      main.appendChild(el("div", "err", e.status === 403 ? "مش مسموح لك تشوف الصفحة دي" : "حصلت مشكلة، جرّب تاني"));
+    });
+  }
+  function draw(d) {
+    main.textContent = "";
+    var top = card();
+    top.appendChild(el("p", "big " + d.summary, d.summary === "ok" ? "البرنامج سليم" : (d.summary === "bad" ? "فيه مشكلة دلوقتي" : "فيه ملاحظات")));
+    top.appendChild(el("p", "sub", d.last_run_min === null ? "الفحص التلقائي لسه ماشتغلش" : "آخر فحص تلقائي من " + d.last_run_min + " دقيقة (كل 5 دقايق)"));
+    (d.open || []).forEach(function (o) { top.appendChild(el("p", "bad", "تنبيه مفتوح: " + o.label)); });
+
+    var now = card("الفحوصات دلوقتي");
+    (d.rows || []).forEach(function (r) {
+      var row = el("div", "row");
+      var left = el("div");
+      left.appendChild(el("div", null, r.label));
+      if (BY[r.alert_by]) { left.appendChild(el("div", "sub", BY[r.alert_by])); }
+      if (r.note) { left.appendChild(el("div", "sub", r.note)); }
+      row.appendChild(left);
+      row.appendChild(el("span", "v " + r.level, WORD[r.level] + " - " + r.value_text));
+      now.appendChild(row);
+    });
+
+    var w = card("المراقب الخارجي");
+    if (!d.watchdog) { w.appendChild(el("p", "sub", "مفيش تقرير من المراقب الخارجي على السيرفر ده لسه.")); }
+    else {
+      w.appendChild(el("p", null, (d.watchdog.name || "") + ": آخر مرة من " + d.watchdog.age_min + " دقيقة - " + (WORD[d.watchdog.summary] || d.watchdog.summary)));
+      if ((d.watchdog.problems || []).length) { w.appendChild(el("p", "bad", "شايف مشاكل: " + d.watchdog.problems.join("، "))); }
+    }
+
+    var ev = card("آخر التنبيهات");
+    if (!(d.events || []).length) { ev.appendChild(el("p", "sub", "مفيش تنبيهات.")); }
+    (d.events || []).forEach(function (x) {
+      var row = el("div", "row");
+      row.appendChild(el("span", null, x.text));
+      row.appendChild(el("span", "v " + (x.kind === "clear" ? "ok" : "bad"), (KIND[x.kind] || x.kind) + " " + String(x.at || "").slice(0, 16)));
+      ev.appendChild(row);
+    });
+
+    var up = card("التحديثات");
+    if (!(d.reports || []).length) { up.appendChild(el("p", "sub", "لسه مفيش تقرير تحديثات.")); }
+    (d.reports || []).forEach(function (r) {
+      up.appendChild(el("p", "sub", String(r.checked_at || "").slice(0, 16) + " - " + r.status));
+      up.appendChild(el("div", "pre", r.text_ar));
+      if (r.whats_new) { up.appendChild(el("div", "pre", r.whats_new)); }
+      if (r.status === "Passed in the lab - waiting for Michael") {
+        var a = el("button", "pri", "موافق يتطبق بالليل");
+        var b = el("button", "sec", "لأ");
+        a.addEventListener("click", function () { decide(r.name, "approve"); });
+        b.addEventListener("click", function () { decide(r.name, "reject"); });
+        up.appendChild(a); up.appendChild(document.createTextNode(" ")); up.appendChild(b);
+      }
+    });
+    drawSettings(d);
+  }
+  function decide(name, what) {
+    call("paris_erp.update_check.decide", {report: name, decision: what}, true).then(load, function (e) { alert(e.status === 403 ? "مش مسموح" : "ماتحفظش"); });
+  }
+  function num(v) { var i = el("input"); i.type = "number"; i.inputMode = "numeric"; i.value = v; return i; }
+  function drawSettings(d) {
+    var s = d.settings, c = card("الإعدادات (الحدود)");
+    c.appendChild(el("p", "sub", "لكل فحص: رقم الملاحظة ورقم المشكلة. التنبيه بيوصلك مرة واحدة لما تحصل مشكلة، ومرة لما ترجع طبيعي."));
+    var inputs = {};
+    (d.checks || []).forEach(function (k) {
+      var t = s.thresholds[k.code]; if (!t) { return; }
+      var r = el("div", "th");
+      r.appendChild(el("span", null, k.label));
+      var wi = num(t.warn), bi = num(t.bad);
+      r.appendChild(wi); r.appendChild(bi);
+      inputs[k.code] = [wi, bi];
+      c.appendChild(r);
+    });
+    var cr = num(s.thresholds.confirm_runs), gm = num(s.thresholds.gap_minutes), ud = num(s.update_day), uh = num(s.update_hour);
+    [["كام فحص ورا بعض قبل التنبيه", cr], ["التوقف اللي يتبلغ عنه (دقايق)", gm], ["يوم فحص التحديثات في الشهر", ud], ["الساعة", uh]].forEach(function (p) {
+      var r = el("div", "th"); r.appendChild(el("span", null, p[0])); r.appendChild(p[1]); r.appendChild(el("span")); c.appendChild(r);
+    });
+    c.appendChild(el("p", "sub", "إضافات مجانية نتابعها (اسم/مستودع في كل سطر):"));
+    var ad = el("textarea"); ad.value = (s.addon_watch || []).join("\n"); c.appendChild(ad);
+    var save = el("button", "pri", "حفظ");
+    var out = el("p", "sub");
+    save.addEventListener("click", function () {
+      var th = {confirm_runs: cr.value, gap_minutes: gm.value};
+      Object.keys(inputs).forEach(function (k) { th[k] = {warn: inputs[k][0].value, bad: inputs[k][1].value}; });
+      call("paris_erp.health.save_settings", {thresholds: JSON.stringify(th), update_day: ud.value, update_hour: uh.value, addon_watch: ad.value}, true)
+        .then(function () { out.textContent = "اتحفظ"; load(); }, function (e) { out.textContent = e.status === 417 ? "فيه رقم مش مظبوط" : (e.status === 403 ? "مش مسموح" : "ماتحفظش"); });
+    });
+    c.appendChild(save); c.appendChild(out);
+  }
+  load();
+}());
+</script>
+</body>
+</html>

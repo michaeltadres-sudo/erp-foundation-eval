@@ -1,0 +1,80 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "description": "MON-1 (D-133 (3)): one row per health alert (raise), recovery note (clear) or after-the-fact gap (the checks did not run). Owner-only; written by paris_erp.health only; never changed or deleted.",
+ "field_order": [
+  "at",
+  "kind",
+  "code",
+  "value",
+  "text",
+  "source",
+  "whatsapp_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "at",
+   "fieldtype": "Datetime",
+   "label": "At",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "raise\nclear\ngap",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "code",
+   "fieldtype": "Data",
+   "label": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "value",
+   "fieldtype": "Float",
+   "label": "Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Small Text",
+   "label": "Text (as sent to the owner)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "whatsapp_message",
+   "fieldtype": "Data",
+   "label": "Queued WhatsApp message (Pending)",
+   "read_only": 1
+  }
+ ],
+ "issingle": 0,
+ "links": [],
+ "modified": "2026-12-20 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Health Event",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "format:PHE-{#######}",
+ "naming_rule": "Expression"
+}
