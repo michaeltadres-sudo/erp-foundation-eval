@@ -1,0 +1,44 @@
+# MIG-1 runtime checks, lab site mig1.localhost (separate copy: ERPNext 16.60.0 / Frappe 16.60.2 + paris_erp as in the lab containers, only paris_erp/migration/ added), 2026-12-20T20:51Z
+# command: bench --site mig1.localhost console < tests/paris/mig1_runtime_attacks.py (whole file as one module); third run on the same copy (each run uses its own code suffix)
+CHECK paris_mig1 not_whitelisted=PASS
+CHECK paris_mig1 dry_run_ok=PASS
+CHECK paris_mig1 dry_run_left_nothing=PASS
+CHECK paris_mig1 dry_run_says_what_would_be_created=PASS
+CHECK paris_mig1 dry_run_reconciles_inside_the_copy=PASS
+CHECK paris_mig1 held_duplicate_code=PASS
+CHECK paris_mig1 held_bad_row=PASS
+CHECK paris_mig1 held_formula_text=PASS
+CHECK paris_mig1 negative_stock_register=PASS
+CHECK paris_mig1 draft_and_cancelled_apart=PASS
+CHECK paris_mig1 commit_without_approval_refused=PASS
+CHECK paris_mig1 commit_without_dry_run_of_same_files_refused=PASS
+CHECK paris_mig1 commit_outside_setup_mode_refused=PASS
+CHECK paris_mig1 system_manager_not_administrator_refused=PASS
+CHECK paris_mig1 commit_ok=PASS
+CHECK paris_mig1 leading_zero_code_kept_as_item_name=PASS
+CHECK paris_mig1 variant_from_model_code=PASS
+CHECK paris_mig1 template_has_variants=PASS
+CHECK paris_mig1 season_d079_on_item=PASS
+CHECK paris_mig1 fifo_valuation=PASS
+CHECK paris_mig1 retail_and_wholesale_prices=PASS
+CHECK paris_mig1 barcode_kept=PASS
+CHECK paris_mig1 held_items_not_created=PASS
+CHECK paris_mig1 customer_credit_balance_kept=PASS
+CHECK paris_mig1 customer_debit_balance=PASS
+CHECK paris_mig1 customer_name_exact=PASS
+CHECK paris_mig1 supplier_balances=PASS
+CHECK paris_mig1 credit_limit=PASS
+CHECK paris_mig1 branch1_stock_pieces_and_value=PASS
+CHECK paris_mig1 branch2_stock_pieces_and_value=PASS
+CHECK paris_mig1 negative_stock_not_loaded_not_zeroed_away=PASS
+CHECK paris_mig1 commit_reconciles=PASS
+CHECK paris_mig1 audit_logged=PASS
+CHECK paris_mig1 report_written=PASS
+CHECK paris_mig1 second_commit_creates_nothing=PASS
+CHECK paris_mig1 second_commit_still_reconciles=PASS
+CHECK paris_mig1 second_commit_lists_existing_same=PASS
+CHECK paris_mig1 planted_stock_difference_found=PASS
+CHECK paris_mig1 difference_gone_after_cancel=PASS
+CHECK paris_mig1 failing_items_file_rolled_back_whole=PASS
+CHECK paris_mig1 stock_skipped_when_items_failed=PASS
+INFO paris_mig1 41 of 41 checks passed
