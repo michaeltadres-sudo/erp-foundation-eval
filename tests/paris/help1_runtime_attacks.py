@@ -3,15 +3,15 @@ CHECK / INFO lines are printed; an unexpected error prints a FAIL line, never a 
 
 What the site really serves:
 - every help file loads and passes paris_erp.help_text.problems (2-4 lines, a warning, field hints, no link / HTML / placeholder / English word);
-- every desk page script as Frappe builds it (Page.load_assets: the server-side include done) carries its help text and no include directive left;
-  the cashier page script also carries the exchange help and the shared helper (page_js hook), so the help comes from the screen's offline copy;
+- every desk page script as Frappe builds it (Page.load_assets: the server-side include done) carries its help text, the shared helper and no
+  include directive left; the cashier page script also carries the exchange help, so the help comes from the screen's offline copy;
 - every staff form script (FormMeta __js) and every PARIS query report script carries its help; the Purchase Order script carries the purchase
   suggestion help;
-- the hooks seen by the site: the helper is a desk asset, page_js / doctype_js entries are live, role_screens.before_request is still last;
+- the hooks seen by the site: no /assets helper (a runtime install serves none), the Purchase Order doctype_js is live, role_screens is still last;
 - every public page rendered by its own page renderer for the owner (Administrator while no owner is designated, D-033): HTTP 200 and exactly
   the static help block of its file (byte for byte: the help holds no figure, no name, nothing of the person who opens it); the page that refuses
   the owner is reported NOT TESTED, never PASS;
-- over HTTP (when a web server answers from the console): the helper file is served; Guest gets no help text from a public page (redirect).
+- over HTTP (when a web server answers from the console): Guest gets no help text from a public page (redirect).
 
 Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
 SRC = r'''
@@ -61,7 +61,7 @@ def run():
 
     def has_help(text, key):
         d = docs[key]
-        return d["title"] in text and all(x in text for x in d["lines"]) and d["warning"] in text
+        return d["title"] in text and all(x in text for x in d["lines"]) and d["warning"] in text and "window.paris_help = {" in text
 
     # ------------------------------------------------------------------ desk pages
     pages = [k for k, d in docs.items() if d["kind"] == "page"]
@@ -76,7 +76,7 @@ def run():
             s = p.script or ""
             extra = ""
             if name == "paris-pos":
-                ok_extra = has_help(s, "exchange") and "window.paris_help" in s and 'id="pp-help-btn"' in s
+                ok_extra = has_help(s, "exchange") and 'id="pp-help-btn"' in s
                 extra = f" exchange+helper={ok_extra}"
                 if not ok_extra:
                     return (False, extra)
@@ -115,8 +115,7 @@ def run():
         check(f"report_{key}_script_has_help", report_ok)
 
     # ------------------------------------------------------------------ hooks as the site sees them
-    check("hook_helper_is_a_desk_asset", lambda: ("/assets/paris_erp/js/paris_help.js" in frappe.get_hooks("app_include_js"), ""))
-    check("hook_page_js_cashier", lambda: (any("paris_help.js" in x for x in (frappe.get_hooks("page_js") or {}).get("paris-pos", [])), ""))
+    check("hook_no_helper_asset_needed", lambda: (not any("paris_help" in x for x in frappe.get_hooks("app_include_js")), ""))
     check("hook_doctype_js_purchase_order",
           lambda: (any("paris_purchase_order_help.js" in x for x in (frappe.get_hooks("doctype_js") or {}).get("Purchase Order", [])), ""))
     check("hook_role_screens_guard_still_last",
@@ -184,8 +183,6 @@ def run():
     if not url:
         _info("NOT TESTED over HTTP: no web server reachable from the console")
         return
-    a = requests.get(url + "/assets/paris_erp/js/paris_help.js", timeout=30)
-    check("http_helper_served", lambda: (a.status_code == 200 and "paris_help" in a.text, a.status_code))
     g = requests.get(url + "/paris-home", allow_redirects=False, timeout=30)
     check("http_guest_gets_no_help_page", lambda: (g.status_code in (301, 302) and "paris-help" not in g.text, g.status_code))
 

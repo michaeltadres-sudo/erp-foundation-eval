@@ -57,6 +57,7 @@ WWW_RENDERER = {"owner_home": "owner_home.py", "ask": "ask.py", "ask_ai": "ask_a
 DIALOGS = {"exchange": "paris_pos"}             # a dialog inside a page: its help key -> the page that holds it
 PO_KEY = "purchase_suggestions"
 KEYS = {"screen", "kind", "target", "title", "lines", "warning", "fields"}
+HELPER_INC = '// {% include "paris_erp/public/js/paris_help.js" %}'
 ALLOWED_LATIN = {"PARIS"}
 DIGITS_ALLOWED = 2
 ARABIC = re.compile(r"[\u0600-\u06FF]")
@@ -244,9 +245,7 @@ def test_cashier_help_and_exchange_help_travel_with_the_page_script():
     assert include_of("paris_pos") in js and include_of("exchange") in js
     assert 'id="pp-help-btn"' in js and 'id="pp-ex-help"' in js
     assert re.search(r"#pp-help-btn\"\)\.addEventListener\(\"click\"", js)
-    h = hooks_text()
-    assert re.search(r'page_js\s*=\s*\{[^}]*"paris-pos"\s*:\s*\[?\s*"public/js/paris_help\.js"', h), \
-        "the helper must be appended to the cashier page script (offline copy), not only loaded as a desk asset"
+    assert HELPER_INC in js, "the helper must be inside the cashier page script (its offline copy), not a separate asset"
 
 
 @pytest.mark.parametrize("w", www_pages())
@@ -281,9 +280,17 @@ def test_purchase_suggestion_help_only_on_the_programs_drafts():
     assert include_of(PO_KEY) in js and "frm.doc.paris_auto_po" in js and "paris_help.form(" in js
 
 
-def test_helper_is_a_desk_asset_and_role_screens_guard_stays_last():
+def test_every_help_script_carries_the_helper_and_hooks_stay_in_order():
+    """D-072 reason (HELP-1 own test, before its first merge): the helper first came as a desk asset (app_include_js / page_js); the lab showed a
+    runtime install serves no /assets file (404), so every script now takes the helper through the same server-side include as its text."""
+    for p in _scripts_with_includes():
+        src = p.read_text(encoding="utf-8")
+        assert src.count(HELPER_INC) == 1, f"{p.name}: the helper include, once"
+        line = next(x for x in src.split("\n") if "paris_help.js" in x and "{% include" in x)
+        assert line == HELPER_INC, f"{p.name}: the helper include stands alone on its own comment line"
+        assert src.index(HELPER_INC) < src.index("paris_erp/help/"), f"{p.name}: helper before its help"
     h = hooks_text()
-    assert 'app_include_js.append("/assets/paris_erp/js/paris_help.js")' in h
+    assert "paris_help.js" not in h, "no /assets helper: it would be a 404 on a runtime install"
     # F36: the simple-screen refusal is still moved to the end of before_request, after every append
     i = h.rfind('before_request.append("paris_erp.role_screens.before_request")')
     assert i > 0 and "before_request.append(" not in h[i + 10:] and "before_request.insert(" not in h[i + 10:]
@@ -299,7 +306,10 @@ def test_helper_text_only_rtl_no_server_call():
     assert "textContent" in js
     for fn in ("panel", "page", "form", "report", "button"):
         assert re.search(r"\b" + fn + r"\s*[:(]", js), fn
-    assert "window.paris_help" in js and "if (window.paris_help) return" in js, "loaded twice (desk asset + cashier page script) it is defined once"
+    assert "window.paris_help" in js and "if (window.paris_help) return" in js, "several scripts on one desk define it once"
+    head = js.split("\n")
+    assert head[0].startswith("//"), "the include comments the helper's FIRST line only: it must be a comment"
+    assert "{% include" not in js
 
 
 def test_server_side_block_is_escaped_rtl_and_nonce_styled():
@@ -375,3 +385,25 @@ def test_included_template_literal_gives_back_the_same_help():
         r = subprocess.run(["node", "-e", snippet], capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, f"{key}: {r.stderr[:300]}"
         assert json.loads(r.stdout) == load(key), key
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_rendered_scripts_define_the_helper_and_their_screen():
+    """Each rendered script, run in node with a stub desk, defines window.paris_help and registers its page / form / report."""
+    stub = ("global.window = global; global.__ = (x) => x; const forms = []; global.frappe = {pages: new Proxy({}, {get: (t, k) => (t[k] = t[k] || {})}), "
+            "ui: {form: {on: (dt, h) => forms.push(dt)}}, query_reports: {}, provide: () => {}, datetime: {get_today: () => '2026-12-20'}};")
+    for p in _scripts_with_includes():
+        code = _render_include(p.read_text(encoding="utf-8"))
+        probe = ("\n;process.stdout.write(JSON.stringify({helper: typeof window.paris_help === 'object' && typeof window.paris_help.panel === 'function', "
+                 "pages: Object.keys(frappe.pages).filter(k => typeof frappe.pages[k].on_page_load === 'function'), forms, "
+                 "reports: Object.keys(frappe.query_reports).filter(k => typeof frappe.query_reports[k].onload === 'function')}));")
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+            fh.write(stub + "\n" + code + probe)
+        try:
+            r = subprocess.run(["node", fh.name], capture_output=True, text=True, timeout=60)
+        finally:
+            os.unlink(fh.name)
+        assert r.returncode == 0, f"{p.name}: {r.stderr[:400]}"
+        out = json.loads(r.stdout)
+        assert out["helper"], p.name
+        assert out["pages"] or out["forms"] or out["reports"], (p.name, out)
