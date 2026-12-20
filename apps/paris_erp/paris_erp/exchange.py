@@ -318,9 +318,12 @@ def _do(data, profile, offline):
                "offline_created_at": when, "lines": [{"row": b["row"], "item_code": b["item_code"], "qty": b["qty"], "piece": b["piece"]} for b in bound],
                "new_lines": [{"item_code": i.item_code, "qty": flt(i.qty), "rate": flt(i.rate)} for i in sale.items],
                "before": {"returned_value": r_total}, "after": {"new_total": n_total, "difference": X.money(n_total - r_total)}}
-    log("exchange", SI, sale.name, reason=cstr(data.get("note")).strip() or None, pos_profile=profile.name, details=details)
+    # every row of the owner's exceptions report carries a reason and before / after (N03 / H02): an exchange without a note says what it was
+    log("exchange", SI, sale.name, reason=X.log_reason(data.get("note"), ex_id, orig.name, plan["direction"]), pos_profile=profile.name, details=details)
     if plan["cash_back"] > TOL:
-        log("exchange_cash_back", SI, ret.name, reason=approval.reason if approval else None, pos_profile=profile.name,
+        log("exchange_cash_back", SI, ret.name, pos_profile=profile.name,
+            reason=X.log_reason(data.get("note"), ex_id, orig.name, plan["direction"], plan["cash_back"], s["cash_limit"],
+                                approval.reason if approval else None),
             details=dict(details, approval=approval.name if approval else None, approved_by=approval.decided_by if approval else None,
                          limit=s["cash_limit"]))
     return response(ex_id, "created")
@@ -481,8 +484,10 @@ def _flag(entry, profile, ex_id, code, message):
                                        client_uuid=sale_uuid), profile)
     issue = pos._issue(ex_id, "Exchange", f"offline exchange not posted: {message}"[:1000], entry, invoice=draft,
                        details={"code": code, "original_invoice": cstr(entry.get("original_invoice"))[:140], "kind": "exchange"})
-    log("exchange_sync_flagged", "PARIS Sync Issue", issue, reason=cstr(message)[:300], pos_profile=profile.name,
-        details={"exchange_id": ex_id, "code": code, "original_invoice": cstr(entry.get("original_invoice"))[:140], "review_draft": draft,
+    before, after, reason = X.flag_states(code, message, draft)
+    log("exchange_sync_flagged", "PARIS Sync Issue", issue, reason=reason, pos_profile=profile.name,
+        details={"before": before, "after": after, "exchange_id": ex_id, "code": code, "original_invoice": cstr(entry.get("original_invoice"))[:140],
+                 "review_draft": draft,
                  "offline_created_at": cstr(entry.get("offline_created_at"))[:19], "return_lines": entry.get("return_lines"),
                  "new_lines": entry.get("items"), "payments": entry.get("payments")})
     return {"client_uuid": ex_id, "status": "review", "invoice": draft, "code": code, "issue": issue}

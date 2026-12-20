@@ -143,3 +143,28 @@ def test_offline_limit_per_shift():
 def test_setting_defaults():
     assert X.setting(None, 14) == 14 and X.setting(0, 14) == 14 and X.setting("x", 5) == 5 and X.setting(30, 14) == 30
     assert X.DEFAULT_OFFLINE_LIMIT == 5
+
+
+# ---------------------------------------------------------------- the owner's exceptions rows (N03 / H02): reason, before and after never empty
+def test_log_reason_is_never_empty():
+    for direction in ("equal", "pay_in", "lower"):
+        r = X.log_reason(None, "ex1", "SINV-1", direction)
+        assert r.strip() and "ex1" in r and "SINV-1" in r
+    assert X.log_reason("  the customer changed his mind  ", "ex1", "SINV-1", "equal") == "the customer changed his mind"
+    assert X.log_reason("", "ex1", "SINV-1", "unknown").strip()
+
+
+def test_log_reason_of_a_cash_back_names_the_approval_or_the_limit():
+    within = X.log_reason(None, "ex1", "SINV-1", "lower", 90, 500, None)
+    assert "90" in within and "500" in within
+    approved = X.log_reason(None, "ex1", "SINV-1", "lower", 90, 50, "الزبونة عايزة فلوسها")
+    assert "الزبونة عايزة فلوسها" in approved and "90" in approved
+    assert len(X.log_reason("x" * 3000, "e", "s", "lower", 1, 1, "y" * 3000)) <= 2000
+
+
+def test_flag_states_before_after_and_reason_never_empty():
+    for code, msg, draft in (("EXCHANGE_WINDOW", "[EXCHANGE_WINDOW] past", "SINV-9"), ("NO_CASH_OUT", "", None), (None, None, None)):
+        before, after, reason = X.flag_states(code, msg, draft)
+        assert before and after and reason.strip()
+        assert after["review_draft"] == (draft or None) and after["code"]
+        assert len(reason) <= 300

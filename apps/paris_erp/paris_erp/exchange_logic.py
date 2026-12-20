@@ -208,3 +208,30 @@ def setting(value, default):
     except (TypeError, ValueError):
         return default
     return v if v > 0 else default
+
+
+# ---------------------------------------------------------------- the audit rows (the owner's exceptions report, N03 / H02)
+DIRECTION_AR = {"equal": "بنفس السعر", "pay_in": "بقطعة أغلى (الفرق اتدفع)", "lower": "بقطعة أرخص"}
+
+
+def log_reason(note, exchange_id, original_invoice, direction, cash_back=0.0, cash_limit=None, approval_reason=None):
+    """The reason of an exchange audit row: never empty (every row of the owner's exceptions report carries one). The cashier's note
+    when there is one, else what happened in words; a cash back names its approval's reason, or that it was within the owner's limit."""
+    base = str(note or "").strip()
+    if not base:
+        base = f"استبدال {exchange_id} على فاتورة {original_invoice}: {DIRECTION_AR.get(direction, direction)}"
+    if float(cash_back or 0) > TOL:
+        why = str(approval_reason or "").strip()
+        if why:
+            return f"{base} - رد نقدي {money(cash_back):g} بموافقة المدير: {why}"[:2000]
+        return f"{base} - رد نقدي {money(cash_back):g} في حدود {money(cash_limit):g} اللي حددها المالك"[:2000]
+    return base[:2000]
+
+
+def flag_states(code, message, review_draft):
+    """Before / after / reason of the exchange_sync_flagged row: the exchange existed only on the device; after the sync it is NOT posted and
+    waits for the branch manager (the review draft is not a sale). Never empty."""
+    reason = str(message or "").strip() or f"[{code}] offline exchange not posted"
+    before = {"state": "made offline on the till, not on the server yet"}
+    after = {"state": "not posted: waits for the branch manager's review", "code": str(code or "UNKNOWN"), "review_draft": review_draft or None}
+    return before, after, reason[:300]

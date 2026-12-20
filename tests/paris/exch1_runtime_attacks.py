@@ -516,6 +516,17 @@ def _run(rules):
     check("owner_exceptions_survive_a_permission_rule_row", lambda: (lambda rows_: (bool(rows_) and rows_[0]["amount"] is None, str(rows_[:1])[:160]))(
         [r for r in XR.collect(nowdate()) if r.get("event") == "permission_rule" and r.get("reference_name") == rn]))
 
+    # every audit row EXCH-1 wrote in this run is a complete row of the owner's exceptions report (review 5 N03 / audit H02): employee,
+    # branch, transaction, action, before, after, reason and timestamp, for each of its events (exchange, exchange_cash_back, exchange_sync_flagged)
+    EV = ("exchange", "exchange_cash_back", "exchange_sync_flagged")
+    mine = set(frappe.get_all("PARIS Audit Log", filters={"event": ["in", EV], "creation": [">=", T0], "user": ["in", list(U.values())]}, pluck="name"))
+    xrows = [r for r in XR.collect(nowdate()) if r.get("log") in mine]
+    need = ("employee", "event", "action", "transaction", "before", "after", "timestamp", "reason", "branch")
+    gaps = [(r["event"], r["log"], [k for k in need if r.get(k) in (None, "", {})]) for r in xrows]
+    gaps = [g for g in gaps if g[2]]
+    check("owner_report_has_every_exch1_row", lambda: (len(xrows) == len(mine) and {r["event"] for r in xrows} == set(EV), f"{len(xrows)}/{len(mine)} {sorted({r['event'] for r in xrows})}"))
+    check("owner_report_exch1_rows_complete", lambda: (bool(xrows) and not gaps, str(gaps[:6])[:400]))
+
     # ---------------------------------------------------------------- the cashier stays blind and gains nothing
     def gift_list():
         return frappe.get_list("PARIS Gift Card", pluck="name")
