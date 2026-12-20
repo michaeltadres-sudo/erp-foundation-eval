@@ -204,6 +204,23 @@ def U01_login_and_open_screen(pg):
     R.check("U01b_service_worker_script_served", (sw["status"], "javascript" in (sw["type"] or ""), sw["redirected"]), (200, True, False))
 
 
+
+@step
+def U01c_storage_kept_and_low_space_warning(pg):
+    """STORE-1 (Michael, 20 Dec 2026: "أيوه ضيفه"; a new step, no existing check changed): the screen asked the browser to keep its data,
+    read the free space, and shows the warning only when the space is low (simulated estimate) or unsent sales are not kept."""
+    pg.wait_for_function("() => window.parisPOS && window.parisPOS.storage() && window.parisPOS.storage().checked", timeout=30000)
+    st = pg.evaluate("() => window.parisPOS.storage()")
+    info(f"storage: {st}")
+    R.check("U01c_storage_checked", (st["checked"], st["supported"], isinstance(st.get("persisted"), bool)), (True, True, True))
+    low = pg.evaluate("""() => { window.parisPOS.renderStorage({quota: 100 * 1024 * 1024, usage: 99 * 1024 * 1024, persisted: true});
+        const b = document.querySelector('#pp-storage-warn'); return {hidden: b.classList.contains('pp-hidden'), reason: b.dataset.reason}; }""")
+    R.check("U01c_low_space_warning_shown", (low["hidden"], low["reason"]), (False, "low"))
+    ok = pg.evaluate("""() => { window.parisPOS.renderStorage({quota: 4000 * 1024 * 1024, usage: 10 * 1024 * 1024, persisted: true});
+        const b = document.querySelector('#pp-storage-warn'); return {hidden: b.classList.contains('pp-hidden'), reason: b.dataset.reason}; }""")
+    R.check("U01c_no_warning_with_space", (ok["hidden"], ok["reason"]), (True, ""))
+    pg.evaluate("() => window.parisPOS.renderStorage()")      # back to the real reading
+
 @step
 def U02_open_shift(pg):
     pg.wait_for_selector("#pp-shift-open.open", timeout=T)
