@@ -1,3 +1,30 @@
+# EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
+
+Done
+- Tests first (commit "EXCH-1 tests first"): `tests/paris/test_exchange_logic.py` (pure rules), `tests/paris/test_exchange_static.py`,
+  `tests/paris/exch1_runtime_attacks.py` (suite paris_exch1, 74 checks incl. two simultaneous HTTP syncs). No existing test changed (D-072).
+- Code: `exchange_logic.py` (pure), `exchange.py` (submit_exchange, exchange_lookup, store_credit_balance, request_exchange_cash_approval,
+  sync_one), `api/pos.py` (internal `exchange` argument of `_build_and_submit`, SC- card bound to its customer, kind "exchange" routed in
+  `_sync_one`, bootstrap `exchange` info), PARIS Settings (3 owner fields, owner-only + logged in limits.py), PARIS Sync Issue type "Exchange",
+  daily report / exceptions labels, cashier page button and dialog, offline queue entry.
+- Store credit reuses the gift card ledger (PARIS Gift Card "SC-..." per customer); no new doctype.
+- Finding fixed: the owner's daily exceptions report failed (AttributeError) on a day with a permission_rule audit row (exceptions_report._after_amount).
+- Local lab (site frontend with the lab's SHIFT-1 / PAI-3 work kept, files merged by patch): paris_exch1 74/74 PASS (docs/lab/exch1_checks.txt);
+  regression f37 207/207, f5 140/140, f28 119/119; pure 2667 passed, 1 skipped; ruff clean.
+
+Left / not tested
+- Independent review by Claude; CI runs dispatched on paris-integ-exch (see the report).
+- The exchange dialog of the cashier page is not browser-tested (no browser here); pos_ui_e2e has no exchange step yet.
+- Offline: the screen's estimate of the returned value is the cached list price (stricter than the server); an offline exchange with a forged
+  negative payment gets a Sync Issue but no review draft.
+- Not built: exchange of another branch's sale (refused), exchange of a credit / points sale for a cheaper piece (refused), a store-credit expiry.
+
+Proposed decisions (for Michael, "proposed", not in the register)
+- P1: exchange window 14 days and cash back without the manager's approval up to 500 EGP (owner settings, defaults only).
+- P2: a cheaper exchange gives cash only when the original sale was paid in cash only; a card / gift card sale gives store credit (or a normal return).
+- P3: a cheaper exchange of a sale with an open debt or loyalty points redeemed is refused (equal-or-higher, or a normal return).
+- P4: no exchange of another branch's sale at the till (branch isolation; the cross-branch return with approval stays).
+
 # GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
 
 Done
