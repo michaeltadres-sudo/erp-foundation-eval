@@ -1,3 +1,31 @@
+# MIG-1 (branch paris-integ-mig1, from paris-integ 33fd9f3): moving the data from Sahl into PARIS ERP (D-133 (1)) — plan + importer on a COPY, FAKE data only
+
+Done
+- Tests first (0052a52): `tests/paris/test_mig1_sahl.py` (43 pure tests) and `tests/paris/mig1_runtime_attacks.py` (suite paris_mig1, 41 checks). No old test changed (D-072).
+- Code (f076585, d05e0fd), all in `apps/paris_erp/paris_erp/migration/`: `sahl_logic.py` (pure: documented layout `<kind>__<BRANCH>.csv|.xlsx`, Arabic/English
+  headings, codes kept as text, every raw cell kept, problem rows held apart with reasons, negative stock register, drafts/cancelled apart, returns reduce,
+  nothing inferred: variants only from a model column, seasons only exact forms or the owner's map, parties per branch + Sahl code never merged;
+  plan, reconciliation, Arabic Markdown report); `sahl_import.py` (Administrator in bench console only, nothing whitelisted; dry run rolled back;
+  commit only in the setup load mode, with an approval text and after a clean dry run of the same files + config (SHA-256); all-or-nothing per step;
+  idempotent by name / MIG1 markers, never changes an existing record; reconciliation by independent reads of Stock Ledger and GL; report Markdown + JSON
+  in sites/<site>/mig1_reports; audit row event sahl_migration); `fake_sahl.py` (= tests/fixtures/mig1).
+- Plan: `docs/MIG1_sahl_to_paris.md` (Egyptian Arabic first: what moves / what does not, the 2 Dec rules, export steps for the accountant, how the trial
+  on a copy works, what Michael checks, what needs his approval, 8 questions; then the technical mapping). Sahl's export menus are not documented
+  online (getsahl.com learn pages are videos only): the layout is ours, first step is one small real sample from one branch.
+- Lab: NEW separate site `mig1.localhost` (bench new-site with erpnext + paris_erp, setup wizard without a user), only `paris_erp/migration/` copied
+  into the containers (diffed against 33fd9f3 first; nothing else touched): 41/41 PASS, four runs on the same copy — `docs/lab/mig1_checks.txt`.
+- Local: tests/paris/test_*.py 2686 passed, 1 skipped; ruff (CI options) clean; audit_static no FAIL (an f-string GL query was replaced by a constant one).
+- CI on d05e0fd: paris-features 50678623639 success (unit PASS; mig1_runtime_attacks 41/0, 58 runtime suites PASS, no FAIL line);
+  paris-erp 50678625535 success; paris-audit 50678627535 still running when this was written (3 h+ regression; compare its FAILs with the base set).
+
+Left / not tested
+- Independent review by Claude (queue text). Merge into paris-integ by the integrator.
+- No real Sahl file seen: column aliases may need additions after the first real sample. Real data only with Michael's approval (also on a copy).
+- Not built on purpose: invoice-wise opening (aging), history, treasuries, cheques, salespeople; reversal of a committed batch (the copy is rebuilt instead).
+- Not timed with a large branch (tens of thousands of stock lines in one Stock Entry). Not run on the shared lab site `frontend` (CI runs it there with all suites).
+- Questions for Michael (in the plan): first branch, cut-over date, sign convention of Sahl balances, size/colour/model columns, same codes in all branches,
+  inter-branch accounts, wholesale price list, which Sahl product/version.
+
 # GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
 
 Done
