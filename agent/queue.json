@@ -2368,7 +2368,7 @@
    "branch": "paris-integ-host1",
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "pending",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
