@@ -2540,9 +2540,10 @@ Done (tests first c01172b / 638ea5c / 31936d0, code b210b6f / 0f3de67):
   server-side include (no /assets file: the lab serves none for a runtime install); public pages through `{{PARIS_HELP}}` +
   `help_text.inject` (escaped `<details>`, CSP nonce). Cashier: (؟) in the header and in the exchange dialog, inside its offline page script.
   One hook added (`doctype_js["Purchase Order"]`); role_screens.before_request still last.
-- Pure suite 2950 passed / 1 skipped (test_help1_static 167). Lab (site frontend, only HELP-1's diff applied on top of the lab files):
+- Pure suite 2949 passed / 1 skipped (test_help1_static 167). Lab (site frontend, only HELP-1's diff applied on top of the lab files):
   paris_help1 45/45 PASS (docs/lab/help1_checks.txt). CI: paris-pos-ui 50680026671 success (33/33 incl. new step U21: the cashier (؟) opens offline,
-  RTL, no link, no server request); paris-erp 50679148984 success; paris-features 50679147183 and paris-audit 50679150976 (see below).
+  RTL, no link, no server request); paris-erp 50679148984 success; paris-features 50679147183 success (paris_help1 45/45 PASS on CI); paris-audit 50679150976 still
+  running when this was written (about five hours a run).
 Left / for Michael and the reviewer:
 - Wording is a first draft: Michael may want words changed; each screen's file is the only place to edit.
 - Left out on purpose (logs, setup lists, documents worked from their own page) are listed in docs/features/HELP1.md.
