@@ -116,6 +116,18 @@
    "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
   },
   {
+   "base": "paris-lab",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": 1,
+   "ci": [],
+   "id": "WEB-1",
+   "branch": "paris-lab-web1",
+   "task": "D-137 (Michael 21 Dec 02:11): customer website preview on the TRIAL copy only. Install the official Frappe Webshop app (matching v16) on the trial site; Arabic RTL storefront with PARIS look; fake products with photos placeholders, sizes/colours, prices from the price list, stock shown from the online warehouse; cart and order as cash-on-delivery linked to F27 online orders. Nothing public beyond the trial link; no payments, no real customers. Show Michael the home page, a product page, the cart and the order on phone screenshots, with honest pros/cons vs Shopify. Then STOP for his decision before any further work."
+  },
+  {
    "base": "paris-integ",
    "model": "claude-duet",
    "status": "duet",
