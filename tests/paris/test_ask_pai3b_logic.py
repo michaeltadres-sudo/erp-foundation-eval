@@ -252,7 +252,7 @@ def test_salesperson_target_pieces_only_when_values_hidden():
     b = L.salesperson_target(SP, ["WH-A"], LABELS, "الشهر ده", values=False)
     assert "ج.م" not in str(b)                           # the value is never shown when the feature hid it
     one = L.salesperson_target([SP[0]], ["WH-A"], LABELS, "الشهر ده", values=False)
-    assert "منى" in _figs(one) or any(x["label"] == "منى" for x in one["figures"])     # one branch: the name alone
+    assert "منى" in _figs(one) and _figs(one)["الفرع"] == "فرع أ"                     # one branch: the name alone, the branch as a figure
     e = L.salesperson_target([], ["WH-A"], LABELS, "الشهر ده")
     assert e["figures"] == [] and not L.numbers_in(e["text"])
     nob = L.salesperson_target(SP, [], LABELS, "الشهر ده")
@@ -262,7 +262,7 @@ def test_salesperson_target_pieces_only_when_values_hidden():
 def test_salesperson_target_lists_lowest_first_and_counts_the_rest():
     rows = [{"name": f"بياع {i}", "branch": "WH-A", "net_pieces": i, "target_pieces": 10, "pieces_pct": i * 10.0} for i in range(1, 10)]
     a = L.salesperson_target(rows, ["WH-A"], LABELS, "الشهر ده")
-    people = [x for x in a["figures"] if x["label"].startswith("بياع")]
+    people = [x for x in a["figures"] if x["label"].startswith("بياع ")]
     assert len(people) == L.MAX_PEOPLE and people[0]["label"] == "بياع 1"           # the furthest from the target first
     assert _figs(a)["بياعين تانيين"] == str(9 - L.MAX_PEOPLE) and L.text_matches_figures(a)
 
@@ -272,3 +272,17 @@ def test_new_questions_never_sent_to_the_model():
     assert not set(NEW) & set(X.AI_QUESTIONS)
     for qid in NEW:
         assert X.safe_facts(qid, L.customer_statement("شركة النور", FIG, 400.0, "الشهر ده"), set()) is None
+
+
+def test_a_name_glued_to_a_one_letter_prefix_is_looked_up():
+    """PAI-3b runtime (paris_pai3b ai_sends_no_party_name_or_phone_2/3, lab 21 Dec): "العميل X وTEST Twin" sent the second name to the model:
+    the word run "وTEST Twin" is not a name, so the name was never looked up and never scrubbed. The windows also carry each run without the
+    one-letter prefix (و ف ب ل ك) of its first word, the very prefixes scrub_names keeps."""
+    w = X.name_windows("العميل شركة النور ونور الهدى عليهم كام؟")
+    assert "نور الهدى" in w and "ونور الهدى" in w and "شركة النور" in w
+    assert "TEST Twin" in X.name_windows("كام على وTEST Twin")
+    assert "Twin" in X.name_windows("فTwin")
+    assert "" not in X.name_windows("و ف")
+    assert len(X.name_windows(" ".join(f"وكلمة{i}" for i in range(200)))) <= X.MAX_WINDOWS
+    q = X.scrub_names("المورد ونور الهدى", {"نور الهدى"})
+    assert "نور الهدى" not in q and "و[اسم]" in q
