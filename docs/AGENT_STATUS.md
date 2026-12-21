@@ -2570,3 +2570,22 @@ Left: paris-features CI result on paris-integ-pai5 (run 50475892453 on 9936fb3, 
 confirmations in PBT.md (figures kept out of the audit row; days left count today).
 Not tested: a real phone; Administrator over HTTP (no password in the test; his routes are refused by the request guard, tested in the console);
 comments / attachments added on a target's form (the desk timeline) are not specially guarded.
+
+## PAI-3b: Ask PARIS statements, idle stock, salespeople vs target, sellers by period (D-136, queue PAI-3), branch paris-integ-pai3b (base paris-integ 91103ab)
+Done:
+- Brought in PAI-3 / PAI-4 / PBT (paris-integ-pai5 90280db, CI 50479345816 green, none merged before) by a merge: hooks.py kept SHIFT-1's lines then PBT's;
+  F36 role_screens stays last in before_request.
+- Tests first in their own commits, then the code. New questions: customer_statement, supplier_statement, no_sales, salesperson_target; top_sellers
+  takes a period (this week default, unchanged). Already existing (not duplicated): top_sellers (PAI-4, best and slowest), dead_stock (F19),
+  branch_target (PBT, the branch's target; the new question is per salesperson). docs/features/PAI3b.md.
+- Proven and fixed: a customer name glued to a one-letter Arabic prefix ("وTEST Twin") reached the AI recorder (PAI-2's name scrub did not look it up);
+  name_windows now looks up each run without the prefix (pure test first, then the fix).
+- Old tests only gained, each with a D-072 reason: the fixed ID list and its PBT index check, PAI-2's AI_QUESTIONS equality (the four are not sent), the pai1
+  HTTP question count 17 -> 21.
+- Pure suite 2869 passed / 1 skipped; ruff clean on the changed files. Lab (docs/lab/pai3b_checks.txt): paris_pai3b 70 PASS / 0 FAIL; paris_pai2 54 / 0;
+  paris_pai1 209 / 4 - the 4 are PAI-3's expense setup in the shared lab (a [DRAWER_ACCOUNT] rule present only in the lab, and a Journal Entry made by
+  another helper in the read-only window), not this branch's code. The lab had PAI-2's older AI files: paris-integ's versions were put on top of its own.
+Left: paris-features / paris-erp / paris-audit CI on paris-integ-pai3b; independent review; merge into paris-integ. Owner: whether any of the four goes to the
+model (now: none); supplier statement for cost readers (now) or the owner only.
+Not tested: a real phone; real data volumes (no_sales reads every Bin of a branch and the period's item rows); several companies with the same customer;
+over HTTP the new parameters (the console calls the method directly; the page is checked statically).
