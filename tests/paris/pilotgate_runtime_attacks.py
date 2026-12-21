@@ -165,6 +165,9 @@ def run():
                 _out(f"{part.__name__}_section_completed", False, _err(e))
     finally:
         frappe.db.rollback()
+        # like exch1: this run's TEST items never become "the first priced item" another suite picks by item code
+        frappe.db.sql("update `tabItem` set `disabled` = 1 where `item_code` like %s", (f"TEST-PG-%-{TAG}",))
+        frappe.db.commit()
         from paris_erp import owner as OW
         for n in rules:
             try:

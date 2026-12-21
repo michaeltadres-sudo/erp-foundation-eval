@@ -1,3 +1,36 @@
+# PILOT-GATE (branch paris-integ-pilotgate, from paris-integ 91103ab) — Branch 1 readiness gate from two outside reviews (D-134) — NOT a go-live
+
+Done
+- Assessment of every finding of both briefs: `docs/reviews/PILOT_GATE_assessment.md` (22 findings: 12 confirmed, 5 partial, 0 not confirmed,
+  3 owner-level proposals, 1 agreed, 1 open evidence list).
+- Tests first (commits 493135d, f4427e1, bccc5c3): 28 pure tests `tests/paris/test_pg_*.py` and the runtime suite `tests/paris/pilotgate_runtime_attacks.py`
+  (paris_pilotgate); all failed on the unfixed code (lab "before" lines in `docs/lab/pilotgate_checks.txt`).
+- Fixed (fake data, test branch): F12 expenses only from the branch petty cash account (POS Profile.paris_petty_cash_account), never a drawer;
+  F21 deposit refunds inside the shift cash-out cap (manager / owner above it) and every pickup linked and listed in its shift; F10 uncleared
+  received cheques count against the credit limit; EXCH-1 offline paid-price basis (exchange_basis, own branch, past days) and the page's
+  exchange calls routed to paris_erp.exchange (they pointed at paris_erp.api.pos, which has no such methods); F13 replacement goods close a
+  supplier return; F14 SUP-PL claims of approved packs settled (never deducted twice); D-134 (3) campaigns opt-in only (consent fields,
+  set_consent, re-checked at queueing).
+- Old suites touched in setup only, each with a D-072 reason: f12, f12g, t29 (petty cash account), f28 (consent). No check removed or weakened.
+- SOP draft `docs/OPS3_pilot_rules.md` (Arabic, one page); evidence checklist `docs/PILOT_EVIDENCE.md` (all NOT TESTED).
+- Lab (site frontend; HELP-1 page lines of another helper kept, this task's diff applied on top; custom fields created): paris_pilotgate 25/25
+  PASS; exch1 77/77, f12 141/141; f12g 121/122, f21 104/114, f28 118/119, t29 stopped at setup — every one of those failures is an owner-only
+  step (STEP_UP_REQUIRED / OWNER_ONLY / COMPANY_FIGURES) because another helper designated an owner with mandatory step-up during the run.
+- Pure suite: 2810 passed, 1 skipped; ruff clean except one old finding (tests/paris/poc_a2new.py, unchanged).
+
+Stopped for the owner (nothing changed)
+- F12 petty cash: each till needs its petty cash account; drawer money reaches it only by a cash move.
+- F17 reconciliation of a closed month: design in the assessment (§9); lock untouched.
+- Duplicate paper receipts: receipt number / seller / date / amount fields (§12), needs new fields.
+- Who records a customer's consent (default: the staff who may tick an opt-out; CAMP-CONSENT per person).
+- Owner recovery simplification and dropping R10-R13 guards: not adopted.
+
+Left / not tested
+- CI on the final commit (see the report for run ids); independent review of this branch.
+- Browser test of the exchange dialog online and offline; the offline basis on a real device; a full season pack computed twice on a real
+  season; every branch sales report reading the deposit pickup invoice.
+- Everything in docs/PILOT_EVIDENCE.md.
+
 # EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
 
 Done
