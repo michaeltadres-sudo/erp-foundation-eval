@@ -1,0 +1,63 @@
+# PILOT-GATE runtime checks on the local lab (site frontend, fake data), 2026-12-21T01:33Z
+# app code: branch paris-integ-pilotgate (lab copy: HELP-1 page lines of another helper kept, this task's changes applied on top)
+# BEFORE the fixes (same file, unfixed code; the exch/f13/f14/campaign sections stopped where the fix was missing):
+#   INFO paris_pilotgate branches A=PG A ab322f - TPG B=PG B ab322f - TPG owner=Administrator
+#   CHECK paris_pilotgate f12_branch_accounts_are_petty_cash_not_the_drawer=FAIL ['Cash - TPG']
+#   CHECK paris_pilotgate f12_expense_on_the_drawer_account_refused=FAIL not refused
+#   CHECK paris_pilotgate f12_expense_posts_to_petty_cash_and_drawer_expected_unchanged=FAIL {'status': 'Posted', 'cash_account': 'Cash - TPG', 'journal_entry': 'ACC-JV-2026-00079'} {('Cash - TPG', 100.0), ('TEST PG Branch Expense ab322f - TPG', 0.0)}
+#   CHECK paris_pilotgate f21_refund_counts_in_the_shift_cash_out=FAIL shift cash out 0.0 -> 0.0
+#   CHECK paris_pilotgate f21_refund_above_the_cap_needs_the_branch_manager=FAIL not refused
+#   CHECK paris_pilotgate f21_refused_refund_left_the_deposit_open=FAIL
+#   CHECK paris_pilotgate f21_pickup_with_nothing_left_is_in_the_shift=FAIL shift=None listed=[]
+#   CHECK paris_pilotgate f10_uncleared_cheque_counts_against_the_credit_limit=FAIL not refused
+#   CHECK paris_pilotgate f10_cleared_cheque_frees_the_limit=PASS sold after the cheque cleared
+#   CHECK paris_pilotgate exch_section_completed=FAIL AttributeError: module 'paris_erp.exchange' has no attribute 'exchange_basis'
+#   CHECK paris_pilotgate f13_section_completed=FAIL ValidationError: Season is required on every purchase line; missing on row(s) 1
+#   CHECK paris_pilotgate f14_section_completed=FAIL AttributeError: module 'paris_erp.season_pack' has no attribute '_settled_claims'
+#   CHECK paris_pilotgate campaign_consent_fields_installed=FAIL
+#   CHECK paris_pilotgate campaign_customer_without_consent_left_out=FAIL
+#   CHECK paris_pilotgate campaign_customer_with_consent_included=PASS
+#   CHECK paris_pilotgate campaign_consent_time_recorded=FAIL OperationalError: (1054, "Unknown column 'paris_consent_on' in 'SELECT'")
+#   CHECK paris_pilotgate campaign_cashier_records_consent=FAIL AttributeError: module 'paris_erp.campaigns' has no attribute 'set_consent'
+#   CHECK paris_pilotgate campaigns_section_completed=FAIL LinkValidationError: Could not find Row #1: Role: Blogger
+#   INFO paris_pilotgate settings restored
+# AFTER the fixes:
+INFO paris_pilotgate run 3ef303
+INFO paris_pilotgate branches A=PG A 3ef303 - TPG B=PG B 3ef303 - TPG owner=designated
+CHECK paris_pilotgate f12_branch_accounts_are_petty_cash_not_the_drawer=PASS ['TEST PG Petty A 3ef303 - TPG']
+CHECK paris_pilotgate f12_expense_on_the_drawer_account_refused=PASS PermissionError: [DRAWER_ACCOUNT] An expense is never paid from a till's drawer account: pay it from the branch petty cash (safe) account. Drawer cash leaves only through a cash move of the open shift.
+CHECK paris_pilotgate f12_expense_posts_to_petty_cash_and_drawer_expected_unchanged=PASS {'status': 'Posted', 'cash_account': 'TEST PG Petty A 3ef303 - TPG', 'journal_entry': 'ACC-JV-2026-00096'} {('TEST PG Branch Expense 3ef303 - TPG', 0.0), ('TEST PG Petty A 3ef303 - TPG', 100.0)}
+CHECK paris_pilotgate f21_refund_counts_in_the_shift_cash_out=PASS shift cash out 0.0 -> 500.0
+CHECK paris_pilotgate f21_refund_above_the_cap_needs_the_branch_manager=PASS PermissionError: [APPROVAL_REQUIRED] This refund takes the cash out of the shift above 300.0: the branch manager or the owner pays it.
+CHECK paris_pilotgate f21_refused_refund_left_the_deposit_open=PASS
+CHECK paris_pilotgate f21_pickup_with_nothing_left_is_in_the_shift=PASS shift=POS-OPE-2026-00176 listed=[{'kind': 'deposit', 'name': 'DEP-07637', 'entry_type': 'pickup_sale', 'sales_invoice': 'ACC-SINV-2026-00921', 'amount': 200.0, 'signed': 0.0, 'mode_of_payment': None, 'payment_entry': None, 'posted': True, 'rest_paid_now': 0.0}]
+CHECK paris_pilotgate f10_uncleared_cheque_counts_against_the_credit_limit=PASS ValidationError: [CREDIT_LIMIT_UNCLEARED] Customer TEST PG CREDIT 3ef303: the credit limit is 1,000.00; the customer owes 0.00 plus 900.00 in cheques the bank has not paid yet, and this sale adds 500.00. Wait until the cheques clear, take payment now, or a manager raises the limit.
+CHECK paris_pilotgate f10_cleared_cheque_frees_the_limit=PASS sold after the cheque cleared
+CHECK paris_pilotgate exch_basis_carries_the_paid_piece_price=PASS {'posting_date': '2026-12-19', 'lines': [{'row': '4siea01c83', 'item_code': 'TEST-PG-X1-3ef303', 'piece': 80.0, 'returnable_qty': 1.0}]}
+CHECK paris_pilotgate exch_basis_leaves_out_today=PASS
+CHECK paris_pilotgate exch_basis_other_branch_sees_nothing_of_branch_a=PASS
+CHECK paris_pilotgate exch_page_routes_are_the_exchange_module=PASS []
+CHECK paris_pilotgate exch_basis_other_branch_profile_refused=PASS PARISPOSError: [PERMISSION] pg.cashb.3ef303@example.com is not a cashier of POS Profile TEST PG A 3ef303
+CHECK paris_pilotgate f13_other_supplier_receipt_refused=PASS ValidationError: [BAD_VOUCHER] This voucher is not a submitted credit note from this supplier in this company (another supplier).
+CHECK paris_pilotgate f13_replacement_receipt_closes_the_return=PASS {'status': 'Resolved', 'credit_voucher_type': 'Purchase Receipt', 'credit_voucher_name': 'MAT-PRE-2026-00060'}
+CHECK paris_pilotgate f13_same_receipt_never_clears_twice=PASS ValidationError: [ALREADY_MATCHED] Purchase Receipt MAT-PRE-2026-00060 already clears a return.
+CHECK paris_pilotgate f14_approved_pack_claims_read_as_settled_draft_ignored=PASS {'PINV-PG-3ef303|PG-I|S|Red|300.00|250.00': {'claim': 100.0, 'qty': 2.0, 'packs': ['TEST-PG-SPK-1-3ef303']}}
+CHECK paris_pilotgate campaign_consent_fields_installed=PASS
+CHECK paris_pilotgate campaign_customer_without_consent_left_out=PASS
+CHECK paris_pilotgate campaign_customer_with_consent_included=PASS
+CHECK paris_pilotgate campaign_consent_time_recorded=PASS
+CHECK paris_pilotgate campaign_cashier_records_consent=PASS
+CHECK paris_pilotgate campaign_user_without_the_right_cannot_record_consent=PASS PermissionError:
+CHECK paris_pilotgate campaign_opt_out_wins_over_consent=PASS
+INFO paris_pilotgate settings restored
+INFO paris_pilotgate end of script
+# Touched old suites rerun on the same lab after the fixes (pass/fail):
+#   f12 pass=141 fail=0
+#   f12g pass=121 fail=1
+#   t29 pass=0 fail=1
+#   f21 pass=104 fail=10
+#   f28 pass=118 fail=1
+#   exch1 pass=77 fail=0
+#   the f12g/t29/f21/f28 failures all come from the lab state another helper left (an owner account designated with mandatory step-up /
+#   device binding during this run): owner-only settings refused (STEP_UP_REQUIRED / OWNER_ONLY / COMPANY_FIGURES) and their knock-on checks;
+#   none touches a line this task changed. CI (fresh site) is the reference for them.

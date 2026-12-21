@@ -269,7 +269,7 @@ def f21(C):
     taken0 = drawer.shift_cash_out(C.sa)
 
     def mgr_cancel():
-        as_user(C.U["mgr_a"], lambda: DP.cancel(d1, reason="TEST PG the customer changed her mind about it", pos_profile=C.pa))
+        as_user(C.U["mgr_a"], lambda: DP.cancel(d1, reason=f"TEST PG the customer changed her mind about it {TAG}", pos_profile=C.pa))
         frappe.db.commit()
         return abs(drawer.shift_cash_out(C.sa) - taken0 - 500) < 0.01, f"shift cash out {taken0} -> {drawer.shift_cash_out(C.sa)}"
     check("f21_refund_counts_in_the_shift_cash_out", mgr_cancel)
@@ -277,7 +277,7 @@ def f21(C):
     C.rules.append(owner_rule(C.U["cash_a"], "DEP-CANCEL"))
     frappe.db.commit()
     check("f21_refund_above_the_cap_needs_the_branch_manager", lambda: raises(
-        lambda: as_user(C.U["cash_a"], lambda: DP.cancel(d2, reason="TEST PG the customer changed her mind again", pos_profile=C.pa)), "APPROVAL_REQUIRED"))
+        lambda: as_user(C.U["cash_a"], lambda: DP.cancel(d2, reason=f"TEST PG the customer changed her mind again {TAG}", pos_profile=C.pa)), "APPROVAL_REQUIRED"))
     check("f21_refused_refund_left_the_deposit_open", lambda: (frappe.db.get_value("PARIS Deposit", d2, "status") == "Open", ""))
     d3 = take(I2, 200)          # the whole price paid up front: nothing left at pickup
 
@@ -345,6 +345,19 @@ def exch(C):
     check("exch_basis_leaves_out_today", lambda: (new not in inv, ""))
     check("exch_basis_other_branch_sees_nothing_of_branch_a", lambda: (
         old not in (as_user(C.U["cash_b"], lambda: EX.exchange_basis(C.pb)).get("invoices") or {}), ""))
+    def routes():
+        import frappe.handler  # noqa: F401
+        bad = []
+        for m in ("exchange_lookup", "submit_exchange", "request_exchange_cash_approval", "exchange_basis"):
+            try:
+                frappe.get_attr("paris_erp.api.pos." + m)
+                bad.append("api.pos." + m + " exists")
+            except Exception:  # noqa: BLE001  - the path the page used before the fix: not a method (every online exchange failed)
+                pass
+            if frappe.get_attr("paris_erp.exchange." + m) not in frappe.whitelisted:
+                bad.append("exchange." + m + " not whitelisted")
+        return not bad, str(bad)
+    check("exch_page_routes_are_the_exchange_module", routes)
     check("exch_basis_other_branch_profile_refused", lambda: raises(lambda: as_user(C.U["cash_b"], lambda: EX.exchange_basis(C.pa))))
 
 
@@ -379,7 +392,8 @@ def f13(C):
     r.submit()
     repl, foreign = receipt(2), receipt(2, supplier=S2)
     frappe.db.commit()
-    match = lambda v: as_user(C.owner, lambda: SW.match_credit_note(r.name, "Purchase Receipt", v, "TEST PG replacement goods arrived from the supplier"))  # noqa: E731
+    match = lambda v, why=f"TEST PG replacement goods arrived from the supplier {TAG}": as_user(  # noqa: E731
+        C.owner, lambda: SW.match_credit_note(r.name, "Purchase Receipt", v, why))
     check("f13_other_supplier_receipt_refused", lambda: raises(lambda: match(foreign), "BAD_VOUCHER"))
 
     def ok():
@@ -388,7 +402,8 @@ def f13(C):
         row = frappe.db.get_value("PARIS Supplier Alert", out["name"], ["status", "credit_voucher_type", "credit_voucher_name"], as_dict=True)
         return row.status == "Resolved" and row.credit_voucher_type == "Purchase Receipt" and row.credit_voucher_name == repl, str(row)
     check("f13_replacement_receipt_closes_the_return", ok)
-    check("f13_same_receipt_never_clears_twice", lambda: raises(lambda: match(repl), "ALREADY_MATCHED"))
+    check("f13_same_receipt_never_clears_twice", lambda: raises(lambda: match(repl, f"TEST PG the same replacement receipt offered a second time {TAG}"),
+                                                                "ALREADY_MATCHED"))
 
 
 # ---------------------------------------------------------------- F14: settled SUP-PL claims are read back
