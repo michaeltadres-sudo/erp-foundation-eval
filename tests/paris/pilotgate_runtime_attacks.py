@@ -357,6 +357,12 @@ def f13(C):
     S = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST PG S {TAG}", "supplier_group": sg[0]}).insert(ignore_permissions=True).name
     S2 = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST PG T {TAG}", "supplier_group": sg[0]}).insert(ignore_permissions=True).name
     I5 = make_item("R1", C.group, 200)
+    if frappe.db.exists("DocType", "PARIS Season"):          # F1 (D-079): every purchase line carries the item's season
+        n = "Summer 2097"
+        if not frappe.db.exists("PARIS Season", n):
+            frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": n, "enabled": 1,
+                            "start_date": str(add_days(TODAY, -400)), "end_date": str(add_days(TODAY, 400))}).insert(ignore_permissions=True)
+        frappe.db.set_value("Item", I5, "paris_season", n, update_modified=False)
 
     def receipt(qty, supplier=S, days_ago=0):
         d = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": supplier, "company": COMPANY, "set_warehouse": C.wa, "set_posting_time": 1,
@@ -430,7 +436,7 @@ def campaigns(C):
         frappe.db.commit()
         return frappe.db.get_value("Customer", no, "paris_marketing_consent") in (1, "1"), ""
     check("campaign_cashier_records_consent", by_cashier)
-    nobody = make_user("nobody", ["Blogger"])
+    nobody = make_user("nobody", [])
     check("campaign_user_without_the_right_cannot_record_consent", lambda: raises(
         lambda: as_user(nobody, lambda: CP.set_consent(yes, 1, reason="TEST PG somebody without the right tries"))))
 
