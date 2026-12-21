@@ -235,3 +235,33 @@ def flag_states(code, message, review_draft):
     before = {"state": "made offline on the till, not on the server yet"}
     after = {"state": "not posted: waits for the branch manager's review", "code": str(code or "UNKNOWN"), "review_draft": review_draft or None}
     return before, after, reason[:300]
+
+
+# ---------------------------------------------------------------- PILOT-GATE (D-134 (1)): the offline price basis
+def offline_basis(invoices, returned):
+    """What the till keeps for offline exchanges: the PAID price per piece of every line still returnable. invoices: [{invoice, posting_date,
+    lines: [{row, item_code, qty, rate, net_rate, amount, net_amount}]}]; returned: {row: qty already returned or exchanged}. Returns
+    {invoice: {posting_date, lines: [{row, item_code, piece, returnable_qty}]}} (fully returned lines and invoices left out)."""
+    out = {}
+    for inv in invoices or ():
+        lines = []
+        for s in inv.get("lines") or ():
+            left = round(float(s.get("qty") or 0) - abs(float((returned or {}).get(s["row"]) or 0)), 6)
+            if left <= 1e-9:
+                continue
+            lines.append({"row": s["row"], "item_code": s["item_code"], "piece": money(piece_paid(s)), "returnable_qty": left})
+        if lines:
+            out[inv["invoice"]] = {"posting_date": str(inv.get("posting_date") or ""), "lines": lines}
+    return out
+
+
+def offline_piece(basis, invoice, item_code):
+    """(row, paid piece price) for an item of an invoice the till knows offline. An invoice not in the basis (today's, another branch's, past
+    the window, or never downloaded) is refused offline (EXCHANGE_OFFLINE_UNKNOWN): the cached list price is never used as the paid price."""
+    inv = (basis or {}).get(invoice)
+    if not inv:
+        raise ExchangeError("EXCHANGE_OFFLINE_UNKNOWN", f"{invoice!r} is not on this till's offline list: exchange it when the internet is back")
+    for line in inv.get("lines") or ():
+        if line.get("item_code") == item_code and float(line.get("returnable_qty") or 0) > 0:
+            return line["row"], float(line["piece"])
+    raise ExchangeError("ITEM_NOT_ON_INVOICE", f"{item_code!r} is not on invoice {invoice} (or already returned)")

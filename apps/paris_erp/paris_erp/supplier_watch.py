@@ -689,10 +689,18 @@ def _drop_dead_claims():
     """Fable review B2: a return matched by hand to a voucher that is no longer posted (cancelled, deleted, never submitted) awaits again."""
     for r in frappe.get_all(DT, filters={"kind": L.RETURN_KIND, "claim_key": ["is", "set"]}, fields=["name", "credit_voucher_type", "credit_voucher_name"],
                             limit_page_length=0):
-        ok = r.credit_voucher_type in (PI, JE) and r.credit_voucher_name and frappe.db.get_value(
+        ok = r.credit_voucher_type in (PI, JE, PR_DT) and r.credit_voucher_name and frappe.db.get_value(
             r.credit_voucher_type, r.credit_voucher_name, "docstatus") == 1
         if not ok:
             _reopen_claim(r.name, f"credit note {r.credit_voucher_type} {r.credit_voucher_name} is no longer posted")
+        elif r.credit_voucher_type == PR_DT and _billed_lines(r.credit_voucher_name):
+            # PILOT-GATE (F13): replacement goods that were billed later are paid for: they no longer settle the return
+            _reopen_claim(r.name, f"replacement goods billed: {r.credit_voucher_type} {r.credit_voucher_name}")
+
+
+def _billed_lines(receipt):
+    return frappe.db.sql("""select count(*) from `tabPurchase Invoice Item` i join `tabPurchase Invoice` p on p.`name` = i.`parent`
+                            where i.`purchase_receipt` = %s and p.`docstatus` = 1""", (receipt,))[0][0]
 
 
 def voucher_cancelled(doc, method=None):
@@ -805,6 +813,16 @@ def _voucher_amount(voucher_type, voucher_name, supplier, company):
     return None, "not a credit note"
 
 
+def _replacement_amount(receipt_name, ret):
+    """PILOT-GATE (F13): replacement goods for a return: an unbilled receipt of the same supplier (supplier_watch_logic.replacement_amount)."""
+    r = frappe.db.get_value(PR_DT, receipt_name, ["docstatus", "is_return", "supplier", "company", "posting_date", "base_net_total", "per_billed"],
+                            as_dict=True)
+    if not r:
+        return None, "not a receipt"
+    r["billed_lines"] = _billed_lines(receipt_name)
+    return L.replacement_amount(r, {"supplier": ret.supplier, "company": ret.company, "posting_date": getdate(ret.posting_date)})
+
+
 @frappe.whitelist(methods=["POST"])
 def match_credit_note(return_receipt: str, voucher_type: str, voucher_name: str, reason: str):
     """A credit note received outside the system's link (a journal entry, or a debit note not made from the return) matched by hand to one
@@ -829,9 +847,13 @@ def match_credit_note(return_receipt: str, voucher_type: str, voucher_name: str,
             frappe.throw(_("[PERMISSION] Matching a credit note: not open to you."), frappe.PermissionError)
         PR.require("SUP-MATCH-CREDIT", DEFAULT_MATCH, what, branch=branch, reference=(PR_DT, ret.name), code="PERMISSION")
     RQ.check(reason, 10, _("Matching a supplier credit note"), PR_DT, ret.name)
-    if voucher_type not in (PI, JE) or not isinstance(voucher_name, str) or not voucher_name:
-        frappe.throw(_("[BAD_VOUCHER] A credit note is a submitted debit note (Purchase Invoice return) or Journal Entry."), frappe.ValidationError)
-    amount, why = _voucher_amount(voucher_type, voucher_name, ret.supplier, ret.company)
+    if voucher_type not in (PI, JE, PR_DT) or not isinstance(voucher_name, str) or not voucher_name:
+        frappe.throw(_("[BAD_VOUCHER] A credit note is a submitted debit note (Purchase Invoice return) or Journal Entry, or the receipt of "
+                       "replacement goods (Purchase Receipt, never billed)."), frappe.ValidationError)
+    if voucher_type == PR_DT:            # PILOT-GATE (F13): the supplier sent goods instead of a credit note
+        amount, why = _replacement_amount(voucher_name, ret)
+    else:
+        amount, why = _voucher_amount(voucher_type, voucher_name, ret.supplier, ret.company)
     if amount is None:
         frappe.throw(_("[BAD_VOUCHER] This voucher is not a submitted credit note from this supplier in this company ({0}).").format(why),
                      frappe.ValidationError)

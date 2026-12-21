@@ -231,10 +231,11 @@ def lapsed(last_purchase, today, weeks):
     return bool(lp) and (t - lp).days >= int(weeks) * 7
 
 
-def segment(customers, rules, today, opted_out_phones=()):
+def segment(customers, rules, today, opted_out_phones=(), require_consent=False):
     """customers: [{"customer", "name", "phone", "opted_out", "branch", "spend", "last_purchase", "categories", "sizes", "birthday"}].
     rules: {"branch", "item_group", "size", "min_spend", "lapsed_weeks", "birthday_days"} (empty = no condition).
-    Returns (included, excluded) where excluded is [(customer, reason)]. Opt-out (by customer or by phone) always wins."""
+    Returns (included, excluded) where excluded is [(customer, reason)]. Opt-out (by customer or by phone) always wins.
+    require_consent (D-134 (3), opt-in, replacing the opt-out basis of D-110): a customer without a recorded consent ("consented") is left out."""
     blocked = {canonical_phone(p) for p in opted_out_phones if p}
     inc, exc, seen = [], [], set()
     for c in sorted(customers, key=lambda x: str(x.get("customer"))):
@@ -244,6 +245,8 @@ def segment(customers, rules, today, opted_out_phones=()):
             why = "opted_out"
         elif phone and phone in blocked:
             why = "phone_opted_out"
+        elif require_consent and not c.get("consented"):
+            why = "no_consent"
         elif not valid_mobile(phone):
             why = "no_mobile"
         elif phone in seen:

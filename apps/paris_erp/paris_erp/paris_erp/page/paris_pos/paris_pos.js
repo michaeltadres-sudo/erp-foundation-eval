@@ -99,6 +99,7 @@
 		EXCHANGE_OTHER_BRANCH: "الفاتورة من فرع آخر: لا استبدال هنا.",
 		ITEM_NOT_ON_INVOICE: "القطعة دي مش موجودة على الفاتورة الأصلية.",
 		ALREADY_RETURNED: "القطعة دي اترجعت أو اتبدلت قبل كده.",
+		EXCHANGE_OFFLINE_UNKNOWN: "الفاتورة دي مش محفوظة على الجهاز (فاتورة النهارده أو فرع تاني أو أقدم من مدة الاستبدال). الاستبدال بيها لما النت يرجع.",
 		EXCHANGE_WINDOW: "مدة الاستبدال انتهت لهذه الفاتورة.",
 		EXCHANGE_LOWER_OFFLINE: "بدون إنترنت: القطع الجديدة لازم تكون بنفس السعر أو أغلى.",
 		EXCHANGE_OFFLINE_LIMIT: "وصلت لأقصى عدد استبدالات بدون إنترنت في الوردية دي. استنى النت.",
@@ -387,6 +388,35 @@
 		throw new PPError(code || "ERROR", text || "HTTP " + r.status, false);
 	}
 	const pos = (m, a) => call(API_POS + m, a);
+	// the exchange methods live in paris_erp.exchange (PILOT-GATE: the page called paris_erp.api.pos.<method>, which does not exist)
+	const API_EXCH = "paris_erp.exchange.";
+	const exch = (m, a) => call(API_EXCH + m, a);
+	// PILOT-GATE (D-134 (1)): the price PAID per piece of this branch's past cashier sales, kept on the device for offline exchanges
+	// (offline the returned piece is never valued at today's list price); refreshed at every bootstrap while online
+	function exBasisKey() {
+		return "pp_exbasis:" + S.profile;
+	}
+	async function loadExchangeBasis() {
+		try {
+			const r = await fetch("/api/method/" + API_EXCH + "exchange_basis?pos_profile=" + encodeURIComponent(S.profile), {
+				credentials: "same-origin",
+				cache: "no-store",
+				headers: { Accept: "application/json" },
+			});
+			if (!r.ok) return;
+			const j = await r.json();
+			if (j && j.message && j.message.invoices) localStorage.setItem(exBasisKey(), JSON.stringify(j.message));
+		} catch (e) {
+			/* offline or too big: the last basis stays */
+		}
+	}
+	function exBasis() {
+		try {
+			return JSON.parse(localStorage.getItem(exBasisKey()) || "null");
+		} catch (e) {
+			return null;
+		}
+	}
 
 	// ------------------------------------------------------------------ online / offline
 	function setOnline(v) {
@@ -588,6 +618,7 @@
 			applyBoot(fresh);
 			await DB.set(S.cacheKey, { saved_at: nowStr(), data: fresh });
 			S.bootFrom = "server";
+			loadExchangeBasis();
 		} else if (!refreshOnly) {
 			const cached = await DB.get(S.cacheKey);
 			if (!cached) throw new PPError("NO_CACHE", S.cacheKey, true);
@@ -2049,7 +2080,7 @@ ${x.lines
 			readSum();
 			err.classList.add("pp-hidden");
 			try {
-				const r = await pos("request_exchange_cash_approval", {
+				const r = await exch("request_exchange_cash_approval", {
 					pos_profile: S.profile,
 					original_invoice: st.invoice,
 					lines: JSON.stringify(st.back.filter((b) => b.qty > 0).map((b) => ({ row: b.row, qty: b.qty }))),
@@ -2074,7 +2105,7 @@ ${x.lines
 				return renderSum();
 			}
 			try {
-				const r = await pos("exchange_lookup", { pos_profile: S.profile, invoice: st.invoice });
+				const r = await exch("exchange_lookup", { pos_profile: S.profile, invoice: st.invoice });
 				if (!r.within_window) return boxError("pp-ex-error", { code: "EXCHANGE_WINDOW" });
 				st.back = r.lines.map((l) => ({ row: l.row, item_code: l.item_code, piece: l.piece, max: l.returnable_qty, qty: 0 }));
 				m.querySelector("#pp-ex-lines").innerHTML = `<table class="pp-rettable"><tr><th>الصنف</th><th>المباع</th><th>يمكن استبداله</th><th>المدفوع للقطعة</th><th>الكمية الراجعة</th></tr>${r.lines
@@ -2096,12 +2127,19 @@ ${x.lines
 			}
 		});
 		m.querySelector("#pp-ex-add").addEventListener("click", () => {
-			// offline the paid price is not known here: the cached list price is the safe estimate (a paid price is never above it)
+			// PILOT-GATE (D-134 (1)): offline the returned piece is worth what the customer PAID on the original line (the device's basis of this
+			// branch's past sales), never today's list price; an invoice the device does not know is exchanged online only
 			const code = m.querySelector("#pp-ex-code").value.trim();
 			const it = S.items.get(code) || [...S.items.values()].find((x) => (x.barcodes || []).includes(code));
 			if (!it) return boxError("pp-ex-error", { code: "ITEM_NOT_FOUND" });
 			const q = Math.max(1, num(m.querySelector("#pp-ex-qty").value));
-			st.back.push({ row: null, item_code: it.item_code, piece: Number(it.price || 0), max: q, qty: q });
+			const b = exBasis();
+			const inv = b && b.invoices && b.invoices[st.invoice];
+			if (!inv) return boxError("pp-ex-error", { code: "EXCHANGE_OFFLINE_UNKNOWN" });
+			const usedOf = (row) => st.back.filter((x) => x.row === row).reduce((a, x) => a + x.qty, 0);
+			const line = inv.lines.find((l) => l.item_code === it.item_code && Number(l.returnable_qty) - usedOf(l.row) >= q);
+			if (!line) return boxError("pp-ex-error", { code: inv.lines.some((l) => l.item_code === it.item_code) ? "ALREADY_RETURNED" : "ITEM_NOT_ON_INVOICE" });
+			st.back.push({ row: line.row, item_code: it.item_code, piece: Number(line.piece), max: q, qty: q });
 			m.querySelector("#pp-ex-offlist").innerHTML = st.back.map((b) => `<div>${esc(b.item_code)} × ${fmt(b.qty)}</div>`).join("");
 			m.querySelector("#pp-ex-code").value = "";
 			renderSum();
@@ -2114,7 +2152,7 @@ ${x.lines
 			try {
 				if (S.online) {
 					try {
-						const r = await pos("submit_exchange", { payload: JSON.stringify(exchangePayload(st, false)) });
+						const r = await exch("submit_exchange", { payload: JSON.stringify(exchangePayload(st, false)) });
 						return afterExchange(m, st, r, null);
 					} catch (x) {
 						if (!x.network) return boxError("pp-ex-error", x);

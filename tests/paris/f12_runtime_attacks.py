@@ -103,11 +103,15 @@ def make_account(name, parent, account_type=None, root=None):
 
 
 def make_profile(key, warehouse, users, customer, cash):
+    # D-072 reason (PILOT-GATE, D-134 review finding F12): an expense is paid from the branch PETTY CASH account, never a till's drawer. The
+    # account this suite calls the branch cash (`cash`, CASH_A / CASH_B) is now the profile's petty cash account and the till gets a drawer
+    # account of its own; every check below is unchanged and still proves the same branch isolation on that cash account.
+    drawer = make_account(f"Till {key}", frappe.db.get_value("Account", cash, "parent_account"), "Cash")
     comp = frappe.get_doc("Company", COMPANY)
     p = frappe.get_doc({"doctype": "POS Profile", "__newname": f"TEST F12 {key} {TAG}", "company": COMPANY, "customer": customer, "warehouse": warehouse,
                         "currency": comp.default_currency or "EGP", "selling_price_list": "TEST RETAIL", "write_off_account": comp.write_off_account,
                         "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
-                        "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
+                        "account_for_change_amount": drawer, "paris_petty_cash_account": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
                         "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
                         "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
                         "paris_limit_change_reason": f"TEST F12 expenses profile {key} made for the runtime run {TAG}"})

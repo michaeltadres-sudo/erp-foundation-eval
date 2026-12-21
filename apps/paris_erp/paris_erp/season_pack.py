@@ -587,12 +587,28 @@ def compute(supplier, season, company, payments_from=None, payments_to=None, as_
                         claim_links=short["claim_links"])
     led, pending = _ledger(as_of)
     lg = L.ledger_figures(led, supplier, s.name, purch["stock_vouchers"])
+    lg = L.apply_settled_claims(lg, _settled_claims(supplier, s.name, company))      # PILOT-GATE (F14): K never deducted twice
     gl = _gl_rows(supplier, company, as_of)
     pay = L.payments(gl, supplier, company, start, end)
     bal = L.open_balance(gl, supplier, company, as_of)
     header = {"supplier": supplier, "supplier_name": sup_name, "season": s.name, "season_label": s.label_ar or s.name, "company": company,
               "currency": frappe.get_cached_value("Company", company, "default_currency"), "as_of": str(as_of)}
     return L.build_pack(header, purch, lg, pay, bal, cfg, pending, shortage=short["section"])
+
+
+def _settled_claims(supplier, season, company):
+    """PILOT-GATE (F14): the SUP-PL claim lines the APPROVED packs of this supplier / season / company already deducted (a draft pack settles
+    nothing)."""
+    packs = frappe.get_all(PACK, filters={"supplier": supplier, "season": season, "company": company, "status": "Approved"},
+                           fields=["name", "data_json"], order_by="creation asc", limit_page_length=0)
+    rows = []
+    for p in packs:
+        try:
+            data = json.loads(p.data_json or "{}")
+        except ValueError:
+            data = {}
+        rows.append({"name": p.name, "claims": data.get("claims") or {}})
+    return L.settled_claims_index(rows)
 
 
 # ---------------------------------------------------------------- the files

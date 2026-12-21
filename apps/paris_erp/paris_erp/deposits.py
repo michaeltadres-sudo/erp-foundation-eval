@@ -589,7 +589,7 @@ def pickup(name: str, pos_profile: str, mode_of_payment: str | None = None):
     finally:
         frappe.flags[PICKUP_FLAG] = None
     doc.update({"status": "Picked Up", "sales_invoice": si, "pickup_payment_entry": rest_pe, "pickup_amount": rest, "pickup_mode": mode if rest_pe else None,
-                "pickup_opening_entry": shift.name if rest_pe else None, "picked_up_by": user, "picked_up_on": today})
+                "pickup_opening_entry": shift.name, "picked_up_by": user, "picked_up_on": today})
     doc.flags.paris_deposit = True
     doc.flags.ignore_permissions = True
     doc.save()
@@ -692,6 +692,7 @@ def cancel(name: str, reason: str, pos_profile: str | None = None, refund_amount
         shift = rows[0].name
         profile = frappe.get_doc("POS Profile", pos_profile)
         mode = _pick_mode(profile, doc.mode_of_payment if doc.mode_of_payment in _modes(profile) else None)
+        _refund_cap(doc, user, pos_profile, shift, refund)
         refund_pe = _payment("Pay", doc.customer, doc.company, mode, refund, today, f"PARIS deposit {doc.name} refund")
     if kept > 0.004:
         je = _kept_journal(doc, kept, s["forfeit_account"], today)
@@ -707,6 +708,24 @@ def cancel(name: str, reason: str, pos_profile: str | None = None, refund_amount
                     "before": {"status": "Open"}, "after": {"status": "Cancelled"}})
     return {"name": doc.name, "status": doc.status, "refund_amount": refund, "kept_amount": kept, "refund_entry": refund_pe, "forfeit_journal": je,
             "rule": s["rule"]}
+
+
+def _refund_cap(doc, user, pos_profile, shift, refund):
+    """PILOT-GATE (D-134 (2), D-026 #1): the refund is cash out of this shift's drawer: with the shift's cash moves out and earlier refunds it
+    stays within the per-shift cap (drawer.shift_cash_out_limit), else only the branch's own manager or the owner pays it (logged as a
+    cash-limit approval, a sensitive event). Read under the shift row lock taken by drawer.lock_open_shift."""
+    from paris_erp import drawer
+
+    taken, limit = drawer.shift_cash_out(shift), drawer.shift_cash_out_limit(pos_profile)
+    if not L.refund_cap_problem(taken, refund, limit):
+        return
+    manager = B.MANAGER_ROLE in frappe.get_roles(user) and (not B.is_restricted(user) or doc.branch in B.user_branches(user))
+    if not (_is_owner(user) or manager):
+        _fail("APPROVAL_REQUIRED", _("This refund takes the cash out of the shift above {0}: the branch manager or the owner pays it.").format(limit),
+              frappe.PermissionError)
+    _audit("cash_limit_approval", doc.name, branch=doc.branch,
+           details={"what": "deposit refund above the shift cash-out cap", "shift": shift, "taken_before": taken, "refund": refund, "limit": limit,
+                    "approved_by": user})
 
 
 def _kept_journal(doc, kept, account, today):

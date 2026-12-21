@@ -152,8 +152,13 @@ def phone():
 
 
 def make_customer(key, base, mobile=None, opt_out=0, birthday=None):
-    c = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST F28 {key} {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
-                        "territory": base.territory, "paris_mobile": mobile or phone(), "paris_marketing_opt_out": opt_out, "paris_birthday": birthday})
+    # D-072 reason (D-134 (3), 21 Dec: campaigns are opt-in only): every TEST customer of this suite records the customer's consent, so the
+    # checks below keep testing what they tested (segments, opt-out winning, queueing once, codes); the opt-in rule has its own checks in
+    # tests/paris/pilotgate_runtime_attacks.py and test_pg_campaign_optin.py
+    consent = {"paris_marketing_consent": 1} if frappe.get_meta("Customer").has_field("paris_marketing_consent") else {}
+    c = frappe.get_doc(dict({"doctype": "Customer", "customer_name": f"TEST F28 {key} {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
+                             "territory": base.territory, "paris_mobile": mobile or phone(), "paris_marketing_opt_out": opt_out, "paris_birthday": birthday},
+                            **consent))
     c.insert(ignore_permissions=True)
     return c.name
 

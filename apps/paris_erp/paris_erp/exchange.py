@@ -25,7 +25,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt, now_datetime, today
+from frappe.utils import add_days, cint, cstr, flt, now_datetime, today
 
 from paris_erp import branch as B
 from paris_erp import exchange_logic as X
@@ -382,6 +382,39 @@ def exchange_lookup(pos_profile: str, invoice: str):
             "within_window": X.window_problem(orig.posting_date, today(), s["window_days"]) is None,
             "lines": [{"row": x["row"], "item_code": x["item_code"], "item_name": x["item_name"], "qty": x["qty"],
                        "returnable_qty": L.returnable_qty(x["qty"], back.get(x["row"], 0.0)), "piece": X.money(X.piece_paid(x))} for x in sold]}
+
+
+MAX_BASIS_LINES = 20000
+
+
+@frappe.whitelist(methods=["GET"])
+def exchange_basis(pos_profile: str):
+    """PILOT-GATE (D-134 (1)): the paid price per piece of every returnable line of this branch's cashier sales of the return window, for the
+    till's offline exchanges (offline the paid price is otherwise unknown; the cached list price is not the price paid). Only the caller's own
+    branch (D-025 #2). Today's sales are left out: their total is the open shift's (D-035 blind count), so they are exchanged online only.
+    No customer data, no payments, no stock."""
+    pos = _pos()
+    profile = pos._profile(pos_profile)
+    branch = B.branch_of_profile(profile.name)
+    profiles = tuple(p for p in frappe.get_all("POS Profile", filters={"company": profile.company}, pluck="name")
+                     if B.branch_of_profile(p) == branch) or (profile.name,)
+    s = settings()
+    rows = frappe.db.sql(
+        """select si.name as invoice, si.posting_date, sii.name as `row`, sii.item_code, sii.qty, sii.rate, sii.net_rate, sii.amount, sii.net_amount
+           from `tabSales Invoice` si join `tabSales Invoice Item` sii on sii.parent = si.name and sii.parenttype = 'Sales Invoice'
+           where si.docstatus = 1 and si.is_return = 0 and si.is_pos = 1 and si.company = %(company)s and si.pos_profile in %(profiles)s
+             and si.posting_date >= %(since)s and si.posting_date < %(today)s
+           order by si.posting_date desc, si.name asc, sii.idx asc limit %(limit)s""",
+        {"company": profile.company, "profiles": profiles, "since": add_days(today(), -int(s["window_days"])), "today": today(),
+         "limit": MAX_BASIS_LINES}, as_dict=True)
+    by_inv = {}
+    for r in rows:
+        by_inv.setdefault(r.invoice, {"invoice": r.invoice, "posting_date": r.posting_date, "lines": []})["lines"].append(
+            {"row": r.row, "item_code": r.item_code, "qty": flt(r.qty), "rate": flt(r.rate), "net_rate": flt(r.net_rate), "amount": flt(r.amount),
+             "net_amount": flt(r.net_amount)})
+    back = pos._returned_qty([r.row for r in rows]) if rows else {}
+    return {"pos_profile": profile.name, "as_of": str(today()), "window_days": s["window_days"], "today_excluded": 1,
+            "truncated": int(len(rows) >= MAX_BASIS_LINES), "invoices": X.offline_basis(list(by_inv.values()), back)}
 
 
 @frappe.whitelist(methods=["POST", "GET"])

@@ -28,8 +28,10 @@ def test_shift_cash_out_counts_deposit_refunds():
 def test_cancel_checks_the_cap_before_paying_the_refund():
     s = (PKG / "deposits.py").read_text(encoding="utf-8")
     body = re.search(r"def cancel\(name: str.*?\n\ndef ", s, re.S).group(0)
-    i_cap, i_pay = body.find("refund_cap_problem("), body.find('_payment("Pay"')
+    i_cap, i_pay = body.find("_refund_cap("), body.find('_payment("Pay"')
     assert 0 < i_cap < i_pay
+    helper = re.search(r"def _refund_cap\(.*?\n\n\ndef ", s, re.S).group(0)
+    assert "L.refund_cap_problem(" in helper and "APPROVAL_REQUIRED" in helper
 
 
 def test_pickup_always_links_the_shift():

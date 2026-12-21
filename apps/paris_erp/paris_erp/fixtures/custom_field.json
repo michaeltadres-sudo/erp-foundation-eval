@@ -291,6 +291,22 @@
  },
  {
   "doctype": "Custom Field",
+  "name": "POS Profile-paris_petty_cash_account",
+  "dt": "POS Profile",
+  "module": "PARIS ERP",
+  "fieldname": "paris_petty_cash_account",
+  "fieldtype": "Link",
+  "options": "Account",
+  "label": "PARIS petty cash / safe account (branch expenses)",
+  "insert_after": "paris_cash_out_shift_cap",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 0,
+  "permlevel": 1,
+  "description": "PILOT-GATE (F12): the branch's petty cash / safe ledger account that branch expenses are paid from. Never the till's drawer account (refused): drawer cash leaves only through a cash move of the open shift."
+ },
+ {
+  "doctype": "Custom Field",
   "name": "POS Profile-paris_limit_change_reason",
   "dt": "POS Profile",
   "module": "PARIS ERP",
@@ -736,6 +752,34 @@
   "no_copy": 1,
   "search_index": 1,
   "description": "F28: when ticked the customer never gets a campaign message (also any customer with the same mobile). Anybody may tick it; only the owner (or whom he allows, CAMP-OPTIN) clears it."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_marketing_consent",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_marketing_consent",
+  "fieldtype": "Check",
+  "label": "Agreed to receive offers (وافق على رسائل العروض)",
+  "insert_after": "paris_marketing_opt_out",
+  "read_only": 0,
+  "no_copy": 1,
+  "search_index": 1,
+  "description": "D-134 (opt-in): campaign messages go ONLY to customers with this ticked, recorded by whom the owner allows (CAMP-CONSENT). An opt-out always wins."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Customer-paris_consent_on",
+  "dt": "Customer",
+  "module": "PARIS ERP",
+  "fieldname": "paris_consent_on",
+  "fieldtype": "Datetime",
+  "label": "Consent recorded on",
+  "insert_after": "paris_marketing_consent",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "description": "D-134: when the customer's consent to offers was recorded (set by the server)."
  },
  {
   "doctype": "Custom Field",

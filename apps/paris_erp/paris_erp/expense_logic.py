@@ -212,3 +212,22 @@ def receipt_type_ok(url):
 # ---------------------------------------------------------------- messages (queued only, never sent here)
 def owner_message(name, branch, category, amount, recorded_by):
     return (f"PARIS - مصروف فرع ينتظر اعتمادك: {name} - الفرع {branch} - البند {category} - المبلغ {float(amount):,.2f} - سجله {recorded_by}")[:1000]
+
+
+# ---------------------------------------------------------------- PILOT-GATE (F12): petty cash, never the POS drawer
+def petty_accounts(rows, drawers):
+    """rows: [(petty cash account, drawer account)] of a branch's POS Profiles; drawers: every POS Profile's drawer cash account. The branch's
+    petty cash / safe accounts an expense may be paid from: never an account that is the drawer of any till (the drawer's expected cash at the
+    closing knows only the shift's own moves, so an expense there would show as a false shortage and credit the same cash twice)."""
+    drawers = set(drawers or ())
+    return sorted({p for p, _d in rows or () if p and p not in drawers})
+
+
+def cash_account_problem(account, petty, drawers):
+    """None when `account` is one of the branch's petty cash accounts; DRAWER_ACCOUNT when it is any till's drawer account (whatever the
+    profile says); NOT_YOUR_BRANCH_CASH otherwise."""
+    if account in set(drawers or ()):
+        return "DRAWER_ACCOUNT"
+    if account not in set(petty or ()):
+        return "NOT_YOUR_BRANCH_CASH"
+    return None

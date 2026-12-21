@@ -593,3 +593,36 @@ def scheduled():
     except Exception as exc:  # noqa: BLE001
         frappe.db.rollback()
         frappe.log_error(title="paris_erp cheque alerts", message=cstr(exc)[:1000])
+
+
+# ---------------------------------------------------------------- PILOT-GATE (F10): uncleared cheques and the credit limit
+def credit_exposure_check(doc):
+    """Sales Invoice before_submit (wired through overdue.before_submit_invoice): a credit sale is refused when the customer's received cheques
+    not yet Cleared (In Hand / Deposited), added back to what the ledger shows, take him above his credit limit for the company (a bypass ticked
+    by a manager on the customer is respected, as ERPNext does). A sale made offline and synced later is posted (D-008) and logged."""
+    if cint(doc.get("is_return")) or not doc.get("customer") or not frappe.db.table_exists(DT):
+        return
+    new_amount = flt(doc.get("outstanding_amount"))
+    if new_amount <= 0.01:
+        return
+    row = frappe.db.get_value("Customer Credit Limit", {"parent": doc.customer, "parenttype": "Customer", "company": doc.company},
+                              ["credit_limit", "bypass_credit_limit_check"], as_dict=True)
+    if not row or flt(row.credit_limit) <= 0 or cint(row.bypass_credit_limit_check):
+        return
+    uncleared = flt(frappe.db.sql("""select coalesce(sum(amount), 0) from `tabPARIS Cheque` where direction='Received' and party_type='Customer'
+                                     and party=%s and company=%s and status in %s""", (doc.customer, doc.company, Q.UNCLEARED))[0][0], 2)
+    if uncleared <= 0.01:
+        return
+    from erpnext.selling.doctype.customer.customer import get_customer_outstanding
+
+    outstanding = flt(get_customer_outstanding(doc.customer, doc.company))
+    why = Q.credit_exposure_problem(row.credit_limit, outstanding, uncleared, new_amount)
+    if not why:
+        return
+    from paris_erp.audit_log import log
+
+    if doc.flags.get("paris_offline_sync"):
+        log("credit_limit_uncleared_offline", "Sales Invoice", doc.name, reason=why[:140], details={"customer": doc.customer, "uncleared": uncleared})
+        return
+    frappe.throw(_("[CREDIT_LIMIT_UNCLEARED] Customer {0}: {1}. Wait until the cheques clear, take payment now, or a manager raises the limit.")
+                 .format(doc.customer, why), frappe.ValidationError, title=_("Credit limit"))

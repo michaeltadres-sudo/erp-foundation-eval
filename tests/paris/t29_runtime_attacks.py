@@ -102,6 +102,7 @@ def make_user(key, roles):
 
 
 # generous caps where the fields exist (F37 adds the amount caps): the discount ask below is within a manager's cap
+C_PETTY = {}          # D-072 reason (PILOT-GATE F12): profile key -> its petty cash account
 CAPS = {"paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_max_invoice_discount_percent": 10,
         "paris_max_invoice_discount_percent_manager": 20, "paris_max_discount_amount_line": 15, "paris_max_discount_amount_line_manager": 60,
         "paris_max_discount_amount_invoice": 40, "paris_max_discount_amount_invoice_manager": 150, "paris_cash_move_cap": 503}
@@ -114,6 +115,8 @@ def make_profile(key, warehouse, users, customer, cash):
          "currency": comp.default_currency or "EGP", "selling_price_list": "TEST RETAIL", "write_off_account": comp.write_off_account,
          "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
          "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
+         # D-072 reason (PILOT-GATE F12): branch expenses are paid from the petty cash account, never the drawer (C.petty: own ledger account)
+         "paris_petty_cash_account": C_PETTY.get(key),
          "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
          "paris_limit_change_reason": f"TEST T29 four eyes profile {key} made for the runtime run {TAG}"}
     d.update({k: v for k, v in CAPS.items() if meta.has_field(k)})
@@ -312,7 +315,7 @@ def make_expense(C, me):
     receipt = upload(me)
     fresh()
     r = as_user(me, lambda: X.record(branch=C.wa, category=category, amount=250, receipt=receipt, expense_date=str(clock.today()),
-                                       cash_account=C.cash, note=f"TEST T29 expense {TAG}"))
+                                       cash_account=C.petty, note=f"TEST T29 expense {TAG}"))
     if r.get("status") != "Pending Approval":
         raise RuntimeError(f"the expense does not wait for approval: {r}")
     return r["name"]
@@ -513,6 +516,10 @@ def run():
     C.cust = frappe.get_doc({"doctype": "Customer", "customer_name": f"TEST T29 C {TAG}", "customer_type": "Individual", "customer_group": base.customer_group,
                              "territory": base.territory}).insert(ignore_permissions=True).name
     C.cash = get_bank_cash_account("Cash", COMPANY).get("account")
+    # D-072 reason (PILOT-GATE F12): the expense below is paid from branch A's petty cash account, never a till's drawer; same check otherwise
+    C.petty = frappe.get_doc({"doctype": "Account", "account_name": f"TEST T29 Petty {TAG}", "parent_account": frappe.db.get_value("Account", C.cash, "parent_account"),
+                              "company": COMPANY, "is_group": 0, "account_type": "Cash"}).insert(ignore_permissions=True).name
+    C_PETTY["A"] = C.petty
     # the three pairs of delegates (PAIR above): each pair the same roles and the same grants
     C.d1, C.d2 = make_user("own", ["PARIS Branch Manager"]), make_user("other", ["PARIS Branch Manager"])
     C.a1, C.a2 = make_user("accown", ["System Manager", "Accounts Manager"]), make_user("accother", ["System Manager", "Accounts Manager"])

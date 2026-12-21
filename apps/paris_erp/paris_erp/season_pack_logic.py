@@ -465,6 +465,56 @@ def open_balance(gl_rows, supplier, company, as_of):
                   if _gl_in_scope(r, supplier, company) and _d(r.get("posting_date")) is not None and _d(r.get("posting_date")) <= as_of))
 
 
+# ---------------------------------------------------------------- PILOT-GATE (F14): the settlement state of the SUP-PL claims (K)
+CLAIM_KEY_FIELDS = ("invoice", "item", "size", "colour", "purchase_price", "sale_price")
+
+
+def claim_key(c):
+    """One supplier-version claim line: the invoice, the item / size / colour and the two prices (lot_ledger.claim_rows merges by the same)."""
+    return "|".join(f"{_m(c.get(k)):.2f}" if k in ("purchase_price", "sale_price") else str(c.get(k) or "") for k in CLAIM_KEY_FIELDS)
+
+
+def settled_claims_index(approved_packs):
+    """approved_packs: [{name, claims: {lines}}] of the APPROVED packs of one supplier / season / company. Each approved pack deducted the claim
+    lines it listed (only the lines still open when it was made), so their sum per line is what is already settled.
+    Returns {claim_key: {claim, qty, packs}}."""
+    idx = {}
+    for p in approved_packs or ():
+        for c in (p.get("claims") or {}).get("lines") or ():
+            e = idx.setdefault(claim_key(c), {"claim": 0.0, "qty": 0.0, "packs": []})
+            e["claim"] = _m(e["claim"] + _f(c.get("claim")))
+            e["qty"] = round(e["qty"] + _f(c.get("qty")), 6)
+            if p.get("name") not in e["packs"]:
+                e["packs"].append(p.get("name"))
+    return idx
+
+
+def apply_settled_claims(ledger, settled):
+    """The ledger figures with every SUP-PL claim line split into its open part (state "open", counted in K) and the part an approved pack
+    already deducted (state "settled", named packs, never deducted again). claim_total becomes the open total; claim_gross_total and
+    claim_settled_total show the rest, so nothing is silently dropped."""
+    out = dict(ledger)
+    left = {k: dict(v) for k, v in (settled or {}).items()}
+    open_, done = [], []
+    for c in ledger.get("claims") or ():
+        e = left.get(claim_key(c))
+        claim, qty = _f(c.get("claim")), _f(c.get("qty"))
+        s_claim = min(claim, _f(e["claim"])) if e else 0.0
+        s_qty = min(qty, _f(e["qty"])) if e else 0.0
+        if e:
+            e["claim"], e["qty"] = e["claim"] - s_claim, e["qty"] - s_qty
+        if s_claim > 0.005:
+            done.append(dict(c, claim=_m(s_claim), qty=round(s_qty, 6), state="settled", packs=list(e["packs"])))
+        rest = _m(claim - s_claim)
+        if rest > 0.005:
+            open_.append(dict(c, claim=rest, qty=round(qty - s_qty, 6), state="open"))
+    out["claims"], out["claims_settled"] = open_, done
+    out["claim_gross_total"] = _m(sum(_f(c.get("claim")) for c in ledger.get("claims") or ()))
+    out["claim_settled_total"] = _m(sum(x["claim"] for x in done))
+    out["claim_total"] = _m(sum(x["claim"] for x in open_))
+    return out
+
+
 # ---------------------------------------------------------------- the proposal
 def settlement(balance, unbilled, awaiting, claims, cfg):
     cfg = norm_settings(cfg)
@@ -562,7 +612,7 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0, shor
         "purchases_value": t["purchases_value"], "returned_qty": t["returned_qty"], "credited_value": t["credited_value"],
         "awaiting_qty": t["awaiting_qty"], "awaiting_value": t["awaiting_value"], "sold_qty": ledger["sold_qty"], "sold_value": ledger["sold_value"],
         "sold_cost": ledger["sold_cost"], "remaining_qty": ledger["remaining_qty"], "remaining_cost": ledger["remaining_cost"],
-        "claim_total": ledger["claim_total"], "payments_total": pay["payments_total"], "journal_total": pay["journal_total"],
+        "claim_total": ledger["claim_total"], "claim_settled_total": _m(ledger.get("claim_settled_total")), "payments_total": pay["payments_total"], "journal_total": pay["journal_total"],
         "open_balance": _m(balance), "proposed_settlement": st["value"],
         "unbilled_value_with_tax": t.get("unbilled_value_with_tax", 0.0), "awaiting_value_with_tax": t.get("awaiting_value_with_tax", 0.0),
         "shortage_claim_value": sh["claim_value"], "shortage_settled_value": sh["settled_value"], "shortage_open_value": sh["open_value"],
@@ -574,7 +624,10 @@ def build_pack(header, purch, ledger, pay, balance, cfg, pending_reposts=0, shor
         "taxed_documents": purch.get("taxed_documents", []),
         "sales": {"by_item": ledger["sold_by_item"], "sold_qty": ledger["sold_qty"], "sold_value": ledger["sold_value"], "sold_cost": ledger["sold_cost"]},
         "stock": {"lots": ledger["lots"], "remaining_qty": ledger["remaining_qty"], "remaining_cost": ledger["remaining_cost"]},
-        "claims": {"lines": ledger["claims"], "total": ledger["claim_total"]},
+        "claims": {"lines": ledger["claims"], "total": ledger["claim_total"],
+                   # PILOT-GATE (F14): what approved packs already deducted, by line and pack (never deducted again)
+                   "settled_lines": ledger.get("claims_settled", []), "settled_total": _m(ledger.get("claim_settled_total")),
+                   "gross_total": _m(ledger.get("claim_gross_total", ledger["claim_total"]))},
         "payments": pay, "balance": {"open_balance": _m(balance), "as_of": header.get("as_of")},
         "shortage": sh, "settlement": st, "controls": ctl, "check_needed": not all(c["ok"] for c in ctl), "problems": ledger["problems"], "totals": totals,
         "settings": norm_settings(cfg),

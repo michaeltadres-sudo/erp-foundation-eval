@@ -9,6 +9,10 @@ The pure rules are in campaign_logic.py; this is the Frappe side (docs/features/
 - Opt-out (Customer.paris_marketing_opt_out) is respected at every step: the segment leaves out an opted-out customer and every customer with
   the same mobile; ticking it later withdraws the customer's pending campaign messages (status Failed, "OPTED_OUT"); a campaign message of an
   opted-out customer can never be set back to Pending; anybody may tick it, only the owner (or whom he allows: CAMP-OPTIN) clears it.
+- D-134 (3) (Michael, 21 Dec: opt-in, replacing the opt-out basis of D-110): a campaign reaches ONLY customers with a recorded consent
+  (Customer.paris_marketing_consent, when: paris_consent_on), read at the segment and again at the moment of queueing; recording it is
+  CAMP-CONSENT (default: the branch staff who may tick an opt-out), withdrawing it is anybody's and withdraws the pending messages. An opt-out
+  always wins over a consent. Invoices and alerts are not campaigns and are unchanged.
 - The discount code is used at the till (api/pos.py, campaign_code): only by a customer the campaign reached, within its dates, within the
   per-customer and total limits (counted with locking reads, a cancelled invoice frees its use), never together with another invoice discount,
   and never taking a line below the price floor (cost x the floor %, F37's setting when present, else 100 % of cost).
@@ -39,8 +43,10 @@ REDEMPTION = "PARIS Campaign Redemption"
 PWA = "PARIS WhatsApp Message"
 OWN = (DT, RECIPIENT, REDEMPTION)
 OPT = "paris_marketing_opt_out"
+CONSENT = "paris_marketing_consent"            # D-134 (3): opt-in
 OPTOUT_ROLES = ("PARIS Cashier", B.MANAGER_ROLE, "Sales User", "Sales Manager", "Accounts User", "Accounts Manager", "System Manager")
-ACTIONS = {"CAMP-PREPARE": (), "CAMP-VIEW-BRANCH": (), "CAMP-OPTIN": (), "CAMP-OPTOUT": OPTOUT_ROLES}
+ACTIONS = {"CAMP-PREPARE": (), "CAMP-VIEW-BRANCH": (), "CAMP-OPTIN": (), "CAMP-OPTOUT": OPTOUT_ROLES,
+           "CAMP-CONSENT": OPTOUT_ROLES}          # D-134 (3): who records a customer's consent (the owner may change it per person, D-097)
 CONTROLLED = ("status", "prepared_by", "approved_by", "approved_on", "approved_fingerprint", "queued_on", "queued_count", "skipped_count", "closed_on")
 SIZE_ATTRIBUTES = ("Size", "size", "المقاس", "مقاس")
 FLOOR_SETTING = "discount_floor_cost_percent"          # F37's owner setting (read only here); absent = the floor is the cost itself
@@ -335,6 +341,10 @@ def guard_whatsapp(doc, method=None, *args, **kwargs):
             _locked(_("Campaign message {0}: its phone, customer and text are never changed.").format(doc.name))
         if doc.status in ("Pending", "Sent") and doc.status != old.status and _opted_out(doc.get("paris_campaign_customer"), doc.get("phone")):
             _locked(_("Campaign message {0}: the customer opted out; it can never be set back to {1}.").format(doc.name, doc.status))
+        cust = doc.get("paris_campaign_customer")
+        if (doc.status in ("Pending", "Sent") and doc.status != old.status and cust and frappe.get_meta("Customer").has_field(CONSENT)
+                and not cint(frappe.db.get_value("Customer", cust, CONSENT))):
+            _locked(_("Campaign message {0}: the customer has no recorded consent (D-134); it can never be set to {1}.").format(doc.name, doc.status))
     elif doc.get("paris_campaign") or doc.get("paris_campaign_customer"):
         _locked(_("Message {0}: a campaign cannot be attached to it.").format(doc.name))
 
@@ -351,7 +361,26 @@ def _opted_out(customer, phone=None):
 
 
 # ---------------------------------------------------------------- opt-out on the customer
+def _consent_change(doc):
+    """D-134 (3): recording a consent is CAMP-CONSENT's (with its time); withdrawing it is anybody's (and withdraws the pending messages)."""
+    if _skip() or not frappe.get_meta("Customer").has_field(CONSENT):
+        return
+    new = cint(doc.get(CONSENT))
+    old = 0 if doc.is_new() else cint(frappe.db.get_value("Customer", doc.name, CONSENT))
+    if new == old:
+        return
+    if new:
+        if not _writing():
+            PR.require("CAMP-CONSENT", ACTIONS["CAMP-CONSENT"], _("Recording a customer's consent to offers (D-134)"), reference=("Customer", doc.name))
+        doc.paris_consent_on = now_datetime()
+        doc.flags.paris_consented = True
+    else:
+        doc.paris_consent_on = None
+        doc.flags.paris_consent_withdrawn = True
+
+
 def validate_customer(doc, method=None):
+    _consent_change(doc)
     if _skip() or doc.is_new():
         if doc.get(OPT):
             doc.paris_opt_out_on = doc.paris_opt_out_on or now_datetime()
@@ -373,6 +402,10 @@ def validate_customer(doc, method=None):
 def on_update_customer(doc, method=None):
     if _skip():
         return
+    if doc.flags.get("paris_consented"):
+        _log("customer_consent_recorded", doc.name, ref_dt="Customer", details={"by": frappe.session.user})
+    elif doc.flags.get("paris_consent_withdrawn") and not doc.flags.get("paris_opted_out"):
+        _log("customer_consent_withdrawn", doc.name, ref_dt="Customer", details={"withdrawn_messages": withdraw(doc.name)})
     if doc.flags.get("paris_opted_out"):
         n = withdraw(doc.name)
         _log("customer_opted_out", doc.name, ref_dt="Customer", details={"withdrawn_messages": n})
@@ -417,6 +450,29 @@ def set_opt_out(customer: str, opt_out: int = 1, reason: str | None = None):
     return {"customer": customer, "opted_out": cint(frappe.db.get_value("Customer", customer, OPT))}
 
 
+@frappe.whitelist(methods=["POST"])
+def set_consent(customer: str, consent: int = 1, reason: str | None = None):
+    """D-134 (3): record (CAMP-CONSENT, with how the customer agreed) or withdraw (CAMP-OPTOUT: anybody who may tick an opt-out) a customer's
+    consent to offers."""
+    frappe.has_permission("Customer", "read", doc=customer, throw=True)
+    if not frappe.db.exists("Customer", customer):
+        _bad("BAD_PAYLOAD", _("Unknown customer."))
+    if cint(consent):
+        PR.require("CAMP-CONSENT", ACTIONS["CAMP-CONSENT"], _("Recording a customer's consent to offers (D-134)"), reference=("Customer", customer))
+        if len(cstr(reason).strip()) < 10:
+            _bad("BAD_PAYLOAD", _("Write how the customer agreed (at least 10 characters), e.g. he agreed at the counter."))
+    else:
+        PR.require("CAMP-OPTOUT", ACTIONS["CAMP-OPTOUT"], _("Withdrawing a customer's consent to offers"), reference=("Customer", customer))
+    doc = frappe.get_doc("Customer", customer)
+    doc.set(CONSENT, 1 if cint(consent) else 0)
+    doc.flags.ignore_permissions = True          # the PARIS rule above decided; the person may hold no Customer write right
+    with _Writer():
+        doc.save()
+    if reason:
+        _log("customer_consent_reason", customer, ref_dt="Customer", reason=cstr(reason)[:300])
+    return {"customer": customer, "consented": cint(frappe.db.get_value("Customer", customer, CONSENT))}
+
+
 # ---------------------------------------------------------------- the segment
 def _walk_ins():
     return set(frappe.get_all("POS Profile", pluck="customer", filters={"customer": ["is", "set"]}))
@@ -428,8 +484,9 @@ def customers_data(spend_days, today=None):
     today = getdate(today or clock.today())
     start = add_days(today, -max(cint(spend_days) or 365, 1))
     walk = _walk_ins()
-    base = frappe.db.sql("""select `name`, `customer_name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out`, `paris_birthday`
-                            from `tabCustomer` where `disabled` = 0""", as_dict=True)
+    consent = "`paris_marketing_consent`" if frappe.get_meta("Customer").has_field(CONSENT) else "0"      # D-134 (3)
+    base = frappe.db.sql(f"""select `name`, `customer_name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out`, `paris_birthday`,
+                             {consent} as `consented` from `tabCustomer` where `disabled` = 0""", as_dict=True)
     last = dict(frappe.db.sql("""select `customer`, max(`posting_date`) from `tabSales Invoice` where `docstatus` = 1 and `is_return` = 0
                                  group by `customer`"""))
     spend = dict(frappe.db.sql("""select `customer`, sum(`base_net_total`) from `tabSales Invoice` where `docstatus` = 1 and `is_return` = 0
@@ -456,7 +513,7 @@ def customers_data(spend_days, today=None):
     for c in base:
         if c.name in walk:
             continue
-        out.append({"customer": c.name, "name": c.customer_name, "phone": c.paris_mobile or c.mobile_no, "opted_out": cint(c.paris_marketing_opt_out),
+        out.append({"customer": c.name, "name": c.customer_name, "phone": c.paris_mobile or c.mobile_no, "opted_out": cint(c.paris_marketing_opt_out), "consented": cint(c.consented),
                     "branch": branch.get(c.name), "spend": flt(spend.get(c.name)), "last_purchase": last.get(c.name),
                     "categories": cats.get(c.name, set()), "sizes": sizes.get(c.name, set()), "birthday": c.paris_birthday})
     return out
@@ -468,7 +525,8 @@ def _rules(doc):
 
 
 def _segment(doc):
-    return L.segment(customers_data(doc.seg_spend_days), _rules(doc), clock.today(), opted_out_phones=_opted_out_phones())
+    return L.segment(customers_data(doc.seg_spend_days), _rules(doc), clock.today(), opted_out_phones=_opted_out_phones(),
+                     require_consent=True)       # D-134 (3): opt-in only
 
 
 def _branch_label(wh):
@@ -636,6 +694,9 @@ def _queue(doc, customers):
         for c in customers:
             if c.get("opted_out") or L.canonical_phone(c["phone"]) in blocked or cint(frappe.db.get_value("Customer", c["customer"], OPT)):
                 skipped += 1                    # read again at this moment: an opt-out always wins
+                continue
+            if not cint(frappe.db.get_value("Customer", c["customer"], CONSENT)):
+                skipped += 1                    # D-134 (3): read again at this moment: no recorded consent, no message
                 continue
             key = f"{doc.name}::{c['customer']}"
             if frappe.db.exists(RECIPIENT, {"unique_key": key}) or frappe.db.exists(RECIPIENT, {"campaign": doc.name, "phone": c["phone"]}):

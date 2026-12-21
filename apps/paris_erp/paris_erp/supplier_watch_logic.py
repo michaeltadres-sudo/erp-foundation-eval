@@ -278,3 +278,22 @@ def document_note(findings, require_approval):
         state = "متوافق عليه" if f.get("approved") else ("محتاج موافقة المالك" if require_approval else "تنبيه للمالك")
         lines.append(f"{f.get('item_code') or CHARGES_LABEL}: {_fmt(f['old_rate'])} -> {_fmt(f['new_rate'])} ({pct}, {BASIS_AR.get(f.get('basis'), f.get('basis'))}) - {state}")
     return "\n".join(lines)[:2000]
+
+
+def replacement_amount(receipt, ret):
+    """PILOT-GATE (review finding F13): (amount, None) when a Purchase Receipt is replacement goods for a return to a supplier: submitted, not a
+    return, same supplier and company, dated on or after the return, and NEVER billed (no invoice line made from it, nothing billed): the
+    supplier sent goods instead of a credit note, so nobody pays for them. Else (None, why)."""
+    r = receipt or {}
+    if int(r.get("docstatus") or 0) != 1 or int(r.get("is_return") or 0):
+        return None, "not a submitted receipt of goods"
+    if r.get("supplier") != ret.get("supplier"):
+        return None, "another supplier"
+    if r.get("company") != ret.get("company"):
+        return None, "another company"
+    rd, td = r.get("posting_date"), ret.get("posting_date")
+    if rd is None or td is None or _days(rd, td) < 0:
+        return None, "dated before the return"
+    if float(r.get("per_billed") or 0) > 0 or int(r.get("billed_lines") or 0):
+        return None, "billed (the goods are paid for, not a replacement)"
+    return abs(float(r.get("base_net_total") or 0)), None

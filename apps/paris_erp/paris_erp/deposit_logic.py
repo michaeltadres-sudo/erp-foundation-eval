@@ -181,3 +181,11 @@ def customer_message(name, branch_label, pickup_date):
 def owner_message(rows, today):
     total = money(sum(float(r.get("deposit_amount") or 0) for r in rows))
     return f"PARIS - حجوزات عدّى ميعاد استلامها ({str(today)[:10]}): {len(rows)} حجز، عربون {total:,.2f} ج"[:1000]
+
+
+def refund_cap_problem(taken, refund, limit, tol=0.005):
+    """PILOT-GATE (D-134 (2), D-026 #1): a deposit refund is cash out of the shift's drawer, counted with the shift's cash moves out against the
+    per-shift cap. None when within the cap (exactly the cap included), else APPROVAL_REQUIRED (the branch manager or the owner pays it)."""
+    if float(refund or 0) <= tol:
+        return None
+    return "APPROVAL_REQUIRED" if float(taken or 0) + float(refund) > float(limit or 0) + tol else None

@@ -141,6 +141,9 @@ def before_submit_invoice(doc, method=None):
         return
     s = settings()
     set_due_date(doc, s)
+    from paris_erp import cheques
+
+    cheques.credit_exposure_check(doc)          # PILOT-GATE (F10): received cheques not yet cleared still count against the credit limit
     if not s.block or not doc.customer:
         return
     credit_sale = flt(doc.get("outstanding_amount")) > O.TOL

@@ -16,6 +16,9 @@ import re
 STATUSES = ("Pending Confirmation", "In Hand", "Deposited", "Cleared", "Bounced", "Returned", "Cancelled")
 TERMINAL = ("Cleared", "Bounced", "Returned", "Cancelled")
 OPEN = ("Pending Confirmation", "In Hand", "Deposited")
+# PILOT-GATE (review finding F10): a received cheque confirmed (In Hand) or handed to the bank (Deposited) already took the amount off the
+# customer's account, but the bank has not paid it: for a credit-limit decision it is still the customer's debt until Cleared
+UNCLEARED = ("In Hand", "Deposited")
 DIRECTIONS = ("Received", "Issued")
 MOVES = {
     "Pending Confirmation": ("In Hand", "Cancelled"),
@@ -163,3 +166,16 @@ def owner_message(rows, today, ahead=None):
     if len(ordered) > MAX_LISTED:
         text += f"\nو {len(ordered) - MAX_LISTED} شيكات أخرى في التطبيق"
     return text[:1000]
+
+
+def credit_exposure_problem(limit, outstanding, uncleared, new_amount, tol=0.01):
+    """PILOT-GATE (F10): None, or the refusal text, when a new credit sale of `new_amount` would take the customer above `limit` once the
+    received cheques not yet cleared (`uncleared`, already off the ledger balance `outstanding`) are counted back. No limit (0) = not this rule
+    (ERPNext's own check). Only refuses because of uncleared cheques: without them ERPNext's own check decides, as before."""
+    limit, outstanding, uncleared, new_amount = (float(x or 0) for x in (limit, outstanding, uncleared, new_amount))
+    if limit <= 0 or uncleared <= tol or new_amount <= tol:
+        return None
+    if outstanding + uncleared + new_amount <= limit + tol:
+        return None
+    return (f"the credit limit is {limit:,.2f}; the customer owes {outstanding:,.2f} plus {uncleared:,.2f} in cheques the bank has not paid yet, "
+            f"and this sale adds {new_amount:,.2f}")

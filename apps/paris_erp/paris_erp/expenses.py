@@ -6,7 +6,10 @@ Design (see docs/features/F12.md):
   the branch's own cash account only (the cash account of the branch's POS Profiles), never another branch's.
 - At or below the owner's limit for the category (and within the category's monthly cap for the branch, so a large expense is not split into
   small ones) it is approved and posted at once: a Journal Entry dated the day the cash was paid, debit the category's expense account, credit
-  the branch cash. Above it, it waits for the owner (desk alert, one WhatsApp message QUEUED as PARIS WhatsApp Message, never sent here), or for a
+  the branch cash. PILOT-GATE (outside reviews, 21 Dec): "the branch cash" is the branch's PETTY CASH / safe account
+  (POS Profile.paris_petty_cash_account), never a till's drawer account: the drawer's expected cash at the closing knows only the shift's own
+  moves (drawer.drawer_extras), so an expense credited to the drawer showed as a false shortage and, with the cash-difference posting,
+  credited the same cash twice (docs/reviews/PILOT_GATE_assessment.md F12). Above it, it waits for the owner (desk alert, one WhatsApp message QUEUED as PARIS WhatsApp Message, never sent here), or for a
   person the owner grants EXP-APPROVE (D-097). The person who recorded an expense never approves it (four eyes), whatever his grant.
 - A recorded expense is never edited (Administrator included) and never deleted or renamed. Pending: the owner rejects it or its recorder
   withdraws it, with a reason. Posted: the owner (or a person he grants EXP-CANCEL) cancels it with a reason: a NEW reversing Journal Entry
@@ -79,11 +82,30 @@ def _fixed_out(user):
     return not user or user == "Guest" or bool(blind.owner_only_figures(user))
 
 
+PETTY = "paris_petty_cash_account"
+
+
+def _drawer_accounts():
+    """Every till's drawer cash account (any POS Profile, disabled ones too)."""
+    return {a for a in frappe.get_all("POS Profile", pluck="account_for_change_amount") if a}
+
+
 def branch_accounts(branch):
-    """A branch's own cash account(s): the cash account of the enabled POS Profiles of that branch (warehouse)."""
-    if not branch:
+    """A branch's petty cash / safe account(s): POS Profile.paris_petty_cash_account of the branch's enabled profiles (PILOT-GATE F12), never an
+    account that is any till's drawer (L.petty_accounts)."""
+    if not branch or not frappe.get_meta("POS Profile").has_field(PETTY):
         return []
-    return sorted({a for a in frappe.get_all("POS Profile", filters={"warehouse": branch, "disabled": 0}, pluck="account_for_change_amount") if a})
+    rows = frappe.get_all("POS Profile", filters={"warehouse": branch, "disabled": 0}, fields=[PETTY, "account_for_change_amount"])
+    return L.petty_accounts([(r.get(PETTY), r.account_for_change_amount) for r in rows], _drawer_accounts())
+
+
+def _cash_refusal(doc, cash):
+    problem = L.cash_account_problem(doc.cash_account, cash, _drawer_accounts())
+    if problem == "DRAWER_ACCOUNT":
+        _refuse("DRAWER_ACCOUNT", _("An expense is never paid from a till's drawer account: pay it from the branch petty cash (safe) account. "
+                                    "Drawer cash leaves only through a cash move of the open shift."))
+    if problem:
+        _refuse("NOT_YOUR_BRANCH_CASH", _("An expense is paid from its own branch's petty cash account only."))
 
 
 def allowed(user, action, branch=None):
@@ -278,12 +300,12 @@ def _validate_new(doc):
     doc.amount = L.money(doc.amount)
     cash = branch_accounts(doc.branch)
     if doc.cash_account:
-        if doc.cash_account not in cash:
-            _refuse("NOT_YOUR_BRANCH_CASH", _("An expense is paid from its own branch's cash account only."))
+        _cash_refusal(doc, cash)
     elif len(cash) == 1:
         doc.cash_account = cash[0]
     elif not cash:
-        _refuse("EXPENSE_SETUP", _("Branch {0} has no cash account (its POS Profile's cash account).").format(doc.branch), frappe.ValidationError)
+        _refuse("EXPENSE_SETUP", _("Branch {0} has no petty cash account (POS Profile: PARIS petty cash account).").format(doc.branch),
+                frappe.ValidationError)
     else:
         _refuse("BAD_PAYLOAD", _("Choose the branch cash account the expense was paid from."), frappe.ValidationError)
     _check_receipt(doc, user)
@@ -371,7 +393,9 @@ def before_rename(doc, old, new, merge=False):
 
 # ================================================================ the ledger
 def _cost_center(doc):
-    cc = frappe.db.get_value("POS Profile", {"warehouse": doc.branch, "disabled": 0, "account_for_change_amount": doc.cash_account}, "cost_center")
+    cc = (frappe.db.get_value("POS Profile", {"warehouse": doc.branch, "disabled": 0, PETTY: doc.cash_account}, "cost_center")
+          if frappe.get_meta("POS Profile").has_field(PETTY) else None)
+    cc = cc or frappe.db.get_value("POS Profile", {"warehouse": doc.branch, "disabled": 0, "account_for_change_amount": doc.cash_account}, "cost_center")
     return cc or frappe.get_cached_value("Company", doc.company, "cost_center")
 
 
@@ -407,8 +431,7 @@ def _set(doc, **values):
 def _post(doc, kind, approver):
     from paris_erp import audit_log
 
-    if doc.cash_account not in branch_accounts(doc.branch):        # checked again at the moment the cash leaves the books
-        _refuse("NOT_YOUR_BRANCH_CASH", _("An expense is paid from its own branch's cash account only."))
+    _cash_refusal(doc, branch_accounts(doc.branch))                # checked again at the moment the cash leaves the books
     je = _journal(doc, getdate(doc.expense_date))
     _set(doc, status="Posted", approval_kind=kind, approved_by=approver, approved_on=now_datetime(), journal_entry=je)
     audit_log.log("expense_approved", DT, doc.name, branch=doc.branch,
