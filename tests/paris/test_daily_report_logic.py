@@ -205,3 +205,27 @@ def test_parse_day():
             L.parse_day(bad, DAY)
     with pytest.raises(ValueError):
         L.parse_day("2020-01-01", DAY)          # older than MAX_DAYS_BACK
+
+
+# ---------------------------------------------------------------- pieces sold (PAI-3, Michael 18-19 Dec 2026: average invoice and pieces per invoice)
+# A new top-level key report["pieces"]; report["sales"] stays exactly as test_no_sales_gives_zeros_and_an_info_alert asserts it.
+def test_pieces_count_sales_only_and_per_invoice():
+    invoices = [inv("S1", 0), inv("S2", 0), inv("R1", 0, is_return=1)]
+    items = [line("S1", "A", 2, 10), line("S1", "B", 1, 10), line("S2", "A", 3, 10), line("R1", "A", -1, 10), line("X9", "A", 50, 1)]
+    r = build(invoices=invoices, items=items)
+    assert r["pieces"] == {"sold": 6.0, "per_invoice": 3.0}       # the return and the line of an unknown invoice are not counted
+
+
+def test_pieces_with_no_sales_are_zero():
+    assert build()["pieces"] == {"sold": 0.0, "per_invoice": 0.0}
+    assert build(invoices=[inv("R1", -5, is_return=1)], items=[line("R1", "A", -1, 5)])["pieces"] == {"sold": 0.0, "per_invoice": 0.0}
+
+
+def test_pieces_per_invoice_rounded_and_sales_block_untouched():
+    invoices = [inv("S1", 30), inv("S2", 20), inv("S3", 10)]
+    items = [line("S1", "A", 2, 10), line("S2", "A", 1, 10), line("S2", "B", 1, 10), line("S3", "A", 1, 10)]
+    r = build(invoices=invoices, items=items)
+    assert r["pieces"] == {"sold": 5.0, "per_invoice": 1.67}
+    assert set(r["sales"]) == {"count", "total", "returns_count", "returns_total", "net_total", "average"}
+    assert L.pieces_block(invoices, items) == r["pieces"]
+    L.assert_no_cost(r)

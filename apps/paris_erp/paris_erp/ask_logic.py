@@ -21,6 +21,12 @@ QUESTIONS = (
     ("margin", "هامش الربح الأسبوع ده", True, None),
     ("sales_compare", "مقارنة المبيعات بالفترة اللي فاتت", True, "/app/paris-daily-report"),     # Michael, 18 Dec 2026
     ("where_now", "إحنا فين دلوقتي؟", True, None),                                            # Michael, 19 Dec 2026
+    ("avg_invoice", "متوسط الفاتورة والقطع في الفاتورة", True, "/app/paris-daily-report"),    # Michael, 18-19 Dec 2026 (PAI-3)
+    ("cash_today", "الخزنة والمصروفات النهارده", True, None),                                 # Michael, 18-19 Dec 2026 (PAI-3)
+    ("supplier_dues", "مستحقات الموردين الأسبوع ده", False, None),                            # Michael, 18-19 Dec 2026 (PAI-4)
+    ("transfer_suggest", "اقتراحات التحويل بين الفروع", True, None),                          # Michael, 18-19 Dec 2026 (PAI-4)
+    ("top_sellers", "الأكتر والأقل مبيعًا", True, None),                                      # Michael, 18-19 Dec 2026 (PAI-4)
+    ("branch_target", "هدف الفرع قصاد المحقق", True, "/app/paris-branch-target"),             # Michael, 18-19 Dec 2026 (PBT)
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -58,6 +64,14 @@ def format_count(x):
 def format_pct(x):
     v = round(_num(x), 1)
     return f"{v:g}%"
+
+
+def format_ratio(x):
+    """A plain number with one decimal at most (pieces per invoice): 2.5, 3, 1,234.5. No % sign, no currency."""
+    v = round(_num(x), 1)
+    if v == int(v):
+        return f"{int(v):,}"
+    return f"{v:,.1f}"
 
 
 def _fig(label, value):
@@ -395,6 +409,273 @@ def where_now(branches, money=None, labels=None):
     if missing:
         text += " مش متاح في البرنامج: " + "، ".join(missing) + "."
     return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- PAI-3 (Michael, 18-19 Dec 2026): average invoice, and the cash and expenses of today
+def avg_invoice(reports, labels=None):
+    """reports: the daily report's per-branch reports ({"branch", "sales": {"count", "total"}, "pieces": {"sold"}}). The average is the sales
+    total over the count of sales invoices (returns off, the daily report's own rule); over several branches: their totals over their counts,
+    never an average of the averages. Pieces per invoice the same way."""
+    rows = [(r.get("branch"), int(_num((r.get("sales") or {}).get("count"))), _num((r.get("sales") or {}).get("total")),
+             _num((r.get("pieces") or {}).get("sold"))) for r in (reports or [])]
+    n = sum(c for _b, c, _t, _p in rows)
+    if not n:
+        return _answer("مفيش فواتير بيع النهارده لسه.", [])
+    total = sum(t for _b, _c, t, _p in rows)
+    pieces = sum(p for _b, _c, _t, p in rows)
+    avg, ppi, cnt, pcs = format_money(total / n), format_ratio(pieces / n), format_count(n), format_count(pieces)
+    if len(rows) > 1:
+        figs = [_fig("متوسط الفاتورة (كل الفروع)", avg), _fig("قطع في الفاتورة (كل الفروع)", ppi), _fig("عدد الفواتير", cnt), _fig("عدد القطع", pcs),
+                _fig("عدد الفروع", format_count(len(rows)))]
+        for b, c, t, p in sorted(rows, key=lambda x: _label(x[0], labels)):
+            figs.append(_fig(f"{_label(b, labels)}: متوسط الفاتورة", format_money(t / c if c else 0)))
+            figs.append(_fig(f"{_label(b, labels)}: قطع في الفاتورة", format_ratio(p / c if c else 0)))
+        where = f"في {format_count(len(rows))} فروع"
+    else:
+        figs = [_fig("متوسط الفاتورة", avg), _fig("قطع في الفاتورة", ppi), _fig("عدد الفواتير", cnt), _fig("عدد القطع", pcs),
+                _fig("الفرع", _label(rows[0][0], labels))]           # the branch name of the sentence (it may hold a digit) is a figure too
+        where = f"في {_label(rows[0][0], labels)}"
+    text = f"متوسط الفاتورة النهارده {where} {avg}، و{ppi} قطعة في الفاتورة، من {cnt} فاتورة و{pcs} قطعة."
+    return _answer(text, figs)
+
+
+def cash_today(rows, labels=None, cash_total=None):
+    """rows [{branch, cash (the owner only; absent or None otherwise), spent (posted expenses dated today), spent_count, pending (waiting)}].
+    The cash figure shows only when every row carries one (the reader gives it to the owner alone). cash_total: the cash of the branches'
+    distinct cash accounts (two branches sharing one account are counted once); None = the sum of the rows."""
+    rows = list(rows or [])
+    if not rows:
+        return _answer("مفيش فروع تقدر تشوف مصروفاتها.", [])
+    show = all(r.get("cash") is not None for r in rows)
+    spent = format_money(sum(_num(r.get("spent")) for r in rows))
+    n = format_count(sum(_num(r.get("spent_count")) for r in rows))
+    pending = int(sum(_num(r.get("pending")) for r in rows))
+    p = format_count(pending)
+    if len(rows) > 1:
+        cash = format_money(cash_total if cash_total is not None else sum(_num(r.get("cash")) for r in rows)) if show else None
+        figs = ([_fig("إجمالي الخزنة دلوقتي", cash)] if show else []) + [_fig("إجمالي مصروفات النهارده", spent), _fig("عدد المصروفات", n),
+                                                                       _fig("مصروفات مستنية موافقة", p), _fig("عدد الفروع", format_count(len(rows)))]
+        for r in sorted(rows, key=lambda r: _label(r.get("branch"), labels)):
+            lb = _label(r.get("branch"), labels)
+            if show:
+                figs.append(_fig(f"{lb}: الخزنة دلوقتي", format_money(r.get("cash"))))
+            figs.append(_fig(f"{lb}: مصروفات النهارده", format_money(r.get("spent"))))
+            if _num(r.get("pending")) > 0:
+                figs.append(_fig(f"{lb}: مستنية موافقة", format_count(r.get("pending"))))
+        where = f"في {format_count(len(rows))} فروع"
+    else:
+        cash = format_money(rows[0].get("cash")) if show else None
+        figs = ([_fig("الخزنة دلوقتي", cash)] if show else []) + [_fig("مصروفات النهارده", spent), _fig("عدد المصروفات", n), _fig("مصروفات مستنية موافقة", p),
+                                                               _fig("الفرع", _label(rows[0].get("branch"), labels))]
+        where = f"في {_label(rows[0].get('branch'), labels)}"
+    if show:
+        text = f"{where} الخزنة فيها دلوقتي {cash}، ومصروفات النهارده {spent} في {n} مصروف."
+    else:
+        text = f"مصروفات النهارده {where} {spent} في {n} مصروف."
+    if pending:
+        text += f" وفيه {p} مصروف مستني موافقة."
+    if not show:
+        text += " رصيد الخزنة لصاحب الشغل بس."
+    return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- PAI-4 (Michael, 18-19 Dec 2026): supplier dues, transfer suggestions, best / slowest sellers
+OTHER_BRANCH = "فرع تاني"          # the other side of a transfer line, for a viewer whose scope does not hold it
+NO_ATTR = ("(no size)", "(no colour)")      # size_curve_logic's markers of a variant without that attribute
+
+
+def supplier_dues(rows):
+    """rows [{supplier, overdue (owed, its due date passed), week (owed, due from today to a week ahead)}] (the reader allocates each invoice by
+    its payment schedule). Largest first (overdue + week), TOP by name, the rest counted; a supplier with nothing due is not counted; one name
+    met twice is one supplier."""
+    per = {}
+    for r in rows or []:
+        name = str(r.get("supplier") or "-")
+        o, w = max(_num(r.get("overdue")), 0.0), max(_num(r.get("week")), 0.0)
+        p = per.setdefault(name, [0.0, 0.0])
+        p[0] += o
+        p[1] += w
+    per = {k: v for k, v in per.items() if round(v[0] + v[1], 2) > 0}
+    if not per:
+        return _answer("مفيش مستحقات للموردين خلال أسبوع ولا متأخرات.", [])
+    over, week = sum(v[0] for v in per.values()), sum(v[1] for v in per.values())
+    o, w, t, n = format_money(over), format_money(week), format_money(over + week), format_count(len(per))
+    figs = [_fig("مستحق خلال أسبوع", w), _fig("متأخر عن ميعاده", o), _fig("إجمالي المستحق", t), _fig("عدد الموردين", n)]
+    ranked = sorted(per.items(), key=lambda kv: (-(kv[1][0] + kv[1][1]), kv[0]))
+    names = []
+    for name, (a, b) in ranked[:TOP]:
+        val = format_money(a + b) + (f" (منها {format_money(a)} متأخر)" if round(a, 2) > 0 else "")
+        figs.append(_fig(name, val))
+        names.append(f"{name} {val}")
+    text = f"عليك للموردين {w} مستحقين من النهارده لحد أسبوع، و{o} متأخرين عن ميعادهم، يعني {t} لـ {n} مورد. أكبرهم: {'، '.join(names)}"
+    rest = len(ranked) - TOP
+    if rest > 0:
+        figs.append(_fig("موردين تانيين", format_count(rest)))
+        text += f"، و{format_count(rest)} موردين تانيين"
+    return _answer(text + ".", figs)
+
+
+def transfer_suggest(lines, labels=None, visible=None):
+    """lines: the Open transfer suggestion lines as the feature gave them to this person, in its own order (expected benefit first)
+    [{item_code, item_name, from_branch, to_branch, qty}]. visible: None = every branch may be named; else the branches whose name this viewer
+    may read, any other side reads OTHER_BRANCH. TOP by name, the rest counted. Pieces only (no price, cost or value)."""
+    vis = None if visible is None else set(visible)
+
+    def name(b):
+        return _label(b, labels) if vis is None or b in vis else OTHER_BRANCH
+    rows = [ln for ln in (lines or []) if _num(ln.get("qty")) > 0]
+    if not rows:
+        return _answer("مفيش اقتراحات تحويل بين الفروع دلوقتي.", [])
+    qty = sum(_num(ln.get("qty")) for ln in rows)
+    n, q = format_count(len(rows)), format_count(qty)
+    figs = [_fig("عدد الاقتراحات", n), _fig("إجمالي القطع", q)]
+    seen, parts = {}, []
+    for ln in rows[:TOP]:
+        item = str(ln.get("item_name") or ln.get("item_code") or "-")
+        desc = f"{item}: من {name(ln.get('from_branch'))} لـ {name(ln.get('to_branch'))}"
+        seen[desc] = seen.get(desc, 0) + 1
+        label = desc if seen[desc] == 1 else f"{desc} ({format_count(seen[desc])})"
+        pcs = f"{format_count(ln.get('qty'))} قطعة"
+        figs.append(_fig(label, pcs))
+        parts.append(f"{desc} ({pcs})")
+    text = f"فيه {n} اقتراح تحويل بين الفروع بإجمالي {q} قطعة. أولهم: {'، '.join(parts)}"
+    rest = len(rows) - TOP
+    if rest > 0:
+        figs.append(_fig("اقتراحات تانية", format_count(rest)))
+        text += f"، و{format_count(rest)} اقتراحات تانية"
+    return _answer(text + ".", figs)
+
+
+def _item_desc(r):
+    bits = []
+    if r.get("size") not in (None, "") and r.get("size") not in NO_ATTR:
+        bits.append(f"مقاس {r.get('size')}")
+    if r.get("colour") not in (None, "") and r.get("colour") not in NO_ATTR:
+        bits.append(f"لون {r.get('colour')}")
+    name = str(r.get("item_name") or r.get("item_code") or "-")
+    return f"{name} ({'، '.join(bits)})" if bits else name
+
+
+def top_sellers(rows, branches=None, labels=None):
+    """rows [{item_code, item_name, qty, size, colour}]: this week's pieces sold per item (variant) on the branches shown. The best TOP by pieces
+    (ties by item code), then the slowest TOP among the items sold that are not already among the best. Pieces only: no price, cost or value."""
+    branches = list(branches or [])
+    if not branches:
+        return _answer("مفيش فروع تقدر تشوف مبيعاتها.", [])
+    agg = {}
+    for r in rows or []:
+        code = str(r.get("item_code") or "")
+        if not code:
+            continue
+        a = agg.setdefault(code, dict(r, item_code=code, qty=0.0))
+        a["qty"] += _num(r.get("qty"))
+    sold = [a for a in agg.values() if a["qty"] > 0]
+    if len(branches) > 1:
+        where, place = f"في {format_count(len(branches))} فروع", _fig("عدد الفروع", format_count(len(branches)))
+    else:
+        where, place = f"في {_label(branches[0], labels)}", _fig("الفرع", _label(branches[0], labels))
+    if not sold:
+        return _answer(f"مفيش مبيعات الأسبوع ده لسه {where}.", [])
+    best = sorted(sold, key=lambda a: (-a["qty"], a["item_code"]))[:TOP]
+    taken = {a["item_code"] for a in best}
+    slow = sorted([a for a in sold if a["item_code"] not in taken], key=lambda a: (a["qty"], a["item_code"]))[:TOP]
+    descs = {}
+    for a in best + slow:
+        descs.setdefault(_item_desc(a), []).append(a["item_code"])
+
+    def desc(a):
+        d = _item_desc(a)
+        return d if len(descs[d]) == 1 else f"{d} [{a['item_code']}]"
+    n, q = format_count(len(sold)), format_count(sum(a["qty"] for a in sold))
+    figs = [_fig("عدد الأصناف اللي اتباعت", n), _fig("إجمالي القطع", q), place]
+    bparts, sparts = [], []
+    for a in best:
+        pcs = f"{format_count(a['qty'])} قطعة"
+        figs.append(_fig(f"الأكتر مبيعًا: {desc(a)}", pcs))
+        bparts.append(f"{desc(a)} {pcs}")
+    for a in slow:
+        pcs = f"{format_count(a['qty'])} قطعة"
+        figs.append(_fig(f"الأقل مبيعًا: {desc(a)}", pcs))
+        sparts.append(f"{desc(a)} {pcs}")
+    text = f"الأسبوع ده (من السبت) {where} اتباع {q} قطعة من {n} صنف. الأكتر مبيعًا: {'، '.join(bparts)}."
+    if sparts:
+        text += f" الأقل مبيعًا: {'، '.join(sparts)}."
+    return _answer(text, figs)
+
+
+# ---------------------------------------------------------------- PBT (Michael, 18-19 Dec 2026): the owner's branch target against what was achieved
+def _day(v):
+    import datetime
+
+    if isinstance(v, datetime.datetime):
+        return v.date()
+    if isinstance(v, datetime.date):
+        return v
+    return datetime.date.fromisoformat(str(v)[:10])
+
+
+def branch_target(rows, branches=None, labels=None, today=None):
+    """rows: the targets shown today [{branch, occasion, from_date, to_date, target_value, achieved (net sales from from_date to
+    min(today, to_date)), target_pieces (0 = none), pieces (sold in that span; read only when target_pieces is set)}]; branches: the
+    branches of the question. Per target: achieved, percent, what remains and, while it runs, the days left (today counted) and what is needed
+    per day. No target -> a sentence that names no figure. A branch of the question with no target is counted, never named."""
+    import datetime
+
+    today = _day(today or datetime.date.today())
+    rows = sorted(rows or [], key=lambda r: (_label(r.get("branch"), labels), str(_day(r.get("from_date")))))
+    branches = list(branches or [])
+    if not rows:
+        if len(branches) > 1:
+            return _answer("مفيش هدف متحدد لأي فرع من الفروع دي دلوقتي.", [])
+        return _answer("مفيش هدف متحدد للفرع ده دلوقتي.", [])
+    figs, parts, seen = [], [], {}
+    for r in rows:
+        start, end = _day(r.get("from_date")), _day(r.get("to_date"))
+        target, got = _num(r.get("target_value")), _num(r.get("achieved"))
+        head = f"{_label(r.get('branch'), labels)}، {str(r.get('occasion') or '-')}"
+        seen[head] = seen.get(head, 0) + 1
+        if seen[head] > 1:
+            head = f"{head} ({start})"
+        pct = format_pct(got / target * 100 if target > 0 else 0)
+        left = round(target - got, 2)
+        days = (end - today).days + 1 if today <= end else 0
+        tv, gv = format_money(target), format_money(got)
+        figs += [_fig(f"{head}: الفترة", f"{start} لـ {end}"), _fig(f"{head}: الهدف", tv), _fig(f"{head}: المحقق", gv), _fig(f"{head}: نسبة التحقيق", pct)]
+        text = f"{head} ({start} لـ {end}): الهدف {tv} والمحقق {gv} يعني {pct}"
+        if left <= 0:
+            text += "، الهدف اتحقق"
+        else:
+            lv = format_money(left)
+            figs.append(_fig(f"{head}: الباقي", lv))
+            if days > 0:
+                dv, need = format_count(days), format_money(left / days)
+                figs += [_fig(f"{head}: الأيام الباقية", dv), _fig(f"{head}: المطلوب في اليوم", need)]
+                text += f"، فاضل {lv} في {dv} يوم يعني {need} في اليوم"
+            else:
+                text += f"، الفترة خلصت وكان ناقص {lv}"
+        tp = int(round(_num(r.get("target_pieces"))))
+        if tp > 0:
+            sold = _num(r.get("pieces"))
+            pleft = round(tp - sold, 2)
+            ptv, psv, ppct = format_count(tp), format_count(sold), format_pct(sold / tp * 100)
+            figs += [_fig(f"{head}: هدف القطع", ptv), _fig(f"{head}: القطع المتباعة", psv), _fig(f"{head}: نسبة القطع", ppct)]
+            text += f". القطع: الهدف {ptv} واتباع {psv} يعني {ppct}"
+            if pleft > 0:
+                plv = format_count(pleft)
+                figs.append(_fig(f"{head}: القطع الباقية", plv))
+                if days > 0:
+                    pneed = format_ratio(pleft / days)
+                    figs.append(_fig(f"{head}: القطع المطلوبة في اليوم", pneed))
+                    text += f"، فاضل {plv} قطعة يعني {pneed} في اليوم"
+                else:
+                    text += f"، وكان ناقص {plv} قطعة"
+        parts.append(text + ".")
+    without = len({b for b in branches} - {r.get("branch") for r in rows})
+    if without:
+        n = format_count(without)
+        figs.append(_fig("فروع من غير هدف", n))
+        parts.append(f"و{n} فرع من غير هدف متحدد.")
+    return _answer(" ".join(parts), figs)
 
 
 def numbers_in(text):

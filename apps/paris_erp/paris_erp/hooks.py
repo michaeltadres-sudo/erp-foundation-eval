@@ -1026,3 +1026,19 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# PBT (D-072: Michael 18-19 Dec 2026 adds the branch target): PARIS Branch Target is the owner's alone (paris_erp.branch_target, docs/features/PBT.md):
+# list and document hooks, never shared (the owner included), no change history; Administrator skips the permission hooks, so the request guard
+# refuses every request naming it by anyone but the owner (D-036) and the controller refuses every write. Shared keys are APPENDED to.
+permission_query_conditions["PARIS Branch Target"] = "paris_erp.branch_target.q_target"
+has_permission["PARIS Branch Target"] = "paris_erp.branch_target.has_permission"
+for _ev in ("before_insert", "validate"):
+    _cur = doc_events.setdefault("DocShare", {}).get(_ev)
+    doc_events["DocShare"][_ev] = ["paris_erp.branch_target.guard_share"] + ([_cur] if isinstance(_cur, str) else list(_cur or []))
+_cur = doc_events.setdefault("Version", {}).get("before_insert")
+doc_events["Version"]["before_insert"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.branch_target.guard_version"]
+before_request.append("paris_erp.branch_target.before_request")
+auth_hooks.append("paris_erp.branch_target.after_auth")
+# F36 (D-089) stays LAST in before_request: move it behind the guard lines appended above.
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

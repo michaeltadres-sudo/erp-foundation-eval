@@ -2528,3 +2528,45 @@ Open questions for Michael (OPEN, not decided; listed in the runbook section 14)
 - **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
 - **Owner question (Michael, 20 Dec 2026 13:59 Cairo: "3 برضه مقترح جيد ليه لا" / "الدرايف بتاعي")**: his own Drive (OAuth) as a THIRD, extra place beside R2. Duet's view in runbook 7.1: yes as an extra place, not instead of R2 (15 GB shared with Gmail -> daily copy only, keep 7, cap about 3 GB, no 5-minute logs; consent must be in production status or the refresh token expires in 7 days; also stops if he revokes it or after 6 months unused -> late alert required; account loss takes it too; trash must be emptied; larger code task than R2). Waits for his word to queue it (lead).
 - **Owner decision (Michael, 20 Dec 2026 14:16 Cairo: "لأ كفاية Cloudflare")**: no Drive place; backups go to B2 + R2 only.
+
+## PAI-3: two more Ask PARIS questions (Michael 18-19 Dec 2026), branch paris-integ-pai3 (base paris-integ 33fd9f3)
+Done (tests first in a commit of their own, then the code):
+- Q12 `avg_invoice` "متوسط الفاتورة والقطع في الفاتورة" (daily report; new top-level `report["pieces"]` = daily_report_logic.pieces_block;
+  `report["sales"]` unchanged) and Q13 `cash_today` "الخزنة والمصروفات النهارده" (F12 expenses as the person; branch cash for the owner only).
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the pai1 HTTP question count (11 -> 13), and PAI-2's `AI_QUESTIONS`
+  equality (the two new questions are not sent to the model).
+- Pure suite 2655 passed / 1 skipped (base 2643 / 1 here). Lab (local ERPNext, site frontend): pai1 runtime 139 PASS / 0 FAIL, of them 30
+  PAI-3 checks (docs/lab/pai3_checks.txt): independent reads of invoices, item rows, GL and expenses; branch manager granted for A never sees B
+  nor the cash; an EXP-VIEW Block refuses Q13; cashier, Guest, Administrator, non-owner System Manager (D-036) refused; answers write nothing.
+Left: CI result of paris-features on paris-integ-pai3; independent review; merge into paris-integ.
+Not tested: a real phone; real data; branches that share one cash account show the same cash on each branch line (the total counts it once).
+
+## PAI-4: three more Ask PARIS questions (Michael 18-19 Dec 2026), branch paris-integ-pai4 (base paris-integ-pai3 2ccc7b4)
+Done (tests first in a commit of their own, then the code):
+- Q14 `supplier_dues` "مستحقات الموردين الأسبوع ده": the owner only (no feature names dues per supplier), F26's own payment-schedule split,
+  overdue + due within 7 days, largest first. Q15 `transfer_suggest` "اقتراحات التحويل بين الفروع": F18 list_suggestions as the person
+  (TRS-VIEW), narrowed to the question's branches; the other side reads "فرع تاني" for a viewer who is not chain-wide. Q16 `top_sellers`
+  "الأكتر والأقل مبيعًا": this week's pieces per variant (size / colour) inside the daily report's own gate; pieces only.
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the pai1 HTTP question count (13 -> 16), PAI-2's `AI_QUESTIONS`
+  equality (the three are not sent to the model), and the branch-B loop.
+- Pure suite 2665 passed / 1 skipped. Lab: pai1 runtime 194 PASS / 0 FAIL (docs/lab/pai4_checks.txt), 50 of them pai4_*: independent reads
+  (Payment Schedule outstanding, Open transfer lines, week's invoice rows), manager for A never sees B nor two other branches, supplier dues
+  refused to everyone but the owner, cashier / Guest / Administrator / non-owner System Manager (D-036) refused, answers write nothing.
+Left: CI result of paris-features on paris-integ-pai4; independent review; merge. Owner to confirm: hiding the other branch's name in Q15.
+Not tested: a real phone; real data volumes (Q15 reads at most 2000 lines; Q16 reads every item row of the week); several currencies in Q14.
+
+## PBT: the owner's branch target vs achieved (Michael 18-19 Dec 2026), branch paris-integ-pai5 (base paris-integ-pai4 ae174c7)
+Done (tests first in a commit of their own, then the code):
+- New doctype PARIS Branch Target (branch, occasion, from / to, target value, optional pieces, note, set_by / set_on by the server), the owner's
+  alone: list / document hooks, the controller refuses every write by anyone else (Administrator included once an owner is designated, D-036;
+  before that Administrator is the owner, D-033), the request guard refuses every route naming it; never shared, no Version rows, Deleted
+  Document keeps no figure; one PARIS Audit Log row per create / change / delete (no figures, a fingerprint). Rules: period <= 120 days, end >=
+  start, target > 0, pieces >= 0, a PARIS branch only, no overlap per branch. docs/features/PBT.md.
+- Ask PARIS Q17 `branch_target` "هدف الفرع قصاد المحقق" (owner only): achieved by `_period_sales`, percent, remaining, days left, per day,
+  pieces; ended targets shown 7 days; no target -> no figure. Not sent to the AI model.
+- Old tests only gained, each with its D-072 reason: the fixed ID list, the PAI-4 IDS slice, PAI-2's AI_QUESTIONS equality, the HTTP count 16 -> 17.
+- Pure suite 2699 passed / 1 skipped; ruff clean; audit_static 0 FAIL. Lab (docs/lab/pbt_checks.txt): paris_pbt 305 PASS / 0 FAIL, paris_pai1 215 PASS / 0 FAIL.
+Left: paris-features CI result on paris-integ-pai5 (run 50475892453 on 9936fb3, dispatched, not awaited); independent review; merge into paris-integ; the owner's two
+confirmations in PBT.md (figures kept out of the audit row; days left count today).
+Not tested: a real phone; Administrator over HTTP (no password in the test; his routes are refused by the request guard, tested in the console);
+comments / attachments added on a target's form (the desk timeline) are not specially guarded.
