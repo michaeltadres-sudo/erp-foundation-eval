@@ -24,7 +24,9 @@ def test_fixed_question_list():
                      "where_now",      # D-072: Michael 19 Dec adds "إحنا فين دلوقتي؟" (the overall picture)
                      "avg_invoice", "cash_today",      # D-072: Michael 18-19 Dec adds avg_invoice and cash_today
                      "supplier_dues", "transfer_suggest", "top_sellers",      # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers
-                     "branch_target")      # D-072: Michael 18-19 Dec adds branch_target (the owner's branch target against what was achieved)
+                     "branch_target",      # D-072: Michael 18-19 Dec adds branch_target (the owner's branch target against what was achieved)
+                     # D-072: D-136 (Michael 21 Dec) queues PAI-3: customer and supplier statements, items with stock and no sale, salespeople vs target
+                     "customer_statement", "supplier_statement", "no_sales", "salesperson_target")
     assert len(set(L.IDS)) == len(L.IDS)
     for q in L.QUESTIONS:
         assert q[1] and isinstance(q[2], bool)

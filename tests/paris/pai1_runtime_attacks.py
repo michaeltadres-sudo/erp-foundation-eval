@@ -1139,7 +1139,8 @@ def http_checks(OWNER, U, wa):
         # D-072: Michael 18-19 Dec adds avg_invoice and cash_today: 13
         # D-072: Michael 18-19 Dec adds supplier_dues, transfer_suggest, top_sellers: 16
         # D-072: Michael 18-19 Dec adds branch_target (PBT): 17
-        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 17, dq.status_code))
+        # D-072: D-136 (Michael 21 Dec) queues PAI-3: customer_statement, supplier_statement, no_sales, salesperson_target: 21
+        check("http_owner_questions_200", lambda: (dq.status_code == 200 and len(dq.json()["message"]) == 21, dq.status_code))
         dp = so.post(api, data={"question_id": "sales_today"}, timeout=60)
         check("http_post_refused_get_only", lambda: (dp.status_code >= 400 and "ج.م" not in dp.text, dp.status_code))
         dx = so.get(api, params={"question_id": "nope"}, timeout=60)

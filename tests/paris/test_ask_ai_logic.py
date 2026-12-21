@@ -94,8 +94,11 @@ def test_margin_question_is_never_sent():
     # D-072: Michael 18-19 Dec adds branch_target (PBT); not sent to the model either until Michael decides: it carries the owner's own
     # sales target per branch, which only the owner may read (nothing new leaves the server)
     assert "branch_target" not in X.AI_QUESTIONS
+    # D-072: D-136 (Michael 21 Dec) queues PAI-3: the statements name a customer or a supplier, the other two stay with them; not sent to the
+    # model until Michael decides (nothing new leaves the server)
+    assert not {"customer_statement", "supplier_statement", "no_sales", "salesperson_target"} & set(X.AI_QUESTIONS)
     assert set(X.AI_QUESTIONS) == set(L.IDS) - {"margin", "where_now", "avg_invoice", "cash_today", "supplier_dues", "transfer_suggest", "top_sellers",
-                                                "branch_target"}
+                                                "branch_target", "customer_statement", "supplier_statement", "no_sales", "salesperson_target"}
     assert X.safe_facts("where_now", L.where_now({"WH-A": {}}, {"sales": 1, "purchases": 2, "profit": 3, "cash": 4, "receivable": 5, "payable": 6,
                                                                "stock": 7}), set()) is None
     assert X.safe_facts("margin", L.margin({"totals": {"sales": 1000, "margin": 400, "margin_pct": 40}}), set()) is None
