@@ -2582,7 +2582,7 @@ Done:
   name_windows now looks up each run without the prefix (pure test first, then the fix).
 - Old tests only gained, each with a D-072 reason: the fixed ID list and its PBT index check, PAI-2's AI_QUESTIONS equality (the four are not sent), the pai1
   HTTP question count 17 -> 21.
-- Pure suite 2869 passed / 1 skipped; ruff clean on the changed files. Lab (docs/lab/pai3b_checks.txt): paris_pai3b 70 PASS / 0 FAIL; paris_pai2 54 / 0;
+- Pure suite 2868 passed / 1 skipped; ruff clean on the changed files. Lab (docs/lab/pai3b_checks.txt): paris_pai3b 70 PASS / 0 FAIL; paris_pai2 54 / 0;
   paris_pai1 209 / 4 - the 4 are PAI-3's expense setup in the shared lab (a [DRAWER_ACCOUNT] rule present only in the lab, and a Journal Entry made by
   another helper in the read-only window), not this branch's code. The lab had PAI-2's older AI files: paris-integ's versions were put on top of its own.
 Left: paris-features / paris-erp / paris-audit CI on paris-integ-pai3b; independent review; merge into paris-integ. Owner: whether any of the four goes to the
