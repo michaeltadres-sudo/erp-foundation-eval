@@ -51,3 +51,14 @@ def test_basis_api_is_get_inside_the_branch_and_excludes_today():
     body = re.search(r"def exchange_basis\(pos_profile: str\):(.*?)\n\n\n", s, re.S).group(1)
     assert "posting_date < %(today)s" in body            # D-035: today's sales (the open shift) never leave the server in bulk
     assert "pos_profile in %(profiles)s" in body         # the caller's own branch only (D-025 #2)
+
+
+def test_page_calls_the_exchange_module_not_the_pos_api():
+    """Found by PILOT-GATE: the page called paris_erp.api.pos.<exchange method>, which does not exist (the methods are in
+    paris_erp.exchange): every online exchange from the cashier screen failed. Each exchange call goes to paris_erp.exchange."""
+    s = src("paris_erp/page/paris_pos/paris_pos.js")
+    for m in ("submit_exchange", "exchange_lookup", "store_credit_balance", "request_exchange_cash_approval"):
+        assert f'pos("{m}"' not in s, m
+    assert 'const API_EXCH = "paris_erp.exchange."' in s
+    for m in ("submit_exchange", "exchange_lookup", "request_exchange_cash_approval"):
+        assert f'exch("{m}"' in s, m
