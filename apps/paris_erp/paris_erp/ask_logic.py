@@ -27,6 +27,10 @@ QUESTIONS = (
     ("transfer_suggest", "اقتراحات التحويل بين الفروع", True, None),                          # Michael, 18-19 Dec 2026 (PAI-4)
     ("top_sellers", "الأكتر والأقل مبيعًا", True, None),                                      # Michael, 18-19 Dec 2026 (PAI-4)
     ("branch_target", "هدف الفرع قصاد المحقق", True, "/app/paris-branch-target"),             # Michael, 18-19 Dec 2026 (PBT)
+    ("customer_statement", "كشف حساب عميل", False, None),                                      # PAI-3b: D-136, Michael 21 Dec 2026
+    ("supplier_statement", "كشف حساب مورد", False, None),
+    ("no_sales", "أصناف عليها رصيد ومتباعتش", True, None),
+    ("salesperson_target", "البياعين قصاد التارجت", True, None),
 )
 IDS = tuple(q[0] for q in QUESTIONS)
 # keys that name a purchase cost: an answer may carry them only when the feature gave them (checked by tests and by assert_shape)
@@ -556,9 +560,10 @@ def _item_desc(r):
     return f"{name} ({'، '.join(bits)})" if bits else name
 
 
-def top_sellers(rows, branches=None, labels=None):
-    """rows [{item_code, item_name, qty, size, colour}]: this week's pieces sold per item (variant) on the branches shown. The best TOP by pieces
-    (ties by item code), then the slowest TOP among the items sold that are not already among the best. Pieces only: no price, cost or value."""
+def top_sellers(rows, branches=None, labels=None, words=None):
+    """rows [{item_code, item_name, qty, size, colour}]: the period's pieces sold per item (variant) on the branches shown. The best TOP by pieces
+    (ties by item code), then the slowest TOP among the items sold that are not already among the best. Pieces only: no price, cost or value.
+    words: the period in words (PERIOD_WORDS, PAI-3b); None = this week, the question's first wording, unchanged."""
     branches = list(branches or [])
     if not branches:
         return _answer("مفيش فروع تقدر تشوف مبيعاتها.", [])
@@ -575,7 +580,7 @@ def top_sellers(rows, branches=None, labels=None):
     else:
         where, place = f"في {_label(branches[0], labels)}", _fig("الفرع", _label(branches[0], labels))
     if not sold:
-        return _answer(f"مفيش مبيعات الأسبوع ده لسه {where}.", [])
+        return _answer(f"مفيش مبيعات الأسبوع ده لسه {where}." if words is None else f"مفيش مبيعات {words} {where}.", [])
     best = sorted(sold, key=lambda a: (-a["qty"], a["item_code"]))[:TOP]
     taken = {a["item_code"] for a in best}
     slow = sorted([a for a in sold if a["item_code"] not in taken], key=lambda a: (a["qty"], a["item_code"]))[:TOP]
@@ -597,7 +602,7 @@ def top_sellers(rows, branches=None, labels=None):
         pcs = f"{format_count(a['qty'])} قطعة"
         figs.append(_fig(f"الأقل مبيعًا: {desc(a)}", pcs))
         sparts.append(f"{desc(a)} {pcs}")
-    text = f"الأسبوع ده (من السبت) {where} اتباع {q} قطعة من {n} صنف. الأكتر مبيعًا: {'، '.join(bparts)}."
+    text = f"{'الأسبوع ده (من السبت)' if words is None else words} {where} اتباع {q} قطعة من {n} صنف. الأكتر مبيعًا: {'، '.join(bparts)}."
     if sparts:
         text += f" الأقل مبيعًا: {'، '.join(sparts)}."
     return _answer(text, figs)
@@ -676,6 +681,254 @@ def branch_target(rows, branches=None, labels=None, today=None):
         figs.append(_fig("فروع من غير هدف", n))
         parts.append(f"و{n} فرع من غير هدف متحدد.")
     return _answer(" ".join(parts), figs)
+
+
+# ---------------------------------------------------------------- PAI-3b (D-136, Michael 21 Dec 2026): statements, items with no sale, salespeople, periods
+# the periods a question may be asked for (the first is the default); the words carry no digit, so every number of a sentence is a figure
+PERIOD_WORDS = {"today": "النهارده", "week": "الأسبوع ده (من السبت)", "month": "الشهر ده", "last_month": "الشهر اللي فات",
+                "90d": "آخر تلات شهور", "year": "السنة دي"}
+PERIOD_CHOICES = {"top_sellers": ("week", "today", "month", "last_month", "year"),
+                  "no_sales": ("month", "week", "90d"),
+                  "customer_statement": ("month", "last_month", "90d", "year"),
+                  "supplier_statement": ("month", "last_month", "90d", "year"),
+                  "salesperson_target": ("month", "last_month")}
+PARTY = {"customer_statement": "customer", "supplier_statement": "supplier"}
+MAX_PARTY = 140
+MAX_CHOICES = 5          # a name that fits several parties: at most this many codes are listed (the rest counted)
+MAX_PEOPLE = 6           # salespeople listed by name (the furthest from the target first; the rest counted)
+STATEMENT_FIGURES = ("opening", "invoices", "returns", "payments", "adjustments", "closing")
+
+
+def check_period(qid, period):
+    """The period key of a question (its default when none is given); ValueError for a question that takes none or a key it does not take."""
+    choices = PERIOD_CHOICES.get(qid)
+    if period is None or period == "":
+        return choices[0] if choices else None
+    if not choices or not isinstance(period, str) or period not in choices:
+        raise ValueError("bad period")
+    return period
+
+
+def check_party(qid, party):
+    """The customer / supplier typed for a statement (stripped), None when none; ValueError for any other question or a bad value."""
+    if party is None:
+        return None
+    if qid not in PARTY or not isinstance(party, str):
+        raise ValueError("bad party")
+    p = party.strip()
+    if len(p) > MAX_PARTY or any(ord(ch) < 32 for ch in p):
+        raise ValueError("bad party")
+    return p or None
+
+
+def period_span(key, today):
+    """(start, end) of a period, end included: the day, the shops' week (from Saturday, compare_periods), the month, the month before (whole),
+    the last 90 days, the year."""
+    import datetime
+
+    if key in ("today", "week", "month", "year"):
+        span = {p["key"]: p["cur"] for p in compare_periods(today)}
+        return span["day" if key == "today" else key]
+    if key == "last_month":
+        first = today.replace(day=1)
+        last = first - datetime.timedelta(days=1)
+        return last.replace(day=1), last
+    if key == "90d":
+        return today - datetime.timedelta(days=89), today
+    raise ValueError("bad period")
+
+
+def month_key(key, today):
+    """YYYY-MM of "month" (this month) or "last_month"."""
+    start, _end = period_span(key, today)
+    return f"{start:%Y-%m}"
+
+
+def overdue_part(overdue, closing):
+    """What is past its due date, never above the balance and never below zero (F11's rule)."""
+    return round(max(0.0, min(_num(overdue), _num(closing))), 2) + 0.0
+
+
+def _kind_word(kind):
+    return "العميل" if kind == "customer" else "المورد"
+
+
+def party_prompt(kind):
+    """No customer / supplier typed yet: what to type. No figure."""
+    return _answer(f"اكتب اسم {_kind_word(kind)} أو كوده عشان أطلعلك كشف حسابه.", [])
+
+
+def party_not_found(kind):
+    """Nothing fits among the parties this person may see: the same sentence whether it exists elsewhere or not."""
+    return _answer(f"مش لاقي {_kind_word(kind)} ده في اللي تقدر تشوفه. اتأكد من الاسم أو الكود.", [])
+
+
+def party_choices(kind, matches):
+    """matches [(code, name)]: several parties fit the name; the codes of the first MAX_CHOICES are listed to type again (never a phone)."""
+    n = format_count(len(matches))
+    plural = "عملاء" if kind == "customer" else "موردين"
+    figs = [_fig(f"عدد ال{plural}", n)]
+    for code, name in list(matches)[:MAX_CHOICES]:
+        figs.append(_fig(name or code, code))
+    text = f"فيه {n} {plural} بالاسم ده. اكتب الكود بتاع اللي إنت عايزه."
+    return _answer(text, figs)
+
+
+def _statement(kind, name, fig, overdue, words):
+    fig = {k: _num((fig or {}).get(k)) for k in STATEMENT_FIGURES}
+    late = overdue_part(overdue, fig["closing"])
+    cust = kind == "customer"
+    m = {k: format_money(v) for k, v in fig.items()}
+    owes = (" (عليه)" if cust else " (علينا)") if fig["closing"] > 0 else ((" (ليه عندنا)" if cust else " (لينا عنده)") if fig["closing"] < 0 else "")
+    words_in, words_ret, words_paid = ("الفواتير", "المرتجعات", "المدفوعات") if cust else ("المشتريات", "مرتجعات للمورد", "المدفوع له")
+    figs = [_fig(_kind_word(kind), name), _fig("رصيد أول المدة", m["opening"]), _fig(words_in, m["invoices"]), _fig(words_ret, m["returns"]),
+            _fig(words_paid, m["payments"])]
+    if round(fig["adjustments"], 2):
+        figs.append(_fig("تسويات", m["adjustments"]))
+    figs.append(_fig("الرصيد آخر المدة", m["closing"]))
+    text = (f"كشف حساب {name} ({words}): رصيد أول المدة {m['opening']}، {words_in} {m['invoices']}، {words_ret} {m['returns']}، "
+            f"{words_paid} {m['payments']}")
+    if round(fig["adjustments"], 2):
+        text += f"، تسويات {m['adjustments']}"
+    text += f". الرصيد آخر المدة {m['closing']}{owes}"
+    if late:
+        lt = format_money(late)
+        figs.append(_fig("منه متأخر عن ميعاده", lt))
+        text += f"، منه {lt} متأخر عن ميعاده"
+    return _answer(text + ".", figs)
+
+
+def customer_statement(name, fig, overdue, words):
+    """F11's figures of one customer for the period (statement_logic.figures: opening, invoices, returns, payments, adjustments, closing) and
+    the part past its due date (statement_logic.overdue). The name the reader asked for; never a phone."""
+    return _statement("customer", name, fig, overdue, words)
+
+
+def supplier_figures(rows, period_from, period_to):
+    """F11's rule mirrored for a supplier's ledger rows [{posting_date, voucher_type, is_return, debit, credit, is_cancelled}]: what we owe is
+    credit - debit. opening before the period; invoices = credits of his purchase invoices; returns = debits of his debit notes; payments =
+    what we paid (at an invoice or by a payment entry) minus what he paid back; adjustments = every other row (credit - debit); closing =
+    opening + invoices - returns - payments + adjustments (his balance at the end of the period)."""
+    import datetime
+
+    def day(v):
+        if isinstance(v, datetime.datetime):
+            return v.date()
+        if isinstance(v, datetime.date):
+            return v
+        return datetime.date.fromisoformat(str(v)[:10])
+    f, t = day(period_from), day(period_to)
+    if f > t:
+        raise ValueError("the period starts after it ends")
+    out = dict.fromkeys(STATEMENT_FIGURES, 0.0)
+    for r in rows or []:
+        try:
+            if int(r.get("is_cancelled") or 0):
+                continue
+        except (TypeError, ValueError):
+            continue
+        d = day(r["posting_date"])
+        if d > t:
+            continue
+        dr, cr = _num(r.get("debit")), _num(r.get("credit"))
+        if d < f:
+            out["opening"] += cr - dr
+            continue
+        vt = r.get("voucher_type")
+        if vt == "Purchase Invoice" and not int(r.get("is_return") or 0):
+            out["invoices"] += cr
+            out["payments"] += dr
+        elif vt == "Purchase Invoice":
+            out["returns"] += dr
+            out["payments"] -= cr
+        elif vt == "Payment Entry":
+            out["payments"] += dr - cr
+        else:
+            out["adjustments"] += cr - dr
+    out = {k: round(v, 2) for k, v in out.items()}
+    out["closing"] = round(out["opening"] + out["invoices"] - out["returns"] - out["payments"] + out["adjustments"], 2)
+    return {k: (0.0 if v == 0 else v) for k, v in out.items()}
+
+
+def supplier_statement(name, fig, overdue, words):
+    """supplier_figures of one supplier for the period and what is past its due date (his submitted purchase invoices still owed)."""
+    return _statement("supplier", name, fig, overdue, words)
+
+
+def _where(branches, labels):
+    if len(branches) > 1:
+        return f"في {format_count(len(branches))} فروع", _fig("عدد الفروع", format_count(len(branches)))
+    return f"في {_label(branches[0], labels)}", _fig("الفرع", _label(branches[0], labels))
+
+
+def no_sales(rows, branches=None, labels=None, words=""):
+    """rows [{branch, item_code, item_name, stock (pieces on hand), size, colour}]: items with stock in a branch and no piece sold there in the
+    period. Counted per branch, the TOP largest stock by name (with the branch when there are two or more). Pieces only: no price, cost or value."""
+    branches = list(branches or [])
+    if not branches:
+        return _answer("مفيش فروع تقدر تشوف مبيعاتها.", [])
+    rows = [r for r in (rows or []) if _num(r.get("stock")) > 0 and r.get("branch") in branches]
+    where, place = _where(branches, labels)
+    if not rows:
+        return _answer(f"كل الأصناف اللي عليها رصيد اتباع منها {words}.", [])
+    n, q = format_count(len(rows)), format_count(sum(_num(r.get("stock")) for r in rows))
+    figs = [_fig("عدد الأصناف", n), _fig("إجمالي القطع", q), place]
+    if len(branches) > 1:
+        for b in branches:
+            k = len([r for r in rows if r.get("branch") == b])
+            if k:
+                figs.append(_fig(_label(b, labels), f"{format_count(k)} صنف"))
+    parts = []
+    for r in sorted(rows, key=lambda r: (-_num(r.get("stock")), str(r.get("item_code")), str(r.get("branch"))))[:TOP]:
+        d = _item_desc(r) + (f" - {_label(r.get('branch'), labels)}" if len(branches) > 1 else "")
+        pcs = f"{format_count(r.get('stock'))} قطعة"
+        figs.append(_fig(f"أكبر رصيد: {d}", pcs))
+        parts.append(f"{d} {pcs}")
+    text = f"{where} فيه {n} صنف عليهم {q} قطعة رصيد ومتباعش منهم ولا قطعة {words}. أكبر رصيد: {'، '.join(parts)}."
+    return _answer(text, figs)
+
+
+def salesperson_target(rows, branches=None, labels=None, words="", values=False):
+    """rows: F5's report rows as the reader may see them [{name, branch, net_pieces, target_pieces, pieces_pct, net_value, target_value}].
+    Pieces against the monthly target per salesperson (the furthest from the target first, MAX_PEOPLE by name), totals; the value only when the
+    feature showed it (values) and the person has a value target. No commission."""
+    branches = list(branches or [])
+    if not branches:
+        return _answer("مفيش فروع تقدر تشوف بياعينها.", [])
+    rows = [r for r in (rows or []) if r.get("branch") in branches]
+    where, place = _where(branches, labels)
+    if not rows:
+        return _answer(f"مفيش بياعين ليهم مبيعات أو تارجت {words}.", [])
+    many = len(branches) > 1
+    sold = sum(_num(r.get("net_pieces")) for r in rows)
+    with_t = [r for r in rows if _num(r.get("target_pieces")) > 0]
+    tgt = sum(_num(r.get("target_pieces")) for r in with_t)
+    got = sum(_num(r.get("net_pieces")) for r in with_t)
+    figs = [_fig("عدد البياعين", format_count(len(rows))), _fig("إجمالي القطع المباعة", format_count(sold)), place]
+    text = f"{words} {where}: {format_count(len(rows))} بياع باعوا {format_count(sold)} قطعة"
+    if tgt:
+        pct = format_pct(got / tgt * 100)
+        figs += [_fig("إجمالي التارجت (قطع)", format_count(tgt)), _fig("نسبة التحقيق", pct)]
+        text += f"، واللي ليهم تارجت حققوا {pct} من {format_count(tgt)} قطعة"
+    text += "."
+
+    def order(r):
+        t = _num(r.get("target_pieces"))
+        return (0 if t > 0 else 1, (_num(r.get("net_pieces")) / t) if t > 0 else 0, str(r.get("name")))
+    listed = sorted(rows, key=order)
+    for r in listed[:MAX_PEOPLE]:
+        who = str(r.get("name") or "-") + (f" - {_label(r.get('branch'), labels)}" if many else "")
+        t = _num(r.get("target_pieces"))
+        if t > 0:
+            figs.append(_fig(who, f"{format_count(r.get('net_pieces'))} من {format_count(t)} قطعة ({format_pct(_num(r.get('net_pieces')) / t * 100)})"))
+        else:
+            figs.append(_fig(who, f"{format_count(r.get('net_pieces'))} قطعة (من غير تارجت)"))
+        if values and _num(r.get("target_value")) > 0 and r.get("net_value") is not None:
+            figs.append(_fig(f"{who}: القيمة", f"{format_money(r.get('net_value'))} من {format_money(r.get('target_value'))}"))
+    rest = len(listed) - MAX_PEOPLE
+    if rest > 0:
+        figs.append(_fig("بياعين تانيين", format_count(rest)))
+    return _answer(text, figs)
 
 
 def numbers_in(text):

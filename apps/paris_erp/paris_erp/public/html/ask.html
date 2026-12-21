@@ -7,7 +7,8 @@
 <meta name="robots" content="noindex">
 <title>PARIS - اسأل باريس</title>
 <!-- PAI-1 (D-123) "اسأل باريس": fixed questions, no free text, no AI. This page holds no figure: it calls three GET methods
-     (paris_erp.ask.questions, paris_erp.ask.branches, paris_erp.ask.answer) and writes their answers as text only (docs/JULES_TASK_01.md). -->
+     (paris_erp.ask.questions, paris_erp.ask.branches, paris_erp.ask.answer) and writes their answers as text only (docs/JULES_TASK_01.md).
+     PAI-3b (D-136): a period for some questions, and the customer / supplier name or code typed for a statement (sent as GET parameters). -->
 <style nonce="{{NONCE}}">
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
@@ -29,6 +30,7 @@ button{font:inherit;cursor:pointer}
 .msg{text-align:center;padding:30px 10px;color:#555}
 .err{text-align:center;padding:20px 10px;color:#b3261e;font-weight:700}
 .sub{font-size:15px;color:#555;margin:4px 0 12px}
+.in{display:block;width:100%;min-height:52px;font:inherit;font-size:18px;padding:10px 14px;border:1px solid #c9d2e3;border-radius:12px;margin-bottom:10px;background:#fff}
 </style>
 </head>
 <body>
@@ -43,6 +45,15 @@ button{font:inherit;cursor:pointer}
   var head = document.getElementById("head");
   var branchList = null;
   var stack = [];
+  // PAI-3b (D-136): the questions that take a period or a customer / supplier (the server checks both again: ask_logic.PERIOD_CHOICES, PARTY)
+  var PERIODS = {
+    top_sellers: [["week", "الأسبوع ده"], ["today", "النهارده"], ["month", "الشهر ده"], ["last_month", "الشهر اللي فات"], ["year", "السنة دي"]],
+    no_sales: [["month", "الشهر ده"], ["week", "الأسبوع ده"], ["90d", "آخر تلات شهور"]],
+    customer_statement: [["month", "الشهر ده"], ["last_month", "الشهر اللي فات"], ["90d", "آخر تلات شهور"], ["year", "السنة دي"]],
+    supplier_statement: [["month", "الشهر ده"], ["last_month", "الشهر اللي فات"], ["90d", "آخر تلات شهور"], ["year", "السنة دي"]],
+    salesperson_target: [["month", "الشهر ده"], ["last_month", "الشهر اللي فات"]]
+  };
+  var PARTY = {customer_statement: "اكتب اسم العميل أو كوده", supplier_statement: "اكتب اسم المورد أو كوده"};
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -102,17 +113,17 @@ button{font:inherit;cursor:pointer}
   }
 
   function pick(q) {
-    if (!q.needs_branch) { ask(q, null); return; }
+    if (!q.needs_branch) { period(q, null); return; }
     var view = function () {
       stack.push(view);
       show([el("div", "msg", "بيحمّل...")], q.title, true);
       branches().then(function (list) {
-        if (list.length <= 1) { stack.pop(); ask(q, list.length ? list[0].name : null); return; }
+        if (list.length <= 1) { stack.pop(); period(q, list.length ? list[0].name : null); return; }
         var nodes = [el("div", "sub", "اختار الفرع")];
         list.forEach(function (br) {
           var b = el("button", "q", br.label);
           b.type = "button";
-          b.addEventListener("click", function () { ask(q, br.name); });
+          b.addEventListener("click", function () { period(q, br.name); });
           nodes.push(b);
         });
         show(nodes, q.title, true);
@@ -121,12 +132,50 @@ button{font:inherit;cursor:pointer}
     view();
   }
 
-  function ask(q, branch) {
+  function period(q, branch) {
+    var list = PERIODS[q.id];
+    if (!list) { party(q, branch, null); return; }
+    var view = function () {
+      stack.push(view);
+      var nodes = [el("div", "sub", "اختار الفترة")];
+      list.forEach(function (pr) {
+        var b = el("button", "q", pr[1]);
+        b.type = "button";
+        b.addEventListener("click", function () { party(q, branch, pr[0]); });
+        nodes.push(b);
+      });
+      show(nodes, q.title, true);
+    };
+    view();
+  }
+  function party(q, branch, per) {
+    var hint = PARTY[q.id];
+    if (!hint) { ask(q, branch, per, null); return; }
+    var view = function () {
+      stack.push(view);
+      var box = el("input", "in");
+      box.type = "text";
+      box.maxLength = 140;
+      box.autocomplete = "off";
+      box.placeholder = hint;
+      var go = el("button", "open", "اعرض الكشف");
+      go.type = "button";
+      var send = function () { var t = box.value.trim(); if (t) { ask(q, branch, per, t); } };
+      go.addEventListener("click", send);
+      box.addEventListener("keydown", function (e) { if (e.key === "Enter") { send(); } });
+      show([el("div", "sub", hint), box, go], q.title, true);
+      box.focus();
+    };
+    view();
+  }
+  function ask(q, branch, per, who) {
     var view = function () {
       stack.push(view);
       show([el("div", "msg", "بيحمّل...")], q.title, true);
       var p = {question_id: q.id};
       if (branch) { p.branch = branch; }
+      if (per) { p.period = per; }
+      if (who) { p.party = who; }
       get("answer", p).then(function (a) {
         var card = el("div", "card");
         card.appendChild(el("h2", null, a.title));

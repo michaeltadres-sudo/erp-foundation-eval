@@ -504,7 +504,8 @@ def _t(branch="WH-A", occasion="عيد", start="2026-12-10", end="2027-01-06", t
 def test_branch_target_question_listed():
     assert L.question("branch_target") == {"id": "branch_target", "title": "هدف الفرع قصاد المحقق", "needs_branch": True,
                                            "link": "/app/paris-branch-target"}
-    assert L.IDS[-1] == "branch_target"
+    # D-072: D-136 (Michael 21 Dec) queues PAI-3 after it: branch_target keeps its place (the 17th), the four new questions follow
+    assert L.IDS[16] == "branch_target" and L.IDS.index("branch_target") == 16
 
 
 def test_branch_target_running_percent_remaining_days_and_per_day():

@@ -42,7 +42,9 @@ SOURCES = {"sales_today": "paris_erp.daily_report", "reorder": "paris_erp.auto_p
            "avg_invoice": "paris_erp.daily_report", "cash_today": "paris_erp.expenses",            # PAI-3: Michael, 18-19 Dec 2026
            "supplier_dues": "paris_erp.cashflow", "transfer_suggest": "paris_erp.transfer_suggest",
            "top_sellers": "paris_erp.daily_report",                                                  # PAI-4: Michael, 18-19 Dec 2026
-           "branch_target": "paris_erp.branch_target"}                                               # PBT: Michael, 18-19 Dec 2026
+           "branch_target": "paris_erp.branch_target",                                               # PBT: Michael, 18-19 Dec 2026
+           "customer_statement": "paris_erp.statements", "supplier_statement": "paris_erp.statements",  # PAI-3b: D-136, Michael 21 Dec 2026
+           "no_sales": "paris_erp.daily_report", "salesperson_target": "paris_erp.sales_team"}
 REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
                 "<title>PARIS</title></head><body><p>مش مسموح لك تشوف الصفحة دي.</p></body></html>")
 
@@ -188,18 +190,32 @@ def branches():
 
 
 @frappe.whitelist(methods=["GET"])
-def answer(question_id=None, branch=None):
-    """One fixed question, answered from the feature's own read function as this person. 403 refused, 417 anything else."""
+def answer(question_id=None, branch=None, party=None, period=None):
+    """One fixed question, answered from the feature's own read function as this person. 403 refused, 417 anything else.
+    PAI-3b: party (the customer / supplier typed for a statement) and period (ask_logic.PERIOD_CHOICES) only for the questions that take them."""
     if not isinstance(question_id, str) or question_id not in L.IDS:
         frappe.throw(_("[BAD_QUESTION] {0}: unknown question.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
     q = L.question(question_id)
+    try:
+        per = L.check_period(question_id, period)
+    except ValueError:
+        frappe.throw(_("[BAD_PERIOD] {0}: this period is not offered for this question.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
+    try:
+        who = L.check_party(question_id, party)
+    except ValueError:
+        frappe.throw(_("[BAD_PARTY] {0}: a customer or supplier is typed for a statement only.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
     v = _require_reader(f"{WHAT}: {question_id}")
     b = _branch(v, branch if q["needs_branch"] else None)
     if not _installed(question_id):
         frappe.throw(_("[NOT_AVAILABLE] {0}: this question is not available yet.").format(WHAT), frappe.ValidationError, title=_("PARIS"))
     scope = [b] if b else (None if v["chain"] else sorted(v["branches"]))
+    extra = {}
+    if question_id in L.PERIOD_CHOICES:
+        extra["period"] = per
+    if question_id in L.PARTY:
+        extra["party"] = who
     try:
-        ans = BUILDERS[question_id](scope, v)
+        ans = BUILDERS[question_id](scope, v, **extra)
     except frappe.PermissionError:
         frappe.local.message_log = []     # the feature refused (and recorded it): the page shows its own words, never the feature's message
         frappe.throw(_("[NOT_ALLOWED] {0}: not allowed.").format(WHAT), frappe.PermissionError, title=_("PARIS"))
@@ -590,7 +606,7 @@ def _size_colour_words():
         return SL.keywords(SL.TEXT_DEFAULTS["szc_size_attributes"]), SL.keywords(SL.TEXT_DEFAULTS["szc_colour_attributes"])
 
 
-def _top_sellers(scope, v):
+def _top_sellers(scope, v, period=None):
     """This week's (from Saturday) best and slowest sellers, pieces per item (variant) with its size and colour. The branches are the ones the
     daily report's own gate gives this person (has_permission, as him); the rows are counted by the daily report's own rule (submitted sales
     invoices of the branch's POS Profiles, returns off, item rows saved with their invoice: daily_report._trusted_children). Pieces only: no
@@ -604,7 +620,7 @@ def _top_sellers(scope, v):
     else:
         shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
     shown = sorted(set(shown))
-    start, end = [p for p in L.compare_periods(clock.today()) if p["key"] == "week"][0]["cur"]
+    start, end = L.period_span(period or "week", clock.today())             # PAI-3b: the period asked (this week by default, unchanged)
     profiles = B.profiles_of_branches(shown)
     names = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "is_return": 0, "pos_profile": ["in", profiles],
                                                      "posting_date": ["between", [start, end]]}, pluck="name", limit_page_length=0) if profiles else []
@@ -625,7 +641,7 @@ def _top_sellers(scope, v):
                 attrs.setdefault(a.parent, []).append((a.attribute, a.attribute_value))
         for code, a in agg.items():
             a["size"], a["colour"] = SL.size_colour(attrs.get(code, []), size_keys, colour_keys)
-    return L.top_sellers(list(agg.values()), shown, _labels(shown))
+    return L.top_sellers(list(agg.values()), shown, _labels(shown), None if period in (None, "week") else L.PERIOD_WORDS[period])
 
 
 # ---------------------------------------------------------------- PBT (Michael, 18-19 Dec 2026)
@@ -668,10 +684,178 @@ def _branch_target(scope, v):
     return L.branch_target(rows, branches, _labels(branches), today)
 
 
+# ---------------------------------------------------------------- PAI-3b (D-136, Michael 21 Dec 2026)
+def _find_party(kind, text, visible):
+    """The parties (code, name) of this kind whose code or name is the text (both: two parties of one name are both listed, to choose by code),
+    else whose name holds it (at most 50 looked at), kept only when visible(code) (the reader's own scope). Never matched on a phone. Read only."""
+    dt, field = ("Customer", "customer_name") if kind == "customer" else ("Supplier", "supplier_name")
+    rows = {r.name: r for r in frappe.get_all(dt, filters={field: text}, fields=["name", field], order_by="name asc", limit=50)}
+    code = frappe.get_all(dt, filters={"name": text}, fields=["name", field], limit=1)
+    if code and code[0].get(field) != text and code[0].name not in rows:
+        rows = {}                       # the exact code of one party whose name is another: that party alone
+    for r in code:
+        rows.setdefault(r.name, r)
+    rows = sorted(rows.values(), key=lambda r: r.name)
+    if not rows and len(text) >= 3:
+        like = "%" + text.replace("\\", "").replace("%", "").replace("_", "") + "%"
+        rows = frappe.get_all(dt, filters={field: ["like", like]}, fields=["name", field], order_by="name asc", limit=50)
+    return [(r.name, r.get(field) or r.name) for r in rows if visible(r.name)]
+
+
+def _customer_statement(scope, v, period=None, party=None):
+    """F11's figures of one customer for the period, every company: statements._compute (GL Entry: opening, invoices, returns, payments,
+    adjustments, closing; Payment Ledger Entry: the part past its due date). The statement feature's own reader gate first (STM-VIEW, D-036:
+    statements._viewer, as this person); a branch-scoped reader (or a question limited to some branches) sees a customer only when every invoice
+    of his was sold in one of those branches (statements._branch_of_customer, F11's rule) - any other customer reads "not found", as one that does
+    not exist. No contact detail is read. Read only."""
+    from paris_erp import clock
+    from paris_erp import statements as S
+
+    user = frappe.session.user
+    if not S._viewer(user):
+        raise frappe.PermissionError("the customer statements are not open to this person")
+    if not party:
+        return L.party_prompt("customer")
+    companies = S._companies()
+    limited = (scope is not None) or B.is_restricted(user)
+    allowed = set(scope or ()) if scope is not None else set()
+    if B.is_restricted(user):
+        allowed = (allowed or set(B.user_branches(user))) & set(B.user_branches(user))
+
+    def visible(code):
+        if not limited:
+            return True
+        branches = {S._branch_of_customer(code, c) for c in companies} - {None}
+        return len(branches) == 1 and next(iter(branches)) in allowed
+    found = _find_party("customer", party, visible)
+    if not found:
+        return L.party_not_found("customer")
+    if len(found) > 1:
+        return L.party_choices("customer", found)
+    code, name = found[0]
+    start, end = L.period_span(period or "month", clock.today())
+    total = dict.fromkeys(L.STATEMENT_FIGURES, 0.0)
+    late = 0.0
+    for c in companies:
+        _rows, fig, od = S._compute(code, c, start, end)
+        for k in L.STATEMENT_FIGURES:
+            total[k] += float(fig.get(k) or 0)
+        late += float(od or 0)
+    return L.customer_statement(name, total, late, L.PERIOD_WORDS[period or "month"])
+
+
+def _supplier_statement(scope, v, period=None, party=None):
+    """One supplier's ledger for the period, every company (ask_logic.supplier_figures: F11's rule mirrored), and what is past its due date (his
+    submitted purchase invoices still owed whose due date has passed). What the company buys is a purchase value: the owner, or a chain-wide
+    person who may read purchase costs (cost_guard.sees_cost, PUR-VIEW; never a branch-scoped person, a cashier or D-036). No contact detail is
+    read. Read only."""
+    from frappe.query_builder.functions import Coalesce, Sum
+
+    from paris_erp import clock
+    from paris_erp import cost_guard
+
+    user = frappe.session.user
+    if not (v.get("chain") and not B.is_restricted(user) and cost_guard.sees_cost(user)):
+        raise frappe.PermissionError("the supplier statements are for the owner and the purchase cost readers")
+    if not party:
+        return L.party_prompt("supplier")
+    found = _find_party("supplier", party, lambda code: True)
+    if not found:
+        return L.party_not_found("supplier")
+    if len(found) > 1:
+        return L.party_choices("supplier", found)
+    code, name = found[0]
+    start, end = L.period_span(period or "month", clock.today())
+    rows = frappe.get_all("GL Entry", filters={"party_type": "Supplier", "party": code, "is_cancelled": 0, "posting_date": ["<=", end]},
+                          fields=["posting_date", "voucher_type", "voucher_no", "debit", "credit"], order_by="posting_date asc, creation asc",
+                          limit_page_length=0)
+    pis = sorted({r.voucher_no for r in rows if r.voucher_type == "Purchase Invoice"})
+    rets = set(frappe.get_all("Purchase Invoice", filters={"name": ["in", pis], "is_return": 1}, pluck="name")) if pis else set()
+    for r in rows:
+        r["is_return"] = 1 if r.voucher_no in rets else 0
+    fig = L.supplier_figures(rows, start, end)
+    PI = frappe.qb.DocType("Purchase Invoice")
+    late = (frappe.qb.from_(PI).select(Coalesce(Sum(PI.outstanding_amount), 0).as_("v"))
+            .where((PI.docstatus == 1) & (PI.supplier == code) & (PI.is_return == 0) & (PI.outstanding_amount > 0) & (PI.due_date < end))).run(as_dict=True)[0].v
+    return L.supplier_statement(name, fig, float(late or 0), L.PERIOD_WORDS[period or "month"])
+
+
+def _no_sales(scope, v, period=None):
+    """Items with stock in a branch (Bin.actual_qty > 0, pieces) and no piece sold there in the period, by the daily report's own counting
+    (submitted, non-return sales invoices of the branch's POS Profiles, item rows saved with their invoice). The branches are the ones the daily
+    report's gate gives this person (has_permission, as him). Pieces only: no price, cost or value is read. Read only."""
+    from paris_erp import clock
+    from paris_erp import daily_report as M
+    from paris_erp import size_curve_logic as SL
+
+    if scope is None:
+        shown = M.has_permission()[0]
+    else:
+        shown = [b for b, _r in _per_branch(lambda b: M.has_permission(branch=b), scope)]
+    shown = sorted(set(shown))
+    start, end = L.period_span(period or "month", clock.today())
+    rows = []
+    for b in shown:
+        profiles = B.profiles_of_branches([b])
+        names = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "is_return": 0, "pos_profile": ["in", profiles],
+                                                         "posting_date": ["between", [start, end]]}, pluck="name", limit_page_length=0) if profiles else []
+        sold = set()
+        for part in range(0, len(names), 500):
+            sold.update(it.item_code for it in M._trusted_children("Sales Invoice Item", "Sales Invoice", names[part:part + 500], ["item_code"]))
+        for bin_ in frappe.get_all("Bin", filters={"warehouse": b, "actual_qty": [">", 0]}, fields=["item_code", "actual_qty"], limit_page_length=0):
+            if bin_.item_code not in sold:
+                rows.append({"branch": b, "item_code": bin_.item_code, "stock": float(bin_.actual_qty or 0)})
+    if rows:
+        codes = sorted({r["item_code"] for r in rows})
+        names_of, attrs = {}, {}
+        for part in range(0, len(codes), 500):
+            chunk = codes[part:part + 500]
+            names_of.update(dict(frappe.get_all("Item", filters={"name": ["in", chunk]}, fields=["name", "item_name"], as_list=True)))
+            for a in frappe.get_all("Item Variant Attribute", filters={"parent": ["in", chunk], "parenttype": "Item"},
+                                    fields=["parent", "attribute", "attribute_value"], order_by="parent asc, idx asc", limit_page_length=0):
+                attrs.setdefault(a.parent, []).append((a.attribute, a.attribute_value))
+        size_keys, colour_keys = _size_colour_words()
+        for r in rows:
+            r["item_name"] = names_of.get(r["item_code"]) or r["item_code"]
+            r["size"], r["colour"] = SL.size_colour(attrs.get(r["item_code"], []), size_keys, colour_keys)
+    return L.no_sales(rows, shown, _labels(shown), L.PERIOD_WORDS[period or "month"])
+
+
+def _salesperson_target(scope, v, period=None):
+    """F5's own report (sales_team.sales_team_report, as this person: its gate, its branch scope, values hidden where it hides them) for this
+    month or the month before, narrowed to the question's branches: pieces against the monthly target per salesperson, the value only when the
+    report showed values. What a salesperson earns is not read into the answer. Read only."""
+    from paris_erp import clock
+    from paris_erp import sales_team as M
+
+    month = L.month_key(period or "month", clock.today())
+    if scope is None:
+        reps = [M.sales_team_report(month=month)]
+        shown = all_branches() if v.get("chain") else sorted(v.get("branches") or ())
+    else:
+        got = _per_branch(lambda b: M.sales_team_report(month=month, branch=b), scope)
+        reps = [r for _b, r in got]
+        shown = [b for b, _r in got]
+    values = all(r.get("values_shown") for r in reps)
+    rows = []
+    for rep in reps:
+        for r in rep.get("rows") or []:
+            if r.get("branch") not in shown:
+                continue
+            row = {"name": r.get("name") or r.get("sales_person"), "branch": r.get("branch"), "net_pieces": r.get("net_pieces"),
+                   "target_pieces": r.get("target_pieces")}
+            if values:
+                row.update(net_value=r.get("net_value"), target_value=r.get("target_value"))
+            rows.append(row)
+    return L.salesperson_target(rows, shown, _labels(shown), L.PERIOD_WORDS[period or "month"], values=values)
+
+
 BUILDERS = {"sales_today": _sales, "reorder": _reorder, "overdue": _overdue, "branch_rank": _branch_rank, "dead_stock": _dead_stock,
             "cashflow": _cashflow, "anomalies": _anomalies, "approvals": _approvals, "margin": _margin, "sales_compare": _sales_compare, "where_now": _where_now,
             "avg_invoice": _avg_invoice, "cash_today": _cash_today, "supplier_dues": _supplier_dues, "transfer_suggest": _transfer_suggest,
-            "top_sellers": _top_sellers, "branch_target": _branch_target}
+            "top_sellers": _top_sellers, "branch_target": _branch_target,
+            "customer_statement": _customer_statement, "supplier_statement": _supplier_statement, "no_sales": _no_sales,
+            "salesperson_target": _salesperson_target}
 
 
 # ---------------------------------------------------------------- the page

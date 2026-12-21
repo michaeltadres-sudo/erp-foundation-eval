@@ -162,21 +162,30 @@ def scrub_question(q):
 
 
 MAX_WORDS = 6            # a name of up to six words (review note 1, 19 Dec)
-MAX_WINDOWS = 400
+MAX_WINDOWS = 800          # PAI-3b: room for the runs without their one-letter prefix (was 400)
 _PUNCT = "؟?!.,،:;()[]«»\"'"
 
 
+PREFIXES = "وفبلك"       # Arabic one-letter prefixes that stick to the next word ("ونور"); scrub_names keeps them
+
+
 def name_windows(q):
-    """Every run of 1 to MAX_WORDS consecutive words of the question (punctuation trimmed): the candidates looked up as names."""
+    """Every run of 1 to MAX_WORDS consecutive words of the question (punctuation trimmed): the candidates looked up as names. PAI-3b (lab,
+    21 Dec): each run whose first word starts with a one-letter prefix (PREFIXES) is also looked up without it ("ونور الهدى" -> "نور الهدى")."""
     words = [w.strip(_PUNCT) for w in str(q or "").split()]
     words = [w for w in words if w]
     out = set()
     for i in range(len(words)):
         for n in range(1, MAX_WORDS + 1):
             if i + n <= len(words):
-                out.add(" ".join(words[i:i + n]))
-                if len(out) >= MAX_WINDOWS:
-                    return out
+                run = words[i:i + n]
+                cands = [" ".join(run)]
+                if len(run[0]) > 1 and run[0][0] in PREFIXES:
+                    cands.append(" ".join([run[0][1:]] + run[1:]))
+                for c in cands:
+                    out.add(c)
+                    if len(out) >= MAX_WINDOWS:
+                        return out
     return out
 
 
