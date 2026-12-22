@@ -16,7 +16,9 @@ def test_lead_against_the_other_cashiers_of_the_branch():
     rows = [r("a", "W1", returns=8), r("b", "W1", returns=1), r("c", "W1", returns=2), r("d", "W2", returns=8)]
     found = L.leads(rows)
     assert [f["user"] for f in found] == ["a"]                      # d is alone in W2: nothing to compare
-    assert found[0]["signals"] == [("returns", 8, 1.5)]
+    # Gemini R30 feature 4 claim 4 (D-072 reason: the tuple changed): the count as it is, then the cashier and the others' average in the SAME
+    # unit the comparison used (per 100 invoices for returns, cancels and unusual cases): 8 of 40 = 20, the others 2.5 and 5 = 3.75
+    assert found[0]["signals"] == [("returns", 8, 20, 3.8)]
 
 
 def test_small_counts_and_few_invoices_give_no_lead():
@@ -30,7 +32,7 @@ def test_busy_cashier_compared_per_100_invoices():
 
 def test_discount_and_drawer_and_unusual():
     rows = [r("a", "W1", discount=600, drawer_diffs=4, unusual=3), r("b", "W1", discount=100), r("c", "W1", discount=120, drawer_diffs=1)]
-    sig = {s for s, _v, _a in L.leads(rows)[0]["signals"]}
+    sig = {s[0] for s in L.leads(rows)[0]["signals"]}
     assert sig == {"discount_pct", "drawer_diffs", "unusual"}
 
 
@@ -82,3 +84,31 @@ def test_assert_safe_refuses_phone_cost_and_names():
         except ValueError:
             continue
         raise AssertionError(bad)
+
+
+
+def test_busy_cashier_shown_in_the_same_unit_as_compared():
+    """Gemini R30 feature 4 claim 4: a busy cashier beside quiet ones is shown per 100 invoices next to the others' per-100 average."""
+    found = L.leads([r("a", "W1", invoices=200, returns=40), r("b", "W1", invoices=20, returns=1), r("c", "W1", invoices=20, returns=1)])
+    sig = found[0]["signals"][0]
+    assert sig == ("returns", 40, 20, 5)                 # 40 of 200 = 20 per 100; the others 5 and 5
+    f = L.build_facts(found, L.pseudonyms(["a", "b", "c"]), {"W1": "باريس"}, 28)
+    item = f["حاجات تتراجع"][0]
+    assert item["المرتجعات"] == "40" and item["المرتجعات لكل مية فاتورة"] == "20"
+    assert item["متوسط باقي كاشيرية الفرع (المرتجعات لكل مية فاتورة)"] == "5"
+    line = L.ready_lines(f)[0]
+    assert "لكل مية فاتورة 20" in line and "متوسط باقي الكاشيرية 5" in line and "100" not in line
+
+
+def test_discount_shown_as_it_was_compared():
+    found = L.leads([r("a", "W1", discount=600), r("b", "W1", discount=100), r("c", "W1", discount=120)])
+    assert found[0]["signals"][0][0] == "discount_pct" and found[0]["signals"][0][1] == found[0]["signals"][0][2]
+
+
+def test_accusing_words_by_word_not_inside_another_word():
+    """Gemini R30 feature 4 claim 3: «المنصب» holds «نصب» but accuses nobody; the accusing words and their forms are still refused."""
+    facts = {"حاجات تتراجع": []}
+    assert L.accusing("راجع المنصب بتاع الستارة") == []
+    for bad in ("الكاشير سرق", "فيه سرقة", "ده نصاب", "شكله اتسرق", "حرامية", "متهمة", "it looks like theft"):
+        assert L.accusing(bad), bad
+    assert L.check(["- كاشير-أ: راجع المنصب بتاع الستارة"], facts)[1] != ["نصب"]

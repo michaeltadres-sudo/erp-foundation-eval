@@ -30,3 +30,14 @@ def test_network_only_through_the_pai2_caller_and_no_writes():
     assert "import requests" not in s and "ask_ai._post" in s
     for w in (".insert(", ".submit(", "set_value(", ".save(", "delete_doc"):
         assert w not in s, w
+
+
+
+def test_watch_needs_the_owner_himself_and_reads_cost_rule_only_when_present():
+    """Gemini R30 feature 4 claims 1 and 2: an API key, a token or an impersonation is refused while the access guard enforces; the anomaly
+    filter on cost_rule is used only when the field exists."""
+    src = (PKG / "ai_cashier.py").read_text(encoding="utf-8")
+    gate = src[src.index("def has_permission"):src.index("def enabled")]
+    assert "_owner_himself" in gate and 'AC.mode() == "enforce"' in gate
+    col = src[src.index("def collect"):src.index("def _people_names")]
+    assert 'has_field("cost_rule")' in col
