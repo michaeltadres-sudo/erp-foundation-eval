@@ -170,7 +170,8 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "ai_cashier_watch_enabled"
  ],
  "fields": [
   {
@@ -1377,6 +1378,14 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "ai_cashier_watch_enabled",
+   "fieldtype": "Check",
+   "default": "0",
+   "permlevel": 1,
+   "label": "AI cashier pattern watch (free Gemini) | مراقبة الكاشيرية بالذكاء الاصطناعي",
+   "description": "AI-2 (D-127 (2)): off = the leads show in plain Arabic from the program's own counts, nothing is sent. On = the counts (cashiers by code only, never a name, phone or cost) go to Google's free Gemini API. Owner only, logged."
   }
  ],
  "hide_toolbar": 0,

@@ -1,3 +1,13 @@
+# AI-2 (branch paris-f-ai-cashier, from paris-integ) — AI cashier pattern watch, owner only (D-127 (2), D-126 rules, D-136) — see docs/features/AI2.md
+
+Done
+- Tests first (commit "AI-2 tests first"): test_ai2_logic.py (10), test_ai2_static.py (4), ai2_runtime_attacks.py (suite paris_ai2, mocked model).
+- Code: ai_cashier_logic.py, ai_cashier.py, PARIS Settings ai_cashier_watch_enabled (off, owner level), hooks block appended. Pure + static
+  green locally, audit_static 4/4, ruff clean. No local lab in this session: runtime checks run in CI only.
+
+Left / not tested
+- No real Gemini call (no key). No screen button yet. Thresholds as constants. Independent review.
+
 # EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
 
 Done
