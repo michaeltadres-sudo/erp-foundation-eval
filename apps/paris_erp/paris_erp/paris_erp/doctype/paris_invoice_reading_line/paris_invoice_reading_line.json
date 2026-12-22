@@ -1,0 +1,96 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 12:00:00.000000",
+ "description": "AI-4: one line of a supplier invoice as read by the model.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "ai_code",
+  "ai_name",
+  "ai_qty",
+  "ai_price",
+  "ai_amount",
+  "ok",
+  "item",
+  "matched_by",
+  "draft_row"
+ ],
+ "fields": [
+  {
+   "fieldname": "ai_code",
+   "fieldtype": "Data",
+   "label": "Code (AI)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ai_name",
+   "fieldtype": "Data",
+   "label": "Name (AI)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ai_qty",
+   "fieldtype": "Float",
+   "label": "Qty (AI)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "ai_price",
+   "fieldtype": "Float",
+   "label": "Price (AI)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "ai_amount",
+   "fieldtype": "Float",
+   "label": "Amount (AI)",
+   "read_only": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "ok",
+   "fieldtype": "Check",
+   "label": "Checked values",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "Item (matched)",
+   "read_only": 1,
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "matched_by",
+   "fieldtype": "Select",
+   "label": "Matched by",
+   "read_only": 1,
+   "options": "none\ncode\nname"
+  },
+  {
+   "fieldname": "draft_row",
+   "fieldtype": "Int",
+   "label": "Draft row",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-22 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Invoice Reading Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 0
+}

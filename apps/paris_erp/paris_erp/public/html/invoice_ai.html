@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<meta name="robots" content="noindex">
+<meta name="csrf-token" content="{{CSRF}}">
+<title>PARIS - قراءة فاتورة المورد</title>
+<!-- AI-4 (D-126 / D-127): the owner or a buyer photographs a supplier invoice; the server (paris_erp.invoice_ai) reads it into a DRAFT.
+     Every value the model proposed is shown NEXT TO THE IMAGE with an "AI" mark; the draft is checked and submitted in the normal form.
+     The page holds no figure of its own; it calls invoice_ai.status / warehouses / get (GET) and read / make_draft (POST); text only (textContent). -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#f2f4f8;color:#111;font-size:17px}
+header{position:sticky;top:0;background:#0b3d91;color:#fff;padding:12px 14px;z-index:2}
+header h1{font-size:19px;margin:0}
+main{padding:10px;max-width:980px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.row{display:flex;flex-wrap:wrap;gap:12px}
+.col{flex:1 1 340px;min-width:0}
+.img{width:100%;border:1px solid #ddd;border-radius:10px;background:#fafafa}
+.pick,.inp{width:100%;min-height:48px;font:inherit;border:1px solid #c9d1e3;border-radius:12px;padding:8px;background:#fff;margin:8px 0}
+.go{display:block;width:100%;min-height:52px;margin-top:10px;background:#0b3d91;color:#fff;border:0;border-radius:12px;font-weight:700;font-size:17px;font:inherit}
+.go[disabled]{opacity:.5}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{border-top:1px solid #eee;padding:7px 4px;text-align:right;vertical-align:top}
+.ai{display:inline-block;font-size:11px;font-weight:800;color:#6b4e00;background:#fff1c2;border-radius:6px;padding:1px 5px;margin-inline-start:4px}
+.num{direction:ltr;unicode-bidi:isolate;white-space:nowrap}
+.bad{color:#b3261e;font-weight:700}
+.ok{color:#1b6e2d;font-weight:700}
+.note{font-size:14px;color:#6b4e00;background:#fff6db;border-radius:10px;padding:10px;margin:8px 0}
+.err{color:#b3261e;font-weight:700;padding:10px 0}
+a.go{text-align:center;line-height:52px;text-decoration:none}
+</style>
+</head>
+<body>
+<header><h1>قراءة فاتورة المورد من الصورة</h1></header>
+<main id="main"></main>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var main = document.getElementById("main");
+  var token = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
+  var REASONS = {off: "القراءة بالذكاء الاصطناعي مقفولة (صاحب الشغل بيفتحها من الإعدادات)", tier_not_set: "لسه ما اتحددش نوع الخدمة (مجاني للتجربة أو مدفوع)",
+                 not_configured: "مفتاح الخدمة مش متركب", unavailable: "الخدمة مش متاحة دلوقتي", bad_reply: "الرد ماكانش مفهوم", ok: ""};
+  var TOTALS = {ok: ["الإجمالي مظبوط مع السطور", "ok"], differs: ["الإجمالي مش مساوي لمجموع السطور: راجع الصورة", "bad"],
+                missing: ["الإجمالي مش مقروء", "bad"], incomplete: ["فيه سطور ناقصة أو مش مقروءة", "bad"], empty: ["مافيش سطور مقروءة", "bad"]};
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function clear() { while (main.firstChild) { main.removeChild(main.firstChild); } }
+  function call(method, params, post) {
+    var q = !post && params ? "?" + new URLSearchParams(params).toString() : "";
+    var opt = {method: post ? "POST" : "GET", credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}};
+    if (post) {
+      opt.headers["Content-Type"] = "application/x-www-form-urlencoded";
+      opt.headers["X-Frappe-CSRF-Token"] = token;
+      opt.body = new URLSearchParams(params).toString();
+    }
+    return fetch("/api/method/paris_erp.invoice_ai." + method + q, opt).then(function (r) {
+      if (!r.ok) { return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error("http"); e.status = r.status; e.body = j; throw e; }); }
+      return r.json();
+    }).then(function (j) { return j && j.message; });
+  }
+  function problem(e) {
+    if (e && e.status === 403) { return "مش مسموح لك بده"; }
+    var t = e && e.body && (e.body.exception || "");
+    var m = /\[([A-Z_]+)\]/.exec(String(t));
+    return m ? "مش مقبول: " + m[1] : "حصلت مشكلة، جرّب تاني";
+  }
+  function value(td, v, isAi, isNum) {
+    td.appendChild(el("span", isNum ? "num" : "", v === null || v === undefined || v === "" ? "—" : v));
+    if (isAi && v !== null && v !== undefined && v !== "") { td.appendChild(el("span", "ai", "AI")); }
+  }
+  function kv(table, label, v, isAi, isNum) {
+    var tr = el("tr"); tr.appendChild(el("th", "", label)); var td = el("td"); value(td, v, isAi, isNum); tr.appendChild(td); table.appendChild(tr);
+  }
+
+  function showReading(r) {
+    clear();
+    var card = el("div", "card"); var row = el("div", "row");
+    var left = el("div", "col"); var right = el("div", "col");
+    if (r.image_url) { var img = el("img", "img"); img.alt = "صورة الفاتورة"; img.src = r.image_url; left.appendChild(img); }
+    right.appendChild(el("div", "note", "كل قيمة عليها علامة AI جاية من قراءة الصورة: راجعها على الصورة قبل الاعتماد. البرنامج عمل مسودة بس، الاعتماد بإيدك بالخطوات العادية."));
+    if (r.mode !== "ai") { right.appendChild(el("div", "err", "ماتقرتش بالذكاء الاصطناعي: " + (REASONS[r.reason] || r.reason) + ". اكتب الفاتورة بإيدك.")); }
+    var t = el("table");
+    kv(t, "المورد في الصورة", r.ai_supplier, true);
+    kv(t, "المورد في البرنامج", r.supplier || "مش متعرف عليه", false);
+    kv(t, "رقم الفاتورة", r.ai_invoice_no, true);
+    kv(t, "التاريخ", r.ai_invoice_date, true, true);
+    kv(t, "الإجمالي", r.ai_total, true, true);
+    kv(t, "مجموع السطور", r.lines_total, false, true);
+    right.appendChild(t);
+    if (r.totals_state && TOTALS[r.totals_state]) { right.appendChild(el("div", TOTALS[r.totals_state][1], TOTALS[r.totals_state][0])); }
+    var lt = el("table"); var hr = el("tr");
+    ["#", "الكود", "الصنف", "الكمية", "السعر", "في البرنامج"].forEach(function (h) { hr.appendChild(el("th", "", h)); });
+    lt.appendChild(hr);
+    (r.lines || []).forEach(function (ln) {
+      var tr = el("tr"); tr.appendChild(el("td", "", ln.row));
+      [[ln.ai_code, false], [ln.ai_name, false], [ln.ai_qty, true], [ln.ai_price, true]].forEach(function (p) { var td = el("td"); value(td, p[0], true, p[1]); tr.appendChild(td); });
+      tr.appendChild(el("td", ln.draft_row ? "ok" : "bad", ln.draft_row ? (ln.item + " (سطر " + ln.draft_row + ")") : "محتاجك: مش في المسودة"));
+      lt.appendChild(tr);
+    });
+    right.appendChild(lt);
+    if ((r.line_amounts_differ || []).length) { right.appendChild(el("div", "bad", "سطور قيمتها مش مساوية الكمية × السعر: " + r.line_amounts_differ.join("، "))); }
+    if (r.draft_url) {
+      var a = el("a", "go", "افتح المسودة وراجعها"); a.href = r.draft_url; right.appendChild(a);
+    } else if (r.mode === "ai" && (r.lines || []).some(function (ln) { return ln.ok && ln.item; })) {
+      right.appendChild(el("div", "note", "المورد مش متعرف عليه. اكتب اسم المورد زي ما هو في البرنامج بالظبط واعمل المسودة."));
+      var sup = el("input", "inp"); sup.placeholder = "اسم المورد في البرنامج"; right.appendChild(sup);
+      var mk = el("button", "go", "اعمل المسودة"); right.appendChild(mk);
+      var msg = el("div", "err"); right.appendChild(msg);
+      mk.addEventListener("click", function () {
+        mk.disabled = true;
+        call("make_draft", {reading: r.reading, supplier: sup.value.trim()}, true).then(showReading)
+          .catch(function (e) { msg.textContent = problem(e); mk.disabled = false; });
+      });
+    }
+    if (r.draft_error) { right.appendChild(el("div", "err", "البرنامج مارضيش يعمل المسودة، اكتبها بإيدك.")); }
+    var again = el("button", "go", "فاتورة تانية"); again.addEventListener("click", start); right.appendChild(again);
+    row.appendChild(left); row.appendChild(right); card.appendChild(row); main.appendChild(card);
+  }
+
+  function start() {
+    clear();
+    var card = el("div", "card"); main.appendChild(card);
+    var st = el("div", "note", "..."); card.appendChild(st);
+    call("status").then(function (s) {
+      st.textContent = s.enabled ? "صوّر الفاتورة كاملة وواضحة. البرنامج هيقترح القيم في مسودة وانت تراجعها." :
+        "القراءة بالذكاء الاصطناعي مقفولة: الصورة هتتحفظ وتكتب الفاتورة بإيدك.";
+    }).catch(function (e) { st.textContent = problem(e); });
+    var pick = el("select", "pick"); card.appendChild(pick);
+    call("warehouses").then(function (list) {
+      (list || []).forEach(function (w) { var o = el("option", "", w); o.value = w; pick.appendChild(o); });
+    }).catch(function () {});
+    var file = el("input", "inp"); file.type = "file"; file.accept = "image/png,image/jpeg,image/webp"; file.setAttribute("capture", "environment"); card.appendChild(file);
+    var go = el("button", "go", "اقرأ الفاتورة"); card.appendChild(go);
+    var msg = el("div", "err"); card.appendChild(msg);
+    go.addEventListener("click", function () {
+      var f = file.files && file.files[0];
+      if (!f) { msg.textContent = "اختار صورة الفاتورة"; return; }
+      if (f.size > 4 * 1024 * 1024) { msg.textContent = "الصورة كبيرة (أكتر من 4 ميجا)"; return; }
+      go.disabled = true; msg.textContent = "بيقرا...";
+      var rd = new FileReader();
+      rd.onload = function () {
+        call("read", {image: String(rd.result), warehouse: pick.value}, true).then(showReading)
+          .catch(function (e) { msg.textContent = problem(e); go.disabled = false; });
+      };
+      rd.readAsDataURL(f);
+    });
+  }
+  var m = /[?&]r=([A-Za-z0-9]+)/.exec(window.location.search);
+  if (m) { call("get", {reading: m[1]}).then(showReading).catch(function (e) { clear(); main.appendChild(el("div", "err", problem(e))); }); } else { start(); }
+}());
+</script>
+</body>
+</html>

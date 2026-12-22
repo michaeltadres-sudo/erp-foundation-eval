@@ -1,0 +1,230 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-22 12:00:00.000000",
+ "description": "AI-4 (D-126/D-127): one supplier invoice photo read by the model; the values are proposals shown next to the image; the draft is made as the person and submitted only by the normal steps. Written by paris_erp.invoice_ai only; read by its maker and the owner.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "state",
+  "mode",
+  "reason",
+  "made_by",
+  "warehouse",
+  "company",
+  "target_doctype",
+  "draft_doctype",
+  "draft_name",
+  "image",
+  "ai_section",
+  "ai_supplier",
+  "supplier",
+  "ai_invoice_no",
+  "ai_invoice_date",
+  "ai_total",
+  "totals_state",
+  "lines_total",
+  "line_amounts_differ",
+  "ignored_keys",
+  "ai_marks",
+  "lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "needs_you\ndraft_made",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Mode",
+   "read_only": 1,
+   "options": "fallback\nai",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Data",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "made_by",
+   "fieldtype": "Link",
+   "label": "Made by",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "read_only": 1,
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "read_only": 1,
+   "options": "Company"
+  },
+  {
+   "fieldname": "target_doctype",
+   "fieldtype": "Select",
+   "label": "Draft type",
+   "read_only": 1,
+   "options": "Purchase Invoice\nPurchase Receipt"
+  },
+  {
+   "fieldname": "draft_doctype",
+   "fieldtype": "Link",
+   "label": "Draft doctype",
+   "read_only": 1,
+   "options": "DocType"
+  },
+  {
+   "fieldname": "draft_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Draft",
+   "read_only": 1,
+   "options": "draft_doctype",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Invoice image",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_section",
+   "fieldtype": "Section Break",
+   "label": "Values proposed by the model (every one must be checked against the image)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_supplier",
+   "fieldtype": "Data",
+   "label": "Supplier (AI)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier (matched)",
+   "read_only": 1,
+   "options": "Supplier"
+  },
+  {
+   "fieldname": "ai_invoice_no",
+   "fieldtype": "Data",
+   "label": "Invoice no (AI)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_invoice_date",
+   "fieldtype": "Date",
+   "label": "Invoice date (AI)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_total",
+   "fieldtype": "Float",
+   "label": "Total (AI)",
+   "read_only": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "totals_state",
+   "fieldtype": "Select",
+   "label": "Totals check",
+   "read_only": 1,
+   "options": "\nok\ndiffers\nmissing\nincomplete\nempty"
+  },
+  {
+   "fieldname": "lines_total",
+   "fieldtype": "Float",
+   "label": "Lines total (qty x price)",
+   "read_only": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "line_amounts_differ",
+   "fieldtype": "Small Text",
+   "label": "Lines whose amount differs",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ignored_keys",
+   "fieldtype": "Small Text",
+   "label": "Ignored keys of the reply",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_marks",
+   "fieldtype": "Small Text",
+   "label": "Values from the model",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines (AI)",
+   "read_only": 1,
+   "options": "PARIS Invoice Reading Line"
+  }
+ ],
+ "in_create": 1,
+ "is_submittable": 0,
+ "links": [],
+ "modified": "2026-12-22 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "PARIS Invoice Reading",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "PARIS Owner",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Purchase Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Purchase User",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "ai_supplier",
+ "track_changes": 0
+}

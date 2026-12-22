@@ -1026,3 +1026,19 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# AI-4 (D-126 / D-127 / D-136): a supplier invoice photo read into a DRAFT Purchase Invoice / Receipt (invoice_ai.py, /invoice-ai). The owner alone
+# switches it on (PARIS Settings invoice_ai_enabled), logged; the readings are read by their maker and the owner only, closed to Administrator / a
+# non-owner System Manager at every route (D-036). Shared keys are APPENDED to; role_screens.before_request stays LAST.
+page_renderer.append("paris_erp.invoice_ai.InvoiceAiPage")
+for _ev, _fn in (("validate", "validate_settings"), ("on_update", "on_update_settings")):
+    _cur = doc_events.setdefault("PARIS Settings", {}).get(_ev)
+    doc_events["PARIS Settings"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.invoice_ai." + _fn]
+permission_query_conditions["PARIS Invoice Reading"] = "paris_erp.invoice_ai.q_reading"
+has_permission["PARIS Invoice Reading"] = "paris_erp.invoice_ai.reading_permission"
+_cur = doc_events.setdefault("DocShare", {}).get("validate")
+doc_events["DocShare"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.invoice_ai.guard_share"]
+before_request.append("paris_erp.invoice_ai.before_request")
+auth_hooks.append("paris_erp.invoice_ai.after_auth")
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

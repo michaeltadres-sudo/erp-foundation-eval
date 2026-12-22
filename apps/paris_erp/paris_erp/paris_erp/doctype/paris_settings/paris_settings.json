@@ -16,6 +16,7 @@
   "discount_floor_cost_percent",
   "reconcile_ai_extraction",
   "ask_ai_enabled",
+  "invoice_ai_enabled",
   "bank_rec_date_window_days",
   "bank_rec_fee_tolerance",
   "owner_account",
@@ -338,6 +339,14 @@
    "fieldname": "ask_ai_enabled",
    "fieldtype": "Check",
    "label": "Ask PARIS: AI answers (free Gemini)",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "AI-4 (D-126/D-127): off by default. When on, a supplier invoice photo uploaded on /invoice-ai by the owner or a buyer is read by Google's Gemini API into a DRAFT that the person checks and submits through the normal steps. The site config must also name the approved tier (paris_invoice_ai_tier: free_test on a fake-data test site, paid after the owner's cost approval) and paris_gemini_api_key. Switched on by the owner only; logged.",
+   "fieldname": "invoice_ai_enabled",
+   "fieldtype": "Check",
+   "label": "Supplier invoice reading (AI)",
    "permlevel": 1
   },
   {
