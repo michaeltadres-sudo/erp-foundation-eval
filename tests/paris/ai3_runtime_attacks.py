@@ -315,8 +315,8 @@ def _run(A3, OW, rules, conf):
     check("switch_off_ready_lines_no_call", lambda: (r_off["mode"] == "fallback" and r_off["reason"] == "switched_off" and not calls and len(lines_off) == 3,
                                                     f"{r_off['mode']} {r_off['reason']} calls={len(calls)} n={len(lines_off)}"))
     check("transfer_line_names_the_selling_branch", lambda: (any("انقل 4" in ln and f"AI3 W2 {TAG}" in ln for ln in lines_off), str(lines_off)[:300]))
-    check("markdown_line_within_the_floor", lambda: (any("خفّض" in ln and f"Y {TAG}" in ln for ln in lines_off), ""))
-    check("no_markdown_below_the_floor", lambda: (any(f"Z {TAG}" in ln and "خفّض" not in ln and "تحت الحد" in ln for ln in lines_off), str(lines_off)[:300]))
+    check("markdown_line_within_the_floor", lambda: (any("خفّض" in ln and f"-Y-{TAG}" in ln for ln in lines_off), ""))
+    check("no_markdown_below_the_floor", lambda: (any(f"-Z-{TAG}" in ln and "خفّض" not in ln and "تحت الحد" in ln for ln in lines_off), str(lines_off)[:300]))
 
     # ---------------------------------------------------------------- on: the model's lines, checked
     frappe.db.set_single_value("PARIS Settings", "ai_deadstock_enabled", 1, update_modified=False)
