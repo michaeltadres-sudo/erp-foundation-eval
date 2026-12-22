@@ -1,3 +1,13 @@
+# AI-3 (branch paris-f-ai-deadstock, from paris-integ) — AI dead-stock action plan on top of F19 (D-127 (3), D-126 rules, D-136) — see docs/features/AI3.md
+
+Done
+- Tests first (commit "AI-3 tests first"): test_ai3_logic.py (11), test_ai3_static.py (4), ai3_runtime_attacks.py (suite paris_ai3, mocked model).
+- Code: ai_deadstock_logic.py, ai_deadstock.py, PARIS Settings ai_deadstock_enabled (off, owner level), hooks block appended. Pure + static
+  green locally, audit_static 4/4, ruff clean. No local lab in this session (container rebuilt): runtime checks run in CI only.
+
+Left / not tested
+- No real Gemini call (no key). No screen button yet (TEAM-1 / owner home will show it). Independent review.
+
 # EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
 
 Done

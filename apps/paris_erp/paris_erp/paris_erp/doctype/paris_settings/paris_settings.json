@@ -170,7 +170,8 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "ai_deadstock_enabled"
  ],
  "fields": [
   {
@@ -1377,6 +1378,14 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "ai_deadstock_enabled",
+   "fieldtype": "Check",
+   "default": "0",
+   "permlevel": 1,
+   "label": "AI dead-stock plan (free Gemini) | خطة البضاعة الراكدة بالذكاء الاصطناعي",
+   "description": "AI-3 (D-127 (3)): off = the plan shows F19's own suggestions in plain Arabic, nothing is sent. On = the facts (items, branches, pieces, days, suggestions; never a supplier, customer, cost or value) go to Google's free Gemini API. Owner only, logged."
   }
  ],
  "hide_toolbar": 0,
