@@ -170,7 +170,10 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "d138_section",
+  "campaign_consent_by_number",
+  "expense_allowances"
  ],
  "fields": [
   {
@@ -1377,6 +1380,27 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "d138_section",
+   "fieldtype": "Section Break",
+   "label": "Cashier expense allowances and offer consent (D-138) | حد مصروفات الكاشير وموافقة العروض"
+  },
+  {
+   "fieldname": "campaign_consent_by_number",
+   "fieldtype": "Check",
+   "default": "1",
+   "permlevel": 1,
+   "label": "A customer who leaves his number agrees to offers | الزبون اللي ساب رقمه موافق على العروض",
+   "description": "D-138: on (default) = a customer with a mobile gets offer campaigns until he opts out (a WhatsApp stop message, leaving the group, or the staff tick). Off = only customers with a recorded consent (D-134 (3)). Owner only, with a reason, logged."
+  },
+  {
+   "fieldname": "expense_allowances",
+   "fieldtype": "Table",
+   "options": "PARIS Expense Allowance",
+   "permlevel": 1,
+   "label": "Cashier expense allowances | حدود مصروفات الكاشيرية",
+   "description": "D-138: a cashier's expense is posted at once only within its category limit AND his allowance for the month; above it, or with no row, it waits for the owner. Owner only, with a reason, logged."
   }
  ],
  "hide_toolbar": 0,

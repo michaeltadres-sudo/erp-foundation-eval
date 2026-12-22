@@ -46,7 +46,8 @@ OPT = "paris_marketing_opt_out"
 CONSENT = "paris_marketing_consent"            # D-134 (3): opt-in
 OPTOUT_ROLES = ("PARIS Cashier", B.MANAGER_ROLE, "Sales User", "Sales Manager", "Accounts User", "Accounts Manager", "System Manager")
 ACTIONS = {"CAMP-PREPARE": (), "CAMP-VIEW-BRANCH": (), "CAMP-OPTIN": (), "CAMP-OPTOUT": OPTOUT_ROLES,
-           "CAMP-CONSENT": OPTOUT_ROLES}          # D-134 (3): who records a customer's consent (the owner may change it per person, D-097)
+           "CAMP-CONSENT": OPTOUT_ROLES,          # D-134 (3): who records a customer's consent (the owner may change it per person, D-097)
+           "CAMP-INBOUND": ("PARIS WhatsApp Gateway",)}      # D-138 (2): who reports an incoming WhatsApp stop message (the provider's account)
 CONTROLLED = ("status", "prepared_by", "approved_by", "approved_on", "approved_fingerprint", "queued_on", "queued_count", "skipped_count", "closed_on")
 SIZE_ATTRIBUTES = ("Size", "size", "المقاس", "مقاس")
 FLOOR_SETTING = "discount_floor_cost_percent"          # F37's owner setting (read only here); absent = the floor is the cost itself
@@ -343,6 +344,7 @@ def guard_whatsapp(doc, method=None, *args, **kwargs):
             _locked(_("Campaign message {0}: the customer opted out; it can never be set back to {1}.").format(doc.name, doc.status))
         cust = doc.get("paris_campaign_customer")
         if (doc.status in ("Pending", "Sent") and doc.status != old.status and cust and frappe.get_meta("Customer").has_field(CONSENT)
+                and _consent_required()
                 and not cint(frappe.db.get_value("Customer", cust, CONSENT))):
             _locked(_("Campaign message {0}: the customer has no recorded consent (D-134); it can never be set to {1}.").format(doc.name, doc.status))
     elif doc.get("paris_campaign") or doc.get("paris_campaign_customer"):
@@ -473,6 +475,45 @@ def set_consent(customer: str, consent: int = 1, reason: str | None = None):
     return {"customer": customer, "consented": cint(frappe.db.get_value("Customer", customer, CONSENT))}
 
 
+# ---------------------------------------------------------------- D-138 (2): an incoming WhatsApp stop message / leaving the group
+def _customers_with(phone):
+    p = L.canonical_phone(phone)
+    if not L.valid_mobile(p):
+        return []
+    rows = frappe.db.sql("""select `name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out` from `tabCustomer`
+                            where `paris_mobile` like %(t)s or `mobile_no` like %(t)s""", {"t": "%" + p[-8:]}, as_dict=True)
+    return [r for r in rows if p in {L.canonical_phone(r.paris_mobile), L.canonical_phone(r.mobile_no)}]
+
+
+@frappe.whitelist(methods=["POST"])
+def receive_whatsapp(phone: str, text: str | None = None, event: str = "message", provider_id: str | None = None):
+    """The WhatsApp provider's account (role PARIS WhatsApp Gateway; never Guest) reports an incoming message or a member leaving the offers
+    group. A stop message (campaign_logic.is_stop_request) or leaving the group marks EVERY customer with that mobile as not wanting offers
+    (his pending campaign messages are withdrawn, as with the staff tick). Anything else changes nothing. The answer names nobody; the log
+    keeps the masked mobile, never the text. Clearing an opt-out stays the owner's (CAMP-OPTIN)."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("[NOT_ALLOWED] Reporting a WhatsApp message: not open to you."), frappe.PermissionError)
+    PR.require("CAMP-INBOUND", ACTIONS["CAMP-INBOUND"], _("Reporting an incoming WhatsApp stop message (D-138)"))
+    if event not in L.INBOUND_EVENTS:
+        _bad("BAD_PAYLOAD", _("Unknown WhatsApp event."))
+    if len(cstr(text)) > 4000 or len(cstr(phone)) > 40 or len(cstr(provider_id)) > 140:
+        _bad("BAD_PAYLOAD", _("WhatsApp message too long."))
+    if not L.inbound_stops(event, text):
+        return {"stopped": 0}
+    stopped = 0
+    for r in _customers_with(phone):
+        if cint(r.paris_marketing_opt_out):
+            continue
+        doc = frappe.get_doc("Customer", r.name)
+        doc.set(OPT, 1)
+        doc.flags.ignore_permissions = True          # the PARIS rule above decided; the gateway holds no Customer right
+        doc.save()
+        stopped += 1
+    _log("whatsapp_stop_received", "PARIS Settings", ref_dt="PARIS Settings",
+         details={"event": event, "phone": L.mask_phone(phone), "stopped": stopped, "provider_id": cstr(provider_id)[:140]})
+    return {"stopped": stopped}
+
+
 # ---------------------------------------------------------------- the segment
 def _walk_ins():
     return set(frappe.get_all("POS Profile", pluck="customer", filters={"customer": ["is", "set"]}))
@@ -484,9 +525,11 @@ def customers_data(spend_days, today=None):
     today = getdate(today or clock.today())
     start = add_days(today, -max(cint(spend_days) or 365, 1))
     walk = _walk_ins()
-    consent = "`paris_marketing_consent`" if frappe.get_meta("Customer").has_field(CONSENT) else "0"      # D-134 (3)
-    base = frappe.db.sql(f"""select `name`, `customer_name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out`, `paris_birthday`,
-                             {consent} as `consented` from `tabCustomer` where `disabled` = 0""", as_dict=True)
+    base = frappe.db.sql("""select `name`, `customer_name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out`, `paris_birthday`,
+                            `paris_marketing_consent` as `consented` from `tabCustomer` where `disabled` = 0"""         # D-134 (3)
+                         if frappe.get_meta("Customer").has_field(CONSENT) else
+                         """select `name`, `customer_name`, `paris_mobile`, `mobile_no`, `paris_marketing_opt_out`, `paris_birthday`,
+                            0 as `consented` from `tabCustomer` where `disabled` = 0""", as_dict=True)
     last = dict(frappe.db.sql("""select `customer`, max(`posting_date`) from `tabSales Invoice` where `docstatus` = 1 and `is_return` = 0
                                  group by `customer`"""))
     spend = dict(frappe.db.sql("""select `customer`, sum(`base_net_total`) from `tabSales Invoice` where `docstatus` = 1 and `is_return` = 0
@@ -524,9 +567,17 @@ def _rules(doc):
             "lapsed_weeks": doc.seg_lapsed_weeks, "birthday_days": doc.seg_birthday_days}
 
 
+def _consent_required():
+    """D-138 (2): by default a customer who left his number agrees to offers (PARIS Settings.campaign_consent_by_number on); with the owner's
+    setting off, only a recorded consent counts (D-134 (3)). A missing setting reads as the stricter basis."""
+    if not frappe.get_meta("PARIS Settings").has_field("campaign_consent_by_number"):
+        return True
+    return not cint(frappe.db.get_single_value("PARIS Settings", "campaign_consent_by_number"))
+
+
 def _segment(doc):
     return L.segment(customers_data(doc.seg_spend_days), _rules(doc), clock.today(), opted_out_phones=_opted_out_phones(),
-                     require_consent=True)       # D-134 (3): opt-in only
+                     require_consent=_consent_required())       # D-138 (2) / D-134 (3): the owner's basis
 
 
 def _branch_label(wh):
@@ -688,6 +739,7 @@ def queue_messages(name: str):
 
 
 def _queue(doc, customers):
+    consent_required = _consent_required()      # D-138 (2) / D-134 (3): the owner's basis, read once for the whole queueing
     queued = skipped = 0
     blocked = _opted_out_phones()
     with _Writer():
@@ -695,7 +747,7 @@ def _queue(doc, customers):
             if c.get("opted_out") or L.canonical_phone(c["phone"]) in blocked or cint(frappe.db.get_value("Customer", c["customer"], OPT)):
                 skipped += 1                    # read again at this moment: an opt-out always wins
                 continue
-            if not cint(frappe.db.get_value("Customer", c["customer"], CONSENT)):
+            if consent_required and not cint(frappe.db.get_value("Customer", c["customer"], CONSENT)):
                 skipped += 1                    # D-134 (3): read again at this moment: no recorded consent, no message
                 continue
             key = f"{doc.name}::{c['customer']}"

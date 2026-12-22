@@ -22,6 +22,8 @@ REVIEWED_GATES = {
     "paris_erp/paris_erp/labels.py:print_labels": "collect() -> _load(): same gate",
     "paris_erp/paris_erp/labels.py:labels_fragment": "collect() -> _load(): same gate",
     "paris_erp/paris_erp/discounts.py:backoffice_caps": "answers only the signed-in user's own caps and decision (no other person's data); Guest cannot call it",
+    # D-138 (22 Dec 2026, D-072 reason: a new method, nothing removed): Guest refused first, then D-097's PR.require (a real PermissionError)
+    "paris_erp/paris_erp/campaigns.py:receive_whatsapp": "Guest refused; PR.require CAMP-INBOUND (default role PARIS WhatsApp Gateway only); runtime d138",
 }
 
 

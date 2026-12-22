@@ -367,10 +367,125 @@ def after_insert(doc, method=None):
         _post(doc, "Owner", doc.recorded_by)
         return
     cat = frappe.db.get_value(CAT, doc.category, ["auto_approve_limit", "monthly_auto_cap"], as_dict=True) or frappe._dict()
-    if L.auto_approved(doc.amount, cat.auto_approve_limit, cat.monthly_auto_cap, _month_auto_total(doc)):
+    category_ok = L.auto_approved(doc.amount, cat.auto_approve_limit, cat.monthly_auto_cap, _month_auto_total(doc))
+    if category_ok and _allowance_allows(doc):          # D-138 (1): within the category rule AND the cashier's allowance
         _post(doc, "Auto", None)
         return
     _alert_owner(doc)
+
+
+# ================================================================ D-138 (1): each cashier's expense allowance (the owner sets it)
+ALLOWANCE = "PARIS Expense Allowance"
+ALLOWANCE_FIELD = "expense_allowances"
+ALLOWANCE_COLS = ["user", "branch", "kind", "value", "enabled"]
+
+
+def _has_allowances():
+    return frappe.get_meta("PARIS Settings").has_field(ALLOWANCE_FIELD)
+
+
+def _allowance_rows(user=None):
+    if not _has_allowances():
+        return []
+    filters = {"parent": "PARIS Settings", "parenttype": "PARIS Settings", "parentfield": ALLOWANCE_FIELD}
+    if user:
+        filters["user"] = user
+    return frappe.get_all(ALLOWANCE, filters=filters, fields=ALLOWANCE_COLS, order_by="idx asc", ignore_permissions=True)
+
+
+def _bad_row(text):
+    frappe.throw(_("[BAD_PAYLOAD] Cashier expense allowances: {0}").format(text), frappe.ValidationError, title=_("PARIS limits"))
+
+
+def allowance_changes(doc, before):
+    """For paris_erp.limits._owner_changes: {"expense_allowances": [before, after]} when the table changed (after checking each row),
+    else {}. The owner check, the fresh reason and the log are limits.py's, like every owner setting."""
+    if not _has_allowances():
+        return {}
+    new_rows = [{c: r.get(c) for c in ALLOWANCE_COLS} for r in (doc.get(ALLOWANCE_FIELD) or [])]
+    old_src = before.get(ALLOWANCE_FIELD) if hasattr(before, "get") else None
+    old_rows = ([{c: r.get(c) for c in ALLOWANCE_COLS} for r in old_src] if old_src is not None and not isinstance(before, frappe._dict)
+                else _allowance_rows())
+    a, b = L.allowance_fingerprint(old_rows), L.allowance_fingerprint(new_rows)
+    if a == b:
+        return {}
+    seen = set()
+    for r in new_rows:
+        if not r.get("user") or not frappe.db.exists("User", r["user"]):
+            _bad_row(_("unknown cashier {0}.").format(r.get("user")))
+        if r.get("branch") and not frappe.db.exists("Warehouse", r["branch"]):
+            _bad_row(_("unknown branch {0}.").format(r.get("branch")))
+        err = L.allowance_error(r.get("kind"), r.get("value"))
+        if err:
+            _bad_row(_("{0}: the amount must be more than 0, a percent at most 100.").format(r.get("user")))
+        key = (r["user"], r.get("branch") or "")
+        if key in seen:
+            _bad_row(_("{0} has two rows for the same branch.").format(r["user"]))
+        seen.add(key)
+    return {ALLOWANCE_FIELD: [a, b]}
+
+
+def _profiles_of(branch):
+    return frappe.get_all("POS Profile", filters={"warehouse": branch}, pluck="name") if branch else []
+
+
+def _own_sales(user, start, end, branch=None):
+    """The cashier's own net sales of the period (submitted invoices he made; returns count against them), of one branch when the row has one."""
+    args = {"u": user, "s": start, "e": end}
+    if branch:
+        args["p"] = tuple(_profiles_of(branch))
+        if not args["p"]:
+            return 0.0
+    return flt(frappe.db.sql("""select ifnull(sum(`base_net_total`), 0) from `tabSales Invoice` where `docstatus` = 1 and `owner` = %(u)s
+                                and `posting_date` between %(s)s and %(e)s and `pos_profile` in %(p)s""" if branch else
+                             """select ifnull(sum(`base_net_total`), 0) from `tabSales Invoice` where `docstatus` = 1 and `owner` = %(u)s
+                                and `posting_date` between %(s)s and %(e)s""", args)[0][0])
+
+
+def _allowance_used(user, start, end, branch=None, exclude=None):
+    return flt(frappe.db.sql("""select ifnull(sum(`amount`), 0) from `tabPARIS Branch Expense` where `recorded_by` = %(u)s and `status` = 'Posted'
+                                and `approval_kind` = 'Auto' and `expense_date` between %(s)s and %(e)s and `name` != %(n)s
+                                and (%(b)s = '' or `branch` = %(b)s)""",
+                             {"u": user, "s": start, "e": end, "b": branch or "", "n": exclude or ""})[0][0])
+
+
+def _allowance_state(user, branch, day):
+    row = L.pick_allowance(_allowance_rows(user), branch)
+    y, m = L.month_of(getdate(day))
+    start, end = L.month_bounds(y, m)
+    if row is None:
+        return None, 0.0, start, end
+    sales = _own_sales(user, start, end, row.get("branch")) if row.get("kind") == "Percent of own sales" else 0.0
+    return row, L.allowance_limit(row.get("kind"), row.get("value"), sales), start, end
+
+
+def _allowance_allows(doc):
+    """D-138 (1): with an allowance row, the cashier's auto-posted expenses of the month (with this one) stay within it; a cashier with no row
+    waits for the owner; anybody else without a row keeps the category rule alone."""
+    user = doc.recorded_by
+    frappe.db.sql("select `name` from `tabUser` where `name` = %(u)s for update", {"u": user})    # two expenses of one cashier at once
+    row, limit, start, end = _allowance_state(user, doc.branch, doc.expense_date)
+    used = _allowance_used(user, start, end, row.get("branch") if row else None, exclude=doc.name) if row else 0.0
+    ok = L.auto_with_allowance(True, L.needs_allowance(frappe.get_roles(user)), row, limit, used, doc.amount)
+    if not ok:
+        from paris_erp import audit_log
+
+        audit_log.log("expense_above_allowance", DT, doc.name, branch=doc.branch,
+                      details={"allowance": bool(row), "limit": flt(limit), "used": flt(used), "amount": flt(doc.amount)})
+    return ok
+
+
+@frappe.whitelist()
+def my_allowance(branch: str | None = None):
+    """The cashier's own allowance of this month: the limit, what was posted from it and what is left (his own row only)."""
+    has_permission("EXP-RECORD", branch=branch)
+    user = frappe.session.user
+    row, limit, start, end = _allowance_state(user, branch, clock.today())
+    if row is None:
+        return {"allowance": 0, "needs_owner": int(L.needs_allowance(frappe.get_roles(user))), "month": str(start)[:7]}
+    used = _allowance_used(user, start, end, row.get("branch"))
+    return {"allowance": 1, "kind": row.get("kind"), "value": flt(row.get("value")), "limit": flt(limit), "used": used,
+            "left": max(flt(limit) - used, 0.0), "month": str(start)[:7]}
 
 
 def _month_auto_total(doc):

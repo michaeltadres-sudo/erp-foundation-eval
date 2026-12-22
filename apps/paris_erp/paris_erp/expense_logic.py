@@ -231,3 +231,77 @@ def cash_account_problem(account, petty, drawers):
     if account not in set(petty or ()):
         return "NOT_YOUR_BRANCH_CASH"
     return None
+
+
+# ---------------------------------------------------------------- D-138 (1): each cashier's expense allowance (the owner sets it)
+ALLOWANCE_KINDS = ("Amount per month", "Percent of own sales")
+NO_ALLOWANCE_NEEDED = ("PARIS Branch Manager", "Accounts User", "Accounts Manager")
+
+
+def allowance_error(kind, value):
+    """None for a valid allowance row; the problem otherwise."""
+    if kind not in ALLOWANCE_KINDS:
+        return "kind"
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "value"
+    if math.isnan(v) or v <= 0:
+        return "value"
+    if kind == "Percent of own sales" and v > 100:
+        return "percent"
+    if v > MAX_AMOUNT:
+        return "value"
+    return None
+
+
+def allowance_limit(kind, value, month_sales):
+    """The month's allowance: a fixed amount, or a percent of the cashier's own net sales of the month (never below 0)."""
+    v = float(value or 0)
+    if v <= 0:
+        return 0.0
+    if kind == "Percent of own sales":
+        return round(max(float(month_sales or 0), 0.0) * v / 100.0, 2)
+    return round(v, 2)
+
+
+def allowance_ok(amount, limit, used):
+    limit = float(limit or 0)
+    return limit > 0 and float(used or 0) + float(amount) <= limit + 0.005
+
+
+def needs_allowance(roles):
+    """A cashier (PARIS Cashier without a branch manager or accountant role) needs an allowance for any expense to be posted at once."""
+    roles = set(roles or ())
+    return "PARIS Cashier" in roles and not (roles & set(NO_ALLOWANCE_NEEDED))
+
+
+def pick_allowance(rows, branch):
+    """The person's enabled row for this branch, else his enabled row for every branch (blank branch), else None."""
+    live = [r for r in rows or () if int(r.get("enabled") or 0)]
+    for r in live:
+        if r.get("branch") and r.get("branch") == branch:
+            return r
+    for r in live:
+        if not r.get("branch"):
+            return r
+    return None
+
+
+def auto_with_allowance(category_ok, needs, row, limit, used, amount):
+    """Posted at once only when the category rule allows it AND (with an allowance row) within the allowance; a cashier without a row
+    waits for the owner; a person who needs none and has none keeps the category rule alone."""
+    if not category_ok:
+        return False
+    if row is None:
+        return not needs
+    return allowance_ok(amount, limit, used)
+
+
+def allowance_fingerprint(rows):
+    """The allowance table as a sorted list of plain lines (for the change log and to see whether it changed)."""
+    out = []
+    for r in rows or ():
+        out.append("|".join([str(r.get("user") or ""), str(r.get("branch") or ""), str(r.get("kind") or ""),
+                             f"{float(r.get('value') or 0):.2f}", str(int(r.get("enabled") or 0))]))
+    return sorted(out)

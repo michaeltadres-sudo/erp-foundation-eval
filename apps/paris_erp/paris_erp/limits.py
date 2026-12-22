@@ -35,7 +35,9 @@ SETTINGS_FIELDS += ("bank_rec_date_window_days", "bank_rec_fee_tolerance")      
 SETTINGS_FIELDS += ("discount_floor_cost_percent",)      # F37: the discount floor (owner only)
 EXCHANGE_OWNER_FIELDS = ("exchange_window_days", "exchange_offline_limit", "exchange_cash_limit")     # EXCH-1 (D-130 / D-131): owner only
 SETTINGS_FIELDS += EXCHANGE_OWNER_FIELDS
-OWNER_SETTINGS_FIELDS = ("discount_floor_cost_percent",) + EXCHANGE_OWNER_FIELDS
+CONSENT_OWNER_FIELDS = ("campaign_consent_by_number",)      # D-138 (2): which basis the offer campaigns use (owner only)
+SETTINGS_FIELDS += CONSENT_OWNER_FIELDS
+OWNER_SETTINGS_FIELDS = ("discount_floor_cost_percent",) + EXCHANGE_OWNER_FIELDS + CONSENT_OWNER_FIELDS
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"
@@ -251,6 +253,16 @@ def _owner_changes(doc, before):
         if enforcing and not AC._owner_himself():
             _refuse_owner(_("Changing the access guard mode with an API key or another kind of session"))
         out["access_guard_mode"] = [old_m, new_m]
+    from paris_erp import expenses as _EXP
+
+    allowance = _EXP.allowance_changes(doc, before)
+    if allowance:
+        # D-138 (1): each cashier's expense allowance is the owner account's alone (signed in as himself when the access guard enforces)
+        if not is_owner(frappe.session.user):
+            _refuse_owner(_("Changing the cashier expense allowances"))
+        if enforcing and not AC._owner_himself():
+            _refuse_owner(_("Changing the cashier expense allowances with an API key or another kind of session"))
+        out.update(allowance)
     for f in MCL_OWNER_FIELDS:
         # F17 (D-083): which checklist lines block closing a month is the owner's setting (signed in as himself, with his step-up when enforcing)
         a, b = cstr(before.get(f) or "").strip(), cstr(doc.get(f) or "").strip()

@@ -55,6 +55,7 @@ def ensure_settings_default():
     # F29 (D-086): approvals_reminder_hours 24 above: the inbox reminds the owner of requests waiting more than 24 hours until he says otherwise
     # F31 (D-086): damaged_supplier_notice 0 above: supplier notices of damaged-goods claims are off until the owner switches them on
     # F4 (D-079): the small-difference limits of the monthly stocktake (3 pieces per item, 1 % of the pieces counted) until the owner sets them (keys in the dict above)
+    defaults.update({"campaign_consent_by_number": 1})      # D-138 (2): a customer who left his number agrees to offers, until he says stop
     defaults.update(anomaly_logic.defaults())        # F15: every anomaly rule on, at the documented threshold, from the first day
     defaults.update(morning_summary_logic.defaults())        # F20: on at 08:00 with five numbers, from the first day
     for field, value in defaults.items():
@@ -98,13 +99,14 @@ APPROVER_ROLE = "PARIS Branch Manager"
 
 # Owner decision D-026: the owner may approve a cross-branch return (#3); a cashier role that may never be combined with
 # an Accounts role (#5, paris_erp.roles).
-OTHER_ROLES = ("PARIS Owner", "PARIS Cashier", "PARIS Stock Keeper")      # D-075: the per-branch stock keeper
+OTHER_ROLES = ("PARIS Owner", "PARIS Cashier", "PARIS Stock Keeper",      # D-075: the per-branch stock keeper
+               "PARIS WhatsApp Gateway")      # D-138 (2): the WhatsApp provider's account that reports incoming stop messages (no other right)
 
 
 def ensure_roles():
     for role in (APPROVER_ROLE,) + OTHER_ROLES:
         if not frappe.db.exists("Role", role):
-            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 0 if role == "PARIS WhatsApp Gateway" else 1}).insert(ignore_permissions=True)
 
 
 # Review 2 (P01, Q11): the PARIS Cashier is a dedicated least-privilege role: no Sales User, no Stock User, no Sales

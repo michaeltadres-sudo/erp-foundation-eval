@@ -327,3 +327,55 @@ def report(recipients, purchases, redemptions):
     total = {"reached": len(reached), "bought": len(bought), "used_code": len(used), "sales": round(sum(sales.values()), 2)}
     total["conversion"] = round(100.0 * total["bought"] / total["reached"], 1) if total["reached"] else 0.0
     return {"total": total, "branches": sorted(rows.values(), key=lambda r: r["branch"])}
+
+
+# ---------------------------------------------------------------- D-138 (2): reading an incoming WhatsApp stop message
+INBOUND_EVENTS = ("message", "left_group")
+_TASHKEEL = re.compile("[\u064b-\u065f\u0670\u0640]")
+STOP_WORDS = {"وقف", "اوقف", "وقفو", "وقفوا", "ستوب", "stop", "unsubscribe", "الغاء", "الغي", "كفايه", "بطل", "بطلو", "بطلوا",
+              "ماتبعتليش", "متبعتليش", "ماتبعتوليش", "متبعتوليش", "متبعتوش", "ماتبعتوش", "ماتبعتش", "متبعتش"}
+STOP_PHRASES = ("لا ترسل", "لا تبعت", "لا تراسلني", "مش عايز", "مش عاوز", "مش عايزه", "مش عاوزه", "مش محتاج")
+# the words that may stand beside a stop word in the same message (so "إلغاء الطلب" or "مش عايز اعرف السعر" never opt a customer out)
+STOP_FILLER = {"العروض", "عروض", "الرسايل", "الرسائل", "رسايل", "رسائل", "الاشتراك", "اشتراك", "الاعلانات", "اعلانات", "لو", "سمحت",
+               "فضلك", "من", "تاني", "ثاني", "خلاص", "بقي", "please", "pls", "thanks", "شكرا", "دي", "ده", "يا", "ارجوك", "الجروب", "جروب",
+               "all", "me", "now"}
+
+
+def _norm_text(text):
+    s = _TASHKEEL.sub("", str(text or "")).lower()
+    s = s.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ة": "ه"}))
+    return " ".join(re.sub(r"[^\w\s]", " ", s).split())
+
+
+def is_stop_request(text):
+    """True only for a short message that asks for no more offers: a stop word or phrase, with nothing beside it but polite filler and words
+    for the offers themselves. A question, an order or a long message is never read as a stop."""
+    s = _norm_text(text)
+    if not s or len(s) > 80:
+        return False
+    hit = False
+    for p in STOP_PHRASES:
+        if p in s:
+            s, hit = s.replace(p, " "), True
+    words = s.split()
+    if len(words) > 6:
+        return False
+    for w in words:
+        if w in STOP_WORDS:
+            hit = True
+        elif w not in STOP_FILLER:
+            return False
+    return hit
+
+
+def inbound_stops(event, text):
+    if event == "left_group":
+        return True
+    if event == "message":
+        return is_stop_request(text)
+    return False
+
+
+def mask_phone(phone):
+    p = canonical_phone(phone)
+    return ("*" * max(len(p) - 4, 0)) + p[-4:] if p else ""
