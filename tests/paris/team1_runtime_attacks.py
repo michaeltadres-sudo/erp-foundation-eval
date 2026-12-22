@@ -371,6 +371,22 @@ def _run(undo):
     T.sweep()
     frappe.db.commit()
     check("st1_seen_not_decided_stays_open", lambda: (len(cards_of("ST1", S3)) == 1 and cards_of("ST1", S3)[0].state == "seen", str(cards_of("ST1", S3))[:150]))
+    # C-M1 / review M2: decided AFTER the sweep window opened on its submit (found by its decision time), and the owner's earlier «شفته» no
+    # longer counts: the decided state must be seen again before the card closes
+    frappe.db.set_single_value("PARIS Settings", "team_sweep_cursor", str(now_datetime()), update_modified=False)
+    frappe.db.commit()
+    try:
+        as_user(U["mgr_a"], lambda: S.reject(S3, f"TEST T1 count again please {TAG}"))
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info(f"branch manager reject of S3 refused ({_err(e)[:80]}); the owner rejects")
+        as_user(OWNER, lambda: S.reject(S3, f"TEST T1 count again please {TAG}"))
+    frappe.db.commit()
+    T.sweep()
+    frappe.db.commit()
+    c3b = frappe.db.get_value(DT, c3[0].name, ["state", "source_status", "owner_seen_on"], as_dict=True) if c3 else None
+    check("c_m1_decision_after_the_window_is_found", lambda: (c3b and c3b.source_status == "Rejected", str(c3b)))
+    check("st1_seen_before_the_decision_must_be_seen_again", lambda: (c3b and c3b.state == "new" and not c3b.owner_seen_on, str(c3b)))
 
     # ---------------------------------------------------------------- the round
     r1 = T.morning_round(force=True)
@@ -556,6 +572,12 @@ def _run(undo):
     frappe.db.rollback()
     check("a7_card_unchanged", lambda: (frappe.db.get_value(DT, any_card, "headline") != "forged" and bool(frappe.db.exists(DT, any_card))
                                         and not frappe.db.exists(DT, {"identity": "forged"}), ""))
+
+    # ---------------------------------------------------------------- F3: a round that could not run before 14:00 is recorded as missed
+    past = datetime.datetime.combine(add_days(today, -3), datetime.time(14, 30))
+    check("f3_round_missed_after_14_is_recorded", lambda: (T.morning_round(now=past) is None
+                                                           and frappe.db.get_value("PARIS Team Run", {"run_key": f"morning|{past.date()}"}, "outcome") == "missed", ""))
+    frappe.db.commit()
 
     # ---------------------------------------------------------------- run now
     frappe.db.set_single_value("PARIS Settings", "team_last_run_now", None, update_modified=False)

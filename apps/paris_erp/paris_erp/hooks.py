@@ -1043,3 +1043,7 @@ _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
 doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.validate_settings"]
 _cur = doc_events["PARIS Settings"].get("on_update")
 doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.on_update_settings"]
+# role_screens' request guard must stay the last one (see above): the team's guard was appended after it
+if "paris_erp.role_screens.before_request" in before_request:
+    before_request.remove("paris_erp.role_screens.before_request")
+    before_request.append("paris_erp.role_screens.before_request")

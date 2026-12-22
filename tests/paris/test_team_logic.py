@@ -334,3 +334,14 @@ def test_rank_cards_for_the_screen():
     cards = [{"severity": "Medium", "check_id": "EX1", "amount": 10, "age": 1}, {"severity": "Critical", "check_id": "RI5", "amount": 0, "age": 0},
              {"severity": "Medium", "check_id": "ST1", "amount": 0, "age": 0}, {"severity": "High", "check_id": "ST4", "amount": 0, "age": 5}]
     assert [c["check_id"] for c in L.rank_cards(cards)] == ["RI5", "ST1", "ST4", "EX1"]
+
+
+def test_L9_open_cards_are_never_all_clear():
+    """Review H1: every check ok but a card still waiting for him is not «كله تمام»."""
+    assert not L.all_clear([r("ok")], open_cards=1) and L.summary([r("ok")], open_cards=1) == "cards"
+    assert L.ALL_CLEAR_AR not in L.summary_text([r("ok")], open_cards=2)
+
+
+def test_L9_a_check_that_never_ran_is_a_doubt():
+    """Review M1: an old or missing run row reads as not_run: a doubt, never «فيه حاجات محتاجاك» or «كله تمام»."""
+    assert L.summary([r("ok"), r("not_run")]) == "doubt" and L.summary([r("ok"), r("missed")]) == "doubt"

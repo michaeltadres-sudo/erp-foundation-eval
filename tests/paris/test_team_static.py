@@ -37,7 +37,9 @@ def test_every_endpoint_is_the_owners_first_and_has_its_method():
     for n in want:
         first = f[n].body[1] if isinstance(f[n].body[0], ast.Expr) and isinstance(f[n].body[0].value, ast.Constant) else f[n].body[0]
         src = ast.unparse(first)
-        assert "_require_reader()" in src, (n, src)
+        assert "_require_reader(" in src, (n, src)
+        if want[n] == ["POST"]:
+            assert "_require_reader(himself=True)" in src, (n, src)
 
 
 def test_no_session_switch_and_no_gated_call_in_the_team():

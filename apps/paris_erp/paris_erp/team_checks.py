@@ -81,11 +81,11 @@ def ex2(ctx):
     """A shift opened before today and still open: one standing card per opening entry (the cashier is in its people)."""
     from paris_erp import branch as B
 
-    rows = frappe.get_all("POS Opening Entry", filters={"docstatus": 1, "status": "Open", "period_start_date": ["<", f"{ctx['day']} 00:00:00"]},
+    rows = frappe.get_all("POS Opening Entry", filters={"docstatus": 1, "status": "Open", "period_start_date": ["<", f"{ctx['sysday']} 00:00:00"]},
                           fields=["name", "company", "pos_profile", "user", "period_start_date"], limit_page_length=0)
     cards = []
     for r in rows:
-        days = max(1, (getdate(ctx["day"]) - getdate(r.period_start_date)).days)
+        days = max(1, (getdate(ctx["sysday"]) - getdate(r.period_start_date)).days)      # the opening's own time is the System Settings time
         cards.append(card("EX2", r.company, B.branch_of_profile(r.pos_profile), r.name, "High", f"وردية مفتوحة من {days} يوم",
                           quantity=days, unit="day", figures=[("مفتوحة من كام يوم", days)], evidence=[("POS Opening Entry", r.name)],
                           route="pos_opening", people=[r.user], fact_on=get_datetime(r.period_start_date)))
@@ -155,10 +155,13 @@ def st2(ctx):
     for br, items in sorted(by.items()):
         items.sort(key=lambda r: (-flt(r.get("qty")), cstr(r.get("item_code"))))
         known = [flt(r["fifo_value"]) for r in items if r.get("fifo_value") is not None]
+        whole = all(r.get("fifo_value") is not None and r.get("cost_complete") for r in items)
         top = ", ".join(L.clean_text(r.get("model") or r.get("item_code"), 30) for r in items[:5])
-        cards.append(card("ST2", _company_of(br, cache), br, br, "Medium", f"{len(items)} صنف راكد أو بطيء: {top}", amount=sum(known) if known else None,
+        # the value is purchase cost: it lives only in a cost-marked figure, never in the plain amount (review M3)
+        cards.append(card("ST2", _company_of(br, cache), br, br, "Medium", f"{len(items)} صنف راكد أو بطيء: {top}",
                           quantity=sum(flt(r.get("qty")) for r in items), unit="piece",
-                          figures=[("أصناف", len(items)), ("قطع", sum(flt(r.get("qty")) for r in items)), ("قيمتها بالتكلفة", sum(known), True)],
+                          figures=[("أصناف", len(items)), ("قطع", sum(flt(r.get("qty")) for r in items)),
+                                   ("قيمتها بالتكلفة" if whole else "قيمتها بالتكلفة (ناقصة)", sum(known), True)],
                           route="dead_stock", is_cost=False))
     return done(cards, notes=notes)
 

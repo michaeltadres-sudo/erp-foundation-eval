@@ -253,22 +253,23 @@ def worth_telling_again(sent_sev, sent_amount, sent_qty, new_sev, new_amount, ne
 
 
 # ---------------------------------------------------------------- «كله تمام»
-def all_clear(results):
+def all_clear(results, open_cards=0):
+    """«كله تمام» only when every check ran complete and ok AND no card is still open (a card waiting for him is not «تمام»)."""
     results = list(results or ())
-    return bool(results) and all(x.get("outcome") == "ok" and x.get("complete", True) for x in results)
+    return not open_cards and bool(results) and all(x.get("outcome") == "ok" and x.get("complete", True) for x in results)
 
 
-def summary(results):
+def summary(results, open_cards=0):
     results = list(results or ())
-    if all_clear(results):
+    if all_clear(results, open_cards):
         return "all_clear"
-    if any(x.get("outcome") in ("failed", "incomplete", "not_installed") or not x.get("complete", True) for x in results) or not results:
-        return "doubt"
+    if not results or any(x.get("outcome") not in ("ok", "cards") or not x.get("complete", True) for x in results):
+        return "doubt"            # failed, incomplete, not installed, or never ran
     return "cards"
 
 
-def summary_text(results):
-    s = summary(results)
+def summary_text(results, open_cards=0):
+    s = summary(results, open_cards)
     if s == "all_clear":
         return ALL_CLEAR_AR
     if s == "doubt":
