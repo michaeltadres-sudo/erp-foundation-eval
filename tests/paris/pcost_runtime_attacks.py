@@ -98,7 +98,7 @@ def run():
     pl = frappe.get_doc({"doctype": "Price List", "price_list_name": f"TEST Buying {TAG}", "buying": 1, "selling": 0, "currency": cur,
                          "enabled": 1}).insert(ignore_permissions=True).name
     frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": pl, "price_list_rate": float(COST)}).insert(ignore_permissions=True)
-    users = {"owner": make_user("owner", ["System Manager"]), "sysmgr": make_user("sysmgr", ["System Manager"])}
+    users = {"owner": make_user("owner", ["System Manager"]), "sysmgr": make_user("sysmgr", ["System Manager"]), "it": make_user("it", ["PARIS IT"])}
     raw_owner = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='owner_account'")
     frappe.db.commit()
     try:
@@ -108,7 +108,7 @@ def run():
             frappe.db.commit()
         own = OW.owner_account()
         _out("owner_designated", bool(own) and own != "Administrator", str(bool(own)))
-        for who, u in (("admin", "Administrator"), ("sysmgr", users["sysmgr"]), ("owner", own)):
+        for who, u in (("admin", "Administrator"), ("sysmgr", users["sysmgr"]), ("it", users["it"]), ("owner", own)):
             _info(f"sees_cost {who}={cost_guard.sees_cost(u)} roles_staff={bool(set(frappe.get_roles(u)) & set(cost_guard.STAFF_ROLES))} "
                   f"roles_reader={sorted(set(frappe.get_roles(u)) & set(cost_guard.COST_READERS))}")
 
@@ -142,10 +142,12 @@ def run():
         }
         for name, (path, fd, fn) in routes.items():
             got = {}
-            for who, u in (("admin", "Administrator"), ("sysmgr", users["sysmgr"]), ("owner", own)):
+            for who, u in (("admin", "Administrator"), ("sysmgr", users["sysmgr"]), ("it", users["it"]), ("owner", own)):
                 got[who] = probe(u, path, fd, fn)
                 _info(f"{name} {who}={got[who][0]} {got[who][1]}")
-            _out(f"{name}_admin_cost_hidden", got["admin"][0] in ("refused", "hidden"), got["admin"][0])
+            _info(f"{name}_admin (D-059: Administrator is his own account, accepted) {got['admin'][0]}")
+            _out(f"{name}_sysmgr_not_owner_cost_hidden", got["sysmgr"][0] in ("refused", "hidden"), got["sysmgr"][0])
+            _out(f"{name}_paris_it_cost_hidden", got["it"][0] in ("refused", "hidden"), got["it"][0])
             _out(f"{name}_owner_positive_control", got["owner"][0] == "shown", got["owner"][0])
     finally:
         frappe.set_user("Administrator")
