@@ -361,10 +361,10 @@ def housekeeping():
                             fields=["name", "state", "owner_seen_on"], limit_page_length=0):
         if L.one_off_expired(get_datetime(r.owner_seen_on), now):
             _close(r.name, "expired", state_from=r.state)
-    for r in frappe.get_all(DT, filters={"check_id": "ST1", "state": ["in", list(L.OPEN_STATES)]}, fields=["name", "identity", "state", "owner_seen_on"],
-                            limit_page_length=0):
+    for r in frappe.get_all(DT, filters={"check_id": "ST1", "state": ["in", list(L.OPEN_STATES)]},
+                            fields=["name", "identity", "state", "owner_seen_on", "source_status"], limit_page_length=0):
         status = frappe.db.get_value(C.STOCKTAKE, r.identity, "status")
-        if L.stocktake_may_close(status, r.owner_seen_on):
+        if L.stocktake_may_close(status, r.owner_seen_on, r.source_status):
             _close(r.name, "decided_and_seen", state_from=r.state)
 
 
@@ -496,7 +496,7 @@ def morning_round(force=False, managers=None, now=None):
         results = run_checks(ids, _ctx("now" if force else "morning", full=True), "now" if force else "morning")
         housekeeping()
         _prune_runs()
-        summ = L.summary(list(results.values()))
+        summ = L.summary(list(results.values()), open_cards=frappe.db.count(DT, {"state": ["in", list(L.OPEN_STATES)]}))   # as overview() (Gemini R31 claim 3)
         with _Writer():
             frappe.db.set_value(RUN, run, {"ended": now_datetime(), "outcome": summ, "cards": sum(len(r["cards"]) for r in results.values())},
                                 update_modified=False)
@@ -700,6 +700,13 @@ def run_now(manager: str | None = None):
         _refuse("TEAM_WAIT", _("The team ran a few minutes ago; try again in a few minutes."), frappe.ValidationError)
     if manager is not None and manager not in L.MANAGER_IDS:
         _refuse("BAD_PAYLOAD", _("Unknown manager."), frappe.ValidationError)
-    _set_server(team_last_run_now=str(time.time()))
+    mine = str(time.time())
+    _set_server(team_last_run_now=mine)
     got = morning_round(force=True, managers=[manager] if manager else None)
-    return got or {"summary": "busy"}
+    if not got:
+        # busy (another worker holds the lock): this tap ran nothing, so it does not use his 10 minutes (Gemini R31 claim 2); a newer stamp of
+        # another tap that did run stays
+        if cstr(settings().get("team_last_run_now")) == mine:
+            _set_server(team_last_run_now=s.get("team_last_run_now"))
+        return {"summary": "busy"}
+    return got

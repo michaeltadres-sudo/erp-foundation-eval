@@ -208,8 +208,10 @@ def act(card, action, now, reason=None, days=None, assignee=None):
     return {"state": "closed", "closed_on": now, "close_reason": "closed", "reason": why, "owner_seen_on": now}
 
 
-def stocktake_may_close(status, owner_seen_on):
-    return status in STOCKTAKE_DECIDED and bool(owner_seen_on)
+def stocktake_may_close(status, owner_seen_on, card_status):
+    """The stocktake is decided, the card itself already shows that same decision (the stock check put it there and cleared an earlier «شفته»),
+    and he saw it since (Gemini R31 claim 1: a pass without the stock check must not close on the live decision alone)."""
+    return status in STOCKTAKE_DECIDED and card_status == status and bool(owner_seen_on)
 
 
 def one_off_expired(seen_on, now):
