@@ -50,18 +50,33 @@ def pick_rows(rows, n=MAX_ITEMS):
     return live[:n]
 
 
-def markdown_allowed(price, floor, pct):
-    """True when the price after pct % stays at or above the owner's floor (no floor known = allowed; no price = not allowed)."""
+def markdown_check(price, floor, pct):
+    """'ok' when the price after pct % stays at or above the owner's floor; 'below' when it would go under it; 'unknown' when the price or the
+    floor (it comes from the cost) is not known. Unknown FAILS CLOSED: the owner's rule is never below cost (Michael, 16 Dec; Gemini R30 claim 1)."""
     price, pct = _num(price), _num(pct)
-    if not price or price <= 0 or pct is None:
-        return False
-    if floor in (None, ""):
-        return True
-    return price * (1 - pct / 100.0) >= float(floor) - 0.005
+    if not price or price <= 0 or pct is None or floor in (None, ""):
+        return "unknown"
+    return "ok" if price * (1 - pct / 100.0) >= float(floor) - 0.005 else "below"
+
+
+def markdown_allowed(price, floor, pct):
+    return markdown_check(price, floor, pct) == "ok"
+
+
+NO_MARKDOWN = {"below": "من غير تخفيض (تحت الحد بتاعك)", "unknown": "من غير تخفيض (التكلفة مش معروفة)"}
+
+
+def _why_not(v):
+    """markdown_ok's value: 'ok' / 'below' / 'unknown' (True / False from an older caller: ok / below)."""
+    if v is True or v == "ok":
+        return None
+    if v is False or v == "below":
+        return "below"
+    return "unknown"
 
 
 def build_facts(rows, labels, markdown_ok):
-    """rows: picked F19 rows as the person may see them; labels: {warehouse: branch label}; markdown_ok: {(item, branch): bool}.
+    """rows: picked F19 rows as the person may see them; labels: {warehouse: branch label}; markdown_ok: {(item, branch): 'ok' / 'below' / 'unknown'}.
     Every value is text (the numbers validator reads the facts' strings)."""
     out = []
     for r in rows:
@@ -69,9 +84,10 @@ def build_facts(rows, labels, markdown_ok):
         if r.get("days_since_last_sale") is not None:
             f["أيام من غير بيع"] = str(_num(r.get("days_since_last_sale")))
         action = r.get("action") or "Keep"
-        if action == "Markdown" and not markdown_ok.get((r.get("item_code"), r.get("branch"))):
+        why = _why_not(markdown_ok.get((r.get("item_code"), r.get("branch")))) if action == "Markdown" else None
+        if action == "Markdown" and why:
             action = "Bundle" if (_num(r.get("qty")) or 0) <= 3 else "Keep"
-            f["التخفيض"] = "من غير تخفيض (تحت الحد بتاعك)"
+            f["التخفيض"] = NO_MARKDOWN[why]
         f["اقتراح البرنامج"] = ACTION_AR.get(action, ACTION_AR["Keep"])
         if action == "Transfer":
             f["قطع النقل"] = str(_num(r.get("action_qty")) or 0)
@@ -145,6 +161,6 @@ def ready_lines(facts):
         else:
             tail = "سيبه دلوقتي وراجعه الأسبوع الجاي"
         if f.get("التخفيض"):
-            tail += " (التخفيض تحت الحد بتاعك)"
+            tail += " (التكلفة مش معروفة، فمفيش تخفيض)" if "مش معروفة" in f["التخفيض"] else " (التخفيض تحت الحد بتاعك)"
         out.append(f"{head}: {tail}")
     return out

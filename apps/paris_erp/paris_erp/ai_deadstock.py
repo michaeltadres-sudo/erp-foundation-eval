@@ -17,6 +17,7 @@ from frappe import _
 from frappe.utils import cint, cstr, flt
 
 from paris_erp import ai_deadstock_logic as L
+from paris_erp import clock
 from paris_erp import ask_ai_logic as X
 
 SETTINGS = "PARIS Settings"
@@ -85,14 +86,22 @@ def _labels(branches):
 
 
 def _price(item, branch):
+    """The branch list's selling price valid today, for no single customer, in the stock unit or with no unit (Gemini R30 claim 1: not any one
+    Item Price row); the newest valid one wins."""
     pl = frappe.db.get_value("POS Profile", {"warehouse": branch, "disabled": 0}, "selling_price_list")
     if not pl:
         return None
-    return flt(frappe.db.get_value("Item Price", {"item_code": item, "price_list": pl, "selling": 1}, "price_list_rate")) or None
+    uom = frappe.db.get_value("Item", item, "stock_uom")
+    got = frappe.db.sql("""select `price_list_rate` from `tabItem Price`
+                           where `item_code` = %(i)s and `price_list` = %(pl)s and `selling` = 1 and ifnull(`customer`, '') = ''
+                           and (`valid_from` is null or `valid_from` <= %(d)s) and (`valid_upto` is null or `valid_upto` >= %(d)s)
+                           and (ifnull(`uom`, '') = '' or `uom` = %(u)s)
+                           order by `valid_from` desc, `modified` desc limit 1""", {"i": item, "pl": pl, "d": clock.today(), "u": uom or ""})
+    return flt(got[0][0]) if got and got[0][0] else None
 
 
 def _markdown_ok(rows):
-    """{(item, branch): the F19 markdown % keeps the price at or above the owner's floor}. The cost is read here and never returned."""
+    """{(item, branch): 'ok' / 'below' / 'unknown'} for the F19 markdown % against the owner's floor. The cost is read here and never returned."""
     from paris_erp import discounts as DSC
 
     out = {}
@@ -100,7 +109,7 @@ def _markdown_ok(rows):
         if r.get("action") != "Markdown" or r.get("markdown_pct") is None:
             continue
         floor = DSC.floors_at(r["branch"], [r["item_code"]]).get(r["item_code"])
-        out[(r["item_code"], r["branch"])] = L.markdown_allowed(_price(r["item_code"], r["branch"]), floor, r["markdown_pct"])
+        out[(r["item_code"], r["branch"])] = L.markdown_check(_price(r["item_code"], r["branch"]), floor, r["markdown_pct"])
     return out
 
 
