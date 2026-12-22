@@ -45,8 +45,28 @@ def test_markdown_below_the_floor_is_never_suggested():
 def test_markdown_allowed():
     assert L.markdown_allowed(100, 70, 20) is True
     assert L.markdown_allowed(100, 85, 20) is False
-    assert L.markdown_allowed(100, None, 20) is True
+    # Gemini R30 feature 5 claim 1 (D-072 reason: this line asserted the opposite): an unknown floor (cost not known) FAILS CLOSED, because
+    # the owner's rule is never below cost (Michael, 16 Dec, Paris dead stock); no markdown is suggested and the plan says the cost is unknown
+    assert L.markdown_allowed(100, None, 20) is False and L.markdown_allowed(100, "", 20) is False
     assert L.markdown_allowed(0, None, 20) is False
+
+
+def test_markdown_check_names_why():
+    assert L.markdown_check(100, 70, 20) == "ok" and L.markdown_check(100, 85, 20) == "below"
+    assert L.markdown_check(100, None, 20) == "unknown" and L.markdown_check(None, 70, 20) == "unknown"
+
+
+def test_unknown_cost_is_said_and_no_markdown_reaches_the_model():
+    f = L.build_facts([row("B", "W1", 10, 90, "Markdown", markdown_pct=20)], LABELS, {("B", "W1"): "unknown"})
+    item = f["الأصناف"][0]
+    assert "نسبة التخفيض" not in item and item["اقتراح البرنامج"] != L.ACTION_AR["Markdown"] and "مش معروفة" in item["التخفيض"]
+    line = L.ready_lines(f)[0]
+    assert "خفّض" not in line and "مش معروفة" in line
+
+
+def test_below_the_floor_line_still_says_below():
+    f = L.build_facts([row("B", "W1", 10, 90, "Markdown", markdown_pct=40)], LABELS, {("B", "W1"): "below"})
+    assert "تحت الحد" in L.ready_lines(f)[0]
 
 
 def test_transfer_target_hidden_for_branch_people():

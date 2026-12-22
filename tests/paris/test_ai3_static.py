@@ -30,3 +30,12 @@ def test_network_only_through_the_pai2_caller_and_no_writes():
     assert "import requests" not in s and "ask_ai._post" in s
     for w in (".insert(", ".submit(", "set_value(", ".save(", "delete_doc"):
         assert w not in s, w
+
+
+def test_price_is_the_valid_selling_price_of_the_branch():
+    """Gemini R30 feature 5 claim 1: the price read for the floor check is the branch list's selling price valid today, for no single customer,
+    in the stock unit (not any one Item Price row)."""
+    src = (ROOT / "ai_deadstock.py").read_text(encoding="utf-8")
+    body = src[src.index("def _price"):src.index("def _markdown_ok")]
+    for w in ("valid_from", "valid_upto", "customer", "uom", "selling"):
+        assert w in body, w
