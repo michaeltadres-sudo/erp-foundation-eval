@@ -106,8 +106,10 @@
 
 ### إزاي يوصلك على الموبايل
 
-1. **الواتساب** بطريقة الإرسال المجانية اللي وافقت عليها.
-2. **إشعار من البرنامج نفسه** كبديل مجاني لو الواتساب وقف. محتاج نسخة التجربة على النت الأول، وعلى الآيفون لازم تضيف البرنامج للشاشة الرئيسية.
+قرارك يوم 23 ديسمبر: نبدأ بإشعار البرنامج لوحده، ونضيف معاه الواتساب لما يبقى عندك رقم جديد.
+
+1. **إشعار من البرنامج نفسه.** ده اللي هيشتغل الأول. مجاني ومفيهوش خطر على رقمك. محتاج نسخة التجربة على النت الأول، وعلى الآيفون لازم تضيف البرنامج للشاشة الرئيسية.
+2. **الواتساب** من رقم جديد، بطريقة الإرسال المجانية. بيتضاف من الإعدادات لما الرقم يبقى متاح، وبموافقتك وقتها.
 3. **الشاشة جوه البرنامج** دايماً، حتى لو الاتنين وقفوا.
 
 **رسالة الصبح بتوصل كل يوم، حتى لو كله تمام.** يعني لو الساعة بقت 9 وما وصلتكش، يبقى في حاجة وقفت: افتح البرنامج.
@@ -131,21 +133,15 @@
 
 ### القرارات اللي محتاجها منك
 
-لحد ما تقرر، كل نقطة هتفضل على الاختيار الأحوط، والبناء جوه البرنامج مش متعطل على أي واحد فيهم. اللي متعطل هو الوصول للواتساب بس.
+القرار الأول اتاخد. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
 
-**1. الرسائل تتبعت من أنهي رقم؟**
-لما وافقت على الطريقة المجانية اتكتب إن الإرسال يبقى من رقم منفصل. محتاج تأكيدك، لأن الشريحة بتمن وإنت اللي هتجهّزها.
-- (أ) شريحة لوحدها للفريق.
-- (ب) رقم شغلك الحالي.
-- (ج) من غير واتساب، إشعار البرنامج بس.
+**1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
-اقتراحي (أ).
-- مميزات (أ): لو الرقم اتقفل، شغلك وعملاءك ما يتأثروش. وهيوصلك صوت إشعار زي أي رسالة من حد تاني.
-- عيوب (أ): تمن شريحة، وموبايل يفضل مربوط بيها.
-- مميزات (ب): مفيش حاجة تشتريها.
-- عيوب (ب): لو اتقفل تخسر رقم شغلك الوحيد. ولو بعت لنفسك، غالباً مش هيرن. وده اللي مانصحش بيه خالص.
-- مميزات (ج): مجاني ومضمون ومفيش شركة تقرا كلامك.
-- عيوب (ج): لازم نسخة التجربة على النت الأول، والإشعار أسهل يفوتك من الواتساب.
+المشكلة في رقم شغلك الحالي: الطريقة المجانية مش رسمية، فواتساب ممكن يقفل الرقم اللي بيبعت بيها. وده رقمك الوحيد واللي في إعلانات باريس، فلو اتقفل رسايل الزباين تقف. عشان كده هو مش هيستخدم في الإرسال.
+- الميزة: رقم شغلك بره الموضوع خالص، ومفيش حاجة تتدفع دلوقتي.
+- العيب: لحد ما الرقم الجديد ييجي، هيوصلك إشعار مختصر، وتفتح البرنامج عشان تشوف التفاصيل.
+
+رقم شغلك يقدر **يستقبل** رسايل الفريق عادي من الرقم الجديد، زي ما بيستقبل رسايل البرنامج القديم.
 
 **2. الرسالة يتكتب فيها قد إيه؟**
 - (أ) المشكلة وحجمها، من غير أسماء عملاء ولا تكلفة ولا ربح.
@@ -157,7 +153,7 @@
 - العيب: شركة الإرسال تقدر تشوف أرقام زي مبيعات اليوم والعجز. لو ده مضايقك، اختار (ج).
 
 **3. يبعتولك كام مرة؟**
-- (أ) رسالة الساعة 8 الصبح، والعاجل بس في ساعته، وبحد أقصى 5 عاجل في اليوم. ومن نص الليل لحد 8 الصبح ما يوصلش غير العاجل جداً.
+- (أ) رسالة الساعة 8 الصبح، والعاجل بس في ساعته، وبحد أقصى 5 عاجل في اليوم. ومن نص الليل لحد 8 الصبح ما يوصلش غير العاجل جداً. وفرق الجرد اللي يحصل بالليل يوصلك مع الصبح.
 - (ب) زي (أ) ومعاها رسالة تانية بعد قفل الفروع.
 - (ج) كل كارت لوحده أول ما يطلع.
 
@@ -198,7 +194,7 @@
 - المدير بيقول «حصل إيه»، ونادراً يعرف «ليه».
 - أول أسبوعين هيطلع تنبيهات غلط، وده طبيعي.
 - كل ده لسه على بيانات وهمية. الفايدة الحقيقية تبدأ مع أول فرع يشتغل.
-- الواتساب المجاني ممكن يقف في أي يوم، فماتعتمدش عليه لوحده.
+- الواتساب المجاني ممكن يقف في أي يوم، وعشان كده بيتبعت من رقم جديد مش رقم شغلك. إشعار البرنامج هو الأساس.
 - كله داخل من باب واحد، فلو الفريق نفسه وقف مش هيوصلك حاجة. عشان كده رسالة الصبح ثابتة كل يوم، والبرنامج بيراقب الفريق.
 
 ### أفكار توفّر وقتك (اختياري، ومش داخلة في البناء)
@@ -217,7 +213,7 @@
 2. شاشة «فريقك».
 3. الحسابات والمشتريات.
 4. رسالة الصبح والعاجل (تتكتب وما تتبعتش).
-5. الواتساب، وبعده إشعار البرنامج.
+5. إشعار البرنامج لما نسخة التجربة تبقى على النت، وبعده الواتساب لما الرقم الجديد يبقى متاح.
 6. المبيعات والموظفين، وفتح الشاشة لمديرين الفروع.
 7. العملاء والتسويق والتوسع «تحت التدريب».
 8. الإنتاج مع نسخة BELLA، وصياغة الذكاء الاصطناعي بعد قرارك.
@@ -236,7 +232,7 @@ Queue item TEAM-1 (D-139, D-016, R-23), with the contract it needs from WA-FREE 
 | AI-2 (`paris-f-ai-cashier`), AI-3 (`paris-f-ai-deadstock`) | risk leads, dead-stock plan | same |
 | MON-1 (`paris-integ-mon1`) | program health card, watching the team itself | same |
 | D-138 branch (`paris-integ-pilotgate`) | expense allowance | same |
-| WA-FREE | sending | messages stay queued, screen works |
+| WA-FREE | WhatsApp sending | messages stay queued, push and screen work |
 | TRIAL-HOST (HTTPS) | web push, links in the message | push off, the message carries no link |
 
 Feature detection as in `morning_summary` and `owner_home`: a missing module is a state, never an error and never "all fine".
@@ -277,7 +273,7 @@ Feature detection as in `morning_summary` and `owner_home`: a missing module is 
 
 **Additive fields on PARIS WhatsApp Message**: `paris_msg_type` (empty or `internal`), `paris_ref`, `paris_dedup` (unique), `paris_claimed_at`, `paris_provider_id`, `paris_attempts`, `paris_expires_at`, `paris_send_state` (empty, claimed, unknown). The existing status list is not changed.
 
-**Every row the team writes has `owner_only = 1`, staff rows too.** Without it, chain-wide accounting and sales roles can read the queue (`branch.q_whatsapp` returns no filter for them), which would break D-036 and D-095. The F20 guard accepts such rows only under a writer flag, so the team gets its own writer flag next to F20's, set and cleared in a `try / finally` around the insert; the sender keeps `paris_whatsapp_sender` and may change only the status, error and the sending fields. A staff recipient reads the message on their phone, never the row.
+**Every row the team writes has `owner_only = 1`, staff rows too.** Without it, chain-wide accounting and sales roles can read the queue (`branch.q_whatsapp` returns no filter for them), which would break D-036 and D-095. The F20 guard accepts such rows only under a writer flag, so the team gets its own writer flag next to F20's, set and cleared in a `try / finally` around the insert. The flag alone is not trusted: a `validate` guard on the queue doctype **refuses any `internal` row whose `owner_only` is not 1**, whoever writes it (not a schema default: customers' rows share the doctype and must keep 0); the sender keeps `paris_whatsapp_sender` and may change only the status, error and the sending fields. A staff recipient reads the message on their phone, never the row.
 
 `paris_dedup`: morning `morning|day|recipient`; urgent `urgent|card|notice number|recipient`; stocktake `stock|stocktake|recipient`; merged `merged|day|recipient`; reminder `reminder|card|number|recipient`.
 
@@ -345,7 +341,7 @@ Limits of the sources, to be stated on the cards:
 ### 2.5 Runs
 
 - **Urgent sweep**: every 5 minutes, light queries only, bounded by the time field of each check (2.4) between a stored cursor minus 10 minutes and now. These fields follow the System Settings time, so the cursor is kept in that same time, not in `clock`. The overlap covers late commits; the permanent key of one-off cards absorbs repeats. The morning round reads the last 7 days of the same facts again, so anything the sweep missed still arrives. No hook on the sales path, so a team bug cannot stop a sale.
-- **Morning round**: `*/15` job that starts once the owner's time has come, once per day (named DB lock + a unique day row), in the `long` queue, with one savepoint and one time budget per check. One failing check never hides the others. A round missed because the server was down runs on return, up to 14:00; later it is recorded as missed and the next message says so.
+- **Morning round**: `*/15` job that starts once the owner's time has come, once per day (named DB lock + a unique day row), in the `long` queue, with one savepoint and one time budget per check. One failing check never hides the others. A round missed because the server was down runs on return, up to 22:00, and its message says «المراجعة اتأخرت النهارده»; later than that it is recorded as missed and the next message says so. **What was held in quiet hours never depends on the round alone**: if no round has finished by 09:00, the first urgent sweep after that sends the held High and ST1 cards itself.
 - **Weekly / monthly checks** run inside the morning round on their day; if that day was missed, on the next round.
 - **Data completeness**: a branch with no closing for the day, an open sync issue, or unfinished stock reposts marks that branch `incomplete`. SA1 then makes no card for it, and the message lists it under «ما قدرتش أراجع».
 - **Watching the team**: no finished round 60 minutes after its time = a MON-1 problem (new reader, additive). A MON-1 row is not `internal`, so that alert reaches him by push, by the owner's alert e-mail if he switched it on, and on the screen. For this reason the morning message is sent **every day, also when all is well**: its absence is the signal he was told about.
@@ -359,7 +355,7 @@ Limits of the sources, to be stated on the cards:
 - Standing card, check runs `ok` and complete, and the fact is gone: close as `solved`, keep the last figures. `failed` or `incomplete` never closes anything.
 - One-off card (ST1 excepted, next line): a person closes it with a reason, or it leaves the open list 14 days after being seen (kept in history), or it closes as «اتصحح» when its document or day is read again and no longer meets the condition (late offline sales, a cancelled return). Once closed, the same fact never returns.
 - **ST1 closes only when the stocktake is decided and `owner_seen_on` is set.** One without the other keeps it open. The card has no dismiss, snooze or «غلط» button.
-- Same standing problem again within 14 days: a new card linked to the old one, showing «رجعت تاني».
+- Same standing problem again within 14 days: a new card linked to the old one, showing «رجعت تاني». The old card stays closed in the history and is never reopened, so the screen has at most one open card for a problem. Its message has its own event id.
 - `snoozed`: 1, 3 or 7 days; ends early if the severity rises. Critical cards cannot be snoozed longer than a day.
 - `dismissed` needs a reason and mutes that key for 30 days, not the check. The key stays held while muted, so no second card appears. A rise in severity ends the mute. Not available on ST1 and RI5.
 - `wrong` closes the card (a standing one stays muted as if dismissed) and counts against the check; five in two weeks puts a suggestion to change the limit on the owner's screen. Limits never change by themselves.
@@ -396,6 +392,8 @@ Opening a page never changes a state. «شفته» is a POST from the visible ca
 
 ### 2.9 Delivery
 
+**No line, no row.** While no sending number is linked, no WhatsApp row is written at all, so nothing piles up; push and the screen carry everything.
+
 **Building the message.** On a day the team runs, one row holds the F20 text (`morning_summary.build`) plus the top 3 cards, the count of the rest, and what could not be checked. Rank: Critical, ST1, severity, amount, age; at most 2 cards from one manager, Critical and ST1 excepted. Length under 1,000 characters (the queue cuts there): drop cards from the end and correct the count, never cut a line. Digits and words come from templates.
 
 **Text levels**: (a) problem and size, default; (b) all; (c) link or notice only. At level (a), fields marked cost are stripped, and so are the dead-stock and stocktake **value** lines of the F20 text (they come from purchase cost). Then a check looks for a customer or supplier name, a phone or an e-mail. **If it finds one, the message is not dropped**: it goes out as the notice-only text (c), and the check's id is logged. (F20's own name check raises on any match, for example a branch named after a customer: the same fallback applies.) Staff messages are always level (a) without totals of the branch, or (c).
@@ -403,7 +401,7 @@ Opening a page never changes a state. «شفته» is a POST from the visible ca
 **Urgent**: High and Critical only, 5 a day, then one merged message. ST1 goes out as soon as a count is submitted, one message per stocktake, outside the cap. In quiet hours only Critical cards go out; the rest, ST1 included, wait for the morning message.
 
 **Sender contract for WA-FREE**
-1. Selects only `paris_msg_type = internal`, status Pending, not expired. **Rows that already exist are never selected**, whatever their status. Expiry: urgent 6 hours, morning 14:00.
+1. Selects only `paris_msg_type = internal`, status Pending, not expired. **Rows that already exist are never selected**, whatever their status. Expiry: urgent 6 hours, morning 22:00.
 2. Checks again at sending time: the switch, the recipient's allow-list and consent, that the recipient may still see each card, and the free-plan limit of 3 chats a month (counted by the program; the fourth is refused before the call).
 3. Claims the row with one conditional update (`where status = 'Pending' and paris_claimed_at is null`; zero rows changed = leave), commits, then calls the gateway, then writes `Sent` with the provider id.
 4. An answer that never came is **unknown**, not failed: ask the provider for the message status by id when there is one; otherwise do not resend automatically, use the push channel and set `paris_send_state` to unknown.
@@ -413,15 +411,34 @@ Opening a page never changes a state. «شفته» is a POST from the visible ca
 
 **Free plan facts** (official documentation, read 22 Dec 2026, check again before building): 3 chats a month, error 466 beyond them, one free instance per account. So the old program and this one would share the same three chats if they use the same account. Do not open several free accounts to pass the limit.
 
-**Push**: service worker + web push keys + one server library (new dependency, note it for the owner). Payload is generic: «فريقك: حاجة عاجلة محتاجاك», no figure, no branch. iPhone needs iOS 16.4 or later, the page on the home screen, and permission after a tap. Remove a subscription on 404 / 410, on logout and when the user is disabled.
+**Push**: service worker + web push keys + one server library (new dependency, note it for the owner). Payload is generic, with no figure, manager, branch, person or document, and the same holds for the notice-only text (c). The fixed texts are:
+- urgent: «فريقك: حاجة عاجلة محتاجاك»
+- morning, cards open: «فريقك راجع: في حاجات محتاجاك»
+- morning, nothing open and everything checked: «فريقك راجع: كله تمام»
+- morning, nothing open but something failed or incomplete: «فريقك راجع، وفي حاجة ما قدرش يراجعها». Never «كله تمام» in this case.
 
-**Order of channels**: WhatsApp, then push if WhatsApp fails or is unknown, always the screen. If both fail, a red line on `/paris-home` and `/paris-team`, and the owner's alert e-mail if he switched it on.
+One of the three morning texts goes out every day, with or without a WhatsApp line. iPhone needs iOS 16.4 or later, the page on the home screen, and permission after a tap. Remove a subscription on 404 / 410, on logout and when the user is disabled.
+
+**Channels (owner's choice, 23 Dec 2026 00:56 Cairo; replaces his answer of a few minutes earlier, which named his business number): push alone now; WhatsApp is added next to it, not instead of it, once he has a NEW number. The new number is not available yet and has no date.**
+- Each event makes one push and, once the line is linked, one WhatsApp row. They carry the same event id; the push uses it as its notification tag, so a retry replaces the notification and never adds one. The cap, quiet hours and reminders count events, not channels.
+- Neither channel waits for the other. Push is built and switched on first (it needs the trial copy); WhatsApp has its own switch, off until the gate below is passed. The screen always has everything.
+- Where 2.9 says "use push" after a WhatsApp failure, the push has normally gone already: send it only if it has not, and mark the row.
+- If both fail, a red line on `/paris-home` and `/paris-team`, and the owner's alert e-mail if he switched it on.
+
+**The sending line, and the gate before linking it.** His business number is **never** the sender: it is his only one and the one in the PARIS ads, an unofficial gateway can get it banned, and a linked session may reach every chat on it. It may be a **recipient**. No number is written here because the repository is public.
+
+**Gate G-LINE** (all needed; none is given yet):
+1. T5a and T5b passed, and push received on his phone.
+2. The new number exists and is used for nothing else. The settings page refuses the owner's own number, any recipient's number and the companies' phone numbers as the sender.
+3. The provider's free limits are read again (3 chats, one free instance, whether the old program holds it).
+4. He was told of the ban risk to the new number and that the gateway reads the text, said yes at that time, and links it and types the token himself.
+Until then the adapter runs against the mock only, in every environment, and push must work in full with no WhatsApp line at all.
 
 ### 2.10 What depends on the owner's open choices
 
 | Open choice | Effect here | Until then |
 |---|---|---|
-| sending number (decision 1; D-140 already records a separate SIM, the owner still has to confirm and buy it) | which line WA-FREE uses | nothing is sent |
+| the new number (decision 1 taken 23 Dec: a separate number, as D-140 recorded, when he has one) | gate G-LINE | push only, once the trial copy is up; adapter on the mock |
 | text level, times, recipients, limits (2 to 5) | settings | (a), 08:00 + urgent, owner alone, D1 limits |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
@@ -445,7 +462,8 @@ Wording layer when allowed: the PAI-2 chain as it is (facts, pseudonyms, number 
 | The name check stops a message | notice-only text goes out instead |
 | A document is cancelled after the card | next run re-reads it; the card says «اتلغى» and closes, history stays |
 | Server stops after claiming, before the answer | row is unknown; no second WhatsApp; push goes out |
-| Gateway down, quota, ban | push, Critical card, screen; no loss of cards |
+| Gateway down, quota | push already sent, Critical card, screen; no loss of cards |
+| The sending number is banned | stop the adapter at once, push and a Critical card say so in plain words; his business number is untouched |
 | Wrong number or a person who left | consent, allow-list and access are read again at sending; disabled user = refused |
 | A manager loses a branch between writing and sending | visibility is checked again; the row is dropped |
 | Old queue rows | never selected (contract 1); proven by a test with 500 old Pending rows |
@@ -457,7 +475,7 @@ Wording layer when allowed: the PAI-2 chain as it is (facts, pseudonyms, number 
 | The team itself stops | MON-1 reader, and the outside watchdog for the whole server |
 | Rollback of code | the doctypes and fields are additive; switch off, revert, rows stay readable by the owner |
 
-**Rollback**: level 1, a manager's switch. Level 2, the sending switch (cards go on). Level 3, the master switch: no job does anything, the page says it is off, F20 and every existing alert work as before. Level 4, revert the merge; no data migration to undo.
+**Rollback**: level 1, a manager's switch. Level 2, the sending switch (cards go on). Level 3, the master switch: no job does anything, the page says it is off, F20 and every existing alert work as before. Level 4, revert the merge: first set the master switch off and mark unsent `internal` rows Failed, then revert and run `migrate`. The added columns stay in the database unused; R4 proves that the earlier version works with them.
 
 ### 2.12 Test plan (written before code)
 
@@ -469,7 +487,7 @@ All **NOT TESTED** today. Each result is reported as name, PASS / FAIL / NOT TES
 - L3 every allowed and every refused state change.
 - L4 repeat rule: +24%, +25%, under 50 EGP, +2 and +3 pieces, slow growth over ten runs, severity up, severity up while dismissed or snoozed.
 - L5 ranking: ties, two per manager, Critical and ST1 never pushed out.
-- L6 cap and quiet hours: sixth urgent, 23:59, 00:00, 07:59, 08:00, ST1 outside the cap.
+- L6 cap and quiet hours: sixth urgent, 23:59, 00:00, 07:59, 08:00, ST1 outside the cap. As a full table: {ST1, Critical, High, Medium} x {quiet, day} x {cap free, cap used}, with the expected result written for each cell (ST1 at night = held, then sent, never dropped).
 - L7 message: 0, 1, 3 and 60 cards; under 1,000 characters; the count stays right; incomplete branches are listed.
 - L8 forbidden content: customer name, phone in Arabic and Latin digits, e-mail, cost, in every template.
 - L9 `failed`, `incomplete`, `not_installed` never give «كله تمام».
@@ -499,13 +517,13 @@ All **NOT TESTED** today. Each result is reported as name, PASS / FAIL / NOT TES
 
 **Concurrency**: K1 two rounds at once = one message; K2 two sweeps, one fact = one card; K3 two taps; K4 dismiss during update; K5 two senders, one row = one gateway call; K6 a document changed between read and write.
 
-**Failure**: F1 each check raising; F2 a check over its time budget; F3 server down over the round, back at 08:40, 13:50, 14:10; F4 round across midnight; F5 System Settings zone changed; F6 module missing; F7 job row stopped by hand, restored by `integrity`.
+**Failure**: F1 each check raising; F2 a check over its time budget; F3 server down over the round, back at 08:40, 14:10, 21:50, 22:10, and a stocktake card held overnight still arrives in each case; F4 round across midnight; F5 System Settings zone changed; F6 module missing; F7 job row stopped by hand, restored by `integrity`.
 
-**Sending (mock)**: S1 500 old Pending rows, none sent; S2 a customer row pushed at the adapter is refused; S3 200, 400, 401, 466, 500, timeout before and after acceptance; S4 fourth chat of the month refused before the call; S5 consent withdrawn, user disabled, branch removed after queueing; S6 expired rows; S7 token absent from logs, errors, audit rows and responses; S8 fallback to push; S9 both channels down; S10 a text that fails the name check goes out as notice only; S11 F20 value lines absent at level (a); S12 a day with nothing wrong still sends one message.
+**Sending (mock)**: S1 500 old Pending rows, none sent; S2 a customer row pushed at the adapter is refused; S3 200, 400, 401, 466, 500, timeout before and after acceptance; S4 fourth chat of the month refused before the call; S5 consent withdrawn, user disabled, branch removed after queueing; S6 expired rows; S7 token absent from logs, errors, audit rows and responses; S8 fallback to push; S9 both channels down; S10 a text that fails the name check goes out as notice only; S11 F20 value lines absent at level (a); S12 a day with nothing wrong still sends one message; S13 one event = one push and one row, a retry adds neither, the cap counts it once; S14 WhatsApp switch off: push alone works in full; S15 the adapter refuses to start outside the mock while G-LINE is not recorded; S16 the adapter never calls a method that reads chats; S17 the owner's own number, a recipient's or a company's number is refused as the sender; S18 no WhatsApp line set: no row, no error, no failure alert, push alone; S19 the three morning push texts, each in its own case; S20 an `internal` row without `owner_only`, written by any code path, is refused; S21 the notice-only text and the push payload hold no name, branch, amount or document id.
 
 **Phone**: P1 390 px and 360 px, long Arabic text, big numbers; P2 iPhone and Android installed page, push received (real device, needs the trial copy); P3 no figure in browser storage; P4 offline view.
 
-**Rollback**: R1 to R4, one test per level (R4 before each merge); R3 also runs the full existing suites with the master switch off and on.
+**Rollback**: R1 to R4, one test per level (R4 before each merge: earlier code on the migrated database with cards and unsent rows in it, all existing suites green, then forward again with nothing lost); R3 also runs the full existing suites with the master switch off and on.
 
 **Load**: 2 branches, 12 months of invoices, all checks: record round time and the sweep's time; the limits are set from the first measurement, not guessed.
 
@@ -519,8 +537,9 @@ All **NOT TESTED** today. Each result is reported as name, PASS / FAIL / NOT TES
 | T2 | `/paris-team`, actions, link from `/paris-home` | A3 to A6, A9, K3, P1, P3, P4 | page off |
 | T3 | finance and purchasing checks, split cores | parity for each; the source features' own suites green | manager switch |
 | T4 | morning message and urgent, queued only | L5 to L8, A10, S6, S10 to S12, R2; one row a day; at text level (b) the F20 part equals its preview; first load measurement | sending switch |
-| T5a | WA-FREE adapter with a mock, then his first test message on his press | S1 to S7, S9, K5 | sending switch |
-| T5b | web push after the trial copy | S8, S9 again, P2 | push switch |
+| T5a | web push after the trial copy | S9, S13, S14, S19, S21, P2 | push switch |
+| T5b | WA-FREE adapter, mock only (may be built before T5a) | S1 to S8, S10 to S13, S15 to S18, S20, K5 | sending switch |
+| T5c | when the new number exists: link it and send one test message on his press | G-LINE complete | unlink, sending switch |
 | T6 | sales, HR, staff view and assignment | A1 to A6 again with staff recipients, A11, A12 | `TEAM-VIEW` off |
 | T7 | customers, marketing, strategy in learning mode | learning cards are never sent | manager switch |
 | T8 | BELLA copy's production checks; wording layer after his choices | separate design | switch |
@@ -530,6 +549,22 @@ Each piece: tests first, CI, independent review of the final diff against its "d
 ### 2.14 Review record
 
 22 Dec 2026: one independent read-only review of the first draft against the code and the owner's rules. It failed the draft with 18 findings (6 serious: stocktake changes missed by the sweep, a rejected stocktake lost, one-off cards coming back, company figures readable in the queue, cost not marked per field, no end state for the stocktake card). All 18 were changed in this version. The changed text was checked again by the author only, not by a second independent review: do that at the start of T1. Nothing was run.
+
+Changed after the review: the owner's channel choice (2.9, G-LINE, S13 to S18, T5). Not reviewed independently yet.
+
+**Second review, 23 Dec 2026, by Gemini on the document only (brought by the owner).** 7 claims:
+
+| Claim | Answer | Change |
+|---|---|---|
+| 1 ST1 waits until 08:00; a round missed after 14:00 | first half is the owner's quiet-hours choice (nothing is lost); second half accepted | late round up to 22:00; held cards go out at 09:00 without the round; F3 |
+| 2 «رجعت تاني» and unknown sends look double | mostly there already (linked card, one event id) | wording made explicit |
+| 3 owner_only relies on a flag | accepted, other fix: a schema default would hide customers' rows | validate guard; S20, S21 |
+| 4 a day with nothing wrong | promised in 2.5 and S12, but the push text was missing | fixed morning texts; S19 |
+| 5 rollback leaves columns | columns are harmless in Frappe as far as known, proof was thin | order of steps; stronger R4 |
+| 6 quiet hours matrix | no contradiction (cap and quiet hours are two rules), test accepted | L6 table |
+| 7 free WhatsApp too tight | already decided: push first, WhatsApp optional with a new number | none |
+
+**For the code already written in T1** (`paris-f-team` 13bb3cf): `MISSED_AFTER` moves from 14:00 to 22:00 with the late text, and F3 changes with it. The rest belongs to T4 and T5.
 
 ### 2.15 Acceptance for the whole team
 
