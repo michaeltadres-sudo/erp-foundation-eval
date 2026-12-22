@@ -405,6 +405,47 @@ def _run(undo):
     c3b = frappe.db.get_value(DT, c3[0].name, ["state", "source_status", "owner_seen_on"], as_dict=True) if c3 else None
     check("c_m1_decision_after_the_window_is_found", lambda: (c3b and c3b.source_status == "Rejected", str(c3b)))
     check("st1_seen_before_the_decision_must_be_seen_again", lambda: (c3b and c3b.state == "new" and not c3b.owner_seen_on, str(c3b)))
+    # Gemini R31 claim 1: he saw the card while the count said Submitted, then it was decided. A pass that reaches the closing without the stock
+    # check (housekeeping alone; a run of one manager that has no ST1) must not close it on the live decision: the card first shows the decision
+    S4 = as_user(U["mgr_a"], lambda: S.open_count(WA, json.dumps([U["mgr_a"]]), note=f"TEST T1 count 4 {TAG}"))["name"]
+    add(U["mgr_a"], S4, 9, I1)
+    as_user(U["mgr_a"], lambda: S.submit(S4))
+    frappe.db.commit()
+    T.sweep()
+    frappe.db.commit()
+    c4 = cards_of("ST1", S4)
+    check("r31_c1_card_for_the_fourth_count", lambda: (len(c4) == 1 and c4[0].source_status == "Submitted", str(c4)[:150]))
+    if c4:
+        as_user(OWNER, lambda: T.act(c4[0].name, "seen"))
+        frappe.db.commit()
+        try:
+            as_user(U["mgr_a"], lambda: S.reject(S4, f"TEST T1 count four again please {TAG}"))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"branch manager reject of S4 refused ({_err(e)[:80]}); the owner rejects")
+            as_user(OWNER, lambda: S.reject(S4, f"TEST T1 count four again please {TAG}"))
+        frappe.db.commit()
+        T.housekeeping()
+        frappe.db.commit()
+        check("r31_c1_housekeeping_alone_keeps_it_open", lambda: (frappe.db.get_value(DT, c4[0].name, "state") != "closed",
+                                                                  str(frappe.db.get_value(DT, c4[0].name, ["state", "close_reason"]))))
+        frappe.db.set_single_value("PARIS Settings", "team_last_run_now", None, update_modified=False)
+        frappe.db.commit()
+        as_user(OWNER, lambda: T.run_now(manager="exec"))
+        frappe.db.commit()
+        check("r31_c1_a_run_without_the_stock_check_keeps_it_open", lambda: (frappe.db.get_value(DT, c4[0].name, "state") != "closed",
+                                                                             str(frappe.db.get_value(DT, c4[0].name, ["state", "close_reason"]))))
+        T.sweep()
+        frappe.db.commit()
+        c4b = frappe.db.get_value(DT, c4[0].name, ["state", "source_status", "owner_seen_on"], as_dict=True)
+        check("r31_c1_the_card_shows_the_decision_and_waits_for_him", lambda: (c4b.source_status == "Rejected" and c4b.state == "new"
+                                                                              and not c4b.owner_seen_on, str(c4b)))
+        as_user(OWNER, lambda: T.act(c4[0].name, "seen"))
+        frappe.db.commit()
+        T.housekeeping()
+        frappe.db.commit()
+        check("r31_c1_seen_after_the_decision_closes", lambda: (frappe.db.get_value(DT, c4[0].name, "state") == "closed"
+                                                               and frappe.db.get_value(DT, c4[0].name, "close_reason") == "decided_and_seen", ""))
 
     # ---------------------------------------------------------------- the round
     r1 = T.morning_round(force=True)
@@ -602,6 +643,25 @@ def _run(undo):
                                                                    and frappe.db.get_value("PARIS Team Run", {"run_key": f"morning|{past.date()}"}, "outcome") == "missed", ""))
     frappe.db.commit()
 
+    # ---------------------------------------------------------------- Gemini R31 claim 2: a busy answer does not use his 10 minutes
+    frappe.db.set_single_value("PARIS Settings", "team_last_run_now", None, update_modified=False)
+    frappe.db.commit()
+    real_round = T.morning_round
+    T.morning_round = lambda **k: None          # another worker holds the lock
+    try:
+        busy = as_user(OWNER, lambda: T.run_now())
+    finally:
+        T.morning_round = real_round
+    frappe.db.commit()
+    check("r31_c2_busy_says_busy", lambda: (busy == {"summary": "busy"}, str(busy)[:80]))
+    try:
+        again, err2 = as_user(OWNER, lambda: T.run_now()), ""
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        again, err2 = None, _err(e)
+    frappe.db.commit()
+    check("r31_c2_after_busy_he_can_run_again_at_once", lambda: (bool(again) and again.get("summary") in ("cards", "doubt", "all_clear"), err2[:150]))
+
     # ---------------------------------------------------------------- run now
     frappe.db.set_single_value("PARIS Settings", "team_last_run_now", None, update_modified=False)
     frappe.db.commit()
@@ -614,6 +674,19 @@ def _run(undo):
     frappe.db.commit()
     check("run_now_unknown_manager_refused", lambda: raises(lambda: as_user(OWNER, lambda: T.run_now(manager="nobody")), "BAD_PAYLOAD"))
     frappe.db.rollback()
+
+    # ---------------------------------------------------------------- Gemini R31 claim 3: the run row counts the cards still open
+    real_checks = T.run_checks
+    T.run_checks = lambda ids, ctx, mode: {i: {"outcome": "ok", "cards": [], "complete": True} for i in ids}
+    try:
+        r3 = T.morning_round(force=True)
+    finally:
+        T.run_checks = real_checks
+    frappe.db.commit()
+    open_now = frappe.db.count(DT, {"state": ["in", list(L.OPEN_STATES)]})
+    check("r31_c3_round_with_open_cards_is_not_all_clear", lambda: (open_now > 0 and bool(r3) and r3["summary"] != "all_clear"
+                                                                   and frappe.db.get_value("PARIS Team Run", r3["run"], "outcome") != "all_clear",
+                                                                   f"open={open_now} {str(r3)[:120]}"))
 
     # ---------------------------------------------------------------- off again (R1)
     if NEED_STEPUP[0]:

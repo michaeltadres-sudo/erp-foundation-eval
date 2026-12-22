@@ -186,10 +186,23 @@ def test_L3_assign_waits_for_the_staff_piece():
 
 
 def test_L3_stocktake_closes_only_when_decided_and_seen():
-    assert not L.stocktake_may_close("Submitted", None) and not L.stocktake_may_close("Submitted", NOW)
-    assert not L.stocktake_may_close("Posted", None) and not L.stocktake_may_close("Recount", NOW)
+    # D-072 (Gemini R31 claim 1): the check now also takes the status the card itself holds; every old assert keeps its meaning, the closing case
+    # is the card already showing that same decided state
+    assert not L.stocktake_may_close("Submitted", None, "Submitted") and not L.stocktake_may_close("Submitted", NOW, "Submitted")
+    assert not L.stocktake_may_close("Posted", None, "Posted") and not L.stocktake_may_close("Recount", NOW, "Recount")
     for st in ("Posted", "Rejected", "Cancelled"):
-        assert L.stocktake_may_close(st, NOW)
+        assert L.stocktake_may_close(st, NOW, st)
+
+
+def test_stocktake_waits_until_the_card_shows_the_decision():
+    """Gemini R31 claim 1: he saw the card while it said Submitted; the stocktake was then decided. Until the stock check has put the decision on
+    the card (and cleared his «شفته»), the card stays open, whatever path reaches the closing."""
+    for st in ("Posted", "Rejected", "Cancelled"):
+        assert not L.stocktake_may_close(st, NOW, "Submitted")
+        assert not L.stocktake_may_close(st, NOW, None)
+        assert not L.stocktake_may_close(st, NOW, "")
+    assert not L.stocktake_may_close("Posted", NOW, "Rejected")
+    assert not L.stocktake_may_close("Cancelled", NOW, "Posted")
 
 
 def test_L3_one_off_leaves_the_open_list_14_days_after_seen():
