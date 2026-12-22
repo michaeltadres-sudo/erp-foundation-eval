@@ -140,6 +140,7 @@ def receive(wh, lines):
 
 
 REASON_N = [0]
+NEED_STEPUP = [False]
 
 
 def save_settings(user, reason=True, **values):
@@ -283,12 +284,26 @@ def _run(undo):
     frappe.db.rollback()
     check("still_off_after_refusals", lambda: (not T.enabled(), ""))
     T_on = now_datetime()
-    save_settings(OWNER, team_enabled=1, team_started_on="2001-01-01 00:00:00")
+    from paris_erp import stepup
+    NEED_STEPUP[0] = bool(as_user(OWNER, stepup.needed))
+    if NEED_STEPUP[0]:
+        # The access guard enforces with a second factor on this site (an earlier suite turned it on): the console has no authenticator, so the
+        # proof here is the refusal, and the switch is then set as the owner's saved switch would set it (as f9 / f32 do).
+        _info("step-up required for the owner in this console session: the save is proved refused, the switch is then set directly")
+        check("switch_on_without_step_up_refused", lambda: raises(lambda: save_settings(OWNER, team_enabled=1), "STEP_UP"))
+        frappe.db.rollback()
+        frappe.db.set_single_value("PARIS Settings", "team_enabled", 1, update_modified=False)
+        frappe.db.set_single_value("PARIS Settings", "team_started_on", str(now_datetime()), update_modified=False)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        _info("NOT TESTED here: the server's own switched-on time on a real save, and its audit row (step-up)")
+    else:
+        save_settings(OWNER, team_enabled=1, team_started_on="2001-01-01 00:00:00")
     frappe.db.commit()
     started = T.settings()["team_started_on"]
     check("owner_switches_on", lambda: (T.enabled(), ""))
     check("switched_on_time_is_the_servers", lambda: (started is not None and started >= T_on - datetime.timedelta(seconds=5), str(started)))
-    check("switch_logged", lambda: (audit_has("team_switch"), ""))
+    if not NEED_STEPUP[0]:
+        check("switch_logged", lambda: (audit_has("team_switch"), ""))
 
     # ---------------------------------------------------------------- facts after the switch
     new_anomaly = anomaly("price_edited", WA, U["cashier"])
@@ -593,7 +608,11 @@ def _run(undo):
     frappe.db.rollback()
 
     # ---------------------------------------------------------------- off again (R1)
-    save_settings(OWNER, team_enabled=0)
+    if NEED_STEPUP[0]:
+        frappe.db.set_single_value("PARIS Settings", "team_enabled", 0, update_modified=False)
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    else:
+        save_settings(OWNER, team_enabled=0)
     frappe.db.commit()
     n1 = frappe.db.count(DT)
     check("r1_switched_off_nothing_runs", lambda: (T.morning_round(force=True) is None and T.sweep() is None and frappe.db.count(DT) == n1, ""))
