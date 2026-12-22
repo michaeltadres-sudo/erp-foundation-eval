@@ -33,7 +33,11 @@ def _info(msg):
 
 
 def _err(e):
-    return f"{type(e).__name__}: {str(e)[:300]}".replace("\n", " ")
+    msg = str(e)
+    if not msg.strip():            # a bare PermissionError: say where it came from
+        import traceback
+        msg = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_tb(e.__traceback__)[-6:]))
+    return f"{type(e).__name__}: {msg[:300]}".replace("\n", " ")
 
 
 def check(name, fn):

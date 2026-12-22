@@ -504,10 +504,11 @@ def receive_whatsapp(phone: str, text: str | None = None, event: str = "message"
     for r in _customers_with(phone):
         if cint(r.paris_marketing_opt_out):
             continue
-        doc = frappe.get_doc("Customer", r.name)
-        doc.set(OPT, 1)
-        doc.flags.ignore_permissions = True          # the PARIS rule above decided; the gateway holds no Customer right
-        doc.save()
+        # The PARIS rule above decided. The gateway is a website account with no Customer right, so the opt-out is written directly (only the
+        # flag and its time) and the campaign side of validate_customer / on_update_customer is done here: the pending messages withdrawn, logged.
+        # A full Customer save would run ERPNext's own customer hooks (contact and address) as that account and be refused (CI 51153840595).
+        frappe.db.set_value("Customer", r.name, {OPT: 1, "paris_opt_out_on": now_datetime()})
+        _log("customer_opted_out", r.name, ref_dt="Customer", details={"withdrawn_messages": withdraw(r.name), "by": "whatsapp stop"})
         stopped += 1
     _log("whatsapp_stop_received", "PARIS Settings", ref_dt="PARIS Settings",
          details={"event": event, "phone": L.mask_phone(phone), "stopped": stopped, "provider_id": cstr(provider_id)[:140]})
