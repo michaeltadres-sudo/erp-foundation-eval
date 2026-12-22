@@ -491,7 +491,11 @@ def run():
         frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         if had_type and had_type != "Sales Invoice":
             frappe.db.set_single_value("POS Settings", "invoice_type", had_type)
+        # like exch1 / pilotgate: this run's TEST items never become "the first priced item" that f7, f8, f11, f15 and f17 pick by item
+        # code (CI 51070524001: f17 took TEST-AI1-A, which has no valuation rate in its warehouses, and its amend check failed)
+        frappe.db.sql("update `tabItem` set `disabled` = 1 where `item_code` like %s", (f"TEST-AI1-%-{TAG}",))
         frappe.db.commit()
+        check("cleanup_no_ai1_item_is_the_first_priced_item", lambda: (not frappe.db.exists("Item", {"item_code": ["like", f"TEST-AI1-%-{TAG}"], "disabled": 0}), ""))
 
 
 def http_checks(OWNER, U):
