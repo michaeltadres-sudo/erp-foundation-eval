@@ -24,7 +24,7 @@ SYS = "paris_pilotgate"
 COMPANY = "TEST PARIS GROUP"
 TAG = secrets.token_hex(3)
 TODAY = nowdate()
-FIELDS = ("deposit_refund_rule", "deposit_keep_percent")
+FIELDS = ("deposit_refund_rule", "deposit_keep_percent", "campaign_consent_by_number")
 
 
 def _out(name, ok, detail=""):
@@ -432,6 +432,11 @@ def f14(C):
 def campaigns(C):
     from paris_erp import campaigns as CP
 
+    # D-072 (22 Dec 2026, D-138): the default basis is now "a number left is a consent"; this section proves the recorded-consent basis of
+    # D-134 (3), which stays as the owner's other choice, so it switches that basis on for itself (restored at the end). No check changed.
+    frappe.db.set_single_value("PARIS Settings", "campaign_consent_by_number", 0, update_modified=False)
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    frappe.db.commit()
     check("campaign_consent_fields_installed", lambda: (frappe.get_meta("Customer").has_field("paris_marketing_consent"), ""))
 
     def cust(key, consent):

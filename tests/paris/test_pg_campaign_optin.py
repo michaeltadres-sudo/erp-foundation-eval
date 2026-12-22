@@ -31,9 +31,11 @@ def test_opt_out_wins_over_consent():
 def test_the_campaign_path_requires_consent_and_rechecks_it_when_queueing():
     s = (PKG / "campaigns.py").read_text(encoding="utf-8")
     seg = re.search(r"def _segment\(doc\):(.*?)\n\n\ndef ", s, re.S).group(1)
-    assert "require_consent=True" in seg
+    # D-072 (22 Dec 2026, D-138): the recorded-consent basis is now the owner's choice (PARIS Settings.campaign_consent_by_number off); the
+    # campaign path still asks it of the segment and re-reads the consent when queueing whenever that basis is on.
+    assert "require_consent=_consent_required()" in seg
     q = re.search(r"def _queue\(doc, customers\):(.*?)\n\n\n", s, re.S).group(1)
-    assert "CONSENT" in q                                 # read again at the moment of queueing
+    assert "CONSENT" in q and "_consent_required()" in q     # read again at the moment of queueing
     assert '"consented"' in s
 
 
