@@ -302,7 +302,9 @@ SETTINGS_FIELDS = ("team_enabled", "team_round_hour", "team_round_minute", "team
                    "team_text_level")
 EARLIEST = 7 * 60 + 45        # F15 runs at 07:30 and the supplier alerts at 07:40
 LATEST = 13 * 60
-MISSED_AFTER = 14 * 60        # a round missed (server down) still runs on return up to 14:00
+MISSED_AFTER = 22 * 60        # a round missed (server down) still runs on return up to 22:00, marked late (design 2.5, Gemini claim 1, 23 Dec)
+LATE_AFTER_MIN = 60           # a round that starts an hour or more after its time is a late round: «المراجعة اتأخرت النهارده»
+LATE_AR = "المراجعة اتأخرت النهارده"
 
 
 def defaults():
@@ -337,6 +339,11 @@ def round_due(settings, now):
     m = now.hour * 60 + now.minute
     start = int(settings["team_round_hour"]) * 60 + int(settings["team_round_minute"])
     return start <= m < MISSED_AFTER
+
+
+def round_late(settings, now):
+    start = int(settings["team_round_hour"]) * 60 + int(settings["team_round_minute"])
+    return now.hour * 60 + now.minute >= start + LATE_AFTER_MIN
 
 
 def cadence_today(when, day):

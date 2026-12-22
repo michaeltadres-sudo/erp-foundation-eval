@@ -318,9 +318,12 @@ def _run(undo):
     as_user(U["mgr_a"], lambda: S.submit(S1))
     frappe.db.commit()
     as_user(U["mgr_a"], lambda: S.set_reason(S1, I2, "Theft"))
-    as_user(U["mgr_a"], lambda: S.approve(S1, note=f"TEST T1 small {TAG}"))
+    # the owner's small-difference limits decide the tier (one piece of 30 can be Large): a Small one the branch approves, a Large one the owner
+    tier1 = frappe.db.get_value("PARIS Stocktake", S1, "tier")
+    _info(f"S1 tier {tier1}")
+    as_user(U["mgr_a"] if tier1 == "Small" else OWNER, lambda: S.approve(S1, note=f"TEST T1 decided {TAG}"))
     frappe.db.commit()
-    check("setup_s1_posted_by_the_branch", lambda: (frappe.db.get_value("PARIS Stocktake", S1, "status") == "Posted", frappe.db.get_value("PARIS Stocktake", S1, "status")))
+    check("setup_s1_posted", lambda: (frappe.db.get_value("PARIS Stocktake", S1, "status") == "Posted", frappe.db.get_value("PARIS Stocktake", S1, "status")))
     # S2: one short and one over (net zero), rejected
     S2 = as_user(U["mgr_b"], lambda: S.open_count(WB, json.dumps([U["mgr_b"]]), note=f"TEST T1 count 2 {TAG}"))["name"]
     for it, q in ((I1, 9), (I2, 11)):
@@ -355,7 +358,7 @@ def _run(undo):
     c1, c2 = cards_of("ST1", S1), cards_of("ST1", S2)
     check("sweep_ran", lambda: (bool(r_sw) and r_sw["results"].get("ST1") in ("cards", "ok"), str(r_sw)[:200]))
     check("st1_one_piece_short_makes_a_card", lambda: (len(c1) == 1 and flt(c1[0].quantity) == 1, str(c1)[:200]))
-    check("st1_decided_by_the_branch_before_the_sweep_still_reaches_the_owner", lambda: (c1 and c1[0].source_status == "Posted" and c1[0].state == "new", ""))
+    check("st1_decided_before_the_sweep_still_reaches_the_owner", lambda: (c1 and c1[0].source_status == "Posted" and c1[0].state == "new", ""))
     check("st1_net_zero_still_makes_a_card", lambda: (len(c2) == 1 and flt(c2[0].quantity) == 2, str(c2)[:200]))
     check("st1_rejected_still_reaches_the_owner", lambda: (c2 and c2[0].source_status == "Rejected", ""))
     check("st1_people_hold_the_counter", lambda: (c1 and U["mgr_a"] in people_of(c1[0].name), ""))
@@ -588,10 +591,15 @@ def _run(undo):
     check("a7_card_unchanged", lambda: (frappe.db.get_value(DT, any_card, "headline") != "forged" and bool(frappe.db.exists(DT, any_card))
                                         and not frappe.db.exists(DT, {"identity": "forged"}), ""))
 
-    # ---------------------------------------------------------------- F3: a round that could not run before 14:00 is recorded as missed
-    past = datetime.datetime.combine(add_days(today, -3), datetime.time(14, 30))
-    check("f3_round_missed_after_14_is_recorded", lambda: (T.morning_round(now=past) is None
-                                                           and frappe.db.get_value("PARIS Team Run", {"run_key": f"morning|{past.date()}"}, "outcome") == "missed", ""))
+    # ---------------------------------------------------------------- F3 (design 2.5, 23 Dec): back at 21:50 the round runs, late; after 22:00 it is missed
+    late_at = datetime.datetime.combine(add_days(today, -4), datetime.time(21, 50))
+    rl = T.morning_round(now=late_at)
+    frappe.db.commit()
+    check("f3_back_at_21_50_the_round_runs_late", lambda: (bool(rl) and rl.get("late") is True
+                                                           and "late" in (frappe.db.get_value("PARIS Team Run", {"run_key": f"morning|{late_at.date()}"}, "notes") or ""), str(rl)[:120]))
+    past = datetime.datetime.combine(add_days(today, -3), datetime.time(22, 10))
+    check("f3_back_at_22_10_the_round_is_recorded_missed", lambda: (T.morning_round(now=past) is None
+                                                                   and frappe.db.get_value("PARIS Team Run", {"run_key": f"morning|{past.date()}"}, "outcome") == "missed", ""))
     frappe.db.commit()
 
     # ---------------------------------------------------------------- run now

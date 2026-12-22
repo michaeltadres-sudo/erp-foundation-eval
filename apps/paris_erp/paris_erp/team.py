@@ -445,7 +445,7 @@ def _due_ids(day, force, managers=None):
 
 
 def _note_missed(day):
-    """A round that could not run before 14:00 (server down) is recorded once as missed: the next message and the screen say so (F3)."""
+    """A round that could not run before 22:00 (server down) is recorded once as missed: the next message and the screen say so (F3)."""
     key = f"morning|{day}"
     if frappe.db.exists(RUN, {"run_key": key}):
         return None
@@ -488,6 +488,10 @@ def morning_round(force=False, managers=None, now=None):
         except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
             frappe.db.rollback(save_point="paris_team_round")
             return None
+        late = (not force) and L.round_late(s, now)
+        if late:
+            with _Writer():
+                frappe.db.set_value(RUN, run, "notes", _j(["late"]), update_modified=False)
         ids = _due_ids(day, force, managers)
         results = run_checks(ids, _ctx("now" if force else "morning", full=True), "now" if force else "morning")
         housekeeping()
@@ -497,7 +501,7 @@ def morning_round(force=False, managers=None, now=None):
             frappe.db.set_value(RUN, run, {"ended": now_datetime(), "outcome": summ, "cards": sum(len(r["cards"]) for r in results.values())},
                                 update_modified=False)
         return {"run": run, "results": {k: {"outcome": v["outcome"], "cards": len(v["cards"]), "complete": v["complete"]} for k, v in results.items()},
-                "summary": summ}
+                "summary": summ, "late": late}
     finally:
         frappe.db.sql("select release_lock(%s)", (LOCK,))
 
@@ -632,6 +636,7 @@ def overview():
     return {"enabled": bool(s["team_enabled"]), "started_on": str(s["team_started_on"]) if s["team_started_on"] else None, "managers": managers,
             "open": len(rows), "summary": L.summary_text(ran, open_cards=len(rows)), "all_clear": L.all_clear(ran, open_cards=len(rows)),
             "missed_today": bool(frappe.db.exists(RUN, {"run_key": f"morning|{clock.today()}", "outcome": "missed"})),
+            "late_today": L.LATE_AR if frappe.db.exists(RUN, {"run_key": f"morning|{clock.today()}", "notes": ["like", "%late%"]}) else None,
             "cards": [_card_out(r) for r in L.rank_cards([dict(r, age=0) for r in rows])][:100]}
 
 

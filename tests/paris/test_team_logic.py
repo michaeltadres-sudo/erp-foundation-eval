@@ -319,8 +319,11 @@ def test_settings_limits(vals, ok):
 def test_round_due():
     s = L.defaults()
     assert not L.round_due(s, dt.datetime(2026, 12, 22, 7, 59))
-    assert L.round_due(s, dt.datetime(2026, 12, 22, 8, 0)) and L.round_due(s, dt.datetime(2026, 12, 22, 13, 59))
-    assert not L.round_due(s, dt.datetime(2026, 12, 22, 14, 0))          # later = missed, said in the next message
+    # design 2.5 changed 23 Dec (Gemini claim 1, D-072 reason: the design moved the limit): a missed round runs on return up to 22:00, marked late
+    assert L.round_due(s, dt.datetime(2026, 12, 22, 8, 0)) and L.round_due(s, dt.datetime(2026, 12, 22, 21, 59))
+    assert not L.round_due(s, dt.datetime(2026, 12, 22, 22, 0))          # later = missed, said in the next message
+    assert not L.round_late(s, dt.datetime(2026, 12, 22, 8, 59)) and L.round_late(s, dt.datetime(2026, 12, 22, 9, 0))
+    assert L.round_late(s, dt.datetime(2026, 12, 22, 21, 50))
 
 
 def test_weekly_and_monthly_days():
