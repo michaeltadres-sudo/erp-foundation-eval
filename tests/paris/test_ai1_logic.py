@@ -206,3 +206,9 @@ def test_scope_of_viewer():
     assert B.scope_of({"chain": True, "branches": set()}, ["A", "B"], one="A") == ["A"]
     with pytest.raises(ValueError):
         B.scope_of({"chain": False, "branches": {"B"}}, ["A", "B"], one="A")
+
+
+def test_assert_safe_name_is_a_whole_word():
+    B.assert_safe({"x": [{"الصنف": "Alice dress"}]}, names=["Ali"])
+    with pytest.raises(ValueError):
+        B.assert_safe({"x": [{"الصنف": "dress for Ali"}]}, names=["Ali"])

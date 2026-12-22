@@ -1026,3 +1026,8 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# AI-1 (D-127 (1), D-126 rules): the AI morning brief added to the F20 summary; the owner alone switches it on (PARIS Settings ai_brief_enabled), logged.
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ai_brief.validate_settings"]
+_cur = doc_events["PARIS Settings"].get("on_update")
+doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ai_brief.on_update_settings"]

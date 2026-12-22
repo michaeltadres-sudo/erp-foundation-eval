@@ -1,0 +1,4 @@
+AI-1 (paris_ai1) local lab run: NOT RUN.
+Copying ai_brief.py, ai_brief_logic.py and the merged hooks.py / morning_summary.py / paris_settings.json into the shared lab containers
+was refused by this session's permission check (22 Dec 2026), so no lab CHECK lines exist. The suite runs in CI on paris-f-ai-brief
+(see docs/AGENT_STATUS.md for the run ids).

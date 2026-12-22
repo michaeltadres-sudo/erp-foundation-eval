@@ -287,10 +287,16 @@ def run(now=None, force_time=False):
             return None
         b = build(today, cfg)
         owner, phone = _owner_phone()
+        text = b["text"][:1000]
+        from paris_erp import ai_brief
+
+        ai = _ai_part(today) if ai_brief.enabled() else None      # AI-1: off by default; switched off, the message is exactly as before
+        if ai and ai["section"]:
+            text = f"{text}\n\n{ai['section']}"
         frappe.flags.paris_morning_summary_writer = True
         try:
             m = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": phone or "(no phone on file)", "customer_name": owner,
-                                "message": b["text"][:1000], "owner_only": 1})
+                                "message": text, "owner_only": 1})
             m.flags.ignore_permissions = m.flags.ignore_mandatory = m.flags.ignore_links = True
             m.flags.ignore_version = True          # no Version row holding the figures
             m.insert()
@@ -298,12 +304,26 @@ def run(now=None, force_time=False):
             frappe.flags.paris_morning_summary_writer = False
         # the log names the row and the numbers chosen, never a figure (the audit log is read by more people than the owner)
         # paris-lab merge: a complete row for the owner's daily exceptions report (review 5 N03: transaction, before, after); chain-wide, no branch
-        audit_log.log(EVENT, WA, m.name, reason=str(today), target_doctype=WA, target_name=m.name,
-                      details={"day": str(today), "used": b["used"], "skipped": b["skipped"], "phone_on_file": bool(phone),
-                               "before": {"queued for the day": "no"}, "after": {"queued for the day": "yes", "numbers": len(b["used"])}})
+        details = {"day": str(today), "used": b["used"], "skipped": b["skipped"], "phone_on_file": bool(phone),
+                   "before": {"queued for the day": "no"}, "after": {"queued for the day": "yes", "numbers": len(b["used"])}}
+        if ai:
+            details["ai_brief"] = ai["reason"]          # the reason only (ok, off, number, unavailable...), never the text
+        audit_log.log(EVENT, WA, m.name, reason=str(today), target_doctype=WA, target_name=m.name, details=details)
         return m.name
     finally:
         frappe.db.sql("select release_lock(%s)", (LOCK,))
+
+
+def _ai_part(today):
+    """AI-1 (D-127 (1)): the owner's AI brief (called only while it is switched on). A fault never stops the summary: no AI part then."""
+    from paris_erp import ai_brief
+
+    try:
+        return ai_brief.owner_brief(today)
+    except Exception as exc:  # noqa: BLE001
+        frappe.local.message_log = []
+        frappe.log_error(title="paris_erp morning summary ai brief", message=type(exc).__name__)
+        return {"mode": "fallback", "reason": "error", "actions": [], "section": ""}
 
 
 def scheduled():

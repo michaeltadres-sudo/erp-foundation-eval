@@ -57,9 +57,13 @@ def test_every_whitelisted_method_is_gated_and_post_only():
 
 def test_key_travels_in_a_header_only_and_no_tool():
     src = _read(PY)
-    assert "key=" not in src.replace("key=key", "").replace("key=None", "")
+    # D-072: the tests-first version searched the whole source for "key=" and "paris_gemini_api_key", which also hit `sorted(key=...)` and the
+    # docstring; the check now reads the string constants (a URL) and still refuses any key in a URL or read outside PAI-2's own reader.
+    strings = [n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    assert not any("key=" in s or "?key" in s for s in strings)          # never a key in a URL
     assert '"tools"' not in src and "functionDeclarations" not in src
-    assert "paris_gemini_api_key" not in src or "frappe.conf" in src
+    assert "ask_ai._config()" in src                                      # the key is read by PAI-2's own reader only
+    assert not any("paris_gemini_api_key" in s and len(s) < 60 for s in strings)
 
 
 def test_brief_is_read_only_except_the_log():

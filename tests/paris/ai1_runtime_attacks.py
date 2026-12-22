@@ -146,31 +146,43 @@ def counts():
 
 
 # ---------------------------------------------------------------- independent reads (not the module's own functions)
-def ind_invoices(profile, day):
-    return frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": day, "pos_profile": profile},
-                          fields=["name", "is_return", "grand_total", "rounded_total", "discount_amount", "change_amount"])
+# D-072: the tests-first version read the run's own POS profile only; other suites sell and close shifts in the same TEST warehouses on the same
+# day, and the brief is per branch (warehouse), so the independent reads now cover every POS profile of the warehouse (enabled ones for sales and
+# returns, as F20 and the daily report count them; all of them for the drawers). The cashier check still reads this run's own profile.
+def ind_profiles(warehouse, enabled_only=True):
+    f = {"warehouse": warehouse}
+    if enabled_only:
+        f["disabled"] = 0
+    return frappe.get_all("POS Profile", filters=f, pluck="name")
 
 
-def ind_sales(profile, day):
+def ind_invoices(profiles, day):
+    if not profiles:
+        return []
+    return frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles]},
+                          fields=["name", "is_return", "grand_total", "rounded_total"], limit_page_length=0)
+
+
+def ind_sales(warehouse, day):
     tot = 0.0
-    for i in ind_invoices(profile, day):
+    for i in ind_invoices(ind_profiles(warehouse), day):
         amt = flt(i.rounded_total) or flt(i.grand_total)
         tot += -abs(amt) if i.is_return else amt
     return round(tot)
 
 
-def ind_drawer(profile, day):
-    heads = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": day, "pos_profile": profile}, pluck="name")
+def ind_drawer(profiles, day):
+    heads = [h.name for h in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles or [""]]},
+                                            fields=["name", "status"]) if (h.status or "") != "Failed"]
     if not heads:
         return 0.0
     rows = frappe.get_all("POS Closing Entry Detail", filters={"parent": ["in", heads], "parenttype": "POS Closing Entry"},
-                          fields=["closing_amount", "expected_amount"])
+                          fields=["closing_amount", "expected_amount"], limit_page_length=0)
     return round(sum(flt(r.closing_amount) - flt(r.expected_amount) for r in rows), 2)
 
 
-def ind_returns(profile, day):
-    rows = [i for i in ind_invoices(profile, day) if i.is_return]
-    return len(rows)
+def ind_returns(warehouse, day):
+    return len([i for i in ind_invoices(ind_profiles(warehouse), day) if i.is_return])
 
 
 def run():
@@ -200,17 +212,17 @@ def run():
          "plain": make_user("plain", []), "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
     cashier_full = frappe.db.get_value("User", U["cashier"], "full_name")
     PA = make_profile("A", wa, [U["cashier"], U["mgr_a"]], cust)
-    PB = make_profile("B", wb, [U["mgr_a"]], cust)
+    make_profile("B", wb, [U["mgr_a"]], cust)
     I1 = make_item("A", 100, wa, 5, 40)
     I2 = make_item("B", 100, wa, 1, 40)           # one piece: sold below, then out of stock (about to run out)
     had_type = frappe.db.get_single_value("POS Settings", "invoice_type")
     if had_type and had_type != "Sales Invoice":
         frappe.db.set_single_value("POS Settings", "invoice_type", "Sales Invoice")
     frappe.db.commit()
-    SHORT = 7
+    SHORT = 777                                   # large, so this cashier stays among the brief's top cash differences in a busy CI site
     try:
         op = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": TODAY, "company": COMPANY,
-                             "pos_profile": PA, "user": U["cashier"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}]})
+                             "pos_profile": PA, "user": U["cashier"], "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 1000}]})
         op.insert(ignore_permissions=True)
         op.submit()
         frappe.db.commit()
@@ -220,7 +232,7 @@ def run():
         inv = as_user(U["cashier"], lambda: POS.submit_invoice(json.dumps(payload)))["invoice"]
         frappe.db.commit()
         total = flt(frappe.db.get_value("Sales Invoice", inv, "rounded_total")) or flt(frappe.db.get_value("Sales Invoice", inv, "grand_total"))
-        as_user(U["cashier"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": flt(500 + total - SHORT, 2)})))
+        as_user(U["cashier"], lambda: POS.close_shift(PA, counted=json.dumps({"Cash": flt(1000 + total - SHORT, 2)})))
         frappe.db.commit()
         _out("setup_sale_and_short_close_in_branch_a", True)
     except Exception as e:  # noqa: BLE001
@@ -316,15 +328,15 @@ def run():
         # ---------------------------------------------------------------- the facts against independent reads ("yesterday" = today, seen from tomorrow)
         raw = AB.collect([wa, wb], TOMORROW)
         ra = [r for r in raw["branches"] if r["branch"] == wa]
-        check("facts_sales_branch_a_match_independent_read", lambda: (bool(ra) and round(ra[0]["sales"]) == ind_sales(PA, TODAY),
-                                                                     f"{ra and ra[0]['sales']} vs {ind_sales(PA, TODAY)}"))
-        check("facts_sales_last_week_match_independent_read", lambda: (bool(ra) and round(ra[0]["last_week"]) == ind_sales(PA, add_days(TODAY, -7)), ""))
-        check("facts_drawer_difference_matches_independent_read", lambda: (bool(ra) and round(ra[0]["drawer_diff"], 2) == ind_drawer(PA, TODAY)
-                                                                          and ind_drawer(PA, TODAY) <= -SHORT + 0.01,
-                                                                          f"{ra and ra[0]['drawer_diff']} vs {ind_drawer(PA, TODAY)}"))
-        check("facts_returns_match_independent_read", lambda: (bool(ra) and ra[0]["returns_count"] == ind_returns(PA, TODAY), ""))
-        check("facts_cashier_difference_by_user", lambda: (any(c["user"] == U["cashier"] and round(c["diff"], 2) == ind_drawer(PA, TODAY) for c in raw["cashiers"]),
-                                                          str([(c["branch"] == wa, c["diff"]) for c in raw["cashiers"]][:3])))
+        check("facts_sales_branch_a_match_independent_read", lambda: (bool(ra) and round(ra[0]["sales"]) == ind_sales(wa, TODAY) and ind_sales(wa, TODAY) >= 200,
+                                                                     f"{ra and ra[0]['sales']} vs {ind_sales(wa, TODAY)}"))
+        check("facts_sales_last_week_match_independent_read", lambda: (bool(ra) and round(ra[0]["last_week"]) == ind_sales(wa, add_days(TODAY, -7)), ""))
+        check("facts_drawer_difference_matches_independent_read", lambda: (bool(ra) and round(ra[0]["drawer_diff"], 2) == ind_drawer(ind_profiles(wa, False), TODAY),
+                                                                          f"{ra and ra[0]['drawer_diff']} vs {ind_drawer(ind_profiles(wa, False), TODAY)}"))
+        check("facts_returns_match_independent_read", lambda: (bool(ra) and ra[0]["returns_count"] == ind_returns(wa, TODAY), ""))
+        check("facts_cashier_difference_is_the_short_close", lambda: (any(c["user"] == U["cashier"] and round(c["diff"], 2) == ind_drawer([PA], TODAY)
+                                                                          and abs(c["diff"] + SHORT) < 0.01 for c in raw["cashiers"]),
+                                                                     str([(c["branch"] == wa, c["diff"]) for c in raw["cashiers"]][:3])))
         check("facts_runout_holds_the_sold_out_item", lambda: (any(r["item_code"] == I2 and r["branch"] == wa for r in BL.runout(raw["runout"] or [])),
                                                               "F22 not installed" if raw["runout"] is None else ""))
         facts, pseud = AB.facts_for([wa, wb], TOMORROW)
@@ -356,14 +368,17 @@ def run():
         conf["paris_gemini_api_key"] = KEY
 
         # ---------------------------------------------------------------- a good answer: at most 3 actions, the cashier's name put back
-        P = pseud.get(U["cashier"], "كاشير-؟")
+        # D-072: the pseudonym is read from the OWNER's facts (every branch): the letters depend on the people in the brief's own scope
+        from paris_erp import ask as A
+        _of, opseud = AB.facts_for(A.all_branches(), TOMORROW)
+        P = opseud.get(U["cashier"], "كاشير-؟")
         reply.update({"text": f"- راجع درج {P} في {la}\n- اطلب الأصناف اللي قربت تخلص\n- ركز على {lb}\n- رابعة زيادة\n- خامسة زيادة", "status": 200,
                       "raise": None})
         c0 = counts()
         a0 = frappe.db.count("PARIS Audit Log", {"event": "ai_brief"})
         r_ok = AB.brief(OWNER, TOMORROW)
         sent = calls[-1] if calls else {"url": "", "body": "", "key": None, "timeout": None}
-        check("model_answer_used", lambda: (r_ok["mode"] == "ai" and r_ok["reason"] == "ok", f"{r_ok['mode']} {r_ok['reason']}"))
+        check("model_answer_used", lambda: (r_ok["mode"] == "ai" and r_ok["reason"] == "ok", f"{r_ok['mode']} {r_ok['reason']} calls={len(calls)}"))
         check("at_most_three_actions", lambda: (len(r_ok["actions"]) == 3 and "رابعة" not in r_ok["section"] and "خامسة" not in r_ok["section"],
                                                 str(len(r_ok["actions"]))))
         check("cashier_name_put_back_after_check", lambda: (cashier_full in r_ok["section"] and P not in r_ok["section"], ""))
@@ -426,7 +441,8 @@ def run():
         check("empty_answer_fallback", lambda: (r_e["mode"] == "fallback", r_e["reason"]))
 
         # ---------------------------------------------------------------- queued with the AI part: Pending, owner only, never sent
-        reply["text"] = f"- راجع درج {P}\n- اطلب الأصناف اللي قربت تخلص"
+        # D-072: a far day has no facts of this run, so the queued reply names no cashier (the name put back is proven on brief() above)
+        reply["text"] = "- اطلب الأصناف اللي قربت تخلص\n- راجع الأدراج"
         day3 = add_days(day, 2)
         old3 = MS.build(day3, MS.settings())["text"][:1000]
         n_on = MS.run(now=at(day3, 23, 50), force_time=True)
@@ -434,7 +450,7 @@ def run():
         row = frappe.db.get_value(WA, n_on, ["status", "owner_only", "message"], as_dict=True) if n_on else frappe._dict()
         check("queued_with_ai_part_pending_owner_only", lambda: (bool(n_on) and row.status == "Pending" and row.owner_only == 1
                                                                  and (row.message or "").startswith(old3) and "اطلب الأصناف" in (row.message or ""), ""))
-        check("queued_ai_part_holds_the_name_not_the_pseudonym", lambda: (cashier_full in (row.message or "") and P not in (row.message or ""), ""))
+        check("queued_ai_part_holds_no_pseudonym_or_key", lambda: ("كاشير-" not in (row.message or "") and KEY not in (row.message or ""), ""))
         check("second_run_same_day_queues_nothing", lambda: (MS.run(now=at(day3, 23, 55), force_time=True) is None, ""))
         mine = [n for n in (n_off, n_inv, n_on) if n]
         check("nothing_sent_only_queued", lambda: (all(frappe.db.get_value(WA, n, "status") == "Pending" for n in mine) and len(mine) == 3, str(len(mine))))

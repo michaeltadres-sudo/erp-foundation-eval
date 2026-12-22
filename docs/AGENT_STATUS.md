@@ -1,3 +1,25 @@
+# AI-1 (branch paris-f-ai-brief, from paris-integ 91103ab) — AI morning brief on top of F20 (D-127 (1), D-126 rules, D-136) — see docs/features/AI1.md
+
+Done
+- Tests first (commit "AI-1 tests first", bfd1319): `tests/paris/test_ai1_logic.py` (pure, 18, now 19), `tests/paris/test_ai1_static.py` (7),
+  `tests/paris/ai1_runtime_attacks.py` (suite paris_ai1, about 63 checks; the model is a recorder, no key exists, nothing leaves the machine).
+  paris-features run 51066688155 on that commit: unit job red (module missing), as expected. After that commit, with a "# D-072:" reason
+  each: one static check reads string constants instead of the whole source (it also hit `sorted(key=...)` and the docstring); the runtime
+  independent reads cover every POS profile of the warehouse (other suites sell in the same TEST branches the same day); the pseudonym is read
+  from the owner's own scope; the far-day queued check names no cashier. One pure test was added (whole-word name check). No older test changed.
+- Code: `ai_brief_logic.py` (pure: facts, pseudonyms, safety check, request, at most 3 actions, numbers check = PAI-2's validator, names put
+  back), `ai_brief.py` (switch owner-only + logged, deterministic facts from F20 / daily report / POS closings / F22 / F15, scope by the
+  receiving person, log, fallback, `my_brief` POST gated like Ask PARIS), PARIS Settings `ai_brief_enabled` (default 0, permlevel 1),
+  `morning_summary.run` appends the section to the owner's queued message only when switched on (off = the old message and audit row).
+- Pure suite: all test_*.py passed locally; ruff clean on the changed files.
+
+Left / not tested
+- NOT run in the local lab: copying the changed files into the shared lab containers was refused by this session's permission check, so
+  docs/lab/ai1_checks.txt holds no lab run. The runtime suite runs in CI (paris-features / paris-erp / paris-audit dispatched on the branch).
+- No real Gemini call was made (no key, by the rules); the real model's Arabic quality and how often it invents numbers are unknown.
+- No page for the brief; the branch manager's brief is on request only (no WhatsApp for him).
+- Independent review by Claude.
+
 # EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
 
 Done
