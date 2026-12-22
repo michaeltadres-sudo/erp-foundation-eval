@@ -246,7 +246,9 @@ def _run(A2, OW, conf):
         made = []
         for _i in range(n):
             si = frappe.get_doc({"doctype": "Sales Invoice", "customer": cust, "company": COMPANY, "posting_date": str(today), "due_date": str(today),
-                                 "pos_profile": P1, "selling_price_list": "TEST RETAIL", "items": [{"item_code": item, "qty": 1, "rate": 100, "price_list_rate": 100}]})
+                                 "pos_profile": P1, "selling_price_list": "TEST RETAIL", "items": [{"item_code": item, "qty": 1, "rate": 100, "price_list_rate": 100}],
+                                 # pos_guard: a POS sale made outside the cashier screen is a logged exception and needs its reason (CI 51156703307)
+                                 "paris_exception_reason": f"TEST AI2 fake sale for the cashier pattern watch run {TAG}"})
             si.insert(ignore_permissions=True)
             si.submit()
             made.append(si.name)
