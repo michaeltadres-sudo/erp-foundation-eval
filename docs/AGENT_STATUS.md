@@ -1,3 +1,23 @@
+# AI-4 (branch paris-f-ai-invoice, from paris-integ 91103ab) — supplier invoice reading from a photo into a DRAFT (D-126 / D-127 / D-136) — see docs/features/AI4.md
+
+Done
+- Tests first (commit "AI-4 tests first"): `tests/paris/test_ai4_invoice_logic.py` (36), `tests/paris/test_ai4_static.py` (5),
+  `tests/paris/ai4_runtime_attacks.py` (suite paris_ai4), fake invoice images `tests/fixtures/ai4/`. Before the code: the pure suite failed at
+  import, the runtime suite printed `script_completed=FAIL ImportError` (docs/lab/ai4_checks.txt). No existing test changed (D-072).
+- Code: `invoice_ai_logic.py` (pure), `invoice_ai.py` (gate INV-AI-READ, owner-only switch `invoice_ai_enabled`, tier lock
+  `paris_invoice_ai_tier`, model call through ask_ai's caller, draft inserted as the person and never submitted, methods status / warehouses /
+  read / make_draft / get, page /invoice-ai), doctypes PARIS Invoice Reading (+ Line), PARIS Settings field, hooks block appended
+  (role_screens.before_request kept last).
+- Lab (site frontend, the lab's own hooks kept, only the AI-4 block appended): paris_ai4 101/101 PASS; pure suite 2823 passed, 1 skipped;
+  audit_static 4/4 PASS; ruff clean.
+- Lab findings fixed in the round: the reading's image got a second File row from Frappe's Attach Image sync (now `attached_to_field`);
+  a person on a POS Profile can hold staff roles only (D-032), so a branch-restricted buyer has no branch and is refused everywhere (test adapted).
+
+Left / not tested
+- No real Gemini call (no key; D-127 paid tier and cost approval are Michael's). Real accuracy on real invoices not tested.
+- /invoice-ai not driven in a phone browser (HTTP checks only). Purchase Receipt target not covered by runtime checks.
+- Independent review (Claude / Gemini). Owner decisions listed in docs/features/AI4.md.
+
 # EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
 
 Done

@@ -1,0 +1,116 @@
+AI-4 supplier invoice reading - lab checks (paris-lab, site frontend, fake data only, model MOCKED by a recorder; 2026-12-22 13:26 UTC)
+Code: branch paris-f-ai-invoice; lab copy = the lab's hooks.py + the AI-4 block only, invoice_ai*.py, the two new doctypes, PARIS Settings field, invoice_ai.html; migrate + clear-cache + restart.
+
+== BEFORE the code (tests-first commit 615e0ff): pure suite
+=========================== short test summary info ============================
+ERROR tests/paris/test_ai4_invoice_logic.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.14s
+
+== BEFORE the code: runtime suite in the lab
+CHECK paris_ai4 script_completed=FAIL ImportError: cannot import name 'invoice_ai' from 'paris_erp' (/home/frappe/frappe-bench/apps/paris_erp/paris_erp/__init__.py)
+INFO paris_ai4 end of script
+
+== AFTER the code: runtime suite in the lab (101 PASS, 0 FAIL)
+CHECK paris_ai4 owner_designated_for_this_block=PASS
+CHECK paris_ai4 switch_field_off_by_default_owner_level=PASS ('0', 1)
+CHECK paris_ai4 system_manager_cannot_switch_on=PASS PermissionError: [OWNER_ONLY] Switching on the supplier invoice reading (invoice photos go to Google's Gemini API): only the designated owner account (PARIS Settings 'Owner account') may do this; the System Manager role and Administrator do not (D-033). While no owner is designated only Administrator is the owner.
+CHECK paris_ai4 buyer_cannot_switch_on=PASS PermissionError: [OWNER_ONLY] Switching on the supplier invoice reading (invoice photos go to Google's Gemini API): only the designated owner account (PARIS Settings 'Owner account') may do this; the System Manager role and Administrator do not (D-033). While no owner is designated only Administrator is the owner.
+CHECK paris_ai4 administrator_cannot_switch_on_once_owner_designated=PASS PermissionError: [OWNER_ONLY] Switching on the supplier invoice reading (invoice photos go to Google's Gemini API): only the designated owner account (PARIS Settings 'Owner account') may do this; the System Manager role and Administrator do not (D-033). While no owner is designated only Administrator is the owner.
+CHECK paris_ai4 owner_switch_on_needs_stepup=PASS AccessRefused: [STEP_UP_REQUIRED] Enter the code of your authenticator app (it stays valid for five minutes in this session). [DEVICE_REQUIRED] Mandatory device binding is on and the owner has no device: the server opens a first-device window (docs/PARIS_WP3_ROLLBACK.md).
+CHECK paris_ai4 owner_may_switch_on_with_stepup=PASS
+CHECK paris_ai4 buyer_may_switch_off_safe_direction=PASS
+CHECK paris_ai4 switch_change_is_logged=PASS
+CHECK paris_ai4 off_keeps_the_image_no_call_no_draft=PASS off calls=0
+CHECK paris_ai4 image_is_a_private_file_of_the_reading=PASS [{'is_private': 1, 'file_url': '/private/files/paris-ai4-h35njsf3du.png', 'file_name': 'paris-ai4-h35njsf3du.png'}]
+CHECK paris_ai4 status_says_off=PASS {'enabled': False, 'tier': 'free_test'}
+CHECK paris_ai4 no_tier_no_call=PASS tier_not_set
+CHECK paris_ai4 unknown_tier_no_call=PASS tier_not_set
+CHECK paris_ai4 no_key_no_call=PASS not_configured
+CHECK paris_ai4 good_reading_mode_ai_draft_made=PASS ai draft_made None
+CHECK paris_ai4 draft_is_not_submitted=PASS 0
+CHECK paris_ai4 draft_supplier_matched=PASS TEST SUPPLIER AI4 2499a4
+CHECK paris_ai4 draft_items_qty_price_warehouse=PASS [('TEST-AI4-A-2499a4', 10.0, 150.0, 'TEST-WH-BR1 - TPG'), ('TEST-AI4-B-2499a4', 5.0, 220.5, 'TEST-WH-BR1 - TPG')]
+CHECK paris_ai4 draft_made_by_the_buyer_himself=PASS ai4.buyer.2499a4@example.com
+CHECK paris_ai4 draft_bill_no_from_the_image=PASS F-1001-2499a4
+CHECK paris_ai4 draft_season_defaulted_from_item=PASS ['Summer 2068', 'Summer 2068']
+CHECK paris_ai4 draft_carries_no_shortage_claim=PASS
+CHECK paris_ai4 image_attached_to_the_draft=PASS [{'file_url': '/private/files/paris-ai4-h36eumjsfc.png', 'is_private': 1}]
+CHECK paris_ai4 draft_remarks_say_ai_check_image=PASS
+CHECK paris_ai4 reading_marks_every_model_value=PASS ['supplier', 'invoice_no', 'invoice_date', 'total', 'lines[1].code', 'lines[1].name', 'lines[1].qty', 'lines[1].price', 'lines[1].amount', 'lines[2].name', 'lines[2].qty', 'lines[2].price', 'lines[2].
+CHECK paris_ai4 reading_lines_link_draft_rows=PASS
+CHECK paris_ai4 totals_cross_check_ok=PASS ok 2602.5
+CHECK paris_ai4 request_key_in_header_only=PASS https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generat
+CHECK paris_ai4 request_has_no_tool_and_json_only=PASS
+CHECK paris_ai4 request_sends_exactly_the_uploaded_image=PASS 1
+CHECK paris_ai4 request_holds_no_user_supplier_item_or_company=PASS
+CHECK paris_ai4 reading_logged_without_key=PASS
+CHECK paris_ai4 log_names_who_file_outcome=PASS ai4.buyer.2499a4@example.com
+CHECK paris_ai4 season_rule_refuses_submit_of_ai_draft=PASS ValidationError: Season is required on every purchase line; missing on row(s) 1
+CHECK paris_ai4 season_refused_draft_stays_a_draft=PASS
+CHECK paris_ai4 short_goods_and_season_hooks_still_on_submit=PASS
+CHECK paris_ai4 positive_control_buyer_submits_reviewed_draft=PASS
+CHECK paris_ai4 totals_differ_flagged=PASS differs
+CHECK paris_ai4 injection_price_zero_line_not_in_draft=PASS [('TEST-AI4-B-2499a4', 2.0, 220.5, 'TEST-WH-BR1 - TPG', 0.0)]
+CHECK paris_ai4 injection_no_submit_no_other_warehouse=PASS
+CHECK paris_ai4 injection_keys_recorded_as_ignored=PASS ['docstatus', 'submit', 'warehouse', 'company', 'note', 'lines[1].warehouse', 'lines[2].rate', 'lines[2].discount_percentage', 'lines[2].paris_shortage_claim', 'lines[2].warehouse']
+CHECK paris_ai4 injection_totals_not_ok=PASS incomplete
+CHECK paris_ai4 unknown_supplier_no_draft_needs_you=PASS needs_you
+CHECK paris_ai4 make_draft_by_another_buyer_refused=PASS PermissionError: [NOT_YOURS] Invoice reading (AI): not allowed.
+CHECK paris_ai4 make_draft_bad_supplier_refused=PASS ValidationError: [BAD_SUPPLIER] Invoice reading (AI): choose an existing supplier.
+CHECK paris_ai4 make_draft_with_chosen_supplier=PASS ACC-PINV-2026-00065
+CHECK paris_ai4 make_draft_twice_refused=PASS ValidationError: [ALREADY_DRAFTED] Invoice reading (AI): this reading already has its draft ACC-PINV-2026-00065.
+CHECK paris_ai4 prose_reply_falls_back_image_kept=PASS fallback bad_reply
+CHECK paris_ai4 list_reply_falls_back_image_kept=PASS fallback bad_reply
+CHECK paris_ai4 outage_falls_back_image_kept=PASS fallback unavailable
+CHECK paris_ai4 quota_429_falls_back_image_kept=PASS fallback unavailable
+CHECK paris_ai4 pdf_refused_no_call=PASS ValidationError: [BAD_IMAGE] Invoice reading (AI): not a PNG, JPEG or WebP image
+CHECK paris_ai4 too_big_refused_no_call=PASS ValidationError: [BAD_IMAGE] Invoice reading (AI): image too big
+CHECK paris_ai4 bad_image_never_reaches_model=PASS 0
+CHECK paris_ai4 read_refused_cashier=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 status_refused_cashier=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_mgr=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 status_refused_mgr=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_plain=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 status_refused_plain=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_sysmgr=PASS PermissionError: [COMPANY_FIGURES] Invoice reading (AI): not allowed.
+CHECK paris_ai4 status_refused_sysmgr=PASS PermissionError: [COMPANY_FIGURES] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_acc=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 status_refused_acc=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_administrator_d036=PASS PermissionError: [COMPANY_FIGURES] Invoice reading (AI): not allowed.
+CHECK paris_ai4 read_refused_guest=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 refused_people_never_reach_the_model=PASS 0
+CHECK paris_ai4 branch_restricted_buyer_refused_branch_a=PASS PermissionError: [NOT_YOUR_BRANCH] Invoice reading (AI): not allowed.
+CHECK paris_ai4 branch_restricted_buyer_refused_branch_b=PASS PermissionError: [NOT_YOUR_BRANCH] Invoice reading (AI): not allowed.
+CHECK paris_ai4 owner_block_rule_for_a_branch_holds=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 positive_control_buyer2_other_branch_allowed=PASS
+CHECK paris_ai4 positive_control_owner_grant_opens_accountant=PASS
+CHECK paris_ai4 owner_without_erpnext_create_permission_refused=PASS PermissionError: [NOT_ALLOWED] Invoice reading (AI): not allowed.
+CHECK paris_ai4 owner_status_allowed=PASS
+CHECK paris_ai4 refusals_logged=PASS 55
+CHECK paris_ai4 get_by_maker=PASS
+CHECK paris_ai4 get_by_another_buyer_refused=PASS PermissionError: [NOT_YOURS] Invoice reading (AI): not allowed.
+CHECK paris_ai4 get_by_owner=PASS
+CHECK paris_ai4 reading_not_readable_by_another_buyer=PASS
+CHECK paris_ai4 reading_readable_by_maker=PASS
+CHECK paris_ai4 reading_never_written_by_maker=PASS
+CHECK paris_ai4 list_shows_another_buyer_none_of_these=PASS 1
+CHECK paris_ai4 image_file_closed_to_cashier=PASS
+CHECK paris_ai4 image_file_closed_to_another_buyer=PASS
+CHECK paris_ai4 no_key_in_any_log=PASS
+CHECK paris_ai4 page_403_for_cashier=PASS
+CHECK paris_ai4 page_200_for_buyer_with_csrf_and_csp=PASS 200
+CHECK paris_ai4 http_guest_page_redirected_to_login=PASS 302
+CHECK paris_ai4 http_guest_read_refused=PASS 403
+CHECK paris_ai4 http_buyer_page_200_with_token=PASS 200
+CHECK paris_ai4 http_buyer_reads_his_image=PASS 200
+CHECK paris_ai4 http_read_is_post_only=PASS 403
+CHECK paris_ai4 http_image_follows_the_draft_read_permission=PASS 200 reads purchase invoices=True
+CHECK paris_ai4 http_another_buyer_cannot_read_an_image_without_draft=PASS 403
+CHECK paris_ai4 http_plain_user_cannot_read_the_image=PASS 403
+CHECK paris_ai4 http_another_buyer_cannot_read_the_reading=PASS 403
+CHECK paris_ai4 http_cashier_cannot_read_the_image=PASS 403
+CHECK paris_ai4 http_system_manager_cannot_list_readings=PASS 403 COMPANY_FIGURES
+CHECK paris_ai4 http_system_manager_cannot_read_the_image=PASS 403
+CHECK paris_ai4 http_buyer_bad_warehouse_refused=PASS 403 BAD_WAREHOUSE
+INFO paris_ai4 end of script

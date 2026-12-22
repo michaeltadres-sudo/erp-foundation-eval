@@ -180,9 +180,9 @@ def run():
                            "territory": base.territory}).insert(ignore_permissions=True).name
     U = {"buyer": make_user("buyer", ["Purchase Manager", "Accounts User"]), "buyer2": make_user("buyer2", ["Purchase Manager", "Accounts User"]),
          "acc": make_user("acc", ["Accounts User"]), "buyer_a": make_user("buyera", ["Purchase User"]),
-         "cashier": make_user("cash", ["PARIS Cashier", "Accounts User"]), "mgr": make_user("mgr", ["PARIS Branch Manager", "Purchase Manager"]),
+         "cashier": make_user("cash", ["PARIS Cashier"]), "mgr": make_user("mgr", ["PARIS Branch Manager"]),
          "plain": make_user("plain", []), "sysmgr": make_user("sys", ["System Manager"]), "owner_t": make_user("ownr", ["System Manager"])}
-    make_profile("A", wa, [U["cashier"], U["mgr"], U["buyer_a"]], cust)
+    make_profile("A", wa, [U["cashier"], U["mgr"]], cust)       # a person on a sales screen holds staff roles only (D-032)
     frappe.db.commit()
 
     had_owner = OW.owner_account()
@@ -279,7 +279,7 @@ def run():
         conf["paris_gemini_api_key"], conf["paris_gemini_model"], conf["paris_invoice_ai_tier"] = KEY, "gemini-2.5-flash", "free_test"
         switch(False)
         calls.clear()
-        r_off = do_read(U["buyer"])
+        r_off = do_read(U["buyer"], img=png_b64(["TEST AI4 reading while the switch is off", TAG]))      # its own bytes (Frappe shares one file per content)
         frappe.db.commit()
         check("off_keeps_the_image_no_call_no_draft", lambda: (r_off["mode"] == "fallback" and r_off["reason"] == "off" and not calls and not r_off["draft"]
                                                               and bool(r_off["image_url"]) and r_off["state"] == "needs_you", f"{r_off['reason']} calls={len(calls)}"))
@@ -426,15 +426,21 @@ def run():
         check("read_refused_administrator_d036", lambda: refused(lambda: do_read("Administrator")))
         check("read_refused_guest", lambda: refused(lambda: do_read("Guest")))
         check("refused_people_never_reach_the_model", lambda: (not calls, str(len(calls))))
-        check("branch_buyer_other_branch_refused", lambda: refused(lambda: do_read(U["buyer_a"], warehouse=wb), "NOT_YOUR_BRANCH"))
-        # control: in his own branch the branch check passes; ERPNext's own rule (Purchase User does not create a Purchase Invoice) refuses next
-        check("branch_buyer_own_branch_passes_branch_check", lambda: refused(lambda: do_read(U["buyer_a"], warehouse=wa), "NOT_ALLOWED"))
+        # a buyer who is not chain-wide (no Accounts / System role) is branch-restricted; he cannot be on a sales screen (D-032), so he has no
+        # branch at all: refused for every warehouse (the chain-wide buyers above are the positive control)
+        check("branch_restricted_buyer_refused_branch_a", lambda: refused(lambda: do_read(U["buyer_a"], warehouse=wa), "NOT_YOUR_BRANCH"))
+        check("branch_restricted_buyer_refused_branch_b", lambda: refused(lambda: do_read(U["buyer_a"], warehouse=wb), "NOT_YOUR_BRANCH"))
         rules.append(rule(OWNER, U["buyer2"], "Block", wb))
         check("owner_block_rule_for_a_branch_holds", lambda: refused(lambda: do_read(U["buyer2"], warehouse=wb), "NOT_ALLOWED"))
         check("positive_control_buyer2_other_branch_allowed", lambda: (do_read(U["buyer2"], warehouse=wa)["reading"] is not None, ""))
         rules.append(rule(OWNER, U["acc"], "Grant"))
         check("positive_control_owner_grant_opens_accountant", lambda: (do_read(U["acc"])["mode"] == "ai", ""))
-        check("owner_reads_too", lambda: (do_read(OWNER)["mode"] == "ai", ""))
+        # the draft is inserted AS the person: an owner account without ERPNext's own create permission gets no reading (NOT_ALLOWED), like anyone
+        if frappe.has_permission("Purchase Invoice", "create", user=OWNER):
+            check("owner_reads_too", lambda: (do_read(OWNER)["mode"] == "ai", ""))
+        else:
+            check("owner_without_erpnext_create_permission_refused", lambda: refused(lambda: do_read(OWNER), "NOT_ALLOWED"))
+            check("owner_status_allowed", lambda: ("enabled" in as_user(OWNER, IA.status), ""))
         n_ref = frappe.db.count("PARIS Audit Log", {"event": "access_refused", "rule": "INV-AI-READ"})
         check("refusals_logged", lambda: (n_ref >= 10, str(n_ref)))
         frappe.db.commit()
@@ -458,7 +464,7 @@ def run():
                                                                           and "script-src 'nonce-" in p.headers.get("Content-Security-Policy", ""), p.status_code))(
                                                                               as_user(U["buyer"], lambda: IA.InvoiceAiPage("invoice-ai").render())))
         frappe.db.commit()
-        http_checks(r["reading"], r["image_url"], U)
+        http_checks(r["reading"], r["image_url"], r_off["image_url"], U)
     finally:
         IA._post = real_post
         for k, v in had_conf.items():
@@ -479,7 +485,7 @@ def run():
         frappe.db.commit()
 
 
-def http_checks(reading, image_url, U):
+def http_checks(reading, image_url, no_draft_url, U):
     try:
         import requests
     except ImportError:
@@ -518,9 +524,16 @@ def http_checks(reading, image_url, U):
     check("http_buyer_reads_his_image", lambda: (rimg.status_code == 200 and rimg.content[:4] == b"\x89PNG", str(rimg.status_code)))
     rg = sb.get(url + "/api/method/paris_erp.invoice_ai.read", params={"image": "x"}, timeout=30)
     check("http_read_is_post_only", lambda: (rg.status_code >= 400, brief(rg)))
+    # the image is attached to the draft too ("the draft carries the image"): whoever may read that Purchase Invoice may read its image, nobody else
     s2 = login(U["buyer2"])
     r2 = s2.get(url + image_url, timeout=30)
-    check("http_another_buyer_cannot_read_the_image", lambda: (r2.status_code in (403, 404) and r2.content[:4] != b"\x89PNG", str(r2.status_code)))
+    pi_read = bool(frappe.has_permission("Purchase Invoice", "read", user=U["buyer2"]))
+    check("http_image_follows_the_draft_read_permission", lambda: ((r2.status_code == 200) == pi_read, f"{r2.status_code} reads purchase invoices={pi_read}"))
+    r2b = s2.get(url + no_draft_url, timeout=30)
+    check("http_another_buyer_cannot_read_an_image_without_draft", lambda: (r2b.status_code in (403, 404) and r2b.content[:4] != b"\x89PNG", str(r2b.status_code)))
+    sp = login(U["plain"])
+    rp = sp.get(url + image_url, timeout=30)
+    check("http_plain_user_cannot_read_the_image", lambda: (rp.status_code in (403, 404) and rp.content[:4] != b"\x89PNG", str(rp.status_code)))
     r3 = s2.get(url + "/api/resource/PARIS Invoice Reading/" + reading, timeout=30)
     check("http_another_buyer_cannot_read_the_reading", lambda: (r3.status_code in (403, 404), str(r3.status_code)))
     sc = login(U["cashier"])

@@ -418,7 +418,7 @@ def read(image=None, warehouse=None, target=None):
     reading.flags.ignore_permissions = True
     reading.insert()
     f = frappe.get_doc({"doctype": "File", "file_name": f"{FILE_PREFIX}{reading.name}.{EXT[mime]}", "is_private": 1, "content": data,
-                        "attached_to_doctype": DT, "attached_to_name": reading.name})
+                        "attached_to_doctype": DT, "attached_to_name": reading.name, "attached_to_field": "image"})
     f.flags.paris_ai4 = True
     f.insert(ignore_permissions=True)
     reading.image = f.file_url
