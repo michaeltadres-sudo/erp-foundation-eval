@@ -64,7 +64,8 @@ def test_facts_hold_no_name_and_text_values():
 def test_validator_numbers_and_accusation():
     found = L.leads([r("a", "W1", returns=8), r("b", "W1", returns=1), r("c", "W1", returns=2)])
     f = L.build_facts(found, L.pseudonyms(["a", "b", "c"]), {"W1": "باريس"}, 28)
-    assert L.check(["- كاشير-أ: المرتجعات 8 ومتوسط الباقيين 1.5، راجع فواتير المرتجع"], f) == (True, [])
+    # D-072 reason: the others' average is now per 100 invoices (3.8, Gemini R30 claim 4), no longer the raw 1.5
+    assert L.check(["- كاشير-أ: المرتجعات 8 يعني 20 لكل مية فاتورة ومتوسط الباقيين 3.8، راجع فواتير المرتجع"], f) == (True, [])
     assert L.check(["- كاشير-أ: المرتجعات 9"], f) == (False, ["9"])
     ok, bad = L.check(["- كاشير-أ سرق فلوس"], f)
     assert not ok and bad == ["سرق"]

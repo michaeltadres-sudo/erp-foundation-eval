@@ -31,6 +31,11 @@ def has_permission(what=None):
     if frappe.session.user == "Guest" or not is_owner(frappe.session.user):
         frappe.throw(_("[NOT_ALLOWED] {0}: the owner's alone.").format(what or _("The cashier pattern watch")), frappe.PermissionError,
                      title=_("PARIS"))
+    from paris_erp import access_control as AC
+
+    if AC.mode() == "enforce" and not AC._owner_himself():       # Gemini R30 claim 2: not an API key, a token or an impersonation
+        frappe.throw(_("[NOT_ALLOWED] {0}: the owner signed in as himself only.").format(what or _("The cashier pattern watch")),
+                     frappe.PermissionError, title=_("PARIS"))
     return True
 
 
@@ -133,7 +138,10 @@ def collect(start, end):
         if abs(diff.get(h.name, 0.0)) >= 1:
             row(h.user, prof.get(h.pos_profile))["drawer_diffs"] += 1
     if frappe.db.table_exists("PARIS Anomaly"):
-        for a in frappe.get_all("PARIS Anomaly", filters={"day": ["between", [start, end]], "cost_rule": 0}, fields=["actor", "branch"], limit_page_length=0):
+        flt_ = {"day": ["between", [start, end]]}
+        if frappe.get_meta("PARIS Anomaly").has_field("cost_rule"):      # Gemini R30 claim 1: F15 has it on every branch; read it only when present
+            flt_["cost_rule"] = 0
+        for a in frappe.get_all("PARIS Anomaly", filters=flt_, fields=["actor", "branch"], limit_page_length=0):
             if a.actor and (a.actor, a.branch) in rows:
                 rows[(a.actor, a.branch)]["unusual"] += 1
     return [r for r in rows.values() if r["user"] and r["branch"] and r["user"] not in ("Administrator", "Guest")]

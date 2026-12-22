@@ -23,6 +23,8 @@ SIGNALS = ("returns", "cancels", "discount_pct", "drawer_diffs", "unusual")
 MIN_COUNT = {"returns": 3, "cancels": 2, "discount_pct": 5.0, "drawer_diffs": 2, "unusual": 2}     # ... and at least this much
 LABEL = {"returns": "المرتجعات", "cancels": "فواتير اتلغت", "discount_pct": "نسبة الخصم %", "drawer_diffs": "أيام فيها فرق درج",
          "unusual": "حالات غريبة"}
+PER100 = ("returns", "cancels", "unusual")      # compared, and shown, per 100 invoices (written in words: a digit 100 would read as invented)
+RATE = " لكل مية فاتورة"
 
 SYSTEM_RULES = (
     "إنت مساعد لصاحب محلات ملابس في مصر. بتكتب له بالعامية المصرية حاجات تستاهل يراجعها عند الكاشيرية.\n"
@@ -66,14 +68,15 @@ def rates(row):
 
 def _per100(sig, v, invoices):
     """Counts compared per 100 invoices (a busy cashier has more returns); the discount % and drawer days as they are."""
-    if sig in ("returns", "cancels", "unusual"):
+    if sig in PER100:
         return 100.0 * v / invoices if invoices else 0.0
     return float(v)
 
 
 def leads(rows):
     """rows: [{user, branch, invoices, returns, cancels, discount, gross, drawer_diffs, unusual}]. Returns at most MAX_LEADS leads, the
-    strongest first: {user, branch, invoices, signals: [(sig, value, branch average of the others)]}. A cashier with fewer than MIN_INVOICES
+    strongest first: {user, branch, invoices, signals: [(sig, count, cashier's value, branch average of the others)]}: the last two in the unit
+    the comparison used (per 100 invoices for PER100, as they are otherwise; Gemini R30 claim 4). A cashier with fewer than MIN_INVOICES
     invoices, or a branch with one cashier, gives no lead (nothing to compare)."""
     by_branch = {}
     for r in rows or ():
@@ -92,8 +95,7 @@ def leads(rows):
                 avg = sum(vals) / len(vals)
                 me = _per100(sig, mine[sig], int(r.get("invoices") or 0))
                 if mine[sig] >= MIN_COUNT[sig] and me >= FACTOR * max(avg, 0.01):
-                    shown_avg = sum(rates(o)[sig] for o in others) / len(others)
-                    hits.append((sig, mine[sig], _r(shown_avg)))
+                    hits.append((sig, mine[sig], _r(me), _r(avg)))
                     score += me / max(avg, 0.5)
             if hits:
                 out.append({"user": r["user"], "branch": branch, "invoices": int(r.get("invoices") or 0), "signals": hits, "score": score})
@@ -105,9 +107,12 @@ def build_facts(found, pseud, labels, days):
     out = []
     for f in found:
         item = {"الكاشير": pseud[f["user"]], "الفرع": labels.get(f["branch"], f["branch"]), "الفواتير": str(f["invoices"])}
-        for sig, v, avg in f["signals"]:
-            item[LABEL[sig]] = str(v)
-            item[f"متوسط باقي كاشيرية الفرع ({LABEL[sig]})"] = str(avg)
+        for sig, count, me, avg in f["signals"]:
+            item[LABEL[sig]] = str(count)
+            unit = LABEL[sig] + (RATE if sig in PER100 else "")
+            if sig in PER100:
+                item[unit] = str(me)
+            item[f"متوسط باقي كاشيرية الفرع ({unit})"] = str(avg)
         out.append(item)
     return {"المدة بالأيام": str(int(days)), "حاجات تتراجع": out}
 
@@ -131,7 +136,21 @@ def request_body(facts):
 
 
 _MARK = re.compile(r"^\s*(?:[-–—•*]+\s*|\d{1,2}\s*[.)\-]\s+)")
-ACCUSE = ("سرق", "حرامي", "اختلس", "نصب", "متهم", "steal", "theft", "fraud")
+ACCUSE = ("سرق", "حرامي", "اختلس", "نصب", "نصاب", "متهم", "اتهام", "steal", "stole", "theft", "thief", "fraud")
+_PREFIXES = ("وبال", "فال", "بال", "وال", "ال", "ات", "و", "ف", "ب", "ي", "ت", "ا", "ن")
+_TOKEN = re.compile(r"[\w\u0600-\u06FF]+")
+
+
+def accusing(text):
+    """The accusing words of the text, matched as words (a word may carry a common prefix, ال / و / ف / ب / ي / ت / ات, and any ending): «سرقة»,
+    «اتسرق» and «نصاب» count; «المنصب», where «نصب» is only inside another word, does not (Gemini R30 claim 3)."""
+    found = []
+    for tok in _TOKEN.findall(str(text or "").lower()):
+        forms = {tok} | {tok[len(p):] for p in _PREFIXES if tok.startswith(p) and len(tok) > len(p) + 1}
+        for w in ACCUSE:
+            if w not in found and any(f.startswith(w) for f in forms):
+                found.append(w)
+    return found
 
 
 def parse_lines(text, n=MAX_LEADS):
@@ -152,7 +171,7 @@ def check(lines, facts):
     if not lines:
         return False, []
     joined = "\n".join(lines)
-    bad_words = [w for w in ACCUSE if w in joined.lower()]
+    bad_words = accusing(joined)
     if bad_words:
         return False, bad_words
     return X.check_answer(joined, facts)
@@ -164,7 +183,12 @@ def ready_lines(facts):
         parts = []
         for sig in SIGNALS:
             lab = LABEL[sig]
-            if lab in item:
+            if lab not in item:
+                continue
+            if sig in PER100:
+                unit = lab + RATE
+                parts.append(f"{lab} {item[lab]} ({unit} {item[unit]}، متوسط باقي الكاشيرية {item[f'متوسط باقي كاشيرية الفرع ({unit})']})")
+            else:
                 parts.append(f"{lab} {item[lab]} (متوسط باقي الكاشيرية {item[f'متوسط باقي كاشيرية الفرع ({lab})']})")
         out.append(f"راجع {item['الكاشير']} في {item['الفرع']} ({item['الفواتير']} فاتورة في {facts['المدة بالأيام']} يوم): " + "، ".join(parts))
     return out

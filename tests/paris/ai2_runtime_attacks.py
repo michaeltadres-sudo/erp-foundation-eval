@@ -308,7 +308,7 @@ def _run(A2, OW, conf):
     conf["paris_gemini_api_key"] = None
     check("no_key_ready_lines_no_call", lambda: (as_user(OWNER, lambda: A2.watch())["reason"] == "no_key" and not calls, ""))
     conf["paris_gemini_api_key"] = KEY
-    reply["text"] = "- كاشير-أ: المرتجعات 8 ومتوسط الباقيين 0.5، راجع فواتير المرتجع معاه"
+    reply["text"] = "- كاشير-أ: المرتجعات 8، راجع فواتير المرتجع معاه"          # D-072: the average is per 100 invoices now (Gemini R30 claim 4); the answer keeps a number of the facts only
     r_ok = as_user(OWNER, lambda: A2.watch())
     sent = calls[-1]["body"] if calls else ""
     check("model_answer_used", lambda: (r_ok["mode"] == "ai" and any(a_full in ln for ln in r_ok["lines"]), str(r_ok)[:300]))
