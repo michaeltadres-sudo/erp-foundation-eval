@@ -1,0 +1,356 @@
+"""TEAM-1 (D-139, D-016 / R-23; design docs/design/TEAM1_DESIGN.md part 2): the pure rules of the owner's management team «فريقك».
+
+A manager is a registry entry of deterministic checks over the program's existing calculators: no model, no user account, no write access to
+business documents. This module holds no Frappe: the registry, severities, the card key, the life of a card (an explicit table, no Frappe
+Workflow), the repeat rule, the «كله تمام» rule, the text cleaner, the fixed routes and the owner's settings with their limits.
+The owner's seven open choices (design part 1) are NOT recorded here: the defaults below are the design's cautious ones, changeable by him."""
+import datetime as _dt
+import hashlib
+import re
+
+MANAGERS = (
+    ("exec", "المدير التنفيذي"), ("sales", "مدير المبيعات"), ("stock", "مدير المخزن"), ("finance", "المدير المالي"),
+    ("purchasing", "مدير المشتريات"), ("production", "مدير الإنتاج"), ("hr", "مدير الموظفين"), ("customers", "مدير العملاء"),
+    ("marketing", "مدير التسويق"), ("risk", "مدير المخاطر"), ("strategy", "مدير التوسع"),
+)
+MANAGER_IDS = tuple(m[0] for m in MANAGERS)
+SEVERITIES = ("Low", "Medium", "High", "Critical")
+OUTCOMES = ("ok", "cards", "incomplete", "failed", "not_installed")
+OPEN_STATES = ("new", "seen", "assigned", "snoozed", "dismissed")
+STATES = OPEN_STATES + ("closed",)
+PERSON_ACTIONS = ("seen", "snooze", "dismiss", "wrong", "close", "assign", "done", "help")
+SNOOZE_DAYS = (1, 3, 7)
+MUTE_DAYS = 30
+ONE_OFF_DAYS = 14
+BACK_AGAIN_DAYS = 14
+REASON_MIN = 10
+TEXT_MAX = 120
+ALL_CLEAR_AR = "كله تمام"
+STOCKTAKE_DECIDED = ("Posted", "Rejected", "Cancelled")
+
+
+def _c(manager, kind, when, piece, label, owner_only=False, person=False, always_show=False, cost=False):
+    return {"manager": manager, "kind": kind, "when": when, "piece": piece, "label": label, "owner_only": owner_only, "person": person,
+            "always_show": always_show, "cost": cost}
+
+
+# 2.4: id -> manager, kind (O one-off fact / S standing condition), when (U urgent sweep, D daily, W Saturday, M monthly), the build piece (2.13)
+CHECKS = {
+    "EX1": _c("exec", "S", "D", 1, "موافقات مستنية أكتر من يوم", owner_only=True),
+    "EX2": _c("exec", "S", "D", 1, "وردية مفتوحة من يوم قبل النهارده", person=True),
+    "EX3": _c("exec", "S", "D", 6, "كارت متحول ومعاده عدى", owner_only=True),
+    "SA1": _c("sales", "O", "D", 6, "مبيعات فرع أقل من العادي"),
+    "SA2": _c("sales", "O", "D", 6, "خصومات فرع عالية"),
+    "SA3": _c("sales", "S", "W", 6, "بياع بعيد عن هدفه", person=True),
+    "ST1": _c("stock", "O", "UD", 1, "فرق جرد", always_show=True, cost=True),
+    "ST2": _c("stock", "S", "W", 1, "بضاعة راكدة أو بطيئة", cost=True),
+    "ST3": _c("stock", "S", "W", 1, "اقتراحات نقل بضاعة مفتوحة"),
+    "ST4": _c("stock", "S", "D", 1, "رصيد بالسالب"),
+    "ST5": _c("stock", "S", "D", 3, "تحويل فرع ما اتأكدش", person=True),
+    "ST6": _c("stock", "S", "D", 3, "بضاعة تالفة مستنية", cost=True),
+    "FI1": _c("finance", "O", "U", 3, "فرق درج عند القفل", person=True),
+    "FI2": _c("finance", "S", "UD", 3, "تسليم نقدية متأخر أو بفرق", person=True),
+    "FI3": _c("finance", "S", "D", 3, "شيكات مستحقة"),
+    "FI4": _c("finance", "S", "D", 3, "عملاء متأخرين في الدفع"),
+    "FI5": _c("finance", "S", "D", 3, "الفلوس المتوقعة أقل من حدك", owner_only=True),
+    "FI6": _c("finance", "S", "D", 3, "إيجار أو ضريبة أو التزام مستحق"),
+    "FI7": _c("finance", "O", "W", 3, "هوامش ربح ملحوظة", owner_only=True, cost=True),
+    "FI8": _c("finance", "S", "W", 3, "مصروفات فرع أعلى من الشهر اللي فات"),
+    "FI9": _c("finance", "S", "M", 3, "الشهر اللي فات لسه مفتوح", owner_only=True),
+    "PU1": _c("purchasing", "S", "D", 3, "أصناف هتخلص قبل ما البضاعة توصل"),
+    "PU2": _c("purchasing", "S", "D", 3, "مورد رفع السعر", owner_only=True, cost=True),
+    "PU3": _c("purchasing", "S", "D", 3, "مرتجع مستني إشعار خصم"),
+    "PU4": _c("purchasing", "S", "D", 3, "طلب شراء مسودة مستني"),
+    "PU5": _c("purchasing", "O", "M", 3, "تقييم مورد نزل", owner_only=True, cost=True),
+    "HR1": _c("hr", "S", "W", 6, "حضور فرع أقل من 85%"),
+    "HR2": _c("hr", "S", "M", 6, "بياعين من غير هدف"),
+    "HR3": _c("hr", "O", "M", 6, "سلف مفتوحة قبل المرتبات", person=True),
+    "CU1": _c("customers", "S", "D", 7, "حجز عدى معاده"),
+    "CU2": _c("customers", "O", "W", 7, "عملاء كويسين بطلوا ييجوا", owner_only=True),
+    "MK1": _c("marketing", "O", "D", 7, "حملة خلصت من أسبوعين", owner_only=True),
+    "MK2": _c("marketing", "S", "W", 7, "فلوس عند شركة الشحن"),
+    "MK3": _c("marketing", "O", "W", 7, "مرتجعات أونلاين عالية"),
+    "RI1": _c("risk", "O", "D", 1, "حاجات غريبة في الفروع", person=True),
+    "RI2": _c("risk", "S", "W", 1, "كاشير مختلف عن زمايله", owner_only=True, person=True),
+    "RI3": _c("risk", "O", "U", 6, "مرتجعات كبيرة أو كتير", person=True),
+    "RI4": _c("risk", "S", "U", 6, "مشكلة مزامنة بعد رجوع النت"),
+    "RI5": _c("risk", "S", "UD", 1, "مشكلة في صحة البرنامج", owner_only=True),
+    "RI6": _c("risk", "O", "D", 6, "استثناءات ومحاولات اترفضت امبارح", owner_only=True, person=True),
+    "SG1": _c("strategy", "O", "M", 7, "ترتيب الفروع الشهري", owner_only=True, cost=True),
+    "SG2": _c("strategy", "O", "M", 7, "جاهزية فرع جديد", owner_only=True, cost=True),
+}
+
+ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening-entry", "stocktake": "/desk/paris-stocktake",
+          "dead_stock": "/desk/paris-dead-stock", "transfers": "/desk/paris-transfer-suggestions", "stock_balance": "/app/query-report/Stock Balance",
+          "anomalies": "/desk/paris-anomalies", "cashier_watch": "/paris-home", "health": "/paris-health", "team": "/paris-team"}
+
+
+class TeamError(Exception):
+    def __init__(self, code, msg=""):
+        super().__init__(f"[{code}] {msg}".strip())
+        self.code = code
+
+
+def built_checks(upto_piece):
+    return [k for k, v in CHECKS.items() if v["piece"] <= upto_piece]
+
+
+# ---------------------------------------------------------------- severity
+def rank(sev):
+    return SEVERITIES.index(sev) + 1 if sev in SEVERITIES else 0
+
+
+def higher(a, b):
+    return a if rank(a) >= rank(b) else b
+
+
+def drawer_severity(diff):
+    """FI1 (D1 limits, 28 Nov): short 20 / 200 / 500 = Medium / High / Critical; over 50 = Low. diff < 0 is short."""
+    d = round(float(diff or 0), 2)
+    if d <= -500:
+        return "Critical"
+    if d <= -200:
+        return "High"
+    if d <= -20:
+        return "Medium"
+    if d >= 50:
+        return "Low"
+    return None
+
+
+def approval_severity(hours):
+    h = float(hours or 0)
+    return "High" if h >= 72 else ("Medium" if h >= 24 else None)
+
+
+def stocktake_severity(tier):
+    return "High" if tier == "Large" else "Medium"
+
+
+HIGH_RULES = ("price_edited", "after_close")
+
+
+def anomaly_severity(rule, no_invoice_at_all=False):
+    if rule in HIGH_RULES or (rule == "return_no_original" and no_invoice_at_all):
+        return "High"
+    return "Medium"
+
+
+# ---------------------------------------------------------------- keys
+def _h(*parts):
+    return hashlib.sha256("\x1f".join(str(p or "") for p in parts).encode("utf-8")).hexdigest()
+
+
+def card_key(check_id, company, branch, identity):
+    return _h("card", check_id, company, branch, identity)[:32]
+
+
+def person_identity(user, branch=None):
+    """A card that names a person carries a hash, not the user id, in its identity."""
+    return "p" + _h("person", str(user or "").strip().lower(), branch)[:24]
+
+
+def open_key(kind, key, is_open):
+    """A one-off fact keeps its key open or closed (it never comes back); a standing problem frees it once closed (it may open again)."""
+    if kind == "O":
+        return key
+    return key if is_open else None
+
+
+# ---------------------------------------------------------------- the life of a card
+def _need_reason(reason):
+    if len(str(reason or "").strip()) < REASON_MIN:
+        raise TeamError("REASON_REQUIRED", f"write the reason (at least {REASON_MIN} letters)")
+    return str(reason).strip()[:300]
+
+
+def act(card, action, now, reason=None, days=None, assignee=None):
+    """A person's action on a card -> the changes to store ({state, ...}); raises TeamError with the refusal code."""
+    if action not in PERSON_ACTIONS:
+        raise TeamError("BAD_PAYLOAD", "unknown action")
+    state, cid, kind = card.get("state"), card.get("check_id"), card.get("kind")
+    if state not in OPEN_STATES:
+        raise TeamError("TEAM_CLOSED", "the card is closed")
+    if action == "seen":
+        return {"state": "seen" if state == "new" else state, "owner_seen_on": now}
+    if action in ("assign", "done", "help"):
+        raise TeamError("TEAM_NOT_YET", "assigning a card comes with the staff view")
+    if cid == "ST1":
+        raise TeamError("TEAM_STOCKTAKE_STAYS", "a stocktake difference stays until it is decided and you saw it")
+    if action == "snooze":
+        try:
+            d = int(days)
+        except (TypeError, ValueError):
+            d = 0
+        if d not in SNOOZE_DAYS:
+            raise TeamError("BAD_PAYLOAD", "snooze for 1, 3 or 7 days")
+        if card.get("severity") == "Critical" and d > 1:
+            raise TeamError("TEAM_CRITICAL_ONE_DAY", "a critical card is snoozed for one day at most")
+        if state == "dismissed":
+            raise TeamError("TEAM_BAD_STATE", "the card is already muted")
+        return {"state": "snoozed", "snooze_until": now + _dt.timedelta(days=d), "owner_seen_on": now}
+    if action == "dismiss":
+        if cid == "RI5":
+            raise TeamError("TEAM_NOT_DISMISSABLE", "a program health problem cannot be muted")
+        why = _need_reason(reason)
+        return {"state": "dismissed", "snooze_until": now + _dt.timedelta(days=MUTE_DAYS), "close_reason": "dismissed", "reason": why,
+                "owner_seen_on": now}
+    if action == "wrong":
+        why = _need_reason(reason)
+        if kind == "O":
+            return {"state": "closed", "closed_on": now, "close_reason": "wrong", "feedback": "wrong", "reason": why, "owner_seen_on": now}
+        return {"state": "dismissed", "snooze_until": now + _dt.timedelta(days=MUTE_DAYS), "close_reason": "wrong", "feedback": "wrong",
+                "reason": why, "owner_seen_on": now}
+    # close
+    if kind != "O":
+        raise TeamError("TEAM_CLOSES_ITSELF", "a standing problem closes by itself once it is gone")
+    why = _need_reason(reason)
+    return {"state": "closed", "closed_on": now, "close_reason": "closed", "reason": why, "owner_seen_on": now}
+
+
+def stocktake_may_close(status, owner_seen_on):
+    return status in STOCKTAKE_DECIDED and bool(owner_seen_on)
+
+
+def one_off_expired(seen_on, now):
+    return bool(seen_on) and now - seen_on >= _dt.timedelta(days=ONE_OFF_DAYS)
+
+
+def back_again(last_closed_on, now):
+    return bool(last_closed_on) and now - last_closed_on <= _dt.timedelta(days=BACK_AGAIN_DAYS)
+
+
+def wake(card, now):
+    """The end of a snooze (back to seen) or of a mute (back to new, the problem is still true): the new state, or None."""
+    until = card.get("snooze_until")
+    if not until or until > now:
+        return None
+    return {"snoozed": "seen", "dismissed": "new"}.get(card.get("state"))
+
+
+def rise_wakes(card, new_severity):
+    if rank(new_severity) <= rank(card.get("severity")):
+        return None
+    return {"snoozed": "seen", "dismissed": "new"}.get(card.get("state"))
+
+
+def worth_telling_again(sent_sev, sent_amount, sent_qty, new_sev, new_amount, new_qty):
+    """2.6: no new message unless the severity rises, or the amount grows by 25% and at least 50, or the count / pieces by 25% and at least 3,
+    compared with the last value SENT (so slow growth is not lost)."""
+    if sent_sev is None:
+        return True
+    if rank(new_sev) > rank(sent_sev):
+        return True
+    if sent_amount is not None and new_amount is not None:
+        g = float(new_amount) - float(sent_amount)
+        if g >= 50 and g >= 0.25 * abs(float(sent_amount)) - 1e-9:
+            return True
+    if sent_qty is not None and new_qty is not None:
+        g = float(new_qty) - float(sent_qty)
+        if g >= 3 and g >= 0.25 * abs(float(sent_qty)) - 1e-9:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- «كله تمام»
+def all_clear(results):
+    results = list(results or ())
+    return bool(results) and all(x.get("outcome") == "ok" and x.get("complete", True) for x in results)
+
+
+def summary(results):
+    results = list(results or ())
+    if all_clear(results):
+        return "all_clear"
+    if any(x.get("outcome") in ("failed", "incomplete", "not_installed") or not x.get("complete", True) for x in results) or not results:
+        return "doubt"
+    return "cards"
+
+
+def summary_text(results):
+    s = summary(results)
+    if s == "all_clear":
+        return ALL_CLEAR_AR
+    if s == "doubt":
+        return "فيه حاجات ما قدرتش أراجعها"
+    return "فيه حاجات محتاجاك"
+
+
+# ---------------------------------------------------------------- text and routes
+_URL = re.compile(r"(?i)\b(?:https?://|www\.)\S*|\[[^\]]*\]\([^)]*\)|\b[\w-]+(?:\.[\w-]+)+/\S*|\b[\w-]+\.(?:example|com|net|org|io|me|ly|app)\b\S*")
+_TAG = re.compile(r"<[^>]*>?")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def clean_text(v, limit=TEXT_MAX):
+    """A name from the data on a card: no link, no HTML, no line break or control character, one line, length-limited."""
+    t = "" if v is None else str(v)
+    t = _CTRL.sub(" ", t)
+    t = _URL.sub(" ", t)
+    t = _TAG.sub(" ", t).replace("<", " ").replace(">", " ")
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:limit].strip()
+
+
+def route(key):
+    return ROUTES.get(key)
+
+
+# ---------------------------------------------------------------- the owner's settings (cautious defaults, his to change)
+SETTINGS_FIELDS = ("team_enabled", "team_round_hour", "team_round_minute", "team_urgent_on", "team_urgent_cap", "team_quiet_start", "team_quiet_end",
+                   "team_text_level")
+EARLIEST = 7 * 60 + 45        # F15 runs at 07:30 and the supplier alerts at 07:40
+LATEST = 13 * 60
+MISSED_AFTER = 14 * 60        # a round missed (server down) still runs on return up to 14:00
+
+
+def defaults():
+    return {"team_enabled": 0, "team_round_hour": 8, "team_round_minute": 0, "team_urgent_on": 1, "team_urgent_cap": 5, "team_quiet_start": 0,
+            "team_quiet_end": 8, "team_text_level": 1}
+
+
+def _int(v, default):
+    try:
+        return int(float(v)) if v not in (None, "") else default
+    except (TypeError, ValueError):
+        raise TeamError("BAD_PAYLOAD", "a whole number is needed") from None
+
+
+def clean_settings(values):
+    d = defaults()
+    v = {f: _int((values or {}).get(f), d[f]) for f in SETTINGS_FIELDS}
+    if v["team_enabled"] not in (0, 1) or v["team_urgent_on"] not in (0, 1):
+        raise TeamError("BAD_PAYLOAD", "a switch is 0 or 1")
+    if not (0 <= v["team_round_minute"] <= 59) or not (EARLIEST <= v["team_round_hour"] * 60 + v["team_round_minute"] <= LATEST):
+        raise TeamError("BAD_PAYLOAD", "the morning round is between 07:45 and 13:00")
+    if not (1 <= v["team_urgent_cap"] <= 20):
+        raise TeamError("BAD_PAYLOAD", "urgent messages a day: 1 to 20")
+    if not (0 <= v["team_quiet_start"] <= 23) or not (0 <= v["team_quiet_end"] <= 23):
+        raise TeamError("BAD_PAYLOAD", "quiet hours are 0 to 23")
+    if v["team_text_level"] not in (1, 2, 3):
+        raise TeamError("BAD_PAYLOAD", "text level 1 (problem and size), 2 (all) or 3 (notice only)")
+    return v
+
+
+def round_due(settings, now):
+    m = now.hour * 60 + now.minute
+    start = int(settings["team_round_hour"]) * 60 + int(settings["team_round_minute"])
+    return start <= m < MISSED_AFTER
+
+
+def cadence_today(when, day):
+    if when in ("U", "D"):
+        return True
+    if when == "W":
+        return day.weekday() == 5          # Saturday
+    if when == "M":
+        return day.day == 1
+    return False
+
+
+def rank_cards(cards):
+    """The screen and the message: Critical first, then a stocktake difference, then by severity, amount and age."""
+    def key(c):
+        return (-(rank(c.get("severity")) == 4), -(c.get("check_id") == "ST1"), -rank(c.get("severity")), -float(c.get("amount") or 0),
+                -float(c.get("age") or 0), str(c.get("check_id")))
+    return sorted(cards, key=key)

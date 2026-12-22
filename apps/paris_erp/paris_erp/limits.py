@@ -36,6 +36,9 @@ SETTINGS_FIELDS += ("discount_floor_cost_percent",)      # F37: the discount flo
 EXCHANGE_OWNER_FIELDS = ("exchange_window_days", "exchange_offline_limit", "exchange_cash_limit")     # EXCH-1 (D-130 / D-131): owner only
 SETTINGS_FIELDS += EXCHANGE_OWNER_FIELDS
 OWNER_SETTINGS_FIELDS = ("discount_floor_cost_percent",) + EXCHANGE_OWNER_FIELDS
+from paris_erp import team_logic as _TEAM       # noqa: E402  TEAM-1 (D-139): the management team's settings are the owner's alone
+SETTINGS_FIELDS += _TEAM.SETTINGS_FIELDS
+OWNER_SETTINGS_FIELDS += _TEAM.SETTINGS_FIELDS
 SETUP_DAYS_DEFAULT = 14        # review 8 R8-4: the setup load mode switches itself off this many days after it was switched on
 MUTUAL_DAYS_DEFAULT = 7        # review 8 R8-6: rolling window of the mutual approvals report
 SETTINGS_REASON = "limit_change_reason"

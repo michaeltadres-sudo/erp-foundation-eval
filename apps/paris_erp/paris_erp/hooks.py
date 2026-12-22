@@ -1026,3 +1026,20 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# TEAM-1 (D-139, docs/design/TEAM1_DESIGN.md): the owner's management team «فريقك». The team's rows are written by the team only and read by the
+# owner alone (every route that names them is refused to anybody else, Administrator included once an owner is designated); the morning round
+# (*/15, once a day from his time) and the urgent sweep (*/5); off by default (team_enabled, the owner's, logged). Nothing is sent here.
+for _dt in ("PARIS Team Card", "PARIS Team Card Person", "PARIS Team Card Event", "PARIS Team Run"):
+    permission_query_conditions[_dt] = "paris_erp.team.query_conditions"
+    has_permission[_dt] = "paris_erp.team.has_permission"
+before_request.append("paris_erp.team.before_request")
+auth_hooks.append("paris_erp.team.after_auth")
+for _dt in ("DocShare", "File", "Comment", "ToDo"):
+    _cur = doc_events.setdefault(_dt, {}).get("before_insert")
+    doc_events[_dt]["before_insert"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.guard_linked"]
+scheduler_events.setdefault("cron", {}).setdefault("*/15 * * * *", []).append("paris_erp.team.scheduled_round")
+scheduler_events["cron"].setdefault("*/5 * * * *", []).append("paris_erp.team.scheduled_sweep")
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.validate_settings"]
+_cur = doc_events["PARIS Settings"].get("on_update")
+doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.on_update_settings"]

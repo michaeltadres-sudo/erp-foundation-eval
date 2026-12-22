@@ -1,0 +1,33 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-22 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Team Card Person",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1: every user tied to a card. Nobody but the owner sees a card about himself.",
+ "field_order": [
+  "user"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "search_index": 1
+  }
+ ],
+ "permissions": [],
+ "track_changes": 0,
+ "istable": 1
+}

@@ -1,0 +1,104 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-22 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Team Card Event",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1: the append-only history of a team card (state, who, when, old and new amount).",
+ "field_order": [
+  "card",
+  "action",
+  "from_state",
+  "to_state",
+  "by_user",
+  "at",
+  "old_amount",
+  "new_amount",
+  "reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "card",
+   "fieldtype": "Link",
+   "label": "Card",
+   "read_only": 1,
+   "options": "PARIS Team Card",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Data",
+   "label": "Action",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "from_state",
+   "fieldtype": "Data",
+   "label": "From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_state",
+   "fieldtype": "Data",
+   "label": "To",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "by_user",
+   "fieldtype": "Data",
+   "label": "By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Datetime",
+   "label": "At",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "old_amount",
+   "fieldtype": "Float",
+   "label": "Old amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_amount",
+   "fieldtype": "Float",
+   "label": "New amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  }
+ ],
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "in_create": 1,
+ "read_only": 1
+}

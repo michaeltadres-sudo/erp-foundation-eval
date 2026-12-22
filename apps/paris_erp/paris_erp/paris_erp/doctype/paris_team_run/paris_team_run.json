@@ -1,0 +1,132 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-22 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Team Run",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1: one row per round and per check run (outcome, cards count, error class; never a figure).",
+ "field_order": [
+  "run_key",
+  "round",
+  "manager",
+  "check_id",
+  "day",
+  "started",
+  "ended",
+  "outcome",
+  "cards",
+  "complete",
+  "as_of",
+  "error_class",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "run_key",
+   "fieldtype": "Data",
+   "label": "Run key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "round",
+   "fieldtype": "Data",
+   "label": "Round",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "manager",
+   "fieldtype": "Data",
+   "label": "Manager",
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_id",
+   "fieldtype": "Data",
+   "label": "Check",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "day",
+   "fieldtype": "Date",
+   "label": "Day",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "started",
+   "fieldtype": "Datetime",
+   "label": "Started",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended",
+   "fieldtype": "Datetime",
+   "label": "Ended",
+   "read_only": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Data",
+   "label": "Outcome",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cards",
+   "fieldtype": "Int",
+   "label": "Cards",
+   "read_only": 1
+  },
+  {
+   "fieldname": "complete",
+   "fieldtype": "Check",
+   "label": "Complete",
+   "read_only": 1
+  },
+  {
+   "fieldname": "as_of",
+   "fieldtype": "Datetime",
+   "label": "As of",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_class",
+   "fieldtype": "Data",
+   "label": "Error class",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Code",
+   "label": "Notes",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  }
+ ],
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "in_create": 1,
+ "read_only": 1
+}

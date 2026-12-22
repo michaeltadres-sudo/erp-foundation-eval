@@ -170,7 +170,19 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "team_section",
+  "team_enabled",
+  "team_round_hour",
+  "team_round_minute",
+  "team_urgent_on",
+  "team_urgent_cap",
+  "team_quiet_start",
+  "team_quiet_end",
+  "team_text_level",
+  "team_started_on",
+  "team_sweep_cursor",
+  "team_last_run_now"
  ],
  "fields": [
   {
@@ -1377,6 +1389,96 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "team_section",
+   "fieldtype": "Section Break",
+   "label": "Management team «فريقك» (TEAM-1, D-139)",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "team_enabled",
+   "fieldtype": "Check",
+   "default": "0",
+   "permlevel": 1,
+   "label": "Management team on | فريقك شغال",
+   "description": "TEAM-1 (D-139): off = the program behaves exactly as today. On = the managers check their area and write cards for you; nothing is sent until the sending number is chosen. Owner only, a fresh reason, logged."
+  },
+  {
+   "fieldname": "team_round_hour",
+   "fieldtype": "Int",
+   "default": "8",
+   "permlevel": 1,
+   "label": "Morning round hour",
+   "description": "07:45 to 13:00 (F15 runs at 07:30). Cautious default 8, yours to change."
+  },
+  {
+   "fieldname": "team_round_minute",
+   "fieldtype": "Int",
+   "default": "0",
+   "permlevel": 1,
+   "label": "Morning round minute"
+  },
+  {
+   "fieldname": "team_urgent_on",
+   "fieldtype": "Check",
+   "default": "1",
+   "permlevel": 1,
+   "label": "Urgent sweep every 5 minutes"
+  },
+  {
+   "fieldname": "team_urgent_cap",
+   "fieldtype": "Int",
+   "default": "5",
+   "permlevel": 1,
+   "label": "Urgent messages a day (when sending starts)",
+   "description": "1 to 20. A stocktake difference is outside the cap."
+  },
+  {
+   "fieldname": "team_quiet_start",
+   "fieldtype": "Int",
+   "default": "0",
+   "permlevel": 1,
+   "label": "Quiet hours from (hour)"
+  },
+  {
+   "fieldname": "team_quiet_end",
+   "fieldtype": "Int",
+   "default": "8",
+   "permlevel": 1,
+   "label": "Quiet hours to (hour)"
+  },
+  {
+   "fieldname": "team_text_level",
+   "fieldtype": "Int",
+   "default": "1",
+   "permlevel": 1,
+   "label": "Message text level",
+   "description": "1 problem and size (no names, cost or profit), 2 all, 3 notice only. Cautious default 1."
+  },
+  {
+   "fieldname": "team_started_on",
+   "fieldtype": "Datetime",
+   "permlevel": 1,
+   "read_only": 1,
+   "label": "Team switched on at",
+   "description": "Set by the server when the team is switched on: older one-off facts make no card."
+  },
+  {
+   "fieldname": "team_sweep_cursor",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "hidden": 1,
+   "label": "Team sweep cursor"
+  },
+  {
+   "fieldname": "team_last_run_now",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "hidden": 1,
+   "label": "Team last run now"
   }
  ],
  "hide_toolbar": 0,
