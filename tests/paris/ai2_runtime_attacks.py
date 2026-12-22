@@ -17,7 +17,7 @@ from frappe.utils import add_days, flt, getdate, nowdate
 
 SYS = "paris_ai2"
 COMPANY = "TEST PARIS GROUP"
-TAG = secrets.token_hex(3)
+TAG = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(6))      # letters only: a six-digit tag in a branch name reads as a phone number (CI 51179430952)
 MONEY = ("rate", "cost", "amount", "price", "margin", "valuation", "value")
 
 
