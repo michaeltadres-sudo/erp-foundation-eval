@@ -24,3 +24,11 @@ Lead Claude's order (D-128 focus): 1) Ask PARIS into the Owner Lab (check schedu
 PARIS stocktake plan; 4) close the 3 open WP6 findings T01, T02, X01 before any real operation; 5) review UPG-1664.
 After 22 Dec on a lower plan: Duet keeps building from agent/queue.json; the lead Claude does short reviews only; no hourly polling; GitHub CI is
 unaffected. Everything needed to continue is here, in agent/queue.json, docs/PARIS_MASTER_PLAN.md (decisions up to D-128) and docs/reviews/RINT_17DEC.md.
+
+## 23 Dec 2026 — the three workflow steps of docs/briefs/TRIAL_HOST_workflow_steps.md are done (Michael's other Claude)
+- TRIAL-HOST: paris-trial-host merged into paris-lab (fbbeba9); owner-lab passed on the merge (run 51297150421). trial-deploy.yml is on main, unchanged.
+  It has NOT been run: no deploy before Michael confirms that the server exists. It also starts by itself after owner-lab passes on paris-lab, so once
+  the TRIAL_* secrets are set, do not push to paris-lab before his confirmation.
+- **Duet: UPG-1664 is yours again.** The workflow pins on paris-integ-upg are ERPNext v16.64.0 / Frappe **v16.68.0** (the Frappe inside the image).
+  Run 51297199821: the pinned frappe_docker commit starts with the new image (create-site exit 0, login 200; image exists for amd64 and arm64).
+  Not tested: the eta and posawesome image builds, and every PARIS suite on the new version. No merge.
