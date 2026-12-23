@@ -4,6 +4,7 @@
 # the server, which sets it with the program's own tool. Never on a command line, in a file or in a log. Holds no secret: the server's address
 # is read from ~/.paris_trial_ip (written there by whoever set up the server), and the key from ~/.paris_trial_key if that file names one.
 set -uo pipefail
+export LC_ALL=C.UTF-8          # a password's length in characters, as the program counts it
 IP=$(tr -d ' \r\n' < "$HOME/.paris_trial_ip" 2>/dev/null)
 [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "No server address in ~/.paris_trial_ip. / عنوان السيرفر مش موجود."; exit 1; }
 KEY=(); [ -s "$HOME/.paris_trial_key" ] && KEY=(-i "$(tr -d '\r\n' < "$HOME/.paris_trial_key")")
@@ -13,7 +14,7 @@ IFS= read -rs -p "Password / الباسورد: " P1; echo
 IFS= read -rs -p "Again / تاني: " P2; echo
 if [ "$P1" != "$P2" ]; then unset P1 P2; echo "The two do not match; run bash pw.sh again. / الاتنين مش زي بعض، جرّب تاني."; exit 1; fi
 if [ "${#P1}" -lt 12 ]; then unset P1 P2; echo "Too short: 12 characters or more. / قصير، لازم 12 حرف أو أكتر."; exit 1; fi
-out=$(printf '%s\n' "$P1" | ssh "${KEY[@]}" -o BatchMode=yes -o ConnectTimeout=20 "ubuntu@$IP" 'cd paris && id -nG | grep -qw docker && bash deploy/trial/set_owner_password.sh || echo "FAILED: not on this server or no docker"' 2>&1 | tail -1)
+out=$(printf '%s\n' "$P1" | ssh "${KEY[@]}" -o BatchMode=yes -o ConnectTimeout=20 "ubuntu@$IP" 'if cd paris && id -nG | grep -qw docker; then bash deploy/trial/set_owner_password.sh; else echo "FAILED: not on this server or no docker"; fi' 2>&1 | tail -1)
 unset P1 P2
 case "$out" in
   DONE*) echo "تمام، الباسورد اتغيّر. ادخل البرنامج بالباسورد الجديد. / Done: sign in with your new password.";;

@@ -4,8 +4,8 @@
 #   bash deploy/trial/trial_up.sh --rebuild   throw the old copy away and build from scratch (fake data and the other users' passwords made again)
 #   bash deploy/trial/trial_up.sh --start     after a reboot (systemd unit paris-trial): start what is there
 # The SAME Owner Lab stack and fake data as paris-lab (scripts/demo_up.sh, trial/TARGET = lab, lab/lab_up.sh), then the server's https name.
-# Secrets come only on stdin, base64, one per line (TRIAL_SECRETS_STDIN=1): the free Gemini key, then the owner's own password (option a).
-# Never on a command line, never printed; the logins stay on the server (mode 600), never in the repo or a log. Fake data only.
+# No password or key comes in from outside: the owner and the technical account are locked to random passwords stored nowhere (once,
+# marker lab_state/owner_locked), and he sets his own with `ssh -t ubuntu@<IP> paris-password`. Nothing is printed. Fake data only.
 set -uo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
@@ -50,7 +50,7 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
 fi
 
-if [ "$built" = no ]; then
+if [ ! -f lab_state/owner_locked ]; then      # once, and again on the next run if a run stopped before the end
   say "the owner's and the technical account's lab passwords: replaced by random ones stored nowhere and shown to nobody (he sets his own with paris-password)"
   lock=$($B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "
 import secrets, frappe
@@ -62,12 +62,23 @@ o = owner_account()
 assert o and o != \"Administrator\"
 for u in (o, \"Administrator\"):
     update_password(u, secrets.token_urlsafe(32)); clear_sessions(u, force=True)
-frappe.db.commit(); print(\"owner password locked\")"' 2>&1 | tail -1)
-  [ "$lock" = "owner password locked" ] || { say "STOP: the owner's password could not be locked"; exit 1; }
-  # the old lab password must now be refused (sent on stdin to curl, never on a command line)
-  code=$(python3 -c 'import json,urllib.parse; u=json.load(open("lab_state/users.json"))["owner"]; print(urllib.parse.urlencode({"usr": u["user"], "pwd": u["password"]}))' \
-         | curl -s -o /dev/null -w '%{http_code}' -m 30 --data @- http://127.0.0.1:8080/api/method/login)
-  [ "$code" = 401 ] || { say "STOP: the old lab password still works after the lock ($code)"; exit 1; }
+frappe.db.commit(); print(\"owner password locked\")"' 2>&1)
+  printf '%s\n' "$lock" | grep -qx "owner password locked" || { say "STOP: the owner's password could not be locked"; exit 1; }
+  # the old lab passwords must now be refused (each sent to curl on stdin, never on a command line); one form per line, none if already cleaned
+  python3 - > lab_state/.old_logins <<'PY'
+import json, re, urllib.parse
+u = json.load(open("lab_state/users.json"))["owner"]
+if u.get("password"):
+    print(urllib.parse.urlencode({"usr": u["user"], "pwd": u["password"]}))
+m = re.search(r"user: Administrator\s+password: (\S+)", open("DEMO_LOGIN.txt").read())
+if m:
+    print(urllib.parse.urlencode({"usr": "Administrator", "pwd": m.group(1)}))
+PY
+  while IFS= read -r form; do
+    code=$(printf '%s' "$form" | curl -s -o /dev/null -w '%{http_code}' -m 30 --data @- http://127.0.0.1:8080/api/method/login)
+    [ "$code" = 401 ] || { rm -f lab_state/.old_logins; say "STOP: an old lab password still works after the lock ($code)"; exit 1; }
+  done < lab_state/.old_logins
+  rm -f lab_state/.old_logins
   python3 - <<'PY'
 import json, re
 u = json.load(open("lab_state/users.json")); old = u["owner"].pop("password", None); u["owner"]["password_note"] = "set by the owner himself (paris-password)"
@@ -75,11 +86,14 @@ json.dump(u, open("lab_state/users.json", "w"))
 t = open("DEMO_LOGIN.txt").read()
 if old:
     t = t.replace(old, "(set by the owner himself)")
-t = re.sub(r"(?m)^.*(setup key:|otpauth://).*\n?", "", t)                       # the owner's second-factor key stays only in lab_state/owner_totp (600)
+t = re.sub(r"(?m)^.*(setup key:|otpauth://|authenticator app|second factor|Google Authenticator).*\n?", "", t)                       # the owner's second-factor key stays only in lab_state/owner_totp (600)
 t = re.sub(r"(?s)Technical account \(not for trying the program\).*", "Technical account: locked (random, stored nowhere)\n", t)
 open("DEMO_LOGIN.txt", "w").write(t)
 PY
   chmod 600 DEMO_LOGIN.txt lab_state/users.json lab_state/owner_totp 2>/dev/null || true
+  # a lab reset goes back to the clean snapshot: take it again now, so a reset keeps both accounts locked
+  bash lab/snapshot.sh take > lab_state/snapshot_after_lock.log 2>&1 || { say "STOP: the snapshot after the lock failed"; exit 1; }
+  touch lab_state/owner_locked
 fi
 say "the https name of this server"
 $B bench --site frontend set-config paris_webauthn_origin "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: passkey origin"; exit 1; }

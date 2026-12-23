@@ -4,6 +4,7 @@
 # The password is never on a command line, in an environment variable, a file or a log: it goes from stdin to the program's own password
 # tool inside the container (the console path the program allows), and the owner's other sessions are signed out. Holds no secret.
 set -uo pipefail
+export LC_ALL=C.UTF-8          # a password's length in characters, as the program counts it
 cd "$(dirname "$0")/../.."
 IFS= read -r PW || true
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }

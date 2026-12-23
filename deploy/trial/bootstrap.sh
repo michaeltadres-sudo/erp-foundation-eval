@@ -7,8 +7,8 @@
 # 2. server_setup.sh as root (hardening, firewall 22/80/443 kept after reboots, Docker, HTTPS with Caddy), then checks the HTTPS certificate
 #    BEFORE the long build (a failed certificate stops here, not an hour later)
 # 3. trial_up.sh --deploy as the ubuntu user: first build, or an update that keeps the data and the logins; a database backup before every update
-# 4. the owner's password is left random, stored nowhere and shown to nobody (trial_up.sh); he sets his own himself from his Oracle Cloud Shell
-#    with deploy/trial/owner_password.sh (typed twice, hidden; sent on standard input over SSH; never in a command line, a file or a log).
+# 4. the owner's password is left random, stored nowhere and shown to nobody (trial_up.sh); he sets his own by typing in his Oracle Cloud Shell
+#    ssh -t ubuntu@<IP> paris-password  (deploy/trial/pw_tty.sh: typed twice, hidden, on standard input; never in a command line, a file or a log).
 # One run at a time (lock). Fake data only.
 set -euo pipefail
 trap 'echo "STOP: bootstrap.sh line $LINENO failed (see the lines above)"' ERR

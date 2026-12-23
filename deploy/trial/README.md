@@ -97,3 +97,10 @@ one-user server; they stop working right after); M4 tests: the fake ssh runs the
 terminal, owner-lab also reads the bench logs. L: a trace on his user record; one temp file name per run; an Arabic hint when the server does
 not answer. Not tested: the lock on a real server (it checks itself at run time and stops if the old password still works); Cloud Shell's own
 terminal recording.
+
+## Re-review of 40de18e (independent, 23 Dec): earlier findings all confirmed fixed; two Medium fixed in the next commit
+M1 a lock that stopped once was never retried (the copy already counted as built): the lock now runs whenever lab_state/owner_locked is
+missing, its answer is matched exactly, and the marker is written only at the very end. M2 a lab reset would bring back the lab's own owner
+and Administrator passwords: the clean snapshot is taken again right after the lock. L: the Administrator's old password must get 401 too; the
+spare Cloud Shell way keeps the server's own failure reason; lengths counted in characters (UTF-8); stale comments fixed; a test runs the
+cleanup on a copy in the lab's real format.

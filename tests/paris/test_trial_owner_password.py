@@ -69,7 +69,7 @@ def test_no_secret_in_the_scripts_and_no_password_printed_by_the_setup():
     assert "read -rs" in s and "BatchMode=yes" in s and "sg docker" not in s
     assert "read -rs" in (ROOT / "deploy/trial/pw_tty.sh").read_text()
     t = (ROOT / "deploy/trial/trial_up.sh").read_text()
-    assert "TRIAL_SECRETS_STDIN\" = 1" not in t and '[ "$lock" = "owner password locked" ]' in t and "--data @-" in t
+    assert "TRIAL_SECRETS_STDIN\" = 1" not in t and 'grep -qx "owner password locked"' in t and "lab_state/owner_locked" in t and "snapshot.sh take" in t and "--data @-" in t
 
 
 def test_the_server_prompt_over_ssh_t():
@@ -111,3 +111,27 @@ def test_the_server_prompt_refuses_without_a_terminal():
     env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], PARIS_DIR=str(t / "home" / "paris"))
     p = subprocess.run(["bash", str(t / "home/paris/deploy/trial/pw_tty.sh")], input=f"{PW}\n{PW}\n", capture_output=True, text=True, env=env, timeout=30)
     assert p.returncode == 1 and "ssh -t" in p.stdout and not (t / "reached.txt").exists()
+
+
+def test_the_lock_cleans_the_login_files():
+    """trial_up.sh's cleanup step (run on a copy in the lab_up.sh format): no owner password, second-factor key or Administrator password left."""
+    import json
+    import re
+    t = (ROOT / "deploy/trial/trial_up.sh").read_text()
+    blocks = re.findall(r"python3 - <<'PY'\n(.*?)\nPY\n", t, re.S)
+    clean = next(b for b in blocks if "password_note" in b)
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "lab_state").mkdir()
+    (d / "lab_state/users.json").write_text(json.dumps({"owner": {"user": "lab.owner@test.example", "password": "OwnerLabPw-abc123XYZ"},
+                                                        "cashier_br1": {"user": "c@test.example", "password": "CashPw-1234567"}}))
+    (d / "DEMO_LOGIN.txt").write_text("PARIS lab\nOwner\n    user: lab.owner@test.example\n    password: OwnerLabPw-abc123XYZ\n\n"
+                                      "Cashier BR1\n    user: c@test.example\n    password: CashPw-1234567\n\n"
+                                      "Owner authenticator (for the passkey registration): add this setup key to the iPhone Passwords app\n"
+                                      "(or any authenticator app), account lab.owner@test.example:\n    setup key: JBSWY3DPEHPK3PXPTOTPKEY\n"
+                                      "    otpauth://totp/PARIS%20LAB:lab.owner%40test.example?secret=JBSWY3DPEHPK3PXPTOTPKEY&issuer=PARIS%20LAB\n\n"
+                                      "Technical account (not for trying the program)\n    user: Administrator\n    password: AdminLabPw-zzz999\n")
+    subprocess.run(["python3", "-c", clean], cwd=d, check=True, timeout=30)
+    out = (d / "DEMO_LOGIN.txt").read_text() + (d / "lab_state/users.json").read_text()
+    for secret in ("OwnerLabPw-abc123XYZ", "JBSWY3DPEHPK3PXPTOTPKEY", "AdminLabPw-zzz999"):
+        assert secret not in out
+    assert "CashPw-1234567" in out                                      # the other fake users keep their lab logins
