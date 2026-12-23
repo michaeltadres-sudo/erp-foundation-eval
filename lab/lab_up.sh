@@ -25,13 +25,18 @@ redact() { sed -E 's/[A-Z2-7]{16,}/(redacted)/g'; }    # never let a base32 secr
 
 say "LAB 1 users and random passwords"
 umask 077
+# TRIAL-HOST (D-135, option a): the trial copy's owner password is the owner's own (secret TRIAL_OWNER_PW, through stdin; never printed)
+if [ -n "${LAB_OWNER_PW:-}" ]; then [ "${#LAB_OWNER_PW}" -ge 12 ] || die "the owner's own password is shorter than 12 characters"; fi
 python3 - "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" "$(pw)" > lab_state/users.json <<'PY'
-import json, sys
+import json, os, sys
 keys = ["owner", "manager_br1", "cashier_br1", "cashier_br2", "cashier_br3", "accountant", "stock"]
 users = {"owner": "lab.owner@test.example", "manager_br1": "lab.manager.br1@test.example", "cashier_br1": "lab.cashier.br1@test.example",
          "cashier_br2": "lab.cashier.br2@test.example", "cashier_br3": "lab.cashier.br3@test.example", "accountant": "lab.accountant@test.example",
          "stock": "lab.stock@test.example"}
-print(json.dumps({k: {"user": users[k], "password": p} for k, p in zip(keys, sys.argv[1:])}))
+pws = sys.argv[1:]
+if os.environ.get("LAB_OWNER_PW"):
+    pws[0] = os.environ["LAB_OWNER_PW"]       # from the environment, never on a command line
+print(json.dumps({k: {"user": users[k], "password": p} for k, p in zip(keys, pws)}))
 PY
 umask 022
 

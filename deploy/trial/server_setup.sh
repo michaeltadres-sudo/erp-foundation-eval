@@ -27,7 +27,7 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 PubkeyAuthentication yes
 CONF
-sshd -t && systemctl reload ssh
+sshd -t && systemctl try-reload-or-restart ssh
 
 say "3 automatic security updates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
@@ -36,16 +36,26 @@ APT::Periodic::Unattended-Upgrade "1";
 CONF
 
 say "4 firewall: only 22, 80, 443 from outside"
+IF=$(ip -o -4 route show to default | awk '{print $5; exit}')
+[ -n "$IF" ] || { echo "no default route interface"; exit 1; }
 for p in 80 443; do
   iptables -C INPUT -p tcp -m state --state NEW --dport "$p" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp -m state --state NEW --dport "$p" -j ACCEPT
 done
-netfilter-persistent save >/dev/null 2>&1 || true
-# Docker publishes 8080 on every interface and its rules come before INPUT: close it to the outside in DOCKER-USER after every Docker start.
-cat > /usr/local/sbin/paris-docker-guard <<'GUARD'
+# Saved for reboots by editing the image's own rules file (never netfilter-persistent save: it would also save Docker's chains, review M2)
+R=/etc/iptables/rules.v4
+if [ -f "$R" ]; then
+  for p in 80 443; do
+    line="-A INPUT -p tcp -m state --state NEW -m tcp --dport $p -j ACCEPT"
+    grep -qxF -- "$line" "$R" || sed -i "0,/^-A INPUT -j REJECT/s//$(printf '%s' "$line" | sed 's/[\/&]/\\&/g')\n-A INPUT -j REJECT/" "$R"
+    grep -qxF -- "$line" "$R" || { echo "could not save the rule for $p"; exit 1; }
+  done
+fi
+# Belt and braces: the program's web port is bound to 127.0.0.1 (TRIAL_BIND_LOCAL); this also drops any outside connection to it (review M3)
+cat > /usr/local/sbin/paris-docker-guard <<GUARD
 #!/bin/sh
-for i in $(seq 1 30); do iptables -L DOCKER-USER >/dev/null 2>&1 && break; sleep 1; done
-iptables -C DOCKER-USER ! -i lo -p tcp -m conntrack --ctorigdstport 8080 --ctdir ORIGINAL ! -s 127.0.0.0/8 -j DROP 2>/dev/null \
-  || iptables -I DOCKER-USER 1 ! -i lo -p tcp -m conntrack --ctorigdstport 8080 --ctdir ORIGINAL ! -s 127.0.0.0/8 -j DROP
+for i in \$(seq 1 30); do iptables -L DOCKER-USER >/dev/null 2>&1 && break; sleep 1; done
+iptables -C DOCKER-USER -i $IF -p tcp -m conntrack --ctorigdstport 8080 --ctdir ORIGINAL -j DROP 2>/dev/null \\
+  || iptables -I DOCKER-USER 1 -i $IF -p tcp -m conntrack --ctorigdstport 8080 --ctdir ORIGINAL -j DROP
 GUARD
 chmod 755 /usr/local/sbin/paris-docker-guard
 cat > /etc/systemd/system/paris-docker-guard.service <<'UNIT'
@@ -56,11 +66,13 @@ Requires=docker.service
 PartOf=docker.service
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/local/sbin/paris-docker-guard
 [Install]
 WantedBy=docker.service
 UNIT
 systemctl daemon-reload && systemctl enable --now paris-docker-guard.service >/dev/null
+systemctl restart paris-docker-guard.service
 
 say "5 swap (4 GB) for the first build"
 if ! swapon --show | grep -q /swapfile; then
@@ -72,5 +84,24 @@ say "6 HTTPS: Caddy for $TRIAL_HOSTNAME -> the program on 127.0.0.1:8080"
 sed "s/__TRIAL_HOSTNAME__/$TRIAL_HOSTNAME/" "$(dirname "$0")/Caddyfile.tmpl" > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 systemctl enable caddy >/dev/null && systemctl reload-or-restart caddy
+
+say "7 the trial copy starts again after a reboot or a Docker update"
+printf 'TRIAL_HOSTNAME=%s\n' "$TRIAL_HOSTNAME" > /etc/paris-trial.env && chmod 644 /etc/paris-trial.env
+cat > /etc/systemd/system/paris-trial.service <<'UNIT'
+[Unit]
+Description=PARIS trial copy (fake data): start it again after a reboot
+After=docker.service network-online.target paris-docker-guard.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=ubuntu
+EnvironmentFile=/etc/paris-trial.env
+WorkingDirectory=/home/ubuntu/paris
+ExecStart=/usr/bin/bash deploy/trial/trial_up.sh --start
+TimeoutStartSec=1800
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload && systemctl enable paris-trial.service >/dev/null
 
 say "DONE (ports open from outside: 22 80 443)"

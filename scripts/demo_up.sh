@@ -136,6 +136,8 @@ else
     git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD || fail "could not fetch the pinned frappe_docker"
   fi
   sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+  # TRIAL-HOST (D-135): on the trial server the web port answers only on the server itself (Caddy serves https in front of it)
+  [ "${TRIAL_BIND_LOCAL:-}" = 1 ] && sed -i -E 's#- "8080:8080"#- "127.0.0.1:8080:8080"#' frappe_docker/pwd.yml
   say "compose file uses: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
   say "STEP 2 ERPNext 16.60.0: download"
   say "STEP 3 start ERPNext"

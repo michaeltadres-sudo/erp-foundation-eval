@@ -10,19 +10,22 @@ Ready on branch `paris-trial-host` (Duet thread, 23 Dec):
 Checked here: shell syntax, the YAML parses, the Arm images exist (frappe/erpnext v16.60.0: amd64 and arm64). NOT tested: a real Oracle
 server (none exists yet). The first run on the real server is the test; its CHECK lines decide.
 
+The repository is PUBLIC: every run log and summary is readable by anyone, so no password, key or code is ever printed (checked by the
+review of 6f07cbd and its fixes). Independent review: 23 Dec, 1 High and 5 Medium, all fixed in the second commit (workflow on main; the
+web port bound to 127.0.0.1 plus a guard on the outside interface; the image's rules file edited instead of saving Docker's chains; the
+server's host key pinned after the first run; the tested commit deployed; keep-alive on the long SSH session; restart at boot).
+
 Missing, and who:
 1. **Michael** (Part A, with the main chat): the Oracle account, one A1.Flex server (2 OCPU, 12 GB, Ubuntu 24.04 Arm, 100 GB), and in the
    server's network "security list" two more ingress rules: TCP 80 and TCP 443 from 0.0.0.0/0 (Oracle opens only 22 by default).
-2. **Michael**: three repo secrets at https://github.com/michaeltadres-sudo/erp-foundation-eval/settings/secrets/actions:
-   `TRIAL_SSH_KEY` (the private key file's text), `TRIAL_HOST` (the server's public IP), and optionally `GEMINI_API_KEY`.
-   Never in any chat.
-3. **Someone allowed to write workflows** (his other Claude, or Michael): copy `trial-deploy.yml.draft` to `.github/workflows/trial-deploy.yml`
-   on paris-lab, and merge `paris-trial-host` into paris-lab. The Duet thread cannot write workflows.
-4. **Michael's decision** before the first run: how he receives his first owner login. The lab writes random passwords and the owner's
-   authenticator key to a file on the server only, which he cannot open from a phone. Options:
-   a) he sets his own owner password as one more secret (`TRIAL_OWNER_PW`), and the owner's second factor is enrolled on the phone through
-      the program's own first-device window (the production path, D-065) - needs a small change in lab_up.sh, then tested on paris-lab;
-   b) the deploy run puts the logins in the run's private summary once (visible to anyone with access to the repo; against "secrets never in
-      logs", so not recommended).
-5. **Next, after the first run**: an update that keeps the logins and the data instead of a full rebuild (today every automatic deploy rebuilds,
-   about an hour on 2 Arm cores, with new fake data and new passwords).
+2. **Michael**, by his own hand only: four repo secrets at https://github.com/michaeltadres-sudo/erp-foundation-eval/settings/secrets/actions:
+   `TRIAL_SSH_KEY` (the private key file's text), `TRIAL_HOST` (the server's public IP), `TRIAL_OWNER_PW` (his own password for the trial
+   copy's owner account, 12 characters or more; option (a), the working default), and optionally `GEMINI_API_KEY`. Never in any chat.
+3. **His other Claude** (the Duet thread may not write workflows): the steps are in docs/briefs/TRIAL_HOST_workflow_steps.md on main.
+4. **Open, later**: the owner's passkey (needed only for his sensitive owner changes; reading and selling work without it). The first-device
+   window prints a one-time code on the server console only (D-065), which he cannot see from a phone; a safe way to hand it to him is a
+   design change for him to decide, not built.
+
+How updates work: a deploy after owner-lab passes on paris-lab UPDATES the copy (new code and its tables; his login, the other users and the
+data stay). `--rebuild` (a box in the "Run workflow" form) starts from scratch with new fake data and new passwords for the other users. The
+pinned host key lives in the workflow cache: unused for 7 days it expires and the next run records it again (trust on first use).

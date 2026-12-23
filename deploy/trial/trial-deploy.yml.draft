@@ -1,6 +1,8 @@
-# DRAFT for .github/workflows/trial-deploy.yml (the Duet thread may not write workflows; whoever may copies this file there unchanged).
+# DRAFT for .github/workflows/trial-deploy.yml ON main (GitHub starts workflow_run and workflow_dispatch only from the default branch; review H1).
+# The Duet thread may not write workflows: whoever may copies this file there unchanged (see deploy/trial/README.md).
 # TRIAL-HOST (D-135): deploys the trial copy to Michael's Oracle Always Free server. Secrets he enters himself in the repo settings:
-#   TRIAL_SSH_KEY (the server's private key), TRIAL_HOST (the server's public IP), GEMINI_API_KEY (optional, free key).
+#   TRIAL_SSH_KEY (the server's private key), TRIAL_HOST (the server's public IP), TRIAL_OWNER_PW (his own owner password, 12+ characters),
+#   GEMINI_API_KEY (optional, free key). The repository is PUBLIC: run logs are readable by anyone, so nothing secret is ever printed.
 # Runs by hand, and by itself after owner-lab passes on paris-lab (every finished feature reaches the trial copy). No secret is printed.
 name: trial-deploy
 on:
@@ -27,7 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: paris-lab
+          ref: ${{ github.event.workflow_run.head_sha || 'paris-lab' }}     # the commit owner-lab tested (review M5)
+      - name: The server's host key from the first run (trust on first use; review M4)
+        uses: actions/cache@v4
+        with:
+          path: ~/.ssh/known_hosts
+          key: trial-known-hosts-v1
       - name: SSH key (never printed)
         env:
           KEY: ${{ secrets.TRIAL_SSH_KEY }}
@@ -36,26 +43,31 @@ jobs:
           [ -n "$KEY" ] && [ -n "$HOST" ] || { echo "CHECK trial secrets_set=FAIL"; exit 1; }
           [[ "$HOST" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "CHECK trial host_is_an_ip=FAIL"; exit 1; }
           install -m 700 -d ~/.ssh && printf '%s\n' "$KEY" > ~/.ssh/trial && chmod 600 ~/.ssh/trial
-          ssh-keyscan -T 20 "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts > /dev/null 2>&1; then
+            echo "first run: the server's host key is recorded now and checked on every later run"
+            ssh-keyscan -T 20 -t ed25519 "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+          echo "SSH_OPTS=-i $HOME/.ssh/trial -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=10" >> "$GITHUB_ENV"
           echo "TRIAL_HOSTNAME=$(echo "$HOST" | tr . -).sslip.io" >> "$GITHUB_ENV"
       - name: Copy this checkout to the server
         env:
           HOST: ${{ secrets.TRIAL_HOST }}
         run: |
           rsync -az --delete --exclude .git --exclude frappe_docker --exclude lab_state --exclude DEMO_LOGIN.txt --exclude demo.log --exclude .demo_ready \
-            -e "ssh -i ~/.ssh/trial -o BatchMode=yes" ./ "ubuntu@$HOST:paris/"
+            -e "ssh $SSH_OPTS" ./ "ubuntu@$HOST:paris/"
       - name: Server set-up (hardening, Docker, HTTPS; idempotent)
         env:
           HOST: ${{ secrets.TRIAL_HOST }}
-        run: ssh -i ~/.ssh/trial -o BatchMode=yes "ubuntu@$HOST" "sudo TRIAL_HOSTNAME=$TRIAL_HOSTNAME bash paris/deploy/trial/server_setup.sh"
-      - name: Build or update the trial copy
+        run: ssh $SSH_OPTS "ubuntu@$HOST" "sudo TRIAL_HOSTNAME=$TRIAL_HOSTNAME bash paris/deploy/trial/server_setup.sh"
+      - name: Build or update the trial copy (an update keeps the logins and the data)
         env:
           HOST: ${{ secrets.TRIAL_HOST }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TRIAL_OWNER_PW: ${{ secrets.TRIAL_OWNER_PW }}
         run: |
-          mode=""; [ "${{ github.event_name }}" = workflow_run ] && mode="--rebuild"; [ "${{ inputs.rebuild }}" = true ] && mode="--rebuild"
-          printf '%s' "$GEMINI_API_KEY" | ssh -i ~/.ssh/trial -o BatchMode=yes "ubuntu@$HOST" \
-            "cd paris && GEMINI_API_KEY=\$(cat) TRIAL_HOSTNAME=$TRIAL_HOSTNAME sg docker -c 'bash deploy/trial/trial_up.sh $mode'"
+          mode="--deploy"; [ "${{ inputs.rebuild }}" = true ] && mode="--rebuild"
+          printf '%s\n%s\n' "$(printf '%s' "$GEMINI_API_KEY" | base64 -w0)" "$(printf '%s' "$TRIAL_OWNER_PW" | base64 -w0)" \
+            | ssh $SSH_OPTS "ubuntu@$HOST" "cd paris && TRIAL_SECRETS_STDIN=1 TRIAL_HOSTNAME=$TRIAL_HOSTNAME sg docker -c 'bash deploy/trial/trial_up.sh $mode'"
       - name: The phone link answers
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -m 30 "https://$TRIAL_HOSTNAME/login")
