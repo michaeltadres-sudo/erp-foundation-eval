@@ -134,7 +134,9 @@ def run():
                                                                     "wa_free_instance", "wa_free_token")), ""))
         check("only_the_test_gateway_exists", lambda: (meta.get_field("wa_free_provider").options.split("\n") == ["", "mock"], ""))
         check("token_is_a_password_field", lambda: meta.get_field("wa_free_token").fieldtype == "Password")
-        check("recipients_doctype_has_no_role_permission", lambda: (not frappe.get_meta(REC).permissions, ""))
+        check("recipients_table_closed_to_frappes_own_routes", lambda: (
+            not frappe.has_permission(REC, "read", user=U["sysmgr"]) and not frappe.has_permission(REC, "write", user=U["sysmgr"]),
+            str([(p.role, p.read, p.write) for p in frappe.get_meta(REC).permissions])))
 
         def sysmgr_switch():
             d = frappe.get_doc("PARIS Settings")
@@ -166,6 +168,7 @@ def run():
         check("rerouting_an_internal_row_refused", lambda: refused(reroute, "WA_LOCKED"))
         frappe.db.rollback()
         cust = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": mobile(), "customer_name": f"TEST customer {TAG}", "message": f"TEST invoice {TAG}"})
+        cust.flags.ignore_mandatory = cust.flags.ignore_links = True
         cust.insert(ignore_permissions=True)
         frappe.db.commit()
 

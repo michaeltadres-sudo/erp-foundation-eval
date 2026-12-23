@@ -1033,3 +1033,5 @@ doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else
 _cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get("validate")
 doc_events["PARIS WhatsApp Message"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.wa_free.guard_message"]
 scheduler_events["cron"].setdefault("* * * * *", []).append("paris_erp.wa_free.run")
+has_permission["PARIS WA Recipient"] = "paris_erp.wa_free.recipient_has_permission"
+permission_query_conditions["PARIS WA Recipient"] = "paris_erp.wa_free.recipient_query_conditions"

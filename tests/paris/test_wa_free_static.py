@@ -55,3 +55,4 @@ def test_hooks_wire_the_guard_the_settings_and_the_minute_job():
     h = (ROOT / "hooks.py").read_text(encoding="utf-8")
     assert '"paris_erp.wa_free.guard_message"' in h and '"paris_erp.wa_free.validate_settings"' in h
     assert 'setdefault("* * * * *", []).append("paris_erp.wa_free.run")' in h
+    assert 'has_permission["PARIS WA Recipient"]' in h and 'permission_query_conditions["PARIS WA Recipient"]' in h

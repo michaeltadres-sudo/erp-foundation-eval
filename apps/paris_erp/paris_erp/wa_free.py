@@ -134,7 +134,8 @@ def guard_message(doc, method=None):
             _refuse("WA_LOCKED", _("The route of an internal WhatsApp alert is written by the program only."))
     if before.get("wa_route"):
         old = frappe.db.get_value(WA, doc.name, ["status", "error", "message", "phone"], as_dict=True) or {}
-        if any(cstr(old.get(k)) != cstr(doc.get(k)) for k in ("status", "error", "message", "phone")):
+        locked = ("message", "phone") if frappe.flags.get("paris_whatsapp_sender") else ("status", "error", "message", "phone")
+        if any(cstr(old.get(k)) != cstr(doc.get(k)) for k in locked):      # the future official sending service may mark status / error only
             _refuse("WA_LOCKED", _("An internal WhatsApp alert is not edited or sent again by hand."))
 
 
@@ -159,6 +160,16 @@ def queue_internal(user, text, kind, day, extra=""):
         return None
     finally:
         frappe.flags.paris_wa_free_write = False
+
+
+# ---------------------------------------------------------------------------------------------------------------- the recipients table
+def recipient_has_permission(doc=None, ptype=None, user=None, **kwargs):
+    """Nobody reads or writes PARIS WA Recipient through Frappe's own routes; the owner reads it through recipients()."""
+    return False
+
+
+def recipient_query_conditions(user=None, doctype=None):
+    return "1=0"
 
 
 # ---------------------------------------------------------------------------------------------------------------- consent and stop
