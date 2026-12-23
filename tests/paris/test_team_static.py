@@ -108,8 +108,8 @@ def test_sql_in_the_team_is_constant_text():
 
 
 def test_every_t1_check_has_a_function():
-    # D-072 (T3 is built in steps): every T1 check keeps its function, and every function is of a check of the pieces built so far (up to 3)
+    # D-072 (T3 and T6 are built in steps): every T1 check keeps its function, and every function is of a check of the pieces built so far (up to 6)
     t = _tree("team_checks.py")
     d = [n.value for n in t.body if isinstance(n, ast.Assign) and n.targets[0].id == "CHECK_FUNCS"][0]
     funcs = {k.value for k in d.keys}
-    assert set(L.built_checks(1)) <= funcs <= set(L.built_checks(3))
+    assert set(L.built_checks(1)) <= funcs <= set(L.built_checks(6))

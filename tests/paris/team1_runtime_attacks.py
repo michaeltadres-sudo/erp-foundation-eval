@@ -463,12 +463,14 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8", "SA1", "HR1", "HR2", "RI4", "RI6"):
         # review: «not installed» is accepted only where the source really is missing
         mod = {"FI3": ("cheques", "PARIS Cheque"), "FI4": ("overdue", None), "FI6": ("obligations", "PARIS Obligation"),
                "FI2": ("cash_handover", "PARIS Cash Handover"), "ST6": ("damaged", "PARIS Damaged Lot"), "FI9": ("month_close", None),
                "PU2": ("supplier_watch", "PARIS Supplier Alert"), "PU3": ("supplier_watch", "PARIS Supplier Alert"), "PU4": ("auto_po", None),
-               "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None), "FI8": ("expenses", "PARIS Branch Expense")}.get(cid)
+               "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None), "FI8": ("expenses", "PARIS Branch Expense"),
+               "SA1": ("daily_report", None), "HR1": ("attendance", "PARIS Attendance"), "HR2": ("sales_team", "PARIS Sales Target"),
+               "RI4": ("team_checks", "PARIS Sync Issue"), "RI6": ("exceptions_report", None)}.get(cid)
         ok_out = ("ok", "cards") + (("not_installed",) if mod and not C.present(*mod) else ())
         check(f"t3_{cid.lower()}_ran", lambda cid=cid, ok_out=ok_out: (res.get(cid, {}).get("outcome") in ok_out, str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
@@ -509,6 +511,26 @@ def _run(undo):
         want8 = {b for b in set(c8) | set(p8) if L.expense_rise(c8.get(b), p8.get(b)) is not None}
         got8 = {c.branch for c in cards_of("FI8", None, list(L.OPEN_STATES))}
         check("t3_fi8_parity_with_the_expenses", lambda: (got8 == want8, f"want={sorted(want8)} got={sorted(got8)}"))
+    if frappe.db.exists("DocType", "PARIS Sync Issue"):
+        want_r4 = {p for p in frappe.get_all("PARIS Sync Issue", filters={"status": "Open"}, pluck="pos_profile") if p}
+        got_r4 = {c.identity for c in cards_of("RI4", None, list(L.OPEN_STATES))}
+        check("t6_ri4_parity_with_the_open_sync_issues", lambda: (got_r4 == want_r4, f"want={sorted(want_r4)} got={sorted(got_r4)}"))
+    if C.present("attendance", "PARIS Attendance") and clock.today().weekday() == 5:
+        from paris_erp import attendance as ATT
+        d = clock.today()
+        brs = sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w})
+        rates = ATT.branch_month_rates(brs, d.replace(day=1), d)
+        want_h1 = {b for b, r in rates.items() if L.attendance_low(r)}
+        got_h1 = {c.branch for c in cards_of("HR1", None, list(L.OPEN_STATES))}
+        check("t6_hr1_parity_with_the_attendance_rates", lambda: (got_h1 == want_h1, f"want={sorted(want_h1)} got={sorted(got_h1)}"))
+    if C.present("exceptions_report"):
+        from paris_erp import exceptions_report as XR
+        y = add_days(clock.today(), -1)
+        ex, ref = L.exception_counts(XR.collect(y), set(XR.LABELS))
+        got_r6 = cards_of("RI6", str(y), list(L.STATES))
+        # a card only when there is something (none on a clean day); its count equals the report's (a day older than the switch-on makes none: C-O2)
+        check("t6_ri6_parity_with_yesterdays_exceptions", lambda: (len(got_r6) <= 1 and (bool(ex or ref) or not got_r6)
+                                                                  and (not got_r6 or flt(got_r6[0].quantity) == ex + ref), f"{ex} {ref} {len(got_r6)}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)
