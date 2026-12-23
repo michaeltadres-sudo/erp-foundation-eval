@@ -14,9 +14,23 @@ Branch paris-f-team-t6 (from paris-f-team-t4). Tests first on paris-f-team-t6-re
   a privileged sign-in, an own password change, an approved return executed) and his own rows. The card names this subset; the digest screen
   counts every row.
 
+## Step 2 (built)
+- **SA2**: a branch's discounts yesterday 15% or more of the list value (sold + discounted, as F15 measures an invoice), with sales of 2,000
+  or more; the daily report's discount and sales blocks. Same branch rule as SA1.
+- **RI3**: a single return of 1,000 or more (High, about its cashier, seen by the sweep at once), and a finished branch-day with 5 returns or
+  more or returns of 20% of sales or more (Medium). Fact time = the return's creation.
+- **One problem, one card**: the checks run in the order ST1, FI1, FI2, RI3, SA2, then RI1, then EX1. An RI1 finding is held by an SA2 card of
+  its branch and day (unusual discount), or by owner cards that hold every one of its documents, and only by a card of the same or higher
+  severity; a held finding is added to the holding card (its evidence and people), and an RI1 card made for it earlier closes as held. One-off
+  owner cards of RI1's 7-day window hold their documents even once closed. Many cancellations are never held by RI3 (they count cancelled sales).
+  Known limits: an anomaly's day follows its creation and offline sales synced later can miss the match (a second card, never a lost one);
+  evidence is capped at 20 documents per card.
+
+Step 2 review (23 Dec): 2 High (RI3 judged unfinished days; held findings were thrown away and could hide a higher one), 3 Medium (closed
+owner cards held nothing; an earlier RI1 card stayed open; a runtime check could not fail), Lows: all fixed with tests first.
+
 ## Not built yet
-SA2 (discounts) and RI3 (big returns) need the "one problem, one card" rule (2.4: ST1, FI1, FI2, RI3, SA2, then RI1, then EX1) so that RI1 does
-not repeat them; SA3 and HR3 need their sources' reading cores split out; EX3 comes with assignment; the staff view (TEAM-VIEW) is step 2.
+SA3 and HR3 need their sources' reading cores split out; EX3 comes with assignment; the staff view (TEAM-VIEW) is step 2.
 
 ## Independent review (23 Dec): 1 High, 4 Medium, Lows
 High: SA1 did not mark skipped branches (no closing, open sync issue) as not checked. Medium: SA1 returned no checked set; RI6 counted routine
