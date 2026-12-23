@@ -1,0 +1,14 @@
+# TRIAL-HOST: HTTPS for the trial copy (fake data only). Let's Encrypt certificate made and renewed by Caddy itself.
+__TRIAL_HOSTNAME__ {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:8080 {
+		header_up Host {host}
+		header_up X-Forwarded-Proto https
+	}
+}
