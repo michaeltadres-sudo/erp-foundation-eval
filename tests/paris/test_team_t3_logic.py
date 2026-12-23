@@ -131,3 +131,25 @@ def test_fi5_forecast_under_the_limit_is_critical_inside_seven_days():
     assert L.forecast_severity(f, TODAY) == "Critical"
     assert L.forecast_severity(dict(f, first_below="2027-01-10"), TODAY) == "High"
     assert L.forecast_severity({"below": False, "first_below": None}, TODAY) is None
+
+
+# ---------------------------------------------------------------- step 4: margins, items that run out
+def test_pu1_items_at_their_reorder_point_by_supplier():
+    lines = [{"item_code": "I1", "supplier": "S1", "at_reorder_point": True, "available": 3, "velocity": 7, "amount": 100, "suggested": 5},
+             {"item_code": "I2", "supplier": "S1", "at_reorder_point": True, "available": 20, "velocity": 7, "amount": 50, "suggested": 2},
+             {"item_code": "I3", "supplier": "S1", "at_reorder_point": False, "available": 1, "velocity": 7, "amount": 10, "suggested": 1},
+             {"item_code": "I4", "supplier": None, "at_reorder_point": True, "available": 0, "velocity": 0, "amount": 0, "suggested": 3}]
+    g = {x["supplier"]: x for x in L.reorder_groups(lines, {"S1": ["PO1"]})}
+    assert g["S1"]["items"] == 2 and g["S1"]["min_days"] == 3 and g["S1"]["value"] == 150 and g["S1"]["drafts"] == 1
+    assert g["S1"]["severity"] == "High" and g["S1"]["identity"] == "S1"
+    assert g[None]["identity"] == "-" and g[None]["min_days"] == 0 and g[None]["severity"] == "High"
+
+
+def test_pu1_more_than_a_week_of_cover_is_medium():
+    g = L.reorder_groups([{"item_code": "I1", "supplier": "S1", "at_reorder_point": True, "available": 20, "velocity": 7, "amount": 1,
+                           "suggested": 1}], {})
+    assert g[0]["severity"] == "Medium" and g[0]["min_days"] == 20
+
+
+def test_fi7_last_week_is_the_monday_week_before():
+    assert L.last_week_ref(dt.date(2026, 12, 23)) == dt.date(2026, 12, 16)
