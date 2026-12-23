@@ -87,7 +87,7 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "handover": "/desk/paris-cash-handover", "transfers_in": "/app/stock-entry", "damaged": "/desk/paris-damaged",
           "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order",
           "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow", "auto_po": "/app/purchase-order",
-          "margin": "/app/query-report/Gross Profit"}
+          "margin": "/app/query-report/Gross Profit", "expenses": "/app/query-report/PARIS Monthly Branch Expenses"}
 
 
 class TeamError(Exception):
@@ -597,3 +597,24 @@ def months_to_check(day, started_on, back=3):
     if out and day.day < 5 and out[-1][0] == (this_first - _dt.timedelta(days=1)).replace(day=1):
         out = out[:-1]
     return out
+
+
+# ---------------------------------------------------------------- FI8
+def month_to_date(day):
+    day = _d(day)
+    return day.replace(day=1), day
+
+
+def same_days_last_month(day):
+    """The first day of last month to the same day of the month (its last day when last month is shorter)."""
+    day = _d(day)
+    first, last = _month_span((day.replace(day=1) - _dt.timedelta(days=1)).replace(day=1))
+    return first, min(last, first.replace(day=min(day.day, last.day)))
+
+
+def expense_rise(cur, prev):
+    """FI8: the percent above last month when the branch spent more than 125% of it by the same day; None otherwise (or with no last month)."""
+    cur, prev = _money(cur), _money(prev)
+    if prev <= 0 or cur <= 1.25 * prev + 1e-9:
+        return None
+    return round((cur / prev - 1) * 100, 1)

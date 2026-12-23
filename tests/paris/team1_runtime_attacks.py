@@ -463,12 +463,12 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8"):
         # review: «not installed» is accepted only where the source really is missing
         mod = {"FI3": ("cheques", "PARIS Cheque"), "FI4": ("overdue", None), "FI6": ("obligations", "PARIS Obligation"),
                "FI2": ("cash_handover", "PARIS Cash Handover"), "ST6": ("damaged", "PARIS Damaged Lot"), "FI9": ("month_close", None),
                "PU2": ("supplier_watch", "PARIS Supplier Alert"), "PU3": ("supplier_watch", "PARIS Supplier Alert"), "PU4": ("auto_po", None),
-               "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None)}.get(cid)
+               "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None), "FI8": ("expenses", "PARIS Branch Expense")}.get(cid)
         ok_out = ("ok", "cards") + (("not_installed",) if mod and not C.present(*mod) else ())
         check(f"t3_{cid.lower()}_ran", lambda cid=cid, ok_out=ok_out: (res.get(cid, {}).get("outcome") in ok_out, str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
@@ -498,6 +498,17 @@ def _run(undo):
                  if sells and not MC.is_locked(COMPANY, last)}
         got9 = {c.identity for c in cards_of("FI9", None, list(L.OPEN_STATES)) if c.company == COMPANY}
         check("t3_fi9_parity_with_the_month_lock", lambda: (got9 == want9, f"want={sorted(want9)} got={sorted(got9)}"))
+    if C.present("expenses", "PARIS Branch Expense"):
+        d = clock.today()
+        def tot(a, b):
+            out = {}
+            for r in frappe.get_all("PARIS Branch Expense", filters={"status": "Posted", "expense_date": ["between", [a, b]]}, fields=["branch", "amount"]):
+                out[r.branch] = out.get(r.branch, 0) + flt(r.amount)
+            return out
+        c8, p8 = tot(*L.month_to_date(d)), tot(*L.same_days_last_month(d))
+        want8 = {b for b in set(c8) | set(p8) if L.expense_rise(c8.get(b), p8.get(b)) is not None}
+        got8 = {c.branch for c in cards_of("FI8", None, list(L.OPEN_STATES))}
+        check("t3_fi8_parity_with_the_expenses", lambda: (got8 == want8, f"want={sorted(want8)} got={sorted(got8)}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)

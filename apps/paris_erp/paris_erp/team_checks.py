@@ -556,6 +556,34 @@ def fi7(ctx):
     return done([c], checked={week}, complete="UNCOSTED_SALES" not in notes, notes=notes)
 
 
+def _expense_totals(start, end):
+    rows = frappe.db.sql("""select `branch`, sum(`amount`) as `total` from `tabPARIS Branch Expense`
+                            where `status` = 'Posted' and `expense_date` between %(s)s and %(e)s group by `branch`""",
+                         {"s": start, "e": end}, as_dict=True)
+    return {r.branch: flt(r.total) for r in rows}
+
+
+def fi8(ctx):
+    """A branch spent more than 125% of last month by the same day (F12 PARIS Branch Expense, Posted, by expense date: the rows of its monthly
+    report, here month to date against the same days of last month)."""
+    if not present("expenses", "PARIS Branch Expense"):
+        return result("not_installed")
+    s1, e1 = L.month_to_date(ctx["day"])
+    s0, e0 = L.same_days_last_month(ctx["day"])
+    cur, prev = _expense_totals(s1, e1), _expense_totals(s0, e0)
+    month = s1.strftime("%Y-%m")
+    cards, cache = [], {}
+    for b in sorted(set(cur) | set(prev), key=lambda x: x or ""):
+        pct = L.expense_rise(cur.get(b), prev.get(b))
+        if pct is None:
+            continue
+        cards.append(card("FI8", _company_of(b, cache) if b else None, b, f"{b or '-'}|{month}", "Medium",
+                          f"مصروفات الفرع زادت {pct:g}% عن نفس الأيام من الشهر اللي فات", amount=cur.get(b),
+                          figures=[("الشهر ده لحد النهارده", flt(cur.get(b))), ("نفس الأيام الشهر اللي فات", flt(prev.get(b))), ("الزيادة %", pct)],
+                          route="expenses"))
+    return done(cards)
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
                "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
-               "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7}
+               "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7, "FI8": fi8}
