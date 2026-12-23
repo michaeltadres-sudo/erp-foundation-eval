@@ -31,6 +31,7 @@ EXPECTED_READERS = ("Accounts User", "Accounts Manager", "System Manager")
 
 SI = "Sales Invoice"
 UUID_FIELD = "paris_client_uuid"
+STORE_CREDIT_PREFIX = "SC-"      # EXCH-1: a customer's store-credit card (paris_erp.exchange)
 TOL = 0.01
 # Largest amount or quantity the API accepts: a Currency/Float column (decimal 21,9) cannot hold 1e12 (audit finding AUD-3).
 MAX_NUMBER = 1e11
@@ -338,7 +339,8 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "cash_out_shift_limit": _shift_cash_out_limit(profile), "gift_card_max": _gift_card_max(),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
                     "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company}))),
-                    "salesperson_required": cint(bool(people))},
+                    "salesperson_required": cint(bool(people)),
+                    "exchange": _exchange_info()},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
                           for p in profile.payments],
@@ -348,6 +350,14 @@ def bootstrap(pos_profile: str, since: str | None = None):
                        "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
                        "balance_as_of": as_of} for c in customers],
     }
+
+
+def _exchange_info():
+    """EXCH-1: what the cashier screen needs to know offline (the window and the offline limit per shift; no money figure)."""
+    from paris_erp import exchange
+
+    st = exchange.settings()
+    return {"window_days": st["window_days"], "offline_limit": st["offline_limit"], "settles": ["store_credit", "cash"]}
 
 
 @frappe.whitelist(methods=["POST", "GET"])
@@ -524,10 +534,13 @@ def _price_at(profile, codes, when):
     return price_at(profile.selling_price_list, codes, when)
 
 
-def _build_and_submit(data, profile, offline=False, credit_notes=None):
+def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=None):
     """The whole sale, rules in the contract's order; raises PARISPOSError on any refusal. Returns the invoice name.
     offline=True is the sync path: redemptions refused, the time and shift checked, prices at the offline time, an
-    over-limit credit posted and noted in credit_notes (owner decision)."""
+    over-limit credit posted and noted in credit_notes (owner decision).
+    exchange (EXCH-1, internal only, never from a payload): {"card": the customer's store-credit card, "cap": the returned value}; the new
+    sale of an exchange takes min(total, cap) as a Gift Card payment from that card, online and offline (the exchange's own value, not a
+    redemption of a balance); paris_erp.exchange writes the card's ledger and checks everything else. A gift_card in the payload is ignored."""
     credit_notes = credit_notes if credit_notes is not None else []
     # Only sync_offline (which logs the credit_limit_exceeded Sync Issue) may post an over-limit credit sale. An online
     # submit_invoice that merely says "offline": 1 keeps the online credit check (audit finding AUD-2).
@@ -537,7 +550,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         fail("BAD_PAYLOAD", "client_uuid is required (at most 64 characters)")
     _check_invoice_type()
     redeem_points = cint(data.get("redeem_loyalty_points"))
-    gift = data.get("gift_card") or None
+    gift = data.get("gift_card") or None if exchange is None else None
     if gift is not None and not isinstance(gift, dict):
         fail("BAD_PAYLOAD", "gift_card must be an object")
     offline = offline or cint(data.get("offline"))
@@ -701,6 +714,9 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         gift_amount = _num(gift.get("amount"), "gift card amount")
         if not card or card.status != "Active" or card.company != profile.company:
             fail("GIFT_CARD_UNKNOWN", f"gift card {gift.get('card_code')} is unknown or disabled")
+        if cstr(card.name).startswith(STORE_CREDIT_PREFIX) and frappe.db.get_value("PARIS Gift Card", card.name, "customer") != customer:
+            # EXCH-1 (D-131): store credit belongs to the customer's phone number; it pays only that customer's sales
+            fail("STORE_CREDIT_OTHER_CUSTOMER", f"{card.card_code} is the store credit of another customer")
         if gift_amount <= 0:
             fail("BAD_PAYLOAD", "gift card amount must be more than 0")
         if gift_amount > flt(card.balance) + 1e-9:
@@ -734,6 +750,16 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         doc.insert()
     except frappe.UniqueValidationError:
         fail("DUPLICATE_IN_PROGRESS", f"another request is saving client_uuid {uuid}; retry to get its invoice")
+    if exchange:
+        # EXCH-1: the exchange's value pays the new sale first (its total is known only now, at the server's prices and discounts)
+        take = L.money(min(flt(doc.rounded_total or doc.grand_total), flt(exchange["cap"])))
+        if take > TOL:
+            if GIFT_CARD_MODE not in types:
+                fail("EXCHANGE_SETUP", f"POS Profile {profile.name} has no {GIFT_CARD_MODE} payment method")
+            doc.append("payments", {"mode_of_payment": GIFT_CARD_MODE, "amount": take, "account": _payment_account(GIFT_CARD_MODE, profile.company)})
+            payments.append({"mode_of_payment": GIFT_CARD_MODE, "type": types[GIFT_CARD_MODE], "amount": take})
+            doc.flags.paris_gift_card_checked = True
+            doc.save()
 
     total = flt(doc.rounded_total or doc.grand_total)
     s = L.settle(total, payments, extra_paid=flt(doc.loyalty_amount))
@@ -763,7 +789,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None):
         else:
             _check_credit(customer, profile.company, s["unpaid"])
             _check_overdue(customer)
-    doc.flags.paris_gift_card_checked = bool(gift)
+    doc.flags.paris_gift_card_checked = bool(gift) or bool(exchange)
     doc.submit()
     # D-027 B / D-029 #1: a discount above the cashier cap is an exceptional discount in the owner's daily report:
     # employee (the user), the discount (per line, invoice, amount, effective %), the caps at that time, the approving
@@ -1354,6 +1380,19 @@ def approve_cash_move(cash_move: str, approve: str | int = 1):
     return out
 
 
+# ---------------------------------------------------------------- shift opening (SHIFT-1, owner decision D-132)
+@frappe.whitelist(methods=["POST"])
+def open_shift(pos_profile: str, opening_cash: str | float | None = None):
+    """The cashier opens his own shift (D-132 option A): opening_cash is the cash in the drawer (a number, for the profile's
+    cash mode) or {"Cash": 1500, "TEST Card": 0, ...}. The checks, the locks, the guarded insert and the log are in
+    paris_erp.shift_open.open_for. Answer: {name, period_start_date, user, pos_profile, status, balance_details}."""
+    from paris_erp import shift_open
+
+    shift_open.check_caller(pos_profile, fail)     # D-132: a cashier (PARIS Cashier) listed on this enabled profile, logged refusals
+    _profile(pos_profile)                          # the cashier API's own gate (review finding 11)
+    return shift_open.open_for(pos_profile, opening_cash, fail)
+
+
 # ---------------------------------------------------------------- shift closing (finding 3)
 def _shift_numbers(profile, shift):
     from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import get_session_invoices
@@ -1713,6 +1752,10 @@ def _review_draft(entry, profile):
 
 
 def _sync_one(entry):
+    if entry.get("kind") == "exchange":        # EXCH-1 (D-130): an offline exchange from the same queue, same client id rules
+        from paris_erp import exchange
+
+        return exchange.sync_one(entry)
     uuid = cstr(entry.get("client_uuid")).strip()
     if not uuid:
         return {"client_uuid": None, "status": "refused", "code": "BAD_PAYLOAD", "invoice": None, "issue": None}

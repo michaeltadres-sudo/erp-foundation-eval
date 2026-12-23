@@ -1,7 +1,8 @@
 /* PARIS cashier screen: Frappe desk page /desk/paris-pos (docs/PARIS_POS_UI.md).
  * Plain JavaScript, no build step: Frappe serves this file through `getpage` and keeps it in localStorage.
- * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with ERPNext's own
- * create_opening_voucher (the contract has no open method) and closed with the contract's close_shift.
+ * Server contract: docs/PARIS_POS_API.md (paris_erp.api.pos.*). The shift is opened with the contract's open_shift
+ * (SHIFT-1, owner decision D-132: the cashier holds no Sales Manager role and no right to make a POS Opening Entry himself)
+ * and closed with the contract's close_shift.
  * Offline: the bootstrap is cached in IndexedDB under a key made of site + server build + app versions + profile;
  * other keys are deleted on start. Unsent invoices live in their own store, keyed by client UUID, and are never
  * deleted automatically while not synced. The page itself is kept loadable offline by /paris-pos-sw.js. */
@@ -10,7 +11,6 @@
 
 	const SCHEMA = "1";
 	const API_POS = "paris_erp.api.pos.";
-	const OPEN_SHIFT = "erpnext.selling.page.point_of_sale.point_of_sale.create_opening_voucher";
 	const SCAN_MAX_GAP = 60; // ms between keys of a keyboard-wedge scanner
 	const SCAN_MIN_LEN = 4;
 	const PHONE_RE = /^01[0125][0-9]{8}$/;
@@ -21,6 +21,13 @@
 		POS_SETTINGS_INVOICE_TYPE: "إعدادات نقطة البيع يجب أن تستخدم فاتورة المبيعات (Sales Invoice). راجع مدير النظام.",
 		NO_OPEN_SHIFT: "لا توجد وردية مفتوحة باسمك اليوم. افتح وردية أولاً.",
 		SHIFT_OPEN_ELSEWHERE: "توجد وردية مفتوحة لمستخدم آخر أو من يوم سابق على نقطة البيع هذه. يجب إغلاقها أولاً.",
+		// SHIFT-1 (D-132): the server's own shift opening
+		SHIFT_ALREADY_OPEN: "لديك وردية مفتوحة بالفعل (هنا أو على نقطة بيع أخرى). أغلقها أولاً.",
+		SHIFT_BUSY: "يتم الآن حفظ فتح وردية أخرى. حدّث الصفحة وحاول مرة أخرى.",
+		OPENING_TOO_LARGE: "مبلغ بداية الوردية أكبر من الحد المسموح. راجع الرقم.",
+		NOT_A_CASHIER: "هذا الحساب ليس كاشيرًا. فتح الوردية للكاشير فقط.",
+		SHIFT_OPEN_PATH: "تُفتح الوردية من شاشة الكاشير فقط.",
+		POS_PROFILE_SETUP: "نقطة البيع هذه غير مربوطة بمخزن فرع. راجع مدير النظام.",
 		BAD_PAYLOAD: "بيانات ناقصة أو غير صحيحة.",
 		UNKNOWN_ITEM: "الصنف غير معروف أو غير قابل للبيع.",
 		ITEM_NOT_FOUND: "لم يتم العثور على صنف بهذا الباركود أو الكود.",
@@ -86,6 +93,25 @@
 		EMPTY_CART: "الفاتورة فارغة.",
 		SYNC_FIRST: "توجد فواتير لم تُرسل بعد. زامن الفواتير قبل إغلاق الوردية.",
 		ERROR: "حدث خطأ غير متوقع.",
+		// EXCH-1 (D-130 / D-131)
+		EXCHANGE_CART_FIRST: "ضع القطع الجديدة في الفاتورة أولاً، ثم اضغط استبدال.",
+		EXCHANGE_UNKNOWN_INVOICE: "رقم الفاتورة غير موجود أو ليست فاتورة بيع من الكاشير.",
+		EXCHANGE_OTHER_BRANCH: "الفاتورة من فرع آخر: لا استبدال هنا.",
+		ITEM_NOT_ON_INVOICE: "القطعة دي مش موجودة على الفاتورة الأصلية.",
+		ALREADY_RETURNED: "القطعة دي اترجعت أو اتبدلت قبل كده.",
+		EXCHANGE_WINDOW: "مدة الاستبدال انتهت لهذه الفاتورة.",
+		EXCHANGE_LOWER_OFFLINE: "بدون إنترنت: القطع الجديدة لازم تكون بنفس السعر أو أغلى.",
+		EXCHANGE_OFFLINE_LIMIT: "وصلت لأقصى عدد استبدالات بدون إنترنت في الوردية دي. استنى النت.",
+		EXCHANGE_LOWER_NOT_ALLOWED: "الفاتورة الأصلية عليها مبلغ آجل أو اتدفعت بنقاط: الاستبدال بنفس السعر أو أغلى، أو اعمل مرتجع.",
+		EXCHANGE_CASH_NOT_CASH_SALE: "الفاتورة الأصلية مش مدفوعة نقدي: الفرق يبقى رصيد في المحل، أو اعمل مرتجع.",
+		EXCHANGE_APPROVAL_REQUIRED: "الفرق النقدي أكبر من الحد: اطلب موافقة مدير الفرع.",
+		EXCHANGE_UNPAID: "لازم الفرق يتدفع كله دلوقتي (مفيش آجل في الاستبدال).",
+		EXCHANGE_SETUP: "نقطة البيع دي مش متجهزة للاستبدال (طريقة دفع كارت الهدية). راجع المدير.",
+		EXCHANGE_VALUE: "قيمة المرتجع لا تطابق المدفوع على الفاتورة الأصلية. راجع المدير.",
+		STORE_CREDIT_PHONE_REQUIRED: "الرصيد بيتسجل على رقم موبايل العميل: اكتب الموبايل والاسم.",
+		STORE_CREDIT_OTHER_CUSTOMER: "الرصيد ده لعميل تاني.",
+		NO_CASH_OUT: "لا يُصرف أي مبلغ من الدرج في الاستبدال.",
+		NO_CASH_OUT_OFFLINE: "بدون إنترنت لا يوجد رد نقدي ولا رصيد في الاستبدال.",
 	};
 	const REDEEM_OFFLINE_NOTE =
 		"كروت الهدايا ونقاط الولاء تُستخدم فقط والإنترنت متصل، لأن رصيدها قد يكون استُخدم في فرع آخر. يمكن الدفع نقدًا أو بالبطاقة الآن.";
@@ -626,6 +652,7 @@
   <div class="pp-headinfo"><span id="pp-profile-name"></span><span id="pp-shift-name"></span><span id="pp-user"></span></div>
   <div class="pp-headbtns">
     <button class="pp-btn" id="pp-return-btn">مرتجع</button>
+    <button class="pp-btn" id="pp-exchange-btn">استبدال</button>
     <button class="pp-btn" id="pp-cash-btn">نقدية داخل/خارج</button>
     <button class="pp-btn" id="pp-close-btn">إغلاق الوردية</button>
     <button class="pp-btn" id="pp-sync-btn">مزامنة <span id="pp-sync" data-pending="0" data-review="0"></span></button>
@@ -1899,6 +1926,255 @@ ${x.lines
 		});
 	}
 
+	// ------------------------------------------------------------------ exchange (EXCH-1, D-130 / D-131)
+	// The new pieces are the current cart (scanned as usual, the same discounts and caps). The old pieces come from ONE original invoice.
+	// Online the server checks at once; offline the exchange is queued (equal-or-higher only, no money out) and checked at sync.
+	function exchInfo() {
+		return (S.boot && S.boot.profile && S.boot.profile.exchange) || { window_days: 14, offline_limit: 5 };
+	}
+	function offlineExchangesThisShift() {
+		const sh = S.boot && S.boot.open_shift;
+		const since = sh ? String(sh.period_start_date).slice(0, 19) : todayStr();
+		return S.queue.filter((e) => e.kind === "exchange" && String(e.created_at) >= since && e.status !== "refused").length;
+	}
+	function exchangePayload(st, offline) {
+		const c = cart();
+		const p = {
+			kind: "exchange",
+			client_uuid: st.uuid,
+			pos_profile: S.profile,
+			original_invoice: st.invoice,
+			return_lines: st.back.filter((b) => b.qty > 0).map((b) => (b.row ? { row: b.row, qty: b.qty } : { item_code: b.item_code, qty: b.qty })),
+			items: c.lines.map((l) => {
+				const x = { item_code: l.item_code, qty: l.qty, discount_percentage: l.discAmt ? 0 : l.disc || 0, note: l.note || "", sales_person: lineSp(c, l) };
+				if (l.discAmt) x.discount_amount = l.discAmt;
+				return x;
+			}),
+			sales_person: c.sp || null,
+			discount_percentage: c.invAmt ? 0 : c.invDisc || 0,
+			discount_amount: c.invAmt || 0,
+			payments: st.payIn > 0 ? [{ mode_of_payment: st.payMode, amount: st.payIn }] : [],
+			note: (st.note || "").trim(),
+		};
+		if (c.customer) {
+			if (c.customer.customer) p.customer = c.customer.customer;
+			p.customer_name = c.customer.customer_name;
+			if (c.customer.mobile) p.customer_phone = c.customer.mobile;
+		}
+		if (st.phone) p.customer_phone = st.phone;
+		if (st.name) p.customer_name = st.name;
+		if (!offline) {
+			// D-131 (online only): a cheaper new piece leaves store credit (default) or cash under the return rules
+			if (st.settle) p.settle = st.settle;
+			if (st.approval) p.approval = st.approval;
+		} else {
+			p.offline = 1;
+			p.offline_created_at = nowStr();
+		}
+		return p;
+	}
+	function openExchange() {
+		const c = cart();
+		if (!c.lines.length) return showMsg("EXCHANGE_CART_FIRST");
+		if (S.online && !shiftOk()) {
+			showMsg("NO_OPEN_SHIFT");
+			return openShiftDialog();
+		}
+		const st = { uuid: uuid4(), invoice: "", back: [], lines: null, settle: "store_credit", payIn: 0, payMode: cashModes()[0] || "Cash", approval: "" };
+		const modes = ((S.boot && S.boot.payment_modes) || []).map((x) => x.mode_of_payment).filter((x) => x !== "Gift Card");
+		const m = modal(
+			"pp-exch",
+			"استبدال",
+			`<div class="pp-muted">القطع الجديدة هي الفاتورة الحالية (${fmt(cartTotals(c).payable)}). اكتب أو امسح رقم الفاتورة الأصلية ثم اختر القطع اللي راجعة.</div>
+<div class="pp-retfind"><input id="pp-ex-inv" placeholder="رقم الفاتورة الأصلية"><button class="pp-btn pp-primary" id="pp-ex-load">تحميل</button></div>
+<div id="pp-ex-lines"></div>
+<div id="pp-ex-off" class="pp-hidden"><div class="pp-warnbox">بدون إنترنت: امسح كود كل قطعة راجعة. القطع الجديدة لازم تكون بنفس السعر أو أغلى، والفرق يتدفع. لا يُصرف أي مبلغ من الدرج.</div>
+<div class="pp-retfind"><input id="pp-ex-code" placeholder="كود القطعة الراجعة"><input id="pp-ex-qty" inputmode="numeric" value="1"><button class="pp-btn" id="pp-ex-add">إضافة</button></div><div id="pp-ex-offlist"></div></div>
+<div id="pp-ex-sum"></div>
+<div id="pp-ex-error" class="pp-err pp-hidden"></div><div id="pp-ex-result"></div>
+<div class="pp-actions"><button class="pp-btn" data-close="pp-exch">إغلاق</button><button class="pp-btn pp-primary" id="pp-ex-confirm" disabled>تأكيد الاستبدال</button></div>`,
+			{ cls: "pp-wide" }
+		);
+		const err = m.querySelector("#pp-ex-error");
+		const newTotal = () => cartTotals(cart()).payable;
+		const backValue = () => r2(st.back.reduce((a, b) => a + b.qty * b.piece, 0));
+		function renderSum() {
+			const n = newTotal(),
+				r = backValue(),
+				d = r2(n - r);
+			st.payIn = d > 0 ? d : 0;
+			let html = `<div class="pp-exsum"><span>قيمة القطع الراجعة: <b>${fmt(r)}</b></span> <span>القطع الجديدة: <b>${fmt(n)}</b></span> `;
+			if (!st.back.some((b) => b.qty > 0)) html += `</div>`;
+			else if (d >= 0)
+				html += `<span>الفرق المطلوب: <b id="pp-ex-diff">${fmt(d)}</b></span></div>${
+					d > 0 ? `<label>الدفع <select id="pp-ex-mode">${modes.map((x) => `<option ${x === st.payMode ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>` : ""
+				}`;
+			else if (!S.online) html += `</div><div class="pp-err">${esc(arMsg("EXCHANGE_LOWER_OFFLINE"))}</div>`;
+			else
+				html += `<span>الباقي للعميل: <b id="pp-ex-diff">${fmt(-d)}</b></span></div>
+<div class="pp-exsettle"><label><input type="radio" name="pp-ex-settle" value="store_credit" ${st.settle === "store_credit" ? "checked" : ""}> رصيد في المحل على رقم موبايل العميل</label>
+<label><input type="radio" name="pp-ex-settle" value="cash" ${st.settle === "cash" ? "checked" : ""}> نقدي (بنفس قواعد المرتجع)</label></div>
+<div class="pp-retfind"><input id="pp-ex-phone" inputmode="tel" placeholder="موبايل العميل (للرصيد)" value="${esc(st.phone || (cart().customer && cart().customer.mobile) || "")}"><input id="pp-ex-name" placeholder="اسم العميل" value="${esc(st.name || (cart().customer && cart().customer.customer_name) || "")}"></div>
+<div class="pp-retfind"><input id="pp-ex-approval" placeholder="رقم موافقة المدير (نقدي فوق الحد)" value="${esc(st.approval)}"><input id="pp-ex-reason" placeholder="سبب طلب الموافقة"><button class="pp-btn" id="pp-ex-askappr">طلب موافقة المدير</button></div>`;
+			m.querySelector("#pp-ex-sum").innerHTML = html;
+			m.querySelector("#pp-ex-confirm").disabled = !st.back.some((b) => b.qty > 0) || (d < 0 && !S.online);
+		}
+		function readSum() {
+			const md = m.querySelector("#pp-ex-mode");
+			if (md) st.payMode = md.value;
+			const sel = m.querySelector('input[name="pp-ex-settle"]:checked');
+			if (sel) st.settle = sel.value;
+			const ph = m.querySelector("#pp-ex-phone");
+			if (ph) st.phone = normPhone(ph.value);
+			const nm = m.querySelector("#pp-ex-name");
+			if (nm) st.name = nm.value.trim();
+			const ap = m.querySelector("#pp-ex-approval");
+			if (ap) st.approval = ap.value.trim();
+		}
+		m.addEventListener("change", (e) => {
+			if (e.target.name === "pp-ex-settle" || e.target.id === "pp-ex-mode") {
+				readSum();
+				renderSum();
+			}
+		});
+		m.addEventListener("input", (e) => {
+			const q = e.target.closest(".pp-ex-qty");
+			if (!q) return;
+			const b = st.back[Number(q.dataset.i)];
+			b.qty = Math.max(0, Math.min(num(q.value), b.max));
+			renderSum();
+		});
+		m.addEventListener("click", async (e) => {
+			if (!e.target.closest("#pp-ex-askappr")) return;
+			readSum();
+			err.classList.add("pp-hidden");
+			try {
+				const r = await pos("request_exchange_cash_approval", {
+					pos_profile: S.profile,
+					original_invoice: st.invoice,
+					lines: JSON.stringify(st.back.filter((b) => b.qty > 0).map((b) => ({ row: b.row, qty: b.qty }))),
+					cash_amount: r2(backValue() - newTotal()),
+					reason: (m.querySelector("#pp-ex-reason") || {}).value || "",
+				});
+				st.approval = r.approval;
+				m.querySelector("#pp-ex-approval").value = r.approval;
+				m.querySelector("#pp-ex-result").innerHTML = `<div class="pp-warnbox">طلب الموافقة ${esc(r.approval)} اتبعت لمدير الفرع. بعد الموافقة اضغط تأكيد.</div>`;
+			} catch (x) {
+				boxError("pp-ex-error", x);
+			}
+		});
+		m.querySelector("#pp-ex-load").addEventListener("click", async () => {
+			err.classList.add("pp-hidden");
+			st.invoice = m.querySelector("#pp-ex-inv").value.trim();
+			st.back = [];
+			if (!st.invoice) return boxError("pp-ex-error", { code: "BAD_PAYLOAD", detail: "اكتب رقم الفاتورة" });
+			if (!S.online) {
+				m.querySelector("#pp-ex-off").classList.remove("pp-hidden");
+				m.querySelector("#pp-ex-lines").innerHTML = "";
+				return renderSum();
+			}
+			try {
+				const r = await pos("exchange_lookup", { pos_profile: S.profile, invoice: st.invoice });
+				if (!r.within_window) return boxError("pp-ex-error", { code: "EXCHANGE_WINDOW" });
+				st.back = r.lines.map((l) => ({ row: l.row, item_code: l.item_code, piece: l.piece, max: l.returnable_qty, qty: 0 }));
+				m.querySelector("#pp-ex-lines").innerHTML = `<table class="pp-rettable"><tr><th>الصنف</th><th>المباع</th><th>يمكن استبداله</th><th>المدفوع للقطعة</th><th>الكمية الراجعة</th></tr>${r.lines
+					.map(
+						(l, i) =>
+							`<tr><td>${esc(l.item_code)}</td><td>${fmt(l.qty)}</td><td>${fmt(l.returnable_qty)}</td><td>${fmt(l.piece)}</td><td><input class="pp-ex-qty" data-i="${i}" inputmode="numeric" value="0" ${
+								l.returnable_qty > 0 ? "" : "disabled"
+							}></td></tr>`
+					)
+					.join("")}</table>`;
+				renderSum();
+			} catch (x) {
+				if (x.network) {
+					setOnline(false);
+					m.querySelector("#pp-ex-off").classList.remove("pp-hidden");
+					return renderSum();
+				}
+				boxError("pp-ex-error", x);
+			}
+		});
+		m.querySelector("#pp-ex-add").addEventListener("click", () => {
+			// offline the paid price is not known here: the cached list price is the safe estimate (a paid price is never above it)
+			const code = m.querySelector("#pp-ex-code").value.trim();
+			const it = S.items.get(code) || [...S.items.values()].find((x) => (x.barcodes || []).includes(code));
+			if (!it) return boxError("pp-ex-error", { code: "ITEM_NOT_FOUND" });
+			const q = Math.max(1, num(m.querySelector("#pp-ex-qty").value));
+			st.back.push({ row: null, item_code: it.item_code, piece: Number(it.price || 0), max: q, qty: q });
+			m.querySelector("#pp-ex-offlist").innerHTML = st.back.map((b) => `<div>${esc(b.item_code)} × ${fmt(b.qty)}</div>`).join("");
+			m.querySelector("#pp-ex-code").value = "";
+			renderSum();
+		});
+		m.querySelector("#pp-ex-confirm").addEventListener("click", async () => {
+			readSum();
+			err.classList.add("pp-hidden");
+			const btn = m.querySelector("#pp-ex-confirm");
+			btn.disabled = true;
+			try {
+				if (S.online) {
+					try {
+						const r = await pos("submit_exchange", { payload: JSON.stringify(exchangePayload(st, false)) });
+						return afterExchange(m, st, r, null);
+					} catch (x) {
+						if (!x.network) return boxError("pp-ex-error", x);
+						setOnline(false);
+					}
+				}
+				if (r2(newTotal() - backValue()) < 0) return boxError("pp-ex-error", { code: "EXCHANGE_LOWER_OFFLINE" });
+				if (offlineExchangesThisShift() >= Number(exchInfo().offline_limit || 5)) return boxError("pp-ex-error", { code: "EXCHANGE_OFFLINE_LIMIT" });
+				const payload = exchangePayload(st, true);
+				const entry = {
+					client_uuid: payload.client_uuid,
+					kind: "exchange",
+					status: "pending",
+					created_at: nowStr(),
+					attempts: 0,
+					payload,
+					meta: { total: newTotal(), unpaid: 0, change: 0, customer: payload.customer || null, customer_name: "استبدال " + st.invoice, customer_phone: payload.customer_phone || "" },
+				};
+				await DB.qPut(entry);
+				S.queue = await DB.qAll();
+				afterExchange(m, st, null, entry);
+			} finally {
+				btn.disabled = false;
+			}
+		});
+		renderSum();
+	}
+	async function afterExchange(m, st, res, entry) {
+		const c = cart();
+		c.lines.forEach((l) => {
+			const it = S.items.get(l.item_code);
+			if (it) it.stock = Number(it.stock || 0) - l.qty;
+		});
+		st.back.forEach((b) => {
+			const it = S.items.get(b.item_code);
+			if (it && b.qty > 0) it.stock = Number(it.stock || 0) + b.qty;
+		});
+		saveBoot();
+		S.carts = S.carts.filter((x) => x.id !== c.id);
+		if (!S.carts.length) S.carts.push(newCart());
+		S.activeId = S.carts[S.carts.length - 1].id;
+		S.sel = null;
+		await saveCartsNow().catch(() => {});
+		renderCart();
+		renderSyncBadge();
+		const out = m.querySelector("#pp-ex-result");
+		m.querySelector("#pp-ex-confirm").classList.add("pp-hidden");
+		if (!res) {
+			out.innerHTML = `<div class="pp-warnbox">تم حفظ الاستبدال بدون إنترنت. سيتم التحقق منه عند المزامنة؛ لو فيه مشكلة يظهر لمدير الفرع للمراجعة.</div>`;
+			return;
+		}
+		out.dataset.sale = res.sale_invoice;
+		out.dataset.return = res.return_invoice;
+		out.innerHTML = `<div class="pp-okbox">تم الاستبدال: مرتجع <b>${esc(res.return_invoice)}</b> + فاتورة <b>${esc(res.sale_invoice)}</b>${
+			res.paid_in > 0 ? ` — الفرق المدفوع ${fmt(res.paid_in)}` : ""
+		}${res.cash_back > 0 ? ` — رُد نقدي ${fmt(res.cash_back)}` : ""}${
+			res.store_credit_card ? ` — رصيد العميل في المحل: <b>${fmt(res.store_credit_balance)}</b> (كود ${esc(res.store_credit_card)})` : ""
+		}</div>`;
+	}
+
 	// ------------------------------------------------------------------ cash in / out (reasons are a fixed list, owner decision 3)
 	async function loadReasons() {
 		const filters = encodeURIComponent(JSON.stringify({ enabled: 1, company: S.boot.profile.company }));
@@ -1988,11 +2264,9 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 			if (cash < 0) return boxError("pp-open-error", { code: "BAD_PAYLOAD", detail: "المبلغ لا يكون سالبًا" });
 			const cm = cashModes()[0];
 			try {
-				const r = await call(OPEN_SHIFT, {
-					pos_profile: S.profile,
-					company: S.boot.profile.company,
-					balance_details: JSON.stringify((S.boot.payment_modes || []).map((x) => ({ mode_of_payment: x.mode_of_payment, opening_amount: x.mode_of_payment === cm ? cash : 0 }))),
-				});
+				const opening = {};
+				(S.boot.payment_modes || []).forEach((x) => (opening[x.mode_of_payment] = x.mode_of_payment === cm ? cash : 0));
+				const r = await pos("open_shift", { pos_profile: S.profile, opening_cash: JSON.stringify(opening) });
 				S.boot.open_shift = { name: r.name, period_start_date: r.period_start_date, user: r.user || S.user };
 				saveBoot();
 				closeModal("pp-shift-open");
@@ -2333,6 +2607,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			openPay();
 		});
 		R.querySelector("#pp-return-btn").addEventListener("click", openReturn);
+		R.querySelector("#pp-exchange-btn").addEventListener("click", openExchange);
 		R.querySelector("#pp-cash-btn").addEventListener("click", openCash);
 		R.querySelector("#pp-close-btn").addEventListener("click", openClose);
 		R.querySelector("#pp-sync-btn").addEventListener("click", () => {

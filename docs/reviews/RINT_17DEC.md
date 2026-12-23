@@ -101,3 +101,34 @@ Verdict: **PASS**.
   Note (low): `_full_backup_files` uses `tarfile.extractall` after checking flat names only; a member could still be a link/device. The tar comes from a
   checksum-verified PARIS backup and the copied bytes must match the File row's hash, so no foreign bytes can be placed; still, `extractall(ex, filter="data")`
   (or skipping non-regular members) would make it robust. Suggested as a follow-up, not a merge blocker.
+
+## Addendum 18 Dec evening: GEM-1 and FDEL-HARD (Duet) reviewed by Claude
+- **GEM-1 — PASS**. Gemini's G4 was a real defect, proven by a test: Frappe 16.60.2 decides a disk delete by content_hash only, so deleting a twin row on the
+  same file_url with another or no hash erased a protected file's bytes. `PARISFile._delete_file_on_disk` keeps the bytes while any other File row
+  points at the path (only the thumbnail goes); the last row deletes them as Frappe does; positive control proves an unshared file still loses its bytes.
+  G1 proven too (the refusal's commit also committed the caller's pending writes): refusals now use `audit_log.defer`, the only commit left is the
+  scheduled job's. G2 disproven (no doubled rows). Old test changes carry D-072 reasons (they required the commit that was the defect).
+- **FDEL-HARD — PASS**: `extract_flat_tar` validates every member before writing (regular, flat, unique), writes with O_EXCL|O_NOFOLLOW into a real
+  folder, and refuses the whole backup otherwise; the caller skips that source.
+
+## Addendum 19 Dec: PAI-1 ("اسأل باريس", incl. Q10 sales comparison, Q11 "إحنا فين دلوقتي؟") and PAI-2 (free Gemini, voice button) — Claude
+- **PAI-2 — PASS, two notes.** Off by default; only the owner switches it on (own session + step-up when enforcing), both directions logged. Key and
+  model in site config only, key in a header. Facts = PAI-1 answers built as the asking person, narrowed to his branches, then `safe_facts`: figures
+  only (no sentences), per-question allow-lists, cost/margin/personal-looking values dropped; margin and the owner's money picture never sent.
+  No tool; temperature 0.2; every number of the answer must be a fact number, otherwise the ready answers are shown; outage/quota/blocked -> ready
+  answers; every question logged (owner sensitivity).
+  Notes: (1) the person's own question is sent as typed (phones/e-mails removed); a customer name typed into the question would reach Google -
+  the page should say "don't write customer names" (small follow-up). (2) Numbers written in words are not checked (documented limit).
+- **PAI-1 — PASS** (Duet's runs: pai1 105/105, audit = base set). The per-question builders reuse each feature's own read as the person.
+
+## Addendum 20 Dec: WP6, OPS-1, OPS-2, PAI-2b (Duet) — Claude
+- **WP6 — PASS**: T01 (server templates with Jinja are the owner's alone to create/change/delete, stored text counts, plain-text templates stay
+  ordinary), X01 (Notification preview methods owner-only on every route incl. run_doc_method spellings and /api/v2), T02 (Stock Ledger / Stock Balance
+  and any report over a volume doctype closed for owner-only-figures users on run/export/prepared/attachment). Duet's audit: base set minus T01/T02/X01.
+- **OPS-1 — PASS** (cashier UI e2e 32/32 incl. phone size; report for Michael). **OPS-2 — PASS** (stocktake plan + 1500-item dry run, phone-camera
+  counting). **PAI-2b — PASS** (page warning; the server also removes known customer/supplier names from the question before sending).
+
+## Addendum 20 Dec evening: SHIFT-1, EXCH-1, HOST-1 (Duet) - Claude
+- **SHIFT-1 - PASS**: open_shift checks the caller is a PARIS Cashier listed on the profile, branch of the profile is his, same company, no open shift (locking reads on user+profile), opening rows valid; insert+submit only inside the writing guard; the same check runs on every other route as doc_events; owner/accounts paths unchanged.
+- **EXCH-1 - PASS**: one exchange = return of old lines + new sale linked; value of the returned pieces -> the customer store-credit card; N>=R difference paid in, never money out (online+offline); N<R online only: credit default or cash under return rules (cash-paid original, window, four-eyes above the cash limit); original invoice row locked FOR UPDATE, already-returned checked across branches; offline queued and re-checked once at sync, failures become sync issues for review; offline limit per shift.
+- **HOST-1 - PASS** (paper runbook, nothing rented).

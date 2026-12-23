@@ -113,6 +113,9 @@ def ensure_roles():
 CASHIER_ROLE = "PARIS Cashier"
 CASHIER_PERMS = {
     "Sales Invoice": ("read", "write", "create", "submit", "print"),
+    # SHIFT-1 (D-132, Michael 20 Dec 2026): the rights held before SHIFT-1, unchanged; every opening the cashier makes, by open_shift or
+    # by any other route, passes the same narrow PARIS checks (shift_open.check_opening, guard_opening). write and submit: ERPNext's
+    # closing also saves the submitted opening's state with his permissions (shift_guard derives that state).
     "POS Opening Entry": ("read", "write", "create", "submit"),
     "POS Closing Entry": ("read", "write", "create", "submit"),
     "POS Profile": ("read", "select"),
@@ -175,6 +178,23 @@ def ensure_company_figures():
     frappe.clear_cache(doctype="Company")
 
 
+# SHIFT-1 (D-132): rights a PARIS role must not hold (a site set by hand still may have them set to 1; every migrate switches them off
+# again). The cashier never cancels, deletes or amends a shift; he keeps create / submit behind the shift_open checks.
+WITHDRAWN_PERMS = {("POS Opening Entry", CASHIER_ROLE, 0): ("cancel", "delete", "amend")}
+
+
+def ensure_withdrawn():
+    from frappe.permissions import update_permission_property
+
+    for (dt, role, level), ptypes in WITHDRAWN_PERMS.items():
+        row = frappe.db.get_value("Custom DocPerm", {"parent": dt, "role": role, "permlevel": level, "if_owner": 0}, ["name"] + list(ptypes), as_dict=True)
+        if not row:
+            continue
+        for ptype in ptypes:
+            if row.get(ptype):
+                update_permission_property(dt, role, level, ptype, 0, validate=False)
+
+
 def ensure_role_perms():
     from frappe.permissions import add_permission, update_permission_property
 
@@ -185,6 +205,7 @@ def ensure_role_perms():
             add_permission(dt, role, level)
         for ptype in ptypes:
             update_permission_property(dt, role, level, ptype, 1, validate=False)
+    ensure_withdrawn()
     frappe.clear_cache()
 
 

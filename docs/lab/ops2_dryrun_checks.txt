@@ -1,0 +1,15 @@
+CHECK paris_ops2 dryrun_items_loaded_with_barcode_cost_price=PASS items=1500 pieces=8194 value=1372575 load_seconds=26
+CHECK paris_ops2 dryrun_branch_starts_empty=PASS
+CHECK paris_ops2 dryrun_counted_blind_two_counters=PASS entries=2488 scans=1188 count_seconds=54 ms_per_entry=22
+CHECK paris_ops2 dryrun_first_count_sends_every_item_above_the_limit_to_a_second_count=PASS second_count_items=941 of 1500 submit_seconds=0
+CHECK paris_ops2 dryrun_submitted_large_one_line_per_item=PASS lines=1500 recount_seconds=22 submit_seconds=8
+CHECK paris_ops2 dryrun_counted_equals_shelf_after_second_count=PASS miscounted_within_limit_not_recounted=4 of 10
+CHECK paris_ops2 dryrun_approval_needs_a_reason_on_every_line=PASS ValidationError: [STK_REASON_REQUIRED] Give the reason of every difference first (TEST-OPS2-000-BLK-2XL-c56e3e, TEST-OPS2-000-BLK-L-c56e3e, TEST-OPS2-000-BLK-M-
+CHECK paris_ops2 dryrun_reasons_set=PASS reason_seconds=29
+CHECK paris_ops2 dryrun_branch_manager_cannot_approve_the_opening=PASS PermissionError: [NOT_ALLOWED] Approving a stocktake with a large difference: you do not have this permission (the owner can give it).
+CHECK paris_ops2 dryrun_opening_posted_as_one_material_receipt=PASS approve_seconds=50
+CHECK paris_ops2 dryrun_stock_on_hand_equals_the_count=PASS pieces=8198.0 expected=8198
+CHECK paris_ops2 dryrun_opening_valued_at_the_loaded_cost=PASS stock_value=1373155.0 expected=1373155
+CHECK paris_ops2 dryrun_owner_alert_queued_not_sent=PASS
+CHECK paris_ops2 dryrun_opening_counts_as_surplus_in_the_shrinkage_report=PASS opening_lines_in_shrinkage_report=1500
+CHECK paris_ops2 dryrun_timings=PASS load=26s count=54s submit1=0s recount=22s submit2=8s reasons=29s approve=50s stocktake=STK-00078

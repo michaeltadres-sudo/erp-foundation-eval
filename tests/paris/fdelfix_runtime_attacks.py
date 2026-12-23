@@ -544,12 +544,21 @@ def access_checks():
     round_of_refusals("")
 
     def console(user, fn):
+        # D-072 change (GEM-1 G1, 18 Dec 2026): the refusal row is now kept by audit_log.defer (no commit inside the caller's transaction). In bench console
+        # there is no request, so defer would hand the row to a worker; as F10 / F25 / T3 do, the request path is used here (rows kept for after_request)
+        # and flushed by hand after the rollback. The checks below still require the row; nothing is weakened.
+        from paris_erp import audit_log as AL
+        was = frappe.flags.in_test
+        frappe.flags.in_test = True
         try:
             r = as_user(user, fn)
             return True, f"allowed ({type(r).__name__})"
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
+            AL.flush_deferred()
             return False, _err(e)
+        finally:
+            frappe.flags.in_test = was
 
     had_owner = frappe.db.get_single_value("PARIS Settings", "owner_account")
     check("c_administrator_is_the_owner_before_one_is_designated_d033_positive_control",
@@ -620,14 +629,18 @@ def restore_checks():
     def attempt(needed, cand):
         AL.auth_method, SU.needed = (lambda: "cookie"), (lambda: needed)
         FG._candidates = cand
+        was = frappe.flags.in_test
+        frappe.flags.in_test = True          # D-072 change (GEM-1 G1): the request path of audit_log.defer, flushed after the rollback (see console() above)
         try:
             r = as_user(CTX["owner"], lambda: FG.restore_missing_file(mname, reason=f"TEST FDELFIX {TAG}"))
             frappe.db.commit()
             return r, None
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
+            AL.flush_deferred()
             return None, _err(e)
         finally:
+            frappe.flags.in_test = was
             AL.auth_method, SU.needed, FG._candidates = o_auth, o_needed, o_cand
     try:
         t0 = now_datetime()

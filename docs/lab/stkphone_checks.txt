@@ -1,0 +1,33 @@
+CHECK paris_stkphone my_counts_lists_the_named_counters_count=PASS {'counts': [{'name': 'STK-00253', 'branch': 'STKP A 820cae - TPG', 'status': 'Counting', 'status_ar': 'جاري الجرد', 'round': 1, 'posting_date': '2026-12-19'}]}
+CHECK paris_stkphone my_counts_holds_no_quantity=PASS
+CHECK paris_stkphone my_counts_other_branch_manager_sees_none=PASS
+CHECK paris_stkphone my_counts_refused_cashier=PASS PermissionError: [NOT_ALLOWED] Counting in a stocktake: you do not have this permission (the owner can give it).
+CHECK paris_stkphone my_counts_refused_plain_user=PASS PermissionError: [NOT_ALLOWED] Counting in a stocktake: you do not have this permission (the owner can give it).
+CHECK paris_stkphone same_scan_id_counted_once=PASS {'entry': 'ui4hgcn1s0', 'item_code': 'TEST-STKP-I1-820cae', 'item_name': 'TEST-STKP-I1-820cae', 'qty': 1, 'round': 1, 'counted_total': 1} {'entry': 'ui4hgcn1s0', 'item_code': 'TEST-STKP-I1-820cae', 'item_name': 'TEST-STKP-I1-820cae', 'qty': 1, 'round': 1, 'duplicate': 1, 'counted_total': 1}
+CHECK paris_stkphone first_scan_not_marked_duplicate=PASS
+CHECK paris_stkphone new_id_counts_again=PASS
+CHECK paris_stkphone another_counters_same_id_is_his_own_entry=PASS
+CHECK paris_stkphone no_id_still_counts_each_scan_control=PASS
+CHECK paris_stkphone bad_scan_id_refused_5=PASS ValidationError: [BAD_PAYLOAD] The scan id must be 8 to 64 letters, digits, - or _.
+CHECK paris_stkphone bad_scan_id_refused_65=PASS ValidationError: [BAD_PAYLOAD] The scan id must be 8 to 64 letters, digits, - or _.
+CHECK paris_stkphone bad_scan_id_refused_11=PASS ValidationError: [BAD_PAYLOAD] The scan id must be 8 to 64 letters, digits, - or _.
+CHECK paris_stkphone bad_scan_id_refused_11=PASS ValidationError: [BAD_PAYLOAD] The scan id must be 8 to 64 letters, digits, - or _.
+CHECK paris_stkphone repeat_does_not_open_the_count_to_a_non_counter=PASS PermissionError: [STK_NOT_FOUND] STK-00253: no such stocktake for you.
+CHECK paris_stkphone repeat_refused_cashier=PASS PermissionError: [NOT_ALLOWED] Counting in a stocktake: you do not have this permission (the owner can give it).
+CHECK paris_stkphone queued_repeat_after_submission_answered_not_counted=PASS status=Submitted {'entry': 'ui4hgcn1s0', 'item_code': 'TEST-STKP-I1-820cae', 'item_name': 'TEST-STKP-I1-820cae', 'qty': 1, 'round': 1, 'duplicate': 1}
+CHECK paris_stkphone repeat_after_submission_holds_no_quantity=PASS {'entry': 'ui4hgcn1s0', 'item_code': 'TEST-STKP-I1-820cae', 'item_name': 'TEST-STKP-I1-820cae', 'qty': 1, 'round': 1, 'duplicate': 1}
+CHECK paris_stkphone new_scan_after_submission_refused=PASS ValidationError: [STK_CLOSED] Stocktake STK-00253 is not counting any more (Submitted).
+CHECK paris_stkphone my_counts_drops_a_submitted_count=PASS
+CHECK paris_stkphone page_branch_manager_200=PASS 200
+CHECK paris_stkphone page_trailing_slash_same=PASS
+CHECK paris_stkphone page_refused_cashier=PASS 403
+CHECK paris_stkphone page_refused_plain=PASS 403
+CHECK paris_stkphone page_guest_sent_to_login=PASS /login?redirect-to=/stocktake
+CHECK paris_stkphone page_refused_administrator_d036=PASS 403
+CHECK paris_stkphone page_refused_system_manager_d036=PASS 403
+CHECK paris_stkphone my_counts_refused_system_manager_d036=PASS PermissionError: [COMPANY_FIGURES] Counting in a stocktake: the stocktakes are for the owner account, the accountants and the branches (D-036).
+CHECK paris_stkphone http_guest_page_redirected_to_login=PASS 302
+CHECK paris_stkphone http_manager_page_200=PASS 200
+CHECK paris_stkphone http_page_carries_the_session_token=PASS
+CHECK paris_stkphone http_same_scan_twice_counted_once=PASS 200 200 entries=1 {"message":{"entry":"uifjd6vpgu","item_code":"TEST-STKP-I2-820cae","item_name":"TEST-STKP-I2-820cae","qty":1,"round":1,"duplicate":1,"counted_total":1}}
+CHECK paris_stkphone http_my_counts_lists_the_count=PASS {"message":{"counts":[{"name":"STK-00258","branch":"STKP B 820cae - TPG","status":"Counting","status_ar":"جاري الجرد","round":1,"posting_date":"2026-12-19"}]}}

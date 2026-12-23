@@ -1012,3 +1012,17 @@ override_doctype_class['Customize Form'] = 'paris_erp.overrides.PARISCustomizeFo
 # Customize Form keep their overrides. C: the daily check of File rows whose bytes are missing on the live site (audit row + queued owner alert).
 override_doctype_class["File"] = "paris_erp.file_guard.PARISFile"
 scheduler_events["cron"].setdefault("20 6 * * *", []).append("paris_erp.file_guard.scheduled")
+page_renderer.append("paris_erp.ask.AskPage")                                  # PAI-1 (D-123): "اسأل باريس" /ask
+page_renderer.append("paris_erp.stocktake_page.StocktakePage")                  # STK-PHONE (Michael 19 Dec): the phone counting screen /stocktake
+# PAI-2 (D-126): "اسأل باريس" with the free Gemini API, /ask-ai; the owner alone switches it on (PARIS Settings ask_ai_enabled), logged.
+page_renderer.append("paris_erp.ask_ai.AskAiPage")
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.validate_settings"]
+_cur = doc_events["PARIS Settings"].get("on_update")
+doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.ask_ai.on_update_settings"]
+# SHIFT-1 (D-132, Michael 20 Dec 2026, option A): every POS Opening Entry a cashier / branch user makes passes the same narrow PARIS checks
+# (shift_open.check_opening), through paris_erp.api.pos.open_shift or any other route (guard_opening), and is logged (log_opening).
+# Owner / accountants / Administrator unchanged.
+for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
+    _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
+    doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]

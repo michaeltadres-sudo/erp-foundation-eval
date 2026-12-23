@@ -231,4 +231,14 @@ def secret_scan(needles):
                 continue
             if n:
                 hits.setdefault(label, []).append(f"{t}({n})")
+                if label.startswith("code"):
+                    # paris-lab merge (diagnostic only, the verdict above is unchanged): for a code hit, the text around each place the code sits after
+                    # "otp", so a report tells a stored code from a six-digit number that merely follows the word otp somewhere in a long text
+                    for c in cs:
+                        for (txt,) in frappe.qb.from_(tb).select(tb[c]).where(tb[c].like(pat)).limit(3).run():
+                            s = str(txt or "")
+                            for i in [k for k in range(len(s)) if s.startswith(value, k)][:3]:
+                                j = s.rfind("otp", 0, i)
+                                hits.setdefault(label + " context", []).append(
+                                    f"{t}.{c}: ...{s[max(0, i - 60):i + 6 + 20]}... (last 'otp' {i - j if j >= 0 else -1} chars before)")
     return hits

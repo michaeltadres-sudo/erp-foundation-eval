@@ -447,8 +447,10 @@ def N03_report_rows_are_complete():
         miss = [k for k in need if r.get(k) in (None, "", {})]
         if r["event"] not in ("control_change_refused",) and not r.get("reason"):
             miss.append("reason")
-        # paris-lab merge (D-072 reason): F20's morning_summary_queued is a chain-wide owner event (D-036 company figures), like limit_change: no branch
-        if not r.get("branch") and r["event"] not in ("credit_limit_change", "control_change_refused", "limit_change", "authority_change", "morning_summary_queued"):
+        # paris-lab merge (D-072 reason): F20's morning_summary_queued and F29's approval_inbox_reminder are chain-wide owner events (D-036 company
+        # figures / the owner's own inbox), like limit_change: no branch. Their before/after are still required.
+        if not r.get("branch") and r["event"] not in ("credit_limit_change", "control_change_refused", "limit_change", "authority_change", "morning_summary_queued",
+                                                       "approval_inbox_reminder"):
             miss.append("branch")
         first_limit = r["event"] == "credit_limit_change" and r.get("before") == {}
         if first_limit and "before" in miss:

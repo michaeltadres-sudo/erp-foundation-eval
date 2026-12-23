@@ -15,6 +15,7 @@
   "mutual_approval_window_days",
   "discount_floor_cost_percent",
   "reconcile_ai_extraction",
+  "ask_ai_enabled",
   "bank_rec_date_window_days",
   "bank_rec_fee_tolerance",
   "owner_account",
@@ -165,7 +166,11 @@
   "spk_section",
   "spk_add_unbilled",
   "spk_deduct_awaiting",
-  "spk_deduct_claims"
+  "spk_deduct_claims",
+  "exchange_section",
+  "exchange_window_days",
+  "exchange_offline_limit",
+  "exchange_cash_limit"
  ],
  "fields": [
   {
@@ -325,6 +330,14 @@
    "fieldname": "reconcile_ai_extraction",
    "fieldtype": "Check",
    "label": "Read photo and scanned statements with AI",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "description": "PAI-2 (D-126): off by default. When on, a question asked on /ask-ai is answered by Google's free Gemini API from the program's own totals only (never a name, a phone, a cost or a document); every number of the answer must be one of those totals, else the ready answer is shown. The site config needs paris_gemini_api_key (paris_gemini_model optional). Switched on by the owner only; logged.",
+   "fieldname": "ask_ai_enabled",
+   "fieldtype": "Check",
+   "label": "Ask PARIS: AI answers (free Gemini)",
    "permlevel": 1
   },
   {
@@ -1341,13 +1354,36 @@
    "default": "100",
    "permlevel": 1,
    "description": "F37 (D-091): no discount may bring a piece's net price below this percentage of its cost (the branch's valuation rate) without the owner's approval (or a person he allows: DISC-FLOOR-APPROVE). 100 = the cost itself; 0 = no floor. The cashier never sees the cost: a sale below it is refused with DISCOUNT_BELOW_FLOOR only. Only the owner account changes it, with a reason like any limit."
+  },
+  {
+   "fieldname": "exchange_section",
+   "fieldtype": "Section Break",
+   "label": "Exchange at the till (EXCH-1, D-130 / D-131)"
+  },
+  {
+   "fieldname": "exchange_window_days",
+   "fieldtype": "Int",
+   "label": "Exchange window (days after the sale)",
+   "description": "EXCH-1: an exchange is refused (online) or flagged (offline) after this many days. 0 or empty = 14 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "exchange_offline_limit",
+   "fieldtype": "Int",
+   "label": "Offline exchanges per shift",
+   "description": "D-130: at most this many exchanges made without internet are posted per shift; the next ones go to the branch manager's review. 0 or empty = 5. Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "exchange_cash_limit",
+   "fieldtype": "Currency",
+   "label": "Exchange cash back without approval",
+   "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
   }
  ],
  "hide_toolbar": 0,
  "icon": "settings",
  "issingle": 1,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-20 06:00:00.000000",
  "modified_by": "Administrator",
  "module": "PARIS ERP",
  "name": "PARIS Settings",

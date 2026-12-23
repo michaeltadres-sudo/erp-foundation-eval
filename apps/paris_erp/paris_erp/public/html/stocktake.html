@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{CSRF}}">
+<title>PARIS — الجرد</title>
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;background:#f3f4f6;color:#111827;font-size:16px}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#111827;color:#fff;position:sticky;top:0;z-index:5}
+header b{font-size:18px;flex:1}
+.net{padding:3px 10px;border-radius:12px;font-size:13px;font-weight:700}
+.on{background:#059669}.off{background:#dc2626}
+.q{background:#f59e0b;color:#111;border-radius:10px;padding:2px 8px;font-size:13px}
+main{padding:12px;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+button{font-family:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;padding:8px 14px;cursor:pointer}
+button.main{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+button.go{background:#059669;color:#fff;border-color:#059669}
+button:disabled{opacity:.45}
+input{font-family:inherit;font-size:18px;min-height:48px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:10px;width:100%}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.row>.small{flex:0 0 96px}
+video{width:100%;max-height:280px;background:#000;border-radius:10px;object-fit:cover}
+.muted{color:#6b7280;font-size:14px}
+.flash{font-size:20px;font-weight:700;padding:10px;border-radius:10px;text-align:center}
+.ok{background:#dcfce7;color:#14532d}.err{background:#fee2e2;color:#7f1d1d}.wait{background:#fef3c7;color:#78350f}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+li{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+li.pending{border-color:#f59e0b}li.refused{border-color:#ef4444;background:#fef2f2}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><b>الجرد</b><span id="queue" class="q hidden"></span><span id="net" class="net on">متصل</span></header>
+<main>
+  <section id="pick" class="card">
+    <div id="pick-msg" class="muted">بنحمّل الجرد المفتوح باسمك…</div>
+    <ul id="counts"></ul>
+  </section>
+
+  <section id="count" class="card hidden">
+    <div class="row"><b id="count-title"></b><button id="back" class="small">رجوع</button></div>
+    <div id="round-note" class="muted"></div>
+    <video id="video" class="hidden" playsinline muted></video>
+    <div class="row">
+      <button id="cam" class="main">افتح الكاميرا</button>
+    </div>
+    <div class="row">
+      <input id="code" inputmode="numeric" autocomplete="off" placeholder="الباركود أو كود الصنف">
+      <input id="qty" class="small" inputmode="numeric" value="1" aria-label="عدد القطع">
+    </div>
+    <button id="add" class="go">إضافة</button>
+    <div id="flash" class="flash hidden"></div>
+    <div class="row"><button id="undo">ارجع آخر إدخال</button><button id="find">دور على صنف</button></div>
+    <div id="search" class="hidden">
+      <input id="search-q" autocomplete="off" placeholder="اسم الصنف أو الكود">
+      <ul id="results"></ul>
+    </div>
+    <div class="muted">آخر اللي اتعد (العدد ده من الجرد بس، مش من السيستم):</div>
+    <ul id="log"></ul>
+  </section>
+</main>
+<script nonce="{{NONCE}}" src="/stocktake/decoder.js"></script>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var KEY = "paris_stk_queue_v1";
+  var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  var state = {count: null, sending: false, stream: null, detector: null, zx: null, last: {}, timer: null};
+  var $ = function (id) { return document.getElementById(id); };
+
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) { return crypto.randomUUID(); }
+    var b = new Uint8Array(16); crypto.getRandomValues(b);
+    return Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join("");
+  }
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
+  function save(q) { localStorage.setItem(KEY, JSON.stringify(q.slice(-500))); paint(); }
+
+  function call(method, params, post) {
+    var opt = {method: post ? "POST" : "GET", credentials: "same-origin", headers: {"Accept": "application/json"}};
+    var url = "/api/method/" + method;
+    var body = new URLSearchParams();
+    Object.keys(params || {}).forEach(function (k) { if (params[k] !== null && params[k] !== undefined && params[k] !== "") { body.append(k, params[k]); } });
+    if (post) { opt.body = body; opt.headers["X-Frappe-CSRF-Token"] = token; } else if (body.toString()) { url += "?" + body.toString(); }
+    return fetch(url, opt).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return {status: r.status, ok: r.ok, data: j.message, err: j}; });
+    });
+  }
+  function errText(res) {
+    var t = "";
+    try { t = JSON.parse(JSON.parse(res.err._server_messages || "[]")[0] || "{}").message || ""; } catch (e) { t = ""; }
+    return (t || res.err.exception || ("رفض " + res.status)).toString().slice(0, 160);
+  }
+
+  function flash(text, cls) {
+    var f = $("flash"); f.textContent = text; f.className = "flash " + cls;
+    if (navigator.vibrate) { navigator.vibrate(cls === "err" ? [80, 60, 80] : 60); }
+  }
+
+  function paint() {
+    var q = load();
+    var pending = q.filter(function (x) { return x.status === "pending"; }).length;
+    var qe = $("queue"); qe.textContent = pending ? ("مستني النت: " + pending) : ""; qe.classList.toggle("hidden", !pending);
+    var on = navigator.onLine; var n = $("net"); n.textContent = on ? "متصل" : "غير متصل"; n.className = "net " + (on ? "on" : "off");
+    var log = $("log"); log.textContent = "";
+    if (!state.count) { return; }
+    q.filter(function (x) { return x.name === state.count.name; }).slice(-15).reverse().forEach(function (x) {
+      var li = document.createElement("li"); li.className = x.status;
+      var a = document.createElement("span");
+      a.textContent = (x.item_name || x.barcode || x.item_code) + " × " + x.qty;
+      var b = document.createElement("span"); b.className = "muted";
+      b.textContent = x.status === "sent" ? ("اتسجل" + (x.total !== undefined ? " — اتعد منه " + x.total : "")) :
+        x.status === "pending" ? "مستني النت" : x.status === "voided" ? "اترجع" : ("مرفوض: " + (x.msg || ""));
+      li.appendChild(a); li.appendChild(b); log.appendChild(li);
+    });
+  }
+
+  function send() {
+    if (state.sending || !navigator.onLine) { return; }
+    var q = load();
+    var next = q.find(function (x) { return x.status === "pending"; });
+    if (!next) { return; }
+    state.sending = true;
+    var p = {name: next.name, qty: next.qty, client_uuid: next.client_uuid};
+    if (next.barcode) { p.barcode = next.barcode; } else { p.item_code = next.item_code; }
+    call("paris_erp.stocktake.add_count", p, true).then(function (res) {
+      var q2 = load(); var it = q2.find(function (x) { return x.client_uuid === next.client_uuid; });
+      if (res.ok && res.data) {
+        it.status = "sent"; it.entry = res.data.entry; it.item_name = res.data.item_name; it.total = res.data.counted_total;
+        if (state.count && it.name === state.count.name && !res.data.duplicate) {
+          flash("اتسجل: " + res.data.item_name + (res.data.counted_total !== undefined ? " — اتعد منه " + res.data.counted_total : ""), "ok");
+        }
+      } else if (res.status >= 400 && res.status < 500) {
+        it.status = "refused"; it.msg = errText(res);
+        if (state.count && it.name === state.count.name) { flash("مرفوض: " + it.msg, "err"); }
+      } else { state.sending = false; save(q2); return; }
+      save(q2); state.sending = false; send();
+    }).catch(function () { state.sending = false; paint(); });
+  }
+
+  function enqueue(code, isItem) {
+    code = (code || "").trim(); if (!code || !state.count) { return; }
+    var qty = parseInt($("qty").value, 10); if (!(qty >= 0)) { qty = 1; }
+    var e = {client_uuid: uuid(), name: state.count.name, qty: qty, status: "pending", at: Date.now()};
+    if (isItem) { e.item_code = code; } else { e.barcode = code; }
+    var q = load(); q.push(e); save(q);
+    $("qty").value = "1"; $("code").value = "";
+    if (!navigator.onLine) { flash("اتحفظ على الموبايل، هيتبعت لما النت يرجع", "wait"); }
+    send();
+  }
+
+  function undo() {
+    var q = load();
+    var mine = q.filter(function (x) { return state.count && x.name === state.count.name && x.status === "sent" && x.entry; });
+    var last = mine[mine.length - 1];
+    if (!last) { flash("مفيش إدخال اتبعت عشان يرجع", "err"); return; }
+    call("paris_erp.stocktake.void_count", {entry: last.entry}, true).then(function (res) {
+      if (res.ok) { last.status = "voided"; save(q); flash("اترجع: " + (last.item_name || last.barcode || last.item_code), "ok"); }
+      else { flash("ماينفعش يرجع: " + errText(res), "err"); }
+    });
+  }
+
+  function onCode(code) {
+    var now = Date.now();
+    if (state.last.code === code && now - state.last.at < 1500) { return; }      // the camera reads one label many times a second
+    state.last = {code: code, at: now};
+    enqueue(code, false);
+  }
+
+  function stopCam() {
+    if (state.stream) { state.stream.getTracks().forEach(function (t) { t.stop(); }); }
+    state.stream = null; if (state.timer) { clearTimeout(state.timer); }
+    if (state.zx) { try { state.zx.reset(); } catch (e) { /* ignore */ } state.zx = null; }
+    $("video").classList.add("hidden"); $("cam").textContent = "افتح الكاميرا";
+  }
+  function startCam() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { flash("الموبايل ده مش بيسمح بالكاميرا هنا. اكتب الكود أو استخدم القارئ.", "err"); return; }
+    var v = $("video");
+    if (!("BarcodeDetector" in window) && window.ZXing && ZXing.BrowserMultiFormatReader) {
+      state.zx = new ZXing.BrowserMultiFormatReader();
+      v.classList.remove("hidden"); $("cam").textContent = "اقفل الكاميرا";
+      state.zx.decodeFromConstraints({video: {facingMode: "environment"}}, v, function (r) { if (r) { onCode(r.getText()); } })
+        .catch(function () { flash("الكاميرا ما اشتغلتش. اسمح بالكاميرا للموقع ده.", "err"); stopCam(); });
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}, audio: false}).then(function (s) {
+      state.stream = s; v.srcObject = s; v.classList.remove("hidden"); v.play(); $("cam").textContent = "اقفل الكاميرا";
+      if ("BarcodeDetector" in window) {
+        state.detector = new BarcodeDetector();
+        var tick = function () {
+          if (!state.stream) { return; }
+          state.detector.detect(v).then(function (codes) { if (codes.length) { onCode(codes[0].rawValue); } })
+            .catch(function () { /* next frame */ }).then(function () { state.timer = setTimeout(tick, 250); });
+        };
+        tick();
+      } else { flash("الموبايل ده مش بيقرا الباركود بالكاميرا. اكتب الكود أو استخدم القارئ.", "err"); }
+    }).catch(function () { flash("الكاميرا ما اشتغلتش. اسمح بالكاميرا للموقع ده.", "err"); });
+  }
+
+  function search() {
+    var s = $("search-q").value.trim(); var ul = $("results"); ul.textContent = "";
+    call("paris_erp.stocktake.count_items", {name: state.count.name, search: s}, false).then(function (res) {
+      ((res.data && res.data.items) || []).forEach(function (it) {
+        var li = document.createElement("li");
+        var a = document.createElement("span"); a.textContent = it.item_name + " (" + it.item_code + ")";
+        var b = document.createElement("button"); b.textContent = "عد";
+        b.addEventListener("click", function () { enqueue(it.item_code, true); });
+        li.appendChild(a); li.appendChild(b); ul.appendChild(li);
+      });
+      if (!ul.children.length) { var li = document.createElement("li"); li.textContent = "مفيش صنف بالاسم ده في الجرد ده"; ul.appendChild(li); }
+    });
+  }
+
+  function openCount(c) {
+    state.count = c;
+    $("pick").classList.add("hidden"); $("count").classList.remove("hidden");
+    $("count-title").textContent = c.name + " — " + c.branch;
+    $("round-note").textContent = c.status === "Recount" ? "العد التاني: عد الأصناف اللي في القايمة بس (دور على صنف تلاقيها)." : "عد كل قطعة: امسح الباركود، أو اكتب العدد للقطع اللي زي بعض وبعدين امسح.";
+    paint(); send();
+  }
+  function loadCounts() {
+    call("paris_erp.stocktake.my_counts", {}, false).then(function (res) {
+      var ul = $("counts"); ul.textContent = "";
+      if (!res.ok) { $("pick-msg").textContent = "مش مسموح لك تعد، أو النت مقطوع."; return; }
+      var list = res.data.counts || [];
+      $("pick-msg").textContent = list.length ? "اختار الجرد اللي هتعد فيه:" : "مفيش جرد مفتوح باسمك دلوقتي.";
+      list.forEach(function (c) {
+        var li = document.createElement("li");
+        var a = document.createElement("span"); a.textContent = c.branch + " — " + (c.status_ar || c.status);
+        var b = document.createElement("button"); b.className = "main"; b.textContent = "ابدأ";
+        b.addEventListener("click", function () { localStorage.setItem(KEY + "_count", JSON.stringify(c)); openCount(c); });
+        li.appendChild(a); li.appendChild(b); ul.appendChild(li);
+      });
+    }).catch(function () {
+      var c = null; try { c = JSON.parse(localStorage.getItem(KEY + "_count") || "null"); } catch (e) { c = null; }
+      if (c) { openCount(c); } else { $("pick-msg").textContent = "النت مقطوع. افتح الصفحة تاني لما يرجع."; }
+    });
+  }
+
+  $("add").addEventListener("click", function () { enqueue($("code").value, false); });
+  $("code").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); enqueue($("code").value, false); } });
+  $("cam").addEventListener("click", function () { if (state.stream || state.zx) { stopCam(); } else { startCam(); } });
+  $("undo").addEventListener("click", undo);
+  $("find").addEventListener("click", function () { $("search").classList.toggle("hidden"); if (!$("search").classList.contains("hidden")) { search(); } });
+  $("search-q").addEventListener("input", function () { clearTimeout(state.st); state.st = setTimeout(search, 300); });
+  $("back").addEventListener("click", function () { stopCam(); state.count = null; $("count").classList.add("hidden"); $("pick").classList.remove("hidden"); loadCounts(); });
+  window.addEventListener("online", function () { paint(); send(); });
+  window.addEventListener("offline", paint);
+  setInterval(send, 10000);
+  window.parisStocktake = {queue: load, send: send, enqueue: enqueue};
+  paint(); loadCounts();
+})();
+</script>
+</body>
+</html>

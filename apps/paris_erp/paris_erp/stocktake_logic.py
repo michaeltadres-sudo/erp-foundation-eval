@@ -8,6 +8,8 @@
   count LARGE (the comparison is no longer clean).
 - Posting (FIFO study O-8 / D-F6): shortages leave by one Material Issue, surpluses come in by one Material Receipt; Stock Reconciliation is
   never used (it would collapse the FIFO queue into one bin). A surplus is a lot with no supplier, never claimed."""
+import re
+
 STATUSES = ("Counting", "Recount", "Submitted", "Posted", "Rejected", "Cancelled")
 OPEN = ("Counting", "Recount")
 REVIEW = ("Submitted",)
@@ -35,6 +37,19 @@ def check_qty(qty):
     if f != f or f < 0 or f != int(f) or f > MAX_QTY_PER_ENTRY:
         raise ValueError("The quantity must be a whole number of pieces, 0 to {0}.".format(MAX_QTY_PER_ENTRY))
     return int(f)
+
+
+UUID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def check_uuid(value):
+    """STK-PHONE: the id a phone gives one scan, so the same scan sent twice (offline queue, lost answer) is counted once. None or "" = no id;
+    otherwise 8 to 64 of A-Z a-z 0-9 _ -, a string (never a number, a list or JSON true)."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not UUID_RE.fullmatch(value):
+        raise ValueError("The scan id must be 8 to 64 letters, digits, - or _.")
+    return value
 
 
 def check_reason(reason):

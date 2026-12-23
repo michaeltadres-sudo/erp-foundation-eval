@@ -272,8 +272,91 @@ def test_endpoints_are_post_owner_gated_first_and_the_restore_needs_step_up_and_
     assert "G.EVENT_RESTORED" in body and "G.EVENT_REFUSED" in body and "G.place_new(" in body
     assert "open(" not in body and "shutil.copy" not in body and "os.replace" not in body          # the only write is place_new (never an overwrite)
     gate = ast.unparse(_fn("_gate"))
-    assert "is_owner(user)" in gate and "G.EVENT_REFUSED" in gate and "frappe.db.commit()" in gate
+    # D-072 change (GEM-1 G1, 18 Dec 2026): this line asserted `"frappe.db.commit()" in gate`. The runtime test gem1_runtime_attacks.py proved that the commit
+    # also committed the CALLER's pending writes; the refusal row is now kept by audit_log.defer (written after the rollback, in its own commit), and the
+    # row is still required (runtime: fdelfix c_* refusal_logged, gem1 g1_*_row_still_written). Stronger, not weaker: a commit here is now refused.
+    assert "is_owner(user)" in gate and "G.EVENT_REFUSED" in gate and "_defer_refusal(G.EVENT_REFUSED" in gate and "frappe.db.commit()" not in gate
     daily = ast.unparse(_fn("daily_check"))
     assert "G.EVENT_FOUND" in daily and "queue_owner_alert(" in daily and "dedupe_key(" in daily
     alert = ast.unparse(_fn("queue_owner_alert"))
     assert "'status': 'Pending'" in alert and "send" not in alert.replace("ignore_", "")
+
+
+# ================================================================================================================================ FDEL-HARD (RINT_17DEC addendum)
+# A full backup's outer tar is opened with flat names only and, since FDEL-HARD, only regular files are written: a link, hard link, device, fifo or folder
+# member refuses the whole backup (the restore then skips that source), and nothing is written through a link.
+def _full_tar(path, members):
+    with tarfile.open(path, "w") as t:
+        for info, data in members:
+            t.addfile(info, io.BytesIO(data) if data is not None else None)
+
+
+def _reg(name, data):
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    return info, data
+
+
+def _special(name, kind, linkname=""):
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.linkname = linkname
+    if kind in (tarfile.CHRTYPE, tarfile.BLKTYPE):
+        info.devmajor, info.devminor = 1, 3
+    return info, None
+
+
+def test_full_backup_tar_regular_members_are_written_positive_control(tmp_path):
+    tar = tmp_path / "full.tar"
+    _full_tar(tar, [_reg("db__site.sql.gz", b"DB"), _reg("private__files.tar", b"PRIV")])
+    ex = tmp_path / "ex"
+    got = G.extract_flat_tar(str(tar), str(ex))
+    assert got == {"db": str(ex / "db__site.sql.gz"), "private": str(ex / "private__files.tar")}
+    assert (ex / "db__site.sql.gz").read_bytes() == b"DB" and (ex / "private__files.tar").read_bytes() == b"PRIV"
+
+
+@pytest.mark.parametrize("kind,link", [(tarfile.SYMTYPE, "/etc/passwd"), (tarfile.SYMTYPE, "db__site.sql.gz"), (tarfile.LNKTYPE, "db__site.sql.gz"),
+                                       (tarfile.CHRTYPE, ""), (tarfile.BLKTYPE, ""), (tarfile.FIFOTYPE, ""), (tarfile.DIRTYPE, "")])
+def test_full_backup_tar_with_a_link_or_device_member_is_refused_and_writes_nothing(tmp_path, kind, link):
+    tar = tmp_path / "full.tar"
+    _full_tar(tar, [_reg("db__site.sql.gz", b"DB"), _special("private__files.tar", kind, link)])
+    ex = tmp_path / "ex"
+    with pytest.raises(RuntimeError):
+        G.extract_flat_tar(str(tar), str(ex))
+    assert not ex.exists() or list(ex.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["/abs", "../up", "a/b", ".", ".."])
+def test_full_backup_tar_with_a_non_flat_name_is_refused(tmp_path, name):
+    tar = tmp_path / "full.tar"
+    _full_tar(tar, [_reg("db__site.sql.gz", b"DB"), _reg(name, b"X")])
+    with pytest.raises(RuntimeError):
+        G.extract_flat_tar(str(tar), str(tmp_path / "ex"))
+    assert not (tmp_path / "up").exists() and not os.path.exists("/abs")
+
+
+def test_full_backup_tar_never_writes_through_a_link_already_in_the_folder(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    ex = tmp_path / "ex"
+    ex.mkdir()
+    os.symlink(outside / "victim", ex / "db__site.sql.gz")
+    tar = tmp_path / "full.tar"
+    _full_tar(tar, [_reg("db__site.sql.gz", b"DB")])
+    with pytest.raises(RuntimeError):
+        G.extract_flat_tar(str(tar), str(ex))
+    assert not (outside / "victim").exists()
+
+
+def test_full_backup_tar_with_a_repeated_name_is_refused(tmp_path):
+    tar = tmp_path / "full.tar"
+    _full_tar(tar, [_reg("db__site.sql.gz", b"DB"), _reg("db__site.sql.gz", b"EVIL")])
+    with pytest.raises(RuntimeError):
+        G.extract_flat_tar(str(tar), str(tmp_path / "ex"))
+
+
+def test_full_backup_parts_uses_the_regular_files_only_extraction_and_no_extractall():
+    fn = next(n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name == "_full_backup_parts")
+    body = ast.unparse(fn)
+    assert "extract_flat_tar" in body
+    assert "extractall" not in SRC and ".extract(" not in SRC

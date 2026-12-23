@@ -1,3 +1,91 @@
+# EXCH-1 (branch paris-integ-exch, from paris-integ 33fd9f3) — exchange ("استبدال") at the till, online and offline (D-130 / D-131) — see docs/features/EXCH1.md
+
+Done
+- Tests first (commit "EXCH-1 tests first"): `tests/paris/test_exchange_logic.py` (pure rules), `tests/paris/test_exchange_static.py`,
+  `tests/paris/exch1_runtime_attacks.py` (suite paris_exch1, 77 checks incl. two simultaneous HTTP syncs). No existing test changed (D-072).
+- Code: `exchange_logic.py` (pure), `exchange.py` (submit_exchange, exchange_lookup, store_credit_balance, request_exchange_cash_approval,
+  sync_one), `api/pos.py` (internal `exchange` argument of `_build_and_submit`, SC- card bound to its customer, kind "exchange" routed in
+  `_sync_one`, bootstrap `exchange` info), PARIS Settings (3 owner fields, owner-only + logged in limits.py), PARIS Sync Issue type "Exchange",
+  daily report / exceptions labels, cashier page button and dialog, offline queue entry.
+- Store credit reuses the gift card ledger (PARIS Gift Card "SC-..." per customer); no new doctype.
+- Finding fixed: the owner's daily exceptions report failed (AttributeError) on a day with a permission_rule audit row (exceptions_report._after_amount).
+- Local lab (site frontend with the lab's SHIFT-1 / PAI-3 work kept, files merged by patch): paris_exch1 77/77 PASS (docs/lab/exch1_checks.txt);
+  regression f37 207/207, f5 140/140, f28 119/119; pure 2667 passed, 1 skipped; ruff clean.
+
+- CI fix round (20 Dec, after paris-features run 50584258107 failed f22 / f29):
+  - f22 `daily_run_once_per_day`: ROOT CAUSE proven by two read-only CI probe runs (50604293897 with exch1, 50609871208 without): f17 (and f7, f8,
+    f11, f15) use "the first enabled item with a TEST RETAIL price, by item code". Without exch1 that is the F14 suite's item M1, which f17 then
+    stocks (+5 in TEST-WH-BR4), so at f22 time M1 has 8 pieces and is not at its reorder point. exch1's items (TEST-EXCH1-...) sort first, f17 took
+    one of them, M1 stayed at 1 piece = at its reorder point, and f22's daily run drafted a second order (F14's supplier). Fix in the exch1 suite
+    only: its own TEST items are disabled when its checks are done (new check `cleanup_no_exch1_item_is_the_first_priced_item`). No old test changed.
+  - f29 `c5_*` (attempt 2 only): NOT caused by EXCH-1. The scheduler's 09:00 Cairo job `approvals.scheduled` ran inside that CI run (site created
+    08:35, f29 at 09:16 Cairo) and queued the owner's reminder of the day; a fresh site always has a stale item (the previous month not closed, the
+    `month_close` source), so any run whose site exists across 09:00 Cairo fails these two checks. Attempt 1 (same code) and the probe run with exch1
+    passed them. Not fixable in EXCH-1; needs the owner's / Claude's call (CI without the scheduler, or f29 tolerant of the scheduler's reminder).
+  - Owner's report rows (review 5 N03 / audit H02): the `exchange` and `exchange_cash_back` rows had no reason when the cashier wrote no note, and
+    `exchange_sync_flagged` had no before / after. Fixed (`exchange_logic.log_reason`, `flag_states`; pure tests) and proven by two new runtime
+    checks that FAIL on the old code and pass now.
+
+Left / not tested
+- Independent review by Claude; CI runs dispatched on paris-integ-exch (see the report).
+- The two POS shifts the exch1 suite opens stay open (TEST branches only); the store-credit Mode of Payment "Gift Card" it creates when missing stays.
+- The exchange dialog of the cashier page is not browser-tested (no browser here); pos_ui_e2e has no exchange step yet.
+- Offline: the screen's estimate of the returned value is the cached list price (stricter than the server); an offline exchange with a forged
+  negative payment gets a Sync Issue but no review draft.
+- Not built: exchange of another branch's sale (refused), exchange of a credit / points sale for a cheaper piece (refused), a store-credit expiry.
+
+Proposed decisions (for Michael, "proposed", not in the register)
+- P1: exchange window 14 days and cash back without the manager's approval up to 500 EGP (owner settings, defaults only).
+- P2: a cheaper exchange gives cash only when the original sale was paid in cash only; a card / gift card sale gives store credit (or a normal return).
+- P3: a cheaper exchange of a sale with an open debt or loyalty points redeemed is refused (equal-or-higher, or a normal return).
+- P4: no exchange of another branch's sale at the till (branch isolation; the cross-branch return with approval stays).
+
+# GEM-1 (branch paris-integ-gem1, from paris-integ 0a46145): three points of Gemini's FDEL-FIX review, proven or disproven by runtime tests — see docs/reviews/GEM1.md
+
+Done
+- Tests first (d45dd7b): `tests/paris/gem1_runtime_attacks.py` (suite paris_gem1, positive controls) and `tests/paris/test_gem1.py`.
+  Red paris-features 50258531638: G1 PROVEN (3 FAIL: a refused owner-only list / restore committed the caller's pending write);
+  G2 DISPROVEN (an allowed delete leaves one Comment and one Deleted Document, a refused one nothing twice: no change made);
+  G4 PROVEN for one state: deleting a twin File row with the same file_url but ANOTHER content_hash removed a bank statement file's bytes.
+- Fix (661e1df, apps/paris_erp only): G1: `_defer_refusal` writes the refusal row by audit_log.defer (same fields), no commit in `_gate()` or
+  `refuse()`. G4: `PARISFile._delete_file_on_disk` keeps the bytes (thumbnail only) while another File row points at the same file_url.
+- D-072 (old tests changed, reasons in comments): test_fdel_fix gate check now requires the deferred row and no commit;
+  fdelfix_runtime_attacks console()/attempt() flush the deferred rows after their rollback (the refusal row is still required).
+- Green on 661e1df: paris-features 50266847749 success (gem1 32/0, fdelfix 77/0, fdel 32/0, h2 35/0, unit PASS, no FAIL line at all);
+  paris-erp 50266852118 success; paris-pos-api 50266856294 success. paris-audit 50266859946 ended `failure` with 9 FAIL checks, all also FAIL on the base paris-integ 0a46145 run 50239259256: GEM-1 adds no new FAIL.
+- Pure tests: 2558 passed, 1 skipped. Ruff clean.
+
+Left / not tested
+- Independent review by Claude, then the merge into paris-integ (integrator).
+- The worker path of audit_log.defer (outside a request) is not run in CI. G4 with two protected rows on one path is not tested.
+# FDEL-HARD (branch paris-integ-fdelhard, from paris-integ 0a46145) — the restore's full-backup tar writes regular files only (review RINT_17DEC addendum, FDEL-FIX note, low)
+
+Done
+- Tests first (11a5bb9, red locally: 16 new pure tests failed, `extract_flat_tar` missing and `extractall` still used): in `tests/paris/test_fdel_fix.py`, a crafted
+  full-backup tar holding a symlink (to /etc/passwd and to a sibling), a hard link, a char device, a block device, a fifo or a folder member is refused and
+  nothing is written; non-flat names ('/abs', '../up', 'a/b', '.', '..') refused; a repeated name refused; a link already sitting in the folder is never
+  written through; a regular two-member tar is written (positive control); a static check that `_full_backup_parts` uses the new function and that
+  file_guard.py has no `extractall` / `extract(` left. No existing test changed (D-072).
+- Fix (ff7b09a): `file_guard_logic.extract_flat_tar` checks every member first (flat name, regular file, no repeat, nothing already at its path) and
+  refuses the whole backup with RuntimeError before writing a byte; then writes each member with O_CREAT|O_EXCL|O_NOFOLLOW (never through a link, never
+  over a file). `file_guard._full_backup_parts` calls it instead of `tarfile.extractall` (the outer tar is still removed after). A refused backup is a
+  failing source, which `_candidates` already skips (the restore then tries the next backup or answers NO_BACKUP_COPY).
+- Local: tests/paris/test_*.py 2568 passed, 1 skipped; ruff (CI options) clean; audit_static 0 FAIL.
+- CI on ff7b09a: paris-erp 50241123033 success; paris-pos-api 50241125790 success; paris-features 50241120251: unit PASS, fdel 32/0, fdelfix 77/0,
+  h2 35/0, t29 41/0; 54 suites PASS. Its only FAILs are 2 checks of paris_f29 (c5_setup_no_reminder_yet_today, then c5_another_sources_...), a time-of-day
+  effect, not this change: the site runs in Africa/Cairo and F29's real reminder job is cron "0 9 * * *"; the f29 suite ran at 07:09 UTC = 09:09 Cairo,
+  so the real scheduler had already queued today's reminder (PWA found by the setup check), and the test's own scheduled() then returned None as
+  once-a-day. The base run on paris-integ 0a46145 (50239247460, f29 at about 08:20 Cairo) passed them. This branch touches only the full-backup tar
+  extraction, which F29 never calls. Suggested test hardening (not done here, D-072: an old test): the f29 suite should account for a reminder the real
+  scheduler already queued today. paris-audit 50241128543 was still running when this was written.
+  Later (18 Dec 12:35 UTC): paris-audit 50241128543 ended `failure` with 10 FAIL checks; every one is also FAIL on the base paris-integ
+  0a46145 run 50239259256 (11 FAIL there: the same 10 + A2_C06). FDEL-HARD adds no new FAIL.
+
+Left / not tested
+- A restore from a real full backup holding a crafted member was not run on a live site (the pure tests use crafted tars; the runtime suite's restore uses
+  a fake copy, as in FDEL-FIX).
+- Merging into paris-integ is left to the integrator.
+
 # H2-HARD (branch paris-integ-h2b, from paris-integ 8f4439e) — restore of the full backup's files: no folder made through a link (review RINT_17DEC, INT-H2 note, low)
 
 Done
@@ -2183,6 +2271,260 @@ Full record: docs/reviews/BASE_REG.md.
 **Not tested**
 - paris-integ with this change (no push there). RA13_browser root cause in the old d4189bf page script.
 
-## UPG-1664 — waiting on the integrator (18 Dec 2026)
-Michael decided: the workflow pins are moved by the integrator, not by Duet. The full list of pins and the order are in docs/reviews/UPG_v16_64.md
-on this branch. Integrator: move the workflow pins here, then hand UPG-1664 back to Duet for the rest (scripts, baseline, File.on_trash re-check, all suites).
+## PAI-2 — "اسأل باريس" with the free Gemini API (D-126), branch paris-f-ask-ai (base paris-f-ask 16c81a3), 18 Dec 2026
+Details: docs/features/PAI2.md. Own branch so PAI-1 can be reviewed and merged first; merge PAI-1, then this.
+Done (tests first 2072068 + cbfc883, code d3c0a5b): `ask_ai.py`, `ask_ai_logic.py`, `public/html/ask_ai.html` (/ask-ai), PARIS Settings
+`ask_ai_enabled` (off, permission level 1, owner-only to switch on), hooks (page + settings validate / on_update), one button on /ask.
+Key and model only in the site config (`paris_gemini_api_key`, `paris_gemini_model`). Local: pure suite 2609 passed / 1 skipped, audit_static all
+PASS, ruff clean. Old tests: none changed.
+Voice (Michael 18 Dec): b652248 test, 4436e4e code: a mic button on /ask-ai, the phone's own speech recognition (webkitSpeechRecognition, ar-EG)
+fills the question box; nothing sent until he presses اسأل; no audio recorded or uploaded; Permissions-Policy microphone=(self). Free.
+93be7bb: the owner's switch-on needs his step-up code when enforcing (CI showed it); runtime check refused without, allowed with (f17 pattern).
+CI on 9d4b76f: paris-features 50417792636 green: pai2 56/56, pai1 105/105; paris-erp 50404056951 and paris-pos-api 50404059865 green (on d3c0a5b).
+Left: independent review (D-093), then a real key on the lab site by Michael (Google AI Studio, free) to try it by hand.
+Not tested: a real Gemini call, a real phone, answers in real Arabic from a real model, a daily cap per person (none yet).
+
+## FOCUS DECISION (Michael, 19 Dec 2026 01:25 Cairo, in the Duet chat) — for the lead Claude: please record it in the decision register / handover
+Pause new features and new Ask PARIS questions; focus on real operation, in this order: (a) the integrated test copy into the Owner Lab so
+Michael tries it by hand; (b) the cashier screen and selling without internet in the branches; (c) preparing the Paris branch stocktake.
+Exceptions already approved before the pause and built: Ask PARIS Q10 (sales comparison: today / same weekday last week / week from Saturday /
+month / year, against the same number of days before) and Q11 "إحنا فين دلوقتي؟" (branch status + the owner's money picture), on paris-f-ask;
+the voice button on /ask-ai (paris-f-ask-ai, PAI-2). PARKED (later, not deleted): the queue's PAI-1 additions 10-18 (top / slow sellers,
+salesperson vs target, customer / supplier statements, suggest-a-question box, season sell-through, stock value per branch) and Michael's picks
+of 18-19 Dec: cash in each branch treasury now + today's expenses, average invoice and pieces per invoice, supplier dues this week, branch Eid
+target (owner-only setting) vs achieved, branch transfer suggestions. Overlaps to merge when resumed: queue 10 = top sellers with sizes and
+colours; queue 12 = sales per salesperson; queue 16 = done inside Q10.
+
+## PAI-1 additions Q10 / Q11 (18-19 Dec 2026), branch paris-f-ask
+- Q10 sales_compare: tests 344b9a5 + d3b97ef, code 52c1196 + e761e3f. Q11 where_now: tests f68f3ab + c3e5dd5 + 534becb, code f974cfa + a52ddc1
+  (a52ddc1: the branch count of the sentence became a figure of its own; CI 50411712338 found it unbacked on one data set).
+- CI on 534becb: paris-features 50417624699 green, pai1 105/105. paris-audit 50373197577 (on 79b85a1): static failed only on the gate name
+  (fixed 16c81a3); integration failures == the base set of 50291331730 exactly (T01 T02 X01 RB13a RB_REC RB6b RC_B01 RD00), no new FAIL.
+  paris-audit 50420405501 dispatched on 534becb. D-072: the fixed list
+  test and the pai1 HTTP question count gain the new ids (Michael's additions); nothing weakened; new runtime checks: today's figure of Q10 equals
+  an independent read; Q11 cash equals an independent GL read; a granted branch manager gets no money figure and never branch B.
+- Thresholds of Q11 (ask_logic): a problem = sales this week 20% or more below the same days last week, or 3+ odd events in 7 days; needs
+  watching = sales a little down, or any shortage, overdue customer, waiting approval or dead item. Money picture company-wide (all companies).
+
+## PAI-1 — "اسأل باريس" (Ask PARIS) stage 1, fixed questions, no AI model (D-123), branch paris-f-ask, 18 Dec 2026
+Base paris-integ 98e0feb. Details: docs/features/PAI1.md.
+Done (tests first: tests in bd83401, code in 79b85a1):
+- `paris_erp/ask.py` (gate ASK-VIEW, default nobody but the owner; three GET-only methods `questions`, `branches`, `answer`; page `/ask` by
+  `page_renderer`), `ask_logic.py` (pure: nine fixed questions and their Arabic sentences), `public/html/ask.html` (phone page), one line in hooks.py.
+- Each answer is read from the feature's own read function as the person who asked (T3, F22, F7, F33, F19, F26, F15, F29, F24): every feature keeps its gate.
+- Page served by `page_renderer` (like F26) and not by `www/` files as docs/JULES_TASK_01.md proposed: server-side refusal before any HTML and a CSP with
+  a per-request nonce. If Jules's `www/ask` files ever arrive they clash on the address and on `tests/paris/test_ask_page.py` (same name).
+- Tests: `tests/paris/test_ask_logic.py` (13) and `tests/paris/test_ask_page.py` (9), pure; runtime suite `paris_pai1` (`tests/paris/pai1_runtime_attacks.py`).
+  Old tests: none changed.
+- CI on 79b85a1: paris-features 50364389746: unit 2574 passed / 1 skipped, **pai1 95/95 PASS** (HTTP checks included), every other suite green except
+  h2 (2 FAIL, see below); paris-erp 50364452502 and paris-pos-api 50364456786 green. paris-audit dispatched on the same commit.
+Left / open:
+- h2 `files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them` FAILs here ('FAIL', 206, 'PASS'), green on paris-integ 98e0feb:
+  `binlog.files_check` keeps only the first 200 names in `bad` while the site now has 206 missing files, so the test's own file is not in the list.
+  A test-size limit of the H2 suite, not touched by PAI-1 (no file, no File row). Not changed here: for the H2 owner / integrator (check `count` or
+  look the name up without the 200 cap).
+- paris-audit 50373197577 (on 9064406): static FAILed `every_whitelisted_method_has_a_permission_gate` for ask.py's three methods: their gate
+  function was named `gate`, which `tests/paris/audit_static.py` (GATES) does not recognise. Fixed without touching the audit test: test first
+  (`test_methods_pass_the_static_audit_gate_check`, red on the branch), then the gate renamed `_require_reader` (a real refusal, frappe.PermissionError,
+  as GATES' D-072 note describes), `gate` kept as the same function; behaviour unchanged. Locally audit_static is all PASS and the pure suite 2575/1 skipped.
+  The audit's integration job on 9064406 was left running (same code behaviour); re-dispatch paris-audit on the new head once it ends for a green static.
+- Independent review (D-093).
+- PAI-2 (AI model): not started, needs Michael's cost approval.
+Not tested: a real phone and network, real data volumes, screenshots (no browser in this run).
+
+## OPS-1 — cashier screen and selling without internet, ready for the branches (D-128 (b)), branch paris-integ-ops1 (base paris-integ 33fd9f3), 19 Dec 2026
+Done:
+- Listed what exists (docs/PARIS_POS_UI.md, docs/PARIS_POS_API.md): cashier API, offline queue and `sync_offline` (duplicates answered
+  `duplicate`), 80 mm receipt, keyboard-wedge scanner, shift open / blind close, returns, cash in / out. Plain-Arabic paper for Michael:
+  docs/OPS1_cashier_offline.md (what works, what is missing for a real branch, hardware, cashier steps).
+- Tests first (200f8a2) in tests/paris/pos_ui_e2e.py: U17d (after the offline sale and its lost-answer resend: branch stock down by exactly one,
+  the invoice holds the cash taken and the change; U17 only records the stock before) and U20a-e (the same cashier on a 390x844 touch screen:
+  no sideways overflow, main controls inside the width, an online sale, an offline sale that syncs once with stock down by one, the blind close).
+  No old check changed.
+- Proven gap fixed (d302772): the screen's three fixed columns (500 + 250 px + catalogue) were wider than a phone. A `@media (max-width: 760px)`
+  block in paris_pos.css stacks them (search, cart with Pay, number pad), lets the screen scroll up and down only, makes dialogs full-screen and
+  narrows the payment / customer / result grids. The 1366x768 layout is unchanged (U01-U19 unchanged and green).
+- Evidence: paris-pos-ui e2e with the app of 33fd9f3 (input app_commit) and the new tests, run 50466583393: 27 PASS / 3 FAIL, the three new
+  phone checks (overflow 376 px; #pp-search, #pp-pay-btn, #pp-net outside the width; the sale could not be clicked). Same tests on d302772,
+  run 50466585024: **32 / 32 PASS** (U01-U20, U17d included).
+Left / open for Michael (in the paper, not decided here):
+- Real site on an HTTPS domain (offline reload needs it; HOST-1); real item list and the stocktake (OPS-2); a large customer list needs paging.
+- ERPNext's own shift opening needs the cashier to hold Sales Manager (docs/PARIS_POS_UI.md): a broad role, flagged for a decision, not changed.
+- Receipt printer, cash drawer (opened by the printer) and scanner not tried on real hardware; printing from a phone browser to a Bluetooth printer
+  needs a helper app (not tried). Michael said the cashiers work on computers (26 Nov), so the paper recommends a PC per branch, the phone as backup.
+Not tested: real devices, real network drops (the browser's offline switch is used), real data volumes.
+## WP6 (queue, D-128 priority 4) = WP6E, on paris-integ-wp6 (19 Dec 2026)
+The queue's WP6 (close T01, T02, X01) is the work already done as WP6E on paris-f-wp6 (Michael's 18 Dec decision, section below). paris-integ-wp6 =
+paris-integ 33fd9f3 (with PAI-1 / PAI-2) + paris-f-wp6 merged (only AGENT_STATUS conflicted). Evidence on paris-f-wp6: paris-features 50384222094
+(paris_wp6e 73/73) and 50423988390 green; paris-audit 50423985492: review11 T01, T02 and review13 X01 PASS with their code unchanged, PoC
+expectations as updated (D-072 reason in poc_expect.json), the only failures RB13a, RB_REC, RB6b, RC_B01, RD00 (the base set). Owner keeps his
+access (positive controls in paris_wp6e). Local on the merge: 2672 passed / 1 skipped, audit_static PASS. CI on this branch follows.
+
+## WP6E (18 Dec 2026): T01, T02, X01 closed early on test copies, branch paris-f-wp6
+
+Michael's decision of 18 Dec 2026. Full record: docs/features/WP6E.md. **WP6 does not redo these three.**
+
+**Done**
+- Tests first (1490df9), then code (9a73b95): Jinja Email / Address Template and Terms and Conditions are owner-only code; Notification preview is owner-only
+  on every route; Stock Ledger / Stock Balance closed to Administrator and non-owner System Managers once an owner is designated.
+- Local: tests/paris/test_*.py 2581 passed, 1 skipped; ruff clean on the changed files.
+- review11_attacks.py and review13_attacks.py unchanged (acceptance tests).
+- CI on 2a2aa4c: paris-erp 50375619739 and paris-pos-api 50375624012 green; paris-features 50375615030 unit green, paris_wp6e 71/71 PASS but the suite
+  counted 3 tracebacks: its own HTTP check details printed 403 bodies that carry the server's traceback. Fixed in the suite only (status and refusal
+  code printed, never the body) and three harmless-Jinja (`{{ 1 + 1 }}`) HTTP checks added, since ERPNext itself already refuses frappe.db.sql in Terms.
+- CI on the fix: paris-features 50384222094 unit green, runtime green: **paris_wp6e 73/73 PASS, tracebacks=0**; every other suite PASS (h2 included).
+
+**Left**
+- paris-audit 50375627838 (on 2a2aa4c): static green; **review11 T01, T02 and review13 X01 now PASS**. The other failures are the base set of
+  50291331730 (RB13a, RB_REC, RB6b, RC_B01, RD00) plus six PoC controls that the fix flips on purpose: poc_expect RA15_{audit,enforce}_admin_
+  {2d item prices, 4c stock balance, 4d stock ledger} expected PROVEN ("Administrator still reads"); with an owner designated (the PoC designates
+  one) T02 closes those reports to Administrator (D-036). poc_expect.json updated to NOT-PROVEN with the D-072 reason (the PoC itself untouched).
+- paris-audit 50423985492 on 65351b7: static green; integration failures = RB13a, RB_REC, RB6b, RC_B01, RD00 only (the base set of 50291331730
+  without T01 / T02 / X01); poc_expect all as expected. Next: the independent review (lead Claude), then merge (lead).
+
+**Not tested**
+- The paris-audit integration verdict until it ends. Contract Template / Dunning Type Jinja (not used by PARIS, left for WP6).
+
+## OWNER DECISIONS 19 Dec 2026 (Michael, Duet chat, relayed) — for the lead Claude: please add them to the decision register / handover
+Proposed rows (Duet cannot edit the register on main):
+1. **Add-ons before building** (10:54 Cairo): where a free open-source ERPNext add-on does the job, prefer it to building from scratch; each is tried
+   in the lab on fake data first; nothing installed outside the lab before his approval. Comparison: docs/ADDONS_COMPARISON.md.
+2. **Ownership, standing rule** (10:55 Cairo): the program stays his. Any add-on adopted must let him keep a full copy of its code in his own repos and run
+   it on any server, with no account, subscription or outside service needed for it to work (an outside service only where the job itself is
+   outside, e.g. WhatsApp through Meta, and then with his approval of the cost). For each add-on record: licence, forkable into his repo, hosted / paid
+   dependency, conditions on selling PARIS ERP later (MIT none; GPL-3 source to whoever gets the program; AGPL-3 also to network users of it).
+3. **Three tracks in parallel, superseding the 19 Dec 01:25 "pause new features"** (11:00-11:01 Cairo): (a) keep the operation order (lab hand trial,
+   cashier + offline, Paris stocktake prep); (b) resume new smart features on fake / test data in the lab, add-ons preferred, under rule 2;
+   (c) AI reports on his real Sahl data: a separate task, not Duet. Operation-order work must not stall for (b).
+4. **Vendor-independence test, last step of the plan** (10:57 Cairo, "finish everything first"): rebuild PARIS ERP from scratch on a fresh test server using
+   only his repos (ERPNext + paris_erp + setup files + a backup restore of fake data) and confirm it runs. Not started.
+5. **Hasr (mobile stocktake add-on): not adopted as is** (proposed; his approval pending): proven in the lab, docs/OPS2_hasr_trial.md. Keep F4 as the
+   stocktake engine and build a phone counting screen with the camera on F4 (no Hasr code copied).
+6. **Payroll, for later (no build now)**: not in PARIS ERP (Excel today). Candidate: the official Frappe HR app (frappe/hrms, GPL-3): salary, commission,
+   advances and their monthly deduction, BELLA piece pay or monthly pay. To check when it starts: the share of commission held back for returns as in
+   his Excel sheet.
+
+## OPS-2 / Hasr lab trial (owner request 19 Dec), branch paris-integ-ops2 (base paris-integ 33fd9f3)
+Done: Hasr 1.0.0 (commit 955d281, GPL-3.0) installed next to paris_erp on a local Docker lab of the CI stack (ERPNext 16.60.0, frappe 16.60.2,
+enforcement on, TEST dataset); install clean, no core override. Trial scripts tests/lab/hasr_trial_console.py and tests/lab/hasr_http.py (not run by
+CI: the CI site has no Hasr), output docs/lab/hasr_trial_checks.txt, plain-Arabic result docs/OPS2_hasr_trial.md. Proven conflicts: Stock
+Reconciliation collapses FIFO lots (1080 vs 1100 on the same 20 pieces; F4 keeps them); no owner alert on a difference; branch scope by ERPNext User
+Permission only (a supervisor without one reads every branch's quantities and values); D-036 bypass over HTTP with an owner designated (control:
+PARIS Stocktake Line refused 403 to the same System Manager); D-032 keeps Hasr roles off sales-screen users; approval needs Stock Reconciliation rights.
+Not tested: Hasr's phone screens in a browser, its offline queue, its receiving / transfer / return modules.
+
+## OPS-2 — Paris branch stocktake preparation (D-128 (c)), branch paris-integ-ops2, 19 Dec 2026
+Done: plan in plain Arabic docs/OPS2_paris_stocktake.md; dry run tests/paris/ops2_runtime_attacks.py (suite paris_ops2, 1500 variants / 8194 pieces,
+two blind counters, grid + 1188 scans, second count, reasons, owner approval, opening stock as ONE Material Receipt at the loaded cost, FIFO kept,
+alert queued). Local lab run 15/15 PASS (docs/lab/ops2_dryrun_checks.txt); paris-features on this branch to follow.
+Found (reported to Michael, not changed: stock rules are his): from an empty branch F4 sends every item over 3 pieces to a second count (941/1500)
+and never rechecks items of 1-3 pieces (4/10 deliberate miscounts posted); every opening line needs a reason; the opening fills the shrinkage
+report. Proposed "opening count" mode waits for his decision. His 2 Dec condition still open: stock by size/colour or by model, item codes reviewed.
+Next (Michael's yes 19 Dec 11:09 Cairo): phone counting screen with the camera on top of F4.
+
+## STK-PHONE — phone camera counting screen on F4 (Michael's yes 19 Dec 11:09 Cairo), branch paris-integ-ops2
+Done: /stocktake phone page (camera via BarcodeDetector or vendored ZXing 0.21.3 Apache-2.0, typed scan, offline queue on the phone,
+undo, search), add_count client_uuid (same scan counted once, scope re-checked on a repeat), my_counts (no quantities), field client_uuid.
+Hasr: ideas only, no code. F4 rules unchanged (blind, recount >3, owner tiers, Material Issue/Receipt so FIFO kept).
+Tests first 7b99789. Pure 2668 passed / 1 skipped. Lab runtime paris_stkphone 33/33 (docs/lab/stkphone_checks.txt).
+Browser e2e 13/13 incl. the camera reading an EAN-13 video (docs/lab/stk_phone_ui_checks.txt). Doc: docs/features/STK_PHONE.md.
+Not tested: a real phone camera, iPhone Safari (ZXing path), faded labels.
+For the lead: please add tests/paris/stocktake_phone_e2e.py to a workflow (needs the playwright image, like paris-pos-ui); I cannot edit workflows.
+
+## WA trial — frappe/whatsapp (MIT, v1.9.0 of 17 Dec 2026) in the local lab, owner request 19 Dec (track b), branch paris-integ-ops2
+Local Meta stand-in only (tests/lab/wa_mock.py): nothing left the lab, no Meta account, no cost. Evidence docs/lab/wa_trial_checks.txt (32 PASS, 4 FAIL = 2 findings). Doc docs/WA_trial.md.
+Works: installs with no core change (extends the Notification class); only System Manager reads WA records; a text goes out and is marked Sent; token encrypted, header only, not in WA Log; signed webhook only (unsigned/wrong signature 401, no log rows); a customer's "stop" lands as an incoming WA Message (fixes the D-110 gap once wired); prototype bridge PARIS WhatsApp Message -> WA Message sends a pending customer row, leaves owner-only rows.
+Findings (proven, not fixed, need the lead/Michael): (1) v1.8.0+ webhook uses frappe.whitelist(rate_limit=None) -> HTTP 417 on Frappe 16.60.2, no incoming at all; one-line fork patch proven in the lab; v1.7.0 lacks the webhook-secret and permission fixes. (2) D-036: with an owner designated, a non-owner System Manager reads WA Message, WA Log, WA Profile over HTTP (200; control PARIS Stocktake Line 403). Adoption needs the WA doctypes under the D-036 guard (tests first).
+Cost (Michael's decision): Meta business account + number; per-message charges (Egypt, Oct 2026, via a reseller's rate page: marketing ~$0.064, utility ~$0.0036, first 1000 service replies/month free); business-started messages need Meta-approved templates. Stopped here, as he asked.
+Proposed register row: "WhatsApp sending: frappe/whatsapp as a fork in the owner's repos (MIT), the webhook line patched until the Frappe upgrade, WA doctypes under D-036; no Meta account or spending before the owner's yes."
+
+## Insights trial (frappe/insights, AGPL-3.0, develop c1f2c9a2) — owner-only dashboards, local lab, 19 Dec 2026, branch paris-integ-ops2
+Runs on Frappe 16.60.2 with no core change (frontend built on host; sqlglot 30.33 kept). 92 PASS / 13 FAIL (docs/lab/insights_trial_checks.txt), the FAILs being findings:
+its own aggregates bypass PARIS per-request guards: a blind cashier with the Insights role gets branch sales totals (D-034); with an owner designated a
+non-owner System Manager (Auditor + Stock User) and Administrator read GL / SLE sums and company sales (D-036); an "Everyone" + run-as-owner chart
+leaks the owner's figures to a branch manager and a System Manager; a System Manager with Insights User opens the owner's Private workbook.
+Rows of site tables do follow Frappe permission queries (branch rules hold). Guard needed before adoption: owner-only /insights*, insights.* methods
+(incl. guest insights.api.view.*), "Insights *" doctype routes; Insights roles to the owner only; Private-only charts/dashboards, no run-as-owner;
+alerts off. Not recommended now; "Ask PARIS" (17 questions) covers owner figures within the rules. Doc docs/INSIGHTS_trial.md.
+
+## Arabic translation trial (ibrahim317/erpnext-arabic-full-translation, MIT, a28c4f6 of 15 Dec 2026), local lab, 19 Dec 2026, branch paris-integ-ops2
+Installed in overlay mode (default) with no core change (frappe/erpnext ar.po hashes unchanged). Catalog 31,717 messages vs 16,576 base; 26,176
+added or reworded (e.g. Draft مشروع -> مسودة, Item السلعة -> صنف). PARIS Arabic screens and [CODE] refusals unchanged; stkphone 33/33 and wa1 suites
+pass with it. Recommend adopting in overlay mode only (overwrite mode writes into other apps' trees: never). Lab copy without locale/source (6.7 MB,
+not used by overlay; app_runtime 10 MB cap). Fork into the owner's GitHub waits for his word. Doc docs/AR_trial.md, checks docs/lab/ar_trial_checks.txt.
+
+## OWNER DECISIONS 19 Dec 2026, later (relayed by the lead with Michael's own words, for the register)
+- 11:21 "اعملهم": private copies of the add-ons in the owner's GitHub. Done: michaeltadres-sudo/paris-addon-whatsapp (main = frappe/whatsapp 329e59b
+  + the one-line webhook fix for Frappe 16.60, f73c496; upstream-develop = 329e59b) and michaeltadres-sudo/paris-addon-arabic-translations
+  (main = ibrahim317/erpnext-arabic-full-translation a28c4f6). Both private, upstream licences (MIT) unchanged.
+- 11:23 "أيوه يعمله": build a guard so the Insights dashboards obey the owner's permission screen (every permission optional per person, set by
+  him), re-run the 13 bypass checks plus new ones, then report whether it can be adopted.
+- 11:25 "تمام موافق علي اللي مش هيتعمل": the not-doing list is approved (Mint, POS Awesome, POS Next not now, e-invoice until the accountant says).
+  And: try the board's latest items in the lab on fake data under the same rules (owner's copy, permission screen obeyed, tests + review):
+  frappe/webshop; Chatwoot shared inbox (is its AI reply free self-hosted?); ERPNext's own loyalty points, coupons and offers (e.g. buy 2 get
+  the 3rd discounted); virtual try-on (FASHN VTON 1.5) research only, stop and ask him with the cost before anything paid.
+## SHIFT-1 — the cashier opens his shift without Sales Manager (D-132 option A, Michael 20 Dec 2026), branch paris-integ-shift (base paris-integ 33fd9f3)
+Details: docs/features/SHIFT1.md.
+Done (first build: tests 8a1c681, code 6523e9c; regression fix: tests first, then code, 20 Dec):
+- `paris_erp.api.pos.open_shift(pos_profile, opening_cash)` (POST only, no Guest): `shift_open.check_opening` (PARIS Cashier listed on the enabled
+  profile of his branch, own name, amounts <= 500,000 per mode, User + POS Profile row locks and a locking re-read of open shifts), insert + submit
+  inside the writing guard, audit row `shift_opened`. The cashier screen calls it. Closing path unchanged.
+- Every other route a branch-restricted user takes (REST insert, frappe.client, create_opening_voucher, draft submit, ignore_permissions code) passes
+  the SAME `check_opening` in the POS Opening Entry hooks (`guard_opening` before insert / submit, `log_opening` on submit). PARIS Cashier keeps the
+  rights of 33fd9f3 (read / write / create / submit; cancel / delete / amend withdrawn). Owner / accountants / Administrator unchanged.
+- Regression fix for paris-audit run 50573030157 (5 new failures): the copied-unchanged PoC / review files and the other old tests SHIFT-1 had
+  edited are back to their 33fd9f3 bytes (compat helper removed; no old test changed now); the owner's own opening (review3 T01) is his unchanged
+  path again; `shift_opened` / `shift_open_refused` rows carry before / after and the refusal its transaction (H02, N03).
+- Lab (site frontend): paris_shift1 103/103 PASS (docs/lab/shift1_checks.txt); negative control without the document-route checks 30 FAIL and 4
+  parallel REST inserts → 4 shifts (docs/lab/shift1_checks_negative_control.txt); review3_attacks.py unchanged 11/11 PASS incl. T01; review5 N03: all
+  176 shift rows written after the fix complete (docs/lab/shift1_old_suites_lab.txt). Pure suite 2697 passed / 1 skipped.
+Left / for Michael and the reviewer:
+- Ceiling of the opening amount (500,000 EGP per mode): his number if he wants another.
+- Design choice to review: other routes are checked, not refused (6523e9c refused them). Versus 33fd9f3 nothing is looser; versus 6523e9c a cashier's
+  own valid REST insert is accepted again (the old suites rely on it).
+- ERPNext's create_opening_voucher by the owner (chain-wide path) still has no PARIS lock (left unchanged as D-132 says).
+Not tested: browser e2e and the full paris-audit / paris-erp suites (CI dispatched), the owner's own shift on the lab (no designated owner there;
+review3 T01 covers it), a closed month, real devices.
+Independent review by Claude.
+## HOST-1 — hosting runbook (D-129), paper only, branch paris-integ-host1 (base paris-integ), 20 Dec 2026
+Nothing rented, no account created, nothing paid, nobody contacted. File: `docs/HOSTING_RUNBOOK.md` (plain Egyptian Arabic for Michael, exact commands for the programmer).
+Done:
+- Sections: summary; rules; glossary; layout (A = Hetzner Nuremberg primary, B = Oracle Always Free Arm standby, witness); what to rent and why; price table with
+  source + date (Hetzner CX33 EUR 8.99/month incl. IPv4, CAX21 10.99, CPX32 35.99 NBG1, CX23 5.99, all pages read "currently unavailable" on 20 Dec; Oracle A1
+  2 OCPU / 12 GB, 200 GB block, 10 TB egress, idle-reclaim rule; B2 10 GB free then USD 6.95/TB; R2 10 GB free; Drive API free, 750 GB/day); arm64 check;
+  mobile-only account steps (Hetzner, Oracle, B2, domain + Cloudflare DNS, second backup place, alert e-mail) with traps; server setup (OS, users, SSH keys,
+  ufw / iptables + cloud firewalls, Docker, native MariaDB 11.8 with `paris_replica.sh cnf`, internal TLS with `paris_replica.sh certs`, image, compose + Traefik
+  TLS, site creation, `mute_emails`); B1-B4 + B6 on the real servers with the repo's commands and settings; the drill (14 steps: kill primary, switch-over,
+  switch-back, restore to a minute into a NEW site, consistency incl. treasury, stock, invoices, files); go/no-go checklist; open questions; not tested.
+- arm64: frappe/erpnext:v16.60.0, mariadb:11.8, redis 6.2/8.6-alpine, traefik:v3.8, python:3.12-slim = arm64 in the Docker Hub manifests. The arm64 ERPNext image
+  was pulled and inspected without running: frappe 16.60.2, erpnext 16.60.0, bench python, mariadb-binlog, mariadb-dump, wkhtmltopdf, chromium-headless-shell
+  all ELF aarch64. paris_erp is pure Python (no own dependencies).
+- FOUND (pinned frappe_docker cf568a8): `compose.yaml` forces `platform: linux/amd64` on 7 services -> an arm64 override file is in the runbook (9.7).
+  Also `pull_policy: always` -> `PULL_POLICY=never` for a locally built image.
+- FOUND (B1 Drive target, not a code change here): Google's docs say "Service accounts don't have storage quota and can't own files" -> B1's service-account
+  Drive target cannot upload into a personal (gmail.com) Drive; there is also no setter / field for `drive_credentials`. And location 1 accepts only
+  Local / Google Drive, location 2 is the only S3 slot -> "two places" needs a decision and a small code task (runbook section 7 / 10.2).
+- Image recipe (FROM frappe/erpnext:v16.60.0 + paris_erp, assets symlink) built locally on amd64: apps = erpnext, frappe, paris_erp; import OK; /assets/paris_erp present.
+Left:
+- Michael's decisions (below), then rental two weeks before the Paris branch opens with a fresh price check (D-129 (4)), then the drill, then go/no-go.
+- Code task for the second backup place (R2 in slot 1, or Drive via OAuth / shared drive) with tests first and an independent review.
+Not tested:
+- No command of the runbook ran on a real server; host mode of paris_replica.sh / watchdog / systemd / SSH epoch write (already NOT TESTED in B6.5).
+- The image was not built on arm64 (no emulator here) and not run as a full site; MariaDB 11.8 apt repo on Ubuntu arm64 not confirmed.
+- bench new-site / bench backup with require_secure_transport=ON; real Drive, real B2 (delete / hidden versions); the 5-minute rsync of the sites volume to B (new).
+- Prices, "currently unavailable", "B2 without a card", "Pay As You Go is not idle-reclaimed" = to re-check (marked لازم يتراجع in the file).
+Open questions for Michael (OPEN, not decided; listed in the runbook section 14):
+1. Second backup place: Cloudflare R2 (small code change) / paid Google Workspace shared drive / code change to upload to his own Drive with OAuth?
+2. Witness: on the primary server (free; switch-over then needs him to power the primary off in the Hetzner app and say FENCED) or a small server in a third place (about EUR 6/month)?
+3. Oracle home region (permanent): Amsterdam or Frankfurt?
+4. Upgrade the Oracle account to Pay As You Go (card attached, USD 1 budget alert) to lower the idle-reclaim risk?
+5. Domain: an existing company domain or buy one (about USD 10/year)? Subdomain `erp`?
+6. Watchdog last resort (stop the database when it cannot fence): keep on?
+7. Primary: CX33 (Intel/AMD) or CAX21 (Arm, about EUR 2 more, same CPU type as the standby)?
+8. Copy the site files to the standby every 5 minutes, or restore attachments from the backups at switch-over (slower)?
+9. Alert e-mail account and recipients.
+10. Who is the programmer doing the install, and with which temporary access?
+
+- **Owner decision (Michael, 20 Dec 2026 13:59 Cairo, in the chat: "Cloud flare"):** the second backup place is **Cloudflare R2** instead of Google Drive (D-103 change; a register row is the lead's). Still to do: a small code task so B1 accepts S3 in both places (B2 + R2), tests first and independent review; creating the Cloudflare account and enabling R2 (needs a card) only with his approval at hosting time. Nothing created or paid.
+- **Owner question (Michael, 20 Dec 2026 13:59 Cairo: "3 برضه مقترح جيد ليه لا" / "الدرايف بتاعي")**: his own Drive (OAuth) as a THIRD, extra place beside R2. Duet's view in runbook 7.1: yes as an extra place, not instead of R2 (15 GB shared with Gmail -> daily copy only, keep 7, cap about 3 GB, no 5-minute logs; consent must be in production status or the refresh token expires in 7 days; also stops if he revokes it or after 6 months unused -> late alert required; account loss takes it too; trash must be emptied; larger code task than R2). Waits for his word to queue it (lead).
+- **Owner decision (Michael, 20 Dec 2026 14:16 Cairo: "لأ كفاية Cloudflare")**: no Drive place; backups go to B2 + R2 only.

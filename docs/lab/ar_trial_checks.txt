@@ -1,0 +1,13 @@
+CHECK ar_trial installed=PASS
+CHECK ar_trial overlay_mode=PASS None
+CHECK ar_trial installed_after_frappe_erpnext_paris=PASS ['frappe', 'erpnext', 'paris_erp', 'hasr', 'whatsapp', 'insights', 'arabic_translations']
+CHECK ar_trial catalog_size=PASS 31717 messages
+CHECK ar_trial common_erpnext_words_in_arabic=PASS 20/20 missing=[]
+CHECK ar_trial erpnext_doctype_names_in_arabic=PASS 186/186 untranslated e.g. []
+CHECK ar_trial translate_call_gives_arabic=PASS فاتورة مبيعات
+CHECK ar_trial paris_error_codes_stay=PASS [COMPANY_FIGURES] {0}: the company-wide figures are for the designated owner acc
+CHECK ar_trial core_locale_files_unchanged=PASS sha256 of frappe/erpnext ar.po identical before/after install
+CHECK ar_trial base_catalog_without_the_app=PASS 16576 messages; doctype names in Arabic 185/186
+CHECK ar_trial messages_added_or_changed_by_the_app=PASS 26176 (base kept unchanged 5541/16576)
+CHECK ar_trial paris_stkphone_suite_with_app=PASS 33/33
+CHECK ar_trial paris_wa1_suite_with_app=PASS 0 FAIL

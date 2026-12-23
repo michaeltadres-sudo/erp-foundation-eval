@@ -1,0 +1,23 @@
+CHECK hasr_trial installed_apps=PASS frappe=16.60.2 erpnext=16.60.0 hasr=1.0.0 paris_erp=0.1.0
+CHECK hasr_trial no_core_override=PASS doc_events=['Purchase Invoice', 'Purchase Receipt', 'Stock Ledger Entry', 'Stock Reconciliation']
+CHECK hasr_trial branch_manager_can_hold_a_hasr_role=FAIL PermissionError: [CASHIER_ROLES] hasr.mgrtry.375d69@example.com is on a sales screen (listed on a POS Profile): the roles allowed there are Desk User, PARIS Branch Manager, PARIS Cashier; refused: Hasr Supervisor. Give the user the PARIS Cashier role (D-032
+CHECK hasr_trial fifo_lots_before=PASS ([[10.0, 50.0], [10.0, 70.0]], 20.0, 1200.0, 'Stock Entry')
+CHECK hasr_trial count_opened_by_branch_supervisor=PASS
+CHECK hasr_trial counter_is_blind=PASS
+CHECK hasr_trial close_counting=PASS status=Recount
+CHECK hasr_trial other_branch_supervisor_reads_count=PASS sees system_qty=20.0 value=-120.0
+CHECK hasr_trial system_manager_reads_count_values=PASS sees value=-120.0
+CHECK hasr_trial d036_system_manager_reads_hasr_values_with_owner_designated=PASS sees system_qty=20.0 value=-120.0
+CHECK hasr_trial d036_administrator_reads_hasr_values_with_owner_designated=PASS
+CHECK hasr_trial branch_manager_approval=FAIL PermissionError: You need permission to create Stock Reconciliations.
+CHECK hasr_trial owner_approval=PASS approved
+CHECK hasr_trial posted_as=PASS Stock Reconciliation MAT-RECO-2026-00010 docstatus=1
+CHECK hasr_trial fifo_lots_kept_after_hasr_count=FAIL queue=[[18.0, 60.0]] qty=18.0 value=1080.0 via=Stock Reconciliation
+CHECK hasr_trial owner_hears_of_the_difference=FAIL owner alerts=0
+CHECK hasr_trial paris_stocktake_keeps_fifo_lots=PASS  queue=([[8.0, 50.0], [10.0, 70.0]], 18.0, 1100.0, 'Stock Entry')
+CHECK hasr_trial opening_count_of_empty_branch=PASS status_after_close=Recount queue=([[6.0, 80.0]], 6.0, 480.0, 'Stock Reconciliation')
+CHECK hasr_trial done=PASS tag=375d69
+CHECK hasr_trial http_no_owner_control_paris_stocktake_lines=FAIL status=200 {"data":[{"name":"kasiuh66vn"}]}
+CHECK hasr_trial http_no_owner_system_manager_reads_hasr_count=PASS login=200 review=200 {"message":{"name":"CNT-2026-00005","status":"Approved","frozen":false,"frozen_until":null,"zones":[{"zone":"Shelf","counter":"hasr.cnta.375d69@example.com","counter_name":"HASR cnta","handed_over":1,
+CHECK hasr_trial http_owner_designated_control_paris_stocktake_lines=PASS status=403 {"exception":"frappe.exceptions.PermissionError: [COMPANY_FIGURES] The stocktakes are not open to you (D-036).","exc_type":"PermissionError","_exc_source":"pari
+CHECK hasr_trial http_owner_designated_system_manager_reads_hasr_count=PASS login=200 review=200 {"message":{"name":"CNT-2026-00005","status":"Approved","frozen":false,"frozen_until":null,"zones":[{"zone":"Shelf","counter":"hasr.cnta.375d69@example.com","counter_name":"HASR cnta","handed_over":1,
