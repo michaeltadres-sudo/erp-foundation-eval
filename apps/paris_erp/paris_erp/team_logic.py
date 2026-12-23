@@ -56,7 +56,7 @@ CHECKS = {
     "FI6": _c("finance", "S", "D", 3, "إيجار أو ضريبة أو التزام مستحق"),
     "FI7": _c("finance", "O", "W", 3, "هوامش ربح ملحوظة", owner_only=True, cost=True),
     "FI8": _c("finance", "S", "W", 3, "مصروفات فرع أعلى من الشهر اللي فات"),
-    "FI9": _c("finance", "S", "M", 3, "الشهر اللي فات لسه مفتوح", owner_only=True),
+    "FI9": _c("finance", "S", "D", 3, "الشهر اللي فات لسه مفتوح", owner_only=True),      # design M; daily, a card from day 5 (month_to_close)
     "PU1": _c("purchasing", "S", "D", 3, "أصناف هتخلص قبل ما البضاعة توصل"),
     "PU2": _c("purchasing", "S", "D", 3, "مورد رفع السعر", owner_only=True, cost=True),
     "PU3": _c("purchasing", "S", "D", 3, "مرتجع مستني إشعار خصم"),
@@ -83,7 +83,9 @@ CHECKS = {
 ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening-entry", "stocktake": "/desk/paris-stocktake",
           "dead_stock": "/desk/paris-dead-stock", "transfers": "/desk/paris-transfer-suggestions", "stock_balance": "/app/query-report/Stock Balance",
           "anomalies": "/desk/paris-anomalies", "cashier_watch": "/paris-home", "health": "/paris-health", "team": "/paris-team",
-          "cheques": "/app/paris-cheque", "overdue": "/app/paris-overdue-alert", "obligations": "/paris-obligations"}
+          "cheques": "/app/paris-cheque", "overdue": "/app/paris-overdue-alert", "obligations": "/paris-obligations",
+          "handover": "/desk/paris-cash-handover", "transfers_in": "/app/stock-entry", "damaged": "/desk/paris-damaged",
+          "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order"}
 
 
 class TeamError(Exception):
@@ -453,3 +455,75 @@ def obligation_headline(x):
     kind = KIND_AR.get(x.get("kind"), x.get("kind") or "التزام")
     when = f"فات ميعاده من {-x['days_left']} يوم" if x["days_left"] < 0 else ("مستحق النهارده" if x["days_left"] == 0 else f"مستحق بعد {x['days_left']} يوم")
     return clean_text(f"{kind}: {x.get('title') or ''} {when} ({x['due'].isoformat()})")
+
+
+# ---------------------------------------------------------------- T3 step 2 (FI2, ST5, ST6, FI9, PU4)
+def _dtm(v):
+    if isinstance(v, _dt.datetime):
+        return v
+    if isinstance(v, _dt.date):
+        return _dt.datetime.combine(v, _dt.time())
+    try:
+        return _dt.datetime.fromisoformat(str(v)[:19]) if v else None
+    except ValueError:
+        return None
+
+
+def handover_problem(r, now, late_hours):
+    """FI2: a Pending handover older than the owner's hours (late), or one confirmed with a difference that is not booked yet; None otherwise."""
+    now = _dtm(now)
+    if r.get("status") == "Pending":
+        sent = _dtm(r.get("sent_on"))
+        if not sent:
+            return None
+        hours = int(max(0.0, (now - sent).total_seconds()) // 3600)
+        if hours < int(late_hours):
+            return None
+        return {"identity": f"late|{r.get('name')}", "severity": "High", "hours": hours, "amount": _money(r.get("amount")),
+                "headline": clean_text(f"تسليم نقدية ما اتأكدش من {hours} ساعة")}
+    if r.get("status") == "Confirmed with Difference" and (r.get("difference_status") or "Not Booked") == "Not Booked":
+        diff = abs(_money(r.get("difference")))
+        return {"identity": f"diff|{r.get('name')}", "severity": "High", "hours": None, "amount": diff,
+                "headline": clean_text(f"تسليم نقدية اتأكد بفرق {diff:g} ولسه ما اتسجلش على حد")}
+    return None
+
+
+def days_waiting(day, today):
+    return (_d(today) - _d(day)).days if _d(day) else None
+
+
+def late_after(day, today, days):
+    w = days_waiting(day, today)
+    return w is not None and w >= int(days)
+
+
+def damaged_groups(rows, now, days):
+    """ST6: lots still waiting for the owner's decision more than `days` days, by branch (pieces and their value; the value is cost)."""
+    now = _dtm(now)
+    groups = {}
+    for r in rows:
+        rec = _dtm(r.get("recorded_on"))
+        if not rec or now - rec <= _dt.timedelta(days=int(days)):
+            continue
+        b = r.get("branch") or None
+        g = groups.setdefault(b, {"branch": b, "identity": b or "-", "lots": 0, "qty": 0.0, "value": 0.0, "names": [], "days": 0})
+        g["lots"] += 1
+        g["qty"] = _money(g["qty"] + _money(r.get("qty")))
+        g["value"] = _money(g["value"] + _money(r.get("value")))
+        g["names"].append(str(r.get("name")))
+        g["days"] = max(g["days"], (now - rec).days)
+    return sorted(groups.values(), key=lambda g: g["branch"] or "")
+
+
+def month_to_close(day):
+    """FI9: from day 5 of a month, the month before it (first and last day); None before day 5."""
+    day = _d(day)
+    if day.day < 5:
+        return None
+    last = day.replace(day=1) - _dt.timedelta(days=1)
+    return last.replace(day=1), last
+
+
+def waiting_over(created, now, days):
+    c = _dtm(created)
+    return bool(c) and _dtm(now) - c > _dt.timedelta(days=int(days))

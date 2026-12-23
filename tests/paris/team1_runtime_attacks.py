@@ -169,7 +169,8 @@ def cards_of(check_id, identity=None, states=None):
     if states:
         f["state"] = ["in", states]
     return frappe.get_all(DT, filters=f, fields=["name", "identity", "state", "severity", "quantity", "amount", "branch", "close_reason", "source_status",
-                                                 "back_again_of", "figures", "is_cost", "kind", "card_key", "open_key"], limit_page_length=0)
+                                                 "back_again_of", "figures", "is_cost", "kind", "card_key", "open_key", "company", "evidence"],
+                         limit_page_length=0)
 
 
 def people_of(name):
@@ -462,22 +463,37 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4"):
         check(f"t3_{cid.lower()}_ran", lambda cid=cid: (res.get(cid, {}).get("outcome") in ("ok", "cards", "not_installed"), str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
     if C.present("cheques", "PARIS Cheque"):
         from paris_erp import cheque_logic as Q
         from paris_erp import cheques as CQ
         due_rows = Q.due(CQ._open_rows(None), clock.today(), CQ.settings().days_ahead)
-        fi3c = cards_of("FI3")
+        fi3c = cards_of("FI3", None, list(L.OPEN_STATES))
         check("t3_fi3_parity_with_the_cheques_due_list", lambda: (round(sum(flt(c.amount) for c in fi3c), 2) == round(sum(flt(r["amount"]) for r in due_rows), 2)
                                                                 and sum(flt(c.quantity) for c in fi3c) == len(due_rows), f"{len(fi3c)} {len(due_rows)}"))
     if C.present("overdue"):
         from paris_erp import overdue as OV
         od = OV.overdue_rows(today=clock.today())
-        fi4c = cards_of("FI4")
+        fi4c = cards_of("FI4", None, list(L.OPEN_STATES))
         check("t3_fi4_parity_with_the_overdue_list", lambda: (round(sum(flt(c.amount) for c in fi4c), 2) == round(sum(flt(r["overdue_amount"]) for r in od), 2)
                                                              and sum(flt(c.quantity) for c in fi4c) == len(od), f"{len(fi4c)} {len(od)}"))
+    if C.present("month_close"):
+        from paris_erp import month_close as MC
+        span = L.month_to_close(clock.today())
+        if span:
+            want = not MC.is_locked(COMPANY, span[1])
+            got9 = [c for c in cards_of("FI9", None, list(L.OPEN_STATES)) if c.company == COMPANY and c.identity == span[0].strftime("%Y-%m")]
+            check("t3_fi9_parity_with_the_month_lock", lambda: ((len(got9) == 1) == want, f"locked={not want} cards={len(got9)}"))
+    if C.present("damaged", "PARIS Damaged Lot"):
+        from paris_erp import damaged_logic as DL
+        lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)
+        want6 = sum(g["lots"] for g in L.damaged_groups(lots, now_datetime(), 7))
+        c6s = cards_of("ST6", None, list(L.OPEN_STATES))
+        check("t3_st6_parity_with_the_damaged_lots", lambda: (sum(len(json.loads(c.evidence or "[]")) for c in c6s) == want6 or want6 > 20, f"{want6}"))
+        check("t3_st6_value_only_as_a_cost_figure", lambda: (all(flt(c.amount) == 0 and all(f.get("cost") for f in json.loads(c.figures or "[]") if f["label"] == "القيمة")
+                                                                  for c in c6s), ""))
     if C.present("obligations", "PARIS Obligation"):
         ob = frappe.get_doc({"doctype": "PARIS Obligation", "title": f"TEST T3 rent {TAG}", "kind": "Rent", "company": COMPANY, "branch": WA,
                              "due_date": add_days(clock.today(), -1), "amount": 4321, "recurrence": "None"})

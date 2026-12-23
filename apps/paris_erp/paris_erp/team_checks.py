@@ -311,5 +311,146 @@ def fi6(ctx):
     return done(cards)
 
 
+TRANSFER_DAYS = 3          # ST5
+DAMAGED_DAYS = 7           # ST6
+DRAFT_PO_DAYS = 2          # PU4
+
+
+def fi2(ctx):
+    """A cash handover not confirmed within the owner's hours, or confirmed with a difference nobody booked yet (F25 PARIS Cash Handover)."""
+    if not present("cash_handover", "PARIS Cash Handover"):
+        return result("not_installed")
+    from paris_erp import cash_handover as HO
+
+    late = HO.settings().late_hours
+    rows = frappe.get_all("PARIS Cash Handover", filters={"status": ["in", ["Pending", "Confirmed with Difference"]]},
+                          fields=["name", "branch", "company", "amount", "status", "sent_on", "from_user", "to_user", "difference", "difference_status",
+                                  "confirmed_on"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        x = L.handover_problem(r, ctx["now"], late)
+        if not x:
+            continue
+        cards.append(card("FI2", r.company, r.branch, x["identity"], x["severity"], x["headline"], amount=x["amount"], quantity=x["hours"],
+                          unit="hour" if x["hours"] is not None else None, figures=[("المبلغ" if x["hours"] is not None else "الفرق", x["amount"])],
+                          evidence=[("PARIS Cash Handover", r.name)], route="handover", people=[r.from_user, r.to_user],
+                          fact_on=get_datetime(r.confirmed_on or r.sent_on)))
+    return done(cards)
+
+
+def st5(ctx):
+    """A branch transfer sent and not confirmed by the receiving branch after 3 days (Stock Entry Material Transfer, paris_receipt_status Pending)."""
+    if not frappe.db.has_column("Stock Entry", "paris_receipt_status"):
+        return result("not_installed")
+    rows = frappe.db.sql("""select se.`name`, se.`company`, se.`posting_date`, se.`owner`,
+                                   (select sed.`t_warehouse` from `tabStock Entry Detail` sed where sed.`parent` = se.`name` order by sed.`idx` limit 1) as `target`
+                            from `tabStock Entry` se
+                            where se.`docstatus` = 1 and se.`purpose` = 'Material Transfer' and se.`paris_receipt_status` = 'Pending'""", as_dict=True)
+    cards = []
+    for r in rows:
+        if not L.late_after(r.posting_date, ctx["sysday"], TRANSFER_DAYS):
+            continue
+        days = L.days_waiting(r.posting_date, ctx["sysday"])
+        cards.append(card("ST5", r.company, r.target, r.name, "Medium", f"تحويل وصل الفرع وما اتأكدش من {days} يوم", quantity=days, unit="day",
+                          figures=[("مستني من كام يوم", days)], evidence=[("Stock Entry", r.name)], route="transfers_in", people=[r.owner],
+                          fact_on=get_datetime(r.posting_date)))
+    return done(cards)
+
+
+def st6(ctx):
+    """Damaged lots still waiting for the owner's decision after 7 days, by branch (F31 PARIS Damaged Lot, Recorded; the value is cost)."""
+    if not present("damaged", "PARIS Damaged Lot"):
+        return result("not_installed")
+    from paris_erp import damaged_logic as DL
+
+    rows = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "company", "branch", "qty", "value", "recorded_on"],
+                          limit_page_length=0)
+    cards, cache = [], {}
+    for g in L.damaged_groups(rows, ctx["now"], DAMAGED_DAYS):
+        cards.append(card("ST6", _company_of(g["branch"], cache) if g["branch"] else None, g["branch"], g["identity"], "Medium",
+                          f"{g['lots']} بضاعة تالفة مستنية قرارك، أقدمها من {g['days']} يوم", quantity=g["qty"], unit="piece",
+                          figures=[("عدد الدفعات", g["lots"]), ("القطع", g["qty"]), ("القيمة", g["value"], True)],
+                          evidence=[("PARIS Damaged Lot", n) for n in g["names"]], route="damaged"))
+    return done(cards)
+
+
+def fi9(ctx):
+    """From day 5: last month is not closed yet for a company (F17's own PARIS lock, month_close.is_locked)."""
+    if not present("month_close"):
+        return result("not_installed")
+    from paris_erp import month_close as MC
+
+    span = L.month_to_close(ctx["day"])
+    if not span:
+        return done([])
+    first, last = span
+    cards = []
+    for co in frappe.get_all("Company", pluck="name"):
+        if MC.is_locked(co, last):
+            continue
+        month = first.strftime("%Y-%m")
+        cards.append(card("FI9", co, None, month, "Medium", f"شهر {month} لسه ما اتقفلش", figures=[("الشهر", month)], route="month_close",
+                          fact_on=get_datetime(last)))
+    return done(cards)
+
+
+def pu2(ctx):
+    """A supplier's price went up (F30 PARIS Supplier Alert, Price Change / Landed Cost, Open): the owner's alone; every figure is cost."""
+    if not present("supplier_watch", "PARIS Supplier Alert"):
+        return result("not_installed")
+    from paris_erp import supplier_watch_logic as SW
+
+    rows = frappe.get_all("PARIS Supplier Alert", filters={"kind": ["in", list(SW.COST_KINDS)], "status": "Open"},
+                          fields=["name", "kind", "supplier", "item_code", "branch", "old_rate", "new_rate", "difference_percent", "creation"],
+                          limit_page_length=0)
+    cards, cache = [], {}
+    for r in rows:
+        what = "تكلفة الوصول" if r.kind == "Landed Cost" else "سعر الشرا"
+        cards.append(card("PU2", _company_of(r.branch, cache) if r.branch else None, r.branch, r.name, "Medium",
+                          f"{what} زاد للصنف {r.item_code} عند {r.supplier}",
+                          figures=[("السعر القديم", flt(r.old_rate), True), ("السعر الجديد", flt(r.new_rate), True), ("نسبة الزيادة", flt(r.difference_percent), True)],
+                          evidence=[("PARIS Supplier Alert", r.name)], route="supplier_alerts", fact_on=get_datetime(r.creation), is_cost=True))
+    return done(cards)
+
+
+def pu3(ctx):
+    """A return to a supplier waiting for its credit note (F30 PARIS Supplier Alert, Awaiting Credit Note, Open); the value is cost."""
+    if not present("supplier_watch", "PARIS Supplier Alert"):
+        return result("not_installed")
+    from paris_erp import supplier_watch_logic as SW
+
+    rows = frappe.get_all("PARIS Supplier Alert", filters={"kind": SW.RETURN_KIND, "status": "Open"},
+                          fields=["name", "supplier", "branch", "return_receipt", "return_date", "age_days", "value", "remaining"], limit_page_length=0)
+    cards, cache = [], {}
+    for r in rows:
+        cards.append(card("PU3", _company_of(r.branch, cache) if r.branch else None, r.branch, r.name, "Medium",
+                          f"مرتجع للمورد {r.supplier} مستني إشعار خصم من {cint(r.age_days)} يوم", quantity=cint(r.age_days), unit="day",
+                          figures=[("أيام الانتظار", cint(r.age_days)), ("القيمة", flt(r.value), True), ("الباقي", flt(r.remaining), True)],
+                          evidence=[("PARIS Supplier Alert", r.name)] + ([("Purchase Receipt", r.return_receipt)] if r.return_receipt else []),
+                          route="supplier_alerts", fact_on=get_datetime(r.return_date) if r.return_date else None))
+    return done(cards)
+
+
+def pu4(ctx):
+    """A PARIS draft purchase order not approved after 2 days (F22 drafts, Purchase Order docstatus 0 with its mark); the total is cost."""
+    if not present("auto_po"):
+        return result("not_installed")
+    from paris_erp import auto_po as AP
+
+    if not frappe.db.has_column("Purchase Order", AP.MARK_FIELD):
+        return result("not_installed")
+    rows = frappe.get_all("Purchase Order", filters={"docstatus": 0, AP.MARK_FIELD: ["is", "set"]},
+                          fields=["name", "company", "supplier", "set_warehouse", "grand_total", "creation", "owner"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        if not L.waiting_over(r.creation, ctx["now"], DRAFT_PO_DAYS):
+            continue
+        days = (ctx["now"] - get_datetime(r.creation)).days
+        cards.append(card("PU4", r.company, r.set_warehouse, r.name, "Medium", f"طلب شرا للمورد {r.supplier} مستني موافقتك من {days} يوم",
+                          quantity=days, unit="day", figures=[("أيام الانتظار", days), ("الإجمالي", flt(r.grand_total), True)],
+                          evidence=[("Purchase Order", r.name)], route="purchase_orders", fact_on=get_datetime(r.creation)))
+    return done(cards)
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
-               "FI3": fi3, "FI4": fi4, "FI6": fi6}
+               "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4}
