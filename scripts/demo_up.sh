@@ -136,6 +136,9 @@ else
     git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD || fail "could not fetch the pinned frappe_docker"
   fi
   sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.64.0#g' frappe_docker/pwd.yml
+  # UPG-1664: the v16.64.0 image's websocket needs webserver_host / webserver_port (as the newer frappe_docker configurator sets them)
+  grep -q "webserver_host backend" frappe_docker/pwd.yml \
+    || sed -i -E 's#^( +)bench set-config -gp socketio_port \$\$SOCKETIO_PORT;#&\n\1bench set-config -g webserver_host backend;\n\1bench set-config -gp webserver_port 8000;#' frappe_docker/pwd.yml
   say "compose file uses: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
   say "STEP 2 ERPNext 16.64.0: download"
   say "STEP 3 start ERPNext"

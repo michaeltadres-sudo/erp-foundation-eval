@@ -61,6 +61,13 @@ copy_into() {  # svc
     && cd $B && if ./env/bin/python -c 'import flit_core' 2>/dev/null; then nb=--no-build-isolation; else nb=; fi \
     && ./env/bin/pip install -q --no-deps \$nb -e apps/$APP && ./env/bin/python -c 'import $APP'" < "$PKG"
 }
+# UPG-1664 (ERPNext v16.64.0 / Frappe v16.68.0): the image's websocket service refuses to start until webserver_host and webserver_port point at
+# the internal backend ("Socket.IO requires ... valid webserver_host and webserver_port settings"). The newer frappe_docker configurator sets
+# them; the pinned one does not, so they are set here (the same two values as upstream), then the websocket service is started again.
+$COMPOSE exec -T backend bash -c "cd $B && bench set-config -g webserver_host backend && bench set-config -gp webserver_port 8000" > /dev/null 2>&1 \
+  || { echo "app_runtime: could not set webserver_host / webserver_port"; exit 1; }
+$COMPOSE restart websocket > /dev/null 2>&1
+for i in $(seq 1 30); do [ "$($COMPOSE ps --format '{{.State}}' websocket 2>/dev/null | tr -d '\r')" = running ] && break; sleep 2; done
 for svc in $SERVICES; do
   ok=no
   for attempt in 1 2 3; do
