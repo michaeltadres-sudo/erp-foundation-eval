@@ -133,7 +133,7 @@
 
 ### القرارات اللي محتاجها منك
 
-القرارات من 1 لـ 3 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
+القرارات من 1 لـ 4 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
 
 **1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
@@ -162,7 +162,7 @@
 - العيب: الحاجة المتوسطة ممكن تستنى لتاني يوم الصبح.
 - الحد الأقصى ما بيضيّعش حاجة: الزيادة بتتلم في رسالة واحدة، وبتفضل على الشاشة. وفروق الجرد بره الحد ده، دايماً بتوصلك.
 
-**4. حد غيرك يوصله رسائل؟**
+**4. حد غيرك يوصله رسائل؟ (قررت 23 ديسمبر: مديرين الفروع من الأول، كل واحد فرعه بس، من غير تكلفة ولا ربح، والكارت اللي عنه هو بيوصلك إنت)**
 اقتراحي إنت لوحدك أول أسبوعين، وبعدها مديرين الفرعين.
 - الميزة: نظبط الحدود عليك الأول قبل ما موظف يوصله تنبيه غلط.
 - العيب: أول أسبوعين إنت اللي هتكلم الفروع بنفسك. ومع 3 محادثات بس، مش هيفضل مكان لحد رابع من غير اشتراك بفلوس.
@@ -441,7 +441,8 @@ Until then the adapter runs against the mock only, in every environment, and pus
 | the new number (decision 1 taken 23 Dec: a separate number, as D-140 recorded, when he has one) | gate G-LINE | push only, once the trial copy is up; adapter on the mock |
 | text level (decision 2 taken 23 Dec 2026 11:05 Cairo: (a) the problem and its size, no customer names, cost or profit = the built default `team_text_level`; a pick, not a yes to send anything) | settings | (a) |
 | times (decision 3 taken 23 Dec 2026 11:08 Cairo, replacing his (a) of a minute earlier: option (b) with the morning message at 10:00, not 08:00. So: the morning message at 10:00; a second message after the branches close; urgent ones when they happen, at most 5 a day; between midnight and 10:00 only Critical, the rest waits for 10:00; stocktake differences always and outside the cap. "After closing" (rule picked by the Duet thread, his to change): the message goes once every branch that sold today has its closing submitted, and at 23:30 at the latest, naming any branch with no closing yet as not closed. A pick, not a yes to send anything) | settings: round start 10:00, quiet end 10:00, closing message on | NOT BUILT YET: built in TEAM-1's turn (D-141 order); until then 08:00 and one message |
-| recipients, limits (4 to 5) | settings | owner alone, D1 limits |
+| recipients (decision 4 taken 23 Dec 2026 11:08 Cairo: branch managers from the start, not after two weeks; each only his branch's cards that the staff view allows (2.7: no cost, no profit, no people, nothing about him; a card about him goes to the owner). A pick, not a yes to send anything or link any number) | settings | NOT BUILT YET (staff delivery comes with push, T5a, in TEAM-1's turn); until then the owner alone |
+| limits (5) | settings | D1 limits |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
 | assistant choice 5 (memory) and 7 (daily cap) | wording layer | none; shared cap |
