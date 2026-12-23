@@ -118,10 +118,14 @@ def run():
     had_sched = frappe.db.get_single_value("System Settings", "enable_scheduler")
     frappe.db.set_single_value("System Settings", "enable_scheduler", 0)       # the minute job must not race this run
     frappe.db.commit()
+    had_rec = None
     try:
         if not had_owner:
             setv(owner_account=U["owner_t"])
         OWNER = OW.owner_account()
+        had_rec = frappe.db.get_value(REC, {"user": OWNER}, ["name", "phone", "consent_on", "stopped_on", "stop_reason", "key_version"], as_dict=True)
+        for why in ("no_recipient", "no_consent", "stopped", "bad_phone", "not_allowed", "gateway"):
+            frappe.cache.delete_value(f"paris_wa_free_fallback|{why}|{frappe.utils.getdate()}")
         check("owner_designated_for_this_block", lambda: (bool(OWNER) and OWNER != "Administrator", ""))
 
         meta = frappe.get_meta("PARIS Settings")
@@ -131,6 +135,15 @@ def run():
         check("only_the_test_gateway_exists", lambda: (meta.get_field("wa_free_provider").options.split("\n") == ["", "mock"], ""))
         check("token_is_a_password_field", lambda: meta.get_field("wa_free_token").fieldtype == "Password")
         check("recipients_doctype_has_no_role_permission", lambda: (not frappe.get_meta(REC).permissions, ""))
+
+        def sysmgr_switch():
+            d = frappe.get_doc("PARIS Settings")
+            d.wa_free_on = 1
+            d.limit_change_reason = f"TEST WAF a system manager tries to switch WhatsApp on {TAG}"
+            d.save()
+        check("system_manager_cannot_change_the_whatsapp_settings", lambda: refused(lambda: as_user(U["sysmgr"], sysmgr_switch)))
+        frappe.db.rollback()
+        check("settings_still_off_after_the_attempt", lambda: (str(frappe.db.get_single_value("PARIS Settings", "wa_free_on") or 0) in ("0", "None"), ""))
 
         # ---------------------------------------------------------------- only the program's code marks a row internal
         def handmade():
@@ -143,11 +156,14 @@ def run():
         check("queue_internal_makes_a_pending_internal_row", lambda: (n_own and frappe.db.get_value(WA, n_own, ["status", "wa_route", "recipient_user"]) == ("Pending", "internal", OWNER), ""))
         check("queue_internal_once_only", lambda: (W.queue_internal(OWNER, "again", "waf", "d1", TAG) is None, ""))
 
+        n_rr = W.queue_internal(U["mgr2"], f"TEST WAF reroute {TAG}", "waf", "rr", TAG)
+        frappe.db.commit()
+
         def reroute():
-            d = frappe.get_doc(WA, n_own)
+            d = frappe.get_doc(WA, n_rr)
             d.recipient_user = U["cashier"]
             d.save(ignore_permissions=True)
-        check("rerouting_an_internal_row_refused", lambda: refused(reroute))
+        check("rerouting_an_internal_row_refused", lambda: refused(reroute, "WA_LOCKED"))
         frappe.db.rollback()
         cust = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": mobile(), "customer_name": f"TEST customer {TAG}", "message": f"TEST invoice {TAG}"})
         cust.insert(ignore_permissions=True)
@@ -196,13 +212,29 @@ def run():
         check("every_message_has_the_stop_link", lambda: (sent and all(WL.STOP_AR in m["text"] and "wa_free.stop_link?key=" in m["text"] for m in sent), ""))
         check("customer_row_never_touched", lambda: (frappe.db.get_value(WA, cust.name, ["status", "attempts"]) in (("Pending", 0), ("Pending", None))
               and not any(m["to"] == WL.normalize_phone(cust.phone) for m in sent), ""))
-        check("no_consent_is_skipped", lambda: (frappe.db.get_value(WA, n_cash, ["status", "error"]) == ("Failed", "no_consent"), ""))
+        check("no_consent_is_skipped", lambda: (frappe.db.get_value(WA, n_cash, ["status", "error"]) == ("Failed", "no_recipient"), ""))
         check("skip_gives_the_owner_the_programs_notification", lambda: (frappe.db.count("Notification Log", {"for_user": OWNER,
               "subject": ["like", "A WhatsApp alert could not be sent%"]}) > notes0, ""))
         check("sent_once_only", lambda: (sum(1 for m in sent if m["idem"] == n_own) == 1, ""))
         W.run()
         frappe.db.commit()
         check("a_second_run_sends_nothing_again", lambda: (len(W.mock_sent()) == len(sent), ""))
+
+        def resend():
+            d = frappe.get_doc(WA, n_mgr)
+            d.status = "Pending"
+            d.save(ignore_permissions=True)
+        check("a_sent_alert_cannot_be_set_pending_again_by_hand", lambda: refused(resend, "WA_LOCKED"))
+        frappe.db.rollback()
+        frappe.db.set_value("User", U["mgr2"], "enabled", 1)
+        as_user(U["mgr2"], lambda: W.my_consent(mobile()))
+        frappe.db.commit()
+        frappe.db.set_value("User", U["mgr2"], "enabled", 0)
+        n_dis = W.queue_internal(U["mgr2"], f"TEST WAF disabled {TAG}", "waf", "dis", TAG)
+        frappe.db.commit()
+        W.run()
+        frappe.db.commit()
+        check("a_disabled_account_gets_nothing", lambda: (frappe.db.get_value(WA, n_dis, ["status", "error"]) == ("Failed", "not_allowed"), ""))
 
         # ---------------------------------------------------------------- the stop link and stopping
         rec_m = frappe.get_doc(REC, {"user": U["mgr"]})
@@ -224,6 +256,9 @@ def run():
         check("agreeing_again_makes_a_new_stop_link", lambda: (W._stop_key(frappe.get_doc(REC, {"user": U["mgr"]})) != key_m, ""))
 
         # ---------------------------------------------------------------- the daily cap
+        setv(wa_free_daily_cap=200)
+        W.run()                       # any older queued alert goes first, so the cap below counts only this block's
+        frappe.db.commit()
         sent_today = frappe.db.count(WA, {"status": "Sent", "wa_route": "internal", "sent_on": [">=", str(frappe.utils.getdate())]})
         setv(wa_free_daily_cap=sent_today + 1)
         c1 = W.queue_internal(OWNER, f"TEST WAF cap 1 {TAG}", "waf", "d3", TAG)
@@ -263,12 +298,12 @@ def run():
 
         # ---------------------------------------------------------------- link-only text
         setv(wa_free_link_only=1)
-        l1 = W.queue_internal(OWNER, f"TEST WAF short 777 جنيه في فرع ب {TAG}", "waf", "d6", TAG)
+        l1 = W.queue_internal(OWNER, f"TEST WAF short 1,234 جنيه في فرع ب {TAG}", "waf", "d6", TAG)
         frappe.db.commit()
         W.run()
         frappe.db.commit()
         last = [m for m in W.mock_sent() if m["idem"] == l1]
-        check("link_only_carries_no_figure", lambda: (last and "777" not in last[0]["text"] and "فرع" not in last[0]["text"] and WL.LINK_ONLY_AR in last[0]["text"], str(last)[:160]))
+        check("link_only_carries_no_figure", lambda: (last and "1,234" not in last[0]["text"] and "فرع" not in last[0]["text"] and WL.LINK_ONLY_AR in last[0]["text"], str(last)[:160]))
         setv(wa_free_link_only=0)
 
         # ---------------------------------------------------------------- the owner stops someone
@@ -276,6 +311,12 @@ def run():
         check("others_cannot_stop_a_person", lambda: refused(lambda: as_user(U["sysmgr"], lambda: W.remove(OWNER)), "OWNER_ONLY"))
         frappe.db.commit()
     finally:
+        for u in [x for x in U.values()] + ([OW.owner_account()] if OW.owner_account() else []):
+            name = frappe.db.get_value(REC, {"user": u}, "name")
+            if name and not (had_rec and had_rec.name == name):
+                frappe.db.set_value(REC, name, {"stopped_on": now_datetime(), "stop_reason": "the test run ended"}, update_modified=False)
+        if had_rec:
+            frappe.db.set_value(REC, had_rec.name, {k: had_rec[k] for k in ("phone", "consent_on", "stopped_on", "stop_reason", "key_version")}, update_modified=False)
         setv(**{k: (v if v is not None else (20 if k == "wa_free_daily_cap" else (None if k == "wa_free_provider" else 0))) for k, v in keep.items()})
         if not had_owner:
             setv(owner_account=None)
