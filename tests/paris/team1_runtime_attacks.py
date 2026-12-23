@@ -224,6 +224,7 @@ def _run(undo):
     from paris_erp import owner as OW
     from paris_erp import stocktake as S
     from paris_erp import team as T
+    from paris_erp import clock
     from paris_erp import team_checks as C
     from paris_erp import team_logic as L
     today = getdate(nowdate())
@@ -459,7 +460,39 @@ def _run(undo):
     frappe.db.commit()
     res = (r1 or {}).get("results") or {}
     _info(f"round {json.dumps(res, sort_keys=True)}")
-    check("round_ran_every_t1_check", lambda: (set(res) == set(L.built_checks(1)), str(sorted(res))))
+    # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
+    check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
+    for cid in ("FI3", "FI4", "FI6"):
+        check(f"t3_{cid.lower()}_ran", lambda cid=cid: (res.get(cid, {}).get("outcome") in ("ok", "cards", "not_installed"), str(res.get(cid))))
+    # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
+    if C.present("cheques", "PARIS Cheque"):
+        from paris_erp import cheque_logic as Q
+        from paris_erp import cheques as CQ
+        due_rows = Q.due(CQ._open_rows(None), clock.today(), CQ.settings().days_ahead)
+        fi3c = cards_of("FI3")
+        check("t3_fi3_parity_with_the_cheques_due_list", lambda: (round(sum(flt(c.amount) for c in fi3c), 2) == round(sum(flt(r["amount"]) for r in due_rows), 2)
+                                                                and sum(flt(c.quantity) for c in fi3c) == len(due_rows), f"{len(fi3c)} {len(due_rows)}"))
+    if C.present("overdue"):
+        from paris_erp import overdue as OV
+        od = OV.overdue_rows(today=clock.today())
+        fi4c = cards_of("FI4")
+        check("t3_fi4_parity_with_the_overdue_list", lambda: (round(sum(flt(c.amount) for c in fi4c), 2) == round(sum(flt(r["overdue_amount"]) for r in od), 2)
+                                                             and sum(flt(c.quantity) for c in fi4c) == len(od), f"{len(fi4c)} {len(od)}"))
+    if C.present("obligations", "PARIS Obligation"):
+        ob = frappe.get_doc({"doctype": "PARIS Obligation", "title": f"TEST T3 rent {TAG}", "kind": "Rent", "company": COMPANY, "branch": WA,
+                             "due_date": add_days(clock.today(), -1), "amount": 4321, "recurrence": "None"})
+        ob.flags.ignore_permissions = True
+        try:
+            ob.insert()
+            frappe.db.commit()
+            r6 = T.morning_round(force=True)
+            frappe.db.commit()
+            c6 = [c for c in cards_of("FI6") if c.identity.startswith(ob.name + "|")]
+            check("t3_fi6_a_late_obligation_makes_a_high_card", lambda: (len(c6) == 1 and c6[0].severity == "High" and flt(c6[0].amount) == 4321,
+                                                                       f"{str(c6)[:160]} {str((r6 or {}).get('results', {}).get('FI6'))}"))
+        except Exception as e:  # noqa: BLE001
+            frappe.db.rollback()
+            _info(f"obligation setup refused ({_err(e)[:120]})")
     for cid in ("RI2", "RI5"):
         want = "not_installed" if not C.present({"RI2": "ai_cashier", "RI5": "health"}[cid]) else res.get(cid, {}).get("outcome")
         check(f"{cid.lower()}_missing_feature_is_said", lambda cid=cid, want=want: (res.get(cid, {}).get("outcome") == want, str(res.get(cid))))

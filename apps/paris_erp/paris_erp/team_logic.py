@@ -82,7 +82,8 @@ CHECKS = {
 
 ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening-entry", "stocktake": "/desk/paris-stocktake",
           "dead_stock": "/desk/paris-dead-stock", "transfers": "/desk/paris-transfer-suggestions", "stock_balance": "/app/query-report/Stock Balance",
-          "anomalies": "/desk/paris-anomalies", "cashier_watch": "/paris-home", "health": "/paris-health", "team": "/paris-team"}
+          "anomalies": "/desk/paris-anomalies", "cashier_watch": "/paris-home", "health": "/paris-health", "team": "/paris-team",
+          "cheques": "/app/paris-cheque", "overdue": "/app/paris-overdue-alert", "obligations": "/paris-obligations"}
 
 
 class TeamError(Exception):
@@ -364,3 +365,91 @@ def rank_cards(cards):
         return (-(rank(c.get("severity")) == 4), -(c.get("check_id") == "ST1"), -rank(c.get("severity")), -float(c.get("amount") or 0),
                 -float(c.get("age") or 0), str(c.get("check_id")))
     return sorted(cards, key=key)
+
+
+# ---------------------------------------------------------------- T3: finance (design 2.4 FI3, FI4, FI6)
+KIND_AR = {"Rent": "إيجار", "Electricity": "كهربا", "Water": "مية", "Gas": "غاز", "Phone / Internet": "تليفون / إنترنت", "Social Insurance": "تأمينات",
+           "Tax (via accountant)": "ضريبة", "Lease Contract": "عقد إيجار", "Licence": "رخصة"}
+
+
+def _d(v):
+    if isinstance(v, _dt.datetime):
+        return v.date()
+    if isinstance(v, _dt.date):
+        return v
+    try:
+        return _dt.date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _money(v):
+    try:
+        return round(float(v or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def cheque_groups(rows, today):
+    """FI3: the due rows of F10 (cheques.due already applied the owner's window) by direction and branch. High when we pay (Issued)."""
+    today = _d(today)
+    groups = {}
+    for r in rows:
+        key = (r.get("direction"), r.get("branch") or None)
+        g = groups.setdefault(key, {"direction": key[0], "branch": key[1], "identity": f"{key[0]}|{key[1] or '-'}", "count": 0, "amount": 0.0,
+                                    "late": 0, "names": [], "first": None,
+                                    "severity": "High" if key[0] == "Issued" else "Medium"})
+        day = _d(r.get("cheque_date"))
+        g["count"] += 1
+        g["amount"] = _money(g["amount"] + _money(r.get("amount")))
+        g["late"] += 1 if day and day < today else 0
+        g["names"].append(str(r.get("name")))
+        g["first"] = day if g["first"] is None or (day and day < g["first"]) else g["first"]
+    return sorted(groups.values(), key=lambda g: (g["direction"] or "", g["branch"] or ""))
+
+
+def cheque_headline(g):
+    what = "شيكات علينا مستحقة" if g["direction"] == "Issued" else "شيكات لينا مستحقة"
+    late = f"، منهم {g['late']} فات ميعادهم" if g["late"] else ""
+    return clean_text(f"{what}: {g['count']} شيك{late}")
+
+
+def overdue_groups(rows):
+    """FI4: the overdue rows of F7 (one per customer and branch) by branch: how many customers, the amount, the oldest days. No customer name."""
+    groups = {}
+    for r in rows:
+        b = r.get("branch") or None
+        g = groups.setdefault(b, {"branch": b, "identity": b or "-", "customers": 0, "amount": 0.0, "max_days": 0, "invoices": []})
+        g["customers"] += 1
+        g["amount"] = _money(g["amount"] + _money(r.get("overdue_amount")))
+        g["max_days"] = max(g["max_days"], int(r.get("max_days_overdue") or 0))
+        g["invoices"] += [str(n) for n in (r.get("invoices") or [])]
+    return sorted(groups.values(), key=lambda g: g["branch"] or "")
+
+
+def overdue_headline(g):
+    return clean_text(f"{g['customers']} عميل متأخرين في الدفع، أقدمهم من {g['max_days']} يوم")
+
+
+def obligation_due(o, today, default_days):
+    """FI6: an Open obligation whose due date is inside its reminder days (its own, else the owner's) or has passed; None otherwise."""
+    today, due = _d(today), _d(o.get("due_date"))
+    if not due:
+        return None
+    try:
+        own = int(o.get("reminder_days") or 0)
+    except (TypeError, ValueError):
+        own = 0
+    days = own if own > 0 else int(default_days)
+    left = (due - today).days
+    if left > days:
+        return None
+    return {"name": o.get("name"), "kind": o.get("kind"), "title": o.get("title"), "branch": o.get("branch") or None, "company": o.get("company"),
+            "due": due, "days_left": left, "amount": _money(o.get("amount")), "identity": f"{o.get('name')}|{due.isoformat()}",
+            "severity": "High" if left < 0 else "Medium"}
+
+
+def obligation_headline(x):
+    kind = KIND_AR.get(x.get("kind"), x.get("kind") or "التزام")
+    when = f"فات ميعاده من {-x['days_left']} يوم" if x["days_left"] < 0 else ("مستحق النهارده" if x["days_left"] == 0 else f"مستحق بعد {x['days_left']} يوم")
+    return clean_text(f"{kind}: {x.get('title') or ''} {when} ({x['due'].isoformat()})")

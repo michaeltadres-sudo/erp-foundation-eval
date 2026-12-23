@@ -258,4 +258,58 @@ def ri5(ctx):
                  for c in codes])
 
 
-CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5}
+# ---------------------------------------------------------------- finance (T3)
+def fi3(ctx):
+    """Cheques due inside the owner's window (F10 cheques._open_rows + cheque_logic.due, the same rows as its due list), by direction and branch."""
+    if not present("cheques", "PARIS Cheque"):
+        return result("not_installed")
+    from paris_erp import cheque_logic as Q
+    from paris_erp import cheques as CQ
+
+    rows = Q.due(CQ._open_rows(None), ctx["day"], CQ.settings().days_ahead)
+    cards, cache = [], {}
+    for g in L.cheque_groups(rows, ctx["day"]):
+        cards.append(card("FI3", _company_of(g["branch"], cache) if g["branch"] else None, g["branch"], g["identity"], g["severity"],
+                          L.cheque_headline(g), amount=g["amount"], quantity=g["count"], unit="cheque",
+                          figures=[("عدد الشيكات", g["count"]), ("المبلغ", g["amount"]), ("فات ميعادهم", g["late"])],
+                          evidence=[("PARIS Cheque", n) for n in g["names"]], route="cheques", fact_on=g["first"]))
+    return done(cards)
+
+
+def fi4(ctx):
+    """Overdue customers by branch (F7 overdue.overdue_rows, the rows of its own list): how many, the amount, the oldest days; no customer name."""
+    if not present("overdue"):
+        return result("not_installed")
+    from paris_erp import overdue as OV
+
+    cards, cache = [], {}
+    for g in L.overdue_groups(OV.overdue_rows(today=ctx["day"])):
+        cards.append(card("FI4", _company_of(g["branch"], cache) if g["branch"] else None, g["branch"], g["identity"], "Medium", L.overdue_headline(g),
+                          amount=g["amount"], quantity=g["customers"], unit="customer",
+                          figures=[("عدد العملاء", g["customers"]), ("المبلغ المتأخر", g["amount"]), ("أقدم تأخير بالأيام", g["max_days"])],
+                          evidence=[("Sales Invoice", n) for n in g["invoices"]], route="overdue"))
+    return done(cards)
+
+
+def fi6(ctx):
+    """Rent, tax or another fixed obligation due inside its reminder days or late (F34 PARIS Obligation, Open)."""
+    if not present("obligations", "PARIS Obligation"):
+        return result("not_installed")
+    from paris_erp import obligations as OB
+
+    default = OB.default_days()
+    rows = frappe.get_all("PARIS Obligation", filters={"status": "Open", "due_date": ["is", "set"]},
+                          fields=["name", "title", "kind", "company", "branch", "due_date", "amount", "reminder_days"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        x = L.obligation_due(r, ctx["day"], default)
+        if not x:
+            continue
+        cards.append(card("FI6", x["company"], x["branch"], x["identity"], x["severity"], L.obligation_headline(x), amount=x["amount"],
+                          quantity=x["days_left"], unit="day", figures=[("المبلغ", x["amount"]), ("الأيام الباقية", x["days_left"])],
+                          evidence=[("PARIS Obligation", x["name"])], route="obligations", fact_on=x["due"]))
+    return done(cards)
+
+
+CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
+               "FI3": fi3, "FI4": fi4, "FI6": fi6}

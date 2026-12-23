@@ -30,7 +30,7 @@ SETTINGS = "PARIS Settings"
 SERVER_FIELDS = ("team_started_on", "team_sweep_cursor", "team_last_run_now")
 LOCK = "paris_team_run"           # one lock for the round, the sweep and run_now: they never write the same new card at once (review M5)
 RUN_KEEP_DAYS = 30
-PIECE = 1                         # the checks built so far (design 2.13)
+PIECE = 3                         # the pieces whose checks are being built (design 2.13); a check runs once its function exists (_built)
 ROUND_DAYS = 7                    # the round reads the last 7 days of the urgent facts again
 OVERLAP_MIN = 10
 CHECK_BUDGET_S = 60
@@ -427,11 +427,17 @@ def _last_ran(cid):
     return got[0][0] if got and got[0][0] else None
 
 
+def _built():
+    """The checks that run: of the pieces up to PIECE, those whose function is written (T3 is built in steps; one not written yet is shown as
+    «لسه ما اتبناش», never as fine)."""
+    return [c for c in L.built_checks(PIECE) if c in C.CHECK_FUNCS]
+
+
 def _due_ids(day, force, managers=None):
     """The checks of today's round: daily ones, and a weekly / monthly one on its day OR when its last good run is older than its period (a
     missed Saturday runs on the next round)."""
     ids = []
-    for cid in L.built_checks(PIECE):
+    for cid in _built():
         meta = L.CHECKS[cid]
         if managers and meta["manager"] not in managers:
             continue
@@ -528,7 +534,7 @@ def sweep(now=None):
         stamp = now or now_datetime()
         cur = get_datetime(s["team_sweep_cursor"]) if s.get("team_sweep_cursor") else add_days(stamp, -1)
         since = cur - datetime.timedelta(minutes=OVERLAP_MIN)
-        ids = [c for c in L.built_checks(PIECE) if "U" in L.CHECKS[c]["when"]]
+        ids = [c for c in _built() if "U" in L.CHECKS[c]["when"]]
         ctx = _ctx("sweep", since=since, full=False, touched=_touched_stocktakes(since))
         results = run_checks(ids, ctx, "sweep")
         housekeeping()
@@ -618,14 +624,14 @@ def overview():
     s = settings()
     rows = frappe.get_all(DT, filters={"state": ["in", list(L.OPEN_STATES)]}, fields=CARD_FIELDS, limit_page_length=0)
     last = {}
-    for cid in L.built_checks(PIECE):          # the newest row of each check, however old (review M1)
+    for cid in _built():          # the newest row of each check, however old (review M1)
         got = frappe.get_all(RUN, filters={"check_id": cid}, fields=["check_id", "outcome", "complete", "ended"], order_by="creation desc", limit=1)
         if got:
             last[cid] = got[0]
     managers = []
     for mid, label in L.MANAGERS:
         ids = [c for c, m in L.CHECKS.items() if m["manager"] == mid]
-        built = [c for c in ids if L.CHECKS[c]["piece"] <= PIECE]
+        built = [c for c in ids if c in set(_built())]
         mine = [r for r in rows if r.manager == mid]
         checks = [{"check_id": c, "label": L.CHECKS[c]["label"], "outcome": (last.get(c) or {}).get("outcome") or "not_run",
                    "complete": bool((last.get(c) or {}).get("complete")), "built": c in built} for c in ids]
