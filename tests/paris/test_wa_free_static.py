@@ -39,7 +39,9 @@ def test_every_endpoint_is_gated_and_none_is_public():
 
 def test_recipients_doctype_has_no_role_and_is_locked():
     d = json.loads((ROOT / "paris_erp/doctype/paris_wa_recipient/paris_wa_recipient.json").read_text())
-    assert d["permissions"] == []
+    # D-072 (CI 51306942190): Frappe gives a doctype with no permission rows a System Manager row of its own, so "no role" was not closed;
+    # the one row is for the Administrator role only (the technical account), read only
+    assert d["permissions"] == [{"role": "Administrator", "read": 1, "write": 0, "create": 0, "delete": 0}]
     py = (ROOT / "paris_erp/doctype/paris_wa_recipient/paris_wa_recipient.py").read_text()
     assert "paris_wa_free_write" in py and "def on_trash" in py and "def before_rename" in py
 
