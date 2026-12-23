@@ -478,9 +478,10 @@ def handover_problem(r, now, late_hours):
         sent = _dtm(r.get("sent_on"))
         if not sent:
             return None
-        hours = int(max(0.0, (now - sent).total_seconds()) // 3600)
-        if hours < int(late_hours):
+        exact = max(0.0, round((now - sent).total_seconds() / 3600.0, 1))      # handover_logic.age_hours: the screen's own rounding
+        if exact < float(late_hours):
             return None
+        hours = int(exact)
         return {"identity": f"late|{r.get('name')}", "severity": "High", "hours": hours, "amount": _money(r.get("amount")),
                 "headline": clean_text(f"تسليم نقدية ما اتأكدش من {hours} ساعة")}
     if r.get("status") == "Confirmed with Difference" and (r.get("difference_status") or "Not Booked") == "Not Booked":
@@ -573,3 +574,26 @@ def reorder_groups(lines, drafts):
 
 def last_week_ref(day):
     return _d(day) - _dt.timedelta(days=7)
+
+
+def _month_span(first):
+    nxt = (first.replace(day=28) + _dt.timedelta(days=4)).replace(day=1)
+    return first, nxt - _dt.timedelta(days=1)
+
+
+def months_to_check(day, started_on, back=3):
+    """FI9 (review High): every month still to be closed, oldest first: the `back` months before this one, not before the month the team was
+    switched on; the month just ended counts from day 5 only. An older month is checked on every day, so its card never closes while open."""
+    day = _d(day)
+    this_first = day.replace(day=1)
+    start = _d(started_on).replace(day=1) if started_on else None
+    out, first = [], this_first
+    for _i in range(int(back)):
+        first = (first - _dt.timedelta(days=1)).replace(day=1)
+        if start and first < start:
+            break
+        out.append(_month_span(first))
+    out.reverse()
+    if out and day.day < 5 and out[-1][0] == (this_first - _dt.timedelta(days=1)).replace(day=1):
+        out = out[:-1]
+    return out

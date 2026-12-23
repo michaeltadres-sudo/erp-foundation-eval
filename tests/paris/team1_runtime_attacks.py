@@ -464,7 +464,13 @@ def _run(undo):
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
     for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7"):
-        check(f"t3_{cid.lower()}_ran", lambda cid=cid: (res.get(cid, {}).get("outcome") in ("ok", "cards", "not_installed"), str(res.get(cid))))
+        # review: «not installed» is accepted only where the source really is missing
+        mod = {"FI3": ("cheques", "PARIS Cheque"), "FI4": ("overdue", None), "FI6": ("obligations", "PARIS Obligation"),
+               "FI2": ("cash_handover", "PARIS Cash Handover"), "ST6": ("damaged", "PARIS Damaged Lot"), "FI9": ("month_close", None),
+               "PU2": ("supplier_watch", "PARIS Supplier Alert"), "PU3": ("supplier_watch", "PARIS Supplier Alert"), "PU4": ("auto_po", None),
+               "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None)}.get(cid)
+        ok_out = ("ok", "cards") + (("not_installed",) if mod and not C.present(*mod) else ())
+        check(f"t3_{cid.lower()}_ran", lambda cid=cid, ok_out=ok_out: (res.get(cid, {}).get("outcome") in ok_out, str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
     if C.present("cheques", "PARIS Cheque"):
         from paris_erp import cheque_logic as Q
@@ -487,17 +493,18 @@ def _run(undo):
         check("t3_pu1_parity_with_the_purchase_suggestions", lambda: (sum(flt(c.quantity) for c in c1s) == want1, f"{want1} {len(c1s)}"))
     if C.present("month_close"):
         from paris_erp import month_close as MC
-        span = L.month_to_close(clock.today())
-        if span:
-            want = not MC.is_locked(COMPANY, span[1])
-            got9 = [c for c in cards_of("FI9", None, list(L.OPEN_STATES)) if c.company == COMPANY and c.identity == span[0].strftime("%Y-%m")]
-            check("t3_fi9_parity_with_the_month_lock", lambda: ((len(got9) == 1) == want, f"locked={not want} cards={len(got9)}"))
+        sells = COMPANY in set(frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="company"))
+        want9 = {f.strftime("%Y-%m") for f, last in L.months_to_check(clock.today(), T.settings()["team_started_on"], 3)
+                 if sells and not MC.is_locked(COMPANY, last)}
+        got9 = {c.identity for c in cards_of("FI9", None, list(L.OPEN_STATES)) if c.company == COMPANY}
+        check("t3_fi9_parity_with_the_month_lock", lambda: (got9 == want9, f"want={sorted(want9)} got={sorted(got9)}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)
         want6 = sum(g["lots"] for g in L.damaged_groups(lots, now_datetime(), 7))
         c6s = cards_of("ST6", None, list(L.OPEN_STATES))
-        check("t3_st6_parity_with_the_damaged_lots", lambda: (sum(len(json.loads(c.evidence or "[]")) for c in c6s) == want6 or want6 > 20, f"{want6}"))
+        wantq = sum(g["qty"] for g in L.damaged_groups(lots, now_datetime(), 7))
+        check("t3_st6_parity_with_the_damaged_lots", lambda: (round(sum(flt(c.quantity) for c in c6s), 2) == round(wantq, 2), f"{want6} lots {wantq} pieces"))
         check("t3_st6_value_only_as_a_cost_figure", lambda: (all(flt(c.amount) == 0 and all(f.get("cost") for f in json.loads(c.figures or "[]") if f["label"] == "القيمة")
                                                                   for c in c6s), ""))
     if C.present("obligations", "PARIS Obligation"):

@@ -159,9 +159,10 @@ def test_fi7_last_week_is_the_monday_week_before():
 def test_fi9_months_to_check_keep_an_older_open_month_on_days_one_to_four():
     # review High: on days 1 to 4 the check returned «ok» and closed every open month card; an older month still open dropped away
     got = L.months_to_check(dt.date(2027, 1, 2), dt.datetime(2026, 10, 15, 9, 0), 3)
-    assert got == [(dt.date(2026, 11, 1), dt.date(2026, 11, 30))]              # December is not due before 5 January; November still is
+    # December is not due before 5 January; October (it ended after the switch-on) and November still are
+    assert got == [(dt.date(2026, 10, 1), dt.date(2026, 10, 31)), (dt.date(2026, 11, 1), dt.date(2026, 11, 30))]
     got5 = L.months_to_check(dt.date(2027, 1, 5), dt.datetime(2026, 10, 15, 9, 0), 3)
-    assert got5 == [(dt.date(2026, 11, 1), dt.date(2026, 11, 30)), (dt.date(2026, 12, 1), dt.date(2026, 12, 31))]
+    assert got5[-1] == (dt.date(2026, 12, 1), dt.date(2026, 12, 31)) and len(got5) == 3
     assert L.months_to_check(dt.date(2026, 12, 23), None, 3)[-1] == (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
     assert len(L.months_to_check(dt.date(2026, 12, 23), None, 3)) == 3
     assert L.months_to_check(dt.date(2026, 12, 3), dt.datetime(2026, 12, 1, 8, 0), 3) == []     # switched on this month: nothing to close yet

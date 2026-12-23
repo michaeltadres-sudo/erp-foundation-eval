@@ -375,22 +375,22 @@ def st6(ctx):
 
 
 def fi9(ctx):
-    """From day 5: last month is not closed yet for a company (F17's own PARIS lock, month_close.is_locked)."""
+    """A month not closed yet for a company that sells (F17's own PARIS lock, month_close.is_locked): the months since the team was switched on,
+    at most the 3 before this one; the month just ended from day 5 (review High: an older open month keeps its card on days 1 to 4)."""
     if not present("month_close"):
         return result("not_installed")
     from paris_erp import month_close as MC
 
-    span = L.month_to_close(ctx["day"])
-    if not span:
-        return done([])
-    first, last = span
+    spans = L.months_to_check(ctx["day"], ctx.get("started_on"), 3)
+    companies = sorted({c for c in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="company") if c})     # companies that sell (review)
     cards = []
-    for co in frappe.get_all("Company", pluck="name"):
-        if MC.is_locked(co, last):
-            continue
+    for first, last in spans:
         month = first.strftime("%Y-%m")
-        cards.append(card("FI9", co, None, month, "Medium", f"شهر {month} لسه ما اتقفلش", figures=[("الشهر", month)], route="month_close",
-                          fact_on=get_datetime(last)))
+        for co in companies:
+            if MC.is_locked(co, last):
+                continue
+            cards.append(card("FI9", co, None, month, "Medium", f"شهر {month} لسه ما اتقفلش", figures=[("الشهر", month)], route="month_close",
+                              fact_on=get_datetime(last)))
     return done(cards)
 
 
@@ -461,11 +461,12 @@ def fi1(ctx):
         return result("not_installed")
     from paris_erp import daily_report as DR
 
-    heads = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "modified": [">=", ctx["since"]]},       # the sweep: its cursor - 10 min
-                           fields=["name", "status", "company", "pos_profile", "user", "posting_date", "modified"], limit_page_length=0)
-    heads = [h for h in heads if (h.status or "") != "Failed"]
+    read = frappe.get_all("POS Closing Entry", filters={"docstatus": ["in", [1, 2]], "modified": [">=", ctx["since"]]},       # the sweep: its cursor - 10 min
+                          fields=["name", "status", "docstatus", "company", "pos_profile", "user", "posting_date", "modified"], limit_page_length=0)
+    heads = [h for h in read if h.docstatus == 1 and (h.status or "") != "Failed"]
+    checked = {h.name for h in read}               # a cancelled or failed closing read again corrects its card (review Low)
     if not heads:
-        return done([], checked=set())
+        return done([], checked=checked)
     per = {}
     for r in DR._trusted_children("POS Closing Entry Detail", "POS Closing Entry", [h.name for h in heads], ["expected_amount", "closing_amount"]):
         per[r.parent] = per.get(r.parent, 0.0) + flt(r.closing_amount) - flt(r.expected_amount)
@@ -487,7 +488,7 @@ def fi1(ctx):
         cards.append(card("FI1", h.company, B.branch_of_profile(h.pos_profile), h.name, sev, L.drawer_headline(diff, repeated), amount=abs(diff),
                           figures=[("العجز" if diff < 0 else "الزيادة", abs(diff))], evidence=[("POS Closing Entry", h.name)], route="closings",
                           people=[h.user], fact_on=get_datetime(h.modified)))
-    return done(cards, checked={h.name for h in heads})
+    return done(cards, checked=checked)
 
 
 def fi5(ctx):
@@ -529,7 +530,7 @@ def pu1(ctx):
                 + (f"، وفيه {g['drafts']} طلب مسودة مستني" if g["drafts"] else ""))
         cards.append(card("PU1", None, None, g["identity"], g["severity"], head + (f": {g['supplier']}" if g["supplier"] else ": من غير مورد"),
                           quantity=g["items"], unit="item", figures=[("الأصناف", g["items"]), ("أقرب نفاد بالأيام", days if days is not None else "-"),
-                                                                     ("طلبات مسودة", g["drafts"]), ("قيمة الطلب المقترح", g["value"], True)],
+                                                                     ("طلبات مسودة", g["drafts"]), ("قيمة طلب الأصناف دي", g["value"], True)],
                           evidence=[("Item", c) for c in g["codes"]], route="auto_po"))
     return done(cards, notes=notes)
 
@@ -546,8 +547,8 @@ def fi7(ctx):
     flagged = rep.get("flagged") or []
     week = str(ML.week_start(L.last_week_ref(ctx["day"])))
     notes = list(rep.get("notes") or [])
-    if not flagged:
-        return done([], checked={week}, notes=notes)
+    if not flagged:      # review Medium: with sales of unknown cost an empty list proves nothing, so it closes nothing
+        return done([], checked={week}, complete="UNCOSTED_SALES" not in notes, notes=notes)
     worst = flagged[0]
     c = card("FI7", None, None, week, "Medium", f"{len(flagged)} صنف بهامش ربح ملحوظ في أسبوع {week}", quantity=len(flagged), unit="item",
              figures=[("الأصناف", len(flagged)), ("أسوأ هامش", flt(worst.get("margin")), True), ("نسبته", flt(worst.get("margin_pct")), True)],
