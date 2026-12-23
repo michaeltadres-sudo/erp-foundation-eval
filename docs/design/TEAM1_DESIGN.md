@@ -133,7 +133,7 @@
 
 ### القرارات اللي محتاجها منك
 
-القرارات من 1 لـ 5 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
+القرارات من 1 لـ 6 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
 
 **1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
@@ -172,7 +172,7 @@
 - الميزة: نبدأ على طول، وتغيّرها من الإعدادات في أي وقت.
 - العيب: ممكن تطلع كتير أو قليل في الأول، فهنراجعها بعد أسبوعين من أزرار «التنبيه ده غلط».
 
-**6. المديرين اللي بياناتهم لسه قليلة (التسويق والعملاء والتوسع)**
+**6. المديرين اللي بياناتهم لسه قليلة (التسويق والعملاء والتوسع) (قررت 23 ديسمبر: «تحت التدريب»)**
 اقتراحي يظهروا «تحت التدريب»: الأرقام المؤكدة بس، ومن غير واتساب.
 - الميزة: تشوف الفريق كامل، وما ياخدش قرار على بيانات ناقصة.
 - العيب: 3 كروت شكلها فاضي كام شهر.
@@ -443,6 +443,7 @@ Until then the adapter runs against the mock only, in every environment, and pus
 | times (decision 3 taken 23 Dec 2026 11:08 Cairo, replacing his (a) of a minute earlier: option (b) with the morning message at 10:00, not 08:00. So: the morning message at 10:00; a second message after the branches close; urgent ones when they happen, at most 5 a day; between midnight and 10:00 only Critical, the rest waits for 10:00; stocktake differences always and outside the cap. "After closing" (rule picked by the Duet thread, his to change): the message goes once every branch that sold today has its closing submitted, and at 23:30 at the latest, naming any branch with no closing yet as not closed. A pick, not a yes to send anything) | settings: round start 10:00, quiet end 10:00, closing message on | NOT BUILT YET: built in TEAM-1's turn (D-141 order); until then 08:00 and one message |
 | recipients (decision 4 taken 23 Dec 2026 11:08 Cairo: branch managers from the start, not after two weeks; each only his branch's cards that the staff view allows (2.7: no cost, no profit, no people, nothing about him; a card about him goes to the owner). A pick, not a yes to send anything or link any number) | settings | NOT BUILT YET (staff delivery comes with push, T5a, in TEAM-1's turn); until then the owner alone |
 | limits (decision 5 taken 23 Dec 2026 11:09 Cairo: start with the D1 limits: drawer short 20 EGP in the morning message, 200 in its hour, 500 in its hour at night too; one return of 1,000 in its hour; branch discounts over 15% a day in the morning message; reviewed after two weeks of real use from the «wrong alert» buttons) | settings | built defaults |
+| managers with little data (decision 6 taken 23 Dec 2026 11:09 Cairo: «in training»: confirmed figures only, no messages from them = the built learning mode, T7: CU2, MK1, MK3, SG2) | registry flag `learning` | built |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
 | assistant choice 5 (memory) and 7 (daily cap) | wording layer | none; shared cap |
