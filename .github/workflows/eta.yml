@@ -38,14 +38,14 @@ jobs:
           echo "INFO eta scheduled jobs: $(sed -n '/^scheduler_events/,/^}/p' eta-src/erpnext_egypt_compliance/hooks.py | grep -c erpnext_egypt_compliance)"
           echo "INFO eta hooks on core documents: $(sed -n '/^doc_events/,/^}/p' eta-src/erpnext_egypt_compliance/hooks.py | grep -E '\"[A-Z][A-Za-z ]+\": \{' | tr -d ' {' | tr '\n' ' ')"
           rm -rf eta-src
-      - name: Build one image holding ERPNext 16.60.0 and the Egypt compliance app v16.0.0
+      - name: Build one image holding ERPNext 16.64.0 and the Egypt compliance app v16.0.0
         run: |
           set -o pipefail
           git clone -q --depth 1 https://github.com/frappe/frappe_docker
-          printf '%s\n' '[{"url":"https://github.com/frappe/erpnext","branch":"v16.60.0"},{"url":"https://github.com/Axentorllc/erpnext_egypt_compliance","branch":"v16.0.0"}]' > apps.json
+          printf '%s\n' '[{"url":"https://github.com/frappe/erpnext","branch":"v16.64.0"},{"url":"https://github.com/Axentorllc/erpnext_egypt_compliance","branch":"v16.0.0"}]' > apps.json
           start=$(date +%s)
           DOCKER_BUILDKIT=1 docker build --progress=plain --secret id=apps_json,src=apps.json \
-            --build-arg FRAPPE_PATH=https://github.com/frappe/frappe --build-arg FRAPPE_BRANCH=v16.60.2 \
+            --build-arg FRAPPE_PATH=https://github.com/frappe/frappe --build-arg FRAPPE_BRANCH=v16.68.0 \
             --tag erp-eval-eta:v16 -f frappe_docker/images/custom/Containerfile frappe_docker > build.log 2>&1 || { tail -80 build.log; echo "CHECK eta image_build=FAIL"; exit 1; }
           grep -i -E "egypt_compliance|pydantic|error" build.log | grep -v -i "deprecat" | tail -15 || true
           echo "TIMING eta image_build=$(( $(date +%s) - start ))s"

@@ -37,14 +37,14 @@ jobs:
           echo "INFO posawesome overrides of core classes: $(grep -c 'posawesome.posawesome.overrides' pa-src/posawesome/hooks.py)"
           echo "INFO posawesome custom fields added to core doctypes: $(grep -c -E '\"(Sales Invoice|POS Invoice|POS Profile|Item|Customer|Company|Sales Invoice Item|POS Invoice Item)[A-Za-z ]*-posa_' pa-src/posawesome/hooks.py)"
           rm -rf pa-src
-      - name: Build one image holding ERPNext 16.60.0 and POS Awesome 15.36.0
+      - name: Build one image holding ERPNext 16.64.0 and POS Awesome 15.36.0
         run: |
           set -o pipefail
           git clone -q --depth 1 https://github.com/frappe/frappe_docker
-          printf '%s\n' '[{"url":"https://github.com/frappe/erpnext","branch":"v16.60.0"},{"url":"https://github.com/defendicon/POS-Awesome-V15","branch":"15.36.0"}]' > apps.json
+          printf '%s\n' '[{"url":"https://github.com/frappe/erpnext","branch":"v16.64.0"},{"url":"https://github.com/defendicon/POS-Awesome-V15","branch":"15.36.0"}]' > apps.json
           start=$(date +%s)
           DOCKER_BUILDKIT=1 docker build --progress=plain --secret id=apps_json,src=apps.json \
-            --build-arg FRAPPE_PATH=https://github.com/frappe/frappe --build-arg FRAPPE_BRANCH=v16.60.2 \
+            --build-arg FRAPPE_PATH=https://github.com/frappe/frappe --build-arg FRAPPE_BRANCH=v16.68.0 \
             --tag erp-eval-posawesome:v16 -f frappe_docker/images/custom/Containerfile frappe_docker > build.log 2>&1 || { tail -80 build.log; echo "CHECK posawesome image_build=FAIL"; exit 1; }
           grep -i -E "posawesome|error|warn" build.log | grep -v -i "deprecat" | tail -25 || true
           echo "TIMING posawesome image_build=$(( $(date +%s) - start ))s"

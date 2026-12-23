@@ -1,7 +1,7 @@
 name: paris-erp
 # Quality gate for the paris_erp app (docs/PARIS_APP_PLAN.md, section 5).
 #   static       ruff + the U* unit tests on cash_logic.py (seconds, no ERPNext)
-#   integration  pinned frappe_docker + ERPNext 16.60.0, install the app at runtime, guards, CD* tests, the stricter
+#   integration  pinned frappe_docker + ERPNext 16.64.0, install the app at runtime, guards, CD* tests, the stricter
 #                F_cash_shortage_booked check, a feature-off run that must FAIL, stop/start survival, then uninstall-app
 #                with the stock POS still working. Runs only on manual dispatch (about 30-40 minutes).
 # Synthetic TEST data only; nothing here talks to any PARIS system or to a paid service.
@@ -100,16 +100,16 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
           sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
           df -h / | tail -1
-      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+      - name: Start ERPNext 16.64.0 from the pinned frappe_docker commit
         run: |
           # Same pin and image as scripts/demo_up.sh.
           FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
           echo "INFO paris frappe_docker commit: $FD_COMMIT"
           git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
           git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
-          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.64.0#g' frappe_docker/pwd.yml
           echo "INFO paris compose image: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
-          docker pull -q frappe/erpnext:v16.60.0
+          docker pull -q frappe/erpnext:v16.64.0
           $COMPOSE up -d 2>&1 | tail -3
           body=""
           for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done

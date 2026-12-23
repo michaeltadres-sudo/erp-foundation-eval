@@ -2,7 +2,7 @@ name: paris-features
 # D-092 (11 Dec 2026): fast CI for the D-077 queue's feature branches. The queue's agents cannot edit workflow files (their push
 # token has no `workflows` permission), so this workflow DISCOVERS their tests by name and needs no edit per feature:
 #   unit     every tests/paris/test_*.py (pure Python, no Frappe)
-#   runtime  pinned ERPNext 16.60.0 + paris_erp installed at runtime (same setup as paris-erp.yml), then every
+#   runtime  pinned ERPNext 16.64.0 + paris_erp installed at runtime (same setup as paris-erp.yml), then every
 #            tests/paris/*_runtime_attacks.py and tests/paris/f[0-9]*_runtime*.py executed as one module in `bench console`; each prints
 #            CHECK <suite> <name>=PASS|FAIL lines; any failed CHECK, a script error, or a script that prints no CHECK fails the job.
 # The full paris-audit regression (3 h+) is NOT run per feature; it runs before a feature is merged into paris-lab.
@@ -55,14 +55,14 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
           sudo modprobe ip_tables iptable_nat iptable_filter 2>&1 | tail -1 || true
-      - name: Start ERPNext 16.60.0 from the pinned frappe_docker commit
+      - name: Start ERPNext 16.64.0 from the pinned frappe_docker commit
         if: steps.found.outputs.n != '0'
         run: |
           FD_COMMIT=$(grep -oE '^ *FD_COMMIT=[0-9a-f]{40}' scripts/demo_up.sh | cut -d= -f2)
           git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
           git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD
-          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
-          docker pull -q frappe/erpnext:v16.60.0
+          sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.64.0#g' frappe_docker/pwd.yml
+          docker pull -q frappe/erpnext:v16.64.0
           $COMPOSE up -d 2>&1 | tail -3
           body=""
           for i in $(seq 1 150); do body=$(curl -s -m 5 http://localhost:8080/api/method/ping || true); echo "$body" | grep -q pong && break; sleep 10; done
