@@ -548,11 +548,13 @@ def _run(undo):
         bad2 = [c["branch"] for c in r2["cards"] if share(c) != flt(c["figures"][0]["value"])]
         check("t6_sa2_ran_and_its_share_is_the_daily_reports", lambda: (r2["outcome"] in ("ok", "cards", "incomplete") and not bad2, f"{r2['outcome']} {bad2}"))
         r3 = C.ri3(dict(tctx, since=add_days(clock.today(), -2)))
-        check("t6_ri3_ran", lambda: (r3["outcome"] in ("ok", "cards"), r3["outcome"]))
-        claimed = T._claimed()
-        ri1_now = C.ri1(dict(tctx, since=add_days(clock.today(), -7)))
-        kept = T._drop_covered("RI1", ri1_now, claimed)
-        check("cx1_no_ri1_card_left_on_a_document_an_owner_card_holds", lambda: (not [c for c in kept["cards"] if c.get("docs") and set(map(tuple, c["docs"])) <= claimed[0]], ""))
+        def day_ok(c):
+            _x, wh, d = c["identity"].split("|")
+            sb = DRP.branch_report(wh, getdate(d))["sales"]
+            return int(c["quantity"]) == int(sb["returns_count"]) and round(flt(c["amount"]), 2) == round(flt(sb["returns_total"]), 2) and getdate(d) < clock.today()
+        bad3 = [c["identity"] for c in r3["cards"] if c["identity"].startswith("day|") and not day_ok(c)]
+        check("t6_ri3_day_cards_are_finished_days_with_the_daily_reports_figures", lambda: (r3["outcome"] in ("ok", "cards", "incomplete") and not bad3,
+                                                                                           f"{r3['outcome']} {bad3}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)

@@ -96,13 +96,16 @@ def test_ownership_order():
     assert got[:7] == ["ST1", "FI1", "FI2", "RI3", "SA2", "RI1", "EX1"] and got[7:] == ["ST2"]
 
 
-def test_ri1_covered_by_the_owner_checks():
-    docs = {("Sales Invoice", "A"), ("POS Closing Entry", "C")}
-    keys = {("SA2", "WH|2026-12-22"), ("RI3", "day|WH|2026-12-22")}
-    assert L.covered("high_discount", "WH", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
-    assert not L.covered("high_discount", "WH2", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
-    assert L.covered("many_cancels", "WH", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
-    assert L.covered("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A")], docs, keys)
-    assert not L.covered("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A"), ("Sales Invoice", "B")], docs, keys)
-    assert L.covered("cash_diff_repeat", "WH2", "2026-12-22", [("POS Closing Entry", "C")], docs, keys)
-    assert not L.covered("price_edited", "WH2", "2026-12-22", [], docs, keys)        # no document: never covered by a document
+def test_ri1_held_by_an_owner_card_never_by_a_lower_one():
+    # D-072: replaces the first «covered» test of this piece after its review (findings are added to the holding card; narrower rules)
+    docs = {("Sales Invoice", "A"): ("C-RI3", "High"), ("POS Closing Entry", "C"): ("C-FI1", "Medium"), ("Sales Invoice", "R"): ("C-RI3D", "Medium")}
+    keys = {("SA2", "WH|2026-12-22"): ("C-SA2", "Medium"), ("RI3", "day|WH|2026-12-22"): ("C-RI3D", "Medium")}
+    H = L.holder_of
+    assert H("high_discount", "WH", "2026-12-22", [("Sales Invoice", "Z")], "Medium", docs, keys) == "C-SA2"
+    assert H("high_discount", "WH2", "2026-12-22", [("Sales Invoice", "Z")], "Medium", docs, keys) is None
+    assert H("many_cancels", "WH", "2026-12-22", [("Sales Invoice", "Z")], "Medium", docs, keys) is None        # cancels are not RI3's
+    assert H("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A")], "High", docs, keys) == "C-RI3"
+    assert H("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "R")], "High", docs, keys) is None   # a Medium card never holds a High one
+    assert H("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A"), ("Sales Invoice", "B")], "Medium", docs, keys) is None
+    assert H("cash_diff_repeat", "WH2", "2026-12-22", [("POS Closing Entry", "C")], "Medium", docs, keys) == "C-FI1"
+    assert H("price_edited", "WH2", "2026-12-22", [], "High", docs, keys) is None

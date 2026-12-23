@@ -126,6 +126,9 @@ def test_t6_one_problem_one_card_in_the_runs():
     f = _funcs(_tree("team.py"))
     src = ast.unparse(f["run_checks"])
     assert "ownership_order(" in src and "_drop_covered(" in src
-    assert "L.covered(" in ast.unparse(f["_drop_covered"])
+    assert "L.holder_of(" in ast.unparse(f["_drop_covered"]) and "_absorb(" in ast.unparse(f["_drop_covered"])     # D-072: review of step 2
+    assert "held" in ast.unparse(f["run_checks"])
+    ri3 = ast.unparse(_funcs(_tree("team_checks.py"))["ri3"])
+    assert "_sales_branches(" in ri3 and "creation" in ri3
     ri1 = ast.unparse(_funcs(_tree("team_checks.py"))["ri1"])
     assert "documents" in ri1
