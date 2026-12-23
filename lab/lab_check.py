@@ -246,6 +246,67 @@ def live_sale():
     found = [f for f in ("demo.log", "DEMO_LOGIN.txt", "lab_state/seed.log") if os.path.exists(f) and pw2 in open(f, errors="ignore").read()]
     check("the_new_password_is_in_no_log_or_file", pw2 not in logs and newpw not in logs and not found, "not in the containers' logs or the lab files",
           (len(logs), found))
+    # TRIAL-HOST (23 Dec): the one-time first-password page, end to end on this real site (deploy/trial/first_password; the real password tool)
+    import re as _re
+    import socket as _socket
+    import tempfile as _tempfile
+    import time as _time
+    import urllib.parse as _up
+    fpd = _tempfile.mkdtemp()
+    os.makedirs(f"{fpd}/state")
+    open(f"{fpd}/open", "w").close()
+    _s = _socket.socket(); _s.bind(("127.0.0.1", 0)); fport = _s.getsockname()[1]; _s.close()
+    fenv = dict(os.environ, FP_PORT=str(fport), FP_STATE=f"{fpd}/state", FP_OPEN_FLAG=f"{fpd}/open", FP_INSECURE_COOKIE="1",
+                FP_SET_CMD=os.path.abspath("deploy/trial/set_owner_password.sh"))
+    svc = subprocess.Popen(["python3", "-I", "deploy/trial/first_password/service.py"], env=fenv, stdout=open(f"{fpd}/svc.log", "w"), stderr=subprocess.STDOUT)
+    pw3 = "Lab3-" + uuid.uuid4().hex[:14] + "-Own5!"
+    try:
+        for _i in range(50):
+            try:
+                _socket.create_connection(("127.0.0.1", fport), 0.2).close()
+                break
+            except OSError:
+                _time.sleep(0.1)
+        fs = requests.Session()
+        r = fs.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        m = _re.search(r'class="num">(\d{3}) (\d{3})<', r.text)
+        number = (m.group(1) + m.group(2)) if m else ""
+        check("first_password_page_shows_a_number_in_arabic", r.status_code == 200 and bool(number) and 'dir="rtl"' in r.text, "200, a number, rtl", r.status_code)
+        r_other = requests.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        check("first_password_number_alone_opens_nothing", 'name="p1"' not in r_other.text, "no form for another browser", r_other.status_code)
+        cp = subprocess.run(["bash", "deploy/trial/first_password/fp_confirm.sh", number], env=dict(os.environ, FP_STATE=f"{fpd}/state"),
+                            capture_output=True, text=True, timeout=60)
+        check("first_password_confirm_names_the_number", cp.returncode == 0 and cp.stdout.startswith("CONFIRMED"), "CONFIRMED", cp.stdout[-120:])
+        r = fs.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        csrf = (_re.search(r'name="csrf" value="([^"]+)"', r.text) or [None, ""])[1]
+        r = fs.post(f"http://127.0.0.1:{fport}/first-password", data=_up.urlencode({"csrf": csrf, "p1": pw3, "p2": pw3}),
+                    headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=240)
+        check("first_password_saved", r.status_code == 200 and "اتغيّر" in r.text, "200 and done", r.status_code)
+        r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw3}, timeout=60)
+        check("owner_logs_in_with_the_password_from_the_page", r.status_code == 200, 200, r.status_code)
+        r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
+        check("the_password_before_the_page_no_longer_works", r.status_code == 401, 401, r.status_code)
+        _time.sleep(2)
+        check("first_password_page_closed_after_one_use", svc.poll() is not None and not os.path.exists(f"{fpd}/open"), "stopped and closed", svc.poll())
+        logs = open(f"{fpd}/svc.log").read() + subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1", shell=True,
+                                                                capture_output=True, text=True, timeout=300).stdout
+        check("first_password_in_no_log", pw3 not in logs and number not in open(f"{fpd}/svc.log").read(), "not in the logs", len(logs))
+    finally:
+        if svc.poll() is None:
+            svc.terminate()
+    pw2 = pw3
+    # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
+    rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
+    man = rm.json() if rm.ok else {}
+    check("home_screen_manifest", rm.ok and man.get("display") == "standalone" and man.get("start_url") == "/paris-home" and man.get("dir") == "rtl",
+          "standalone, /paris-home, rtl", (rm.status_code, {k: man.get(k) for k in ("display", "start_url", "dir")}))
+    icons_ok = all(requests.get(f"{URL}{i['src']}", timeout=60).headers.get("Content-Type", "").startswith("image/png") for i in man.get("icons") or [{"src": "/x"}])
+    check("home_screen_icons_are_png", icons_ok, "png", icons_ok)
+    oh = requests.Session()
+    oh.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
+    rh = oh.get(f"{URL}/paris-home", timeout=120)
+    check("home_screen_page_opens_for_the_owner_with_the_apple_tags", rh.status_code == 200 and 'apple-mobile-web-app-capable' in rh.text
+          and 'rel="manifest"' in rh.text and 'apple-touch-icon' in rh.text, "200 with the tags", rh.status_code)
     o = requests.Session()                 # the owner's earlier session may be signed out by the change; the rest of this step signs in again
     o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
     # the price log (paris_erp.pricing): a change of a selling price is recorded in PARIS Price Change

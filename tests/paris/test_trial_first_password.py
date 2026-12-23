@@ -1,0 +1,178 @@
+"""TRIAL-HOST (23 Dec): the one-time first-password page (deploy/trial/first_password). Runs the real service with a fake password tool.
+What must hold: the number shown opens nothing by itself; only the browser session that shows the confirmed number gets the form; the
+password reaches the tool only on standard input and nowhere else (no log, file, argument list); one success closes it for good; limits."""
+import http.client
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SVC = ROOT / "deploy/trial/first_password/service.py"
+CONFIRM = ROOT / "deploy/trial/first_password/fp_confirm.sh"
+PW = "Phone-Chosen-pw-2026x"
+
+
+def _port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class World:
+    def __init__(self, open_age=0):
+        self.t = pathlib.Path(tempfile.mkdtemp())
+        self.state = self.t / "lab_state"
+        self.state.mkdir()
+        self.flag = self.t / "first-password-open"
+        self.flag.write_text("")
+        if open_age:
+            old = time.time() - open_age
+            os.utime(self.flag, (old, old))
+        self.got = self.t / "got_stdin"
+        self.argv = self.t / "argv"
+        fake = self.t / "fake_set.sh"
+        fake.write_text(f'#!/bin/bash\necho "$0 $*" >> {self.argv}\nIFS= read -r p; printf "%s" "$p" > {self.got}\necho "DONE: the owner password was changed (lab.owner)"\n')
+        fake.chmod(0o755)
+        self.port = _port()
+        env = dict(os.environ, FP_PORT=str(self.port), FP_STATE=str(self.state), FP_OPEN_FLAG=str(self.flag), FP_SET_CMD=str(fake),
+                   FP_INSECURE_COOKIE="1", FP_REPO=str(self.t))
+        self.log = open(self.t / "service.log", "w")
+        self.p = subprocess.Popen(["python3", "-I", str(SVC)], env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                break
+            except OSError:
+                if self.p.poll() is not None:
+                    break
+                time.sleep(0.1)
+
+    def req(self, method, cookie=None, body=None, path="/first-password"):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {}
+        if cookie:
+            h["Cookie"] = f"fp_sid={cookie}"
+        if body is not None:
+            body = urllib.parse.urlencode(body)
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        text = r.read().decode()
+        sc = r.getheader("Set-Cookie") or ""
+        m = re.search(r"fp_sid=([^;]+)", sc)
+        return r.status, text, (m.group(1) if m else None), r
+
+    def new(self):
+        code, text, cookie, r = self.req("GET")
+        num = re.search(r'class="num">(\d{3}) (\d{3})<', text)
+        return code, cookie, (num.group(1) + num.group(2)) if num else None, r
+
+    def confirm(self, number):
+        return subprocess.run(["bash", str(CONFIRM), number], env=dict(os.environ, FP_STATE=str(self.state)), capture_output=True, text=True, timeout=40)
+
+    def csrf(self, text):
+        return re.search(r'name="csrf" value="([^"]+)"', text).group(1)
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.terminate()
+            self.p.wait(5)
+        self.log.close()
+        return (self.t / "service.log").read_text()
+
+
+@pytest.fixture
+def w():
+    x = World()
+    yield x
+    x.stop()
+    shutil.rmtree(x.t, ignore_errors=True)
+
+
+def test_the_number_alone_opens_nothing_and_only_the_confirmed_session_gets_the_form(w):
+    code, a, na, r = w.new()
+    assert code == 200 and a and na and "HttpOnly" in r.getheader("Set-Cookie") and "SameSite=Strict" in r.getheader("Set-Cookie")
+    assert 'dir="rtl"' in w.req("GET", a)[1] and 'name="p1"' not in w.req("GET", a)[1]
+    code, b, nb, _r = w.new()
+    assert nb != na                                                    # numbers are unique among live sessions
+    assert w.req("POST", a, {"csrf": "x", "p1": PW, "p2": PW})[0] == 403   # not confirmed yet
+    assert "NOT CONFIRMED" in w.confirm("000000" if na != "000000" and nb != "000000" else "999999").stdout
+    assert "CONFIRMED" in w.confirm(na).stdout.split(":")[0]
+    code, text, _c, _r = w.req("GET", a)
+    assert 'name="p1"' in text and 'autocomplete="new-password"' in text
+    # the other browser (b) does not get the form; its session ended; a browser with no cookie gets a new number, no form
+    code, text, c2, _r = w.req("GET", b)
+    assert 'name="p1"' not in text and c2 and c2 != b
+    code, text, c3, _r = w.req("GET")
+    assert 'name="p1"' not in text and na not in text.replace(" ", "")
+
+
+def test_the_password_goes_on_stdin_only_and_one_success_closes_it(w):
+    code, a, na, _r = w.new()
+    w.confirm(na)
+    text = w.req("GET", a)[1]
+    assert w.req("POST", a, {"csrf": "wrong", "p1": PW, "p2": PW})[0] == 403
+    assert "مش زي بعض" in w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW + "x"})[1]
+    assert "12" in w.req("POST", a, {"csrf": w.csrf(text), "p1": "short", "p2": "short"})[1]
+    assert not w.got.exists()
+    code, text, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
+    assert code == 200 and "اتغيّر" in text
+    assert w.got.read_text() == PW and PW not in w.argv.read_text()
+    assert (w.state / "owner_password_set").exists()
+    for _ in range(50):
+        if w.p.poll() is not None:
+            break
+        time.sleep(0.1)
+    assert w.p.poll() is not None and not w.flag.exists()              # the service stopped and the route is closed
+    log = w.stop()
+    assert PW not in log and na not in log and a not in log
+    for f in w.t.rglob("*"):
+        if f.is_file() and f != w.got:
+            assert PW not in f.read_text(errors="ignore"), f
+
+
+def test_limits_and_closed_states(w):
+    got = [w.new() for _ in range(3)]
+    assert all(c == 200 for c, *_ in got)
+    assert w.new()[0] == 429                                           # three live sessions at most
+    assert w.req("GET", path="/first-password/other")[0] == 404
+    assert w.req("GET", path="/login")[0] == 404
+
+
+def test_closed_after_24_hours():
+    x = World(open_age=25 * 3600)
+    try:
+        for _ in range(30):
+            if x.p.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert x.p.poll() is not None                                  # nothing listens: the page is closed
+    finally:
+        x.stop()
+
+
+def test_already_set_stays_closed():
+    t = pathlib.Path(tempfile.mkdtemp())
+    (t / "lab_state").mkdir()
+    (t / "lab_state/owner_password_set").write_text("")
+    (t / "flag").write_text("")
+    env = dict(os.environ, FP_PORT=str(_port()), FP_STATE=str(t / "lab_state"), FP_OPEN_FLAG=str(t / "flag"), FP_SET_CMD="/bin/false")
+    p = subprocess.run(["python3", "-I", str(SVC)], env=env, capture_output=True, text=True, timeout=20)
+    assert p.returncode == 0 and "not open" in p.stdout
+
+
+def test_open_command_refuses_before_the_copy_is_locked_and_after_it_was_set():
+    s = (ROOT / "deploy/trial/first_password/fp_open.sh").read_text()
+    assert "owner_locked" in s and "owner_password_set" in s and "/var/lib/paris-trial/open" in s
+    caddy = (ROOT / "deploy/trial/Caddyfile.tmpl").read_text()
+    assert caddy.index("@first_password") < caddy.index("@open file") and "try_files first-password-open" in caddy

@@ -11,6 +11,20 @@ __TRIAL_HOSTNAME__ {
 		Referrer-Policy "same-origin"
 		-Server
 	}
+	# the one-time first-password page (deploy/trial/first_password): only while /var/lib/paris-trial/first-password-open exists,
+	# made by `sudo paris-first-password-open` and removed after one success or 24 hours; before the program route
+	@first_password {
+		path /first-password /first-password/*
+		file {
+			root /var/lib/paris-trial
+			try_files first-password-open
+		}
+	}
+	handle @first_password {
+		reverse_proxy 127.0.0.1:8091 {
+			header_up X-Forwarded-Proto https
+		}
+	}
 	@open file {
 		root /var/lib/paris-trial
 		try_files open

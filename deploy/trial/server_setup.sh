@@ -20,6 +20,12 @@ apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python
 systemctl enable --now docker >/dev/null
 id ubuntu >/dev/null 2>&1 && usermod -aG docker ubuntu
 printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/pw_tty.sh\n' > /usr/local/bin/paris-password; chmod 755 /usr/local/bin/paris-password   # he types: ssh -t ubuntu@<IP> paris-password
+# the one-time first-password page (opened only on purpose: sudo paris-first-password-open; confirmed: paris-first-password-confirm <number>)
+printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/first_password/fp_open.sh\n' > /usr/local/bin/paris-first-password-open
+printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/first_password/fp_confirm.sh "$@"\n' > /usr/local/bin/paris-first-password-confirm
+chmod 755 /usr/local/bin/paris-first-password-open /usr/local/bin/paris-first-password-confirm
+install -m 644 "$(dirname "$0")/first_password/paris-first-password.service" /etc/systemd/system/paris-first-password.service
+systemctl daemon-reload
 
 say "2 SSH: key login only"
 cat > /etc/ssh/sshd_config.d/10-paris-trial.conf <<'CONF'

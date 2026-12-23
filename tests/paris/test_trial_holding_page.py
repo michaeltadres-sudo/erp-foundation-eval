@@ -175,3 +175,43 @@ def test_an_old_lock_mark_does_not_open_a_new_build(world):
     p = _trial_up(r, flagdir, url, "fail")
     assert p.returncode == 1 and not (flagdir / "open").exists() and not (r / "lab_state/owner_locked").exists(), p.stdout
     assert (r / "during.log").read_text().split() == ["503"]
+
+
+def test_the_first_password_route_follows_its_own_file():
+    """/first-password reaches the page service only while first-password-open exists; otherwise the program or the holding page answers."""
+    t = pathlib.Path(tempfile.mkdtemp())
+    flagdir = t / "flags"
+    flagdir.mkdir()
+
+    class _Page(_Program):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"THE PASSWORD PAGE")
+
+    back, page_port, front = _port(), _port(), _port()
+    for port, h in ((back, _Program), (page_port, _Page)):
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", port), h)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    conf = (ROOT / "deploy/trial/Caddyfile.tmpl").read_text()
+    conf = conf.replace("__TRIAL_HOSTNAME__ {", "{\n\tadmin off\n\tauto_https off\n}\nhttp://127.0.0.1:%d {" % front)
+    conf = conf.replace("root /var/lib/paris-trial", f"root {flagdir}").replace("127.0.0.1:8080", f"127.0.0.1:{back}").replace("127.0.0.1:8091", f"127.0.0.1:{page_port}")
+    (t / "Caddyfile").write_text(conf)
+    c = subprocess.Popen([CADDY, "run", "--config", str(t / "Caddyfile"), "--adapter", "caddyfile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", front), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        u = f"http://127.0.0.1:{front}/first-password"
+        assert _get(u)[0] == 503                                               # nothing open: the holding page
+        (flagdir / "first-password-open").write_text("")
+        assert "THE PASSWORD PAGE" in _get(u)[1]                               # the page, even before the program is open
+        (flagdir / "open").write_text("")
+        assert "THE PASSWORD PAGE" in _get(u)[1] and "THE PROGRAM" in _get(f"http://127.0.0.1:{front}/login")[1]
+        (flagdir / "first-password-open").unlink()
+        assert "THE PROGRAM" in _get(u)[1]                                     # closed: the program's own answer (its 404), never the page
+    finally:
+        c.terminate()

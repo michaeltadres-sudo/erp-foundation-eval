@@ -123,3 +123,17 @@ L1 fixed: when a brand-new site is to be built, an old lock mark is removed firs
 Noted, not changed: a manual lab reset run at the same moment as the lock could re-snapshot an earlier state (its passwords are random, not the
 default); if an update fails and the code is put back, the site stays on the holding page (safe) until the next good run; a rebuild cut by a
 reboot before its first step reopens the old, still locked copy. Not tested: Ubuntu's own Caddy package (the tests used Caddy 2.8.4).
+
+## The easy way for his first password: a one-time page on the phone (23 Dec; his yes on a call to opening it once it passes)
+1. The server thread runs on the server:  sudo paris-first-password-open   (prints the link https://<HOST>/first-password; refused until
+   the copy is built, locked and open, and once the password was set through it).
+2. He opens the link in Safari. It shows a 6-digit number in Arabic; he tells Claude the number (the number is not a secret).
+3. The server thread runs:  paris-first-password-confirm <the number>   (answers CONFIRMED). Only the browser that shows that number gets
+   the form; any other browser, or anyone who only knows the number, gets nothing.
+4. He types his new password twice (hidden, 12 or more; iCloud Keychain can suggest and save one) and presses احفظ. The password goes on
+   standard input to set_owner_password.sh, the page closes for good and its service stops. He signs in at https://<HOST>/login.
+Limits: 3 live sessions, 10 new an hour, a session lives 30 minutes, the page closes 24 hours after it was opened. No JavaScript, no
+access log (Caddy writes none; the service logs events only). The page service listens on 127.0.0.1:8091; Caddy forwards /first-password
+only while /var/lib/paris-trial/first-password-open exists. Tested: tests/paris/test_trial_first_password.py and the Caddy route test in
+test_trial_holding_page.py; owner-lab runs it end to end on a real site and checks the home-screen manifest, icons and Apple tags of
+/paris-home (adding it to the home screen on a real iPhone is his to try: Safari, Share, Add to Home Screen, on /paris-home).
