@@ -584,6 +584,7 @@ def _run(undo):
 
     # ---------------------------------------------------------------- K1, K2
     nine = datetime.datetime.combine(today, datetime.time(9, 0))
+    wa0 = frappe.db.count("PARIS WhatsApp Message")
     a = T.morning_round(now=nine)
     b = T.morning_round(now=nine)
     frappe.db.commit()
@@ -594,6 +595,72 @@ def _run(undo):
     T.upsert(card, ctx)
     frappe.db.commit()
     check("k2_same_fact_twice_one_card", lambda: (len(cards_of("ST4", f"k2-{TAG}")) == 1, ""))
+
+    # ---------------------------------------------------------------- T4: the morning message and the urgent notices, queued only (design 2.9)
+    from paris_erp import team_send as S
+    MSG = "PARIS Team Message"
+    me = S.recipient()
+    mkey = L.dedup("morning", today, me)
+    check("t4_one_morning_message_a_day", lambda: (frappe.db.count(MSG, {"dedup": mkey}) == 1, str(frappe.db.count(MSG, {"dedup": mkey}))))
+    mrow = frappe.db.get_value(MSG, {"dedup": mkey}, ["kind", "push_state", "wa_state", "expires_at", "text", "push_text", "notice_only"], as_dict=True) or {}
+    check("t4_morning_row_queued_for_push_with_no_whatsapp_line", lambda: (mrow.get("kind") == "morning" and mrow.get("push_state") == "queued"
+                                                                         and mrow.get("wa_state") == "no_line", str(mrow)[:160]))
+    check("t4_morning_row_expires_at_22", lambda: (str(mrow.get("expires_at")) == f"{today} 22:00:00", str(mrow.get("expires_at"))))
+    check("t4_morning_push_text_is_one_of_the_three", lambda: (mrow.get("push_text") in (L.PUSH_AR["cards"], L.PUSH_AR["all_clear"], L.PUSH_AR["doubt"]), ""))
+    check("s18_no_whatsapp_line_no_queue_row", lambda: (frappe.db.count("PARIS WhatsApp Message") == wa0, f"{wa0} {frappe.db.count('PARIS WhatsApp Message')}"))
+    from paris_erp import morning_summary as MS
+    b2 = S.compose_morning(today, level=2)
+    f20 = MS.build(today)["text"]
+    check("t4_level_b_holds_the_f20_preview_as_it_is", lambda: (b2["notice_only"] or f20 in b2["text"], f"{b2.get('reason')} {len(b2['text'])}"))
+    a1 = S.compose_morning(today, level=1)
+    check("s11_level_a_has_no_value_line", lambda: ("بقيمة" not in a1["text"] and "(عجز" not in a1["text"], a1.get("reason") or ""))
+    check("l7_morning_under_1000", lambda: (len(a1["text"]) < 1000 and len(b2["text"]) < 1000, f"{len(a1['text'])} {len(b2['text'])}"))
+    check("s6_expired_rows_are_not_pending", lambda: (mkey not in {r.dedup for r in S.pending(datetime.datetime.combine(today, datetime.time(22, 0)))}
+                                                     and mkey in {r.dedup for r in S.pending(nine)}, ""))
+    day15 = datetime.datetime.combine(today, datetime.time(15, 0))
+    night = datetime.datetime.combine(today, datetime.time(3, 0))
+    u1, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u1-{TAG}", "High", "TEST T4 urgent one", quantity=1), ctx)
+    frappe.db.commit()
+    S.urgent(day15)
+    frappe.db.commit()
+    def told(name):
+        return [r.dedup for r in frappe.get_all(MSG, filters={"cards": ["like", f"%{name}%"]}, fields=["dedup"])]
+    check("t4_high_in_the_day_is_told", lambda: (bool(told(u1)) and not cint(frappe.db.get_value(DT, u1, "needs_notice")), str(told(u1))))
+    n_msg = frappe.db.count(MSG)
+    S.urgent(day15)
+    frappe.db.commit()
+    check("t4_told_once", lambda: (frappe.db.count(MSG) == n_msg, f"{n_msg} {frappe.db.count(MSG)}"))
+    u2, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u2-{TAG}", "High", "TEST T4 urgent at night", quantity=1), ctx)
+    u3, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u3-{TAG}", "Critical", "TEST T4 critical at night", quantity=1), ctx)
+    frappe.db.commit()
+    S.urgent(night)
+    frappe.db.commit()
+    check("l6_high_at_night_is_held", lambda: (not told(u2) and cint(frappe.db.get_value(DT, u2, "needs_notice")) == 1, str(told(u2))))
+    check("l6_critical_at_night_is_sent", lambda: (bool(told(u3)), ""))
+    extra = [T.upsert(C.card("ST4", COMPANY, WB, f"t4c{i}-{TAG}", "High", f"TEST T4 cap {i}", quantity=1), ctx)[0] for i in range(6)]
+    frappe.db.commit()
+    S.urgent(day15)
+    frappe.db.commit()
+    highs = frappe.db.count(MSG, {"kind": "urgent", "day": today, "severity": "High", "recipient": me})
+    check("l6_cap_of_high_notices_a_day", lambda: (highs <= 5, str(highs)))
+    check("l6_past_the_cap_one_merged_message", lambda: (frappe.db.count(MSG, {"dedup": L.dedup("merged", today, me)}) == 1
+                                                        and all(told(x) for x in extra), str([bool(told(x)) for x in extra])))
+    tomorrow9 = datetime.datetime.combine(add_days(today, 1), datetime.time(9, 0))
+    S.morning(tomorrow9, [])
+    frappe.db.commit()
+    check("l6_held_at_night_reaches_the_next_morning", lambda: (L.dedup("morning", add_days(today, 1), me) in told(u2)
+                                                               and not cint(frappe.db.get_value(DT, u2, "needs_notice")), str(told(u2))))
+    frappe.db.set_single_value("PARIS Settings", "team_urgent_on", 0, update_modified=False)
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    u4, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u4-{TAG}", "High", "TEST T4 urgent off", quantity=1), ctx)
+    frappe.db.commit()
+    S.urgent(day15)
+    frappe.db.commit()
+    check("r2_urgent_switched_off_holds_high", lambda: (not told(u4) and cint(frappe.db.get_value(DT, u4, "needs_notice")) == 1, ""))
+    frappe.db.set_single_value("PARIS Settings", "team_urgent_on", 1, update_modified=False)
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    frappe.db.commit()
+    check("s18_still_no_queue_row_after_the_urgent_ones", lambda: (frappe.db.count("PARIS WhatsApp Message") == wa0, ""))
 
     # ---------------------------------------------------------------- the life of a card
     T.morning_round(force=True)
@@ -677,9 +744,12 @@ def _run(undo):
         if user != "Administrator":
             check(f"a2_list_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list(DT, pluck="name"))))
             check(f"a2_events_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Card Event", pluck="name"))))
+            check(f"a10_messages_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Message", pluck="name"))))
+            check(f"a10_message_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count("PARIS Team Message"))))
             check(f"a2_get_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: frappe.client.get(DT, any_card))))
             check(f"a2_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count(DT))))
         check(f"a2_request_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, f"/api/resource/{DT}", {}), "OWNER_ONLY"))
+        check(f"a10_message_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/resource/PARIS Team Message", {}), "OWNER_ONLY"))
         check(f"a2_report_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/method/frappe.desk.reportview.get",
                                                                                                     {"doctype": "PARIS Team Run"}), "OWNER_ONLY"))
     check("a1_guest_refused", lambda: refused(lambda: as_user("Guest", lambda: T.overview())))

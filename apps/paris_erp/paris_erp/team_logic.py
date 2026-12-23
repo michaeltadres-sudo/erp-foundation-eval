@@ -618,3 +618,230 @@ def expense_rise(cur, prev):
     if prev <= 0 or cur <= 1.25 * prev + 1e-9:
         return None
     return round((cur / prev - 1) * 100, 1)
+
+
+# ================================================================ T4: the morning message and the urgent notices (design 2.9), queued only
+SHORT_AR = {"exec": "التنفيذي", "sales": "المبيعات", "stock": "المخزن", "finance": "الحسابات", "purchasing": "المشتريات", "production": "الإنتاج",
+            "hr": "الموظفين", "customers": "العملاء", "marketing": "التسويق", "risk": "المخاطر", "strategy": "التوسع"}
+MSG_MAX = 1000                 # the queue cuts there: under it, drop cards from the end, never cut a line
+MSG_TOP = 3
+PER_MANAGER = 2
+URGENT_HOURS = 6
+MORNING_EXPIRES = 22 * 60
+MSG_KINDS = ("morning", "urgent", "merged", "stock")
+PUSH_AR = {"urgent": "فريقك: حاجة عاجلة محتاجاك", "cards": "فريقك راجع: في حاجات محتاجاك", "all_clear": "فريقك راجع: كله تمام",
+           "doubt": "فريقك راجع، وفي حاجة ما قدرش يراجعها"}
+GREETING_AR = "صباح الخير، فريقك راجع امبارح."
+COST_LINE_AR = "حاجة عن التكلفة، على الشاشة"
+
+
+def in_quiet(settings, now):
+    """Quiet hours [start, end) in whole hours; start == end means none; start > end runs across midnight."""
+    s, e = int(settings["team_quiet_start"]), int(settings["team_quiet_end"])
+    if s == e:
+        return False
+    h = now.hour
+    return s <= h < e if s < e else (h >= s or h < e)
+
+
+def counts_in_cap(card):
+    """The cap counts High and Critical notices; a stocktake difference goes out on its own, outside it."""
+    return card.get("check_id") != "ST1"
+
+
+def urgent_decision(card, settings, now, sent_today):
+    """send / held (waits for the morning message) / merged (one message for the rest of the day) / none (morning message only).
+    ST1: at once, outside the cap; in quiet hours held, never dropped. Critical: always at once (it is never pushed out, cap or quiet hours).
+    High: at once in the day while the cap is free, then merged; in quiet hours held. Lower severities wait for the morning."""
+    sev = card.get("severity")
+    if sev == "Critical":
+        return "send"
+    if card.get("check_id") == "ST1":
+        return "held" if (in_quiet(settings, now) or not int(settings["team_urgent_on"])) else "send"
+    if sev != "High":
+        return "none"
+    if in_quiet(settings, now) or not int(settings["team_urgent_on"]):
+        return "held"
+    return "send" if int(sent_today) < int(settings["team_urgent_cap"]) else "merged"
+
+
+def pick_for_message(cards, top=MSG_TOP):
+    """(shown, rest count): the ranked cards, at most PER_MANAGER from one manager; Critical and ST1 are never pushed out (past `top` too)."""
+    ranked = sorted(cards, key=lambda c: (_rank_key(c), str(c.get("name") or c.get("headline"))))    # rank_cards' order, ties by name
+    must = [c for c in ranked if c.get("severity") == "Critical" or c.get("check_id") == "ST1"]
+    shown, per = list(must), {}
+    for c in must:
+        per[c.get("manager")] = per.get(c.get("manager"), 0) + 1
+    for c in ranked:
+        if len(shown) >= top or c in must:
+            continue
+        m = c.get("manager")
+        if per.get(m, 0) >= PER_MANAGER:
+            continue
+        per[m] = per.get(m, 0) + 1
+        shown.append(c)
+    shown = sorted(shown, key=lambda c: (_rank_key(c), str(c.get("name") or c.get("headline"))))
+    return shown, len(cards) - len(shown)
+
+
+def _rank_key(c):
+    return (-(rank(c.get("severity")) == 4), -(c.get("check_id") == "ST1"), -rank(c.get("severity")), -float(c.get("amount") or 0),
+            -float(c.get("age") or 0), str(c.get("check_id")))
+
+
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_PHONE = re.compile(r"(?:\d[ \-]?){8,}\d")
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def forbidden(text, names=()):
+    """What makes a text unfit to leave the program as it is: a phone (9 digits or more, Arabic or Latin, spaces and dashes allowed; amounts are
+    written 1,234,567 and dates 2026-12-23), an e-mail address, or one of `names` (customers and suppliers). None when clean."""
+    t = (text or "").translate(_ARABIC_DIGITS)
+    if _PHONE.search(t):
+        return "phone"
+    if _EMAIL.search(t):
+        return "email"
+    low = t.lower()
+    for n in names or ():
+        n = " ".join(str(n or "").split()).lower()
+        if len(n) >= 3 and n in low:
+            return "name"
+    return None
+
+
+_F20_VALUE = (re.compile(r"^(• بضاعة راكدة: \d[\d,]* صنف)(?: بقيمة .*| \(القيمة غير متاحة\))?$"),
+              re.compile(r"^(• جرد ينتظر قرارك: \d[\d,]*)(?: \(.*\))?$"))
+
+
+def strip_f20_values(text):
+    """Level (a): the dead-stock and stocktake VALUE parts of the F20 text come from purchase cost and are dropped (the counts stay)."""
+    out = []
+    for line in (text or "").split("\n"):
+        for rx in _F20_VALUE:
+            m = rx.match(line)
+            if m:
+                line = m.group(1)
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
+def _fig_text(f):
+    v = f.get("value")
+    if isinstance(v, (int, float)):
+        v = f"{v:,.2f}".rstrip("0").rstrip(".")
+    return f"{clean_text(f.get('label'), 30)} {v}"
+
+
+def card_line(i, c, level):
+    """One line: number, «عاجل،» for High and Critical, the manager, the headline. Level (a): a card whose mere existence reveals cost says so
+    without its headline, and no figure; level (b): the first two figures too, cost included."""
+    head = f"{i}. " if i else ""
+    urgent = "عاجل، " if rank(c.get("severity")) >= 3 else ""
+    who = SHORT_AR.get(c.get("manager"), "")
+    if int(level) == 1 and c.get("is_cost"):
+        return f"{head}{urgent}{who}: {COST_LINE_AR}"
+    line = f"{head}{urgent}{who}: {clean_text(c.get('headline'))}"
+    if int(level) == 2 and c.get("figures"):
+        line += " (" + "، ".join(_fig_text(f) for f in list(c["figures"])[:2]) + ")"
+    return line
+
+
+def _undone(results):
+    bad = [r for r in results or () if r.get("outcome") not in ("ok", "cards") or not r.get("complete", True)]
+    labels = []
+    for r in bad:
+        lbl = CHECKS.get(r.get("check_id"), {}).get("label") or str(r.get("check_id"))
+        if lbl not in labels:
+            labels.append(lbl)
+    return labels
+
+
+def notice_text(kind, state):
+    """The notice-only text (c): no figure, manager, branch, person or document."""
+    if kind in ("urgent", "merged", "stock"):
+        return PUSH_AR["urgent"]
+    return PUSH_AR.get(state, PUSH_AR["cards"])
+
+
+def push_text(kind, state):
+    return notice_text(kind, state)
+
+
+def _notice(kind, state, reason, shown=(), rest=0):
+    return {"text": notice_text(kind, state), "notice_only": True, "reason": reason, "shown": list(shown), "rest": rest, "state": state}
+
+
+def morning_text(f20, cards, results, level=1, names=(), f20_failed=False, f20_refused=False, limit=MSG_MAX):
+    """The morning message: greeting, the F20 text (level (a): without its value lines), the top cards, the count of the rest and what could not
+    be checked. Under `limit`: cards are dropped from the end and the count corrected; a line is never cut. Forbidden content anywhere, the F20
+    text refusing itself, or level (c): the notice-only text, with the reason (the check id, 'f20', 'level' or 'long')."""
+    cards = list(cards or ())
+    state = summary(results, len(cards))
+    shown, rest = pick_for_message(cards)
+    if int(level) == 3:
+        return _notice("morning", state, "level", shown, rest)
+    if f20_refused:
+        return _notice("morning", state, "f20", shown, rest)
+    f20 = None if f20_failed else f20
+    if f20 and forbidden(f20, names):
+        return _notice("morning", state, "f20", shown, rest)
+    for c in shown:
+        if forbidden(card_line(0, c, level) + " " + str(c.get("headline") or ""), names):     # the raw headline too: cleaning may hide part of it
+            return _notice("morning", state, c.get("check_id"), shown, rest)
+    part20 = (strip_f20_values(f20) if int(level) == 1 else f20) if f20 else None
+    undone = _undone(results)
+
+    def compose(shown, rest, undone):
+        lines = [GREETING_AR]
+        if part20:
+            lines += part20.split("\n")
+        if shown or rest:
+            lines.append(f"محتاجينك في {len(shown)}:")
+            lines += [card_line(i, c, level) for i, c in enumerate(shown, 1)]
+            if rest:
+                lines.append(f"وفي {rest} حاجات أقل أهمية على الشاشة.")
+        elif state == "all_clear":
+            lines.append(ALL_CLEAR_AR)
+        if undone:
+            shown_u = undone[:3]
+            more = len(undone) - len(shown_u)
+            lines.append("ما قدرتش أراجع: " + "، ".join(shown_u) + (f" و{more} كمان" if more > 0 else ""))
+        return "\n".join(lines)
+
+    text = compose(shown, rest, undone)
+    must = sum(1 for c in shown if c.get("severity") == "Critical" or c.get("check_id") == "ST1")
+    while len(text) >= limit and len(shown) > max(must, 0):
+        shown, rest = shown[:-1], rest + 1
+        text = compose(shown, rest, undone)
+    if len(text) >= limit and undone:
+        undone = undone[:1]
+        text = compose(shown, rest, undone)
+    if len(text) >= limit:
+        return _notice("morning", state, "long", shown, rest)
+    return {"text": text, "notice_only": False, "reason": None, "shown": shown, "rest": rest, "state": state}
+
+
+def urgent_text(c, level=1):
+    return card_line(0, c, level)
+
+
+def merged_text(n):
+    return f"وفي {int(n)} حاجات عاجلة تانية النهارده، على الشاشة"
+
+
+def dedup(kind, *parts):
+    return "|".join([kind] + [str(p) for p in parts])
+
+
+def expires_at(kind, created, day):
+    """Urgent, merged and stocktake notices: 6 hours after they were written; the morning message: 22:00 of its day."""
+    if kind == "morning":
+        d = _d(day)
+        return _dt.datetime(d.year, d.month, d.day, MORNING_EXPIRES // 60, MORNING_EXPIRES % 60)
+    return created + _dt.timedelta(hours=URGENT_HOURS)
+
+
+def expired(expires, now):
+    return now >= expires
