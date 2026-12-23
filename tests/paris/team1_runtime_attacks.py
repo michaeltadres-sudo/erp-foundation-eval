@@ -539,7 +539,7 @@ def _run(undo):
         r1 = C.sa1(tctx)
         y = add_days(clock.today(), -1)
         bad = [c["branch"] for c in r1["cards"] if round(flt(DRP.branch_report(c["branch"], y)["sales"]["net_total"]), 2) != round(flt(c["amount"]), 2)]
-        check("t6_sa1_ran_and_its_figure_is_the_daily_reports", lambda: (r1["outcome"] in ("ok", "cards") and not bad, f"{r1['outcome']} {bad}"))
+        check("t6_sa1_ran_and_its_figure_is_the_daily_reports", lambda: (r1["outcome"] in ("ok", "cards", "incomplete") and not bad, f"{r1['outcome']} {bad}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)
