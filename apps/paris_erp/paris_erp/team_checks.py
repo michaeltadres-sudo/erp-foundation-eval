@@ -514,6 +514,47 @@ def fi5(ctx):
     return done(cards, complete=not notes, notes=notes)
 
 
+def pu1(ctx):
+    """Items that run out before new goods can arrive, per supplier (F22 auto_po.compute, the lines of its own screen, at their reorder point);
+    the order value is cost."""
+    if not present("auto_po"):
+        return result("not_installed")
+    from paris_erp import auto_po as AP
+
+    lines, notes = AP.compute(AP.settings())
+    cards = []
+    for g in L.reorder_groups(lines, AP.open_drafts()):
+        days = g["min_days"]
+        head = (f"{g['items']} صنف هيخلصوا قبل ما البضاعة توصل" + (f" (أقربهم بعد {days} يوم)" if days is not None else "")
+                + (f"، وفيه {g['drafts']} طلب مسودة مستني" if g["drafts"] else ""))
+        cards.append(card("PU1", None, None, g["identity"], g["severity"], head + (f": {g['supplier']}" if g["supplier"] else ": من غير مورد"),
+                          quantity=g["items"], unit="item", figures=[("الأصناف", g["items"]), ("أقرب نفاد بالأيام", days if days is not None else "-"),
+                                                                     ("طلبات مسودة", g["drafts"]), ("قيمة الطلب المقترح", g["value"], True)],
+                          evidence=[("Item", c) for c in g["codes"]], route="auto_po"))
+    return done(cards, notes=notes)
+
+
+def fi7(ctx):
+    """Last week's flagged margins (F24 margin.build, the same report as its screen, chain-wide): items sold at a loss or under the owner's lowest
+    margin. The owner's alone; every figure but the count is cost."""
+    if not present("margin"):
+        return result("not_installed")
+    from paris_erp import margin as MG
+    from paris_erp import margin_logic as ML
+
+    rep = MG.build(None, "last_week", getdate(ctx["day"]), "item")
+    flagged = rep.get("flagged") or []
+    week = str(ML.week_start(L.last_week_ref(ctx["day"])))
+    notes = list(rep.get("notes") or [])
+    if not flagged:
+        return done([], checked={week}, notes=notes)
+    worst = flagged[0]
+    c = card("FI7", None, None, week, "Medium", f"{len(flagged)} صنف بهامش ربح ملحوظ في أسبوع {week}", quantity=len(flagged), unit="item",
+             figures=[("الأصناف", len(flagged)), ("أسوأ هامش", flt(worst.get("margin")), True), ("نسبته", flt(worst.get("margin_pct")), True)],
+             evidence=[("Item", f["item_code"]) for f in flagged], route="margin", fact_on=get_datetime(ctx["day"]), is_cost=True)
+    return done([c], checked={week}, complete="UNCOSTED_SALES" not in notes, notes=notes)
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
                "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
-               "FI1": fi1, "FI5": fi5}
+               "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7}

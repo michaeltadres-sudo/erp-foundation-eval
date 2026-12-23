@@ -86,7 +86,8 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "cheques": "/app/paris-cheque", "overdue": "/app/paris-overdue-alert", "obligations": "/paris-obligations",
           "handover": "/desk/paris-cash-handover", "transfers_in": "/app/stock-entry", "damaged": "/desk/paris-damaged",
           "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order",
-          "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow"}
+          "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow", "auto_po": "/app/purchase-order",
+          "margin": "/app/query-report/Gross Profit"}
 
 
 class TeamError(Exception):
@@ -544,3 +545,31 @@ def forecast_severity(f, today):
         return None
     left = (_d(f["first_below"]) - _d(today)).days
     return "Critical" if left <= 7 else "High"
+
+
+# ---------------------------------------------------------------- T3 step 4 (PU1, FI7)
+def reorder_groups(lines, drafts):
+    """PU1: F22's lines at their reorder point (the goods run out before an order can arrive), by supplier: how many items, the fewest days of
+    cover left, the suggested order value (cost), and the PARIS drafts already waiting for that supplier. High under 7 days."""
+    groups = {}
+    for x in lines:
+        if not x.get("at_reorder_point"):
+            continue
+        sup = x.get("supplier") or None
+        g = groups.setdefault(sup, {"supplier": sup, "identity": sup or "-", "items": 0, "min_days": None, "value": 0.0, "codes": [],
+                                    "drafts": len((drafts or {}).get(sup) or [])})
+        vel = float(x.get("velocity") or 0)
+        avail = max(0.0, float(x.get("available") or 0))
+        days = int(avail / (vel / 7.0)) if vel > 0 else (0 if avail <= 0 else None)
+        g["items"] += 1
+        g["value"] = _money(g["value"] + _money(x.get("amount")))
+        g["codes"].append(str(x.get("item_code")))
+        if days is not None and (g["min_days"] is None or days < g["min_days"]):
+            g["min_days"] = days
+    for g in groups.values():
+        g["severity"] = "High" if g["min_days"] is not None and g["min_days"] < 7 else "Medium"
+    return sorted(groups.values(), key=lambda g: g["supplier"] or "")
+
+
+def last_week_ref(day):
+    return _d(day) - _dt.timedelta(days=7)

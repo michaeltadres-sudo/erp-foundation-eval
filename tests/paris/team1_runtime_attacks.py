@@ -463,7 +463,7 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7"):
         check(f"t3_{cid.lower()}_ran", lambda cid=cid: (res.get(cid, {}).get("outcome") in ("ok", "cards", "not_installed"), str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
     if C.present("cheques", "PARIS Cheque"):
@@ -479,6 +479,12 @@ def _run(undo):
         fi4c = cards_of("FI4", None, list(L.OPEN_STATES))
         check("t3_fi4_parity_with_the_overdue_list", lambda: (round(sum(flt(c.amount) for c in fi4c), 2) == round(sum(flt(r["overdue_amount"]) for r in od), 2)
                                                              and sum(flt(c.quantity) for c in fi4c) == len(od), f"{len(fi4c)} {len(od)}"))
+    if C.present("auto_po"):
+        from paris_erp import auto_po as AP
+        lines_now, _n = AP.compute(AP.settings())
+        want1 = sum(1 for x in lines_now if x.get("at_reorder_point"))
+        c1s = cards_of("PU1", None, list(L.OPEN_STATES))
+        check("t3_pu1_parity_with_the_purchase_suggestions", lambda: (sum(flt(c.quantity) for c in c1s) == want1, f"{want1} {len(c1s)}"))
     if C.present("month_close"):
         from paris_erp import month_close as MC
         span = L.month_to_close(clock.today())
