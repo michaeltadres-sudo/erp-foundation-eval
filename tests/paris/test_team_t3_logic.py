@@ -153,3 +153,21 @@ def test_pu1_more_than_a_week_of_cover_is_medium():
 
 def test_fi7_last_week_is_the_monday_week_before():
     assert L.last_week_ref(dt.date(2026, 12, 23)) == dt.date(2026, 12, 16)
+
+
+# ---------------------------------------------------------------- review of T3 (independent reviewer, 23 Dec)
+def test_fi9_months_to_check_keep_an_older_open_month_on_days_one_to_four():
+    # review High: on days 1 to 4 the check returned «ok» and closed every open month card; an older month still open dropped away
+    got = L.months_to_check(dt.date(2027, 1, 2), dt.datetime(2026, 10, 15, 9, 0), 3)
+    assert got == [(dt.date(2026, 11, 1), dt.date(2026, 11, 30))]              # December is not due before 5 January; November still is
+    got5 = L.months_to_check(dt.date(2027, 1, 5), dt.datetime(2026, 10, 15, 9, 0), 3)
+    assert got5 == [(dt.date(2026, 11, 1), dt.date(2026, 11, 30)), (dt.date(2026, 12, 1), dt.date(2026, 12, 31))]
+    assert L.months_to_check(dt.date(2026, 12, 23), None, 3)[-1] == (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
+    assert len(L.months_to_check(dt.date(2026, 12, 23), None, 3)) == 3
+    assert L.months_to_check(dt.date(2026, 12, 3), dt.datetime(2026, 12, 1, 8, 0), 3) == []     # switched on this month: nothing to close yet
+
+
+def test_fi2_lateness_uses_the_same_hours_as_its_screen():
+    # review Low: the screen rounds to one decimal (2.95 h is 3.0 h, late at 3 h); the card floored it
+    r = {"name": "H9", "status": "Pending", "sent_on": NOW - dt.timedelta(hours=2, minutes=57), "amount": 10}
+    assert L.handover_problem(r, NOW, 3) is not None
