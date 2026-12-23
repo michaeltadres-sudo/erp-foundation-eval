@@ -861,14 +861,24 @@ def _run(undo):
         C.CHECK_FUNCS["ST1"] = real_st1
     cur_after_fail = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
     check("r32_c3_a_failed_sweep_keeps_the_cursor", lambda: (get_datetime(cur_after_fail).replace(microsecond=0) == held_cur, f"{cur_after_fail} vs {held_cur}"))
-    # D-072 (test fix): the site's own 5-minute sweep may hold the sweep lock for a moment (sweep() then returns None); try again a few times
+    # D-072 (test fix): the site's own 5-minute sweep may hold the sweep lock for a moment (sweep() then returns None); try again a few times.
+    # A clean sweep is made clean on purpose: on the fake data a real check may report itself incomplete (that keeps the cursor, by design),
+    # so the positive control runs the urgent checks as clean stand-ins
+    saved = dict(C.CHECK_FUNCS)
+    for _cid in list(C.CHECK_FUNCS):
+        if "U" in L.CHECKS.get(_cid, {}).get("when", ""):
+            C.CHECK_FUNCS[_cid] = lambda ctx: C.result("ok")
     ok_res = None
-    for _i in range(10):
-        ok_res = T.sweep()
-        frappe.db.commit()
-        if ok_res is not None:
-            break
-        _time.sleep(3)
+    try:
+        for _i in range(10):
+            ok_res = T.sweep()
+            frappe.db.commit()
+            if ok_res is not None:
+                break
+            _time.sleep(3)
+    finally:
+        C.CHECK_FUNCS.clear()
+        C.CHECK_FUNCS.update(saved)
     cur_after_ok = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
     check("r32_c3_a_clean_sweep_moves_the_cursor_positive_control", lambda: (get_datetime(cur_after_ok) > held_cur, f"{cur_after_ok} {ok_res}"[:200]))
     any_card = frappe.get_all(DT, pluck="name", limit=1)[0]
