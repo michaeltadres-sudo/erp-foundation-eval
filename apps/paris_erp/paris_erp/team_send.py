@@ -37,7 +37,8 @@ def _settings():
 
 
 def _cards(where=None):
-    f = {"state": ["in", list(TOLD_STATES)]}
+    """The cards a message may hold: told states, never a learning check's (T7: on the screen only)."""
+    f = {"state": ["in", list(TOLD_STATES)], "check_id": ["not in", list(L.LEARNING) or ["-"]]}
     f.update(where or {})
     rows = frappe.get_all(CARD, filters=f, fields=FIELDS, limit_page_length=0)
     now = now_datetime()

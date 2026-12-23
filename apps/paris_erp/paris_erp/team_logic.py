@@ -29,9 +29,9 @@ ALL_CLEAR_AR = "كله تمام"
 STOCKTAKE_DECIDED = ("Posted", "Rejected", "Cancelled")
 
 
-def _c(manager, kind, when, piece, label, owner_only=False, person=False, always_show=False, cost=False):
+def _c(manager, kind, when, piece, label, owner_only=False, person=False, always_show=False, cost=False, learning=False):
     return {"manager": manager, "kind": kind, "when": when, "piece": piece, "label": label, "owner_only": owner_only, "person": person,
-            "always_show": always_show, "cost": cost}
+            "always_show": always_show, "cost": cost, "learning": learning}
 
 
 # 2.4: id -> manager, kind (O one-off fact / S standing condition), when (U urgent sweep, D daily, W Saturday, M monthly), the build piece (2.13)
@@ -66,10 +66,10 @@ CHECKS = {
     "HR2": _c("hr", "S", "D", 6, "بياعين من غير هدف"),                 # design M on day 3; daily, a card from day 3 (targets_missing)
     "HR3": _c("hr", "O", "M", 6, "سلف مفتوحة قبل المرتبات", person=True),
     "CU1": _c("customers", "S", "D", 7, "حجز عدى معاده"),
-    "CU2": _c("customers", "O", "W", 7, "عملاء كويسين بطلوا ييجوا", owner_only=True),
-    "MK1": _c("marketing", "O", "D", 7, "حملة خلصت من أسبوعين", owner_only=True),
+    "CU2": _c("customers", "O", "W", 7, "عملاء كويسين بطلوا ييجوا", owner_only=True, learning=True),
+    "MK1": _c("marketing", "O", "D", 7, "حملة خلصت من أسبوعين", owner_only=True, learning=True),
     "MK2": _c("marketing", "S", "W", 7, "فلوس عند شركة الشحن"),
-    "MK3": _c("marketing", "O", "W", 7, "مرتجعات أونلاين عالية"),
+    "MK3": _c("marketing", "O", "W", 7, "مرتجعات أونلاين عالية", learning=True),
     "RI1": _c("risk", "O", "D", 1, "حاجات غريبة في الفروع", person=True),
     "RI2": _c("risk", "S", "W", 1, "كاشير مختلف عن زمايله", owner_only=True, person=True),
     "RI3": _c("risk", "O", "U", 6, "مرتجعات كبيرة أو كتير", person=True),
@@ -77,7 +77,7 @@ CHECKS = {
     "RI5": _c("risk", "S", "UD", 1, "مشكلة في صحة البرنامج", owner_only=True),
     "RI6": _c("risk", "O", "D", 6, "استثناءات ومحاولات اترفضت امبارح", owner_only=True, person=True),
     "SG1": _c("strategy", "O", "M", 7, "ترتيب الفروع الشهري", owner_only=True, cost=True),
-    "SG2": _c("strategy", "O", "M", 7, "جاهزية فرع جديد", owner_only=True, cost=True),
+    "SG2": _c("strategy", "O", "M", 7, "جاهزية فرع جديد", owner_only=True, cost=True, learning=True),
 }
 
 ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening-entry", "stocktake": "/desk/paris-stocktake",
@@ -89,7 +89,8 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow", "auto_po": "/app/purchase-order",
           "margin": "/app/query-report/Gross Profit", "expenses": "/app/query-report/PARIS Monthly Branch Expenses",
           "daily_report": "/desk/paris-daily-report", "attendance": "/desk/paris-attendance", "sales_targets": "/app/paris-sales-target",
-          "sync_issues": "/app/paris-sync-issue", "exceptions": "/app/paris-exceptions-digest", "returns": "/app/sales-invoice"}
+          "sync_issues": "/app/paris-sync-issue", "exceptions": "/app/paris-exceptions-digest", "returns": "/app/sales-invoice",
+          "deposits": "/app/paris-deposit", "branch_rank": "/desk/paris-branch-rank"}
 
 
 class TeamError(Exception):
@@ -1011,3 +1012,59 @@ def holder_of(rule, branch, day, docs, severity, doc_holders, key_holders):
         return None
     best = max((doc_holders[d] for d in docs), key=lambda h: rank(h[1]))
     return best[0] if rank(best[1]) >= rank(severity) else None
+
+
+# ================================================================ T7 step 1: customers, strategy, learning mode (design 2.4, 2.13)
+LEARNING = tuple(c for c, m in CHECKS.items() if m["learning"])      # cards on the screen only, never in a message or a notice
+
+
+def late_reservations(rows, today):
+    """CU1: open reservations (F21 PARIS Deposit) whose pickup date has passed, by branch: count, deposits held, the oldest date; no name."""
+    today = _d(today)
+    by = {}
+    for r in rows or ():
+        p = r.get("pickup_date")
+        if not p or not r.get("branch"):
+            continue
+        p = _d(p)
+        if p >= today:
+            continue
+        g = by.setdefault(r["branch"], {"branch": r["branch"], "count": 0, "deposits": 0.0, "names": [], "oldest": p})
+        g["count"] += 1
+        g["deposits"] = round(g["deposits"] + _money(r.get("deposit_amount")), 2)
+        g["names"].append(r.get("name"))
+        g["oldest"] = min(g["oldest"], p)
+    return [dict(g, names=sorted(g["names"])) for _b, g in sorted(by.items())]
+
+
+def reservations_headline(n, deposits):
+    return f"{int(n)} حجز عدى معاد استلامه، وعليهم عربون {_money(deposits):,.0f}"
+
+
+def rank_moves(rank, prev_rank):
+    """SG1: (branches that rose, branches that fell) between last month and the month before (F33 positions)."""
+    up, down = [], []
+    for b in sorted(rank or {}):
+        p = (prev_rank or {}).get(b)
+        if not p:
+            continue
+        if rank[b]["position"] < p["position"]:
+            up.append(b)
+        elif rank[b]["position"] > p["position"]:
+            down.append(b)
+    return up, down
+
+
+def _branches_ar(n, verb_one, verb_many):
+    return f"فرع {verb_one}" if n == 1 else f"{int(n)} فروع {verb_many}"
+
+
+def rank_headline(up, down):
+    if not up and not down:
+        return "ترتيب الفروع الشهر اللي فات: نفس الترتيب"
+    parts = []
+    if up:
+        parts.append(_branches_ar(up, "طلع", "طلعت"))
+    if down:
+        parts.append(_branches_ar(down, "نزل", "نزلت"))
+    return "ترتيب الفروع الشهر اللي فات: " + " و".join(parts)

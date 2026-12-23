@@ -4,6 +4,7 @@ Each check calls the calculator or reads the table that feeds the feature's own 
 is recomputed). A missing feature is the state `not_installed`, never an error and never «كله تمام». No check calls a gated function as
 Administrator or switches the session to the owner (2.4): only the ungated reading cores are used.
 T1: EX1, EX2 (executive), ST1 to ST4 (stock), RI1, RI2, RI5 (risk)."""
+import datetime
 import importlib.util
 import json
 
@@ -792,8 +793,44 @@ def ri6(ctx):
                       people=[r.get("employee") for r in keep], fact_on=max(get_datetime(r["timestamp"]) for r in keep))], checked={str(y)})
 
 
+# ---------------------------------------------------------------- T7 step 1: customers, strategy
+def cu1(ctx):
+    """Open reservations (F21) past their pickup date, one standing card per branch: the count and the deposits held, no customer name."""
+    if not present("deposits", "PARIS Deposit"):
+        return result("not_installed")
+    rows = frappe.get_all("PARIS Deposit", filters={"status": "Open"}, fields=["name", "branch", "pickup_date", "deposit_amount", "company"],
+                          limit_page_length=0)
+    comp = {r.branch: r.company for r in rows}
+    cards = []
+    for g in L.late_reservations(rows, ctx["day"]):
+        cards.append(card("CU1", comp.get(g["branch"]), g["branch"], g["branch"], "Medium", L.reservations_headline(g["count"], g["deposits"]),
+                          amount=g["deposits"], quantity=g["count"], unit="reservation",
+                          figures=[("حجوزات متأخرة", g["count"]), ("العربون", g["deposits"]), ("أقدم معاد", str(g["oldest"]))],
+                          evidence=[("PARIS Deposit", n) for n in g["names"]], route="deposits"))
+    return done(cards)
+
+
+def sg1(ctx):
+    """The monthly branch ranking (F33 branch_rank.build for last month): who rose and who fell against the month before; the owner's alone
+    (its scores hold cost). No card when the month before had no sales to compare."""
+    if not present("branch_rank"):
+        return result("not_installed")
+    from paris_erp import branch_rank as BR
+
+    d = getdate(ctx["day"])
+    last = (d.replace(day=1) - datetime.timedelta(days=1))
+    data = BR.build(last.year, last.month, d)
+    if not any(c.get("invoices") for c in (data.get("prev_cards") or {}).values()):
+        return done([], notes=["no month before to compare"])
+    up, down = L.rank_moves(data["rank"], data["prev_rank"])
+    month = last.strftime("%Y-%m")
+    return done([card("SG1", None, None, month, "Low", L.rank_headline(len(up), len(down)), quantity=len(up) + len(down), unit="branch",
+                      figures=[("طلعوا", len(up)), ("نزلوا", len(down))], route="branch_rank", fact_on=get_datetime(f"{d} 00:00:00"),
+                      is_cost=True)], complete="UNCOSTED_SALES" not in (data.get("notes") or ()), checked={month})
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
                "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
                "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7, "FI8": fi8,
                "SA1": sa1, "HR1": hr1, "HR2": hr2, "RI4": ri4, "RI6": ri6,
-               "SA2": sa2, "RI3": ri3}
+               "SA2": sa2, "RI3": ri3, "CU1": cu1, "SG1": sg1}
