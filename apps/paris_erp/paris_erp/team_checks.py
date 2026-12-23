@@ -197,7 +197,7 @@ def ri1(ctx):
     if not present("anomaly", ANOMALY):
         return result("not_installed")
     rows = frappe.get_all(ANOMALY, filters={"day": [">=", getdate(ctx["since"])]}, fields=["name", "rule", "rule_label", "day", "branch", "cost_rule",
-                                                                                         "evidence", "creation"], limit_page_length=0)
+                                                                                         "evidence", "documents", "creation"], limit_page_length=0)
     if not rows:
         return result("ok")
     people = {}
@@ -212,10 +212,19 @@ def ri1(ctx):
         no_inv = any(cstr(g.evidence).startswith("Return without an original") for g in group)
         cost = any(cint(g.cost_rule) for g in group)
         who = set().union(*(people.get(g.name, set()) for g in group))
-        cards.append(card("RI1", _company_of(br, cache), br, f"{rule}|{day}", L.anomaly_severity(rule, no_inv),
-                          f"{group[0].rule_label or rule}: {len(group)} مرة يوم {day}", quantity=len(group), unit="case", figures=[("مرات", len(group))],
-                          evidence=[(ANOMALY, g.name) for g in group], route="anomalies", people=who,
-                          fact_on=min(get_datetime(g.creation) for g in group), is_cost=cost))
+        c = card("RI1", _company_of(br, cache), br, f"{rule}|{day}", L.anomaly_severity(rule, no_inv),
+                 f"{group[0].rule_label or rule}: {len(group)} مرة يوم {day}", quantity=len(group), unit="case", figures=[("مرات", len(group))],
+                 evidence=[(ANOMALY, g.name) for g in group], route="anomalies", people=who,
+                 fact_on=min(get_datetime(g.creation) for g in group), is_cost=cost)
+        docs = set()
+        for g in group:
+            try:
+                docs |= {tuple(d) for d in json.loads(g.documents or "[]") if isinstance(d, (list, tuple)) and len(d) == 2}
+            except ValueError:
+                pass
+        c["docs"] = sorted(docs)         # the documents behind it: «one problem, one card» (team._drop_covered); not stored
+        c["rule"], c["day"] = rule, day
+        cards.append(c)
     return done(cards)
 
 
@@ -585,20 +594,12 @@ def fi8(ctx):
 
 
 # ---------------------------------------------------------------- T6 step 1: sales, staff, risk
-def sa1(ctx):
-    """A branch's net sales yesterday under 60% / 40% of its 4 same weekdays before (the daily report's own sales block on the same invoices), with an
-    average of 2,000 or more over at least 3 such days. A branch with no closing that day, or with an open sync issue on its tills, makes no card
-    and is named as not checked (C-SA1, design 2.5): its day may still be missing sales. A past weekday with no sale at all (a holiday) is left out
-    of the average. The day is the Cairo day before the round."""
+def _sales_branches(day):
+    """(branches to read [(warehouse, profiles)], branches not checked): a branch with no closing that day (a failed one does not count), or
+    with an open sync issue on its tills, may still miss sales (C-SA1, design 2.5)."""
     from paris_erp import branch as B
 
-    if not present("daily_report_logic"):
-        return result("not_installed")
-    from paris_erp import daily_report_logic as DL
-
-    day = add_days(getdate(ctx["day"]), -1)
-    days = [day] + L.same_weekdays(day)
-    cards, cache, skipped, checked = [], {}, [], set()
+    ok, skipped = [], []
     sync = frappe.db.exists("DocType", "PARIS Sync Issue")
     for wh in sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w}):
         profiles = B.profiles_of_branches([wh])
@@ -608,6 +609,93 @@ def sa1(ctx):
                 sync and frappe.db.exists("PARIS Sync Issue", {"status": "Open", "pos_profile": ["in", profiles]})):
             skipped.append(wh)
             continue
+        ok.append((wh, profiles))
+    return ok, skipped
+
+
+def sa2(ctx):
+    """A branch's discounts yesterday 15% or more of the list value, with sales of 2,000 or more (the daily report's discount and sales blocks on
+    the same invoices and trusted lines). A branch not fully known that day is named as not checked, as in SA1."""
+    if not present("daily_report"):
+        return result("not_installed")
+    from paris_erp import daily_report as DR
+    from paris_erp import daily_report_logic as DL
+
+    day = add_days(getdate(ctx["day"]), -1)
+    ok, skipped = _sales_branches(day)
+    cards, cache, checked = [], {}, set()
+    for wh, profiles in ok:
+        checked.add(f"{wh}|{day}")
+        inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles]},
+                             fields=["name", "is_return", "grand_total", "rounded_total", "discount_amount"], limit_page_length=0)
+        items = DR._trusted_children("Sales Invoice Item", "Sales Invoice", [i.name for i in inv], ["price_list_rate", "rate", "qty"])
+        disc = DL.discount_block(inv, items)["total"]
+        sales = DL.sales_block(inv)["total"]
+        if not L.discount_flag(disc, sales):
+            continue
+        pct = L.discount_share(disc, sales)
+        cards.append(card("SA2", _company_of(wh, cache), wh, f"{wh}|{day}", "Medium", L.discount_headline(pct, disc), amount=disc,
+                          figures=[("الخصم %", pct), ("الخصومات", disc), ("المبيعات", sales)], route="daily_report",
+                          fact_on=get_datetime(f"{day} 23:59:59")))
+    return done(cards, checked=checked, complete=not skipped, notes=[f"{w}: not checked" for w in skipped])
+
+
+def ri3(ctx):
+    """Returns: a single return of 1,000 or more (High, about its cashier), and a branch-day with 5 returns or more or returns of 20% of the sales
+    or more (Medium); the drawer amounts of the daily report (sales_block). Read from the window's changed returns; a cancelled one corrects."""
+    from paris_erp import branch as B
+
+    if not present("daily_report_logic"):
+        return result("not_installed")
+    from paris_erp import daily_report_logic as DL
+
+    rets = frappe.get_all("Sales Invoice", filters={"is_return": 1, "docstatus": ["in", [1, 2]], "modified": [">=", ctx["since"]],
+                                                    "pos_profile": ["is", "set"]},
+                          fields=["name", "docstatus", "pos_profile", "company", "posting_date", "grand_total", "rounded_total", "owner", "modified"],
+                          limit_page_length=0)
+    checked = {r.name for r in rets}
+    cards, touched = [], set()
+    for r in rets:
+        wh = B.branch_of_profile(r.pos_profile)
+        touched.add((wh, getdate(r.posting_date)))
+        amt = DL.sales_block([r])["returns_total"]
+        if r.docstatus == 1 and L.return_single(amt):
+            cards.append(card("RI3", r.company, wh, r.name, "High", L.return_single_headline(amt), amount=amt, figures=[("المرتجع", amt)],
+                              evidence=[("Sales Invoice", r.name)], route="returns", people=[r.owner], fact_on=get_datetime(r.modified)))
+    for wh, d in sorted(touched, key=lambda x: (cstr(x[0]), str(x[1]))):
+        if not wh:
+            continue
+        checked.add(f"day|{wh}|{d}")
+        profiles = B.profiles_of_branches([wh])
+        inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": d, "pos_profile": ["in", profiles]},
+                             fields=["name", "is_return", "grand_total", "rounded_total", "owner", "modified", "company"], limit_page_length=0)
+        sb = DL.sales_block(inv)
+        if not L.return_day(sb["returns_count"], sb["returns_total"], sb["total"]):
+            continue
+        pct = round(100 * sb["returns_total"] / sb["total"], 1) if sb["total"] else 100.0
+        rows = [i for i in inv if i.is_return]
+        cards.append(card("RI3", rows[0].company if rows else None, wh, f"day|{wh}|{d}", "Medium", L.return_day_headline(sb["returns_count"], sb["returns_total"], pct),
+                          amount=sb["returns_total"], quantity=sb["returns_count"], unit="return",
+                          figures=[("عدد المرتجعات", sb["returns_count"]), ("قيمتها", sb["returns_total"]), ("من البيع %", pct)],
+                          evidence=[("Sales Invoice", i.name) for i in rows], route="returns", people=[i.owner for i in rows],
+                          fact_on=max(get_datetime(i.modified) for i in rows) if rows else None))
+    return done(cards, checked=checked)
+
+
+def sa1(ctx):
+    """A branch's net sales yesterday under 60% / 40% of its 4 same weekdays before (the daily report's own sales block on the same invoices), with an
+    average of 2,000 or more over at least 3 such days. A branch with no closing that day, or with an open sync issue on its tills, makes no card
+    and is named as not checked (C-SA1, design 2.5): its day may still be missing sales. A past weekday with no sale at all (a holiday) is left out
+    of the average. The day is the Cairo day before the round."""
+    if not present("daily_report_logic"):
+        return result("not_installed")
+    from paris_erp import daily_report_logic as DL
+
+    day = add_days(getdate(ctx["day"]), -1)
+    days = [day] + L.same_weekdays(day)
+    ok, skipped = _sales_branches(day)
+    cards, cache, checked = [], {}, set()
+    for wh, profiles in ok:
         checked.add(f"{wh}|{day}")
         inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": ["in", days], "pos_profile": ["in", profiles]},
                              fields=["posting_date", "is_return", "grand_total", "rounded_total"], limit_page_length=0)
@@ -685,15 +773,14 @@ def ri6(ctx):
         return result("not_installed")
     from paris_erp import exceptions_report as XR
 
-    from paris_erp.owner import owner_account
+    from paris_erp.owner import is_owner
 
     y = add_days(getdate(ctx["day"]), -1)
-    rows = XR.collect(y)
-    owner = owner_account()
-    ex, ref = L.exception_counts(rows, set(XR.LABELS), owner=owner)
+    rows = [r for r in XR.collect(y) if not (r.get("employee") and is_owner(r.get("employee")))]      # his own rows are left out (review)
+    ex, ref = L.exception_counts(rows, set(XR.LABELS))
     if not ex and not ref:
         return done([], checked={str(y)})
-    keep = [r for r in rows if r.get("employee") != owner and str(r.get("event") or "") not in L.RI6_ROUTINE
+    keep = [r for r in rows if str(r.get("event") or "") not in L.RI6_ROUTINE
             and (str(r.get("event") or "").endswith("_refused") or r.get("event") in XR.LABELS)]
     return done([card("RI6", None, None, str(y), "Medium", L.exceptions_headline(ex, ref), quantity=ex + ref, unit="row",
                       figures=[("استثناءات غير العادية", ex), ("محاولات اترفضت", ref)], route="exceptions",
@@ -703,4 +790,5 @@ def ri6(ctx):
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
                "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
                "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7, "FI8": fi8,
-               "SA1": sa1, "HR1": hr1, "HR2": hr2, "RI4": ri4, "RI6": ri6}
+               "SA1": sa1, "HR1": hr1, "HR2": hr2, "RI4": ri4, "RI6": ri6,
+               "SA2": sa2, "RI3": ri3}

@@ -89,7 +89,7 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow", "auto_po": "/app/purchase-order",
           "margin": "/app/query-report/Gross Profit", "expenses": "/app/query-report/PARIS Monthly Branch Expenses",
           "daily_report": "/desk/paris-daily-report", "attendance": "/desk/paris-attendance", "sales_targets": "/app/paris-sales-target",
-          "sync_issues": "/app/paris-sync-issue", "exceptions": "/app/paris-exceptions-digest"}
+          "sync_issues": "/app/paris-sync-issue", "exceptions": "/app/paris-exceptions-digest", "returns": "/app/sales-invoice"}
 
 
 class TeamError(Exception):
@@ -942,3 +942,69 @@ def exceptions_headline(ex, ref):
     if ref:
         parts.append("محاولة واحدة اترفضت" if ref == 1 and not ex else f"{int(ref)} محاولة اترفضت")
     return "امبارح " + " و".join(parts)
+
+
+# ================================================================ T6 step 2: SA2, RI3 and «one problem, one card» (design 2.4)
+DISCOUNT_MIN_PCT = 15
+DISCOUNT_MIN_SALES = 2000
+RETURN_SINGLE = 1000
+RETURN_DAY_COUNT = 5
+RETURN_DAY_PCT = 20
+OWNERSHIP = ("ST1", "FI1", "FI2", "RI3", "SA2", "RI1", "EX1")
+COVERING = {"high_discount": "SA2", "many_cancels": "RI3"}       # RI1 rules a branch-day card of an owner check already holds
+
+
+def discount_share(disc, sales):
+    """The day's discounts as a share of the list value (sold + discounted), the way F15 measures an invoice's discount."""
+    disc, sales = _money(disc), _money(sales)
+    base = sales + disc
+    return round(100 * disc / base, 1) if base > 0 else 0.0
+
+
+def discount_flag(disc, sales):
+    disc, sales = _money(disc), _money(sales)
+    if sales < DISCOUNT_MIN_SALES or sales + disc <= 0:
+        return None
+    return "Medium" if 100 * disc / (sales + disc) >= DISCOUNT_MIN_PCT - 1e-9 else None      # the exact share, not the rounded one
+
+
+def discount_headline(pct, disc):
+    return f"خصومات الفرع امبارح {pct:g}% من قيمة البيع ({_money(disc):,.0f})"
+
+
+def return_single(amount):
+    return "High" if abs(_money(amount)) >= RETURN_SINGLE else None
+
+
+def return_day(count, returned, sales):
+    count, returned, sales = int(count or 0), abs(_money(returned)), _money(sales)
+    if count >= RETURN_DAY_COUNT or (sales > 0 and 100 * returned / sales >= RETURN_DAY_PCT - 1e-9):
+        return "Medium"
+    return None
+
+
+def return_single_headline(amount):
+    return f"مرتجع واحد بـ {abs(_money(amount)):,.0f}"
+
+
+def return_day_headline(count, returned, pct):
+    return f"مرتجعات الفرع في اليوم {int(count)} بـ {abs(_money(returned)):,.0f} ({pct:g}% من البيع)"
+
+
+def ownership_order(ids):
+    """The checks in the order that decides who holds a document: ST1, FI1, FI2, RI3, SA2, then RI1, then EX1; the rest after, as they came."""
+    ids = list(ids)
+    first = [c for c in OWNERSHIP if c in ids]
+    return first + [c for c in ids if c not in OWNERSHIP]
+
+
+def covered(rule, branch, day, docs, claimed_docs, claimed_keys):
+    """RI1: a finding another card already holds makes no card of its own. A branch-day rule (an unusual discount, many returns) is held by the
+    SA2 / RI3 card of that branch and day; any other rule is held when every one of its documents is the evidence of an owner card."""
+    owner = COVERING.get(rule)
+    if owner == "SA2" and (owner, f"{branch}|{day}") in claimed_keys:
+        return True
+    if owner == "RI3" and (owner, f"day|{branch}|{day}") in claimed_keys:
+        return True
+    docs = {tuple(d) for d in docs or ()}
+    return bool(docs) and docs <= set(claimed_docs)

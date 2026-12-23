@@ -117,7 +117,7 @@ def test_every_t1_check_has_a_function():
 
 def test_t6_sa1_skips_and_names_incomplete_branches_and_hr2_counts_branch_salespeople():
     f = _funcs(_tree("team_checks.py"))
-    sa1 = ast.unparse(f["sa1"])
+    sa1 = ast.unparse(f["sa1"]) + ast.unparse(f["_sales_branches"])        # D-072: the branch rule moved to a helper SA1 and SA2 share (step 2)
     assert "PARIS Sync Issue" in sa1 and "complete=" in sa1 and "checked=" in sa1 and "'Failed'" in sa1
     assert "paris_branch" in ast.unparse(f["hr2"])
 

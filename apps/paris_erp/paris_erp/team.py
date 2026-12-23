@@ -391,17 +391,46 @@ def _run_row(kind, check_id, started, ended, res=None, run_key=None, error=None,
         return d.name
 
 
+def _claimed():
+    """(documents, (check, identity) keys) held by the open cards of the owner checks (ST1, FI1, FI2, RI3, SA2): «one problem, one card»."""
+    docs, keys = set(), set()
+    owners = [c for c in L.OWNERSHIP if c not in ("RI1", "EX1")]
+    for r in frappe.get_all(DT, filters={"check_id": ["in", owners], "state": ["in", list(L.OPEN_STATES)]}, fields=["check_id", "identity", "evidence"],
+                            limit_page_length=0):
+        keys.add((r.check_id, r.identity))
+        try:
+            docs |= {(e.get("doctype"), e.get("name")) for e in json.loads(r.evidence or "[]") if isinstance(e, dict)}
+        except ValueError:
+            pass
+    return docs, keys
+
+
+def _drop_covered(cid, res, claimed):
+    """RI1's findings another card already holds make no card of their own (design 2.4 order); counted in the notes, never a figure."""
+    if cid != "RI1" or res.get("outcome") not in ("cards",):
+        return res
+    docs, keys = claimed
+    kept = [c for c in res["cards"] if not L.covered(c.get("rule"), c.get("branch"), c.get("day"), c.get("docs"), docs, keys)]
+    if len(kept) == len(res["cards"]):
+        return res
+    out = dict(res, cards=kept, notes=list(res.get("notes") or ()) + [f"{len(res['cards']) - len(kept)} held by another card"])
+    if not kept:
+        out["outcome"] = "ok"
+    return out
+
+
 def run_checks(ids, ctx, kind):
-    """Each check in its own savepoint and time budget: one failing check never hides the others (F1, F2)."""
+    """Each check in its own savepoint and time budget: one failing check never hides the others (F1, F2). The checks that hold a document run
+    first (L.ownership_order), so RI1 can leave out what they hold."""
     results = {}
-    for cid in ids:
+    for cid in L.ownership_order(ids):
         fn = C.CHECK_FUNCS.get(cid)
         if not fn:
             continue
         t0, started, err = time.monotonic(), now_datetime(), None
         frappe.db.savepoint("paris_team_check")
         try:
-            res = fn(ctx)
+            res = _drop_covered(cid, fn(ctx), _claimed() if cid == "RI1" else None)
             if time.monotonic() - t0 > CHECK_BUDGET_S:
                 res = dict(res, complete=False, notes=list(res.get("notes") or ()) + ["over its time budget"])
             apply(cid, res, ctx)

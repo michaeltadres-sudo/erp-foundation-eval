@@ -528,9 +528,9 @@ def _run(undo):
     if C.present("exceptions_report"):
         # review: the check is called itself (apply would drop yesterday's one-off card as older than the switch-on: C-O2)
         from paris_erp import exceptions_report as XR
-        from paris_erp.owner import owner_account
+        from paris_erp.owner import is_owner
         y = add_days(clock.today(), -1)
-        ex, ref = L.exception_counts(XR.collect(y), set(XR.LABELS), owner=owner_account())
+        ex, ref = L.exception_counts([r for r in XR.collect(y) if not (r.get("employee") and is_owner(r.get("employee")))], set(XR.LABELS))
         r6 = C.ri6(tctx)
         check("t6_ri6_parity_with_yesterdays_exceptions", lambda: ((len(r6["cards"]) == 1) == bool(ex or ref)
                                                                   and (not r6["cards"] or flt(r6["cards"][0]["quantity"]) == ex + ref),
