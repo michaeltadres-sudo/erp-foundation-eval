@@ -133,7 +133,7 @@
 
 ### القرارات اللي محتاجها منك
 
-القرارات من 1 لـ 6 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
+القرارات السبعة كلها اتاخدت (23 ديسمبر).
 
 **1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
@@ -178,7 +178,7 @@
 - العيب: 3 كروت شكلها فاضي كام شهر.
 - البديل نخفيهم لحد ما البيانات تكفي.
 
-**7. المدير يقترح بس، ولا يجهّز كمان؟**
+**7. المدير يقترح بس، ولا يجهّز كمان؟ (قررت 23 ديسمبر: يقترح بس)**
 اقتراحي يقترح، ويفتحلك المسودة لو ميزة موجودة أصلاً جهّزتها (زي طلب الشراء ونقل البضاعة).
 - الميزة: مفيش حاجة تحصل من وراك.
 - العيب: فاضلك ضغطة موافقة كل مرة.
@@ -444,6 +444,7 @@ Until then the adapter runs against the mock only, in every environment, and pus
 | recipients (decision 4 taken 23 Dec 2026 11:08 Cairo: branch managers from the start, not after two weeks; each only his branch's cards that the staff view allows (2.7: no cost, no profit, no people, nothing about him; a card about him goes to the owner). A pick, not a yes to send anything or link any number) | settings | NOT BUILT YET (staff delivery comes with push, T5a, in TEAM-1's turn); until then the owner alone |
 | limits (decision 5 taken 23 Dec 2026 11:09 Cairo: start with the D1 limits: drawer short 20 EGP in the morning message, 200 in its hour, 500 in its hour at night too; one return of 1,000 in its hour; branch discounts over 15% a day in the morning message; reviewed after two weeks of real use from the «wrong alert» buttons) | settings | built defaults |
 | managers with little data (decision 6 taken 23 Dec 2026 11:09 Cairo: «in training»: confirmed figures only, no messages from them = the built learning mode, T7: CU2, MK1, MK3, SG2) | registry flag `learning` | built |
+| suggest or prepare (decision 7 taken 23 Dec 2026 11:12 Cairo: suggest only; a card opens a draft only where an existing feature already prepared one; nothing is made by the team) | card actions | built (suggest only) |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
 | assistant choice 5 (memory) and 7 (daily cap) | wording layer | none; shared cap |
