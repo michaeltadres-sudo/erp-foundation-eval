@@ -103,15 +103,19 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
-   "ci": [],
+   "ci": [
+    51154209885,
+    51167676603,
+    51227651434
+   ],
    "id": "AI-1",
    "branch": "paris-f-ai-brief",
    "task": "AI morning brief: on top of the F20 morning summary, the model writes at most 3 actions for today from the computed facts (sales vs last week per branch, items about to run out, unusual discounts/returns/cash differences). Queued for WhatsApp like F20 (sending waits for its own decision). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
-   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first | Done 23 Dec: paris-f-ai-brief 00f98e9; features 51154209885 and erp 51167676603 green, audit 51227651434 = base FAIL set (steps 38-40, 43)"
   },
   {
    "base": "paris-integ",
