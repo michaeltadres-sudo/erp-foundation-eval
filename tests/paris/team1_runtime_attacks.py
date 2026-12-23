@@ -834,7 +834,11 @@ def _run(undo):
     for who, user in others.items():
         check(f"a1_overview_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.overview()), "OWNER_ONLY"))
         if who != "branch_manager":       # D-072 (T6 step 3): a TEAM-VIEW holder reads his own branch's allowed cards (the t6_staff checks)
-            check(f"a1_my_cards_nothing_for_{who}", lambda user=user: empty_or_refused(lambda: (as_user(user, lambda: T.my_cards()) or {}).get("cards")))
+            code = {"accountant": "OWNER_ONLY", "system_manager": "COMPANY_FIGURES", "administrator": "COMPANY_FIGURES"}.get(who)
+            if code:
+                check(f"a1_my_cards_refused_{who}", lambda user=user, code=code: refused(lambda: as_user(user, lambda: T.my_cards()), code))
+            else:
+                check(f"a1_my_cards_nothing_for_{who}", lambda user=user: empty_or_refused(lambda: (as_user(user, lambda: T.my_cards()) or {}).get("cards")))
         check(f"a1_act_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.act(any_card, "seen")), "OWNER_ONLY"))
         check(f"a1_run_now_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.run_now()), "OWNER_ONLY"))
         if user != "Administrator":
@@ -871,12 +875,28 @@ def _run(undo):
     check("t6_staff_sees_his_branch_card", lambda: (sv["a"] in ma, str(list(ma))[:120]))
     for k in ("b", "chain", "cost", "owner", "self"):
         check(f"t6_staff_never_sees_the_{k}_card", lambda k=k: (sv[k] not in ma, ""))
-    check("t6_staff_card_has_no_cost_figure", lambda: (sv["dmg"] in ma and all(not f.get("cost") for f in ma[sv["dmg"]]["figures"])
-                                                      and "777" not in json.dumps(ma[sv["dmg"]], default=str), str(ma.get(sv["dmg"]))[:160]))
+    check("t6_staff_card_has_no_cost_figure", lambda: (sv["dmg"] in ma and [f["label"] for f in ma[sv["dmg"]]["figures"]] == ["قطع"]
+                                                      and 777 not in [f["value"] for f in ma[sv["dmg"]]["figures"]], str(ma.get(sv["dmg"]))[:160]))
     check("t6_staff_card_names_no_people", lambda: (all("people" not in c and "amount" not in c for c in ma.values()), ""))
     mb = seen(U["mgr_b"])
     check("t6_other_manager_sees_only_his_branch", lambda: (sv["b"] in mb and sv["a"] not in mb, ""))
-    check("t6_cashier_sees_nothing_blind_count", lambda: (not seen(U["cashier"]), ""))
+    check("t6_cashier_without_team_view_is_refused", lambda: refused(lambda: as_user(U["cashier"], lambda: T.my_cards())))
+    check("t6_staff_reads_no_closed_history", lambda: (not (as_user(U["mgr_a"], lambda: T.my_cards(state="closed")) or {}).get("cards"), ""))
+    own = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": f"{today} 08:00:00", "posting_date": str(today), "user": U["mgr_b"],
+                          "pos_profile": frappe.db.get_value("POS Profile", {"warehouse": WB}, "name"), "company": COMPANY,
+                          "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}]})
+    own.flags.ignore_permissions = True
+    own.insert()
+    own.submit()
+    undo["openings"].append(own.name)
+    frappe.db.commit()
+    blind_b = as_user(U["mgr_b"], lambda: T.my_cards())
+    check("t6_manager_with_his_own_open_shift_sees_no_card", lambda: (blind_b.get("blind") and not blind_b.get("cards"), str(blind_b)[:120]))
+    od = frappe.get_doc("POS Opening Entry", own.name)
+    od.flags.ignore_permissions = True
+    od.cancel()
+    undo["openings"].remove(own.name)
+    frappe.db.commit()
     st_before = frappe.db.get_value(DT, sv["a"], "state")
     seen(U["mgr_a"])
     check("a9_staff_read_changes_nothing", lambda: (frappe.db.get_value(DT, sv["a"], "state") == st_before, ""))

@@ -139,3 +139,16 @@ def test_the_staff_card_holds_no_cost_figure_and_no_people():
     out = L.staff_card(row)
     assert [f["label"] for f in out["figures"]] == ["قطع"] and "people" not in out and "amount" not in out
     assert out["route"] == "/desk/paris-damaged" and out["evidence"] == [{"doctype": "PARIS Damaged Lot", "name": "L1"}]
+
+
+def test_staff_review_fixes():
+    ok = {"check_id": "ST4", "branch": "A", "is_cost": 0}
+    assert not L.staff_may_see(ok, "MgrB@x.com", ["A"], people=["mgrb@x.com "])          # a person id compared without case or spaces
+    row = {"name": "C1", "check_id": "FI1", "branch": "A", "figures": "[]", "route": "closings",
+           "evidence": '[{"doctype": "POS Closing Entry", "name": "P1"}, {"doctype": "PARIS Anomaly", "name": "AN1"}]'}
+    assert L.staff_card(row)["evidence"] == [{"doctype": "POS Closing Entry", "name": "P1"}]   # a held anomaly is RI1's (ANM-VIEW), not FI1's
+    assert L.staff_card(dict(row, check_id="RI1"))["evidence"][-1]["doctype"] == "PARIS Anomaly"
+    docs = {("POS Closing Entry", "C"): ("C-FI1", "Medium", 0)}
+    assert L.holder_of("cash_diff_repeat", "W", "2026-12-22", [("POS Closing Entry", "C")], "Medium", docs, {}, is_cost=True) is None
+    assert L.holder_of("cash_diff_repeat", "W", "2026-12-22", [("POS Closing Entry", "C")], "Medium", docs, {}) == "C-FI1"
+    assert L.STAFF_STOCK == ("ST1", "ST2", "ST3", "ST4", "ST5", "ST6")

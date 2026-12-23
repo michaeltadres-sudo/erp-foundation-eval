@@ -141,3 +141,11 @@ def test_t6_staff_view_gate():
     assert "owner_only_figures" in g and "is_blind" in g and "TEAM-VIEW" in g and "is_restricted" in g
     s = ast.unparse(f["_staff_cards"])
     assert "staff_may_see(" in s and "decide(" in s and "staff_card(" in s and "PERSON" in s
+
+
+def test_t6_staff_view_review_fixes():
+    f = _funcs(_tree("team.py"))
+    g = ast.unparse(f["_require_viewer"])
+    assert g.index("TEAM-VIEW") < g.index("is_blind") and "PR.require" not in g            # decided before the blind rule; a GET queues no ask
+    s = ast.unparse(f["_staff_cards"])
+    assert "blind_warehouse" in s and "STAFF_STOCK" in s and "OPEN_STATES" in s
