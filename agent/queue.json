@@ -186,7 +186,8 @@
    "ci": [],
    "id": "MFG-1",
    "branch": "paris-integ-mfg1",
-   "task": "D-133 (4): BELLA manufacturing and payroll on ERPNext Manufacturing + Frappe HR (install/check HRMS in the test stack): study first in plain Arabic (what ERPNext already does: BOM, work orders, job cards, raw materials, cost per piece; Salary Structure, piece-rate via Salary Component/additional salary, sales commission) vs BELLA's rules (salespeople fixed + commission on own sales by % or per piece; production workers per piece or monthly; BELLA sells internally to group activities and externally) and what PARIS must add; activity separation (D-? multi-activity) proven by tests. Then build after Michael's go. Starts after MIG-1/HELP-1/MON-1."
+   "task": "D-133 (4): BELLA manufacturing and payroll on ERPNext Manufacturing + Frappe HR (install/check HRMS in the test stack): study first in plain Arabic (what ERPNext already does: BOM, work orders, job cards, raw materials, cost per piece; Salary Structure, piece-rate via Salary Component/additional salary, sales commission) vs BELLA's rules (salespeople fixed + commission on own sales by % or per piece; production workers per piece or monthly; BELLA sells internally to group activities and externally) and what PARIS must add; activity separation (D-? multi-activity) proven by tests. Then build after Michael's go. Starts after MIG-1/HELP-1/MON-1.",
+   "note": "23 Dec (Michael, by the coordinator): HR and payroll is GENERAL, for every activity and branch (PARIS, BELLA, the others) and the office staff, not BELLA only. The payroll part of this study covers all of them. Study first: what the official HR add-on, PARIS attendance, sales commissions and advances already cover and what is missing; Michael approves what gets added (extend or keep what exists). Order unchanged."
   },
   {
    "base": "paris-integ",
