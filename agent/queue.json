@@ -129,15 +129,19 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
-   "ci": [],
+   "ci": [
+    51195860344,
+    51205593969,
+    51205597612
+   ],
    "id": "AI-2",
    "branch": "paris-f-ai-cashier",
    "task": "Cashier pattern watch: rank cashiers/shifts by computed signals already logged (discounts, returns, voids, end-of-shift returns, cash differences vs branch norm); the model explains each lead in plain Arabic; owner-only; wording is 'check this', never an accusation; no names leave the server (pseudonymous ids to the model, names put back after). Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
-   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
+   "note": "Resumed by Michael 19 Dec (smart features on fake data). Done 23 Dec: paris-f-ai-cashier b03c679 (Gemini R30 feature 4 fixed); features and erp green, audit = base FAIL set (steps 38-40, 43)"
   },
   {
    "base": "paris-lab",
