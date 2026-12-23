@@ -133,7 +133,7 @@
 
 ### القرارات اللي محتاجها منك
 
-القرار الأول اتاخد. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
+القرار الأول والتاني اتاخدوا. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
 
 **1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
@@ -143,7 +143,7 @@
 
 رقم شغلك يقدر **يستقبل** رسايل الفريق عادي من الرقم الجديد، زي ما بيستقبل رسايل البرنامج القديم.
 
-**2. الرسالة يتكتب فيها قد إيه؟**
+**2. الرسالة يتكتب فيها قد إيه؟ (قررت 23 ديسمبر: (أ) المشكلة وحجمها، من غير أسماء عملاء ولا تكلفة ولا ربح)**
 - (أ) المشكلة وحجمها، من غير أسماء عملاء ولا تكلفة ولا ربح.
 - (ب) كل حاجة.
 - (ج) «عندك 3 حاجات، افتح البرنامج» بس.
@@ -439,7 +439,8 @@ Until then the adapter runs against the mock only, in every environment, and pus
 | Open choice | Effect here | Until then |
 |---|---|---|
 | the new number (decision 1 taken 23 Dec: a separate number, as D-140 recorded, when he has one) | gate G-LINE | push only, once the trial copy is up; adapter on the mock |
-| text level, times, recipients, limits (2 to 5) | settings | (a), 08:00 + urgent, owner alone, D1 limits |
+| text level (decision 2 taken 23 Dec 2026 11:05 Cairo: (a) the problem and its size, no customer names, cost or profit = the built default `team_text_level`; a pick, not a yes to send anything) | settings | (a) |
+| times, recipients, limits (3 to 5) | settings | 08:00 + urgent, owner alone, D1 limits |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
 | assistant choice 5 (memory) and 7 (daily cap) | wording layer | none; shared cap |
