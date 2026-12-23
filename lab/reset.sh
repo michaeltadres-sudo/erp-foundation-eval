@@ -17,6 +17,10 @@ flock -n 9 || { say "The lab is being set up or reset right now; try again in a 
 if [ "${1:-}" != "--verify" ]; then
   say "RESET: returning the Owner Lab to its clean fake state (about 1-2 minutes)"
   bash lab/snapshot.sh restore || { say "RESET FAILED (restore); see the lines above"; exit 1; }
+  if [ -f lab_state/migrate_after_restore ]; then      # TRIAL-HOST: the program was updated after the snapshot; its tables follow the new code
+    docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend migrate > lab_state/reset_migrate.log 2>&1 \
+      || { say "RESET FAILED (migrate after restore); see lab_state/reset_migrate.log"; exit 1; }
+  fi
 fi
 g=0; bash scripts/app_runtime.sh --guards paris_erp > lab_state/reset_guards.log 2>&1 || g=1
 now=$(bash lab/snapshot.sh fingerprint); clean=$(cat lab_state/clean_fingerprint.json 2>/dev/null)
