@@ -463,7 +463,7 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8", "SA1", "HR1", "HR2", "RI4", "RI6", "SA2", "RI3"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8", "SA1", "HR1", "HR2", "RI4", "RI6", "SA2", "RI3", "CU1", "SG1"):
         # review: «not installed» is accepted only where the source really is missing
         mod = {"FI3": ("cheques", "PARIS Cheque"), "FI4": ("overdue", None), "FI6": ("obligations", "PARIS Obligation"),
                "FI2": ("cash_handover", "PARIS Cash Handover"), "ST6": ("damaged", "PARIS Damaged Lot"), "FI9": ("month_close", None),
@@ -471,7 +471,8 @@ def _run(undo):
                "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None), "FI8": ("expenses", "PARIS Branch Expense"),
                "SA1": ("daily_report", None), "HR1": ("attendance", "PARIS Attendance"), "HR2": ("sales_team", "PARIS Sales Target"),
                "RI4": ("team_checks", "PARIS Sync Issue"), "RI6": ("exceptions_report", None),
-               "SA2": ("daily_report", None), "RI3": ("daily_report", None)}.get(cid)
+               "SA2": ("daily_report", None), "RI3": ("daily_report", None),
+               "CU1": ("deposits", "PARIS Deposit"), "SG1": ("branch_rank", None)}.get(cid)
         ok_out = ("ok", "cards") + (("not_installed",) if mod and not C.present(*mod) else ())
         check(f"t3_{cid.lower()}_ran", lambda cid=cid, ok_out=ok_out: (res.get(cid, {}).get("outcome") in ok_out, str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
@@ -525,6 +526,14 @@ def _run(undo):
         got_h1 = {c.branch for c in cards_of("HR1", None, list(L.OPEN_STATES))}
         check("t6_hr1_parity_with_the_attendance_rates", lambda: (got_h1 == want_h1, f"want={sorted(want_h1)} got={sorted(got_h1)}"))
     tctx = {"day": clock.today(), "since": add_days(clock.today(), -7), "as_of": now_datetime()}
+    if frappe.db.exists("DocType", "PARIS Deposit"):
+        late = L.late_reservations(frappe.get_all("PARIS Deposit", filters={"status": "Open"}, fields=["name", "branch", "pickup_date", "deposit_amount"]),
+                                   clock.today())
+        got_c1 = {c.branch: flt(c.quantity) for c in cards_of("CU1", None, list(L.OPEN_STATES))}
+        check("t7_cu1_parity_with_the_open_reservations", lambda: (got_c1 == {g["branch"]: float(g["count"]) for g in late}, f"{late} {got_c1}"[:200]))
+    from paris_erp import team_send as S7
+    lc = [c["name"] for c in S7._cards() if c["check_id"] in L.LEARNING]
+    check("t7_learning_cards_never_reach_a_message", lambda: (not lc, str(lc)))
     if C.present("exceptions_report"):
         # review: the check is called itself (apply would drop yesterday's one-off card as older than the switch-on: C-O2)
         from paris_erp import exceptions_report as XR
