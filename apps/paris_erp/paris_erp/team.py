@@ -403,17 +403,17 @@ def _claimed():
     docs, keys = {}, {}
     owners = [c for c in L.OWNERSHIP if c not in ("RI1", "EX1")]
     since = add_days(now_datetime(), -HOLD_DAYS)
-    rows = frappe.db.sql("""select `name`, `check_id`, `identity`, `evidence`, `severity` from `tabPARIS Team Card`
+    rows = frappe.db.sql("""select `name`, `check_id`, `identity`, `evidence`, `severity`, `is_cost` from `tabPARIS Team Card`
                             where `check_id` in %(o)s and (`state` in %(s)s or (`kind` = 'O' and `first_seen` >= %(since)s))""",
                          {"o": tuple(owners), "s": tuple(L.OPEN_STATES), "since": since}, as_dict=True)
     for r in rows:
-        keys[(r.check_id, r.identity)] = (r.name, r.severity)
+        keys[(r.check_id, r.identity)] = (r.name, r.severity, r.is_cost)
         try:
             for e in json.loads(r.evidence or "[]"):
                 if isinstance(e, dict):
                     d = (e.get("doctype"), e.get("name"))
                     if d not in docs or L.rank(r.severity) > L.rank(docs[d][1]):
-                        docs[d] = (r.name, r.severity)
+                        docs[d] = (r.name, r.severity, r.is_cost)
         except ValueError:
             pass
     return docs, keys
@@ -442,7 +442,7 @@ def _drop_covered(cid, res, claimed):
     docs, keys = claimed
     kept, held = [], []
     for c in res["cards"]:
-        h = L.holder_of(c.get("rule"), c.get("branch"), c.get("day"), c.get("docs"), c.get("severity"), docs, keys)
+        h = L.holder_of(c.get("rule"), c.get("branch"), c.get("day"), c.get("docs"), c.get("severity"), docs, keys, is_cost=c.get("is_cost"))
         if h:
             _absorb(h, c)
             held.append(c["identity"])
@@ -751,12 +751,16 @@ def _require_viewer():
         blind._closed(WHAT)
     if not B.is_restricted(user):
         _refuse("OWNER_ONLY", _("{0}: the chain's cards are the owner's; a branch's cards are for its manager (D-139).").format(WHAT))
-    if blind.is_blind(user):
-        return "blind", []
     mine = B.user_branches(user)
     granted = [b for b in mine if PR.decide(user, "TEAM-VIEW", ACTIONS["TEAM-VIEW"], b) == "Grant"]
     if not granted:
-        PR.require("TEAM-VIEW", ACTIONS["TEAM-VIEW"], WHAT, branch=mine[0] if mine else None, user=user, code="OWNER_ONLY")
+        # a GET: refused and logged, never an ask queued to the owner on every page load (review)
+        from paris_erp import audit_log
+
+        audit_log.defer("permission_refused", None, None, reason=cstr(WHAT)[:140], details={"user": user, "rule": "TEAM-VIEW"})
+        _refuse("OWNER_ONLY", _("{0}: you do not have this permission (the owner can give it).").format(WHAT))
+    if blind.is_blind(user):
+        return "blind", []
     return "staff", granted
 
 
@@ -772,7 +776,7 @@ def _staff_cards(user, branches, branch=None, manager=None, state=None):
     if not branches:
         return []
     f = {"branch": ["in", branches], "is_cost": 0, "check_id": ["in", list(L.STAFF_SOURCE)],
-         "state": state if state in L.STATES else ["in", list(L.OPEN_STATES)]}
+         "state": state if state in L.OPEN_STATES else ["in", list(L.OPEN_STATES)]}       # open cards only: the history is the owner's (review)
     if manager in L.MANAGER_IDS:
         f["manager"] = manager
     rows = frappe.get_all(DT, filters=f, fields=CARD_FIELDS, order_by="last_change desc", limit_page_length=200)
@@ -780,10 +784,20 @@ def _staff_cards(user, branches, branch=None, manager=None, state=None):
     for p in frappe.get_all(PERSON, filters={"parent": ["in", [r.name for r in rows] or [""]], "parenttype": DT}, fields=["parent", "user"],
                             limit_page_length=0):
         people.setdefault(p.parent, set()).add(p.user)
-    allowed, out = {}, []
+    allowed, out, counting = {}, [], {}
     for r in rows:
         if not L.staff_may_see(r, user, branches, people.get(r.name, ())):
             continue
+        if r.check_id in L.STAFF_STOCK:          # a named counter of an open count of this branch sees no stock quantity (design 2.7)
+            if r.branch not in counting:
+                try:
+                    from paris_erp import stocktake as STK
+
+                    counting[r.branch] = STK.blind_warehouse(user, r.branch)
+                except ImportError:
+                    counting[r.branch] = False
+            if counting[r.branch]:
+                continue
         src = L.STAFF_SOURCE[r.check_id]
         if src:
             key = (src, r.branch)

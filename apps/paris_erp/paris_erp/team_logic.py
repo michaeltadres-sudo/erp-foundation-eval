@@ -999,19 +999,23 @@ def ownership_order(ids):
     return first + [c for c in ids if c not in OWNERSHIP]
 
 
-def holder_of(rule, branch, day, docs, severity, doc_holders, key_holders):
+def _cost_ok(holder, is_cost):
+    return not is_cost or (len(holder) > 2 and bool(holder[2]))        # a cost finding is held only by a cost card (staff review)
+
+
+def holder_of(rule, branch, day, docs, severity, doc_holders, key_holders, is_cost=False):
     """RI1: the card that already holds this finding, or None. A branch-day rule (an unusual discount) is held by that branch and day's SA2 card;
     any other finding when every one of its documents is the evidence of an owner card. Never by a card of a lower severity (review)."""
     owner = COVERING.get(rule)
     if owner:
         got = key_holders.get((owner, f"{branch}|{day}"))
-        if got and rank(got[1]) >= rank(severity):
+        if got and rank(got[1]) >= rank(severity) and _cost_ok(got, is_cost):
             return got[0]
     docs = [tuple(d) for d in docs or ()]
     if not docs or any(d not in doc_holders for d in docs):
         return None
     best = max((doc_holders[d] for d in docs), key=lambda h: rank(h[1]))
-    return best[0] if rank(best[1]) >= rank(severity) else None
+    return best[0] if rank(best[1]) >= rank(severity) and _cost_ok(best, is_cost) else None
 
 
 # ================================================================ T7 step 1: customers, strategy, learning mode (design 2.4, 2.13)
@@ -1101,6 +1105,7 @@ STAFF_SOURCE = {
 }
 STAFF_FIELDS = ("name", "check_id", "manager", "branch", "severity", "headline", "state", "quantity", "unit", "last_seen", "last_change")
 BLIND_NOTE_AR = "افتحها بعد قفل الوردية"
+STAFF_STOCK = ("ST1", "ST2", "ST3", "ST4", "ST5", "ST6")     # stock quantities: hidden from a named counter of an open count of that branch
 
 
 def staff_may_see(card, user, branches, people=()):
@@ -1113,7 +1118,8 @@ def staff_may_see(card, user, branches, people=()):
         return False
     if int(card.get("is_cost") or 0):
         return False
-    return user not in set(people or ())
+    me = str(user or "").strip().casefold()
+    return me not in {str(p or "").strip().casefold() for p in people or ()}     # people rows can carry typed ids: never compared with ==
 
 
 def staff_card(row):
@@ -1130,7 +1136,8 @@ def staff_card(row):
         ev = _json.loads(row.get("evidence") or "[]")
     except ValueError:
         ev = []
-    out["evidence"] = [{"doctype": e.get("doctype"), "name": e.get("name")} for e in ev if isinstance(e, dict)]
+    out["evidence"] = [{"doctype": e.get("doctype"), "name": e.get("name")} for e in ev if isinstance(e, dict)
+                       and (e.get("doctype") != "PARIS Anomaly" or row.get("check_id") == "RI1")]     # a held anomaly needs ANM-VIEW (RI1's)
     out["route"] = route(row.get("route"))
     out["label"] = CHECKS.get(row.get("check_id"), {}).get("label")
     out["manager_label"] = dict(MANAGERS).get(row.get("manager"))
