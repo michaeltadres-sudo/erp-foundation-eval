@@ -64,3 +64,49 @@ def test_fi6_headline_names_the_kind_in_arabic_and_the_date():
 def test_t3_routes_are_fixed_paths():
     for k in ("cheques", "overdue", "obligations"):
         assert L.route(k) and L.route(k).startswith("/") and not L.route(k).startswith("//"), k
+
+
+# ---------------------------------------------------------------- step 2: handover, transfers, damaged, month close, purchasing
+NOW = dt.datetime(2026, 12, 22, 10, 0, 0)
+
+
+def test_fi2_late_handover_and_a_difference_not_booked():
+    late = {"name": "H1", "status": "Pending", "sent_on": NOW - dt.timedelta(hours=30), "amount": 900}
+    young = {"name": "H2", "status": "Pending", "sent_on": NOW - dt.timedelta(hours=3), "amount": 100}
+    diff = {"name": "H3", "status": "Confirmed with Difference", "difference": -50, "difference_status": "Not Booked", "amount": 1000,
+            "sent_on": NOW - dt.timedelta(days=2)}
+    booked = dict(diff, name="H4", difference_status="Booked to Employee")
+    got = {x["identity"]: x for x in (L.handover_problem(r, NOW, 24) for r in (late, young, diff, booked)) if x}
+    assert set(got) == {"late|H1", "diff|H3"}
+    assert got["late|H1"]["severity"] == "High" and got["late|H1"]["hours"] == 30 and got["late|H1"]["amount"] == 900
+    assert got["diff|H3"]["amount"] == 50 and "فرق" in got["diff|H3"]["headline"]
+
+
+def test_st5_transfer_unconfirmed_after_three_days():
+    assert L.days_waiting(dt.date(2026, 12, 19), NOW.date()) == 3
+    assert L.late_after(dt.date(2026, 12, 19), NOW.date(), 3) and not L.late_after(dt.date(2026, 12, 20), NOW.date(), 3)
+    assert not L.late_after(None, NOW.date(), 3)
+
+
+def test_st6_damaged_lots_waiting_by_branch():
+    rows = [{"name": "D1", "branch": "WA", "qty": 2, "value": 100, "recorded_on": NOW - dt.timedelta(days=9)},
+            {"name": "D2", "branch": "WA", "qty": 1, "value": 50, "recorded_on": NOW - dt.timedelta(days=8)},
+            {"name": "D3", "branch": "WA", "qty": 5, "value": 500, "recorded_on": NOW - dt.timedelta(days=2)}]
+    g = L.damaged_groups(rows, NOW, 7)
+    assert len(g) == 1 and g[0]["lots"] == 2 and g[0]["qty"] == 3 and g[0]["value"] == 150 and g[0]["names"] == ["D1", "D2"] and g[0]["days"] == 9
+
+
+def test_fi9_last_month_open_from_day_five():
+    assert L.month_to_close(dt.date(2026, 12, 4)) is None
+    assert L.month_to_close(dt.date(2026, 12, 5)) == (dt.date(2026, 11, 1), dt.date(2026, 11, 30))
+    assert L.month_to_close(dt.date(2027, 1, 20)) == (dt.date(2026, 12, 1), dt.date(2026, 12, 31))
+
+
+def test_pu4_draft_order_waiting_over_two_days():
+    assert L.waiting_over(NOW - dt.timedelta(days=2, minutes=1), NOW, 2) and not L.waiting_over(NOW - dt.timedelta(days=1, hours=23), NOW, 2)
+
+
+def test_t3_step2_cadence_fi9_runs_daily_and_routes():
+    assert "D" in L.CHECKS["FI9"]["when"]          # a monthly run on day 1 could never see day 5: it runs daily and makes a card from day 5
+    for k in ("handover", "transfers_in", "damaged", "month_close", "supplier_alerts", "purchase_orders"):
+        assert L.route(k) and L.route(k).startswith("/") and not L.route(k).startswith("//"), k
