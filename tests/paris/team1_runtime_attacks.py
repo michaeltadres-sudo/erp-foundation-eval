@@ -613,7 +613,10 @@ def _run(undo):
     f20 = MS.build(today)["text"]
     check("t4_level_b_holds_the_f20_preview_as_it_is", lambda: (b2["notice_only"] or f20 in b2["text"], f"{b2.get('reason')} {len(b2['text'])}"))
     a1 = S.compose_morning(today, level=1)
-    check("s11_level_a_has_no_value_line", lambda: ("بقيمة" not in a1["text"] and "(عجز" not in a1["text"], a1.get("reason") or ""))
+    check("t4_fake_data_morning_is_not_the_notice_only", lambda: (not a1["notice_only"] and not b2["notice_only"], f"{a1.get('reason')} {b2.get('reason')}"))
+    import re as _re
+    check("s11_level_a_has_no_value_line", lambda: ("بقيمة" not in a1["text"] and not _re.search(r"(?m)^• جرد ينتظر قرارك: [\d,]+ \(", a1["text"]),
+                                                    a1.get("reason") or ""))
     check("l7_morning_under_1000", lambda: (len(a1["text"]) < 1000 and len(b2["text"]) < 1000, f"{len(a1['text'])} {len(b2['text'])}"))
     check("s6_expired_rows_are_not_pending", lambda: (mkey not in {r.dedup for r in S.pending(datetime.datetime.combine(today, datetime.time(22, 0)))}
                                                      and mkey in {r.dedup for r in S.pending(nine)}, ""))
@@ -633,10 +636,19 @@ def _run(undo):
     u2, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u2-{TAG}", "High", "TEST T4 urgent at night", quantity=1), ctx)
     u3, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u3-{TAG}", "Critical", "TEST T4 critical at night", quantity=1), ctx)
     frappe.db.commit()
+    u5, _x = T.upsert(C.card("ST1", COMPANY, WB, f"t4st-{TAG}", "Medium", "TEST T4 stocktake at night", quantity=1), ctx)
+    frappe.db.commit()
     S.urgent(night)
     frappe.db.commit()
     check("l6_high_at_night_is_held", lambda: (not told(u2) and cint(frappe.db.get_value(DT, u2, "needs_notice")) == 1, str(told(u2))))
+    check("l6_st1_at_night_is_held", lambda: (not told(u5) and cint(frappe.db.get_value(DT, u5, "needs_notice")) == 1, str(told(u5))))
     check("l6_critical_at_night_is_sent", lambda: (bool(told(u3)), ""))
+    fake = f"team-t4-{TAG}@example.invalid"          # review: a test morning row never takes the real owner's key of another day
+    S.morning(datetime.datetime.combine(add_days(today, 1), datetime.time(9, 0)), [], to=fake)
+    frappe.db.commit()
+    check("l6_held_at_night_reaches_the_next_morning", lambda: (L.dedup("morning", add_days(today, 1), fake) in told(u2)
+                                                               and not cint(frappe.db.get_value(DT, u2, "needs_notice")), str(told(u2))))
+    check("l6_st1_held_at_night_reaches_the_next_morning", lambda: (L.dedup("morning", add_days(today, 1), fake) in told(u5), str(told(u5))))
     extra = [T.upsert(C.card("ST4", COMPANY, WB, f"t4c{i}-{TAG}", "High", f"TEST T4 cap {i}", quantity=1), ctx)[0] for i in range(6)]
     frappe.db.commit()
     S.urgent(day15)
@@ -645,11 +657,13 @@ def _run(undo):
     check("l6_cap_of_high_notices_a_day", lambda: (highs <= 5, str(highs)))
     check("l6_past_the_cap_one_merged_message", lambda: (frappe.db.count(MSG, {"dedup": L.dedup("merged", today, me)}) == 1
                                                         and all(told(x) for x in extra), str([bool(told(x)) for x in extra])))
-    tomorrow9 = datetime.datetime.combine(add_days(today, 1), datetime.time(9, 0))
-    S.morning(tomorrow9, [])
+    late = datetime.datetime.combine(today, datetime.time(23, 0))          # the merged message has expired: nothing more is added to it
+    u6, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u6-{TAG}", "High", "TEST T4 after the merged one expired", quantity=1), ctx)
     frappe.db.commit()
-    check("l6_held_at_night_reaches_the_next_morning", lambda: (L.dedup("morning", add_days(today, 1), me) in told(u2)
-                                                               and not cint(frappe.db.get_value(DT, u2, "needs_notice")), str(told(u2))))
+    S.urgent(late)
+    frappe.db.commit()
+    check("t4_past_an_expired_merged_message_the_card_waits_for_the_morning", lambda: (not told(u6) and cint(frappe.db.get_value(DT, u6, "needs_notice")) == 1,
+                                                                                       str(told(u6))))
     frappe.db.set_single_value("PARIS Settings", "team_urgent_on", 0, update_modified=False)
     frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
     u4, _x = T.upsert(C.card("ST4", COMPANY, WB, f"t4u4-{TAG}", "High", "TEST T4 urgent off", quantity=1), ctx)
@@ -734,6 +748,7 @@ def _run(undo):
 
     # ---------------------------------------------------------------- access (A1, A2)
     any_card = frappe.get_all(DT, pluck="name", limit=1)[0]
+    any_msg = frappe.db.get_value("PARIS Team Message", {}, "name")
     others = {"cashier": U["cashier"], "branch_manager": U["mgr_a"], "accountant": U["acc"], "system_manager": U["sysmgr"], "plain": U["plain"],
               "administrator": "Administrator"}
     for who, user in others.items():
@@ -746,6 +761,7 @@ def _run(undo):
             check(f"a2_events_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Card Event", pluck="name"))))
             check(f"a10_messages_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Message", pluck="name"))))
             check(f"a10_message_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count("PARIS Team Message"))))
+            check(f"a10_message_get_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: frappe.client.get("PARIS Team Message", any_msg))))
             check(f"a2_get_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: frappe.client.get(DT, any_card))))
             check(f"a2_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count(DT))))
         check(f"a2_request_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, f"/api/resource/{DT}", {}), "OWNER_ONLY"))

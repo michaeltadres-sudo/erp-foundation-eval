@@ -58,11 +58,12 @@ def test_the_sixth_urgent_is_merged_and_st1_and_critical_stay_outside_the_cap():
     assert not L.counts_in_cap(card("ST1", "High"))
 
 
-def test_urgent_off_holds_everything_but_critical():
+def test_urgent_off_holds_everything_for_the_morning():
+    # review (23 Dec): with urgent off the sweep does not run at all, so Critical waits for the morning message too (written in this piece)
     s = dict(S, team_urgent_on=0)
     assert L.urgent_decision(card("FI1", "High"), s, at(15), 0) == "held"
     assert L.urgent_decision(card("ST1", "High"), s, at(15), 0) == "held"
-    assert L.urgent_decision(card("FI1", "Critical"), s, at(15), 0) == "send"
+    assert L.urgent_decision(card("FI1", "Critical"), s, at(15), 0) == "held"
 
 
 # ---------------------------------------------------------------- L5: ranking for the message
@@ -124,7 +125,8 @@ def test_incomplete_checks_are_named_in_the_message():
 
 
 # ---------------------------------------------------------------- L8, S10: forbidden content, notice-only fallback
-@pytest.mark.parametrize("bad", ["01012345678", "٠١٠١٢٣٤٥٦٧٨", "010 1234 5678", "+20-10-1234-5678", "x@y.com", "شركة الأمل للتجارة"])
+@pytest.mark.parametrize("bad", ["01012345678", "٠١٠١٢٣٤٥٦٧٨", "010 1234 5678", "+20-10-1234-5678", "x@y.com", "شركة الأمل للتجارة",
+                                 "(02) 2345-6789", "010.1234.5678", "٠١٠/١٢٣٤/٥٦٧٨", "+20 (10) 1234 5678", "23456789"])
 def test_forbidden_content_anywhere_sends_the_notice_only_text(bad):
     names = ["شركة الأمل للتجارة"]
     m = L.morning_text(F20, [card("FI1", "High", headline=f"رسالة {bad}")], results(("FI1", "cards")), level=1, names=names)
@@ -198,3 +200,22 @@ def test_expiry():
     assert L.expires_at("merged", at(9), dt.date(2026, 12, 23)) == at(15)
     assert L.expires_at("morning", at(8), dt.date(2026, 12, 23)) == at(22)
     assert L.expired(at(22), at(22)) and not L.expired(at(22), at(21, 59))
+
+
+# ---------------------------------------------------------------- review fixes (23 Dec)
+def test_a_snoozed_or_dismissed_card_still_open_is_not_all_clear():
+    m = L.morning_text(F20, [], results(("FI1", "ok")), level=1, open_count=1)
+    assert L.ALL_CLEAR_AR not in m["text"] and m["state"] != "all_clear"
+
+
+def test_no_line_says_zero_cards():
+    cs = [card("FI1", "High", 9, headline="أ" * 110), card("ST2", "High", 8, headline="ب" * 110)]
+    m = L.morning_text(F20 + "\n" + "\n".join("• " + "د" * 110 for _ in range(7)), cs, results(("FI1", "cards")), level=1)
+    assert "محتاجينك في 0" not in m["text"]
+    if not m["notice_only"] and not m["shown"]:
+        assert f"فيه {m['rest']} حاجات على الشاشة" in m["text"]
+
+
+def test_a_missing_f20_part_is_named_and_is_never_all_clear():
+    m = L.morning_text(None, [], results(("FI1", "ok")), level=1, f20_failed=True)
+    assert L.ALL_CLEAR_AR not in m["text"] and "ملخص الصبح" in m["text"] and m["state"] == "doubt"

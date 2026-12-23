@@ -22,8 +22,10 @@ def test_the_message_doctype_is_server_written_and_owner_read():
 
 
 def test_the_message_doctype_has_the_teams_guards():
-    team = (ROOT / "team.py").read_text(encoding="utf-8")
-    assert '"PARIS Team Message"' in team.split("DOCTYPES =")[0] + team.split("DOCTYPES =")[1].split("\n")[0]
+    t = ast.parse((ROOT / "team.py").read_text(encoding="utf-8"))
+    consts = {n.targets[0].id: n.value for n in t.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
+    names = [e.id for e in consts["DOCTYPES"].elts]
+    assert "MESSAGE" in names and ast.literal_eval(consts["MESSAGE"]) == "PARIS Team Message"
     hooks = (ROOT / "hooks.py").read_text(encoding="utf-8")
     block = hooks[hooks.index("# TEAM-1 (D-139"):]
     assert '"PARIS Team Message"' in block.split("permission_query_conditions[_dt]")[0]
@@ -43,3 +45,11 @@ def test_the_round_writes_the_morning_message_and_the_sweep_the_urgent_ones():
     assert "S.morning(" in f["morning_round"] and "if not force" in f["morning_round"]
     assert "S.urgent(" in f["sweep"]
     assert "S.morning(" not in f["run_now"] and "S.urgent(" not in f["run_now"]
+
+
+def test_a_message_layer_error_never_undoes_the_round_or_the_sweep():
+    t = ast.parse((ROOT / "team.py").read_text(encoding="utf-8"))
+    f = {n.name: n for n in ast.walk(t) if isinstance(n, ast.FunctionDef)}
+    assert "_send_safely" in ast.unparse(f["morning_round"]) and "_send_safely" in ast.unparse(f["sweep"])
+    src = ast.unparse(f["_send_safely"])
+    assert "savepoint" in src and "except Exception" in src and "type(exc).__name__" in src
