@@ -37,6 +37,7 @@ OVERLAP_MIN = 10
 CHECK_BUDGET_S = 60
 RUN_NOW_EVERY_S = 600
 WHAT = "The management team «فريقك»"
+ACTIONS = {"TEAM-VIEW": ("PARIS Branch Manager",), "TEAM-ASSIGN": ()}       # D-097 (design 2.7): the page for staff; the figures need each source
 
 
 # ---------------------------------------------------------------- who reads: the owner alone
@@ -733,10 +734,80 @@ def overview():
             "cards": [_card_out(r) for r in L.rank_cards([dict(r, age=0) for r in rows])][:100]}
 
 
+def _require_viewer():
+    """(mode, branches): "owner" (every card), "blind" (an open shift of his own: no card at all, D-026 / D-035, the daily report's rule) or
+    "staff" with the branches where he holds TEAM-VIEW. Refused: the D-036 company-figure readers (a non-owner System Manager), chain-wide
+    staff (the page shows a branch's cards; a chain is the owner's), and anybody with TEAM-VIEW in none of his branches (logged by the rule)."""
+    from paris_erp import blind
+    from paris_erp import branch as B
+    from paris_erp import permission_rules as PR
+
+    user = frappe.session.user
+    if _owner_view(user):
+        return "owner", None
+    if not user or user == "Guest":
+        _refuse("NOT_ALLOWED", _("{0}: sign in first.").format(WHAT))
+    if blind.owner_only_figures(user):
+        blind._closed(WHAT)
+    if not B.is_restricted(user):
+        _refuse("OWNER_ONLY", _("{0}: the chain's cards are the owner's; a branch's cards are for its manager (D-139).").format(WHAT))
+    if blind.is_blind(user):
+        return "blind", []
+    mine = B.user_branches(user)
+    granted = [b for b in mine if PR.decide(user, "TEAM-VIEW", ACTIONS["TEAM-VIEW"], b) == "Grant"]
+    if not granted:
+        PR.require("TEAM-VIEW", ACTIONS["TEAM-VIEW"], WHAT, branch=mine[0] if mine else None, user=user, code="OWNER_ONLY")
+    return "staff", granted
+
+
+def _staff_cards(user, branches, branch=None, manager=None, state=None):
+    """A staff reader's cards: his branches, the checks staff may read, the source's own permission for that branch (decided now, by the
+    owner's rules), never one about him; the allow-list of fields."""
+    import importlib
+
+    from paris_erp import permission_rules as PR
+
+    if branch:
+        branches = [b for b in branches if b == branch]
+    if not branches:
+        return []
+    f = {"branch": ["in", branches], "is_cost": 0, "check_id": ["in", list(L.STAFF_SOURCE)],
+         "state": state if state in L.STATES else ["in", list(L.OPEN_STATES)]}
+    if manager in L.MANAGER_IDS:
+        f["manager"] = manager
+    rows = frappe.get_all(DT, filters=f, fields=CARD_FIELDS, order_by="last_change desc", limit_page_length=200)
+    people = {}
+    for p in frappe.get_all(PERSON, filters={"parent": ["in", [r.name for r in rows] or [""]], "parenttype": DT}, fields=["parent", "user"],
+                            limit_page_length=0):
+        people.setdefault(p.parent, set()).add(p.user)
+    allowed, out = {}, []
+    for r in rows:
+        if not L.staff_may_see(r, user, branches, people.get(r.name, ())):
+            continue
+        src = L.STAFF_SOURCE[r.check_id]
+        if src:
+            key = (src, r.branch)
+            if key not in allowed:
+                try:
+                    mod = importlib.import_module(f"paris_erp.{src[0]}")
+                    allowed[key] = PR.decide(user, src[1], mod.ACTIONS[src[1]], r.branch) == "Grant"
+                except (ImportError, AttributeError, KeyError):
+                    allowed[key] = False          # the source is not installed: its cards are not his
+            if not allowed[key]:
+                continue
+        out.append(L.staff_card(r))
+    return out
+
+
 @frappe.whitelist(methods=["GET"])
 def my_cards(branch=None, manager=None, state=None):
-    """The cards for the caller. T1: the owner's alone (the staff view, by branch and the source's own permission, comes with piece T6)."""
-    _require_reader()
+    """The cards for the caller: the owner every card; a TEAM-VIEW holder his branches' cards he may read (design 2.7); nobody during his own
+    open shift. A GET changes nothing."""
+    mode, branches = _require_viewer()
+    if mode == "blind":
+        return {"cards": [], "blind": True, "note": L.BLIND_NOTE_AR}
+    if mode == "staff":
+        return {"cards": _staff_cards(frappe.session.user, branches, cstr(branch)[:140] if branch else None, manager, state), "staff": True}
     f = {}
     if state in L.STATES:
         f["state"] = state

@@ -1085,3 +1085,53 @@ def catch_up_due(when, day, last_good):
 def without_learning(results):
     """The results that speak for the day: a learning check's (T7) never decides «كله تمام» nor goes on the «ما قدرتش أراجع» line."""
     return [r for r in results or () if r.get("check_id") not in LEARNING]
+
+
+# ================================================================ T6 step 3: the staff view (design 2.7)
+DAILY = ("daily_report", "RPT-DAILY-VIEW")
+# the source action a staff reader must also hold for the card's branch (design 2.4 "Needs"); None = no source screen of its own (P cards stay
+# hidden from the person they are about). Owner-only and learning checks are absent: never shown to staff.
+STAFF_SOURCE = {
+    "EX2": None, "SA1": DAILY, "SA2": DAILY, "SA3": ("sales_team", "SALES-REPORT"),
+    "ST1": ("stocktake", "STK-REVIEW"), "ST2": ("dead_stock", "DSA-VIEW"), "ST3": ("transfer_suggest", "TRS-VIEW"), "ST4": None, "ST5": None,
+    "ST6": ("damaged", "DMG-VIEW"), "FI1": DAILY, "FI2": ("cash_handover", "HO-VIEW"), "FI3": ("cheques", "CHQ-VIEW"), "FI4": ("overdue", "OVD-VIEW"),
+    "FI6": ("obligations", "OBL-VIEW"), "FI8": ("expenses", "EXP-REPORT"), "PU1": ("auto_po", "APO-VIEW"), "PU3": ("supplier_watch", "SUP-ALERT-VIEW"),
+    "PU4": ("auto_po", "APO-VIEW"), "HR1": ("attendance", "ATT-REPORT"), "HR2": ("sales_team", "SALES-REPORT"), "HR3": ("advances", "ADV-VIEW"),
+    "CU1": ("deposits", "DEP-VIEW"), "MK2": ("online_orders", "OO-COD-VIEW"), "RI1": ("anomaly", "ANM-VIEW"), "RI3": DAILY, "RI4": None,
+}
+STAFF_FIELDS = ("name", "check_id", "manager", "branch", "severity", "headline", "state", "quantity", "unit", "last_seen", "last_change")
+BLIND_NOTE_AR = "افتحها بعد قفل الوردية"
+
+
+def staff_may_see(card, user, branches, people=()):
+    """Fixed for every reader but the owner, whatever a rule says: a card of one of his branches, of a check staff may read, whose existence does
+    not reveal cost, and not about him."""
+    cid = card.get("check_id")
+    if cid not in STAFF_SOURCE or CHECKS.get(cid, {}).get("owner_only") or CHECKS.get(cid, {}).get("learning"):
+        return False
+    if not card.get("branch") or card["branch"] not in set(branches or ()):
+        return False
+    if int(card.get("is_cost") or 0):
+        return False
+    return user not in set(people or ())
+
+
+def staff_card(row):
+    """The allow-list a staff reader gets: no amount, no people, no cost figure; the route as its fixed path."""
+    import json as _json
+
+    out = {k: row.get(k) for k in STAFF_FIELDS}
+    try:
+        figs = _json.loads(row.get("figures") or "[]")
+    except ValueError:
+        figs = []
+    out["figures"] = [{"label": f.get("label"), "value": f.get("value")} for f in figs if isinstance(f, dict) and not f.get("cost")]
+    try:
+        ev = _json.loads(row.get("evidence") or "[]")
+    except ValueError:
+        ev = []
+    out["evidence"] = [{"doctype": e.get("doctype"), "name": e.get("name")} for e in ev if isinstance(e, dict)]
+    out["route"] = route(row.get("route"))
+    out["label"] = CHECKS.get(row.get("check_id"), {}).get("label")
+    out["manager_label"] = dict(MANAGERS).get(row.get("manager"))
+    return out

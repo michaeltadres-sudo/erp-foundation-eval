@@ -22,6 +22,9 @@ REVIEWED_GATES = {
     "paris_erp/paris_erp/labels.py:print_labels": "collect() -> _load(): same gate",
     "paris_erp/paris_erp/labels.py:labels_fragment": "collect() -> _load(): same gate",
     "paris_erp/paris_erp/discounts.py:backoffice_caps": "answers only the signed-in user's own caps and decision (no other person's data); Guest cannot call it",
+    # TEAM-1 T6 step 3 (23 Dec 2026): the staff view; reviewed with the piece
+    "paris_erp/paris_erp/team.py:my_cards": "_require_viewer(): owner, else D-036 closed, chain-wide refused, blind count, TEAM-VIEW per branch (PR.require "
+                                            "refuses when none); each card then needs its source's D-097 action for its branch (_staff_cards)",
 }
 
 
