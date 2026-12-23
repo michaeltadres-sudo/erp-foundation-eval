@@ -133,7 +133,7 @@
 
 ### القرارات اللي محتاجها منك
 
-القرار الأول والتاني اتاخدوا. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
+القرارات من 1 لـ 3 اتاخدت. الباقي، لحد ما تقرر، هيفضل على الاختيار الأحوط، والبناء مش متعطل على أي واحد فيهم.
 
 **1. الرسائل تتبعت من أنهي رقم؟ (قررت: إشعار البرنامج دلوقتي، والواتساب من رقم جديد لما يتوفر)**
 
@@ -152,7 +152,7 @@
 - الميزة: تفهم من الرسالة من غير ما تفتح حاجة.
 - العيب: شركة الإرسال تقدر تشوف أرقام زي مبيعات اليوم والعجز. لو ده مضايقك، اختار (ج).
 
-**3. يبعتولك كام مرة؟**
+**3. يبعتولك كام مرة؟ (قررت 23 ديسمبر: (أ) رسالة الصبح والعاجل في ساعته)**
 - (أ) رسالة الساعة 8 الصبح، والعاجل بس في ساعته، وبحد أقصى 5 عاجل في اليوم. ومن نص الليل لحد 8 الصبح ما يوصلش غير العاجل جداً. وفرق الجرد اللي يحصل بالليل يوصلك مع الصبح.
 - (ب) زي (أ) ومعاها رسالة تانية بعد قفل الفروع.
 - (ج) كل كارت لوحده أول ما يطلع.
@@ -440,7 +440,8 @@ Until then the adapter runs against the mock only, in every environment, and pus
 |---|---|---|
 | the new number (decision 1 taken 23 Dec: a separate number, as D-140 recorded, when he has one) | gate G-LINE | push only, once the trial copy is up; adapter on the mock |
 | text level (decision 2 taken 23 Dec 2026 11:05 Cairo: (a) the problem and its size, no customer names, cost or profit = the built default `team_text_level`; a pick, not a yes to send anything) | settings | (a) |
-| times, recipients, limits (3 to 5) | settings | 08:00 + urgent, owner alone, D1 limits |
+| times (decision 3 taken 23 Dec 2026 11:07 Cairo: (a) the 08:00 message + urgent ones when they happen, at most 5 a day, only Critical between midnight and 08:00, stocktake differences outside the cap = the built default; a pick, not a yes to send anything) | settings | (a) |
+| recipients, limits (4 to 5) | settings | owner alone, D1 limits |
 | assistant choice 1 (how it works) and 2 (who asks in words) | «اسأل المدير ده» button | button not built |
 | assistant choices 3, 4, 6 (cost, names, staff data to the model) | wording layer | off; strictest |
 | assistant choice 5 (memory) and 7 (daily cap) | wording layer | none; shared cap |
