@@ -125,7 +125,8 @@ default); if an update fails and the code is put back, the site stays on the hol
 reboot before its first step reopens the old, still locked copy. Not tested: Ubuntu's own Caddy package (the tests used Caddy 2.8.4).
 
 ## The easy way for his first password: a one-time page on the phone (23 Dec; his yes on a call to opening it once it passes)
-1. The server thread runs on the server:  sudo paris-first-password-open   (prints the link https://<HOST>/first-password; refused until
+1. The server thread runs on the server:  sudo paris-first-password-open   (prints the link https://<HOST>/first-password/<random part>,
+   a new one each time it is run; refused until
    the copy is built, locked and open, and once the password was set through it).
 2. He opens the link in Safari. It shows a 6-digit number in Arabic; he tells Claude the number (the number is not a secret).
 3. The server thread runs:  paris-first-password-confirm <the number>   (answers CONFIRMED). Only the browser that shows that number gets
@@ -137,3 +138,13 @@ access log (Caddy writes none; the service logs events only). The page service l
 only while /var/lib/paris-trial/first-password-open exists. Tested: tests/paris/test_trial_first_password.py and the Caddy route test in
 test_trial_holding_page.py; owner-lab runs it end to end on a real site and checks the home-screen manifest, icons and Apple tags of
 /paris-home (adding it to the home screen on a real iPhone is his to try: Safari, Share, Add to Home Screen, on /paris-home).
+
+### Review of e998d6b (independent, 23 Dec): no High; fixed in the next commit
+M1 anyone could fill the session slots (the path was public): each opening now has its own random link, and nobody may start a session
+once one is confirmed (if the page says to wait, `sudo paris-first-password-open` again gives a new link and ends the old one); M2 the
+cookie is SameSite=Lax, so a tap on the link from the Claude app keeps the same number; M3 the page runs as its own user (paris-fp) with
+no Docker access, reaching the password tool only through one sudo rule (/etc/sudoers.d/paris-fp: set_owner_password.sh as ubuntu, the
+password on standard input); its open file and done mark are in /var/lib/paris-trial/fp, the confirm channel in /var/lib/paris-trial/
+fp-confirm (setgid, group ubuntu). L: a double tap saves once; utf-8 and no traceback around the password tool; the page closes even if its
+done mark cannot be written; the confirm command refuses sudo; a visible-but-offscreen username field for iCloud Keychain. Not tested: the
+sudo rule and the systemd unit themselves (no systemd here; the lab runs the same service without them), a real iPhone.

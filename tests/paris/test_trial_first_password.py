@@ -34,7 +34,9 @@ class World:
         self.state = self.t / "lab_state"
         self.state.mkdir()
         self.flag = self.t / "first-password-open"
-        self.flag.write_text("")
+        self.tok = "Tok_" + os.urandom(12).hex()
+        self.flag.write_text(self.tok + "\n")
+        self.path = "/first-password/" + self.tok
         if open_age:
             old = time.time() - open_age
             os.utime(self.flag, (old, old))
@@ -44,8 +46,8 @@ class World:
         fake.write_text(f'#!/bin/bash\necho "$0 $*" >> {self.argv}\nIFS= read -r p; printf "%s" "$p" > {self.got}\necho "DONE: the owner password was changed (lab.owner)"\n')
         fake.chmod(0o755)
         self.port = _port()
-        env = dict(os.environ, FP_PORT=str(self.port), FP_STATE=str(self.state), FP_OPEN_FLAG=str(self.flag), FP_SET_CMD=str(fake),
-                   FP_INSECURE_COOKIE="1", FP_REPO=str(self.t))
+        env = dict(os.environ, FP_PORT=str(self.port), FP_STATE=str(self.state), FP_OPEN_FLAG=str(self.flag), FP_SET_CMD=f"/bin/bash {fake}",
+                   FP_INSECURE_COOKIE="1", FP_REPO=str(self.t), FP_DONE_MARK=str(self.state / "owner_password_set"))
         self.log = open(self.t / "service.log", "w")
         self.p = subprocess.Popen(["python3", "-I", str(SVC)], env=env, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
@@ -57,7 +59,8 @@ class World:
                     break
                 time.sleep(0.1)
 
-    def req(self, method, cookie=None, body=None, path="/first-password"):
+    def req(self, method, cookie=None, body=None, path=None):
+        path = path or self.path
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {}
         if cookie:
@@ -101,7 +104,7 @@ def w():
 
 def test_the_number_alone_opens_nothing_and_only_the_confirmed_session_gets_the_form(w):
     code, a, na, r = w.new()
-    assert code == 200 and a and na and "HttpOnly" in r.getheader("Set-Cookie") and "SameSite=Strict" in r.getheader("Set-Cookie")
+    assert code == 200 and a and na and "HttpOnly" in r.getheader("Set-Cookie") and "SameSite=Lax" in r.getheader("Set-Cookie")
     assert 'dir="rtl"' in w.req("GET", a)[1] and 'name="p1"' not in w.req("GET", a)[1]
     code, b, nb, _r = w.new()
     assert nb != na                                                    # numbers are unique among live sessions
@@ -110,11 +113,11 @@ def test_the_number_alone_opens_nothing_and_only_the_confirmed_session_gets_the_
     assert "CONFIRMED" in w.confirm(na).stdout.split(":")[0]
     code, text, _c, _r = w.req("GET", a)
     assert 'name="p1"' in text and 'autocomplete="new-password"' in text
-    # the other browser (b) does not get the form; its session ended; a browser with no cookie gets a new number, no form
+    # the other browser (b) does not get the form (its session ended), and while one session is confirmed nobody gets a new one
     code, text, c2, _r = w.req("GET", b)
-    assert 'name="p1"' not in text and c2 and c2 != b
+    assert 'name="p1"' not in text and code == 429 and c2 is None
     code, text, c3, _r = w.req("GET")
-    assert 'name="p1"' not in text and na not in text.replace(" ", "")
+    assert 'name="p1"' not in text and code == 429 and na not in text.replace(" ", "")
 
 
 def test_the_password_goes_on_stdin_only_and_one_success_closes_it(w):
@@ -145,7 +148,8 @@ def test_limits_and_closed_states(w):
     got = [w.new() for _ in range(3)]
     assert all(c == 200 for c, *_ in got)
     assert w.new()[0] == 429                                           # three live sessions at most
-    assert w.req("GET", path="/first-password/other")[0] == 404
+    assert w.req("GET", path="/first-password/other")[0] == 404       # the secret path only (review M1)
+    assert w.req("GET", path="/first-password")[0] == 404
     assert w.req("GET", path="/login")[0] == 404
 
 
@@ -165,14 +169,33 @@ def test_already_set_stays_closed():
     t = pathlib.Path(tempfile.mkdtemp())
     (t / "lab_state").mkdir()
     (t / "lab_state/owner_password_set").write_text("")
-    (t / "flag").write_text("")
-    env = dict(os.environ, FP_PORT=str(_port()), FP_STATE=str(t / "lab_state"), FP_OPEN_FLAG=str(t / "flag"), FP_SET_CMD="/bin/false")
+    (t / "flag").write_text("Tok_" + "a" * 24)
+    env = dict(os.environ, FP_PORT=str(_port()), FP_STATE=str(t / "lab_state"), FP_OPEN_FLAG=str(t / "flag"), FP_SET_CMD="/bin/false",
+               FP_DONE_MARK=str(t / "lab_state/owner_password_set"))
     p = subprocess.run(["python3", "-I", str(SVC)], env=env, capture_output=True, text=True, timeout=20)
     assert p.returncode == 0 and "not open" in p.stdout
 
 
 def test_open_command_refuses_before_the_copy_is_locked_and_after_it_was_set():
     s = (ROOT / "deploy/trial/first_password/fp_open.sh").read_text()
-    assert "owner_locked" in s and "owner_password_set" in s and "/var/lib/paris-trial/open" in s
+    assert "owner_locked" in s and "password-set" in s and "/var/lib/paris-trial/open" in s and "token_urlsafe" in s
     caddy = (ROOT / "deploy/trial/Caddyfile.tmpl").read_text()
     assert caddy.index("@first_password") < caddy.index("@open file") and "try_files first-password-open" in caddy
+
+
+def test_no_new_session_once_one_is_confirmed_and_a_double_tap_saves_once(w):
+    code, a, na, _r = w.new()
+    w.confirm(na)
+    assert w.new()[0] == 429                                           # a confirmed session: nobody else may start
+    text = w.req("GET", a)[1]
+    import threading
+    res = []
+    th = [threading.Thread(target=lambda: res.append(w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})[0])) for _ in range(2)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    assert sorted(res)[0] == 200 and w.argv.read_text().count("\n") == 1   # the tool ran once
+
+
+def test_the_cookie_is_lax_so_a_tap_from_the_claude_app_keeps_it(w):
+    code, a, na, r = w.new()
+    assert "SameSite=Lax" in r.getheader("Set-Cookie")

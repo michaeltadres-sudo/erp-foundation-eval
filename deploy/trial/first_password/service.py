@@ -15,6 +15,7 @@ import html
 import http.server
 import os
 import secrets
+import shlex
 import subprocess
 import sys
 import threading
@@ -24,12 +25,14 @@ import urllib.parse
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("FP_PORT", "8091"))
 REPO = os.environ.get("FP_REPO", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-STATE = os.environ.get("FP_STATE", os.path.join(REPO, "lab_state"))
-OPEN_FLAG = os.environ.get("FP_OPEN_FLAG", "/var/lib/paris-trial/first-password-open")
-SET_CMD = os.environ.get("FP_SET_CMD", os.path.join(REPO, "deploy/trial/set_owner_password.sh"))
-CONFIRM = os.path.join(STATE, "fp_confirm")
-CONFIRM_RESULT = os.path.join(STATE, "fp_confirm_result")
-DONE_MARK = os.path.join(STATE, "owner_password_set")
+# On the server the service runs as its own user (paris-fp), with no Docker access; the password tool is reached through one sudo rule
+# (paris-fp may run set_owner_password.sh as ubuntu, nothing else, the password on standard input). Review of e998d6b M3.
+STATE = os.environ.get("FP_STATE", "/var/lib/paris-trial/fp-confirm")          # the confirm channel (group ubuntu, setgid)
+OPEN_FLAG = os.environ.get("FP_OPEN_FLAG", "/var/lib/paris-trial/fp/first-password-open")   # holds this opening's secret path part
+DONE_MARK = os.environ.get("FP_DONE_MARK", "/var/lib/paris-trial/fp/password-set")
+SET_CMD = shlex.split(os.environ.get("FP_SET_CMD", "sudo -n -u ubuntu /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh"))
+CONFIRM = os.path.join(STATE, "confirm")
+CONFIRM_RESULT = os.path.join(STATE, "result")
 SECURE = os.environ.get("FP_INSECURE_COOKIE") != "1"
 MAX_LIVE, MAX_PER_HOUR, SESSION_S, OPEN_S = 3, 10, 30 * 60, 24 * 3600
 
@@ -43,9 +46,20 @@ def log(event):
     print(f"[first-password {time.strftime('%H:%M:%S')}] {event}", flush=True)       # events only, never a number, cookie or password
 
 
+def page_path():
+    """The page's path for this opening: /first-password/<random part written by fp_open into the open file> (review M1: the path is
+    not guessable from the public repository, so nobody can fill the session slots without the link)."""
+    try:
+        with open(OPEN_FLAG) as f:
+            tok = f.read().strip()
+    except OSError:
+        return None
+    return f"/first-password/{tok}" if len(tok) >= 20 and tok.replace("-", "").replace("_", "").isalnum() else None
+
+
 def is_open():
     try:
-        return (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(DONE_MARK)
+        return (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(DONE_MARK) and page_path() is not None
     except OSError:
         return False
 
@@ -71,17 +85,18 @@ def new_session():
     now = time.time()
     with LOCK:
         _prune(now)
-        if len(SESSIONS) >= MAX_LIVE or len(MADE) >= MAX_PER_HOUR:
-            return None
+        if len(SESSIONS) >= MAX_LIVE or len(MADE) >= MAX_PER_HOUR or any(s["confirmed"] for s in SESSIONS.values()):
+            return None, None
         used = {s["number"] for s in SESSIONS.values()}
         number = None
         while number is None or number in used:
             number = f"{secrets.randbelow(10**6):06d}"
         key = secrets.token_urlsafe(32)
-        SESSIONS[key] = {"number": number, "csrf": secrets.token_urlsafe(24), "made": now, "confirmed": False}
+        sess = {"number": number, "csrf": secrets.token_urlsafe(24), "made": now, "confirmed": False, "busy": False}
+        SESSIONS[key] = sess
         MADE.append(now)
     log("session made")
-    return key
+    return key, sess
 
 
 def session_of(cookie_header):
@@ -157,7 +172,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         if cookie:
-            self.send_header("Set-Cookie", f"fp_sid={cookie}; Path=/first-password; Max-Age={SESSION_S}; HttpOnly; SameSite=Strict" + ("; Secure" if SECURE else ""))
+            self.send_header("Set-Cookie", f"fp_sid={cookie}; Path=/first-password; Max-Age={SESSION_S}; HttpOnly; SameSite=Lax" + ("; Secure" if SECURE else ""))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -167,14 +182,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path.rstrip("/")
-        if path != "/first-password" or not is_open():
+        if not is_open() or path != page_path():
             return self.closed()
         key, s = session_of(self.headers.get("Cookie"))
         if s is None:
-            key = new_session()
+            key, s = new_session()
             if key is None:
-                return self.send(429, page("<h1>استنى شوية</h1><p>في محاولات كتير دلوقتي. جرّب تاني بعد شوية.</p>"))
-            s = SESSIONS[key]
+                return self.send(429, page("<h1>استنى شوية</h1><p>في محاولات كتير دلوقتي. قول لـ Claude يفتحلك لينك جديد.</p>"))
             return self.send(200, self.waiting(s), cookie=key)
         if not s["confirmed"]:
             return self.send(200, self.waiting(s))
@@ -188,11 +202,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     '<p class="muted">الرقم لوحده مش بيفتح حاجة لحد غيرك. ماتقولش الباسورد نفسه لحد.</p>', refresh=True)
 
     @staticmethod
-    def form(s, error=""):
+    def form(s, error=""):   # posts to the same (secret) path
         err = f'<p class="bad">{html.escape(error)}</p>' if error else ""
         return page("<h1>اختار باسورد جديد</h1><p>12 حرف أو أكتر. هيبقى باسورد صاحب البرنامج في النسخة التجريبية.</p>" + err +
-                    '<form method="post" action="/first-password" autocomplete="on">'
-                    '<input type="hidden" name="username" value="lab.owner@test.example" autocomplete="username">'
+                    '<form method="post" autocomplete="on">'
+                    '<input type="text" name="username" value="lab.owner@test.example" autocomplete="username" readonly '
+                    'style="position:absolute;left:-9999px" tabindex="-1" aria-hidden="true">'
                     f'<input type="hidden" name="csrf" value="{html.escape(s["csrf"])}">'
                     '<label>الباسورد<input type="password" name="p1" minlength="12" maxlength="128" required autocomplete="new-password"></label>'
                     '<label>الباسورد تاني<input type="password" name="p2" minlength="12" maxlength="128" required autocomplete="new-password"></label>'
@@ -201,7 +216,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path.rstrip("/")
-        if path != "/first-password" or not is_open():
+        if not is_open() or path != page_path():
             return self.closed()
         key, s = session_of(self.headers.get("Cookie"))
         if s is None or not s["confirmed"]:
@@ -224,35 +239,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, self.form(s, "لازم 12 حرف أو أكتر."))
         if "\n" in p1 or "\r" in p1:
             return self.send(200, self.form(s, "الباسورد فيه حرف مش مسموح."))
+        with LOCK:
+            if s["busy"]:
+                return self.send(409, page("<h1>لحظة</h1><p>الباسورد بيتحفظ دلوقتي.</p>"))
+            s["busy"] = True
+        ok = False
         try:
-            p = subprocess.run(["bash", SET_CMD], input=p1 + "\n", capture_output=True, text=True, timeout=180)
+            p = subprocess.run(SET_CMD, input=p1 + "\n", capture_output=True, text=True, encoding="utf-8", timeout=180)
             out = (p.stdout or "").strip().splitlines()[-1:] or [""]
             ok = p.returncode == 0 and out[0].startswith("DONE")
-        except (OSError, subprocess.TimeoutExpired):
+        except Exception:  # noqa: BLE001  (never a traceback: it could hold the password)
             ok = False
-        p1 = p2 = None
+        finally:
+            p1 = p2 = None
+            s["busy"] = False
         if not ok:
             log("set: failed")
             return self.send(200, self.form(s, "الباسورد ما اتغيرش، حصلت مشكلة في البرنامج. جرّب تاني بعد دقيقة."))
-        open(DONE_MARK, "a").close()
+        try:
+            open(DONE_MARK, "a").close()
+        except OSError:
+            pass
         log("set: done")
         self.send(200, page("<h1>تمام، الباسورد اتغيّر</h1><p>ادخل البرنامج دلوقتي بالباسورد الجديد:</p>"
                             '<p><a href="/login" style="font-size:20px">افتح صفحة الدخول</a></p>'
                             '<p class="muted">الصفحة دي اتقفلت ومش هتفتح تاني.</p>'))
-        threading.Thread(target=close_for_good, args=("password set",), daemon=True).start()
+        threading.Thread(target=close_for_good, args=("password set",), daemon=True).start()     # closes even if the mark could not be written
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):     # never a traceback (it could hold a request's fields)
+        log("request error")
 
 
 def main():
     if not is_open():
         log("not open: nothing to do")
         return 0
+    os.umask(0o027)
     os.makedirs(STATE, exist_ok=True)
     for f in (CONFIRM, CONFIRM_RESULT):
         try:
             os.remove(f)
         except OSError:
             pass
-    srv = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = Server((HOST, PORT), Handler)
     threading.Thread(target=confirm_watch, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log("listening on 127.0.0.1")

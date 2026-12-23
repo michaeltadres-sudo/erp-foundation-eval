@@ -50,7 +50,7 @@ def world():
     front = _port()
     conf = (ROOT / "deploy/trial/Caddyfile.tmpl").read_text()
     conf = conf.replace("__TRIAL_HOSTNAME__ {", "{\n\tadmin off\n\tauto_https off\n}\nhttp://127.0.0.1:%d {" % front)
-    conf = conf.replace("root /var/lib/paris-trial", f"root {flagdir}").replace("127.0.0.1:8080", f"127.0.0.1:{back}")
+    conf = conf.replace("root /var/lib/paris-trial/fp", f"root {flagdir}/fp").replace("root /var/lib/paris-trial", f"root {flagdir}").replace("127.0.0.1:8080", f"127.0.0.1:{back}")
     (t / "Caddyfile").write_text(conf)
     caddy = subprocess.Popen([CADDY, "run", "--config", str(t / "Caddyfile"), "--adapter", "caddyfile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(50):
@@ -195,7 +195,8 @@ def test_the_first_password_route_follows_its_own_file():
         threading.Thread(target=s.serve_forever, daemon=True).start()
     conf = (ROOT / "deploy/trial/Caddyfile.tmpl").read_text()
     conf = conf.replace("__TRIAL_HOSTNAME__ {", "{\n\tadmin off\n\tauto_https off\n}\nhttp://127.0.0.1:%d {" % front)
-    conf = conf.replace("root /var/lib/paris-trial", f"root {flagdir}").replace("127.0.0.1:8080", f"127.0.0.1:{back}").replace("127.0.0.1:8091", f"127.0.0.1:{page_port}")
+    conf = conf.replace("root /var/lib/paris-trial/fp", f"root {flagdir}").replace("root /var/lib/paris-trial", f"root {flagdir}")
+    conf = conf.replace("127.0.0.1:8080", f"127.0.0.1:{back}").replace("127.0.0.1:8091", f"127.0.0.1:{page_port}")
     (t / "Caddyfile").write_text(conf)
     c = subprocess.Popen([CADDY, "run", "--config", str(t / "Caddyfile"), "--adapter", "caddyfile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

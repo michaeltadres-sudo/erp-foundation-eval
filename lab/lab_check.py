@@ -254,12 +254,14 @@ def live_sale():
     import urllib.parse as _up
     fpd = _tempfile.mkdtemp()
     os.makedirs(f"{fpd}/state")
-    open(f"{fpd}/open", "w").close()
+    ftok = uuid.uuid4().hex + "Ab"
+    open(f"{fpd}/open", "w").write(ftok + "\n")
     _s = _socket.socket(); _s.bind(("127.0.0.1", 0)); fport = _s.getsockname()[1]; _s.close()
     fenv = dict(os.environ, FP_PORT=str(fport), FP_STATE=f"{fpd}/state", FP_OPEN_FLAG=f"{fpd}/open", FP_INSECURE_COOKIE="1",
-                FP_SET_CMD=os.path.abspath("deploy/trial/set_owner_password.sh"))
+                FP_SET_CMD="/bin/bash " + os.path.abspath("deploy/trial/set_owner_password.sh"), FP_DONE_MARK=f"{fpd}/state/password-set")
     svc = subprocess.Popen(["python3", "-I", "deploy/trial/first_password/service.py"], env=fenv, stdout=open(f"{fpd}/svc.log", "w"), stderr=subprocess.STDOUT)
     pw3 = "Lab3-" + uuid.uuid4().hex[:14] + "-Own5!"
+    pw2_next = pw2
     try:
         for _i in range(50):
             try:
@@ -268,22 +270,24 @@ def live_sale():
             except OSError:
                 _time.sleep(0.1)
         fs = requests.Session()
-        r = fs.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        r = fs.get(f"http://127.0.0.1:{fport}/first-password/{ftok}", timeout=30)
         m = _re.search(r'class="num">(\d{3}) (\d{3})<', r.text)
         number = (m.group(1) + m.group(2)) if m else ""
         check("first_password_page_shows_a_number_in_arabic", r.status_code == 200 and bool(number) and 'dir="rtl"' in r.text, "200, a number, rtl", r.status_code)
-        r_other = requests.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        r_other = requests.get(f"http://127.0.0.1:{fport}/first-password/{ftok}", timeout=30)
         check("first_password_number_alone_opens_nothing", 'name="p1"' not in r_other.text, "no form for another browser", r_other.status_code)
         cp = subprocess.run(["bash", "deploy/trial/first_password/fp_confirm.sh", number], env=dict(os.environ, FP_STATE=f"{fpd}/state"),
                             capture_output=True, text=True, timeout=60)
         check("first_password_confirm_names_the_number", cp.returncode == 0 and cp.stdout.startswith("CONFIRMED"), "CONFIRMED", cp.stdout[-120:])
-        r = fs.get(f"http://127.0.0.1:{fport}/first-password", timeout=30)
+        r = fs.get(f"http://127.0.0.1:{fport}/first-password/{ftok}", timeout=30)
         csrf = (_re.search(r'name="csrf" value="([^"]+)"', r.text) or [None, ""])[1]
-        r = fs.post(f"http://127.0.0.1:{fport}/first-password", data=_up.urlencode({"csrf": csrf, "p1": pw3, "p2": pw3}),
+        r = fs.post(f"http://127.0.0.1:{fport}/first-password/{ftok}", data=_up.urlencode({"csrf": csrf, "p1": pw3, "p2": pw3}),
                     headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=240)
         check("first_password_saved", r.status_code == 200 and "اتغيّر" in r.text, "200 and done", r.status_code)
         r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw3}, timeout=60)
         check("owner_logs_in_with_the_password_from_the_page", r.status_code == 200, 200, r.status_code)
+        if r.status_code == 200:
+            pw2_next = pw3
         r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
         check("the_password_before_the_page_no_longer_works", r.status_code == 401, 401, r.status_code)
         _time.sleep(2)
@@ -294,7 +298,7 @@ def live_sale():
     finally:
         if svc.poll() is None:
             svc.terminate()
-    pw2 = pw3
+    pw2 = pw2_next
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
     rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
     man = rm.json() if rm.ok else {}

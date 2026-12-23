@@ -23,7 +23,7 @@ unset LAB_OWNER_PW GEMINI_API_KEY TRIAL_SECRETS_STDIN   # no password or key com
 
 OPEN=${PARIS_OPEN_FLAG:-/var/lib/paris-trial/open}   # (another path only for the tests; Caddy reads the fixed one)
 # Caddy serves the program only while this file exists (Caddyfile.tmpl); a holding page otherwise
-if [ "$MODE" = --rebuild ] || [ ! -f lab_state/owner_locked ]; then rm -f "$OPEN" "$(dirname "$OPEN")/first-password-open"; fi
+if [ "$MODE" = --rebuild ] || [ ! -f lab_state/owner_locked ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open"; fi
 [ -f "$OPEN" ] && [ ! -f lab_state/owner_locked ] && { say "STOP: the program could not be closed to the internet ($OPEN)"; exit 1; }
 
 ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
