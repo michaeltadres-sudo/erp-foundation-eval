@@ -12,7 +12,8 @@
    "ci": [],
    "id": "TRIAL-HOST",
    "branch": "paris-lab-trialhost",
-   "task": "D-135: permanent phone trial copy on Oracle Always Free with Michael live. Follow docs/briefs/TRIAL_HOST.md exactly. Michael-interactive: do Part A only when he is present in chat. 21 Dec 02:08 Michael: no opening date; he wants to SEE the complete program. Every finished feature must reach this trial copy automatically."
+   "task": "D-135: permanent phone trial copy on Oracle Always Free with Michael live. Follow docs/briefs/TRIAL_HOST.md exactly. Michael-interactive: do Part A only when he is present in chat. 21 Dec 02:08 Michael: no opening date; he wants to SEE the complete program. Every finished feature must reach this trial copy automatically.",
+   "note": "D-141 (23 Dec): priority 1 of 5; no step waits for Fable"
   },
   {
    "id": "UPG-1664",
@@ -24,7 +25,8 @@
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
-   "task": "Michael 18 Dec: use the latest ERPNext before real work. Move the test stack from ERPNext v16.60.0 / Frappe v16.60.2 to the latest v16 tags (as of 18 Dec: ERPNext v16.64.0, Frappe v16.67.0; re-check tags with git ls-remote first) on a sub-branch of paris-integ: every workflow/image/pin, then run paris-features, paris-erp, paris-pos-api and the full regression. The FDEL-FIX pinned File.on_trash check must tell whether Frappe changed it: if it did, re-verify the fix and update the pin with proof. List every failure caused by the upgrade, fix in paris_erp only (no core edits, D-072), and write docs/reviews/UPG_v16_64.md (what changed upstream that touches PARIS: permissions, POS, File, scheduler, mobile UI). Do not merge; Claude reviews."
+   "task": "Michael 18 Dec: use the latest ERPNext before real work. Move the test stack from ERPNext v16.60.0 / Frappe v16.60.2 to the latest v16 tags (as of 18 Dec: ERPNext v16.64.0, Frappe v16.67.0; re-check tags with git ls-remote first) on a sub-branch of paris-integ: every workflow/image/pin, then run paris-features, paris-erp, paris-pos-api and the full regression. The FDEL-FIX pinned File.on_trash check must tell whether Frappe changed it: if it did, re-verify the fix and update the pin with proof. List every failure caused by the upgrade, fix in paris_erp only (no core edits, D-072), and write docs/reviews/UPG_v16_64.md (what changed upstream that touches PARIS: permissions, POS, File, scheduler, mobile UI). Do not merge; Claude reviews.",
+   "note": "D-141 (23 Dec): priority 2 of 5; no step waits for Fable"
   },
   {
    "base": "paris-integ",
@@ -43,6 +45,32 @@
    "priority": "first",
    "task": "Branch 1 pilot readiness gate (owner Michael, 20 Dec 2026). Inputs: docs/briefs/GEMINI_review3_reply.md (external review) and docs/briefs/PILOT_GATE_external_review.md (second reviewer's work order). Treat both as review findings, not owner decisions. D-128 feature freeze: no new features. Order: (1) verified gap assessment per finding (confirmed/partial/not confirmed, code+doc location, existing and missing tests, impact, fix or temporary rule, blocks Branch 1 or not) — already confirmed by lead review: F12 expense posts to the branch POS cash account with no shift link (expenses.py), F23 make_draft_transfer requires both warehouses to be POS branches (stock_transfer.py ~L90-106); online exchange uses the paid net_rate (exchange_logic.py L64), offline basis unverified. (2) Tests first: write the failing test proving each defect, then fix, on fake data, for F12, F21 cash-out cap, F10 uncleared cheque vs credit limit, EXCH1 offline price basis, F13 replacement close-out, F14 claim settlement state. F23 central warehouse source only after the owner answers whether goods arrive at a main warehouse. F17: do NOT weaken the closed-month lock; write a design only. Receipt duplicates: human check by receipt number/supplier/date/amount, design only. (3) Anything that changes an owner decision (disabling offline exchange D-130, disabling F21 deposits, WhatsApp campaign opt-in vs D-110, deferring B4, any change to owner recovery or R10-R13/System Manager guards) is prepared as an OFF-by-default-unchanged switch or a written proposal and STOPS for owner approval. Keep D-035 blind count, D-041/D-059. (4) One-page Arabic SOP draft (docs/OPS3_pilot_rules.md) for the rules listed in the brief. (5) Go-live evidence checklist (docs/PILOT_EVIDENCE.md) with each item NOT TESTED until evidence is recorded. Full regression after each batch; never weaken or delete existing tests; never declare Branch 1 ready. OWNER ANSWERS (D-134, 21 Dec): offline exchange and F21 deposits stay ON, so both fixes are pilot blockers (tests first); campaigns opt-in only (implement: campaign sends only to customers with recorded consent, test it); F23 central warehouse deferred (goods arrive at the branch); B4 deferred until a measured restore drill passes, but it stays on the plan. NOTE 21 Dec: no opening date yet (Michael) - not urgent; do it after UPG-1664, before MIG-1.",
    "note": "Done 23 Dec: paris-integ-pilotgate d3ce988; features 51165424195 and erp 51175889107 green, audit 51232589790 = base FAIL set (steps 38-40, 43)"
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": "AI",
+   "ci": "",
+   "id": "WA-FREE",
+   "branch": "paris-f-wa-free",
+   "task": "D-140 (Michael 22 Dec): free WhatsApp sending of INTERNAL alerts (owner, and staff who agree) for the management team (TEAM-1; not the 19 Dec WA-1 add-on trial on paris-integ-wa1), morning summary and alerts: a provider adapter behind the existing PARIS WhatsApp Message queue (type internal only; customer campaigns and invoices never use it), default provider a free WhatsApp-Web gateway of the kind the old program used (e.g. Green-API: confirm the provider with Michael first; do NOT read the old repositories), credentials owner-only (instance id + token in an encrypted owner setting entered by him, never in code, logs, chat or repo), mocked gateway in CI and in the lab (nothing is sent from tests), allow-list of recipient numbers per person with consent and one-tap stop, daily cap, dedup key, retry with no duplicate, delivery status, a failure alert, a switch to link-only text, and the free web push of the installed program as the fallback when the gateway fails. Plain-Arabic note to Michael of the risks (number ban, the gateway reads the text, free-plan limits, use a separate SIM). Tests first, fake data only.",
+   "note": "D-141 (23 Dec): priority 4 of 5; no step waits for Fable"
+  },
+  {
+   "base": "paris-integ",
+   "model": "claude-duet",
+   "status": "duet",
+   "attempts": 0,
+   "cost_usd": 0,
+   "phase": "AI",
+   "ci": "",
+   "id": "TEAM-1",
+   "branch": "paris-f-team",
+   "task": "D-139 (Michael 22 Dec): the AI management team 'فريقك' - 11 managers (executive, sales, stock, finance, purchasing, production, HR, customers, marketing, risk, strategy; docs/PARIS_INTELLIGENCE_AUDIT.md section 4, D-016/R-23) that check their area on a schedule and PUSH to the owner (and to managers within their permissions) a short card: the problem, its size, the evidence and what to do; one 'فريقك' screen on the phone with the managers' cards, open alerts and history. Numbers only from the program's computed facts (D-126/D-127 rules: AI writes the wording only, every number checked, read only, permissions respected, logged, fallback without AI). Reuse the existing calculators (F7, F15, F18, F19, F20, F22, F24, F26, F30, F33, PAI) and fold AI-1/AI-2/AI-3 in as the first managers. DESIGN FIRST in plain Arabic by a session on the Fable model with Michael (he switches the model himself when told; the coordinator starts it), then build in test, tests first, fake data only. Push channel: free web push of the installed program (after TRIAL-HOST) and/or WhatsApp once a sending provider is approved (cost = Michael's decision); until then in-app cards and the owner home. Starts after AI-4. | 22 Dec: DESIGN READY (coordinator passed it): docs/design/TEAM1_DESIGN.md (copy of project file paris-erp/management-team-design.md; part 2 = builder). Build pieces T1..T8 in the design's order (2.13), each tests first, CI, independent review, lab. First verify every 'verify' mark against merged code and re-review the changed draft (2.14). Michael's 7 choices in part 1 are OPEN: use the design's cautious defaults as owner-changeable settings, never record them as his decisions. Nothing is sent: rows queued only until WA-FREE and his sending number. | 23 Dec: T1 DONE (paris-f-team 15efdb5: features 51218084293 and erp 51227566692 green; audit 51227569968 = base FAIL set, steps 38-40, 43). Built and reviewed on test branches, CI pending: T2 paris-f-team-t2, T3 -t3, T4 -t4 (features green 51256893740), T6 -t6 / -t6s (staff view), T7 -t7. Not built: PU5, SA3, HR3, EX3, CU2, MK1-MK3, SG2, T5a/T5b/T5c (push needs the trial copy; WhatsApp waits for a NEW number), T8.",
+   "note": "D-141 (23 Dec): priority 5 of 5; no step waits for Fable"
   },
   {
    "base": "paris-integ",
@@ -80,30 +108,6 @@
    "branch": "paris-f-ai-invoice",
    "task": "Supplier invoice reading: owner/buyer uploads a photo; the model extracts supplier, lines, qty, price into a DRAFT Purchase Invoice/Receipt the user reviews and submits through the normal approvals; every extracted value shown next to the image; test on fake invoices only with the free API; live use needs the paid tier (D-127) and Michael's cost approval. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
    "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
-  },
-  {
-   "base": "paris-integ",
-   "model": "claude-duet",
-   "status": "duet",
-   "attempts": 0,
-   "cost_usd": 0,
-   "phase": "AI",
-   "ci": "",
-   "id": "WA-FREE",
-   "branch": "paris-f-wa-free",
-   "task": "D-140 (Michael 22 Dec): free WhatsApp sending of INTERNAL alerts (owner, and staff who agree) for the management team (TEAM-1; not the 19 Dec WA-1 add-on trial on paris-integ-wa1), morning summary and alerts: a provider adapter behind the existing PARIS WhatsApp Message queue (type internal only; customer campaigns and invoices never use it), default provider a free WhatsApp-Web gateway of the kind the old program used (e.g. Green-API: confirm the provider with Michael first; do NOT read the old repositories), credentials owner-only (instance id + token in an encrypted owner setting entered by him, never in code, logs, chat or repo), mocked gateway in CI and in the lab (nothing is sent from tests), allow-list of recipient numbers per person with consent and one-tap stop, daily cap, dedup key, retry with no duplicate, delivery status, a failure alert, a switch to link-only text, and the free web push of the installed program as the fallback when the gateway fails. Plain-Arabic note to Michael of the risks (number ban, the gateway reads the text, free-plan limits, use a separate SIM). Tests first, fake data only."
-  },
-  {
-   "base": "paris-integ",
-   "model": "claude-duet",
-   "status": "duet",
-   "attempts": 0,
-   "cost_usd": 0,
-   "phase": "AI",
-   "ci": "",
-   "id": "TEAM-1",
-   "branch": "paris-f-team",
-   "task": "D-139 (Michael 22 Dec): the AI management team 'فريقك' - 11 managers (executive, sales, stock, finance, purchasing, production, HR, customers, marketing, risk, strategy; docs/PARIS_INTELLIGENCE_AUDIT.md section 4, D-016/R-23) that check their area on a schedule and PUSH to the owner (and to managers within their permissions) a short card: the problem, its size, the evidence and what to do; one 'فريقك' screen on the phone with the managers' cards, open alerts and history. Numbers only from the program's computed facts (D-126/D-127 rules: AI writes the wording only, every number checked, read only, permissions respected, logged, fallback without AI). Reuse the existing calculators (F7, F15, F18, F19, F20, F22, F24, F26, F30, F33, PAI) and fold AI-1/AI-2/AI-3 in as the first managers. DESIGN FIRST in plain Arabic by a session on the Fable model with Michael (he switches the model himself when told; the coordinator starts it), then build in test, tests first, fake data only. Push channel: free web push of the installed program (after TRIAL-HOST) and/or WhatsApp once a sending provider is approved (cost = Michael's decision); until then in-app cards and the owner home. Starts after AI-4. | 22 Dec: DESIGN READY (coordinator passed it): docs/design/TEAM1_DESIGN.md (copy of project file paris-erp/management-team-design.md; part 2 = builder). Build pieces T1..T8 in the design's order (2.13), each tests first, CI, independent review, lab. First verify every 'verify' mark against merged code and re-review the changed draft (2.14). Michael's 7 choices in part 1 are OPEN: use the design's cautious defaults as owner-changeable settings, never record them as his decisions. Nothing is sent: rows queued only until WA-FREE and his sending number. | 23 Dec: T1 DONE (paris-f-team 15efdb5: features 51218084293 and erp 51227566692 green; audit 51227569968 = base FAIL set, steps 38-40, 43). Built and reviewed on test branches, CI pending: T2 paris-f-team-t2, T3 -t3, T4 -t4 (features green 51256893740), T6 -t6 / -t6s (staff view), T7 -t7. Not built: PU5, SA3, HR3, EX3, CU2, MK1-MK3, SG2, T5a/T5b/T5c (push needs the trial copy; WhatsApp waits for a NEW number), T8."
   },
   {
    "base": "paris-integ",
