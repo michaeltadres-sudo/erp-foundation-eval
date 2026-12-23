@@ -2832,52 +2832,80 @@ def _sec_re_rest(secret, sm2, au, tz0):
 def sec_upg():
     """UPG-1664 (Frappe 16.68.0 / ERPNext 16.64.0): what the new version adds, under the PARIS rules (docs/reviews/UPG_v16_64.md). A non-owner System Manager cannot give
     or take roles with the new bulk role endpoints (in the request, and in the background job they start above 20 users), cannot switch MCP on or widen its roles, cannot
-    save a Custom Icon (an SVG in every desk page); the new cost fields are at level 2."""
+    save a Custom Icon (an SVG in every desk page) or a Flow Provider, cannot render a Jinja template of his own; the new cost fields are at level 2. Everything it makes
+    is removed and the settings it touches are put back, whatever happens."""
     sm2 = CTX["sm2"]
     users = [f"rpbup{i:02d}{TAG}@test.paris" for i in range(21)]
-    for u in users:
-        S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "UPG", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=120)
+    mcp0 = (sql("select value from tabSingles where doctype='System Settings' and field='enable_mcp'") or [{"value": "0"}])[0]["value"] or "0"
 
     def has_sm(us):
-        rows = sql("select parent from `tabHas Role` where role='System Manager' and parenttype='User' and parent in (" + ",".join("'" + u + "'" for u in us) + ")")
-        return len(rows)
+        return len(sql("select parent from `tabHas Role` where role='System Manager' and parenttype='User' and parent in (" + ",".join("'" + u + "'" for u in us) + ")"))
 
-    res = {}
-    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users[:5]), "roles": json.dumps(["System Manager"])}, timeout=180)
-    res["sm2 adds System Manager to 5 users (in the request)"] = tagof(r)
-    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users), "roles": json.dumps(["System Manager"])}, timeout=180)
-    info(f"UPG bulk_add_roles 21 users by sm2: {r.status_code} {(r.text or '')[:200]}")
-    for _ in range(30):                     # the job of the long queue (more than 20 users) runs in a worker
-        if has_sm(users):
-            break
-        time.sleep(3)
-    res["users who got System Manager"] = has_sm(users)
-    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_remove_roles", data={"users": json.dumps([OWNER]), "roles": json.dumps(["System Manager"])}, timeout=180)
-    res["sm2 removes System Manager from the owner"] = "refused" if r.status_code >= 400 else "ok"      # owner_guard answers first (OWNER_ACCOUNT)
-    res["the owner keeps System Manager"] = has_sm([OWNER]) == 1
-    mcp = bench("frappe.db.get_single_value", args=["System Settings", "enable_mcp"]).strip().strip('"')
-    r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"enable_mcp": 0 if mcp in ("1", "True", "true") else 1}, timeout=120)
-    res["sm2 switches MCP"] = tagof(r)
-    res["MCP switch unchanged"] = bench("frappe.db.get_single_value", args=["System Settings", "enable_mcp"]).strip().strip('"') == mcp
-    if bench_json("frappe.db.exists", args=["DocType", "MCP Access Role"]):
-        r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"additional_mcp_roles": [{"role": "Sales User"}]}, timeout=120)
-        res["sm2 lets Sales User use MCP"] = tagof(r)
-        res["MCP roles unchanged"] = not sql("select name from `tabMCP Access Role` where parent='System Settings' and role='Sales User'")
-    if bench_json("frappe.db.exists", args=["DocType", "Custom Icon"]):
-        r = sm2.post(f"{URL}/api/resource/Custom Icon", json={"icon_name": f"upg-{TAG}", "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>'}, timeout=120)
-        res["sm2 saves a Custom Icon"] = tagof(r)
-        res["no Custom Icon saved"] = not sql(f"select name from `tabCustom Icon` where icon_name='upg-{TAG}'")
-    levels = {}
-    for dt, f in (("Sales Order Item", "valuation_rate"), ("Sales Order Item", "gross_profit"), ("Quotation Item", "valuation_rate"), ("Quotation Item", "gross_profit"),
-                  ("Item Standard Cost", "standard_rate")):
-        if bench_json("frappe.db.exists", args=["DocType", dt]):
-            levels[f"{dt}.{f}"] = bench("frappe.db.get_value", args=["Property Setter", {"doc_type": dt, "field_name": f, "property": "permlevel"}, "value"]).strip('"')
+    def exists(dt):
+        return bool(sql(f"select name from tabDocType where name='{dt}'"))
+
+    def refusals(user_id):
+        return len([x for x in audit_rows(target_name=user_id) if x.get("outcome") == "refused"])
+
+    res, levels = {}, {}
+    try:
+        for u in users:
+            S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "UPG", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=120)
+        res["the 21 test users exist"] = len(sql("select name from tabUser where name in (" + ",".join("'" + u + "'" for u in users) + ")"))
+        r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users[:5]), "roles": json.dumps(["System Manager"])}, timeout=180)
+        res["sm2 adds System Manager to 5 users (in the request)"] = tagof(r)
+        before = refusals(users[0])
+        r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users), "roles": json.dumps(["System Manager"])}, timeout=180)
+        info(f"UPG bulk_add_roles 21 users by sm2: {r.status_code} {(r.text or '')[:200]}; refusal rows of the first user before the job: {before}")
+        ran = False
+        for _ in range(40):                 # the job of the long queue (more than 20 users) runs in a worker; its refusal writes one more row for the first user
+            if has_sm(users):
+                break
+            if refusals(users[0]) > before:
+                ran = True
+                break
+            time.sleep(3)
+        res["the background job ran and was refused"] = ran
+        res["users who got System Manager"] = has_sm(users)
+        r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_remove_roles", data={"users": json.dumps([OWNER]), "roles": json.dumps(["System Manager"])}, timeout=180)
+        res["sm2 removes System Manager from the owner"] = "refused" if r.status_code >= 400 else "ok"      # owner_guard answers first (OWNER_ACCOUNT)
+        res["the owner keeps System Manager"] = has_sm([OWNER]) == 1
+        r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"enable_mcp": 0 if mcp0 == "1" else 1}, timeout=120)
+        res["sm2 switches MCP"] = tagof(r)
+        res["MCP switch unchanged"] = ((sql("select value from tabSingles where doctype='System Settings' and field='enable_mcp'") or [{"value": "0"}])[0]["value"] or "0") == mcp0
+        if exists("MCP Access Role"):
+            r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"additional_mcp_roles": [{"role": "Sales User"}]}, timeout=120)
+            res["sm2 lets Sales User use MCP"] = tagof(r)
+            res["MCP roles unchanged"] = not sql("select name from `tabMCP Access Role` where parent='System Settings' and role='Sales User'")
+        if exists("Custom Icon"):
+            r = sm2.post(f"{URL}/api/resource/Custom Icon", json={"icon_name": f"upg-{TAG}", "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>'}, timeout=120)
+            res["sm2 saves a Custom Icon"] = tagof(r)
+            res["no Custom Icon saved"] = not sql(f"select name from `tabCustom Icon` where icon_name='upg-{TAG}'")
+        if exists("Flow Provider"):
+            r = sm2.post(f"{URL}/api/resource/Flow Provider", json={"provider": f"upg-{TAG}", "enabled": 0}, timeout=120)
+            res["sm2 saves a Flow Provider"] = tagof(r) if tagof(r) in ("ACCESS_OWNER_ONLY", "ok") else "refused (" + tagof(r) + ")"
+        comp = first("Company")
+        r = sm2.post(f"{URL}{M}frappe.utils.print_format_generator.render_jinja_template", data={"template": "{{ frappe.db.count('Sales Invoice') }}", "doctype": "Company", "docname": comp}, timeout=120)
+        res["sm2 renders a Jinja template of his own"] = tagof(r) if "not whitelisted" not in (r.text or "").lower() else "ACCESS_OWNER_ONLY"
+        for dt, f in (("Sales Order Item", "valuation_rate"), ("Sales Order Item", "gross_profit"), ("Quotation Item", "valuation_rate"), ("Quotation Item", "gross_profit"),
+                      ("Item Standard Cost", "standard_rate")):
+            if exists(dt):
+                rows = sql(f"select value from `tabProperty Setter` where doc_type='{dt}' and field_name='{f}' and property='permlevel'")
+                levels[f"{dt}.{f}"] = rows[0]["value"] if rows else None
+    finally:
+        sql("delete from `tabHas Role` where parenttype='User' and role='System Manager' and parent in (" + ",".join("'" + u + "'" for u in users) + ")")
+        for u in users:
+            S.delete(f"{URL}/api/resource/User/{u}", timeout=120)
+        bench("frappe.db.set_single_value", args=["System Settings", "enable_mcp", int(mcp0 or 0)])
+        sql("delete from `tabMCP Access Role` where parent='System Settings' and role='Sales User'") if exists("MCP Access Role") else None
+        sql(f"delete from `tabCustom Icon` where icon_name='upg-{TAG}'") if exists("Custom Icon") else None
     info(f"UPG {res}; cost field levels {levels}")
-    want = {k: v for k, v in {"sm2 adds System Manager to 5 users (in the request)": "ACCESS_OWNER_ONLY", "users who got System Manager": 0,
-                              "sm2 removes System Manager from the owner": "refused", "the owner keeps System Manager": True,
-                              "sm2 switches MCP": "ACCESS_OWNER_ONLY", "MCP switch unchanged": True, "sm2 lets Sales User use MCP": "ACCESS_OWNER_ONLY",
-                              "MCP roles unchanged": True, "sm2 saves a Custom Icon": "ACCESS_OWNER_ONLY", "no Custom Icon saved": True}.items() if k in res}
-    R.check("A2_UPG01_a_non_owner_cannot_use_the_new_role_mcp_and_icon_endpoints", res, want)
+    want = {"the 21 test users exist": 21, "sm2 adds System Manager to 5 users (in the request)": "ACCESS_OWNER_ONLY", "the background job ran and was refused": True,
+            "users who got System Manager": 0, "sm2 removes System Manager from the owner": "refused", "the owner keeps System Manager": True,
+            "sm2 switches MCP": "ACCESS_OWNER_ONLY", "MCP switch unchanged": True, "sm2 lets Sales User use MCP": "ACCESS_OWNER_ONLY", "MCP roles unchanged": True,
+            "sm2 saves a Custom Icon": "ACCESS_OWNER_ONLY", "no Custom Icon saved": True, "sm2 saves a Flow Provider": "ACCESS_OWNER_ONLY",
+            "sm2 renders a Jinja template of his own": "ACCESS_OWNER_ONLY"}
+    R.check("A2_UPG01_a_non_owner_cannot_use_the_new_role_mcp_icon_flow_and_template_endpoints", res, {k: v for k, v in want.items() if k in res})
     R.check("A2_UPG02_the_new_cost_fields_are_level_two", levels, {k: "2" for k in levels})
 
 

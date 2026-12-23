@@ -133,7 +133,7 @@ CODE_BEARING = {
     "Translation": None, "Onboarding Step": None, "Studio App File": None, "Flow Agent": None, "Flow Skill": None,
     # D-062 (NEW-A2-2): an automation runs work in the background under an identity: the owner's alone to configure
     "Automation Flow": None, "Flow Trigger": None,
-    "Custom Icon": None,             # UPG-1664 (Frappe 16.68.0): an SVG put into the icon sprite of every desk page (the owner's browser), sanitized upstream; the owner's alone
+    "Custom Icon": None, "Flow Provider": None, "Flow Model": None,   # UPG-1664 review: which AI service gets the site's chat data (an older gap) is the owner's too             # UPG-1664 (Frappe 16.68.0): an SVG put into the icon sprite of every desk page (the owner's browser), sanitized upstream; the owner's alone
     # WP6E (Michael's decision of 18 Dec 2026, review 11 T01): a server template with Jinja runs as whoever renders it (frappe.render_template over the
     # stored text): the owner's alone to write, change or delete. A template with plain text stays an ordinary document (template_guard_logic.JINJA_FIELDS)
     "Email Template": "template_has_jinja", "Address Template": "template_has_jinja", "Terms and Conditions": "template_has_jinja",

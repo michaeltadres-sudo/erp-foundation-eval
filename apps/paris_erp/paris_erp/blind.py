@@ -78,7 +78,7 @@ REPORT_MODULES = {"Accounts", "Selling"}
 PRINT_METHODS = {"frappe.utils.print_format.download_pdf", "frappe.utils.print_format.download_multi_pdf",
                  "frappe.www.printview.get_html_and_style", "frappe.www.printview.get_rendered_raw_commands",
                  "frappe.utils.print_format.report_to_pdf",
-                 "frappe.utils.weasyprint.download_pdf"}        # UPG-1664 (review 11 T02): the other PDF route of a document print (asserted once Chromium starts in CI)
+                 "frappe.utils.weasyprint.download_pdf", "frappe.utils.print_format_generator.download_pdf"}        # UPG-1664 (review 11 T02): the other PDF route of a document print (asserted once Chromium starts in CI)
 PRINT_PATHS = ("/printview", "/api/method/frappe.utils.print_format.download_pdf")
 
 

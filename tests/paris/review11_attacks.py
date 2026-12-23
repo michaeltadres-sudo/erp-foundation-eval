@@ -890,6 +890,11 @@ def T02_reports_outside_accounts_and_selling():
         info(f"T02 {who} weasyprint.download_pdf of the Company: {st} {short(tx)[:120]}")
         if "Chromium" not in tx:
             t[f"{who}: weasyprint PDF of the Company"] = outcome(st, tx)
+        # UPG-1664 review: the function the weasyprint route calls is whitelisted on its own
+        st, tx = meth(s, "frappe.utils.print_format_generator.download_pdf", verb="GET", doctype="Company", name=COMPANY, print_format="Standard")
+        info(f"T02 {who} print_format_generator.download_pdf of the Company: {st} {short(tx)[:120]}")
+        if "Chromium" not in tx and "not whitelisted" not in tx.lower():
+            t[f"{who}: print_format_generator PDF of the Company"] = outcome(st, tx)
     st, tx = meth(SS["pc"], "frappe.utils.weasyprint.download_pdf", verb="GET", doctype="POS Opening Entry", name=SH["pc"], print_format="Standard")
     info(f"T02 pc weasyprint.download_pdf of his shift: {st} {short(tx)[:120]} (not asserted when Chromium cannot start in CI)")
     if "Chromium" not in tx:

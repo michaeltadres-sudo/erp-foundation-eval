@@ -122,7 +122,10 @@ def sees_cost(user=None):
 # ---------------------------------------------------------------------------------------------------------------- install
 def cost_rules():
     """(doctype, role, level) -> ptypes, merged into install._rules (so uninstall removes them like the other PARIS permissions)."""
-    return {(dt, role, COST_LEVEL): ("read",) for dt in COST_PARENTS for role in COST_READERS}
+    rules = {(dt, role, COST_LEVEL): ("read",) for dt in COST_PARENTS for role in COST_READERS}
+    for role in ("Stock Manager", "Accounts Manager"):
+        rules[("Item Standard Cost", role, COST_LEVEL)] = ("read", "write")      # UPG-1664 review: its users type the standard cost (a required field)
+    return rules
 
 
 def ensure_cost_fields():

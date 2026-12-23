@@ -92,3 +92,20 @@ def test_every_new_scan_hit_has_a_written_reason():
 def test_the_rename_test_waits_for_the_new_owner_sweep():
     src = (ROOT / "tests/paris/audit_pos.py").read_text(encoding="utf-8")
     assert "pending rename" in src
+
+
+def test_review_fixes_print_generator_jinja_flow_and_standard_cost_writers():
+    assert "frappe.utils.print_format_generator.download_pdf" in consts("PRINT_METHODS", "blind.py")
+    assert "frappe.utils.print_format_generator.render_jinja_template" in consts("ACCESS_OWNER_ONLY_METHODS", "guarded_methods.py")
+    src = (APP / "access_registry.py").read_text(encoding="utf-8")
+    assert '"Flow Provider": None, "Flow Model": None' in src            # refused, not only logged (CODE_BEARING)
+    tree = ast.parse((APP / "cost_guard.py").read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "cost_rules")
+    body = ast.get_source_segment((APP / "cost_guard.py").read_text(encoding="utf-8"), fn)
+    assert '("Item Standard Cost", role, COST_LEVEL)] = ("read", "write")' in body and '("Stock Manager", "Accounts Manager")' in body
+
+
+def test_the_rename_helper_is_not_a_test_and_d36_04_still_is():
+    src = (ROOT / "tests/paris/audit_pos.py").read_text(encoding="utf-8")
+    assert "@test\ndef _rename_user(" not in src
+    assert "@test\ndef D36_04_a_grant_follows_the_person_not_the_user_id():" in src

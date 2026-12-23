@@ -4407,7 +4407,6 @@ def D36_03_the_owner_account_is_protected():
         "its log row names Administrator and the account he acted as": True, "Administrator designates the TEST owner again after the impersonation case": "ok"})
 
 
-@test
 def _rename_user(sess, old_name, new_name, tries=40):
     """UPG-1664 (D-072): Frappe 16.68.0 refuses a rename of a user id while the background job that rewrites the owner / modified_by fields of an earlier rename
     of that id is queued or running ("A pending rename involving ... is still being applied"). Wait for that job, then rename; any other answer is returned as it is."""
@@ -4419,6 +4418,7 @@ def _rename_user(sess, old_name, new_name, tries=40):
     return r
 
 
+@test
 def D36_04_a_grant_follows_the_person_not_the_user_id():
     """R9-3: a user who holds a grant cannot be renamed by anybody (Administrator, another System Manager, the owner); the grant stays; and a
     row whose user field no longer equals its name (the old failure: rename, then a never-granted user takes the old id) is no grant for

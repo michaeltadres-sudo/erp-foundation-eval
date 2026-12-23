@@ -87,6 +87,7 @@ ACCESS_OWNER_ONLY_METHODS = (
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs",                                # review D RD-1: the evidence of failed jobs
     "frappe.desk.doctype.system_console.system_console.execute_code",
     "frappe.sessions.clear_all_sessions",
+    "frappe.utils.print_format_generator.render_jinja_template",   # UPG-1664 review: renders ANY Jinja the caller sends as him (WP6E: Jinja is the owner's alone)
 )
 ACCESS_RESET_OTP = "frappe.twofactor.reset_otp_secret"      # own 2FA allowed; another account's: owner only
 ACCESS_WRAPPED = ACCESS_OWNER_ONLY_METHODS + (ACCESS_RESET_OTP,)
