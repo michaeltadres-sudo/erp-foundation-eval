@@ -3293,7 +3293,7 @@ def R8_04_customer_overview_and_document_methods():
         t[f"cashier v2 document method {m}"] = route(sess, "POST", f"/api/v2/document/Sales Invoice/{inv}/method/{m}")
         # UPG-1664 (Frappe v16.68.0, added; no existing case changed, D-072): the HTTP method QUERY runs a document method with read
         # permission only, on the v1 REST route (run_method) and the v2 method route; and the v1 REST route by POST
-        for verb in ("QUERY", "POST"):
+        for verb in ("QUERY", "POST", "GET"):          # GET: read_doc runs run_method too (review UPG-1664)
             t[f"cashier v1 resource {verb} {m}"] = route(sess, verb, f"/api/resource/Sales Invoice/{inv}", {"run_method": m})
         t[f"cashier v2 document method QUERY {m}"] = route(sess, "QUERY", f"/api/v2/document/Sales Invoice/{inv}/method/{m}")
         t[f"owner control {m} is not refused as blind"] = route(OWN, "POST", "/api/method/run_doc_method", {"dt": "Sales Invoice", "dn": inv, "method": m}) != "BLIND_COUNT"

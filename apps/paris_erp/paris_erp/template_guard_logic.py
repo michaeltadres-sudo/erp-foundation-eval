@@ -65,7 +65,7 @@ def doc_method_target(path, cmd, fd):
     from urllib.parse import unquote
 
     fd = fd or {}
-    path = path or ""
+    path = "" if fd.get("cmd") else (path or "")      # Frappe runs form_dict.cmd before any /api/ route: the path says nothing then (UPG-1664 review)
     if path.startswith("/api/v2/document/") and "/method/" in path:
         head, m = path.rsplit("/method/", 1)
         parts = head[len("/api/v2/document/"):].split("/")

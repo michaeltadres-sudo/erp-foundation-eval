@@ -388,7 +388,7 @@ BLIND_DOC_METHOD_NAMES = {m.rsplit(".", 1)[1] for m in G.BLIND_DOC_METHODS}
 def doc_method_of(path, cmd, fd):
     """The document method a request runs: run_doc_method (/api/method, /api/v1/method, /api/v2/method: form_dict.method)
     or /api/v2/document/<doctype>/<name>/method/<method>."""
-    if cmd in ("run_doc_method", "frappe.handler.run_doc_method"):      # R12-3: the shorthand and the full path are one function
+    if cmd in ("run_doc_method", "frappe.handler.run_doc_method", "runserverobj", "frappe.handler.runserverobj"):      # R12-3 (+ the deprecated alias, as template_guard)
         m = fd.get("method")
         return m if isinstance(m, str) else ""
     if path.startswith("/api/v2/document/") and "/method/" in path:

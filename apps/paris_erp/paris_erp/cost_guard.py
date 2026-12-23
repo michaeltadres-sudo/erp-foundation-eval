@@ -238,6 +238,8 @@ def _doc_method(method, fd):
     from urllib.parse import unquote
 
     path = cstr(getattr(getattr(frappe.local, "request", None), "path", "") or "")
+    if fd.get("cmd"):           # Frappe runs form_dict.cmd before any /api/ route (frappe/app.py), so the path says nothing then (review UPG-1664 M1)
+        path = ""
     if path.startswith("/api/v2/document/") and "/method/" in path:
         head, m = path.rsplit("/method/", 1)
         parts = head[len("/api/v2/document/"):].split("/")
@@ -248,7 +250,7 @@ def _doc_method(method, fd):
             if len(parts) >= 2 and isinstance(fd.get("run_method"), str) and fd.get("run_method"):
                 return cstr(fd.get("run_method")), unquote(parts[0])
             return None, None
-    if method not in ("run_doc_method", "frappe.handler.run_doc_method"):
+    if method not in ("run_doc_method", "frappe.handler.run_doc_method", "runserverobj", "frappe.handler.runserverobj"):   # + the deprecated alias
         return None, None
     dt = fd.get("dt")
     docs = fd.get("docs")

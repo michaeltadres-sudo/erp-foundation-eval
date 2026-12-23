@@ -40,3 +40,15 @@ def test_cost_guard_names_the_method_and_doctype_on_the_v1_resource_route():
                            ("/api/resource/Sales Invoice", {"run_method": "x"}, (None, None))):
         f = _fn("cost_guard.py", "_doc_method", {"frappe": fake(path), "cstr": lambda v: "" if v is None else str(v), "json": __import__("json")})
         assert f("", fd) == want, path
+
+
+def test_a_cmd_in_the_form_wins_over_the_path():
+    """Review UPG-1664 M1: Frappe runs form_dict.cmd before any /api/ route, so POST /api/resource/<dt>/<name> (or a v2 method path) with
+    cmd=run_doc_method runs run_doc_method: the guards must read the cmd, not the path."""
+    def fake(path):
+        req = types.SimpleNamespace(path=path)
+        return types.SimpleNamespace(local=types.SimpleNamespace(request=req))
+    fd = {"cmd": "run_doc_method", "dt": "Period Closing Voucher", "method": "get_stock_value_difference"}
+    for path in ("/api/resource/Sales Invoice/X", "/api/v2/document/Sales Invoice/X/method/ok"):
+        f = _fn("cost_guard.py", "_doc_method", {"frappe": fake(path), "cstr": lambda v: "" if v is None else str(v), "json": __import__("json")})
+        assert f("run_doc_method", fd) == ("get_stock_value_difference", "Period Closing Voucher"), path
