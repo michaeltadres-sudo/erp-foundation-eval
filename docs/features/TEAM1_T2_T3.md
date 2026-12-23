@@ -9,8 +9,10 @@ state. Owner home: a «فريقك» link with the open-card count (count only). 
 Pictures with fake data: not possible from the build container (browser download is closed there); they come with the trial copy.
 
 ## T3: the finance and purchasing managers
-Built: FI1, FI2, FI3, FI4, FI5, FI6, FI7, FI9, ST5, ST6, PU1, PU2, PU3, PU4. Not built yet: FI8 (its source is a gated function; the reading core
-must be split out first) and PU5 (needs last month's grades kept). A check whose function is not written shows «لسه ما اتبناش», never fine.
+Built: FI1 to FI9, ST5, ST6, PU1, PU2, PU3, PU4. FI8 reads the Posted branch expenses itself (the same rows the monthly report sums), month to
+date against the same days of last month. Not built yet: PU5 ("fell a grade"). The scorecard gives a 0 to 100 score per supplier and season,
+with no grades and no history; PU5 needs a grade scale (a choice for him or the design) and a monthly snapshot of each supplier's score.
+Left for a later piece. A check whose function is not written shows «لسه ما اتبناش», never fine.
 
 Choices against the design table, for review:
 - FI9 runs daily (the design says monthly; a run on day 1 could never see day 5) and checks every month since the switch-on, at most 3.
