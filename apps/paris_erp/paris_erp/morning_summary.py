@@ -288,14 +288,19 @@ def run(now=None, force_time=False):
         b = build(today, cfg)
         owner, phone = _owner_phone()
         frappe.flags.paris_morning_summary_writer = True
+        frappe.flags.paris_wa_free_write = True      # WA-FREE (D-140): the summary is an internal alert to the owner (sent only if he agreed)
         try:
+            from paris_erp import wa_free_logic as WL
+
             m = frappe.get_doc({"doctype": WA, "status": "Pending", "phone": phone or "(no phone on file)", "customer_name": owner,
-                                "message": b["text"][:1000], "owner_only": 1})
+                                "message": b["text"][:1000], "owner_only": 1, "wa_route": "internal", "recipient_user": owner,
+                                "dedup_key": WL.dedup_key("f20", str(today), owner)})
             m.flags.ignore_permissions = m.flags.ignore_mandatory = m.flags.ignore_links = True
             m.flags.ignore_version = True          # no Version row holding the figures
             m.insert()
         finally:
             frappe.flags.paris_morning_summary_writer = False
+            frappe.flags.paris_wa_free_write = False
         # the log names the row and the numbers chosen, never a figure (the audit log is read by more people than the owner)
         # paris-lab merge: a complete row for the owner's daily exceptions report (review 5 N03: transaction, before, after); chain-wide, no branch
         audit_log.log(EVENT, WA, m.name, reason=str(today), target_doctype=WA, target_name=m.name,
@@ -353,8 +358,8 @@ def has_permission_whatsapp(doc, ptype=None, user=None, **kwargs):
 def validate_whatsapp(doc, method=None):
     """Nobody forges, re-addresses, rewrites, unmarks or marks an owner-only row; only this module writes one, and the future sending
     service (frappe.flags.paris_whatsapp_sender) changes its status and error alone."""
-    if frappe.flags.get("paris_morning_summary_writer"):
-        doc.flags.ignore_version = True          # no Version row holding the figures
+    if frappe.flags.get("paris_morning_summary_writer") or frappe.flags.get("paris_wa_free_write"):
+        doc.flags.ignore_version = True          # no Version row holding the figures (WA-FREE: the program's own internal alert to the owner)
         return
     before = None if doc.is_new() else frappe.db.get_value(WA, doc.name, ["owner_only", "phone", "message", "customer_name", "sales_invoice"], as_dict=True)
     was = bool(before and before.owner_only)

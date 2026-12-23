@@ -170,7 +170,14 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "wa_free_section",
+  "wa_free_on",
+  "wa_free_provider",
+  "wa_free_daily_cap",
+  "wa_free_link_only",
+  "wa_free_instance",
+  "wa_free_token"
  ],
  "fields": [
   {
@@ -1377,6 +1384,56 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "wa_free_section",
+   "fieldtype": "Section Break",
+   "label": "WhatsApp for the program's internal alerts (WA-FREE)",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "wa_free_on",
+   "fieldtype": "Check",
+   "label": "Send the internal alerts on WhatsApp",
+   "permlevel": 1,
+   "default": "0",
+   "description": "D-140: owner only, a change needs a reason. Only to people who agreed themselves; never customers. From a NEW number, never the business number."
+  },
+  {
+   "fieldname": "wa_free_provider",
+   "fieldtype": "Select",
+   "label": "Sending gateway",
+   "options": "\nmock",
+   "permlevel": 1,
+   "description": "Only the test gateway (mock: nothing leaves the server) until the owner confirms the real one."
+  },
+  {
+   "fieldname": "wa_free_daily_cap",
+   "fieldtype": "Int",
+   "label": "At most this many WhatsApp alerts a day",
+   "permlevel": 1,
+   "default": "20"
+  },
+  {
+   "fieldname": "wa_free_link_only",
+   "fieldtype": "Check",
+   "label": "Send only a short line and the link (no figures)",
+   "permlevel": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "wa_free_instance",
+   "fieldtype": "Data",
+   "label": "Gateway account id",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "wa_free_token",
+   "fieldtype": "Password",
+   "label": "Gateway token",
+   "permlevel": 1,
+   "description": "Entered by the owner here only; never in chat, code, logs or the repository."
   }
  ],
  "hide_toolbar": 0,

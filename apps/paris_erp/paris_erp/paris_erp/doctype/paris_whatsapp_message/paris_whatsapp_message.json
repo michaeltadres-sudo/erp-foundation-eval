@@ -15,7 +15,15 @@
   "owner_only",
   "paris_statement",
   "paris_customer",
-  "paris_attachment"
+  "paris_attachment",
+  "wa_section",
+  "wa_route",
+  "recipient_user",
+  "dedup_key",
+  "attempts",
+  "next_try",
+  "sent_on",
+  "provider_ref"
  ],
  "fields": [
   {
@@ -88,6 +96,59 @@
    "default": "0",
    "read_only": 1,
    "description": "F20: the owner's morning summary (company-wide figures, D-036): seen by the owner alone, written by PARIS alone."
+  },
+  {
+   "fieldname": "wa_section",
+   "fieldtype": "Section Break",
+   "label": "Internal alert (WA-FREE)",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "wa_route",
+   "fieldtype": "Select",
+   "label": "Route",
+   "options": "\ninternal",
+   "read_only": 1,
+   "description": "internal: an alert of the program to a person who agreed (WA-FREE, D-140). Empty: never sent by the free gateway (customers, invoices, statements, campaigns)."
+  },
+  {
+   "fieldname": "recipient_user",
+   "fieldtype": "Link",
+   "label": "Person",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dedup_key",
+   "fieldtype": "Data",
+   "label": "Once-only key",
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Tries",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "next_try",
+   "fieldtype": "Datetime",
+   "label": "Next try",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_on",
+   "fieldtype": "Datetime",
+   "label": "Sent on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "provider_ref",
+   "fieldtype": "Data",
+   "label": "Gateway reference",
+   "read_only": 1
   }
  ],
  "is_submittable": 0,

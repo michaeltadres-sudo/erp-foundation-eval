@@ -1026,3 +1026,10 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# WA-FREE (D-140, Michael 22 Dec 2026; D-141 priority 4): the program's INTERNAL alerts on WhatsApp through a free gateway (paris_erp/wa_free.py).
+# Only rows the program's code marks internal; only people who agreed themselves; only the test gateway until the owner confirms the real one.
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.wa_free.validate_settings"]
+_cur = doc_events.setdefault("PARIS WhatsApp Message", {}).get("validate")
+doc_events["PARIS WhatsApp Message"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.wa_free.guard_message"]
+scheduler_events["cron"].setdefault("* * * * *", []).append("paris_erp.wa_free.run")
