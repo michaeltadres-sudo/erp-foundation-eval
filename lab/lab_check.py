@@ -219,6 +219,18 @@ def live_sale():
                                                      "company": "TEST PARIS GROUP", "from_warehouse": W["BR1"], "to_warehouse": W["BR2"], "docstatus": 1,
                                                      "items": [{"item_code": bins[0]["item_code"], "qty": 1, "s_warehouse": W["BR1"], "t_warehouse": W["BR2"]}]}, timeout=120)
     check("owner_transfers_between_branches", r.status_code == 200, 200, f"{r.status_code} {' '.join(r.text.split())[:200]}")
+    # TRIAL-HOST (23 Dec): the trial copy's owner changes his starting password himself on /update-password (old password + new one);
+    # lab/reset.sh brings the starting one back (after_reset logs in with it)
+    so = login("owner")
+    newpw = "Lab-" + uuid.uuid4().hex[:12] + "-Own9!"
+    code, body = call(so, "frappe.core.doctype.user.user.update_password", new_password=newpw, old_password=USERS["owner"]["password"], logout_all_sessions=0)
+    check("owner_changes_his_own_password_with_the_old_one", code == 200 and not refusal(body), "200, no refusal", (code, json.dumps(body)[:200]))
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": newpw}, timeout=60)
+    check("owner_logs_in_with_his_new_password", r.status_code == 200, 200, r.status_code)
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": USERS["owner"]["password"]}, timeout=60)
+    check("the_starting_password_no_longer_works", r.status_code == 401, 401, r.status_code)
+    o = requests.Session()                 # the owner's earlier session may be signed out by the change; the rest of this step signs in again
+    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": newpw}, timeout=60)
     # the price log (paris_erp.pricing): a change of a selling price is recorded in PARIS Price Change
     r = o.get(f"{URL}/api/method/frappe.client.get_list", params={"doctype": "Item Price", "fields": json.dumps(["name", "item_code", "price_list_rate"]),
                                                                "filters": json.dumps({"price_list": "TEST LAB Selling"}), "limit_page_length": 1}, timeout=120)

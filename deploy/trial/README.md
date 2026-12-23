@@ -6,13 +6,14 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
 
 ## The commands (run from his Oracle Cloud Shell; <ID> = the 40-character commit id the Duet thread gives; <HOST> = the IP with dashes + .sslip.io)
 1. Build (about an hour; in the background, so a closed Cloud Shell does not stop it):
-   ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && sudo setsid nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 < /dev/null &"
-   Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when the last line starts with "DONE"; a STOP line says why it stopped)
+   ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && echo '<SHA256>  /tmp/bootstrap.sh' | sha256sum -c - && sudo setsid nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 < /dev/null &"
+   (<SHA256> = the fingerprint of bootstrap.sh at <ID>, given by the Duet thread with the id: the file is checked before it runs as root)
+   Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when the last line ends "DONE: https://..."; a line with STOP says why it stopped)
 2. His starting login (seconds; printed once on the console):
    ssh ubuntu@<IP> "sudo TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> TRIAL_OWNER_START=1 bash /home/ubuntu/paris/deploy/trial/bootstrap.sh"
-   It prints OWNER_USER and OWNER_START_PASSWORD. He signs in at https://<HOST>/login and changes the password at once (his picture, top
-   right > My Settings > Change password): the program allows the owner to change his own password with the old one; a reset link is refused
-   by the program's own protection, on purpose (review of bae9586).
+   It prints OWNER_USER and OWNER_START_PASSWORD. He signs in at https://<HOST>/login, then at once opens https://<HOST>/update-password and
+   writes the old password and his own new one (the page that lets the owner change his own password with the old one; My Settings would ask
+   for the owner's passkey, which this copy has none of; a reset link is refused by the program's own protection, on purpose).
 3. Update: step 1 again with a newer commit id, using /home/ubuntu/paris/deploy/trial/bootstrap.sh (a database backup is taken first; the data
    and his login stay; a version that would set the copy up again from scratch stops instead). Roll back = restore that backup with the older
    commit (tables only move forward), done by the Duet thread or his other Claude, not by hand.
@@ -67,3 +68,10 @@ L8 tracked folders cleaned; L9 the commit must be on paris-trial-host or paris-l
 Open (fake data only): the starting password passes once through the session that runs step 2 and the chat until he changes it; L10 the
 session cookie is not marked Secure (HSTS is on; the frontend does not trust the forwarded https yet); L11 the client IP is the Docker
 gateway's (audit rows, rate limits); sslip.io names share Let's Encrypt's weekly limit with everyone (checked before the build).
+
+## Re-review (23 Dec, b867d59): 1 High, 2 Medium, 4 Low, fixed in the next commit
+H1 the password is changed on /update-password (My Settings needs the passkey); M2 the setup number is compared before the checkout, the code
+goes back to the previous commit on any failure, and a reboot (--start) never sets the copy up again; M3 the bootstrap file's fingerprint is
+checked before it runs as root on the first run; L4 the containers are started before the backup; L5 every stop says why (ERR trap), apt
+waits for its lock; L6 a GitHub non-answer is named as such. Not tested: the owner's change on /update-password on a real site (an owner-lab
+check is a next step); the whole bootstrap on a real server (the first run is the test).

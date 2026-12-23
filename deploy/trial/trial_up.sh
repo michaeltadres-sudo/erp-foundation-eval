@@ -25,18 +25,22 @@ if [ "${TRIAL_SECRETS_STDIN:-}" = 1 ]; then
   export GEMINI_API_KEY LAB_OWNER_PW
   unset g64 p64
 fi
-ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
 
+ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
 if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
   say "rebuild: the old copy and its fake data are removed"
   [ -d frappe_docker ] && $COMPOSE down -v > /dev/null 2>&1
   rm -f .demo_ready DEMO_LOGIN.txt; rm -rf lab_state
 fi
 built=no; [ -f .demo_ready ] && grep -q '^lab@' .demo_ready && built=yes
-if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
+if [ "$built" = yes ] && [ "$MODE" != --rebuild ]; then          # --deploy and --start (a reboot) alike: never a silent rebuild
   want="lab@$(grep -oE '^SETUP_REV=[0-9]+' scripts/demo_up.sh | cut -d= -f2)"
   [ "$(cat .demo_ready)" = "$want" ] || { say "STOP: this version would set the copy up again from scratch (data and logins lost); run --rebuild on purpose"; exit 1; }
+fi
+if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   say "update: a database backup first"
+  $COMPOSE start > /dev/null 2>&1 || true
+  ping_ok 60 || { say "STOP: the program does not answer, so no backup could be taken"; exit 1; }
   $B bench --site frontend backup > /dev/null 2>&1 || { say "STOP: the backup before the update failed"; exit 1; }
 fi
 if [ "$built" = no ] && [ "$MODE" = --start ]; then say "nothing built yet; the deploy workflow builds it"; exit 0; fi

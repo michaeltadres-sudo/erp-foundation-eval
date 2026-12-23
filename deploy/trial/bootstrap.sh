@@ -8,9 +8,11 @@
 #    BEFORE the long build (a failed certificate stops here, not an hour later)
 # 3. trial_up.sh --deploy as the ubuntu user: first build, or an update that keeps the data and the logins; a database backup before every update
 # 4. TRIAL_OWNER_START=1 (a second, short run once the build is DONE): prints the owner's user name and his STARTING password once on the
-#    console (never in a file the build writes, never in a log); he signs in and changes it himself at once (My Settings > Change password).
+#    console (kept on the server only in lab_state/users.json and DEMO_LOGIN.txt, mode 600; never in a log); he signs in and changes it
+#    himself at once on /update-password (old password + new one).
 # One run at a time (lock). Fake data only.
 set -euo pipefail
+trap 'echo "STOP: bootstrap.sh line $LINENO failed (see the lines above)"' ERR
 REPO=https://github.com/michaeltadres-sudo/erp-foundation-eval.git
 API=https://api.github.com/repos/michaeltadres-sudo/erp-foundation-eval
 DIR=/home/ubuntu/paris
@@ -34,19 +36,22 @@ o = json.load(open(sys.argv[1]))["owner"]
 print("OWNER_USER " + o["user"])
 print("OWNER_START_PASSWORD " + o["password"])
 PY
-  echo "  He signs in at https://$TRIAL_HOSTNAME/login with these, then at once: his picture (top right) > My Settings > Change password."
+  echo "  He signs in at https://$TRIAL_HOSTNAME/login with these, then at once opens https://$TRIAL_HOSTNAME/update-password"
+  echo "  (the old password, then his own new one). Not My Settings: that route needs the owner's passkey, which this copy has none of."
   echo "  (A lab reset, lab/reset.sh, brings this starting password back.)"
   exit 0
 fi
 
-command -v git >/dev/null && command -v jq >/dev/null || { apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -yq git jq curl >/dev/null; }
+command -v git >/dev/null && command -v jq >/dev/null || { apt-get -o DPkg::Lock::Timeout=600 update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq git jq curl >/dev/null; }
 say "1 check that $TRIAL_COMMIT is on this repository's trial or lab branch"
 ok=no
+seen=""
 for b in paris-trial-host paris-lab; do
-  st=$(curl -fsS -m 30 "$API/compare/$TRIAL_COMMIT...$b" 2>/dev/null | jq -r '.status // empty' || true)
+  st=$(curl -fsS -m 30 "$API/compare/$TRIAL_COMMIT...$b?per_page=1" 2>/dev/null | jq -r '.status // empty' || true)
+  seen="$seen $b:${st:-no-answer}"
   case "$st" in identical|ahead) ok=yes; say "on $b ($st)"; break;; esac
 done
-[ "$ok" = yes ] || { echo "STOP: $TRIAL_COMMIT is not on paris-trial-host or paris-lab of this repository"; exit 1; }
+[ "$ok" = yes ] || { echo "STOP: $TRIAL_COMMIT is not shown on paris-trial-host or paris-lab ($seen; no-answer = GitHub did not answer, try again)"; exit 1; }
 
 say "1 fetch it (public, read only)"
 if [ ! -d "$DIR/.git" ]; then
@@ -54,6 +59,14 @@ if [ ! -d "$DIR/.git" ]; then
   $U git -C "$DIR" remote add origin "$REPO"
 fi
 $U git -C "$DIR" fetch -q --depth 1 origin "$TRIAL_COMMIT"
+# an update must never set the copy up again from scratch: compare the setup number BEFORE checking out (review of b867d59, M2)
+if [ -f "$DIR/.demo_ready" ]; then
+  new_rev=$($U git -C "$DIR" show FETCH_HEAD:scripts/demo_up.sh | grep -oE '^SETUP_REV=[0-9]+' | cut -d= -f2)
+  [ "$(cat "$DIR/.demo_ready")" = "lab@$new_rev" ] || { echo "STOP: commit $TRIAL_COMMIT would set the copy up again from scratch (data and logins lost); nothing changed"; exit 1; }
+fi
+prev=$($U git -C "$DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+restore() { [ -n "$prev" ] && $U git -C "$DIR" -c advice.detachedHead=false checkout -q --force "$prev" && echo "the code is back on $prev"; }
+trap 'echo "STOP: bootstrap.sh line $LINENO failed (see the lines above)"; restore' ERR
 $U git -C "$DIR" -c advice.detachedHead=false checkout -q --force FETCH_HEAD
 got=$($U git -C "$DIR" rev-parse HEAD)
 [ "$got" = "$TRIAL_COMMIT" ] || { echo "STOP: fetched $got, not $TRIAL_COMMIT"; exit 1; }
@@ -76,4 +89,5 @@ say "3 the trial copy (ubuntu user; about an hour the first time)"
 cd "$DIR"
 $U env TRIAL_HOSTNAME="$TRIAL_HOSTNAME" sg docker -c "bash deploy/trial/trial_up.sh --deploy" </dev/null
 echo "$TRIAL_COMMIT" > "$DIR/.trial_commit" && chown ubuntu "$DIR/.trial_commit"
+trap - ERR
 say "DONE: https://$TRIAL_HOSTNAME/login (commit $TRIAL_COMMIT)"
