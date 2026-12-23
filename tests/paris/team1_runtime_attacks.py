@@ -527,13 +527,34 @@ def _run(undo):
         check("t6_hr1_parity_with_the_attendance_rates", lambda: (got_h1 == want_h1, f"want={sorted(want_h1)} got={sorted(got_h1)}"))
     tctx = {"day": clock.today(), "since": add_days(clock.today(), -7), "as_of": now_datetime()}
     if frappe.db.exists("DocType", "PARIS Deposit"):
-        late = L.late_reservations(frappe.get_all("PARIS Deposit", filters={"status": "Open"}, fields=["name", "branch", "pickup_date", "deposit_amount"]),
-                                   clock.today())
-        got_c1 = {c.branch: flt(c.quantity) for c in cards_of("CU1", None, list(L.OPEN_STATES))}
-        check("t7_cu1_parity_with_the_open_reservations", lambda: (got_c1 == {g["branch"]: float(g["count"]) for g in late}, f"{late} {got_c1}"[:200]))
+        late = L.late_reservations(frappe.get_all("PARIS Deposit", filters={"status": "Open"}, fields=["name", "branch", "pickup_date", "deposit_amount"],
+                                                  limit_page_length=0), clock.today())
+        got_c1 = {c.branch: (flt(c.quantity), flt(c.amount)) for c in cards_of("CU1", None, list(L.OPEN_STATES))}
+        check("t7_cu1_parity_with_the_open_reservations", lambda: (got_c1 == {g["branch"]: (float(g["count"]), float(g["deposits"])) for g in late},
+                                                                   f"{late} {got_c1}"[:200]))
     from paris_erp import team_send as S7
-    lc = [c["name"] for c in S7._cards() if c["check_id"] in L.LEARNING]
-    check("t7_learning_cards_never_reach_a_message", lambda: (not lc, str(lc)))
+    lname, _x = T.upsert(C.card("CU2", COMPANY, None, f"t7-learn-{TAG}", "High", "TEST T7 a learning card"), T._ctx("test"))
+    frappe.db.commit()
+    m7 = S7.compose_morning(clock.today())
+    check("t7_a_learning_card_is_not_in_the_morning", lambda: (lname not in [c["name"] for c in m7["cards"]], ""))
+    check("t7_a_learning_card_is_never_to_be_told", lambda: (not cint(frappe.db.get_value(DT, lname, "needs_notice")), ""))
+    n7 = frappe.db.count("PARIS Team Message", {"cards": ["like", f"%{lname}%"]})
+    S7.urgent(datetime.datetime.combine(clock.today(), datetime.time(15, 0)), cards=[dict(frappe.db.get_value(DT, lname, ["name", "check_id", "severity",
+                                                                                                                      "amount", "identity", "headline", "is_cost", "manager"], as_dict=True), age=0, figures=[])])
+    frappe.db.commit()
+    check("t7_a_learning_card_never_makes_a_notice", lambda: (frappe.db.count("PARIS Team Message", {"cards": ["like", f"%{lname}%"]}) == n7, ""))
+    if C.present("branch_rank"):
+        from paris_erp import branch_rank as BR
+        d7 = clock.today()
+        last = d7.replace(day=1) - datetime.timedelta(days=1)
+        rows = as_user(OWNER, lambda: BR.get_ranking(month=last.strftime("%Y-%m")))
+        rows = rows.get("rows") if isinstance(rows, dict) else rows
+        ups = [r["branch"] for r in rows or [] if r.get("prev_position") and r["position"] < r["prev_position"]]
+        downs = [r["branch"] for r in rows or [] if r.get("prev_position") and r["position"] > r["prev_position"]]
+        s1 = C.sg1({"day": d7, "since": d7, "as_of": now_datetime()})
+        want = 1 if (ups or downs) else 0
+        check("t7_sg1_parity_with_the_ranking_screen", lambda: (len(s1["cards"]) == want and (not s1["cards"] or
+                                                               [f["value"] for f in s1["cards"][0]["figures"]] == [len(ups), len(downs)]), f"{ups} {downs} {s1['cards']}"[:200]))
     if C.present("exceptions_report"):
         # review: the check is called itself (apply would drop yesterday's one-off card as older than the switch-on: C-O2)
         from paris_erp import exceptions_report as XR

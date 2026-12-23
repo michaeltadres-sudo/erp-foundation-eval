@@ -29,10 +29,32 @@ def test_sg1_who_rose_and_who_fell():
     prev = {"A": {"position": 2}, "B": {"position": 1}, "C": {"position": 3}}
     assert L.rank_moves(rank, prev) == (["A"], ["B"])
     assert L.rank_moves(rank, rank) == ([], [])
-    assert L.rank_headline(1, 1) == "ترتيب الفروع الشهر اللي فات: فرع طلع وفرع نزل"
-    assert L.rank_headline(0, 0) == "ترتيب الفروع الشهر اللي فات: نفس الترتيب"
-    assert L.rank_headline(2, 1) == "ترتيب الفروع الشهر اللي فات: 2 فروع طلعت وفرع نزل"
+    # D-072 (review of this piece): the headline names the month; a month with no move makes no card (sg1)
+    assert L.rank_headline(1, 1, "2026-11") == "ترتيب الفروع شهر 2026-11: فرع طلع وفرع نزل"
+    assert L.rank_headline(2, 1, "2026-11") == "ترتيب الفروع شهر 2026-11: 2 فروع طلعت وفرع نزل"
 
 
 def test_t7_routes():
     assert L.route("deposits") == "/app/paris-deposit" and L.route("branch_rank") == "/desk/paris-branch-rank"
+
+
+# ---------------------------------------------------------------- review fixes (23 Dec)
+def test_catch_up_is_due_when_no_good_run_since_its_period_began():
+    d = dt.date(2026, 3, 2)
+    assert L.catch_up_due("M", d, dt.datetime(2026, 2, 25, 9, 0))               # a tap on Feb 25, Mar 1 missed: runs Mar 2
+    assert not L.catch_up_due("M", d, dt.datetime(2026, 3, 1, 8, 0))
+    assert L.catch_up_due("M", d, None)
+    sat = dt.date(2026, 12, 19)                                                # a Saturday
+    assert L.catch_up_due("W", dt.date(2026, 12, 21), dt.datetime(2026, 12, 18, 9, 0))
+    assert not L.catch_up_due("W", dt.date(2026, 12, 21), dt.datetime(2026, 12, 19, 8, 0))
+    assert L.catch_up_due("W", sat, dt.datetime(2026, 12, 18, 9, 0))
+
+
+def test_late_reservations_skip_a_date_that_cannot_be_read():
+    assert L.late_reservations([{"name": "X", "branch": "A", "pickup_date": "not a date", "deposit_amount": 1}], dt.date(2026, 12, 23)) == []
+
+
+def test_learning_results_never_change_the_morning_state():
+    res = [{"check_id": "FI1", "outcome": "ok", "complete": True}, {"check_id": "CU2", "outcome": "cards", "complete": True},
+           {"check_id": "MK1", "outcome": "failed", "complete": False}]
+    assert L.without_learning(res) == [res[0]]
