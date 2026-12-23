@@ -889,11 +889,20 @@ def _run(undo):
             # Gemini team review R32 claim 1 (added, D-072): the child rows and the runs through their parent, and the report count, at the data level
             check(f"r32_c1_people_through_the_parent_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list(
                 "PARIS Team Card Person", parent_doctype=DT, fields=["user"], limit_page_length=5))))
-            check(f"r32_c1_events_through_the_parent_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list(
-                "PARIS Team Card Event", parent_doctype=DT, pluck="name", limit_page_length=5))))
+            # D-072 (test fix): PARIS Team Card Event is not a child table (no parent column); its count is read the plain way
+            check(f"r32_c1_events_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count(
+                "PARIS Team Card Event"))))
             check(f"r32_c1_runs_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Run", pluck="name"))))
-            check(f"r32_c1_report_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: __import__(
-                "frappe.desk.reportview", fromlist=["get_count"]).get_count(doctype=DT, filters="[]"))))
+            # D-072 (test fix): reportview.get_count reads its arguments from the request (form_dict), not from keyword arguments
+            def _report_count(user=user):
+                from frappe.desk import reportview as RV
+                keep = frappe.local.form_dict
+                frappe.local.form_dict = frappe._dict(doctype=DT, filters="[]")
+                try:
+                    return as_user(user, RV.get_count)
+                finally:
+                    frappe.local.form_dict = keep
+            check(f"r32_c1_report_count_zero_or_refused_{who}", lambda f=_report_count: empty_or_refused(f))
         check(f"a2_request_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, f"/api/resource/{DT}", {}), "OWNER_ONLY"))
         check(f"a10_message_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/resource/PARIS Team Message", {}), "OWNER_ONLY"))
         check(f"a2_report_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/method/frappe.desk.reportview.get",
