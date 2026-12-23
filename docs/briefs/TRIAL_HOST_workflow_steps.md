@@ -18,5 +18,5 @@ The phone link is `https://<the IP with dashes>.sslip.io/login` (for example 158
    `frappe/erpnext:v16.64.0` exists for amd64 and arm64) and the Frappe tag that image carries (`bench version` inside it): paris-features,
    paris-erp, paris-pos-api, paris-pos-ui, paris-audit, phase2 (the `sed` and `docker pull` lines), eta and posawesome (apps.json branch and
    FRAPPE_BRANCH). Check the pinned frappe_docker commit's pwd.yml still starts with the new image. Then set UPG-1664 back to the Duet
-   thread (a line in agent/AGENT_STATUS.md on main is enough); it does the rest: the other pins, every suite, the file-delete pin, fixes,
+   thread (a line in docs/AGENT_STATUS.md on main is enough); it does the rest: the other pins, every suite, the file-delete pin, fixes,
    the report. No merge.
