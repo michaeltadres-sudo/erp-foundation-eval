@@ -133,7 +133,11 @@
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
-   "ci": [],
+   "ci": [
+    51195557757,
+    51207392630,
+    51262084026
+   ],
    "id": "AI-3",
    "branch": "paris-f-ai-deadstock",
    "task": "Dead-stock action plan: for F19 dead items the model suggests transfer (F18 data), markdown % within the owner's floor, or bundle with a fast seller; suggestions only, each with the facts it used. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
