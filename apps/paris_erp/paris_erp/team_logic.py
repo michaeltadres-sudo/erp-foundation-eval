@@ -309,7 +309,7 @@ def route(key):
 
 # ---------------------------------------------------------------- the owner's settings (cautious defaults, his to change)
 SETTINGS_FIELDS = ("team_enabled", "team_round_hour", "team_round_minute", "team_urgent_on", "team_urgent_cap", "team_quiet_start", "team_quiet_end",
-                   "team_text_level")
+                   "team_text_level", "team_closing_on")
 EARLIEST = 7 * 60 + 45        # F15 runs at 07:30 and the supplier alerts at 07:40
 LATEST = 13 * 60
 MISSED_AFTER = 22 * 60        # a round missed (server down) still runs on return up to 22:00, marked late (design 2.5, Gemini claim 1, 23 Dec)
@@ -318,8 +318,9 @@ LATE_AR = "المراجعة اتأخرت النهارده"
 
 
 def defaults():
-    return {"team_enabled": 0, "team_round_hour": 8, "team_round_minute": 0, "team_urgent_on": 1, "team_urgent_cap": 5, "team_quiet_start": 0,
-            "team_quiet_end": 8, "team_text_level": 1}
+    # D-142 (the owner's decision 3, 23 Dec 2026): the morning message at 10:00, quiet hours to 10:00, a second message after the branches close
+    return {"team_enabled": 0, "team_round_hour": 10, "team_round_minute": 0, "team_urgent_on": 1, "team_urgent_cap": 5, "team_quiet_start": 0,
+            "team_quiet_end": 10, "team_text_level": 1, "team_closing_on": 1}
 
 
 def _int(v, default):
@@ -332,7 +333,7 @@ def _int(v, default):
 def clean_settings(values):
     d = defaults()
     v = {f: _int((values or {}).get(f), d[f]) for f in SETTINGS_FIELDS}
-    if v["team_enabled"] not in (0, 1) or v["team_urgent_on"] not in (0, 1):
+    if v["team_enabled"] not in (0, 1) or v["team_urgent_on"] not in (0, 1) or v["team_closing_on"] not in (0, 1):
         raise TeamError("BAD_PAYLOAD", "a switch is 0 or 1")
     if not (0 <= v["team_round_minute"] <= 59) or not (EARLIEST <= v["team_round_hour"] * 60 + v["team_round_minute"] <= LATEST):
         raise TeamError("BAD_PAYLOAD", "the morning round is between 07:45 and 13:00")
@@ -631,8 +632,9 @@ MSG_TOP = 3
 PER_MANAGER = 2
 URGENT_HOURS = 6
 MORNING_EXPIRES = 22 * 60
-MSG_KINDS = ("morning", "urgent", "merged", "stock")
+MSG_KINDS = ("morning", "urgent", "merged", "stock", "closing")
 PUSH_AR = {"urgent": "فريقك: حاجة عاجلة محتاجاك", "cards": "فريقك راجع: في حاجات محتاجاك", "all_clear": "فريقك راجع: كله تمام",
+           "closing": "فريقك: اليوم اتقفل، افتح البرنامج",
            "doubt": "فريقك راجع، وفي حاجة ما قدرش يراجعها"}
 GREETING_AR = "صباح الخير، فريقك راجع امبارح."
 COST_LINE_AR = "حاجة عن التكلفة، على الشاشة"
@@ -767,6 +769,8 @@ def _undone(results):
 
 def notice_text(kind, state):
     """The notice-only text (c): no figure, manager, branch, person or document."""
+    if kind == "closing":
+        return PUSH_AR["closing"]
     if kind in ("urgent", "merged", "stock"):
         return PUSH_AR["urgent"]
     return PUSH_AR.get(state, PUSH_AR["cards"])
@@ -851,7 +855,11 @@ def dedup(kind, *parts):
 
 
 def expires_at(kind, created, day):
-    """Urgent, merged and stocktake notices: 6 hours after they were written; the morning message: 22:00 of its day."""
+    """Urgent, merged and stocktake notices: 6 hours after they were written; the morning message: 22:00 of its day; the closing message: the
+    next morning message's time (10:00 the next day)."""
+    if kind == "closing":
+        d = _d(day) + _dt.timedelta(days=1)
+        return _dt.datetime(d.year, d.month, d.day, 10, 0)
     if kind == "morning":
         d = _d(day)
         return _dt.datetime(d.year, d.month, d.day, MORNING_EXPIRES // 60, MORNING_EXPIRES % 60)
@@ -1142,3 +1150,41 @@ def staff_card(row):
     out["label"] = CHECKS.get(row.get("check_id"), {}).get("label")
     out["manager_label"] = dict(MANAGERS).get(row.get("manager"))
     return out
+
+
+# ================================================================ D-142 (the owner's decision 3, 23 Dec 2026): the message after the branches close
+CLOSING_DEADLINE = 23 * 60 + 30     # rule picked by the Duet thread, his to change: every branch that sold has closed, or 23:30 at the latest
+CLOSING_EARLIEST = 12 * 60
+CLOSING_AR = "اليوم اتقفل."
+CLOSING_QUIET_AR = "ومفيش حاجة جديدة محتاجاك النهارده."
+
+
+def closing_due(now, sold, closed):
+    """True once every branch that sold today has its closing (none sold: only at the deadline), and at 23:30 at the latest; never before noon."""
+    m = now.hour * 60 + now.minute
+    if m < CLOSING_EARLIEST:
+        return False
+    if m >= CLOSING_DEADLINE:
+        return True
+    return bool(sold) and set(sold) <= set(closed)
+
+
+def closing_text(new_open, cards, not_closed, level=1, names=()):
+    """The closing message: the day is closed, how many new things of today still wait for him (the top ones at the owner's text level), and the
+    branches that did not close. Level (c), or a forbidden detail: the notice-only text."""
+    if int(level) == 3:
+        return {"text": PUSH_AR["closing"], "notice_only": True, "reason": "level"}
+    lines = [CLOSING_AR]
+    shown, _rest = pick_for_message(list(cards or ()))
+    if new_open:
+        lines.append(f"اتفتح النهارده {int(new_open)} حاجات جديدة لسه مستنياك.")
+        lines += [card_line(i, c, level) for i, c in enumerate(shown, 1)]
+    else:
+        lines.append(CLOSING_QUIET_AR)
+    if not_closed:
+        nc = list(not_closed)
+        lines.append("ما قفلش لسه: " + "، ".join(nc[:4]) + (f" و{len(nc) - 4} كمان" if len(nc) > 4 else ""))
+    text = "\n".join(lines)
+    if forbidden(text, names) or len(text) >= MSG_MAX:
+        return {"text": PUSH_AR["closing"], "notice_only": True, "reason": "forbidden" if forbidden(text, names) else "long"}
+    return {"text": text, "notice_only": False, "reason": None}

@@ -218,3 +218,37 @@ def pending(now):
                           order_by="creation asc", limit_page_length=0)
 
 
+
+
+# ================================================================ D-142 (the owner's decision 3, 23 Dec 2026): the message after the branches close
+def _sold_and_closed(day):
+    """({profile: branch} of the tills that sold today, {profile} of those with a closing that did not fail)."""
+    sold = {p for p in frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": day, "pos_profile": ["is", "set"]},
+                                      pluck="pos_profile", distinct=True, limit_page_length=0) if p}
+    closed = {p for p in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "status": ["!=", "Failed"], "posting_date": day},
+                                        pluck="pos_profile", distinct=True, limit_page_length=0) if p}
+    branch = {p: (frappe.db.get_value("POS Profile", p, "warehouse") or p) for p in sold}
+    return branch, closed
+
+
+def closing(now, to=None):
+    """The day's one closing message, once every till that sold today has its closing, or at 23:30 at the latest (never before noon).
+    to: the recipient (the owner when None; the runtime test passes a fake one so it never takes a real day's key)."""
+    s = _settings()
+    if not int(s.get("team_closing_on", 1)):
+        return None
+    day = now.date()
+    me = to or recipient()
+    key = L.dedup("closing", day, me)
+    if frappe.db.exists(MESSAGE, {"dedup": key}):
+        return None
+    sold, closed = _sold_and_closed(day)
+    if not L.closing_due(now, set(sold), closed):
+        return None
+    not_closed = sorted({frappe.db.get_value("Warehouse", sold[p], "warehouse_name") or sold[p] for p in sold if p not in closed})
+    cards = _cards({"first_seen": [">=", str(day)]})
+    level = int(s["team_text_level"])
+    m = L.closing_text(len(cards), cards, not_closed, level=level, names=_names())
+    return _insert({"kind": "closing", "dedup": key, "day": day, "recipient": me, "cards": json.dumps([c["name"] for c in cards]),
+                    "count": len(cards), "level": level, "notice_only": 1 if m["notice_only"] else 0, "notice_reason": m["reason"],
+                    "text": m["text"], "push_text": L.push_text("closing", "cards"), "expires_at": L.expires_at("closing", now, day)})

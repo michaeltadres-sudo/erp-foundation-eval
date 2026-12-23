@@ -180,6 +180,7 @@
   "team_quiet_start",
   "team_quiet_end",
   "team_text_level",
+  "team_closing_on",
   "team_started_on",
   "team_sweep_cursor",
   "team_last_run_now"
@@ -1407,10 +1408,10 @@
   {
    "fieldname": "team_round_hour",
    "fieldtype": "Int",
-   "default": "8",
+   "default": "10",
    "permlevel": 1,
    "label": "Morning round hour",
-   "description": "07:45 to 13:00 (F15 runs at 07:30). Cautious default 8, yours to change."
+   "description": "07:45 to 13:00 (F15 runs at 07:30). The owner's choice (D-142, 23 Dec): 10."
   },
   {
    "fieldname": "team_round_minute",
@@ -1444,9 +1445,10 @@
   {
    "fieldname": "team_quiet_end",
    "fieldtype": "Int",
-   "default": "8",
+   "default": "10",
    "permlevel": 1,
-   "label": "Quiet hours to (hour)"
+   "label": "Quiet hours to (hour)",
+   "description": "The owner's choice (D-142): from midnight to 10:00 only the most serious notices; the rest waits for 10:00."
   },
   {
    "fieldname": "team_text_level",
@@ -1455,6 +1457,14 @@
    "permlevel": 1,
    "label": "Message text level",
    "description": "1 problem and size (no names, cost or profit), 2 all, 3 notice only. Cautious default 1."
+  },
+  {
+   "fieldname": "team_closing_on",
+   "fieldtype": "Check",
+   "default": "1",
+   "permlevel": 1,
+   "label": "A second message after the branches close",
+   "description": "D-142 (the owner's decision 3): once every branch that sold today has its closing, or at 23:30 at the latest, naming any branch not closed."
   },
   {
    "fieldname": "team_started_on",

@@ -625,6 +625,7 @@ def sweep(now=None):
         from paris_erp import team_send as S
 
         _send_safely("urgent", lambda: S.urgent(clock.now() if now is None else now))       # T4: urgent notices, queued only
+        _send_safely("closing", lambda: S.closing(clock.now() if now is None else now))     # D-142: the message after the branches close, queued only
         if all(r["outcome"] != "failed" and r.get("complete", True) for r in results.values()):
             _set_server(team_sweep_cursor=str(stamp))     # a failed or unfinished urgent check keeps the cursor: the next sweep reads it again (R32 c3)
         return {"results": {k: v["outcome"] for k, v in results.items()}, "since": str(since)}
