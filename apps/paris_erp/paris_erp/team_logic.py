@@ -914,11 +914,20 @@ def sync_headline(n):
     return f"{int(n)} مشكلة مزامنة مفتوحة على الكاشير ده بعد ما النت رجع"
 
 
-def exception_counts(rows, labels):
-    """RI6: (exceptions, refused attempts) among a day's log rows: the events of the owner's exceptions report, and every refused attempt."""
+RI6_ROUTINE = ("exchange", "stepup_verified", "privileged_login", "credential_self", "return_approval_used")
+
+
+def exception_counts(rows, labels, owner=None):
+    """RI6: (exceptions, refused attempts) among a day's log rows: the events of the owner's exceptions report less the routine ones (an exchange
+    at the till, his own second-factor code, a privileged sign-in, an own password change, an approved return executed), and every refused
+    attempt; the owner's own rows are left out (review). The card names this subset, not the digest's count of every row."""
     ex = ref = 0
     for r in rows or ():
+        if owner and r.get("employee") == owner:
+            continue
         e = str(r.get("event") or "")
+        if e in RI6_ROUTINE:
+            continue
         if e.endswith("_refused"):
             ref += 1
         elif e in labels:

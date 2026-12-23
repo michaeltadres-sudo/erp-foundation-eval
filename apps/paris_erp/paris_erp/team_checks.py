@@ -586,8 +586,10 @@ def fi8(ctx):
 
 # ---------------------------------------------------------------- T6 step 1: sales, staff, risk
 def sa1(ctx):
-    """A branch's net sales yesterday under 60% / 40% of its 4 same weekdays before (the daily report's own sales block on the same invoices); a
-    branch with no closing that day makes no card (C-SA1), and the day must have an average of 2,000 or more over at least 3 such days."""
+    """A branch's net sales yesterday under 60% / 40% of its 4 same weekdays before (the daily report's own sales block on the same invoices), with an
+    average of 2,000 or more over at least 3 such days. A branch with no closing that day, or with an open sync issue on its tills, makes no card
+    and is named as not checked (C-SA1, design 2.5): its day may still be missing sales. A past weekday with no sale at all (a holiday) is left out
+    of the average. The day is the Cairo day before the round."""
     from paris_erp import branch as B
 
     if not present("daily_report_logic"):
@@ -596,11 +598,17 @@ def sa1(ctx):
 
     day = add_days(getdate(ctx["day"]), -1)
     days = [day] + L.same_weekdays(day)
-    cards, cache = [], {}
+    cards, cache, skipped, checked = [], {}, [], set()
+    sync = frappe.db.exists("DocType", "PARIS Sync Issue")
     for wh in sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w}):
         profiles = B.profiles_of_branches([wh])
-        if not profiles or not frappe.db.exists("POS Closing Entry", {"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles]}):
+        if not profiles:
             continue
+        if not frappe.db.exists("POS Closing Entry", {"docstatus": 1, "status": ["!=", "Failed"], "posting_date": day, "pos_profile": ["in", profiles]}) or (
+                sync and frappe.db.exists("PARIS Sync Issue", {"status": "Open", "pos_profile": ["in", profiles]})):
+            skipped.append(wh)
+            continue
+        checked.add(f"{wh}|{day}")
         inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": ["in", days], "pos_profile": ["in", profiles]},
                              fields=["posting_date", "is_return", "grand_total", "rounded_total"], limit_page_length=0)
         by = {}
@@ -615,7 +623,7 @@ def sa1(ctx):
         cards.append(card("SA1", _company_of(wh, cache), wh, f"{wh}|{day}", sev, L.sales_drop_headline(net, avg, pct), amount=net,
                           figures=[("مبيعات امبارح", net), ("متوسط نفس اليوم", avg), ("أقل بـ %", pct)], route="daily_report",
                           fact_on=get_datetime(f"{day} 23:59:59")))
-    return done(cards)
+    return done(cards, checked=checked, complete=not skipped, notes=[f"{w}: not checked" for w in skipped])
 
 
 def hr1(ctx):
@@ -642,7 +650,7 @@ def hr2(ctx):
         return result("not_installed")
     d = getdate(ctx["day"])
     month = d.strftime("%Y-%m")
-    people = set(frappe.get_all("Sales Person", filters={"enabled": 1, "is_group": 0}, pluck="name"))
+    people = set(frappe.get_all("Sales Person", filters={"enabled": 1, "is_group": 0, "paris_branch": ["is", "set"]}, pluck="name"))   # F5's own
     with_target = set(frappe.get_all("PARIS Sales Target", filters={"month": month}, pluck="sales_person"))
     n = len(people - with_target)
     if not L.targets_missing(d, n):
@@ -677,14 +685,18 @@ def ri6(ctx):
         return result("not_installed")
     from paris_erp import exceptions_report as XR
 
+    from paris_erp.owner import owner_account
+
     y = add_days(getdate(ctx["day"]), -1)
     rows = XR.collect(y)
-    ex, ref = L.exception_counts(rows, set(XR.LABELS))
+    owner = owner_account()
+    ex, ref = L.exception_counts(rows, set(XR.LABELS), owner=owner)
     if not ex and not ref:
         return done([], checked={str(y)})
-    keep = [r for r in rows if str(r.get("event") or "").endswith("_refused") or r.get("event") in XR.LABELS]
+    keep = [r for r in rows if r.get("employee") != owner and str(r.get("event") or "") not in L.RI6_ROUTINE
+            and (str(r.get("event") or "").endswith("_refused") or r.get("event") in XR.LABELS)]
     return done([card("RI6", None, None, str(y), "Medium", L.exceptions_headline(ex, ref), quantity=ex + ref, unit="row",
-                      figures=[("استثناءات", ex), ("محاولات اترفضت", ref)], route="exceptions",
+                      figures=[("استثناءات غير العادية", ex), ("محاولات اترفضت", ref)], route="exceptions",
                       people=[r.get("employee") for r in keep], fact_on=max(get_datetime(r["timestamp"]) for r in keep))], checked={str(y)})
 
 
