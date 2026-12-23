@@ -654,6 +654,8 @@ def urgent_decision(card, settings, now, sent_today):
     ST1: at once, outside the cap; in quiet hours held, never dropped. Critical: always at once (it is never pushed out, cap or quiet hours).
     High: at once in the day while the cap is free, then merged; in quiet hours held. Lower severities wait for the morning."""
     sev = card.get("severity")
+    if not int(settings["team_urgent_on"]):
+        return "held"                      # urgent off: the sweep does not run; everything waits for the morning message
     if sev == "Critical":
         return "send"
     if card.get("check_id") == "ST1":
@@ -690,7 +692,8 @@ def _rank_key(c):
 
 
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
-_PHONE = re.compile(r"(?:\d[ \-]?){8,}\d")
+_PHONE = re.compile(r"(?:\d[ \-./]{0,2}){8,}\d")     # 9 digits or more with separators (a mobile, 02 and a landline)
+_LANDLINE = re.compile(r"\d{8,}")                    # 8 digits together (a landline without its code)
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
 
@@ -698,7 +701,8 @@ def forbidden(text, names=()):
     """What makes a text unfit to leave the program as it is: a phone (9 digits or more, Arabic or Latin, spaces and dashes allowed; amounts are
     written 1,234,567 and dates 2026-12-23), an e-mail address, or one of `names` (customers and suppliers). None when clean."""
     t = (text or "").translate(_ARABIC_DIGITS)
-    if _PHONE.search(t):
+    t = re.sub(r"[()\u060c\u066b\u066c]", " ", t)       # brackets and the Arabic comma and separators split digits like spaces
+    if _PHONE.search(t) or _LANDLINE.search(t):
         return "phone"
     if _EMAIL.search(t):
         return "email"
@@ -752,7 +756,7 @@ def _undone(results):
     bad = [r for r in results or () if r.get("outcome") not in ("ok", "cards") or not r.get("complete", True)]
     labels = []
     for r in bad:
-        lbl = CHECKS.get(r.get("check_id"), {}).get("label") or str(r.get("check_id"))
+        lbl = F20_AR if r.get("check_id") == "F20" else (CHECKS.get(r.get("check_id"), {}).get("label") or str(r.get("check_id")))
         if lbl not in labels:
             labels.append(lbl)
     return labels
@@ -773,12 +777,18 @@ def _notice(kind, state, reason, shown=(), rest=0):
     return {"text": notice_text(kind, state), "notice_only": True, "reason": reason, "shown": list(shown), "rest": rest, "state": state}
 
 
-def morning_text(f20, cards, results, level=1, names=(), f20_failed=False, f20_refused=False, limit=MSG_MAX):
+F20_AR = "ملخص الصبح"
+
+
+def morning_text(f20, cards, results, level=1, names=(), f20_failed=False, f20_refused=False, limit=MSG_MAX, open_count=None):
     """The morning message: greeting, the F20 text (level (a): without its value lines), the top cards, the count of the rest and what could not
     be checked. Under `limit`: cards are dropped from the end and the count corrected; a line is never cut. Forbidden content anywhere, the F20
     text refusing itself, or level (c): the notice-only text, with the reason (the check id, 'f20', 'level' or 'long')."""
     cards = list(cards or ())
-    state = summary(results, len(cards))
+    results = list(results or ())
+    if f20_failed:                         # the F20 part is missing: say so, and never «كله تمام» (review)
+        results.append({"check_id": "F20", "outcome": "failed", "complete": False})
+    state = summary(results, max(len(cards), int(open_count or 0)))
     shown, rest = pick_for_message(cards)
     if int(level) == 3:
         return _notice("morning", state, "level", shown, rest)
@@ -797,11 +807,13 @@ def morning_text(f20, cards, results, level=1, names=(), f20_failed=False, f20_r
         lines = [GREETING_AR]
         if part20:
             lines += part20.split("\n")
-        if shown or rest:
+        if shown:
             lines.append(f"محتاجينك في {len(shown)}:")
             lines += [card_line(i, c, level) for i, c in enumerate(shown, 1)]
             if rest:
                 lines.append(f"وفي {rest} حاجات أقل أهمية على الشاشة.")
+        elif rest:
+            lines.append(f"فيه {rest} حاجات على الشاشة.")
         elif state == "all_clear":
             lines.append(ALL_CLEAR_AR)
         if undone:

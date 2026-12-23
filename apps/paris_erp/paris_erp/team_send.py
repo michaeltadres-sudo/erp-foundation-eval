@@ -76,12 +76,14 @@ def _f20(day):
 
 
 def compose_morning(day, results=(), level=None):
-    """The morning text for `day` at `level` (the owner's setting when None), without writing anything."""
+    """The morning text for `day` at `level` (the owner's setting when None), without writing anything. A snoozed or dismissed card is still
+    open: it is not named, but the day is not «كله تمام» (review)."""
     s = _settings()
     level = int(level or s["team_text_level"])
     text, failed, refused = _f20(getdate(day))
     cards = _cards()
-    m = L.morning_text(text, cards, list(results or ()), level=level, names=_names(), f20_failed=failed, f20_refused=refused)
+    still_open = frappe.db.count(CARD, {"state": ["in", list(L.OPEN_STATES)]})
+    m = L.morning_text(text, cards, list(results or ()), level=level, names=_names(), f20_failed=failed, f20_refused=refused, open_count=still_open)
     m["cards"] = cards
     m["level"] = level
     return m
@@ -119,10 +121,11 @@ def _insert(row):
         return None
 
 
-def morning(now, results=()):
-    """The day's one morning message (it always goes, even when all is well: S12). Every card it holds, shown or counted, is told."""
+def morning(now, results=(), to=None):
+    """The day's one morning message (it always goes, even when all is well: S12). Every card it holds, shown or counted, is told.
+    to: the recipient (the owner when None; the runtime test passes a fake one so it never takes a real day's key)."""
     day = now.date() if isinstance(now, datetime.datetime) else getdate(now)
-    me = recipient()
+    me = to or recipient()
     key = L.dedup("morning", day, me)
     if frappe.db.exists(MESSAGE, {"dedup": key}):
         return None
@@ -187,14 +190,14 @@ def urgent(now, cards=None):
 def _merge(c, day, me, now, level):
     """Past the cap: one merged message for the rest of the day; while it is still queued, later ones are added to its count."""
     key = L.dedup("merged", day, me)
-    row = frappe.db.get_value(MESSAGE, {"dedup": key}, ["name", "cards", "push_state"], as_dict=True)
+    row = frappe.db.get_value(MESSAGE, {"dedup": key}, ["name", "cards", "push_state", "expires_at"], as_dict=True)
     if not row:
         return _insert({"kind": "merged", "dedup": key, "day": day, "recipient": me, "severity": c["severity"], "cards": json.dumps([c["name"]]),
                         "count": 1, "level": level, "notice_only": 1 if int(level) == 3 else 0, "notice_reason": "level" if int(level) == 3 else None,
                         "text": L.notice_text("merged", "cards") if int(level) == 3 else L.merged_text(1),
                         "push_text": L.push_text("merged", "cards"), "expires_at": L.expires_at("merged", now, day)})
-    if row.push_state != "queued":
-        return "on the screen"               # the merged message went: the rest is on the screen and in the morning message
+    if row.push_state != "queued" or L.expired(get_datetime(row.expires_at), now):
+        return None                          # it went or expired: the card is not told, it waits for the morning message (review)
     got = json.loads(row.cards or "[]")
     if c["name"] not in got:
         got.append(c["name"])

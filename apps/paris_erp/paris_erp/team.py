@@ -471,6 +471,18 @@ def _prune_runs():
         frappe.db.delete(RUN, {"creation": ["<", add_days(now_datetime(), -RUN_KEEP_DAYS)]})
 
 
+def _send_safely(what, fn):
+    """T4: a failing message layer never undoes the round's cards, its run row or the sweep's cursor (review): its own savepoint, the error class
+    logged, never a figure. A card it did not tell keeps needs_notice and goes in the next message."""
+    frappe.db.savepoint("paris_team_send")
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001
+        frappe.db.rollback(save_point="paris_team_send")
+        frappe.log_error(title="paris_erp team message", message=f"{what}: {type(exc).__name__}")
+        return None
+
+
 def morning_round(force=False, managers=None, now=None):
     """The round of the day (force: «شغّلهم دلوقتي» / the tests). Returns {run, results, summary} or None (team off, not its time, already run,
     another worker holds the lock: K1)."""
@@ -508,7 +520,7 @@ def morning_round(force=False, managers=None, now=None):
         if not force:                      # T4: the day's one morning message (queued only; «شغّلهم دلوقتي» writes none)
             from paris_erp import team_send as S
 
-            S.morning(now, [dict(v, check_id=k) for k, v in results.items()])
+            _send_safely("morning", lambda: S.morning(now, [dict(v, check_id=k) for k, v in results.items()]))
         with _Writer():
             frappe.db.set_value(RUN, run, {"ended": now_datetime(), "outcome": summ, "cards": sum(len(r["cards"]) for r in results.values())},
                                 update_modified=False)
@@ -545,7 +557,7 @@ def sweep(now=None):
         housekeeping()
         from paris_erp import team_send as S
 
-        S.urgent(clock.now() if now is None else now)       # T4: urgent notices, queued only
+        _send_safely("urgent", lambda: S.urgent(clock.now() if now is None else now))       # T4: urgent notices, queued only
         _set_server(team_sweep_cursor=str(stamp))
         return {"results": {k: v["outcome"] for k, v in results.items()}, "since": str(since)}
     finally:
