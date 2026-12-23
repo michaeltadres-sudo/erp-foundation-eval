@@ -773,10 +773,10 @@ def _staff_cards(user, branches, branch=None, manager=None, state=None):
 
     if branch:
         branches = [b for b in branches if b == branch]
-    if not branches:
-        return []
+    if not branches or (state and state not in L.OPEN_STATES):
+        return []                    # open cards only: the history (closed, dismissed) is the owner's (review)
     f = {"branch": ["in", branches], "is_cost": 0, "check_id": ["in", list(L.STAFF_SOURCE)],
-         "state": state if state in L.OPEN_STATES else ["in", list(L.OPEN_STATES)]}       # open cards only: the history is the owner's (review)
+         "state": state if state in L.OPEN_STATES else ["in", list(L.OPEN_STATES)]}
     if manager in L.MANAGER_IDS:
         f["manager"] = manager
     rows = frappe.get_all(DT, filters=f, fields=CARD_FIELDS, order_by="last_change desc", limit_page_length=200)
