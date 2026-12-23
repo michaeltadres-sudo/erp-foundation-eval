@@ -25,7 +25,8 @@ guards() {  # app
     case "$res" in "$B/apps/$app/$app") imp_ok="$imp_ok $svc";; *) imp_bad="$imp_bad $svc(${res:0:80})";; esac
   done
   if [ -z "$imp_bad" ]; then echo "CHECK paris_runtime python_import_in_every_container=PASS expected=all6 actual=ok:$imp_ok"
-  else echo "CHECK paris_runtime python_import_in_every_container=FAIL expected=all6 actual=ok:$imp_ok bad:$imp_bad"; bad=1; fi
+  else echo "CHECK paris_runtime python_import_in_every_container=FAIL expected=all6 actual=ok:$imp_ok bad:$imp_bad"; bad=1
+    case "$imp_bad" in *websocket*) $COMPOSE logs --no-color --tail 25 websocket 2>&1 | cut -c1-220 | sed 's/^/    websocket log: /';; esac; fi
   n=$($COMPOSE exec -T backend bash -c "grep -cx '$app' $B/sites/apps.txt" 2>/dev/null | tr -d '\r')
   if [ "$n" = "1" ]; then echo "CHECK paris_runtime apps_txt_lists_app_once=PASS expected=1 actual=$n"
   else echo "CHECK paris_runtime apps_txt_lists_app_once=FAIL expected=1 actual=${n:-?}"; bad=1; fi
@@ -69,7 +70,11 @@ for svc in $SERVICES; do
   done
   if [ "$ok" != yes ]; then
     # The websocket service is Node.js; it loads app code only from realtime/handlers.js, which this app does not ship.
-    if [ "$svc" = websocket ]; then echo "app_runtime: websocket copy failed (non-fatal: the app ships no realtime handlers)"; continue; fi
+    if [ "$svc" = websocket ]; then
+      echo "app_runtime: websocket copy failed (non-fatal: the app ships no realtime handlers); its last log lines (UPG-1664 diagnosis):"
+      $COMPOSE logs --no-color --tail 25 websocket 2>&1 | cut -c1-220 | sed 's/^/    /'
+      continue
+    fi
     rm -f "$PKG"; exit 1
   fi
   echo "app_runtime: $svc ok"
