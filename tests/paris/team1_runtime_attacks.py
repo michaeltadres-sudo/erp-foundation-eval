@@ -661,7 +661,11 @@ def _run(undo):
     # ---------------------------------------------------------------- K1, K2
     nine = datetime.datetime.combine(today, datetime.time(9, 0))
     wa0 = frappe.db.count("PARIS WhatsApp Message")
+    import time as _time
+    _t0 = _time.monotonic()
     a = T.morning_round(now=nine)
+    # T4 «first load measurement» (design 2.13): the scheduled round with the message, on the fake data of this site; recorded, not judged
+    _info(f"load morning_round seconds={_time.monotonic() - _t0:.1f} checks={len((a or {}).get('results') or {})} cards={frappe.db.count(DT)}")
     b = T.morning_round(now=nine)
     frappe.db.commit()
     check("k1_two_rounds_the_same_day_one_round", lambda: (b is None and frappe.db.count("PARIS Team Run", {"run_key": f"morning|{today}"}) == 1, f"{bool(a)} {bool(b)}"))
