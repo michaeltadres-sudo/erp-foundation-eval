@@ -261,7 +261,8 @@ def upsert(c, ctx):
         doc = {"doctype": DT, "check_id": c["check_id"], "manager": meta["manager"], "company": c["company"], "branch": c["branch"],
                "identity": c["identity"], "kind": meta["kind"], "card_key": key, "open_key": key, "state": "new", "first_seen": now, "last_seen": now,
                "last_change": now, "occurrences": 1, "as_of": ctx["as_of"], "fact_on": c.get("fact_on"),
-               "back_again_of": last[0].name if last and L.back_again(get_datetime(last[0].closed_on), now) else None, "needs_notice": 1}
+               "back_again_of": last[0].name if last and L.back_again(get_datetime(last[0].closed_on), now) else None,
+               "needs_notice": 0 if meta.get("learning") else 1}        # a learning card is never to be told (T7)
         doc.update(_content(c, meta))
         try:
             with _Writer():
@@ -291,7 +292,8 @@ def upsert(c, ctx):
     changed = (cur.severity != c["severity"]) or (flt(cur.amount) != flt(c["amount"])) or woke
     if changed:
         upd["last_change"] = now
-    if L.worth_telling_again(cur.sent_severity, cur.sent_amount, cur.sent_quantity, c["severity"], c["amount"], c["quantity"]) and cur.sent_severity:
+    if L.worth_telling_again(cur.sent_severity, cur.sent_amount, cur.sent_quantity, c["severity"], c["amount"], c["quantity"]) and cur.sent_severity \
+            and not meta.get("learning"):
         upd["needs_notice"] = 1
     if woke:
         upd["state"] = woke
@@ -485,7 +487,6 @@ def run_checks(ids, ctx, kind):
     return results
 
 
-CATCH_UP_DAYS = {"W": 7, "M": 31}
 
 
 def _last_ran(cid):
@@ -511,8 +512,7 @@ def _due_ids(day, force, managers=None):
         due = force or "D" in meta["when"] or meta["when"] == "U"
         for w in ("W", "M"):
             if not due and w in meta["when"]:
-                last = _last_ran(cid)
-                due = L.cadence_today(w, day) or not last or (now_datetime() - get_datetime(last)).days >= CATCH_UP_DAYS[w]
+                due = L.cadence_today(w, day) or L.catch_up_due(w, day, _last_ran(cid))
         if due:
             ids.append(cid)
     return ids

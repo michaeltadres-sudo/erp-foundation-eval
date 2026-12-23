@@ -83,8 +83,9 @@ def compose_morning(day, results=(), level=None):
     level = int(level or s["team_text_level"])
     text, failed, refused = _f20(getdate(day))
     cards = _cards()
-    still_open = frappe.db.count(CARD, {"state": ["in", list(L.OPEN_STATES)]})
-    m = L.morning_text(text, cards, list(results or ()), level=level, names=_names(), f20_failed=failed, f20_refused=refused, open_count=still_open)
+    still_open = frappe.db.count(CARD, {"state": ["in", list(L.OPEN_STATES)], "check_id": ["not in", list(L.LEARNING) or ["-"]]})
+    m = L.morning_text(text, cards, L.without_learning(results), level=level, names=_names(), f20_failed=failed, f20_refused=refused,
+                       open_count=still_open)
     m["cards"] = cards
     m["level"] = level
     return m
@@ -161,7 +162,7 @@ def urgent(now, cards=None):
     day = now.date()
     level = int(s["team_text_level"])
     names = None
-    todo = cards if cards is not None else _cards({"needs_notice": 1})
+    todo = [c for c in (cards if cards is not None else _cards({"needs_notice": 1})) if c.get("check_id") not in L.LEARNING]   # never a learning card
     todo = sorted(todo, key=lambda c: (L._rank_key(c), str(c["name"])))
     out = []
     for c in todo:

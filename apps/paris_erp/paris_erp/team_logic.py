@@ -1026,8 +1026,11 @@ def late_reservations(rows, today):
         p = r.get("pickup_date")
         if not p or not r.get("branch"):
             continue
-        p = _d(p)
-        if p >= today:
+        try:
+            p = _d(p)
+        except (TypeError, ValueError):
+            p = None
+        if p is None or p >= today:
             continue
         g = by.setdefault(r["branch"], {"branch": r["branch"], "count": 0, "deposits": 0.0, "names": [], "oldest": p})
         g["count"] += 1
@@ -1059,12 +1062,26 @@ def _branches_ar(n, verb_one, verb_many):
     return f"فرع {verb_one}" if n == 1 else f"{int(n)} فروع {verb_many}"
 
 
-def rank_headline(up, down):
-    if not up and not down:
-        return "ترتيب الفروع الشهر اللي فات: نفس الترتيب"
+def rank_headline(up, down, month):
     parts = []
     if up:
         parts.append(_branches_ar(up, "طلع", "طلعت"))
     if down:
         parts.append(_branches_ar(down, "نزل", "نزلت"))
-    return "ترتيب الفروع الشهر اللي فات: " + " و".join(parts)
+    return f"ترتيب الفروع شهر {month}: " + " و".join(parts)
+
+
+def catch_up_due(when, day, last_good):
+    """A weekly / monthly check missed on its day runs on the next round: due when it has had no good run since its period began (the 1st of
+    the month; the last Saturday), whatever ran before (a tap on «شغّلهم دلوقتي» included). Review of T7: a run 31 days back could slip weeks."""
+    day = _d(day)
+    start = day.replace(day=1) if when == "M" else day - _dt.timedelta(days=(day.weekday() - 5) % 7)
+    if last_good is None:
+        return True
+    last = last_good.date() if isinstance(last_good, _dt.datetime) else _d(last_good)
+    return last < start
+
+
+def without_learning(results):
+    """The results that speak for the day: a learning check's (T7) never decides «كله تمام» nor goes on the «ما قدرتش أراجع» line."""
+    return [r for r in results or () if r.get("check_id") not in LEARNING]

@@ -824,9 +824,12 @@ def sg1(ctx):
         return done([], notes=["no month before to compare"])
     up, down = L.rank_moves(data["rank"], data["prev_rank"])
     month = last.strftime("%Y-%m")
-    return done([card("SG1", None, None, month, "Low", L.rank_headline(len(up), len(down)), quantity=len(up) + len(down), unit="branch",
+    notes = [n for n in (data.get("notes") or ()) if n == "UNCOSTED_SALES"]       # shown as a note, as on the ranking screen; positions stand
+    if not up and not down:
+        return done([], checked={month}, notes=notes)              # nobody moved: no card (review)
+    return done([card("SG1", None, None, month, "Low", L.rank_headline(len(up), len(down), month), quantity=len(up) + len(down), unit="branch",
                       figures=[("طلعوا", len(up)), ("نزلوا", len(down))], route="branch_rank", fact_on=get_datetime(f"{d} 00:00:00"),
-                      is_cost=True)], complete="UNCOSTED_SALES" not in (data.get("notes") or ()), checked={month})
+                      is_cost=True)], checked={month}, notes=notes)
 
 
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
