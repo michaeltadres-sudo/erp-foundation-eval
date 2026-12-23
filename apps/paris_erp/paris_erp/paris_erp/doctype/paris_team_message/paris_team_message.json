@@ -1,0 +1,153 @@
+{
+ "actions": [],
+ "creation": "2026-12-23 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "links": [],
+ "modified": "2026-12-23 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "owner": "Administrator",
+ "states": [],
+ "name": "PARIS Team Message",
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1 T4: the team's morning message and urgent notices, queued for push (and for WhatsApp once a line is linked: none now). Owner only.",
+ "field_order": [
+  "kind",
+  "dedup",
+  "day",
+  "recipient",
+  "severity",
+  "card",
+  "cards",
+  "count",
+  "level",
+  "notice_only",
+  "notice_reason",
+  "text",
+  "push_text",
+  "push_state",
+  "wa_state",
+  "expires_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "Kind",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "dedup",
+   "fieldtype": "Data",
+   "label": "Dedup key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "day",
+   "fieldtype": "Date",
+   "label": "Day",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "recipient",
+   "fieldtype": "Link",
+   "label": "Recipient",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Data",
+   "label": "Severity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "card",
+   "fieldtype": "Data",
+   "label": "Card",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cards",
+   "fieldtype": "Code",
+   "label": "Cards",
+   "read_only": 1
+  },
+  {
+   "fieldname": "count",
+   "fieldtype": "Int",
+   "label": "Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "level",
+   "fieldtype": "Int",
+   "label": "Text level",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notice_only",
+   "fieldtype": "Check",
+   "label": "Notice only",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notice_reason",
+   "fieldtype": "Data",
+   "label": "Notice reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Long Text",
+   "label": "Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "push_text",
+   "fieldtype": "Data",
+   "label": "Push text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "push_state",
+   "fieldtype": "Data",
+   "label": "Push state",
+   "read_only": 1
+  },
+  {
+   "fieldname": "wa_state",
+   "fieldtype": "Data",
+   "label": "WhatsApp state",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires at",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  },
+  {
+   "role": "PARIS Owner",
+   "read": 1
+  }
+ ],
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "in_create": 1,
+ "read_only": 1
+}

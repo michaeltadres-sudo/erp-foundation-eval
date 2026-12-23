@@ -25,7 +25,8 @@ DT = "PARIS Team Card"
 PERSON = "PARIS Team Card Person"
 EVENT = "PARIS Team Card Event"
 RUN = "PARIS Team Run"
-DOCTYPES = (DT, PERSON, EVENT, RUN)
+MESSAGE = "PARIS Team Message"
+DOCTYPES = (DT, PERSON, EVENT, RUN, MESSAGE)
 SETTINGS = "PARIS Settings"
 SERVER_FIELDS = ("team_started_on", "team_sweep_cursor", "team_last_run_now")
 LOCK = "paris_team_run"           # one lock for the round, the sweep and run_now: they never write the same new card at once (review M5)
@@ -504,6 +505,10 @@ def morning_round(force=False, managers=None, now=None):
         housekeeping()
         _prune_runs()
         summ = L.summary(list(results.values()), open_cards=frappe.db.count(DT, {"state": ["in", list(L.OPEN_STATES)]}))   # as overview() (Gemini R31 claim 3)
+        if not force:                      # T4: the day's one morning message (queued only; «شغّلهم دلوقتي» writes none)
+            from paris_erp import team_send as S
+
+            S.morning(now, [dict(v, check_id=k) for k, v in results.items()])
         with _Writer():
             frappe.db.set_value(RUN, run, {"ended": now_datetime(), "outcome": summ, "cards": sum(len(r["cards"]) for r in results.values())},
                                 update_modified=False)
@@ -538,6 +543,9 @@ def sweep(now=None):
         ctx = _ctx("sweep", since=since, full=False, touched=_touched_stocktakes(since))
         results = run_checks(ids, ctx, "sweep")
         housekeeping()
+        from paris_erp import team_send as S
+
+        S.urgent(clock.now() if now is None else now)       # T4: urgent notices, queued only
         _set_server(team_sweep_cursor=str(stamp))
         return {"results": {k: v["outcome"] for k, v in results.items()}, "since": str(since)}
     finally:

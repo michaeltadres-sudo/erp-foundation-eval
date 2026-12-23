@@ -1029,7 +1029,7 @@ for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_op
 # TEAM-1 (D-139, docs/design/TEAM1_DESIGN.md): the owner's management team «فريقك». The team's rows are written by the team only and read by the
 # owner alone (every route that names them is refused to anybody else, Administrator included once an owner is designated); the morning round
 # (*/15, once a day from his time) and the urgent sweep (*/5); off by default (team_enabled, the owner's, logged). Nothing is sent here.
-for _dt in ("PARIS Team Card", "PARIS Team Card Person", "PARIS Team Card Event", "PARIS Team Run"):
+for _dt in ("PARIS Team Card", "PARIS Team Card Person", "PARIS Team Card Event", "PARIS Team Run", "PARIS Team Message"):
     permission_query_conditions[_dt] = "paris_erp.team.query_conditions"
     has_permission[_dt] = "paris_erp.team.has_permission"
 before_request.append("paris_erp.team.before_request")
