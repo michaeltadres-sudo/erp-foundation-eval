@@ -367,8 +367,11 @@ def _run(undo):
         check(f"st1_no_{act}", lambda act=act: raises(lambda: as_user(OWNER, lambda: T.act(c1[0].name, act, reason="a long enough reason here", days=1)),
                                                       "TEAM_STOCKTAKE_STAYS"))
     frappe.db.rollback()
-    T.sweep()
+    r_sw2 = T.sweep()
     frappe.db.commit()
+    # CI 51209361346: the second sweep updates the cards it made; a card with no plain amount wrote NULL into a number column and the whole stock
+    # check failed (so later stocktakes got no card)
+    check("st1_second_sweep_updates_its_cards_cleanly", lambda: (bool(r_sw2) and r_sw2["results"].get("ST1") in ("cards", "ok"), str(r_sw2)[:200]))
     check("st1_decided_not_seen_stays_open", lambda: (cards_of("ST1", S1)[0].state == "new", cards_of("ST1", S1)[0].state))
     check("st1_second_sweep_no_second_card", lambda: (len(cards_of("ST1", S1)) == 1, ""))
     as_user(OWNER, lambda: T.act(c1[0].name, "seen"))

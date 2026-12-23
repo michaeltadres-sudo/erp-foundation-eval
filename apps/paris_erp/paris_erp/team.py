@@ -240,7 +240,8 @@ def _locked_open(key):
 
 def _content(c, meta):
     cost = bool(meta.get("cost")) and any(f.get("cost") for f in c["figures"])
-    return {"severity": c["severity"], "amount": c["amount"], "quantity": c["quantity"], "unit": c["unit"], "figures": _j(c["figures"]),
+    # number columns are NOT NULL: a card with no plain amount / quantity stores 0, as its first insert did (CI 51209361346)
+    return {"severity": c["severity"], "amount": flt(c["amount"]), "quantity": flt(c["quantity"]), "unit": c["unit"], "figures": _j(c["figures"]),
             "headline": c["headline"], "evidence": _j(c["evidence"]), "route": c["route"], "is_cost": 1 if (c["is_cost"] or (meta.get("owner_only") and cost)) else 0,
             "has_cost_figures": 1 if any(f.get("cost") for f in c["figures"]) else 0, "always_show": 1 if meta.get("always_show") else 0,
             "source_status": c.get("status"), "complete": 1 if c.get("complete", True) else 0}
