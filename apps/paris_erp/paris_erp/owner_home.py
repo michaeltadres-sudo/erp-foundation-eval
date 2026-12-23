@@ -55,7 +55,7 @@ APPROVAL_CARDS = ("paris_erp.approvals_inbox", "paris_erp.approvals", "paris_erp
 STANDBY_CARDS = ("paris_erp.standby", "paris_erp.standby_guard")
 # Quick actions: (key, desk Page) shown only when the page exists; every target keeps its own server-side rules.
 ACTIONS = (("daily", "paris-daily-report"), ("approvals", "paris-approvals"), ("handover", "paris-cash-handover"),
-           ("permissions", "paris-permissions"))
+           ("permissions", "paris-permissions"), ("team", "paris-team"))
 
 
 # ---------------------------------------------------------------- who may see it
@@ -240,8 +240,24 @@ def _backup():
     return L.backup_state(newest, time.time())
 
 
+def _team_open():
+    """TEAM-1 T2: the number of open «فريقك» cards for the link's badge (a count only, never a figure); None when the team is not installed."""
+    if not frappe.db.table_exists("PARIS Team Card"):
+        return None
+    return frappe.db.count("PARIS Team Card", {"state": ["in", ["new", "seen", "assigned", "snoozed", "dismissed"]]})
+
+
 def _actions():
-    out = [{"k": k, "u": f"/desk/{page}"} for k, page in ACTIONS if frappe.db.exists("Page", page)]
+    out = []
+    for k, page in ACTIONS:
+        if not frappe.db.exists("Page", page):
+            continue
+        row = {"k": k, "u": f"/desk/{page}"}
+        if k == "team":
+            n = _team_open()
+            if n:
+                row["n"] = n
+        out.append(row)
     return out + [{"k": "desk", "u": "/desk"}]
 
 

@@ -463,6 +463,18 @@ def _run(undo):
     for cid in ("RI2", "RI5"):
         want = "not_installed" if not C.present({"RI2": "ai_cashier", "RI5": "health"}[cid]) else res.get(cid, {}).get("outcome")
         check(f"{cid.lower()}_missing_feature_is_said", lambda cid=cid, want=want: (res.get(cid, {}).get("outcome") == want, str(res.get(cid))))
+    # T2 A9: opening the page (its GET endpoints) changes nothing
+    def snap():
+        return (frappe.db.count(DT), str(frappe.db.sql("select max(`modified`) from `tabPARIS Team Card`")[0][0]),
+                frappe.db.count("PARIS Team Card Event"), frappe.db.count("PARIS Team Run"))
+    before = snap()
+    as_user(OWNER, lambda: (T.overview(), T.my_cards(), T.my_cards(state="closed")))
+    check("t2_a9_the_page_reads_change_nothing", lambda: (snap() == before, f"{before} {snap()}"))
+    check("t2_the_page_is_installed", lambda: (bool(frappe.db.exists("Page", "paris-team")), ""))
+    from paris_erp import owner_home as OH
+    acts = OH._actions()
+    check("t2_owner_home_links_the_team_with_its_count", lambda: (any(a["k"] == "team" and a["u"] == "/desk/paris-team" and a.get("n", 0) >= 1 for a in acts),
+                                                                 str(acts)[:200]))
     ov = as_user(OWNER, lambda: T.overview())
     check("no_all_clear_on_a_doubt_or_cards", lambda: (not ov["all_clear"] and ov["summary"] != L.ALL_CLEAR_AR, ov["summary"]))
     check("eleven_managers_on_the_overview", lambda: ([m["manager"] for m in ov["managers"]] == list(L.MANAGER_IDS), ""))

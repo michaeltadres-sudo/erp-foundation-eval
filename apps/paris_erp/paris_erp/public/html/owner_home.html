@@ -55,7 +55,7 @@ main{padding:10px;max-width:560px;margin:0 auto}
     overdue: "فلوس متأخرة على عملاء", cheques: "شيكات مستحقة قريب", anomalies: "حاجات غريبة (آخر ٧ أيام)",
     dead_stock: "بضاعة راكدة أو بطيئة", handover: "كاش لسه ما اتسلمش", backup: "النسخة الاحتياطية", standby: "السيرفر الاحتياطي"
   };
-  var ACTIONS = {daily: "تقرير اليوم", approvals: "الموافقات", handover: "تسليم الكاش", permissions: "الصلاحيات", desk: "النظام الكامل"};
+  var ACTIONS = {daily: "تقرير اليوم", approvals: "الموافقات", handover: "تسليم الكاش", permissions: "الصلاحيات", team: "فريقك", desk: "النظام الكامل"};
   var KINDS = {cash_move: "حركة كاش", "return": "مرتجع"};
 
   function el(tag, cls, text) {
@@ -166,7 +166,7 @@ main{padding:10px;max-width:560px;margin:0 auto}
     var g = el("div", "actions");
     (list || []).forEach(function (x) {
       if (typeof x.u !== "string" || x.u.charAt(0) !== "/" || x.u.charAt(1) === "/") { return; }
-      var a = el("a", null, ACTIONS[x.k] || x.k);
+      var a = el("a", null, (ACTIONS[x.k] || x.k) + (typeof x.n === "number" && x.n > 0 ? " (" + count(x.n) + ")" : ""));
       a.href = x.u;
       g.appendChild(a);
     });

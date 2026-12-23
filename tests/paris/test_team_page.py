@@ -43,7 +43,8 @@ def test_a9_loading_the_page_changes_nothing():
     assert "team.act" not in load and "team.run_now" not in load
     # «شفته» and every other action is sent only from a button press
     for fn in ("do_act", "run_now"):
-        assert re.search(r"\.on\(\"click\",[^\n]*" + fn, js) or re.search(r"btn\([^\n]*" + fn, js), fn
+        assert (re.search(r"\.on\(\"click\",[^\n]*" + fn, js) or re.search(r"btn\([^\n]*" + fn, js)
+                or re.search(r"set_(primary|secondary)_action\([^\n]*" + fn, js)), fn
 
 
 def test_k3_a_tap_sends_the_state_it_saw():
