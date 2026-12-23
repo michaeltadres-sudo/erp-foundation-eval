@@ -189,7 +189,7 @@ def _mode_types(profile):
 
 
 def _payment_account(mode, company):
-    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    from paris_erp.erp_compat import mode_account as get_bank_cash_account   # UPG-1664: the plain lookup (erp_compat)
 
     return get_bank_cash_account(mode, company)["account"]
 

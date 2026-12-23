@@ -182,7 +182,8 @@ def run():
     fn = getattr(P, "open_shift", None)
     check("whitelisted", lambda: (fn in frappe.whitelisted, ""))
     check("not_for_guest", lambda: (fn not in frappe.guest_methods, ""))
-    check("post_only", lambda: (frappe.allowed_http_methods_for_whitelisted_func.get(fn) == ["POST"], str(frappe.allowed_http_methods_for_whitelisted_func.get(fn))))
+    # D-072 (UPG-1664): Frappe v16.68.0 keeps the methods as a tuple
+    check("post_only", lambda: (list(frappe.allowed_http_methods_for_whitelisted_func.get(fn) or []) == ["POST"], str(frappe.allowed_http_methods_for_whitelisted_func.get(fn))))
 
     # ---------------------------------------------------------------- no Sales Manager, none of its powers
     roles = set(frappe.get_roles(U["cash_a"]))

@@ -132,7 +132,7 @@ def _post(doc, account, precision, rows):
     if existing:
         return existing[0]
     from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
-    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    from paris_erp.erp_compat import mode_account as get_bank_cash_account   # UPG-1664: the plain lookup (erp_compat)
 
     half = cash_logic.half_unit(precision)
     plan_rows = []

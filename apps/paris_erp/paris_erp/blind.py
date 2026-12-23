@@ -393,6 +393,12 @@ def doc_method_of(path, cmd, fd):
         return m if isinstance(m, str) else ""
     if path.startswith("/api/v2/document/") and "/method/" in path:
         return unquote(path.rsplit("/method/", 1)[1]).strip("/")
+    # UPG-1664: the v1 REST route /api/resource/<doctype>/<name>/ runs the document method named by run_method (POST, and on Frappe
+    # v16.68.0 also QUERY with read permission only): the same rules as the routes above
+    for prefix in ("/api/resource/", "/api/v1/resource/"):
+        if path.startswith(prefix) and len([p for p in path[len(prefix):].split("/") if p]) >= 2:
+            m = fd.get("run_method")
+            return m if isinstance(m, str) else ""
     return ""
 
 

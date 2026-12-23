@@ -370,7 +370,7 @@ def _party_account(customer, company):
 
 
 def _mode_account(mode, company):
-    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    from paris_erp.erp_compat import mode_account as get_bank_cash_account   # UPG-1664: the plain lookup (erp_compat)
 
     acc = (get_bank_cash_account(mode, company) or {}).get("account")
     if not acc:

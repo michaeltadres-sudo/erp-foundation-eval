@@ -197,7 +197,12 @@ def _refuse(what):
 
 def request_rule(user, method, fd):
     """Called from blind.before_request with the function Frappe will run (blind.method_of)."""
-    if not method or not user or user == "Guest" or sees_cost(user):
+    if not user or user == "Guest" or sees_cost(user):
+        return
+    if not method:          # UPG-1664: a document method on the v1 REST route (/api/resource/<doctype>/<name>/, run_method) names no RPC method
+        docm, dt = _doc_method("", fd or {})
+        if docm and (dt, docm) in DOC_METHODS:
+            _refuse(f"{dt}.{docm}")
         return
     from paris_erp import blind
 
@@ -237,6 +242,12 @@ def _doc_method(method, fd):
         head, m = path.rsplit("/method/", 1)
         parts = head[len("/api/v2/document/"):].split("/")
         return unquote(m).strip("/"), unquote(parts[0]) if parts else None
+    for prefix in ("/api/resource/", "/api/v1/resource/"):            # UPG-1664: the v1 REST route runs fd.run_method (POST; QUERY on v16.68)
+        if path.startswith(prefix):
+            parts = [p for p in path[len(prefix):].split("/") if p]
+            if len(parts) >= 2 and isinstance(fd.get("run_method"), str) and fd.get("run_method"):
+                return cstr(fd.get("run_method")), unquote(parts[0])
+            return None, None
     if method not in ("run_doc_method", "frappe.handler.run_doc_method"):
         return None, None
     dt = fd.get("dt")

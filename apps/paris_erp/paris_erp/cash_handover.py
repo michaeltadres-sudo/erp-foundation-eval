@@ -268,7 +268,7 @@ def handover_permission(doc, ptype=None, user=None, **kwargs):
 
 # ---------------------------------------------------------------- accounts
 def _cash_accounts_of_profiles(profiles, company):
-    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    from paris_erp.erp_compat import mode_account as get_bank_cash_account   # UPG-1664: the plain lookup (erp_compat)
 
     out = []
     for p in profiles:

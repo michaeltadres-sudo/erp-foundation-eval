@@ -199,7 +199,8 @@ def run():
         fn = frappe.get_attr(f"paris_erp.ask.{name}")
         frappe.is_whitelisted(fn)
         m = frappe.allowed_http_methods_for_whitelisted_func.get(fn) or []
-        return (list(m) == ["GET"], str(m))
+        # D-072 (UPG-1664): Frappe v16.68.0 adds the read-only HTTP method QUERY to every GET method and keeps a tuple
+        return (set(m) - {"QUERY"} == {"GET"}, str(m))
     for name in ("questions", "branches", "answer"):
         check(f"{name}_is_whitelisted_get_only", lambda name=name: get_only(name))
     for name in ("viewer", "gate", "_require_reader", "refusal", "all_branches", "_sales", "_margin", "_refuse"):

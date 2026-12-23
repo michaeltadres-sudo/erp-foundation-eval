@@ -75,7 +75,7 @@ class PARISCashMove(Document):
                 frappe.throw(_("[APPROVAL_REQUIRED] The cash taken out of this shift would go above {0}: a PARIS Branch Manager must approve.").format(limit))
 
     def on_submit(self):
-        from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+        from paris_erp.erp_compat import mode_account as get_bank_cash_account   # UPG-1664: the plain lookup (erp_compat)
 
         cash = get_bank_cash_account(self.mode_of_payment, self.company)["account"]
         cost_center = (frappe.db.get_value("POS Profile", self.pos_profile, "cost_center")
