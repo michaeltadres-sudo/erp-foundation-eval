@@ -85,7 +85,8 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "anomalies": "/desk/paris-anomalies", "cashier_watch": "/paris-home", "health": "/paris-health", "team": "/paris-team",
           "cheques": "/app/paris-cheque", "overdue": "/app/paris-overdue-alert", "obligations": "/paris-obligations",
           "handover": "/desk/paris-cash-handover", "transfers_in": "/app/stock-entry", "damaged": "/desk/paris-damaged",
-          "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order"}
+          "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order",
+          "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow"}
 
 
 class TeamError(Exception):
@@ -527,3 +528,19 @@ def month_to_close(day):
 def waiting_over(created, now, days):
     c = _dtm(created)
     return bool(c) and _dtm(now) - c > _dt.timedelta(days=int(days))
+
+
+# ---------------------------------------------------------------- T3 step 3 (FI1, FI5)
+def drawer_headline(diff, repeated):
+    d = round(float(diff or 0), 2)
+    if d < 0:
+        return clean_text(f"عجز في الدرج عند القفل: {abs(d):g}" + ("، تاني عجز الأسبوع ده" if repeated else ""))
+    return clean_text(f"زيادة في الدرج عند القفل: {d:g}")
+
+
+def forecast_severity(f, today):
+    """FI5: the forecast goes under the owner's limit inside 30 days (High), inside 7 days (Critical); None when it stays above."""
+    if not f or not f.get("below") or not f.get("first_below"):
+        return None
+    left = (_d(f["first_below"]) - _d(today)).days
+    return "Critical" if left <= 7 else "High"

@@ -452,5 +452,68 @@ def pu4(ctx):
     return done(cards)
 
 
+def fi1(ctx):
+    """A drawer difference at a shift's closing (POS Closing Entry, counted - expected, the daily report's own reading of its trusted rows), with
+    the 28 Nov limits; «تاني عجز الأسبوع ده» when the same cashier was short once more in the 7 days before."""
+    from paris_erp import branch as B
+
+    if not present("daily_report"):
+        return result("not_installed")
+    from paris_erp import daily_report as DR
+
+    heads = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "modified": [">=", ctx["since"]]},       # the sweep: its cursor - 10 min
+                           fields=["name", "status", "company", "pos_profile", "user", "posting_date", "modified"], limit_page_length=0)
+    heads = [h for h in heads if (h.status or "") != "Failed"]
+    if not heads:
+        return done([], checked=set())
+    per = {}
+    for r in DR._trusted_children("POS Closing Entry Detail", "POS Closing Entry", [h.name for h in heads], ["expected_amount", "closing_amount"]):
+        per[r.parent] = per.get(r.parent, 0.0) + flt(r.closing_amount) - flt(r.expected_amount)
+    cards = []
+    for h in heads:
+        diff = round(per.get(h.name, 0.0), 2)
+        sev = L.drawer_severity(diff)
+        if not sev:
+            continue
+        repeated = False
+        if diff < 0:
+            before = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "user": h.user, "name": ["!=", h.name],
+                                                                  "posting_date": ["between", [add_days(h.posting_date, -7), h.posting_date]]}, pluck="name")
+            if before:
+                prev = {}
+                for r in DR._trusted_children("POS Closing Entry Detail", "POS Closing Entry", before, ["expected_amount", "closing_amount"]):
+                    prev[r.parent] = prev.get(r.parent, 0.0) + flt(r.closing_amount) - flt(r.expected_amount)
+                repeated = any(v <= -20 for v in prev.values())
+        cards.append(card("FI1", h.company, B.branch_of_profile(h.pos_profile), h.name, sev, L.drawer_headline(diff, repeated), amount=abs(diff),
+                          figures=[("العجز" if diff < 0 else "الزيادة", abs(diff))], evidence=[("POS Closing Entry", h.name)], route="closings",
+                          people=[h.user], fact_on=get_datetime(h.modified)))
+    return done(cards, checked={h.name for h in heads})
+
+
+def fi5(ctx):
+    """The 30-day cash forecast goes under the owner's limit (F26 cashflow.company_forecast, the same numbers as its screen); the owner's alone."""
+    if not present("cashflow"):
+        return result("not_installed")
+    from frappe.utils import nowdate
+
+    from paris_erp import cashflow as CF
+
+    today = getdate(nowdate())
+    notes = [] if today == getdate(ctx["day"]) else ["the forecast follows the system date, which differs from the PARIS date today"]
+    limit = CF.threshold()
+    cards = []
+    for co in frappe.get_all("Company", pluck="name"):
+        f = CF.company_forecast(co, today, limit)
+        sev = L.forecast_severity(f, today)
+        if not sev:
+            continue
+        low = f.get("lowest") or {}
+        cards.append(card("FI5", co, None, co, sev, f"الفلوس المتوقعة هتقل عن حدك يوم {f['first_below']}", amount=flt(low.get("balance")),
+                          figures=[("أول يوم تحت الحد", f["first_below"]), ("أقل رصيد متوقع", flt(low.get("balance"))), ("يومه", low.get("date")),
+                                   ("الحد بتاعك", flt(limit))], route="cashflow"))
+    return done(cards, complete=not notes, notes=notes)
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
-               "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4}
+               "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
+               "FI1": fi1, "FI5": fi5}
