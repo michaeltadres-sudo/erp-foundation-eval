@@ -129,7 +129,7 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
@@ -137,7 +137,7 @@
    "id": "AI-3",
    "branch": "paris-f-ai-deadstock",
    "task": "Dead-stock action plan: for F19 dead items the model suggests transfer (F18 data), markdown % within the owner's floor, or bundle with a fast seller; suggestions only, each with the facts it used. Rules D-126/D-127: free Gemini API in test (fake data only), mocked model in CI, numbers validator, read only, scoped by user permissions, logged, fallback without AI. Starts after PAI-2.",
-   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first"
+   "note": "Parked by D-128 (Michael 19 Dec): focus on real operation first | 23 Dec: DONE (paris-f-ai-deadstock e4484f4: features 51195557757 and erp 51207392630 green; audit 51262084026 = base FAIL set: integration steps 38-40, 43, and the static owner_guard.py:241 check that fails the same on paris-f-team and paris-integ-pilotgate)."
   },
   {
    "base": "paris-integ",
