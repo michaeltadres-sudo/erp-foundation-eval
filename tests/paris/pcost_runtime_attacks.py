@@ -98,7 +98,8 @@ def run():
     pl = frappe.get_doc({"doctype": "Price List", "price_list_name": f"TEST Buying {TAG}", "buying": 1, "selling": 0, "currency": cur,
                          "enabled": 1}).insert(ignore_permissions=True).name
     frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": pl, "price_list_rate": float(COST)}).insert(ignore_permissions=True)
-    users = {"owner": make_user("owner", ["System Manager"]), "sysmgr": make_user("sysmgr", ["System Manager"]), "it": make_user("it", ["PARIS IT"])}
+    users = {"owner": make_user("owner", ["System Manager"]), "sysmgr": make_user("sysmgr", ["System Manager"]), "it": make_user("it", ["PARIS IT"] if frappe.db.exists("Role", "PARIS IT") else [])}
+    _info(f"PARIS IT role on this site: {bool(frappe.db.exists('Role', 'PARIS IT'))}")
     raw_owner = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='owner_account'")
     frappe.db.commit()
     try:
