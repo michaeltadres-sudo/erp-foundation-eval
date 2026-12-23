@@ -641,8 +641,10 @@ def sa2(ctx):
 
 
 def ri3(ctx):
-    """Returns: a single return of 1,000 or more (High, about its cashier), and a branch-day with 5 returns or more or returns of 20% of the sales
-    or more (Medium); the drawer amounts of the daily report (sales_block). Read from the window's changed returns; a cancelled one corrects."""
+    """Returns: a single return of 1,000 or more (High, about its cashier; the sweep sees it at once), and a FINISHED branch-day (before the round's
+    day, the branch rule of SA1: a closing and no open sync issue, else named as not checked) with 5 returns or more or returns of 20% of the
+    sales or more (Medium); the drawer amounts of the daily report (sales_block). A cancelled return read again corrects. The fact time is the
+    return's creation (a later save does not pass the switch-on rule)."""
     from paris_erp import branch as B
 
     if not present("daily_report_logic"):
@@ -651,35 +653,38 @@ def ri3(ctx):
 
     rets = frappe.get_all("Sales Invoice", filters={"is_return": 1, "docstatus": ["in", [1, 2]], "modified": [">=", ctx["since"]],
                                                     "pos_profile": ["is", "set"]},
-                          fields=["name", "docstatus", "pos_profile", "company", "posting_date", "grand_total", "rounded_total", "owner", "modified"],
+                          fields=["name", "docstatus", "pos_profile", "company", "posting_date", "grand_total", "rounded_total", "owner", "creation"],
                           limit_page_length=0)
     checked = {r.name for r in rets}
-    cards, touched = [], set()
+    cards, touched, skipped = [], set(), []
+    today = getdate(ctx["day"])
     for r in rets:
         wh = B.branch_of_profile(r.pos_profile)
-        touched.add((wh, getdate(r.posting_date)))
+        if getdate(r.posting_date) < today:
+            touched.add(getdate(r.posting_date))
         amt = DL.sales_block([r])["returns_total"]
         if r.docstatus == 1 and L.return_single(amt):
             cards.append(card("RI3", r.company, wh, r.name, "High", L.return_single_headline(amt), amount=amt, figures=[("المرتجع", amt)],
-                              evidence=[("Sales Invoice", r.name)], route="returns", people=[r.owner], fact_on=get_datetime(r.modified)))
-    for wh, d in sorted(touched, key=lambda x: (cstr(x[0]), str(x[1]))):
-        if not wh:
-            continue
-        checked.add(f"day|{wh}|{d}")
-        profiles = B.profiles_of_branches([wh])
-        inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": d, "pos_profile": ["in", profiles]},
-                             fields=["name", "is_return", "grand_total", "rounded_total", "owner", "modified", "company"], limit_page_length=0)
-        sb = DL.sales_block(inv)
-        if not L.return_day(sb["returns_count"], sb["returns_total"], sb["total"]):
-            continue
-        pct = round(100 * sb["returns_total"] / sb["total"], 1) if sb["total"] else 100.0
-        rows = [i for i in inv if i.is_return]
-        cards.append(card("RI3", rows[0].company if rows else None, wh, f"day|{wh}|{d}", "Medium", L.return_day_headline(sb["returns_count"], sb["returns_total"], pct),
-                          amount=sb["returns_total"], quantity=sb["returns_count"], unit="return",
-                          figures=[("عدد المرتجعات", sb["returns_count"]), ("قيمتها", sb["returns_total"]), ("من البيع %", pct)],
-                          evidence=[("Sales Invoice", i.name) for i in rows], route="returns", people=[i.owner for i in rows],
-                          fact_on=max(get_datetime(i.modified) for i in rows) if rows else None))
-    return done(cards, checked=checked)
+                              evidence=[("Sales Invoice", r.name)], route="returns", people=[r.owner], fact_on=get_datetime(r.creation)))
+    for d in sorted(touched):
+        ok, skip = _sales_branches(d)
+        skipped += [f"{w}|{d}" for w in skip]
+        for wh, profiles in ok:
+            checked.add(f"day|{wh}|{d}")
+            inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": d, "pos_profile": ["in", profiles]},
+                                 fields=["name", "is_return", "grand_total", "rounded_total", "owner", "creation", "company"], limit_page_length=0)
+            sb = DL.sales_block(inv)
+            if not L.return_day(sb["returns_count"], sb["returns_total"], sb["total"]):
+                continue
+            pct = round(100 * sb["returns_total"] / sb["total"], 1) if sb["total"] else 100.0
+            rows = [i for i in inv if i.is_return]
+            cards.append(card("RI3", rows[0].company if rows else None, wh, f"day|{wh}|{d}", "Medium",
+                              L.return_day_headline(sb["returns_count"], sb["returns_total"], pct), amount=sb["returns_total"],
+                              quantity=sb["returns_count"], unit="return",
+                              figures=[("عدد المرتجعات", sb["returns_count"]), ("قيمتها", sb["returns_total"]), ("من البيع %", pct)],
+                              evidence=[("Sales Invoice", i.name) for i in rows], route="returns", people=[i.owner for i in rows],
+                              fact_on=max(get_datetime(i.creation) for i in rows) if rows else None))
+    return done(cards, checked=checked, complete=not skipped, notes=[f"{x}: not checked" for x in skipped])
 
 
 def sa1(ctx):

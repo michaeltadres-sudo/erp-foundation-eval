@@ -951,7 +951,7 @@ RETURN_SINGLE = 1000
 RETURN_DAY_COUNT = 5
 RETURN_DAY_PCT = 20
 OWNERSHIP = ("ST1", "FI1", "FI2", "RI3", "SA2", "RI1", "EX1")
-COVERING = {"high_discount": "SA2", "many_cancels": "RI3"}       # RI1 rules a branch-day card of an owner check already holds
+COVERING = {"high_discount": "SA2"}       # an RI1 rule a branch-day card of an owner check holds (many cancels count cancelled sales too: not RI3's)
 
 
 def discount_share(disc, sales):
@@ -998,13 +998,16 @@ def ownership_order(ids):
     return first + [c for c in ids if c not in OWNERSHIP]
 
 
-def covered(rule, branch, day, docs, claimed_docs, claimed_keys):
-    """RI1: a finding another card already holds makes no card of its own. A branch-day rule (an unusual discount, many returns) is held by the
-    SA2 / RI3 card of that branch and day; any other rule is held when every one of its documents is the evidence of an owner card."""
+def holder_of(rule, branch, day, docs, severity, doc_holders, key_holders):
+    """RI1: the card that already holds this finding, or None. A branch-day rule (an unusual discount) is held by that branch and day's SA2 card;
+    any other finding when every one of its documents is the evidence of an owner card. Never by a card of a lower severity (review)."""
     owner = COVERING.get(rule)
-    if owner == "SA2" and (owner, f"{branch}|{day}") in claimed_keys:
-        return True
-    if owner == "RI3" and (owner, f"day|{branch}|{day}") in claimed_keys:
-        return True
-    docs = {tuple(d) for d in docs or ()}
-    return bool(docs) and docs <= set(claimed_docs)
+    if owner:
+        got = key_holders.get((owner, f"{branch}|{day}"))
+        if got and rank(got[1]) >= rank(severity):
+            return got[0]
+    docs = [tuple(d) for d in docs or ()]
+    if not docs or any(d not in doc_holders for d in docs):
+        return None
+    best = max((doc_holders[d] for d in docs), key=lambda h: rank(h[1]))
+    return best[0] if rank(best[1]) >= rank(severity) else None

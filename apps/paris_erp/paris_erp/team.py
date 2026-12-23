@@ -391,29 +391,63 @@ def _run_row(kind, check_id, started, ended, res=None, run_key=None, error=None,
         return d.name
 
 
+HOLD_DAYS = 8                     # RI1 reads 7 days back: a one-off owner card of that window holds its documents even once closed (review M3)
+
+
 def _claimed():
-    """(documents, (check, identity) keys) held by the open cards of the owner checks (ST1, FI1, FI2, RI3, SA2): «one problem, one card»."""
-    docs, keys = set(), set()
+    """({document: (card, severity)}, {(check, identity): (card, severity)}) held by the owner checks' cards (ST1, FI1, FI2, RI3, SA2): the open
+    ones, and the one-off ones of RI1's window whatever their state («one problem, one card»; a closed fact never comes back as another card)."""
+    docs, keys = {}, {}
     owners = [c for c in L.OWNERSHIP if c not in ("RI1", "EX1")]
-    for r in frappe.get_all(DT, filters={"check_id": ["in", owners], "state": ["in", list(L.OPEN_STATES)]}, fields=["check_id", "identity", "evidence"],
-                            limit_page_length=0):
-        keys.add((r.check_id, r.identity))
+    since = add_days(now_datetime(), -HOLD_DAYS)
+    rows = frappe.db.sql("""select `name`, `check_id`, `identity`, `evidence`, `severity` from `tabPARIS Team Card`
+                            where `check_id` in %(o)s and (`state` in %(s)s or (`kind` = 'O' and `first_seen` >= %(since)s))""",
+                         {"o": tuple(owners), "s": tuple(L.OPEN_STATES), "since": since}, as_dict=True)
+    for r in rows:
+        keys[(r.check_id, r.identity)] = (r.name, r.severity)
         try:
-            docs |= {(e.get("doctype"), e.get("name")) for e in json.loads(r.evidence or "[]") if isinstance(e, dict)}
+            for e in json.loads(r.evidence or "[]"):
+                if isinstance(e, dict):
+                    d = (e.get("doctype"), e.get("name"))
+                    if d not in docs or L.rank(r.severity) > L.rank(docs[d][1]):
+                        docs[d] = (r.name, r.severity)
         except ValueError:
             pass
     return docs, keys
 
 
+def _absorb(holder, c):
+    """A held finding is added to its holding card as a line: its evidence and its people (design 2.4), within the card's limit of 20."""
+    cur = frappe.db.get_value(DT, holder, "evidence") or "[]"
+    try:
+        ev = json.loads(cur)
+    except ValueError:
+        ev = []
+    for e in c["evidence"]:
+        if e not in ev and len(ev) < 20:
+            ev.append(e)
+    with _Writer():
+        frappe.db.set_value(DT, holder, "evidence", _j(ev), update_modified=False)
+    _people(holder, sorted(set(c.get("people") or ()) | set(frappe.get_all(PERSON, filters={"parent": holder, "parenttype": DT}, pluck="user"))))
+
+
 def _drop_covered(cid, res, claimed):
-    """RI1's findings another card already holds make no card of their own (design 2.4 order); counted in the notes, never a figure."""
+    """RI1's findings another card already holds make no card of their own: they are added to that card (design 2.4 order); their identities
+    are returned so an RI1 card made for them earlier closes as held."""
     if cid != "RI1" or res.get("outcome") not in ("cards",):
         return res
     docs, keys = claimed
-    kept = [c for c in res["cards"] if not L.covered(c.get("rule"), c.get("branch"), c.get("day"), c.get("docs"), docs, keys)]
-    if len(kept) == len(res["cards"]):
+    kept, held = [], []
+    for c in res["cards"]:
+        h = L.holder_of(c.get("rule"), c.get("branch"), c.get("day"), c.get("docs"), c.get("severity"), docs, keys)
+        if h:
+            _absorb(h, c)
+            held.append(c["identity"])
+        else:
+            kept.append(c)
+    if not held:
         return res
-    out = dict(res, cards=kept, notes=list(res.get("notes") or ()) + [f"{len(res['cards']) - len(kept)} held by another card"])
+    out = dict(res, cards=kept, held=held, notes=list(res.get("notes") or ()) + [f"{len(held)} held by another card"])
     if not kept:
         out["outcome"] = "ok"
     return out
@@ -434,6 +468,9 @@ def run_checks(ids, ctx, kind):
             if time.monotonic() - t0 > CHECK_BUDGET_S:
                 res = dict(res, complete=False, notes=list(res.get("notes") or ()) + ["over its time budget"])
             apply(cid, res, ctx)
+            for ident in res.get("held") or ():          # an RI1 card made before its holder existed: one problem, one card (review M4)
+                for r in frappe.get_all(DT, filters={"check_id": cid, "identity": ident, "state": ["in", list(L.OPEN_STATES)]}, pluck="name"):
+                    _close(r, "held")
         except Exception as exc:  # noqa: BLE001  (one broken check never hides the others)
             try:
                 frappe.db.rollback(save_point="paris_team_check")
