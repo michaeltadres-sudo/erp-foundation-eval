@@ -659,7 +659,8 @@ def _run(undo):
     check("ex1_parity", lambda: (got1 == {k: float(v) for k, v in want1.items()}, f"{want1} {got1}"[:200]))
 
     # ---------------------------------------------------------------- K1, K2
-    nine = datetime.datetime.combine(today, datetime.time(9, 0))
+    # D-072 (D-142, the owner's decision 3): the morning round is due from 10:00 now (was 9:00); the round's own checks are unchanged
+    nine = datetime.datetime.combine(today, datetime.time(10, 0))
     wa0 = frappe.db.count("PARIS WhatsApp Message")
     import time as _time
     _t0 = _time.monotonic()
@@ -860,10 +861,16 @@ def _run(undo):
         C.CHECK_FUNCS["ST1"] = real_st1
     cur_after_fail = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
     check("r32_c3_a_failed_sweep_keeps_the_cursor", lambda: (get_datetime(cur_after_fail).replace(microsecond=0) == held_cur, f"{cur_after_fail} vs {held_cur}"))
-    T.sweep()
-    frappe.db.commit()
+    # D-072 (test fix): the site's own 5-minute sweep may hold the sweep lock for a moment (sweep() then returns None); try again a few times
+    ok_res = None
+    for _i in range(10):
+        ok_res = T.sweep()
+        frappe.db.commit()
+        if ok_res is not None:
+            break
+        _time.sleep(3)
     cur_after_ok = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
-    check("r32_c3_a_clean_sweep_moves_the_cursor_positive_control", lambda: (get_datetime(cur_after_ok) > held_cur, str(cur_after_ok)))
+    check("r32_c3_a_clean_sweep_moves_the_cursor_positive_control", lambda: (get_datetime(cur_after_ok) > held_cur, f"{cur_after_ok} {ok_res}"[:200]))
     any_card = frappe.get_all(DT, pluck="name", limit=1)[0]
     any_msg = frappe.db.get_value("PARIS Team Message", {}, "name")
     others = {"cashier": U["cashier"], "branch_manager": U["mgr_a"], "accountant": U["acc"], "system_manager": U["sysmgr"], "plain": U["plain"],
@@ -893,15 +900,15 @@ def _run(undo):
             check(f"r32_c1_events_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count(
                 "PARIS Team Card Event"))))
             check(f"r32_c1_runs_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Run", pluck="name"))))
-            # D-072 (test fix): reportview.get_count reads its arguments from the request (form_dict), not from keyword arguments
+            # D-072 (test fix): reportview.get_count reads its arguments from the request (form_dict), not from keyword arguments, and
+            # frappe.set_user empties form_dict, so the request is set after the switch to the user
             def _report_count(user=user):
                 from frappe.desk import reportview as RV
-                keep = frappe.local.form_dict
-                frappe.local.form_dict = frappe._dict(doctype=DT, filters="[]")
-                try:
-                    return as_user(user, RV.get_count)
-                finally:
-                    frappe.local.form_dict = keep
+
+                def _as_request():
+                    frappe.local.form_dict = frappe._dict(doctype=DT, filters="[]")
+                    return RV.get_count()
+                return as_user(user, _as_request)
             check(f"r32_c1_report_count_zero_or_refused_{who}", lambda f=_report_count: empty_or_refused(f))
         check(f"a2_request_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, f"/api/resource/{DT}", {}), "OWNER_ONLY"))
         check(f"a10_message_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/resource/PARIS Team Message", {}), "OWNER_ONLY"))
