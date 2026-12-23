@@ -109,3 +109,33 @@ def test_ri1_held_by_an_owner_card_never_by_a_lower_one():
     assert H("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A"), ("Sales Invoice", "B")], "Medium", docs, keys) is None
     assert H("cash_diff_repeat", "WH2", "2026-12-22", [("POS Closing Entry", "C")], "Medium", docs, keys) == "C-FI1"
     assert H("price_edited", "WH2", "2026-12-22", [], "High", docs, keys) is None
+
+
+# ---------------------------------------------------------------- step 3: the staff view (design 2.7)
+def test_staff_sources_exclude_owner_only_cost_and_learning_checks():
+    for cid, src in L.STAFF_SOURCE.items():
+        m = L.CHECKS[cid]
+        assert not m["owner_only"] and not m["learning"], cid
+        assert src is None or (isinstance(src, tuple) and len(src) == 2), cid
+    for cid in ("EX1", "FI5", "FI7", "FI9", "PU2", "PU5", "RI2", "RI5", "RI6", "SG1", "SG2", "CU2", "MK1"):
+        assert cid not in L.STAFF_SOURCE, cid
+    assert L.STAFF_SOURCE["ST6"] == ("damaged", "DMG-VIEW") and L.STAFF_SOURCE["ST4"] is None
+
+
+def test_staff_may_see_only_a_branch_card_not_about_them_and_not_cost():
+    ok = {"check_id": "ST4", "branch": "A", "is_cost": 0}
+    assert L.staff_may_see(ok, "m@x", ["A"], people=[])
+    assert not L.staff_may_see(dict(ok, branch=None), "m@x", ["A"], people=[])           # chain-wide
+    assert not L.staff_may_see(dict(ok, branch="B"), "m@x", ["A"], people=[])            # another branch
+    assert not L.staff_may_see(dict(ok, is_cost=1), "m@x", ["A"], people=[])             # its existence reveals cost
+    assert not L.staff_may_see(ok, "m@x", ["A"], people=["m@x"])                          # about him
+    assert not L.staff_may_see(dict(ok, check_id="FI5"), "m@x", ["A"], people=[])        # owner only
+
+
+def test_the_staff_card_holds_no_cost_figure_and_no_people():
+    row = {"name": "C1", "check_id": "ST6", "manager": "stock", "branch": "A", "severity": "Medium", "headline": "h", "state": "new",
+           "figures": '[{"label": "قطع", "value": 3, "cost": false}, {"label": "القيمة", "value": 900, "cost": true}]',
+           "evidence": '[{"doctype": "PARIS Damaged Lot", "name": "L1"}]', "route": "damaged", "amount": 900, "quantity": 3}
+    out = L.staff_card(row)
+    assert [f["label"] for f in out["figures"]] == ["قطع"] and "people" not in out and "amount" not in out
+    assert out["route"] == "/desk/paris-damaged" and out["evidence"] == [{"doctype": "PARIS Damaged Lot", "name": "L1"}]

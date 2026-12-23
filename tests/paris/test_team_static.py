@@ -37,7 +37,8 @@ def test_every_endpoint_is_the_owners_first_and_has_its_method():
     for n in want:
         first = f[n].body[1] if isinstance(f[n].body[0], ast.Expr) and isinstance(f[n].body[0].value, ast.Constant) else f[n].body[0]
         src = ast.unparse(first)
-        assert "_require_reader(" in src, (n, src)
+        # D-072 (T6 step 3, design 2.7 / 2.8): my_cards opens to TEAM-VIEW holders through its own gate; the others stay the owner's
+        assert ("_require_viewer(" if n == "my_cards" else "_require_reader(") in src, (n, src)
         if want[n] == ["POST"]:
             assert "_require_reader(himself=True)" in src, (n, src)
 
@@ -132,3 +133,11 @@ def test_t6_one_problem_one_card_in_the_runs():
     assert "_sales_branches(" in ri3 and "creation" in ri3
     ri1 = ast.unparse(_funcs(_tree("team_checks.py"))["ri1"])
     assert "documents" in ri1
+
+
+def test_t6_staff_view_gate():
+    f = _funcs(_tree("team.py"))
+    g = ast.unparse(f["_require_viewer"])
+    assert "owner_only_figures" in g and "is_blind" in g and "TEAM-VIEW" in g and "is_restricted" in g
+    s = ast.unparse(f["_staff_cards"])
+    assert "staff_may_see(" in s and "decide(" in s and "staff_card(" in s and "PERSON" in s

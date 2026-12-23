@@ -833,7 +833,8 @@ def _run(undo):
               "administrator": "Administrator"}
     for who, user in others.items():
         check(f"a1_overview_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.overview()), "OWNER_ONLY"))
-        check(f"a1_my_cards_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.my_cards()), "OWNER_ONLY"))
+        if who != "branch_manager":       # D-072 (T6 step 3): a TEAM-VIEW holder reads his own branch's allowed cards (the t6_staff checks)
+            check(f"a1_my_cards_nothing_for_{who}", lambda user=user: empty_or_refused(lambda: (as_user(user, lambda: T.my_cards()) or {}).get("cards")))
         check(f"a1_act_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.act(any_card, "seen")), "OWNER_ONLY"))
         check(f"a1_run_now_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: T.run_now()), "OWNER_ONLY"))
         if user != "Administrator":
@@ -851,6 +852,46 @@ def _run(undo):
     check("a1_guest_refused", lambda: refused(lambda: as_user("Guest", lambda: T.overview())))
     check("a2_owner_request_route_allowed", lambda: (T.refuse_request(OWNER, f"/api/resource/{DT}", {}) is None, ""))
     check("owner_reads_his_cards", lambda: (len(as_user(OWNER, lambda: T.my_cards())["cards"]) >= 1, ""))
+
+    # ---------------------------------------------------------------- T6 step 3: the staff view (design 2.7; A1 to A6 with staff, A11)
+    sctx = T._ctx("test")
+    sv = {k: T.upsert(c, sctx)[0] for k, c in {
+        "a": C.card("ST4", COMPANY, WA, f"t6s-a-{TAG}", "High", "TEST T6 staff A", quantity=1),
+        "b": C.card("ST4", COMPANY, WB, f"t6s-b-{TAG}", "High", "TEST T6 staff B", quantity=1),
+        "chain": C.card("HR2", COMPANY, None, f"t6s-chain-{TAG}", "Low", "TEST T6 chain", quantity=1),
+        "cost": C.card("ST6", COMPANY, WA, f"t6s-cost-{TAG}", "Medium", "TEST T6 cost card", quantity=1, is_cost=True),
+        "owner": C.card("FI5", COMPANY, WA, f"t6s-own-{TAG}", "High", "TEST T6 owner only", quantity=1),
+        "self": C.card("FI1", COMPANY, WA, f"t6s-self-{TAG}", "High", "TEST T6 about him", amount=30, people=[U["mgr_a"]]),
+        "dmg": C.card("ST6", COMPANY, WA, f"t6s-dmg-{TAG}", "Medium", "TEST T6 damaged", quantity=2, figures=[("قطع", 2), ("القيمة", 777, True)]),
+    }.items()}
+    frappe.db.commit()
+    def seen(user):
+        return {c["name"]: c for c in (as_user(user, lambda: T.my_cards()) or {}).get("cards") or []}
+    ma = seen(U["mgr_a"])
+    check("t6_staff_sees_his_branch_card", lambda: (sv["a"] in ma, str(list(ma))[:120]))
+    for k in ("b", "chain", "cost", "owner", "self"):
+        check(f"t6_staff_never_sees_the_{k}_card", lambda k=k: (sv[k] not in ma, ""))
+    check("t6_staff_card_has_no_cost_figure", lambda: (sv["dmg"] in ma and all(not f.get("cost") for f in ma[sv["dmg"]]["figures"])
+                                                      and "777" not in json.dumps(ma[sv["dmg"]], default=str), str(ma.get(sv["dmg"]))[:160]))
+    check("t6_staff_card_names_no_people", lambda: (all("people" not in c and "amount" not in c for c in ma.values()), ""))
+    mb = seen(U["mgr_b"])
+    check("t6_other_manager_sees_only_his_branch", lambda: (sv["b"] in mb and sv["a"] not in mb, ""))
+    check("t6_cashier_sees_nothing_blind_count", lambda: (not seen(U["cashier"]), ""))
+    st_before = frappe.db.get_value(DT, sv["a"], "state")
+    seen(U["mgr_a"])
+    check("a9_staff_read_changes_nothing", lambda: (frappe.db.get_value(DT, sv["a"], "state") == st_before, ""))
+    def block_dmg():
+        return frappe.get_doc({"doctype": "PARIS Permission Rule", "user": U["mgr_a"], "action": "DMG-VIEW", "decision": "Block",
+                               "reason": f"TEST T6 A11 block for run {TAG}"}).insert(ignore_permissions=True).name
+    as_user(OWNER, block_dmg)
+    frappe.db.commit()
+    check("a11_a_blocked_source_hides_its_cards", lambda: (sv["dmg"] not in seen(U["mgr_a"]) and sv["a"] in seen(U["mgr_a"]), ""))
+    def block_view():
+        return frappe.get_doc({"doctype": "PARIS Permission Rule", "user": U["mgr_b"], "action": "TEAM-VIEW", "decision": "Block",
+                               "reason": f"TEST T6 TEAM-VIEW block for run {TAG}"}).insert(ignore_permissions=True).name
+    as_user(OWNER, block_view)
+    frappe.db.commit()
+    check("t6_team_view_blocked_refuses_the_page", lambda: refused(lambda: as_user(U["mgr_b"], lambda: T.my_cards())))
 
     # ---------------------------------------------------------------- A7: nobody writes a team row
     def forge():
