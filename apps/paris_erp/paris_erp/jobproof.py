@@ -94,7 +94,8 @@ def selfcheck():
 
     original = getattr(bj.enqueue, "__wrapped__", bj.enqueue)
     params = inspect.signature(original).parameters
-    src = inspect.getsource(bj.execute_job)
+    # UPG-1664 (Frappe 16.68.0): execute_job wraps "_execute_job", which sets frappe.local.job; read both
+    src = inspect.getsource(bj.execute_job) + (inspect.getsource(getattr(bj, "_execute_job")) if hasattr(bj, "_execute_job") else "")
     return {"enqueue has job_name": "job_name" in params, "enqueue has now": "now" in params, "execute_job sets frappe.local.job": "frappe.local.job" in src,
             "execute_job takes job_name": "job_name" in inspect.signature(bj.execute_job).parameters, "installed": bool(getattr(bj.enqueue, "_paris_wrapped", False)),
             "frappe.enqueue goes through the wrapper": bool(getattr(frappe.enqueue, "_paris_wrapped", False)) or "background_jobs" in inspect.getsource(frappe.enqueue)}
@@ -225,6 +226,8 @@ def selftest(sid, user, kid=None):
 BULK_METHODS = frozenset({
     "frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs", "frappe.desk.reportview.delete_items",
     "frappe.core.doctype.data_import.data_import.form_start_import", "frappe.model.rename_doc.bulk_rename",
+    # UPG-1664 (Frappe 16.68.0): more than 20 users go to a background job (each User.save is checked there by the access guard)
+    "frappe.core.doctype.user.user.bulk_add_roles", "frappe.core.doctype.user.user.bulk_remove_roles",
 })
 
 

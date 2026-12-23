@@ -21,9 +21,13 @@ from paris_erp.stock_keeper_logic import COST_FIELDS_ADDED, KEEPER_ROLE      # D
 COST_LEVEL = 2
 COST_READERS = ("System Manager", "Accounts Manager", "Accounts User", "Purchase Manager", "Purchase User", "Stock Manager")
 COST_FIELDS = {"Item": ("last_purchase_rate", "valuation_rate"), "Sales Invoice Item": ("incoming_rate",), "POS Invoice Item": ("incoming_rate",),
-               "Delivery Note Item": ("incoming_rate",), "Packed Item": ("incoming_rate",)}
+               "Delivery Note Item": ("incoming_rate",), "Packed Item": ("incoming_rate",),
+               # UPG-1664 review: the valuation and gross profit ERPNext writes on a selling order / quotation line (a branch manager reads Sales Orders),
+               # and the standard cost of ERPNext 16.64's new Item Standard Cost
+               "Sales Order Item": ("valuation_rate", "gross_profit"), "Quotation Item": ("valuation_rate", "gross_profit"),
+               "Item Standard Cost": ("standard_rate",)}
 COST_FIELDS.update(COST_FIELDS_ADDED)
-COST_PARENTS = ("Item", "Sales Invoice", "POS Invoice", "Delivery Note", "Stock Entry", "Material Request", "Bin")         # the doctypes whose level-2 read decides who sees the fields above
+COST_PARENTS = ("Item", "Sales Invoice", "POS Invoice", "Delivery Note", "Stock Entry", "Material Request", "Bin", "Sales Order", "Quotation", "Item Standard Cost")         # the doctypes whose level-2 read decides who sees the fields above
 # Review C RC-2: the census (cost_census below) of every whitelisted Frappe / ERPNext function whose code touches a purchase cost or a stock value. Each one is
 # refused (VALUATION_METHODS), refused under a condition (CONDITIONAL), answered with the cost keys removed (STRIPPED), or reviewed with the reason it shows no cost
 # (REVIEWED). A new function of an update that is in none of them fails the CI census (A2_I09).
@@ -59,6 +63,13 @@ VALUATION_METHODS = frozenset({
     "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.check_journal_and_reversal",
     "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.make_jv_entries",
     "erpnext.accounts.doctype.exchange_rate_revaluation.exchange_rate_revaluation.make_reverse_journal",
+    # UPG-1664 (ERPNext 16.64.0, census of audit 51378066742 and the review of the new endpoints): a costed secondary item, the new valuation breakdown page
+    # (each step of the moving average, the stock value parts, a repost from a ledger row) and the BOM browser (costs of every level)
+    "erpnext.manufacturing.doctype.bom.bom.get_secondary_item_valuation_rate",
+    "erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown.get_valuation_steps",
+    "erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown.get_stock_breakdown",
+    "erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown.repost_from_entry",
+    "erpnext.manufacturing.page.bom_browser.bom_browser.get_bom_tree",
 })
 # the ones above that are DOCUMENT methods (reached by run_doc_method or /api/v2/document/<doctype>/<name>/method/<method>): (doctype, method)
 DOC_METHODS = frozenset({
@@ -83,6 +94,7 @@ REVIEWED = {
     "frappe.desk.doctype_settings.settings_map.get_settings_map": "the list of settings doctypes (Stock Settings fields named valuation)",
     "erpnext.accounts.doctype.bank_statement_import_log.bank_statement_import_log.insert_transactions": "bank statement rows; the word is the bank-rule import",
     "erpnext.accounts.doctype.bank_transaction_rule.bank_transaction_rule.run_rule_evaluation": "queues bank transaction rules (needs Bank Transaction write); no cost",
+    "erpnext.stock.doctype.item_standard_cost.item_standard_cost.get_standard_cost_items": "an item search for the Item Standard Cost form (needs its read: Stock / Accounts Manager); item codes and names, no rate",
 }
 COST_CHART_SOURCES = ("Warehouse wise Stock Value", "Stock Value by Item Group")
 CHART_GET = "frappe.desk.doctype.dashboard_chart.dashboard_chart.get"

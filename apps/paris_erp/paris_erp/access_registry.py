@@ -33,8 +33,11 @@ SYSTEM_SETTINGS_SECURITY_FIELDS = (
     "force_user_to_reset_password", "enable_prepared_report_user", "document_share_key_expiry", "strip_exif_metadata_from_uploaded_images",
     "enable_scheduler",         # review D RD-1: the scheduler runs the PARIS sealer, digest and expiry jobs (a change of it is enforced: access_control.enforced)
     "time_zone",                # review E RE-1: the site's clock (frappe now_datetime / nowdate); a change of it is enforced too (the PARIS deadlines use clock.py anyway)
+    "enable_mcp",               # UPG-1664: MCP runs any whitelisted method the caller names (R13-1); the switch is the owner's
+    "additional_mcp_roles",     # UPG-1664 (Frappe 16.68.0, MCP Access Role rows): the roles beyond Desk User that may use MCP; a table, compared row by row
 )
-ENFORCED_SYSTEM_SETTINGS = ("enable_scheduler", "time_zone")      # the System Settings fields whose change is the owner's in enforce (the others stay audit-only)
+# the System Settings fields whose change is the owner's in enforce (the others stay audit-only); UPG-1664: who may use MCP (the switch and the roles beyond Desk User)
+ENFORCED_SYSTEM_SETTINGS = ("enable_scheduler", "time_zone", "enable_mcp", "additional_mcp_roles")
 
 SENSITIVE_ROLES = ("System Manager", "PARIS IT", "PARIS Owner", "Accounts User", "Accounts Manager", "Auditor", "Script Manager", "Workspace Manager")
 ADMIN_ROLES = ("System Manager", "PARIS IT", "Script Manager", "Workspace Manager", "Website Manager")
@@ -100,7 +103,9 @@ _CUSTOMISATION = [(dt, "AC-CUSTOM-" + dt.upper().replace(" ", "-"), "any", "cust
     # review C RC-1: text the desk inserts as HTML (translations, onboarding markdown, studio app files)
     "Onboarding Step", "Studio App File",
     # D-062 (NEW-A2-2): who configures an automation (its identity is checked separately, automation_guard)
-    "Automation Flow")]
+    "Automation Flow",
+    # UPG-1664 (Frappe 16.68.0): Custom Icon SVG goes into the sprite of every desk page; Flow Provider / Flow Model decide which AI service the site's chat data goes to
+    "Custom Icon", "Flow Provider", "Flow Model")]
 
 REGISTRY_ROWS = _ACCESS + _SETTINGS + _CUSTOMISATION
 TEMPLATE_DOCTYPES = ("Print Format", "Letter Head", "Email Template", "Address Template", "Terms and Conditions", "Notification", "Web Page", "Web Form")
@@ -128,6 +133,7 @@ CODE_BEARING = {
     "Translation": None, "Onboarding Step": None, "Studio App File": None, "Flow Agent": None, "Flow Skill": None,
     # D-062 (NEW-A2-2): an automation runs work in the background under an identity: the owner's alone to configure
     "Automation Flow": None, "Flow Trigger": None,
+    "Custom Icon": None,             # UPG-1664 (Frappe 16.68.0): an SVG put into the icon sprite of every desk page (the owner's browser), sanitized upstream; the owner's alone
     # WP6E (Michael's decision of 18 Dec 2026, review 11 T01): a server template with Jinja runs as whoever renders it (frappe.render_template over the
     # stored text): the owner's alone to write, change or delete. A template with plain text stays an ordinary document (template_guard_logic.JINJA_FIELDS)
     "Email Template": "template_has_jinja", "Address Template": "template_has_jinja", "Terms and Conditions": "template_has_jinja",

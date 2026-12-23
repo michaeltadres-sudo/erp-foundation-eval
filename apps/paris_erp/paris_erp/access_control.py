@@ -316,9 +316,19 @@ def enforced(rule, doc=None):
 
 
 def _enforced_setting_changed(doc):
+    from frappe.model import table_fields
+
+    meta = frappe.get_meta("System Settings")
     for f in REG.ENFORCED_SYSTEM_SETTINGS:
+        df = meta.get_field(f)
+        if df is None:
+            continue                            # a field of a newer Frappe (UPG-1664: additional_mcp_roles) on an older one
+        if df.fieldtype in table_fields:
+            if f in _single_tables_changed(doc):
+                return True
+            continue
         stored, new = frappe.db.get_single_value("System Settings", f), doc.get(f)
-        if f == "enable_scheduler":
+        if df.fieldtype == "Check":
             if cstr(new) not in ("", cstr(stored)) and cint(new) != cint(stored):
                 return True
         elif new not in (None, "") and cstr(new) != cstr(stored):
@@ -540,6 +550,8 @@ def delta(doc, event, rule):
     ch = _changed(doc, fields=fields)
     if code_single:
         ch = ch + _single_tables_changed(doc)
+    elif rule.rule_id == "AC-SYSTEM-SETTINGS":
+        ch = ch + [f for f in _single_tables_changed(doc) if f in rule.fields]      # UPG-1664: additional_mcp_roles is a table of the Single
     if kind in ("role", "children", "fields", "settings", "doctype"):
         ch = [f for f in ch if f in rule.fields]
     if rule.rule_id == "AC-DOCTYPE-PERMS" and "fields" not in ch and _doctype_screen_code_changed(doc):

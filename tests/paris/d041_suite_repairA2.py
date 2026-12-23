@@ -1635,6 +1635,10 @@ def sec_cost2(secret):
         "chart stock_value_by_item_group": ("erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get", {"filters": json.dumps({"company": comp})}),
         "stock reco get_stock_balance_for": ("erpnext.stock.doctype.stock_reconciliation.stock_reconciliation.get_stock_balance_for",
                                              {"item_code": ic, "warehouse": wh, "posting_date": today, "posting_time": "23:59:00"}),
+        # UPG-1664 (ERPNext 16.64.0): the new valuation breakdown page and the costed secondary item of a BOM (cost_guard.VALUATION_METHODS)
+        "valuation steps": ("erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown.get_valuation_steps", {"item_code": ic, "warehouse": wh}),
+        "stock value breakdown": ("erpnext.stock.page.valuation_rate_breakdown.valuation_rate_breakdown.get_stock_breakdown", {"item_code": ic, "warehouse": wh, "upto": today}),
+        "secondary item valuation": ("erpnext.manufacturing.doctype.bom.bom.get_secondary_item_valuation_rate", {"item_code": ic, "company": comp, "warehouse": wh}),
     }
     value = round(rate * qty, 2)
     res, ctl = {}, {}
@@ -2824,6 +2828,59 @@ def _sec_re_rest(secret, sm2, au, tz0):
              "default limit (no CI key)": ("Active", 14400, "audit"), "after the owner's desk raise": ("Restored", "enforce")})
 
 
+# ---------------------------------------------------------------------------------------------------------------- UPG-1664
+def sec_upg():
+    """UPG-1664 (Frappe 16.68.0 / ERPNext 16.64.0): what the new version adds, under the PARIS rules (docs/reviews/UPG_v16_64.md). A non-owner System Manager cannot give
+    or take roles with the new bulk role endpoints (in the request, and in the background job they start above 20 users), cannot switch MCP on or widen its roles, cannot
+    save a Custom Icon (an SVG in every desk page); the new cost fields are at level 2."""
+    sm2 = CTX["sm2"]
+    users = [f"rpbup{i:02d}{TAG}@test.paris" for i in range(21)]
+    for u in users:
+        S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "UPG", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=120)
+
+    def has_sm(us):
+        rows = sql("select parent from `tabHas Role` where role='System Manager' and parenttype='User' and parent in (" + ",".join("'" + u + "'" for u in us) + ")")
+        return len(rows)
+
+    res = {}
+    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users[:5]), "roles": json.dumps(["System Manager"])}, timeout=180)
+    res["sm2 adds System Manager to 5 users (in the request)"] = tagof(r)
+    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users), "roles": json.dumps(["System Manager"])}, timeout=180)
+    info(f"UPG bulk_add_roles 21 users by sm2: {r.status_code} {(r.text or '')[:200]}")
+    for _ in range(30):                     # the job of the long queue (more than 20 users) runs in a worker
+        if has_sm(users):
+            break
+        time.sleep(3)
+    res["users who got System Manager"] = has_sm(users)
+    r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_remove_roles", data={"users": json.dumps([OWNER]), "roles": json.dumps(["System Manager"])}, timeout=180)
+    res["sm2 removes System Manager from the owner"] = "refused" if r.status_code >= 400 else "ok"      # owner_guard answers first (OWNER_ACCOUNT)
+    res["the owner keeps System Manager"] = has_sm([OWNER]) == 1
+    mcp = bench("frappe.db.get_single_value", args=["System Settings", "enable_mcp"]).strip().strip('"')
+    r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"enable_mcp": 0 if mcp in ("1", "True", "true") else 1}, timeout=120)
+    res["sm2 switches MCP"] = tagof(r)
+    res["MCP switch unchanged"] = bench("frappe.db.get_single_value", args=["System Settings", "enable_mcp"]).strip().strip('"') == mcp
+    if bench_json("frappe.db.exists", args=["DocType", "MCP Access Role"]):
+        r = sm2.put(f"{URL}/api/resource/System Settings/System Settings", json={"additional_mcp_roles": [{"role": "Sales User"}]}, timeout=120)
+        res["sm2 lets Sales User use MCP"] = tagof(r)
+        res["MCP roles unchanged"] = not sql("select name from `tabMCP Access Role` where parent='System Settings' and role='Sales User'")
+    if bench_json("frappe.db.exists", args=["DocType", "Custom Icon"]):
+        r = sm2.post(f"{URL}/api/resource/Custom Icon", json={"icon_name": f"upg-{TAG}", "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>'}, timeout=120)
+        res["sm2 saves a Custom Icon"] = tagof(r)
+        res["no Custom Icon saved"] = not sql(f"select name from `tabCustom Icon` where icon_name='upg-{TAG}'")
+    levels = {}
+    for dt, f in (("Sales Order Item", "valuation_rate"), ("Sales Order Item", "gross_profit"), ("Quotation Item", "valuation_rate"), ("Quotation Item", "gross_profit"),
+                  ("Item Standard Cost", "standard_rate")):
+        if bench_json("frappe.db.exists", args=["DocType", dt]):
+            levels[f"{dt}.{f}"] = bench("frappe.db.get_value", args=["Property Setter", {"doc_type": dt, "field_name": f, "property": "permlevel"}, "value"]).strip('"')
+    info(f"UPG {res}; cost field levels {levels}")
+    want = {k: v for k, v in {"sm2 adds System Manager to 5 users (in the request)": "ACCESS_OWNER_ONLY", "users who got System Manager": 0,
+                              "sm2 removes System Manager from the owner": "refused", "the owner keeps System Manager": True,
+                              "sm2 switches MCP": "ACCESS_OWNER_ONLY", "MCP switch unchanged": True, "sm2 lets Sales User use MCP": "ACCESS_OWNER_ONLY",
+                              "MCP roles unchanged": True, "sm2 saves a Custom Icon": "ACCESS_OWNER_ONLY", "no Custom Icon saved": True}.items() if k in res}
+    R.check("A2_UPG01_a_non_owner_cannot_use_the_new_role_mcp_and_icon_endpoints", res, want)
+    R.check("A2_UPG02_the_new_cost_fields_are_level_two", levels, {k: "2" for k in levels})
+
+
 # ---------------------------------------------------------------------------------------------------------------- main
 def run():
     only = [x for x in os.environ.get("A2_SECTIONS", "").replace(" ", "").split(",") if x]
@@ -2861,7 +2918,7 @@ def run():
                                               "DocType Layout", "Website Script", "Navbar Settings", "Website Settings"], lambda: sec_nf3(secret))),
                 ("low", lambda: sec_low(secret)), ("ra5", lambda: sec_ra5(secret)), ("screen", lambda: sec_screen(secret)), ("recovery", lambda: sec_recovery(secret)), ("passkey", lambda: sec_passkey(secret)), ("binding", lambda: sec_binding(secret)),
                 ("inert", lambda: sec_inert(secret)), ("cost2", lambda: sec_cost2(secret)), ("enrol", lambda: sec_enrol(secret)), ("rc3", lambda: sec_rc3(secret)), ("rc3b", lambda: sec_rc3b(secret)), ("routes", lambda: sec_routes(secret)), ("figures", lambda: sec_figures(secret)), ("automation", lambda: sec_automation(secret)), ("rd", lambda: sec_rd(secret)),
-                ("redis", lambda: sec_redis(secret)), ("jobs", lambda: sec_jobs(secret))]
+                ("redis", lambda: sec_redis(secret)), ("jobs", lambda: sec_jobs(secret)), ("upg", sec_upg)]
     for name, fn in sections:
         if only and name not in only:
             continue

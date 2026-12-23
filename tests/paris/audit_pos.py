@@ -4408,6 +4408,17 @@ def D36_03_the_owner_account_is_protected():
 
 
 @test
+def _rename_user(sess, old_name, new_name, tries=40):
+    """UPG-1664 (D-072): Frappe 16.68.0 refuses a rename of a user id while the background job that rewrites the owner / modified_by fields of an earlier rename
+    of that id is queued or running ("A pending rename involving ... is still being applied"). Wait for that job, then rename; any other answer is returned as it is."""
+    for _ in range(tries):
+        r = sess.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": old_name, "new_name": new_name}, timeout=120)
+        if not (r.status_code == 417 and "pending rename" in (r.text or "")):
+            return r
+        time.sleep(3)
+    return r
+
+
 def D36_04_a_grant_follows_the_person_not_the_user_id():
     """R9-3: a user who holds a grant cannot be renamed by anybody (Administrator, another System Manager, the owner); the grant stays; and a
     row whose user field no longer equals its name (the old failure: rename, then a never-granted user takes the old id) is no grant for
@@ -4421,21 +4432,21 @@ def D36_04_a_grant_follows_the_person_not_the_user_id():
     # a non-owner renames the granted user, then renames the never-granted user to the old id (the review 9 G04 attack): the grant is dropped
     # with the rename (logged), so neither the renamed person nor the holder of the old id has figures; the owner can grant again
     moved = f"aud.d36.moved.{tag}@test.example"
-    t["sm2 renames the granted user (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))
+    t["sm2 renames the granted user (WP3: refused, the owner renames)"] = code_r(_rename_user(R8["sm2"], u, moved))
     t["sm2 renamed nothing"] = bool(get_list("User", ["name"], {"name": u})) and not get_list("User", ["name"], {"name": moved})
-    t["sm2 renames the granted user"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": moved}, timeout=120))   # WP3: the owner does what sm2 did before
+    t["sm2 renames the granted user"] = code_r(_rename_user(OWN, u, moved))   # WP3: the owner does what sm2 did before
     t["the grant row is gone after the rename"] = get_list(GRANT_DT, ["name"], {"user": ["in", [u, moved]]}) == []
     t["the grant removal by rename is logged"] = any("user rename" in (x.get("details") or "") for x in audit_logs(event="figures_grant", reference_name=u))
-    t["sm2 renames the other user to the old id (WP3: refused, the owner renames)"] = code_r(R8["sm2"].post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))
-    t["sm2 renames the other user to the old id"] = code_r(OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other, "new_name": u}, timeout=120))   # WP3: the owner does what sm2 did before
+    t["sm2 renames the other user to the old id (WP3: refused, the owner renames)"] = code_r(_rename_user(R8["sm2"], other, u))
+    t["sm2 renames the other user to the old id"] = code_r(_rename_user(OWN, other, u))   # WP3: the owner does what sm2 did before
     info(f"D36_04 diagnostics (before the logins): {t}; users u={bool(get_list('User', ['name'], {'name': u}))} moved={bool(get_list('User', ['name'], {'name': moved}))} "
          f"other={bool(get_list('User', ['name'], {'name': other}))}; refusals {[(x.get('event'), x.get('reason')) for x in audit_logs(event='control_change_refused')][:4]}")
     t["the new holder of the old id has no figures"] = _state(login(u, PW[AC1]))
     t["the renamed person has no figures"] = _state(login(moved, PW[AC1]))
     # put the names back for the next steps (Administrator renames: no grant exists any more)
-    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": u, "new_name": other + ".tmp"}, timeout=120)
-    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": moved, "new_name": u}, timeout=120)
-    OWN.post(f"{URL}/api/method/frappe.client.rename_doc", data={"doctype": "User", "old_name": other + ".tmp", "new_name": other}, timeout=120)
+    _rename_user(OWN, u, other + ".tmp")
+    _rename_user(OWN, moved, u)
+    _rename_user(OWN, other + ".tmp", other)
     sess, osess = login(u, PW[AC1]), login(other, PW[AC1])
     t["the owner grants again to the (restored) id"] = code_r(OWN.post(f"{URL}/api/resource/{GRANT_DT}", json=_grant_body(u, f"TEST D-036 granted again after the rename {tag}"), timeout=120))
     t["granted again: figures"] = _state(sess)
