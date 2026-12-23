@@ -617,7 +617,7 @@ def sweep(now=None):
     try:
         stamp = now or now_datetime()
         cur = get_datetime(s["team_sweep_cursor"]) if s.get("team_sweep_cursor") else add_days(stamp, -1)
-        since = cur - datetime.timedelta(minutes=OVERLAP_MIN)
+        since = max(cur - datetime.timedelta(minutes=OVERLAP_MIN), add_days(stamp, -1))   # a held cursor reads one day back at most
         ids = [c for c in _built() if "U" in L.CHECKS[c]["when"]]
         ctx = _ctx("sweep", since=since, full=False, touched=_touched_stocktakes(since))
         results = run_checks(ids, ctx, "sweep")
@@ -625,7 +625,8 @@ def sweep(now=None):
         from paris_erp import team_send as S
 
         _send_safely("urgent", lambda: S.urgent(clock.now() if now is None else now))       # T4: urgent notices, queued only
-        _set_server(team_sweep_cursor=str(stamp))
+        if all(r["outcome"] != "failed" and r.get("complete", True) for r in results.values()):
+            _set_server(team_sweep_cursor=str(stamp))     # a failed or unfinished urgent check keeps the cursor: the next sweep reads it again (R32 c3)
         return {"results": {k: v["outcome"] for k, v in results.items()}, "since": str(since)}
     finally:
         frappe.db.sql("select release_lock(%s)", (LOCK,))

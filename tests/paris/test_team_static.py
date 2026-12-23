@@ -149,3 +149,12 @@ def test_t6_staff_view_review_fixes():
     assert g.index("TEAM-VIEW") < g.index("is_blind") and "PR.require" not in g            # decided before the blind rule; a GET queues no ask
     s = ast.unparse(f["_staff_cards"])
     assert "blind_warehouse" in s and "STAFF_STOCK" in s and "OPEN_STATES" in s
+
+
+def test_r32_a_failed_sweep_keeps_the_cursor():
+    """Gemini team review R32 claim 3: the sweep moves its cursor only when every urgent check finished; a held cursor reads one day back at most."""
+    s = (ROOT / "team.py").read_text(encoding="utf-8")
+    body = s.split("def sweep(", 1)[1].split("\ndef ", 1)[0]
+    assert 'r["outcome"] != "failed" and r.get("complete", True)' in body
+    assert body.index("if all(") < body.index("_set_server(team_sweep_cursor=str(stamp))")
+    assert "add_days(stamp, -1))" in body
