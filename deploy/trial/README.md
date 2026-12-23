@@ -117,3 +117,9 @@ missing, and at the start of --rebuild. The certificate check before the build s
 site is created with a random Administrator password. Tested: tests/paris/test_trial_holding_page.py runs trial_up.sh with a fake build behind
 the real Caddy and this Caddyfile: 503 before any build, during the build, after a build that stops, after a reboot in the middle of one and
 after a rebuild that stops; the program only after a good build, at the very end.
+
+## Review of bc6eeb1 (independent, 23 Dec): no High or Medium
+L1 fixed: when a brand-new site is to be built, an old lock mark is removed first (it could have kept the program open during that build).
+Noted, not changed: a manual lab reset run at the same moment as the lock could re-snapshot an earlier state (its passwords are random, not the
+default); if an update fails and the code is put back, the site stays on the holding page (safe) until the next good run; a rebuild cut by a
+reboot before its first step reopens the old, still locked copy. Not tested: Ubuntu's own Caddy package (the tests used Caddy 2.8.4).

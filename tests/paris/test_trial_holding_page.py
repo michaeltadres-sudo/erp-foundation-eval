@@ -164,3 +164,14 @@ def test_a_good_build_opens_only_at_the_very_end_and_a_rebuild_closes_it(world):
     assert p.returncode == 1 and not (flagdir / "open").exists(), p.stdout
     assert (r / "during.log").read_text().split()[-1] == "503"
     assert _get(url)[0] == 503
+
+
+def test_an_old_lock_mark_does_not_open_a_new_build(world):
+    t, flagdir, url = world
+    r = _repo(t, "fail")
+    (r / "lab_state").mkdir()
+    (r / "lab_state/owner_locked").write_text("")           # left from an earlier copy; no .demo_ready: a brand-new site is built
+    (flagdir / "open").write_text("")
+    p = _trial_up(r, flagdir, url, "fail")
+    assert p.returncode == 1 and not (flagdir / "open").exists() and not (r / "lab_state/owner_locked").exists(), p.stdout
+    assert (r / "during.log").read_text().split() == ["503"]

@@ -33,6 +33,7 @@ if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
   rm -f .demo_ready DEMO_LOGIN.txt; rm -rf lab_state
 fi
 built=no; [ -f .demo_ready ] && grep -q '^lab@' .demo_ready && built=yes
+if [ "$built" = no ] && [ "$MODE" != --start ]; then rm -f "$OPEN" lab_state/owner_locked; fi   # a new site: an old lock mark means nothing
 if [ "$built" = yes ] && [ "$MODE" != --rebuild ]; then          # --deploy and --start (a reboot) alike: never a silent rebuild
   want="lab@$(grep -oE '^SETUP_REV=[0-9]+' scripts/demo_up.sh | cut -d= -f2)"
   [ "$(cat .demo_ready)" = "$want" ] || { say "STOP: this version would set the copy up again from scratch (data and logins lost); run --rebuild on purpose"; exit 1; }
