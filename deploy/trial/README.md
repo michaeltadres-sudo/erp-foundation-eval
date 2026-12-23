@@ -6,19 +6,22 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
 
 ## The commands (run from his Oracle Cloud Shell; <ID> = the 40-character commit id the Duet thread gives; <HOST> = the IP with dashes + .sslip.io)
 1. Build (about an hour; in the background, so a closed Cloud Shell does not stop it):
-   ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && sudo nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 &"
-   Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when it ends with "DONE")
-2. His password link (seconds; printed once on the console, never in a file):
-   ssh ubuntu@<IP> "sudo TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> TRIAL_OWNER_LINK=1 bash /tmp/bootstrap.sh"
-   It prints OWNER_USER and OWNER_LINK. He opens the link on his phone within 30 minutes, chooses his password (Frappe's own page), then signs
-   in at https://<HOST>/login. The link works once; a new run makes a new one and the old one stops working.
-3. Update or roll back: step 1 again with another commit id (the code changes; the fake data and the logins stay; tables follow the newer code).
+   ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && sudo setsid nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 < /dev/null &"
+   Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when the last line starts with "DONE"; a STOP line says why it stopped)
+2. His starting login (seconds; printed once on the console):
+   ssh ubuntu@<IP> "sudo TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> TRIAL_OWNER_START=1 bash /home/ubuntu/paris/deploy/trial/bootstrap.sh"
+   It prints OWNER_USER and OWNER_START_PASSWORD. He signs in at https://<HOST>/login and changes the password at once (his picture, top
+   right > My Settings > Change password): the program allows the owner to change his own password with the old one; a reset link is refused
+   by the program's own protection, on purpose (review of bae9586).
+3. Update: step 1 again with a newer commit id, using /home/ubuntu/paris/deploy/trial/bootstrap.sh (a database backup is taken first; the data
+   and his login stay; a version that would set the copy up again from scratch stops instead). Roll back = restore that backup with the older
+   commit (tables only move forward), done by the Duet thread or his other Claude, not by hand.
 
 ## What gets installed
 Hardening (SSH key only, no root login, automatic security updates), the firewall inside Ubuntu with only 22/80/443 open (kept after reboots),
 Docker, Caddy (free HTTPS certificate from Let's Encrypt for <ip-with-dashes>.sslip.io, a free name that points at the server's own IP: Safari
 shows a normal padlock), ERPNext 16.60.0 + paris_erp with the Owner Lab's FAKE data (300 variants, 30 days of history, one user per role), and a
-start-again-after-reboot service. Gemini: not set (the AI page shows the ready answers).
+start-again-after-reboot service. Before the long build the HTTPS certificate is checked (a refused certificate stops in minutes). Gemini: not set (the AI page shows the ready answers).
 
 ## Not needed any more for the trial copy
 The GitHub secrets (TRIAL_SSH_KEY, TRIAL_HOST, TRIAL_OWNER_PW) and the deploy workflow draft (trial-deploy.yml.draft, kept only for later).
@@ -54,3 +57,13 @@ Missing, and who:
 How updates work: a deploy after owner-lab passes on paris-lab UPDATES the copy (new code and its tables; his login, the other users and the
 data stay). `--rebuild` (a box in the "Run workflow" form) starts from scratch with new fake data and new passwords for the other users. The
 pinned host key lives in the workflow cache: unused for 7 days it expires and the next run records it again (trust on first use).
+
+## Pull set-up review (23 Dec, bae9586): 1 High, 5 Medium, 6 Low
+Fixed in the next commit: H1 the reset link would be refused by the program's own protection (a Guest may not reset the owner's password, and
+this is right): replaced by a starting password shown once and changed by him at once; M3 one run at a time (lock) and the login step only
+after the build is DONE; M4 an update that would set the copy up again from scratch stops, and a database backup comes first; M5 rollback is
+restore + older commit; M6 the certificate is checked before the build; L7 the verified copy of bootstrap.sh is used after the first run;
+L8 tracked folders cleaned; L9 the commit must be on paris-trial-host or paris-lab (GitHub compare); L12 setsid and no input.
+Open (fake data only): the starting password passes once through the session that runs step 2 and the chat until he changes it; L10 the
+session cookie is not marked Secure (HSTS is on; the frontend does not trust the forwarded https yet); L11 the client IP is the Docker
+gateway's (audit rows, rate limits); sslip.io names share Let's Encrypt's weekly limit with everyone (checked before the build).
