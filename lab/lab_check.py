@@ -229,8 +229,23 @@ def live_sale():
     check("owner_logs_in_with_his_new_password", r.status_code == 200, 200, r.status_code)
     r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": USERS["owner"]["password"]}, timeout=60)
     check("the_starting_password_no_longer_works", r.status_code == 401, 401, r.status_code)
+    # TRIAL-HOST (23 Dec): the trial copy's way: deploy/trial/set_owner_password.sh sets the owner's password from standard input only
+    import subprocess
+    pw2 = "Lab2-" + uuid.uuid4().hex[:14] + "-Own7!"
+    p = subprocess.run(["bash", "deploy/trial/set_owner_password.sh"], input=pw2 + "\n", capture_output=True, text=True, timeout=300)
+    check("set_owner_password_script_says_done", p.returncode == 0 and p.stdout.strip().startswith("DONE"), "DONE", (p.returncode, p.stdout[-160:], p.stderr[-160:]))
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
+    check("owner_logs_in_with_the_password_set_from_stdin", r.status_code == 200, 200, r.status_code)
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": newpw}, timeout=60)
+    check("the_previous_password_no_longer_works", r.status_code == 401, 401, r.status_code)
+    p = subprocess.run(["bash", "deploy/trial/set_owner_password.sh"], input="short\n", capture_output=True, text=True, timeout=120)
+    check("set_owner_password_refuses_under_12", p.returncode == 2 and "REFUSED" in p.stdout, "REFUSED", (p.returncode, p.stdout[-120:]))
+    logs = subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1", shell=True, capture_output=True, text=True, timeout=300).stdout
+    found = [f for f in ("demo.log", "DEMO_LOGIN.txt", "lab_state/seed.log") if os.path.exists(f) and pw2 in open(f, errors="ignore").read()]
+    check("the_new_password_is_in_no_log_or_file", pw2 not in logs and newpw not in logs and not found, "not in the containers' logs or the lab files",
+          (len(logs), found))
     o = requests.Session()                 # the owner's earlier session may be signed out by the change; the rest of this step signs in again
-    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": newpw}, timeout=60)
+    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": pw2}, timeout=60)
     # the price log (paris_erp.pricing): a change of a selling price is recorded in PARIS Price Change
     r = o.get(f"{URL}/api/method/frappe.client.get_list", params={"doctype": "Item Price", "fields": json.dumps(["name", "item_code", "price_list_rate"]),
                                                                "filters": json.dumps({"price_list": "TEST LAB Selling"}), "limit_page_length": 1}, timeout=120)

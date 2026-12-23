@@ -63,6 +63,24 @@ update_password(owner_account(), sys.stdin.read()); frappe.db.commit(); print(\"
   fi
 fi
 
+if [ "$built" = no ]; then
+  say "the owner's starting password: replaced by a random one stored nowhere and shown to nobody (he sets his own with owner_password.sh)"
+  $B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "
+import secrets, frappe
+frappe.init(site=\"frontend\", sites_path=\".\"); frappe.connect()
+from frappe.utils.password import update_password
+from paris_erp.owner import owner_account
+update_password(owner_account(), secrets.token_urlsafe(32)); frappe.db.commit(); print(\"owner password locked\")"' 2>&1 | tail -1 | redact
+  python3 - <<'PY'
+import json, re
+u = json.load(open("lab_state/users.json")); old = u["owner"].pop("password", None); u["owner"]["password_note"] = "set by the owner himself"
+json.dump(u, open("lab_state/users.json", "w"))
+t = open("DEMO_LOGIN.txt").read()
+if old:
+    t = t.replace(old, "(set by the owner himself)")
+open("DEMO_LOGIN.txt", "w").write(t)
+PY
+fi
 say "the https name of this server"
 $B bench --site frontend set-config paris_webauthn_origin "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: passkey origin"; exit 1; }
 $B bench --site frontend set-config host_name "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: host name"; exit 1; }

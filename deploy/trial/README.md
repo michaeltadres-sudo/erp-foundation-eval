@@ -9,11 +9,14 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
    ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && echo '<SHA256>  /tmp/bootstrap.sh' | sha256sum -c - && sudo setsid nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 < /dev/null &"
    (<SHA256> = the fingerprint of bootstrap.sh at <ID>, given by the Duet thread with the id: the file is checked before it runs as root)
    Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when the last line ends "DONE: https://..."; a line with STOP says why it stopped)
-2. His starting login (seconds; printed once on the console):
-   ssh ubuntu@<IP> "sudo TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> TRIAL_OWNER_START=1 bash /home/ubuntu/paris/deploy/trial/bootstrap.sh"
-   It prints OWNER_USER and OWNER_START_PASSWORD. He signs in at https://<HOST>/login, then at once opens https://<HOST>/update-password and
-   writes the old password and his own new one (the page that lets the owner change his own password with the old one; My Settings would ask
-   for the owner's passkey, which this copy has none of; a reset link is refused by the program's own protection, on purpose).
+2. His own password (the set-up leaves the owner account with a random password stored nowhere and shown to nobody):
+   whoever set up the server puts deploy/trial/owner_password.sh in his Cloud Shell home as ~/pw.sh and the server's IP in ~/.paris_trial_ip
+   (and, if his key is not the default one, its path in ~/.paris_trial_key). Then HE types in his Oracle Cloud Shell:   bash pw.sh
+   It asks for the new password twice, hidden as he types, refuses under 12 characters or two different ones, and sends it over SSH on
+   standard input to deploy/trial/set_owner_password.sh on the server, which sets it with the program's own tool inside the container and
+   signs out his other sessions. It never goes on a command line, in a file, an environment variable or a log, and never through any chat or
+   Claude session. It answers in plain Arabic that it worked or why not. He signs in at https://<HOST>/login with the owner user (lab.owner@...)
+   and that password. He can run it again at any time to change it (also after a lab reset, which brings back the lab's own unknown one).
 3. Update: step 1 again with a newer commit id, using /home/ubuntu/paris/deploy/trial/bootstrap.sh (a database backup is taken first; the data
    and his login stay; a version that would set the copy up again from scratch stops instead). Roll back = restore that backup with the older
    commit (tables only move forward), done by the Duet thread or his other Claude, not by hand.
@@ -75,3 +78,10 @@ goes back to the previous commit on any failure, and a reboot (--start) never se
 checked before it runs as root on the first run; L4 the containers are started before the backup; L5 every stop says why (ERR trap), apt
 waits for its lock; L6 a GitHub non-answer is named as such. Not tested: the owner's change on /update-password on a real site (an owner-lab
 check is a next step); the whole bootstrap on a real server (the first run is the test).
+
+## Re-review of 53a8dd7 (23 Dec, coordinator: no password may pass through any session or the chat)
+The starting-password step is removed: nothing prints a password. The first build replaces the owner's lab password with a random one that is
+stored nowhere (users.json and DEMO_LOGIN.txt no longer hold it), and he sets his own with `bash pw.sh` (above). Tested: tests/paris/
+test_trial_owner_password.py (fake ssh/docker: the password reaches the program only on stdin, in no argument list, file or output; under 12
+and two different ones refused on both sides) and owner-lab (the script sets the owner's password on a real site, the old one stops working,
+under 12 refused, the new password in no container log or lab file).

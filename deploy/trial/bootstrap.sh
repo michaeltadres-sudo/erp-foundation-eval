@@ -7,9 +7,8 @@
 # 2. server_setup.sh as root (hardening, firewall 22/80/443 kept after reboots, Docker, HTTPS with Caddy), then checks the HTTPS certificate
 #    BEFORE the long build (a failed certificate stops here, not an hour later)
 # 3. trial_up.sh --deploy as the ubuntu user: first build, or an update that keeps the data and the logins; a database backup before every update
-# 4. TRIAL_OWNER_START=1 (a second, short run once the build is DONE): prints the owner's user name and his STARTING password once on the
-#    console (kept on the server only in lab_state/users.json and DEMO_LOGIN.txt, mode 600; never in a log); he signs in and changes it
-#    himself at once on /update-password (old password + new one).
+# 4. the owner's password is left random, stored nowhere and shown to nobody (trial_up.sh); he sets his own himself from his Oracle Cloud Shell
+#    with deploy/trial/owner_password.sh (typed twice, hidden; sent on standard input over SSH; never in a command line, a file or a log).
 # One run at a time (lock). Fake data only.
 set -euo pipefail
 trap 'echo "STOP: bootstrap.sh line $LINENO failed (see the lines above)"' ERR
@@ -26,21 +25,6 @@ id ubuntu >/dev/null 2>&1 || { echo "no ubuntu user"; exit 1; }
 exec 8>/var/lock/paris-trial-bootstrap.lock
 flock -n 8 || { echo "another bootstrap run is still going; wait for it (tail /home/ubuntu/bootstrap.log)"; exit 1; }
 U="sudo -u ubuntu -H"
-
-if [ "${TRIAL_OWNER_START:-}" = 1 ]; then
-  [ -f "$DIR/.demo_ready" ] && [ "$(cat "$DIR/.trial_commit" 2>/dev/null)" = "$TRIAL_COMMIT" ] \
-    || { echo "the build of $TRIAL_COMMIT is not DONE yet: wait for DONE in /home/ubuntu/bootstrap.log"; exit 1; }
-  python3 - "$DIR/lab_state/users.json" <<'PY'
-import json, sys
-o = json.load(open(sys.argv[1]))["owner"]
-print("OWNER_USER " + o["user"])
-print("OWNER_START_PASSWORD " + o["password"])
-PY
-  echo "  He signs in at https://$TRIAL_HOSTNAME/login with these, then at once opens https://$TRIAL_HOSTNAME/update-password"
-  echo "  (the old password, then his own new one). Not My Settings: that route needs the owner's passkey, which this copy has none of."
-  echo "  (A lab reset, lab/reset.sh, brings this starting password back.)"
-  exit 0
-fi
 
 command -v git >/dev/null && command -v jq >/dev/null || { apt-get -o DPkg::Lock::Timeout=600 update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq git jq curl >/dev/null; }
 say "1 check that $TRIAL_COMMIT is on this repository's trial or lab branch"
