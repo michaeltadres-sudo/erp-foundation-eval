@@ -63,7 +63,7 @@ CHECKS = {
     "PU4": _c("purchasing", "S", "D", 3, "طلب شراء مسودة مستني"),
     "PU5": _c("purchasing", "O", "M", 3, "تقييم مورد نزل", owner_only=True, cost=True),
     "HR1": _c("hr", "S", "W", 6, "حضور فرع أقل من 85%"),
-    "HR2": _c("hr", "S", "M", 6, "بياعين من غير هدف"),
+    "HR2": _c("hr", "S", "D", 6, "بياعين من غير هدف"),                 # design M on day 3; daily, a card from day 3 (targets_missing)
     "HR3": _c("hr", "O", "M", 6, "سلف مفتوحة قبل المرتبات", person=True),
     "CU1": _c("customers", "S", "D", 7, "حجز عدى معاده"),
     "CU2": _c("customers", "O", "W", 7, "عملاء كويسين بطلوا ييجوا", owner_only=True),
@@ -87,7 +87,9 @@ ROUTES = {"approvals": "/desk/paris-approvals", "pos_opening": "/app/pos-opening
           "handover": "/desk/paris-cash-handover", "transfers_in": "/app/stock-entry", "damaged": "/desk/paris-damaged",
           "month_close": "/desk/paris-month-close", "supplier_alerts": "/app/paris-supplier-alert", "purchase_orders": "/app/purchase-order",
           "closings": "/app/pos-closing-entry", "cashflow": "/paris-cashflow", "auto_po": "/app/purchase-order",
-          "margin": "/app/query-report/Gross Profit", "expenses": "/app/query-report/PARIS Monthly Branch Expenses"}
+          "margin": "/app/query-report/Gross Profit", "expenses": "/app/query-report/PARIS Monthly Branch Expenses",
+          "daily_report": "/desk/paris-daily-report", "attendance": "/desk/paris-attendance", "sales_targets": "/app/paris-sales-target",
+          "sync_issues": "/app/paris-sync-issue", "exceptions": "/app/paris-exceptions-digest"}
 
 
 class TeamError(Exception):
@@ -857,3 +859,77 @@ def expires_at(kind, created, day):
 
 def expired(expires, now):
     return now >= expires
+
+
+# ================================================================ T6 step 1: sales, staff, risk (design 2.4 SA1, HR1, HR2, RI4, RI6)
+SALES_WEEKS = 4
+SALES_MIN_DAYS = 3
+SALES_MIN_AVG = 2000
+ATTENDANCE_MIN = 85
+TARGET_DAY = 3
+
+
+def same_weekdays(day, weeks=SALES_WEEKS):
+    day = _d(day)
+    return [day - _dt.timedelta(days=7 * k) for k in range(1, weeks + 1)]
+
+
+def sales_drop(net, past):
+    """SA1: (severity, average, percent below) when the day's net sales are under 60% (Medium) / 40% (High) of the same weekdays' average, with at
+    least 3 of them and an average of 2,000 or more; None otherwise."""
+    vals = [float(v) for v in past if v is not None]
+    if len(vals) < SALES_MIN_DAYS:
+        return None
+    avg = round(sum(vals) / len(vals), 2)
+    if avg < SALES_MIN_AVG:
+        return None
+    ratio = float(net or 0) / avg
+    if ratio >= 0.6:
+        return None
+    return ("High" if ratio < 0.4 else "Medium"), avg, round((1 - ratio) * 100, 1)
+
+
+def sales_drop_headline(net, avg, pct):
+    return f"مبيعات الفرع {_money(net):,.0f} بس، أقل من العادي في نفس اليوم بـ {pct:g}%"
+
+
+def attendance_low(rate):
+    return "Medium" if rate is not None and float(rate) < ATTENDANCE_MIN else None
+
+
+def attendance_headline(rate):
+    return f"حضور الفرع الشهر ده {float(rate):g}%"
+
+
+def targets_missing(day, n):
+    """HR2: from day 3 of the month, the salespeople without a target this month (a count; Low)."""
+    return "Low" if _d(day).day >= TARGET_DAY and int(n or 0) > 0 else None
+
+
+def targets_headline(n):
+    return f"{int(n)} بياع من غير هدف الشهر ده"
+
+
+def sync_headline(n):
+    return f"{int(n)} مشكلة مزامنة مفتوحة على الكاشير ده بعد ما النت رجع"
+
+
+def exception_counts(rows, labels):
+    """RI6: (exceptions, refused attempts) among a day's log rows: the events of the owner's exceptions report, and every refused attempt."""
+    ex = ref = 0
+    for r in rows or ():
+        e = str(r.get("event") or "")
+        if e.endswith("_refused"):
+            ref += 1
+        elif e in labels:
+            ex += 1
+    return ex, ref
+
+
+def exceptions_headline(ex, ref):
+    parts = []
+    if ex:
+        parts.append(f"{int(ex)} استثناء")
+    if ref:
+        parts.append("محاولة واحدة اترفضت" if ref == 1 and not ex else f"{int(ref)} محاولة اترفضت")
+    return "امبارح " + " و".join(parts)

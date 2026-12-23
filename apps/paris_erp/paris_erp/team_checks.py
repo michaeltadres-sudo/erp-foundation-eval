@@ -584,6 +584,111 @@ def fi8(ctx):
     return done(cards)
 
 
+# ---------------------------------------------------------------- T6 step 1: sales, staff, risk
+def sa1(ctx):
+    """A branch's net sales yesterday under 60% / 40% of its 4 same weekdays before (the daily report's own sales block on the same invoices); a
+    branch with no closing that day makes no card (C-SA1), and the day must have an average of 2,000 or more over at least 3 such days."""
+    from paris_erp import branch as B
+
+    if not present("daily_report_logic"):
+        return result("not_installed")
+    from paris_erp import daily_report_logic as DL
+
+    day = add_days(getdate(ctx["day"]), -1)
+    days = [day] + L.same_weekdays(day)
+    cards, cache = [], {}
+    for wh in sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w}):
+        profiles = B.profiles_of_branches([wh])
+        if not profiles or not frappe.db.exists("POS Closing Entry", {"docstatus": 1, "posting_date": day, "pos_profile": ["in", profiles]}):
+            continue
+        inv = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "posting_date": ["in", days], "pos_profile": ["in", profiles]},
+                             fields=["posting_date", "is_return", "grand_total", "rounded_total"], limit_page_length=0)
+        by = {}
+        for i in inv:
+            by.setdefault(getdate(i.posting_date), []).append(i)
+        net = DL.sales_block(by.get(day, []))["net_total"]
+        past = [DL.sales_block(by[d])["net_total"] if by.get(d) else None for d in days[1:]]
+        got = L.sales_drop(net, past)
+        if not got:
+            continue
+        sev, avg, pct = got
+        cards.append(card("SA1", _company_of(wh, cache), wh, f"{wh}|{day}", sev, L.sales_drop_headline(net, avg, pct), amount=net,
+                          figures=[("مبيعات امبارح", net), ("متوسط نفس اليوم", avg), ("أقل بـ %", pct)], route="daily_report",
+                          fact_on=get_datetime(f"{day} 23:59:59")))
+    return done(cards)
+
+
+def hr1(ctx):
+    """A branch's attendance this month under 85% (F32 attendance.branch_month_rates, the rate F33 ranks with)."""
+    if not present("attendance", "PARIS Attendance"):
+        return result("not_installed")
+    from paris_erp import attendance as ATT
+
+    d = getdate(ctx["day"])
+    brs = sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w})
+    rates = ATT.branch_month_rates(brs, d.replace(day=1), d)
+    month, cards, cache = d.strftime("%Y-%m"), [], {}
+    for b in brs:
+        r = rates.get(b)
+        if not L.attendance_low(r):
+            continue
+        cards.append(card("HR1", _company_of(b, cache), b, f"{b}|{month}", "Medium", L.attendance_headline(r), figures=[("الحضور %", r)], route="attendance"))
+    return done(cards)
+
+
+def hr2(ctx):
+    """From day 3 of the month, the active salespeople with no PARIS Sales Target this month (F5): one card, a count."""
+    if not present("sales_team", "PARIS Sales Target"):
+        return result("not_installed")
+    d = getdate(ctx["day"])
+    month = d.strftime("%Y-%m")
+    people = set(frappe.get_all("Sales Person", filters={"enabled": 1, "is_group": 0}, pluck="name"))
+    with_target = set(frappe.get_all("PARIS Sales Target", filters={"month": month}, pluck="sales_person"))
+    n = len(people - with_target)
+    if not L.targets_missing(d, n):
+        return done([])
+    return done([card("HR2", None, None, month, "Low", L.targets_headline(n), quantity=n, unit="person", figures=[("من غير هدف", n)],
+                      route="sales_targets")])
+
+
+def ri4(ctx):
+    """Open PARIS Sync Issues after a till reconnects, one standing card per till (POS Profile); a silent till is not seen here (design 2.4)."""
+    if not frappe.db.exists("DocType", "PARIS Sync Issue"):
+        return result("not_installed")
+    from paris_erp import branch as B
+
+    rows = frappe.get_all("PARIS Sync Issue", filters={"status": "Open"}, fields=["name", "pos_profile", "creation"], limit_page_length=0)
+    by = {}
+    for r in rows:
+        if r.pos_profile:
+            by.setdefault(r.pos_profile, []).append(r)
+    cards = []
+    for p, group in sorted(by.items()):
+        cards.append(card("RI4", frappe.db.get_value("POS Profile", p, "company"), B.branch_of_profile(p), p, "High", L.sync_headline(len(group)),
+                          quantity=len(group), unit="issue", figures=[("مشاكل مفتوحة", len(group))],
+                          evidence=[("PARIS Sync Issue", g.name) for g in group], route="sync_issues"))
+    return done(cards)
+
+
+def ri6(ctx):
+    """Yesterday's exceptions and refused attempts (the owner's exceptions report, exceptions_report.collect): one card for the day, a count, the
+    people of the rows; the owner's alone."""
+    if not present("exceptions_report"):
+        return result("not_installed")
+    from paris_erp import exceptions_report as XR
+
+    y = add_days(getdate(ctx["day"]), -1)
+    rows = XR.collect(y)
+    ex, ref = L.exception_counts(rows, set(XR.LABELS))
+    if not ex and not ref:
+        return done([], checked={str(y)})
+    keep = [r for r in rows if str(r.get("event") or "").endswith("_refused") or r.get("event") in XR.LABELS]
+    return done([card("RI6", None, None, str(y), "Medium", L.exceptions_headline(ex, ref), quantity=ex + ref, unit="row",
+                      figures=[("استثناءات", ex), ("محاولات اترفضت", ref)], route="exceptions",
+                      people=[r.get("employee") for r in keep], fact_on=max(get_datetime(r["timestamp"]) for r in keep))], checked={str(y)})
+
+
 CHECK_FUNCS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST2": st2, "ST3": st3, "ST4": st4, "RI1": ri1, "RI2": ri2, "RI5": ri5,
                "FI3": fi3, "FI4": fi4, "FI6": fi6, "FI2": fi2, "ST5": st5, "ST6": st6, "FI9": fi9, "PU2": pu2, "PU3": pu3, "PU4": pu4,
-               "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7, "FI8": fi8}
+               "FI1": fi1, "FI5": fi5, "PU1": pu1, "FI7": fi7, "FI8": fi8,
+               "SA1": sa1, "HR1": hr1, "HR2": hr2, "RI4": ri4, "RI6": ri6}
