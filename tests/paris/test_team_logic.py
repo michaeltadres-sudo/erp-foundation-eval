@@ -308,9 +308,11 @@ def test_L10_route_from_a_fixed_list_only():
 
 # ---------------------------------------------------------------- settings
 def test_settings_defaults_are_the_cautious_ones():
+    # D-072 (D-142, the owner's decision 3, 23 Dec 2026): the morning message at 10:00 and quiet hours to 10:00 (were 8); a closing message on
     d = L.defaults()
-    assert d["team_enabled"] == 0 and d["team_round_hour"] == 8 and d["team_round_minute"] == 0 and d["team_urgent_on"] == 1
-    assert d["team_urgent_cap"] == 5 and d["team_quiet_start"] == 0 and d["team_quiet_end"] == 8 and d["team_text_level"] == 1
+    assert d["team_enabled"] == 0 and d["team_round_hour"] == 10 and d["team_round_minute"] == 0 and d["team_urgent_on"] == 1
+    assert d["team_urgent_cap"] == 5 and d["team_quiet_start"] == 0 and d["team_quiet_end"] == 10 and d["team_text_level"] == 1
+    assert d["team_closing_on"] == 1
     assert set(d) == set(L.SETTINGS_FIELDS)
 
 
@@ -330,13 +332,18 @@ def test_settings_limits(vals, ok):
 
 
 def test_round_due():
-    s = L.defaults()
+    s = dict(L.defaults(), team_round_hour=8)      # D-072 (D-142): the default moved to 10:00; the rule is checked at 8:00 as before
     assert not L.round_due(s, dt.datetime(2026, 12, 22, 7, 59))
     # design 2.5 changed 23 Dec (Gemini claim 1, D-072 reason: the design moved the limit): a missed round runs on return up to 22:00, marked late
     assert L.round_due(s, dt.datetime(2026, 12, 22, 8, 0)) and L.round_due(s, dt.datetime(2026, 12, 22, 21, 59))
     assert not L.round_due(s, dt.datetime(2026, 12, 22, 22, 0))          # later = missed, said in the next message
     assert not L.round_late(s, dt.datetime(2026, 12, 22, 8, 59)) and L.round_late(s, dt.datetime(2026, 12, 22, 9, 0))
     assert L.round_late(s, dt.datetime(2026, 12, 22, 21, 50))
+
+
+def test_round_due_at_the_default_10():
+    s = L.defaults()
+    assert not L.round_due(s, dt.datetime(2026, 12, 22, 9, 59)) and L.round_due(s, dt.datetime(2026, 12, 22, 10, 0))
 
 
 def test_weekly_and_monthly_days():

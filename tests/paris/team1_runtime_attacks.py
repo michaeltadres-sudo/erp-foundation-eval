@@ -698,6 +698,21 @@ def _run(undo):
     check("s11_level_a_has_no_value_line", lambda: ("بقيمة" not in a1["text"] and not _re.search(r"(?m)^• جرد ينتظر قرارك: [\d,]+ \(", a1["text"]),
                                                     a1.get("reason") or ""))
     check("l7_morning_under_1000", lambda: (len(a1["text"]) < 1000 and len(b2["text"]) < 1000, f"{len(a1['text'])} {len(b2['text'])}"))
+    # D-142 (the owner's decision 3, 23 Dec; added, no existing check changed, D-072): the 10:00 default and the message after the branches close
+    meta142 = frappe.get_meta("PARIS Settings")
+    check("d142_morning_at_10_quiet_to_10_closing_on_by_default", lambda: (str(meta142.get_field("team_round_hour").default) == "10"
+          and str(meta142.get_field("team_quiet_end").default) == "10" and str(meta142.get_field("team_closing_on").default) == "1"
+          and meta142.get_field("team_closing_on").permlevel == 1, ""))
+    to142 = f"t142.{TAG}@example.com"
+    check("d142_no_closing_message_before_noon", lambda: S.closing(datetime.datetime.combine(today, datetime.time(11, 0)), to=to142) is None)
+    c142 = S.closing(datetime.datetime.combine(today, datetime.time(23, 30)), to=to142)
+    frappe.db.commit()
+    crow = frappe.db.get_value(MSG, c142, ["kind", "push_state", "wa_state", "text", "expires_at"], as_dict=True) if c142 else {}
+    check("d142_closing_message_at_2330_queued_only", lambda: (crow.get("kind") == "closing" and crow.get("push_state") == "queued"
+          and crow.get("wa_state") == "no_line", str(crow)[:160]))
+    check("d142_closing_message_once_a_day", lambda: S.closing(datetime.datetime.combine(today, datetime.time(23, 45)), to=to142) is None)
+    check("d142_closing_message_names_no_customer_or_supplier", lambda: (bool(crow) and not L.forbidden(crow.get("text") or "", S._names()), ""))
+    check("d142_closing_message_expires_at_10_next_day", lambda: (str(crow.get("expires_at")) == f"{add_days(today, 1)} 10:00:00", str(crow.get("expires_at"))))
     check("s6_expired_rows_are_not_pending", lambda: (mkey not in {r.dedup for r in S.pending(datetime.datetime.combine(today, datetime.time(22, 0)))}
                                                      and mkey in {r.dedup for r in S.pending(nine)}, ""))
     day15 = datetime.datetime.combine(today, datetime.time(15, 0))
