@@ -29,6 +29,23 @@ Branch paris-f-team-t6 (from paris-f-team-t4). Tests first on paris-f-team-t6-re
 Step 2 review (23 Dec): 2 High (RI3 judged unfinished days; held findings were thrown away and could hide a higher one), 3 Medium (closed
 owner cards held nothing; an earlier RI1 card stayed open; a runtime check could not fail), Lows: all fixed with tests first.
 
+## Step 3 (built): the staff view (design 2.7)
+Branch paris-f-team-t6s (on top of T7). `team.my_cards` opens to TEAM-VIEW holders (a new D-097 action: default the branch manager, the
+owner's to change per person and branch; TEAM-ASSIGN is the owner's). The doctype stays the owner's.
+- Only a branch-restricted reader, for his own branches where TEAM-VIEW is Grant. Chain-wide staff and the D-036 readers are refused; a GET
+  logs the refusal and never queues an ask to the owner.
+- Each card also needs its source's own D-097 action for that branch (table `STAFF_SOURCE`, from the design's Needs column; ST1 uses
+  STK-REVIEW, stricter than the STK-VIEW written in the design). Never a chain card, a cost card, an owner-only or learning check, or a card
+  about him (people compared without case). Open cards only.
+- The card he gets has no amount, no people and no cost figure; a held anomaly shows only on RI1 (ANM-VIEW).
+- No card at all during his own open shift (blind count, the daily report's rule); stock cards are hidden from a named counter of an open
+  count of that branch.
+- The desk page stays the owner's for now: staff read through the endpoint; their page comes with assignment (TEAM-ASSIGN, EX3).
+Open for him later: ST5 is about the sending branch's person; the receiving manager who has not confirmed still sees it.
+
+Step 3 review (23 Dec): none High, 3 Medium (people ids compared exactly; a cost finding absorbed into a plain card; stock cards for a counter),
+Lows (order of TEAM-VIEW and the blind rule, an ask queued by a GET, closed history readable): all fixed with tests first.
+
 ## Not built yet
 SA3 and HR3 need their sources' reading cores split out; EX3 comes with assignment; the staff view (TEAM-VIEW) is step 2.
 
