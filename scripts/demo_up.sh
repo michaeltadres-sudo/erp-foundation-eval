@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Hands-on cashier trial, ONE system at a time. The system is named in trial/TARGET: native | posawesome | odoo | paris
-#   native      ERPNext 16.60.0 with its own POS screen
-#   posawesome  ERPNext 16.60.0 + POS Awesome 15.36.0
+#   native      ERPNext 16.64.0 with its own POS screen
+#   posawesome  ERPNext 16.64.0 + POS Awesome 15.36.0
 #   odoo        Odoo Community 19 POS
-#   paris       ERPNext 16.60.0 + the paris_erp app: the PARIS cashier screen /desk/paris-pos (docs/PARIS_POS_UI.md)
+#   paris       ERPNext 16.64.0 + the paris_erp app: the PARIS cashier screen /desk/paris-pos (docs/PARIS_POS_UI.md)
 # Synthetic TEST data only. Nothing here talks to any PARIS system, to ETA, or to any paid service.
 # Only the web port of the running system is published (8080 or 8069); databases stay inside Docker.
 set -uo pipefail
@@ -128,18 +128,19 @@ Warehouse: TEST-WH-BR1    Payment: TEST Cash BR1, TEST Card BR1
 Review account (stock/accounting after the trial)   user: admin   password: $ADMIN_PW
 TXT
 else
-  # Pinned: upstream moved pwd.yml to ERPNext v16.61.0 on 26 Nov 2026; every phase of this study used v16.60.0.
+  # Pinned: the frappe_docker commit of the study; its pwd.yml runs with the image moved to ERPNext v16.64.0 / Frappe 16.68.0 (UPG-1664, 23 Dec 2026,
+  # checked in run 51297199821: create-site exit 0, login 200).
   FD_COMMIT=cf568a829790ef658d232daa75457dadf4e1ecc9
   if [ ! -d frappe_docker ]; then
     git init -q frappe_docker && git -C frappe_docker remote add origin https://github.com/frappe/frappe_docker
     git -C frappe_docker fetch -q --depth 1 origin "$FD_COMMIT" && git -C frappe_docker checkout -q FETCH_HEAD || fail "could not fetch the pinned frappe_docker"
   fi
-  sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
+  sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.64.0#g' frappe_docker/pwd.yml
   say "compose file uses: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
-  say "STEP 2 ERPNext 16.60.0: download"
+  say "STEP 2 ERPNext 16.64.0: download"
   say "STEP 3 start ERPNext"
   # Pull once first: starting nine services that share one image without it downloads the image several times over.
-  { docker pull -q frappe/erpnext:v16.60.0 > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download ERPNext (often: not enough disk)"; }; disk; }
+  { docker pull -q frappe/erpnext:v16.64.0 > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download ERPNext (often: not enough disk)"; }; disk; }
   $COMPOSE up -d > up.log 2>&1 || { tail -3 up.log; disk; fail "could not download or start ERPNext (often: not enough disk)"; }
   disk
   wait_erp 150 || fail "ERPNext did not start"

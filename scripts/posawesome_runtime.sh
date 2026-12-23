@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Add POS Awesome 15.36.0 to an already running stock ERPNext 16.60.0 (frappe_docker pwd.yml),
+# Add POS Awesome 15.36.0 to an already running stock ERPNext 16.64.0 (frappe_docker pwd.yml),
 # without building a custom image. Building a custom image needs about 30 GB of disk at its peak,
 # which a 32 GB Codespace does not have.
 # The app is fetched and built once in the backend container, then copied (with only Vuetify's built files from node_modules)

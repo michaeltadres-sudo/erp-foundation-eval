@@ -263,7 +263,7 @@ compose_up() {  # secret_file
     docker exec -i -u 0 "$c" sh -c 'umask 077; cat > /etc/mysql/paris-wit.key' < "$wd/nodes/$n.key" || die "witness key into $n"
   done
   docker rm -f paris-witness >/dev/null 2>&1 || true
-  img=$(docker image inspect frappe/erpnext:v16.60.0 >/dev/null 2>&1 && echo frappe/erpnext:v16.60.0 || echo python:3.12-slim)
+  img=$(docker image inspect frappe/erpnext:v16.64.0 >/dev/null 2>&1 && echo frappe/erpnext:v16.64.0 || echo python:3.12-slim)
   docker run -d --name paris-witness --network "$NET_WIT" --network-alias witness --user "$(id -u):$(id -g)" -e PARIS_LEASE_S="${PARIS_LEASE_S:-30}" \
     -e PARIS_WITNESS_LOCK_S="${PARIS_WITNESS_LOCK_S:-60}" -v "$wd:/w" --entrypoint python3 "$img" -I /w/logic/paris_witness.py serve /w 7070 /w/logic/replica_logic.py >/dev/null || die "witness"
   echo "$wd" > /tmp/paris_witness_dir
