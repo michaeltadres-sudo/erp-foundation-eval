@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TRIAL-HOST: Michael types ONE short command in his Oracle Cloud Shell:   bash pw.sh
+# TRIAL-HOST (spare way; the main one is pw_tty.sh on the server): in his Oracle Cloud Shell:   bash pw.sh
 # It asks for his new owner password twice (hidden), checks it, and sends it over SSH (the key already in his Cloud Shell) on STANDARD INPUT to
 # the server, which sets it with the program's own tool. Never on a command line, in a file or in a log. Holds no secret: the server's address
 # is read from ~/.paris_trial_ip (written there by whoever set up the server), and the key from ~/.paris_trial_key if that file names one.
@@ -13,9 +13,9 @@ IFS= read -rs -p "Password / الباسورد: " P1; echo
 IFS= read -rs -p "Again / تاني: " P2; echo
 if [ "$P1" != "$P2" ]; then unset P1 P2; echo "The two do not match; run bash pw.sh again. / الاتنين مش زي بعض، جرّب تاني."; exit 1; fi
 if [ "${#P1}" -lt 12 ]; then unset P1 P2; echo "Too short: 12 characters or more. / قصير، لازم 12 حرف أو أكتر."; exit 1; fi
-out=$(printf '%s\n' "$P1" | ssh "${KEY[@]}" -o BatchMode=yes -o ConnectTimeout=20 "ubuntu@$IP" 'cd paris && sg docker -c "bash deploy/trial/set_owner_password.sh"' 2>&1 | tail -1)
+out=$(printf '%s\n' "$P1" | ssh "${KEY[@]}" -o BatchMode=yes -o ConnectTimeout=20 "ubuntu@$IP" 'cd paris && id -nG | grep -qw docker && bash deploy/trial/set_owner_password.sh || echo "FAILED: not on this server or no docker"' 2>&1 | tail -1)
 unset P1 P2
 case "$out" in
   DONE*) echo "تمام، الباسورد اتغيّر. ادخل البرنامج بالباسورد الجديد. / Done: sign in with your new password.";;
-  *) echo "حصلت مشكلة والباسورد ما اتغيرش: $out"; exit 1;;
+  *) echo "حصلت مشكلة والباسورد ما اتغيرش. / Not changed: ${out:-no answer (is the server reachable? / السيرفر مش بيرد)}"; exit 1;;
 esac

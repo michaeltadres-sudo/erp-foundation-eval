@@ -9,14 +9,15 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
    ssh ubuntu@<IP> "curl -fsSL https://raw.githubusercontent.com/michaeltadres-sudo/erp-foundation-eval/<ID>/deploy/trial/bootstrap.sh -o /tmp/bootstrap.sh && echo '<SHA256>  /tmp/bootstrap.sh' | sha256sum -c - && sudo setsid nohup env TRIAL_COMMIT=<ID> TRIAL_HOSTNAME=<HOST> bash /tmp/bootstrap.sh > /home/ubuntu/bootstrap.log 2>&1 < /dev/null &"
    (<SHA256> = the fingerprint of bootstrap.sh at <ID>, given by the Duet thread with the id: the file is checked before it runs as root)
    Progress: ssh ubuntu@<IP> tail -5 /home/ubuntu/bootstrap.log   (finished when the last line ends "DONE: https://..."; a line with STOP says why it stopped)
-2. His own password (the set-up leaves the owner account with a random password stored nowhere and shown to nobody):
-   whoever set up the server puts deploy/trial/owner_password.sh in his Cloud Shell home as ~/pw.sh and the server's IP in ~/.paris_trial_ip
-   (and, if his key is not the default one, its path in ~/.paris_trial_key). Then HE types in his Oracle Cloud Shell:   bash pw.sh
-   It asks for the new password twice, hidden as he types, refuses under 12 characters or two different ones, and sends it over SSH on
-   standard input to deploy/trial/set_owner_password.sh on the server, which sets it with the program's own tool inside the container and
-   signs out his other sessions. It never goes on a command line, in a file, an environment variable or a log, and never through any chat or
-   Claude session. It answers in plain Arabic that it worked or why not. He signs in at https://<HOST>/login with the owner user (lab.owner@...)
-   and that password. He can run it again at any time to change it (also after a lab reset, which brings back the lab's own unknown one).
+2. His own password (the set-up leaves the owner account, and the technical Administrator account, with random passwords stored nowhere and
+   shown to nobody). HE types in his Oracle Cloud Shell one short line:   ssh -t ubuntu@<IP> paris-password
+   (paris-password is put on the server by the set-up; it runs deploy/trial/pw_tty.sh at the installed commit.) It asks for the new password
+   twice on the server's terminal, hidden as he types, refuses under 12 characters or two different ones, and hands it on standard input to
+   deploy/trial/set_owner_password.sh, which sets it with the program's own tool inside the container and signs out his other sessions. It
+   never goes on a command line, in a file, an environment variable or a log, and never through any chat or Claude session. It answers in
+   plain Arabic that it worked or why not. He then signs in at https://<HOST>/login as lab.owner@test.example with that password. He can run it
+   again at any time (also after a lab reset, which brings back the lab's own unknown password). Spare way, if something can be put in his
+   Cloud Shell: deploy/trial/owner_password.sh as ~/pw.sh with the IP in ~/.paris_trial_ip, then  bash pw.sh  (the same, from Cloud Shell).
 3. Update: step 1 again with a newer commit id, using /home/ubuntu/paris/deploy/trial/bootstrap.sh (a database backup is taken first; the data
    and his login stay; a version that would set the copy up again from scratch stops instead). Roll back = restore that backup with the older
    commit (tables only move forward), done by the Duet thread or his other Claude, not by hand.
@@ -85,3 +86,14 @@ stored nowhere (users.json and DEMO_LOGIN.txt no longer hold it), and he sets hi
 test_trial_owner_password.py (fake ssh/docker: the password reaches the program only on stdin, in no argument list, file or output; under 12
 and two different ones refused on both sides) and owner-lab (the script sets the owner's password on a real site, the old one stops working,
 under 12 refused, the new password in no container log or lab file).
+
+## Re-review of 4d7f34a (independent, 23 Dec)
+H: nothing can be put in his Cloud Shell for him, and he cannot paste: the prompt now runs on the server (`ssh -t ubuntu@<IP> paris-password`).
+M1 the lock is checked (exact answer, then the old lab password must get 401, sent to curl on stdin; else STOP) before the files are cleaned;
+M2 no `sg` (it would read his password as a group password): a docker-group check with a clear message instead; M3 the old secrets-on-stdin
+path is removed, the Administrator password is locked too and the owner's second-factor key is taken out of DEMO_LOGIN.txt (kept only in
+lab_state/owner_totp, 600); the lab's own passwords are on a command line for a moment during the first build, before both are locked (a
+one-user server; they stop working right after); M4 tests: the fake ssh runs the real remote command, the server prompt is tested on a pseudo
+terminal, owner-lab also reads the bench logs. L: a trace on his user record; one temp file name per run; an Arabic hint when the server does
+not answer. Not tested: the lock on a real server (it checks itself at run time and stops if the old password still works); Cloud Shell's own
+terminal recording.

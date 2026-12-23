@@ -240,7 +240,9 @@ def live_sale():
     check("the_previous_password_no_longer_works", r.status_code == 401, 401, r.status_code)
     p = subprocess.run(["bash", "deploy/trial/set_owner_password.sh"], input="short\n", capture_output=True, text=True, timeout=120)
     check("set_owner_password_refuses_under_12", p.returncode == 2 and "REFUSED" in p.stdout, "REFUSED", (p.returncode, p.stdout[-120:]))
-    logs = subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1", shell=True, capture_output=True, text=True, timeout=300).stdout
+    logs = subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1; docker compose -f frappe_docker/pwd.yml exec -T backend "
+                          "bash -c 'cat /home/frappe/frappe-bench/logs/* /home/frappe/frappe-bench/sites/*/logs/* 2>/dev/null'",
+                          shell=True, capture_output=True, text=True, timeout=300).stdout
     found = [f for f in ("demo.log", "DEMO_LOGIN.txt", "lab_state/seed.log") if os.path.exists(f) and pw2 in open(f, errors="ignore").read()]
     check("the_new_password_is_in_no_log_or_file", pw2 not in logs and newpw not in logs and not found, "not in the containers' logs or the lab files",
           (len(logs), found))

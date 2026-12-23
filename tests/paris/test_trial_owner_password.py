@@ -15,14 +15,15 @@ def _world():
     (t / "bin").mkdir()
     srv = t / "home" / "paris" / "deploy" / "trial"
     srv.mkdir(parents=True)
+    (srv / "pw_tty.sh").write_text((ROOT / "deploy/trial/pw_tty.sh").read_text())
     (srv / "set_owner_password.sh").write_text((ROOT / "deploy/trial/set_owner_password.sh").read_text())
     (t / "home" / "pw.sh").write_text((ROOT / "deploy/trial/owner_password.sh").read_text())
     (t / "home" / ".paris_trial_ip").write_text("10.1.2.3\n")
-    (t / "bin" / "ssh").write_text(f'#!/bin/bash\necho "ARGV ssh $*" >> {t}/argv.log\ncd {t}/home && bash -c "cd paris && bash deploy/trial/set_owner_password.sh"\n')
+    (t / "bin" / "ssh").write_text(f'#!/bin/bash\necho "ARGV ssh $*" >> {t}/argv.log\ncd {t}/home && exec bash -c "${{@: -1}}"\n')   # runs the real remote command
     (t / "bin" / "docker").write_text(f'#!/bin/bash\necho "ARGV docker $*" >> {t}/argv.log\n'
-                                      f'if [[ "$*" == *"cat > /tmp/paris_set_owner_pw.py"* ]]; then cat > {t}/program.py; exit 0; fi\n'
+                                      f'if [[ "$*" == *"cat > /tmp/paris_set_owner_pw_"* ]]; then cat > {t}/program.py; exit 0; fi\n'
                                       f'read -r line; printf "%s" "$line" > {t}/reached.txt; echo "OK lab.owner@test.example"\n')
-    (t / "bin" / "sg").write_text('#!/bin/bash\nshift; exec bash -c "$1"\n')
+    (t / "bin" / "id").write_text('#!/bin/bash\necho "ubuntu docker"\n')
     for f in (t / "bin").iterdir():
         f.chmod(0o755)
     return t
@@ -61,8 +62,52 @@ def test_the_server_side_also_refuses_under_12():
 
 
 def test_no_secret_in_the_scripts_and_no_password_printed_by_the_setup():
-    for f in ("owner_password.sh", "set_owner_password.sh", "bootstrap.sh", "trial_up.sh"):
+    for f in ("owner_password.sh", "pw_tty.sh", "set_owner_password.sh", "bootstrap.sh", "trial_up.sh"):
         s = (ROOT / "deploy/trial" / f).read_text()
         assert "OWNER_START_PASSWORD" not in s and "TRIAL_OWNER_START" not in s
     s = (ROOT / "deploy/trial/owner_password.sh").read_text()
-    assert "read -rs" in s and "BatchMode=yes" in s
+    assert "read -rs" in s and "BatchMode=yes" in s and "sg docker" not in s
+    assert "read -rs" in (ROOT / "deploy/trial/pw_tty.sh").read_text()
+    t = (ROOT / "deploy/trial/trial_up.sh").read_text()
+    assert "TRIAL_SECRETS_STDIN\" = 1" not in t and '[ "$lock" = "owner password locked" ]' in t and "--data @-" in t
+
+
+def test_the_server_prompt_over_ssh_t():
+    """The main way: ssh -t ubuntu@<IP> paris-password. The prompt runs on the server's terminal (a pseudo terminal here)."""
+    import pty
+    import select
+    import time
+    t = _world()
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], PARIS_DIR=str(t / "home" / "paris"))
+    m, s = pty.openpty()
+    proc = subprocess.Popen(["bash", str(t / "home/paris/deploy/trial/pw_tty.sh")], stdin=s, stdout=s, stderr=s, env=env, close_fds=True)
+    os.close(s)
+    out = b""
+    for line in (PW, PW):
+        time.sleep(0.5)
+        os.write(m, (line + "\n").encode())
+    end = time.time() + 20
+    while time.time() < end and proc.poll() is None:
+        r, _, _ = select.select([m], [], [], 0.2)
+        if r:
+            try:
+                out += os.read(m, 4096)
+            except OSError:
+                break
+    proc.wait(timeout=10)
+    try:
+        out += os.read(m, 65536)
+    except OSError:
+        pass
+    text = out.decode(errors="ignore")
+    assert proc.returncode == 0, text
+    assert "اتغيّر" in text and PW not in text                          # hidden as he types, never echoed
+    assert (t / "reached.txt").read_text() == PW
+    assert PW not in (t / "argv.log").read_text()
+
+
+def test_the_server_prompt_refuses_without_a_terminal():
+    t = _world()
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], PARIS_DIR=str(t / "home" / "paris"))
+    p = subprocess.run(["bash", str(t / "home/paris/deploy/trial/pw_tty.sh")], input=f"{PW}\n{PW}\n", capture_output=True, text=True, env=env, timeout=30)
+    assert p.returncode == 1 and "ssh -t" in p.stdout and not (t / "reached.txt").exists()

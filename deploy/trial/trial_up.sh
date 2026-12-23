@@ -19,12 +19,7 @@ COMPOSE="docker compose -f frappe_docker/pwd.yml"
 B="$COMPOSE exec -T backend"
 export TRIAL_BIND_LOCAL=1
 [ "$(tr -d ' \n\r' < trial/TARGET)" = lab ] || { say "STOP: trial/TARGET must be lab"; exit 1; }
-if [ "${TRIAL_SECRETS_STDIN:-}" = 1 ]; then
-  IFS= read -r g64 || true; IFS= read -r p64 || true
-  GEMINI_API_KEY=$(printf '%s' "${g64:-}" | base64 -d 2>/dev/null); LAB_OWNER_PW=$(printf '%s' "${p64:-}" | base64 -d 2>/dev/null)
-  export GEMINI_API_KEY LAB_OWNER_PW
-  unset g64 p64
-fi
+unset LAB_OWNER_PW GEMINI_API_KEY TRIAL_SECRETS_STDIN   # no password or key comes in from outside (23 Dec): he sets his own with paris-password
 
 ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
 if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
@@ -53,33 +48,38 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   say "update: the new program code goes in; logins and data are kept"
   bash scripts/app_runtime.sh apps/paris_erp paris_erp > lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update failed"; exit 1; }
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
-  if [ -n "${LAB_OWNER_PW:-}" ]; then            # he may have changed his password secret since the first build
-    printf '%s' "$LAB_OWNER_PW" | $B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "
-import sys, frappe
-frappe.init(site=\"frontend\", sites_path=\".\"); frappe.connect()
-from frappe.utils.password import update_password
-from paris_erp.owner import owner_account
-update_password(owner_account(), sys.stdin.read()); frappe.db.commit(); print(\"owner password set\")"' 2>&1 | tail -1 | redact
-  fi
 fi
 
 if [ "$built" = no ]; then
-  say "the owner's starting password: replaced by a random one stored nowhere and shown to nobody (he sets his own with owner_password.sh)"
-  $B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "
+  say "the owner's and the technical account's lab passwords: replaced by random ones stored nowhere and shown to nobody (he sets his own with paris-password)"
+  lock=$($B bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python -c "
 import secrets, frappe
 frappe.init(site=\"frontend\", sites_path=\".\"); frappe.connect()
 from frappe.utils.password import update_password
+from frappe.sessions import clear_sessions
 from paris_erp.owner import owner_account
-update_password(owner_account(), secrets.token_urlsafe(32)); frappe.db.commit(); print(\"owner password locked\")"' 2>&1 | tail -1 | redact
+o = owner_account()
+assert o and o != \"Administrator\"
+for u in (o, \"Administrator\"):
+    update_password(u, secrets.token_urlsafe(32)); clear_sessions(u, force=True)
+frappe.db.commit(); print(\"owner password locked\")"' 2>&1 | tail -1)
+  [ "$lock" = "owner password locked" ] || { say "STOP: the owner's password could not be locked"; exit 1; }
+  # the old lab password must now be refused (sent on stdin to curl, never on a command line)
+  code=$(python3 -c 'import json,urllib.parse; u=json.load(open("lab_state/users.json"))["owner"]; print(urllib.parse.urlencode({"usr": u["user"], "pwd": u["password"]}))' \
+         | curl -s -o /dev/null -w '%{http_code}' -m 30 --data @- http://127.0.0.1:8080/api/method/login)
+  [ "$code" = 401 ] || { say "STOP: the old lab password still works after the lock ($code)"; exit 1; }
   python3 - <<'PY'
 import json, re
-u = json.load(open("lab_state/users.json")); old = u["owner"].pop("password", None); u["owner"]["password_note"] = "set by the owner himself"
+u = json.load(open("lab_state/users.json")); old = u["owner"].pop("password", None); u["owner"]["password_note"] = "set by the owner himself (paris-password)"
 json.dump(u, open("lab_state/users.json", "w"))
 t = open("DEMO_LOGIN.txt").read()
 if old:
     t = t.replace(old, "(set by the owner himself)")
+t = re.sub(r"(?m)^.*(setup key:|otpauth://).*\n?", "", t)                       # the owner's second-factor key stays only in lab_state/owner_totp (600)
+t = re.sub(r"(?s)Technical account \(not for trying the program\).*", "Technical account: locked (random, stored nowhere)\n", t)
 open("DEMO_LOGIN.txt", "w").write(t)
 PY
+  chmod 600 DEMO_LOGIN.txt lab_state/users.json lab_state/owner_totp 2>/dev/null || true
 fi
 say "the https name of this server"
 $B bench --site frontend set-config paris_webauthn_origin "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: passkey origin"; exit 1; }

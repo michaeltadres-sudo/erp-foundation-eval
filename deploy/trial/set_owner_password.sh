@@ -9,7 +9,7 @@ IFS= read -r PW || true
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }
 C="docker compose -f frappe_docker/pwd.yml exec -T backend"
-$C bash -c 'umask 077; cat > /tmp/paris_set_owner_pw.py' <<'PY' || { echo "FAILED: the program is not running"; exit 1; }
+$C bash -c "umask 077; cat > /tmp/paris_set_owner_pw_$$.py" <<'PY' || { echo "FAILED: the program is not running"; exit 1; }
 import sys
 
 import frappe
@@ -28,12 +28,17 @@ try:
         sys.exit(1)
     update_password(owner, pw)
     clear_sessions(owner, force=True)
+    try:                                   # a trace on his user record; never blocks the change
+        frappe.get_doc({"doctype": "Comment", "comment_type": "Info", "reference_doctype": "User", "reference_name": owner,
+                        "content": "PARIS: the owner's password was set from the server console (deploy/trial/set_owner_password.sh)"}).insert(ignore_permissions=True)
+    except Exception:
+        pass
     frappe.db.commit()
     print("OK " + owner)
 finally:
     frappe.destroy()
 PY
-out=$(printf '%s\n' "$PW" | $C bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_set_owner_pw.py; rc=$?; rm -f /tmp/paris_set_owner_pw.py; exit $rc' 2>&1 | grep -E '^(OK|FAILED)' | tail -1)
+out=$(printf '%s\n' "$PW" | $C bash -c "cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_set_owner_pw_$$.py; rc=\$?; rm -f /tmp/paris_set_owner_pw_$$.py; exit \$rc" 2>&1 | grep -E '^(OK|FAILED)' | tail -1)
 unset PW
 case "$out" in
   OK*) echo "DONE: the owner password was changed (${out#OK }). / اتغيّر الباسورد."; exit 0;;

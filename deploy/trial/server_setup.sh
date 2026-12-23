@@ -19,6 +19,7 @@ apt-get update -q >/dev/null
 apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python3-requests openssl unattended-upgrades netfilter-persistent iptables-persistent >/dev/null
 systemctl enable --now docker >/dev/null
 id ubuntu >/dev/null 2>&1 && usermod -aG docker ubuntu
+printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/pw_tty.sh\n' > /usr/local/bin/paris-password; chmod 755 /usr/local/bin/paris-password   # he types: ssh -t ubuntu@<IP> paris-password
 
 say "2 SSH: key login only"
 cat > /etc/ssh/sshd_config.d/10-paris-trial.conf <<'CONF'
