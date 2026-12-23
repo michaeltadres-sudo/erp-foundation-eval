@@ -172,3 +172,15 @@ def test_fi2_lateness_uses_the_same_hours_as_its_screen():
     # review Low: the screen rounds to one decimal (2.95 h is 3.0 h, late at 3 h); the card floored it
     r = {"name": "H9", "status": "Pending", "sent_on": NOW - dt.timedelta(hours=2, minutes=57), "amount": 10}
     assert L.handover_problem(r, NOW, 3) is not None
+
+
+# ---------------------------------------------------------------- FI8: branch expenses against last month at the same day
+def test_fi8_the_same_days_of_last_month():
+    assert L.month_to_date(dt.date(2026, 12, 23)) == (dt.date(2026, 12, 1), dt.date(2026, 12, 23))
+    assert L.same_days_last_month(dt.date(2026, 12, 23)) == (dt.date(2026, 11, 1), dt.date(2026, 11, 23))
+    assert L.same_days_last_month(dt.date(2026, 3, 31)) == (dt.date(2026, 2, 1), dt.date(2026, 2, 28))
+
+
+def test_fi8_over_125_percent_of_last_month():
+    assert L.expense_rise(1251, 1000) == 25.1 and L.expense_rise(1250, 1000) is None
+    assert L.expense_rise(500, 0) is None and L.expense_rise(0, 0) is None
