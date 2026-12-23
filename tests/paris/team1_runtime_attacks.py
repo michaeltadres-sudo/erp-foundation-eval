@@ -515,7 +515,7 @@ def _run(undo):
         want_r4 = {p for p in frappe.get_all("PARIS Sync Issue", filters={"status": "Open"}, pluck="pos_profile") if p}
         got_r4 = {c.identity for c in cards_of("RI4", None, list(L.OPEN_STATES))}
         check("t6_ri4_parity_with_the_open_sync_issues", lambda: (got_r4 == want_r4, f"want={sorted(want_r4)} got={sorted(got_r4)}"))
-    if C.present("attendance", "PARIS Attendance") and clock.today().weekday() == 5:
+    if C.present("attendance", "PARIS Attendance"):
         from paris_erp import attendance as ATT
         d = clock.today()
         brs = sorted({w for w in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="warehouse") if w})
@@ -523,14 +523,23 @@ def _run(undo):
         want_h1 = {b for b, r in rates.items() if L.attendance_low(r)}
         got_h1 = {c.branch for c in cards_of("HR1", None, list(L.OPEN_STATES))}
         check("t6_hr1_parity_with_the_attendance_rates", lambda: (got_h1 == want_h1, f"want={sorted(want_h1)} got={sorted(got_h1)}"))
+    tctx = {"day": clock.today(), "since": add_days(clock.today(), -7), "as_of": now_datetime()}
     if C.present("exceptions_report"):
+        # review: the check is called itself (apply would drop yesterday's one-off card as older than the switch-on: C-O2)
         from paris_erp import exceptions_report as XR
+        from paris_erp.owner import owner_account
         y = add_days(clock.today(), -1)
-        ex, ref = L.exception_counts(XR.collect(y), set(XR.LABELS))
-        got_r6 = cards_of("RI6", str(y), list(L.STATES))
-        # a card only when there is something (none on a clean day); its count equals the report's (a day older than the switch-on makes none: C-O2)
-        check("t6_ri6_parity_with_yesterdays_exceptions", lambda: (len(got_r6) <= 1 and (bool(ex or ref) or not got_r6)
-                                                                  and (not got_r6 or flt(got_r6[0].quantity) == ex + ref), f"{ex} {ref} {len(got_r6)}"))
+        ex, ref = L.exception_counts(XR.collect(y), set(XR.LABELS), owner=owner_account())
+        r6 = C.ri6(tctx)
+        check("t6_ri6_parity_with_yesterdays_exceptions", lambda: ((len(r6["cards"]) == 1) == bool(ex or ref)
+                                                                  and (not r6["cards"] or flt(r6["cards"][0]["quantity"]) == ex + ref),
+                                                                  f"{ex} {ref} {len(r6['cards'])}"))
+    if C.present("daily_report"):
+        from paris_erp import daily_report as DRP
+        r1 = C.sa1(tctx)
+        y = add_days(clock.today(), -1)
+        bad = [c["branch"] for c in r1["cards"] if round(flt(DRP.branch_report(c["branch"], y)["sales"]["net_total"]), 2) != round(flt(c["amount"]), 2)]
+        check("t6_sa1_ran_and_its_figure_is_the_daily_reports", lambda: (r1["outcome"] in ("ok", "cards") and not bad, f"{r1['outcome']} {bad}"))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)

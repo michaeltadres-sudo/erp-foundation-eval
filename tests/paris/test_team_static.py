@@ -113,3 +113,10 @@ def test_every_t1_check_has_a_function():
     d = [n.value for n in t.body if isinstance(n, ast.Assign) and n.targets[0].id == "CHECK_FUNCS"][0]
     funcs = {k.value for k in d.keys}
     assert set(L.built_checks(1)) <= funcs <= set(L.built_checks(6))
+
+
+def test_t6_sa1_skips_and_names_incomplete_branches_and_hr2_counts_branch_salespeople():
+    f = _funcs(_tree("team_checks.py"))
+    sa1 = ast.unparse(f["sa1"])
+    assert "PARIS Sync Issue" in sa1 and "complete=" in sa1 and "checked=" in sa1 and "'Failed'" in sa1
+    assert "paris_branch" in ast.unparse(f["hr2"])

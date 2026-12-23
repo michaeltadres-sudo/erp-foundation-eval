@@ -48,3 +48,25 @@ def test_ri4_and_ri6_headlines_and_counts():
 
 def test_piece_six_checks_are_built_up_to_piece_six():
     assert {"SA1", "HR1", "HR2", "RI4", "RI6"} <= set(L.built_checks(6))
+
+
+# ---------------------------------------------------------------- review fixes (23 Dec)
+def test_ri6_leaves_out_routine_events_and_the_owners_own_rows():
+    labels = {"pos_exception", "exchange", "stepup_verified", "privileged_login", "credential_self", "return_approval_used", "limit_change"}
+    rows = [{"event": "pos_exception", "employee": "a@x"}, {"event": "exchange", "employee": "a@x"}, {"event": "stepup_verified", "employee": "o@x"},
+            {"event": "limit_change", "employee": "o@x"}, {"event": "permission_refused", "employee": "b@x"},
+            {"event": "privileged_login", "employee": "a@x"}, {"event": "credential_self", "employee": "a@x"}, {"event": "return_approval_used", "employee": "a@x"}]
+    assert L.exception_counts(rows, labels, owner="o@x") == (1, 1)
+    assert {"exchange", "stepup_verified", "privileged_login", "credential_self", "return_approval_used"} <= set(L.RI6_ROUTINE)
+
+
+def test_t6_headlines_name_their_figures():
+    assert L.sync_headline(3) == "3 مشكلة مزامنة مفتوحة على الكاشير ده بعد ما النت رجع"
+    assert L.targets_headline(4) == "4 بياع من غير هدف الشهر ده"
+    assert L.attendance_headline(84.9) == "حضور الفرع الشهر ده 84.9%"
+
+
+def test_t6_routes_are_fixed_paths():
+    assert L.route("daily_report") == "/desk/paris-daily-report" and L.route("attendance") == "/desk/paris-attendance"
+    assert L.route("sales_targets") == "/app/paris-sales-target" and L.route("sync_issues") == "/app/paris-sync-issue"
+    assert L.route("exceptions") == "/app/paris-exceptions-digest"
