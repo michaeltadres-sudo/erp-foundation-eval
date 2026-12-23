@@ -148,3 +148,9 @@ password on standard input); its open file and done mark are in /var/lib/paris-t
 fp-confirm (setgid, group ubuntu). L: a double tap saves once; utf-8 and no traceback around the password tool; the page closes even if its
 done mark cannot be written; the confirm command refuses sudo; a visible-but-offscreen username field for iCloud Keychain. Not tested: the
 sudo rule and the systemd unit themselves (no systemd here; the lab runs the same service without them), a real iPhone.
+
+### Re-review of 34f325c (independent, 23 Dec): earlier findings fixed; no High; fixed in the next commit
+M1 the open file is written in a root-only place and renamed into fp (a link put there by the page's user is replaced, never followed);
+M2 a rebuild removes the done mark, so the page can be opened again for the rebuilt copy. L: a new site over an old lock mark also closes
+the page; a double tap's "wait" page refreshes to the success page; no second save after a success; the password tool's time limit is
+10 minutes; AF_NETLINK allowed for sudo's audit message. Not tested here (no systemd or root): the sudo rule and the unit on Ubuntu 24.04.

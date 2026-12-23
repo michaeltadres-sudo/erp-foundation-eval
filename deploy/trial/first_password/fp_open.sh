@@ -12,8 +12,9 @@ FP=/var/lib/paris-trial/fp
 [ -f /var/lib/paris-trial/open ] || { echo "STOP: the program itself is not open yet"; exit 1; }
 systemctl stop paris-first-password 2>/dev/null
 tok=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
-( umask 022; printf '%s\n' "$tok" > "$FP/first-password-open.tmp" ) && chown paris-fp:paris-fp "$FP/first-password-open.tmp" \
-  && mv "$FP/first-password-open.tmp" "$FP/first-password-open" || { echo "STOP: could not open"; exit 1; }
+# written in a root-only place first, then renamed into fp (a rename replaces a link there instead of following it: review M1)
+tmp=$(mktemp /var/lib/paris-trial/.fp-open.XXXXXX) && printf '%s\n' "$tok" > "$tmp" && chmod 644 "$tmp" && chown paris-fp:paris-fp "$tmp" \
+  && mv -fT "$tmp" "$FP/first-password-open" || { rm -f "${tmp:-}"; echo "STOP: could not open"; exit 1; }
 rm -f /var/lib/paris-trial/fp-confirm/confirm /var/lib/paris-trial/fp-confirm/result
 systemctl start paris-first-password
 sleep 2

@@ -192,6 +192,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, self.waiting(s), cookie=key)
         if not s["confirmed"]:
             return self.send(200, self.waiting(s))
+        if s.get("done"):
+            return self.send(200, page("<h1>تمام، الباسورد اتغيّر</h1>"
+                                       '<p><a href="/login" style="font-size:20px">افتح صفحة الدخول</a></p>'))
         return self.send(200, self.form(s))
 
     @staticmethod
@@ -240,12 +243,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "\n" in p1 or "\r" in p1:
             return self.send(200, self.form(s, "الباسورد فيه حرف مش مسموح."))
         with LOCK:
-            if s["busy"]:
-                return self.send(409, page("<h1>لحظة</h1><p>الباسورد بيتحفظ دلوقتي.</p>"))
+            if s["busy"] or s.get("done"):
+                return self.send(409, page("<h1>لحظة</h1><p>الباسورد بيتحفظ دلوقتي. لو اتحفظ، ادخل من هنا:</p>"
+                                           '<p><a href="/login" style="font-size:20px">صفحة الدخول</a></p>', refresh=True))
             s["busy"] = True
         ok = False
         try:
-            p = subprocess.run(SET_CMD, input=p1 + "\n", capture_output=True, text=True, encoding="utf-8", timeout=180)
+            p = subprocess.run(SET_CMD, input=p1 + "\n", capture_output=True, text=True, encoding="utf-8", timeout=600)
             out = (p.stdout or "").strip().splitlines()[-1:] or [""]
             ok = p.returncode == 0 and out[0].startswith("DONE")
         except Exception:  # noqa: BLE001  (never a traceback: it could hold the password)
@@ -253,6 +257,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             p1 = p2 = None
             s["busy"] = False
+        if ok:
+            with LOCK:
+                s["done"] = True                 # no second save, even if the mark below cannot be written
         if not ok:
             log("set: failed")
             return self.send(200, self.form(s, "الباسورد ما اتغيرش، حصلت مشكلة في البرنامج. جرّب تاني بعد دقيقة."))
