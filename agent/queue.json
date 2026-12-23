@@ -49,15 +49,19 @@
   {
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": "AI",
-   "ci": "",
+   "ci": [
+    51320078260,
+    51329268968,
+    51329272050
+   ],
    "id": "WA-FREE",
    "branch": "paris-f-wa-free",
    "task": "D-140 (Michael 22 Dec): free WhatsApp sending of INTERNAL alerts (owner, and staff who agree) for the management team (TEAM-1; not the 19 Dec WA-1 add-on trial on paris-integ-wa1), morning summary and alerts: a provider adapter behind the existing PARIS WhatsApp Message queue (type internal only; customer campaigns and invoices never use it), default provider a free WhatsApp-Web gateway of the kind the old program used (e.g. Green-API: confirm the provider with Michael first; do NOT read the old repositories), credentials owner-only (instance id + token in an encrypted owner setting entered by him, never in code, logs, chat or repo), mocked gateway in CI and in the lab (nothing is sent from tests), allow-list of recipient numbers per person with consent and one-tap stop, daily cap, dedup key, retry with no duplicate, delivery status, a failure alert, a switch to link-only text, and the free web push of the installed program as the fallback when the gateway fails. Plain-Arabic note to Michael of the risks (number ban, the gateway reads the text, free-plan limits, use a separate SIM). Tests first, fake data only.",
-   "note": "D-141 (23 Dec): priority 4 of 5; no step waits for Fable"
+   "note": "D-141 (23 Dec): priority 4 of 5; no step waits for Fable | 23 Dec: DONE on paris-f-wa-free a700f37 (features 51320078260 and erp 51329268968 green; audit 51329272050 = base FAIL set: steps 38-40, 43 and the static owner_guard.py:241 check). Test gateway only (mock); nothing is sent until Michael has a NEW number and approves a provider; his current business number is never linked. Open (docs/features/WA_FREE.md): proof that a person owns the number, link-only default, a crash between send and Sent, other producers not routed yet."
   },
   {
    "base": "paris-integ",
