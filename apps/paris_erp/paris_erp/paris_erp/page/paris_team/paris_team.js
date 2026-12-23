@@ -71,7 +71,7 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 				load();
 			});
 		if (action === "snooze") return ask_days((days) => send({ days: days }));
-		if (action === "dismiss" || action === "wrong" || action === "close") return ask_reason(ACT[action] + ": " + (x.headline || ""), (reason) => send({ reason: reason }));
+		if (action === "dismiss" || action === "wrong" || action === "close") return ask_reason(esc(ACT[action] + ": " + (x.headline || "")), (reason) => send({ reason: reason }));
 		send();
 	}
 
@@ -106,9 +106,18 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 		return $m;
 	}
 
+	// offline: only the time of the last update stays; the cards and their figures are taken off the screen (P4)
 	function offline() {
-		$body.find(".pt-offline").remove();
-		$body.prepend('<div class="pt-card pt-offline pt-muted">مفيش نت دلوقتي (offline). آخر تحديث: ' + esc(last_ok || "—") + "</div>");
+		$body.children(":not(style)").remove();
+		$body.append('<div class="pt-card pt-offline pt-muted">مفيش نت دلوقتي. آخر تحديث: ' + esc(last_ok || "—") + "</div>");
+	}
+
+	// a refusal or a server error is said as such, not as «مفيش نت» (design 2.8: the refused state)
+	function failed(xhr) {
+		if (!navigator.onLine) return offline();
+		$body.children(":not(style)").remove();
+		const refused = xhr && (xhr.status === 403 || xhr.status === 401);
+		$body.append('<div class="pt-card pt-muted">' + (refused ? "الشاشة دي ليك إنت بس، ومش متاحة للحساب ده." : "حصلت مشكلة وأنا بجيب الفريق، جرّب تاني بعد شوية.") + "</div>");
 	}
 
 	function load() {
@@ -129,7 +138,7 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 			if (!cards.length) $body.append('<p class="pt-muted">مفيش كروت مفتوحة هنا.</p>');
 			cards.forEach((x) => $body.append(card(x)));
 			$body.append(btn("اللي اتحل", () => closed(), "btn-default"));
-		}, () => offline());
+		}, (xhr) => failed(xhr));
 	}
 
 	function closed() {
@@ -142,7 +151,8 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 		});
 	}
 
-	window.addEventListener("offline", () => offline());
-	window.addEventListener("online", () => load());
+	const here = () => (frappe.get_route() || [])[0] === "paris-team";
+	window.addEventListener("offline", () => { if (here()) offline(); });
+	window.addEventListener("online", () => { if (here()) load(); });
 	load();
 };

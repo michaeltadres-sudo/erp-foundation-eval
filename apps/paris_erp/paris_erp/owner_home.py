@@ -242,9 +242,11 @@ def _backup():
 
 def _team_open():
     """TEAM-1 T2: the number of open «فريقك» cards for the link's badge (a count only, never a figure); None when the team is not installed."""
-    if not frappe.db.table_exists("PARIS Team Card"):
+    mod = _module("paris_erp.team_logic")
+    if not mod or not frappe.db.table_exists("PARIS Team Card"):
         return None
-    return frappe.db.count("PARIS Team Card", {"state": ["in", ["new", "seen", "assigned", "snoozed", "dismissed"]]})
+    ok, n = _call(lambda: frappe.db.count("PARIS Team Card", {"state": ["in", list(mod.OPEN_STATES)]}))
+    return n if ok else None                     # a failure costs the badge only, never the home screen
 
 
 def _actions():

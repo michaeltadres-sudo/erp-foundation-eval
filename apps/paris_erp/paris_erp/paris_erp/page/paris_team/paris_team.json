@@ -11,7 +11,14 @@
  "name": "paris-team",
  "owner": "Administrator",
  "page_name": "paris-team",
- "roles": [],
+ "roles": [
+  {
+   "role": "PARIS Owner"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
  "script": null,
  "standard": "Yes",
  "style": null,
