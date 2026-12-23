@@ -81,7 +81,8 @@ if ! swapon --show | grep -q /swapfile; then
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-say "6 HTTPS: Caddy for $TRIAL_HOSTNAME -> the program on 127.0.0.1:8080"
+say "6 HTTPS: Caddy for $TRIAL_HOSTNAME -> a holding page until the copy is built and locked, then the program on 127.0.0.1:8080"
+install -d -o ubuntu -g ubuntu -m 755 /var/lib/paris-trial      # trial_up.sh (as ubuntu) writes /var/lib/paris-trial/open as its last step
 sed "s/__TRIAL_HOSTNAME__/$TRIAL_HOSTNAME/" "$(dirname "$0")/Caddyfile.tmpl" > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 systemctl enable caddy >/dev/null && systemctl reload-or-restart caddy

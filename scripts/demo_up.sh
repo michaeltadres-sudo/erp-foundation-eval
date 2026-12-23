@@ -138,6 +138,10 @@ else
   sed -i -E 's#frappe/erpnext:v[0-9.]+#frappe/erpnext:v16.60.0#g' frappe_docker/pwd.yml
   # TRIAL-HOST (D-135): on the trial server the web port answers only on the server itself (Caddy serves https in front of it)
   [ "${TRIAL_BIND_LOCAL:-}" = 1 ] && sed -i -E 's#- "8080:8080"#- "127.0.0.1:8080:8080"#' frappe_docker/pwd.yml
+  # TRIAL-HOST (coordinator, 23 Dec): a second layer: the trial site is created with a random Administrator password, not the default "admin"
+  # (replaced again at LAB 0; the holding page keeps the site off the internet until the build is locked anyway)
+  [ "${TRIAL_BIND_LOCAL:-}" = 1 ] && grep -q -- '--admin-password=admin ' frappe_docker/pwd.yml \
+    && sed -i -E "s#--admin-password=admin #--admin-password=$(python3 -c 'import secrets; print(secrets.token_hex(24))') #" frappe_docker/pwd.yml
   say "compose file uses: $(grep -o 'frappe/erpnext:v[0-9.]*' frappe_docker/pwd.yml | sort -u | tr '\n' ' ')"
   say "STEP 2 ERPNext 16.60.0: download"
   say "STEP 3 start ERPNext"

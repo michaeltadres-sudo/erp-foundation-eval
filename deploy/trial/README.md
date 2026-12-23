@@ -26,7 +26,11 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
 Hardening (SSH key only, no root login, automatic security updates), the firewall inside Ubuntu with only 22/80/443 open (kept after reboots),
 Docker, Caddy (free HTTPS certificate from Let's Encrypt for <ip-with-dashes>.sslip.io, a free name that points at the server's own IP: Safari
 shows a normal padlock), ERPNext 16.60.0 + paris_erp with the Owner Lab's FAKE data (300 variants, 30 days of history, one user per role), and a
-start-again-after-reboot service. Before the long build the HTTPS certificate is checked (a refused certificate stops in minutes). Gemini: not set (the AI page shows the ready answers).
+start-again-after-reboot service. Until the copy is built AND the owner and technical accounts are locked, the https name shows only a holding page (503) for
+everything; the program is opened as the very last step (and closed again at the start of a rebuild, kept closed after a build that stops or a
+reboot in the middle of one). The site is also created with a random Administrator password, not the default "admin". The database's own
+root password stays the image's default: the database publishes no port at all (only the web port, on the server itself), so it is reachable
+only from inside its own containers and by someone already signed in on the server. Before the long build the HTTPS certificate is checked (a refused certificate stops in minutes). Gemini: not set (the AI page shows the ready answers).
 
 ## Not needed any more for the trial copy
 The GitHub secrets (TRIAL_SSH_KEY, TRIAL_HOST, TRIAL_OWNER_PW) and the deploy workflow draft (trial-deploy.yml.draft, kept only for later).
@@ -104,3 +108,12 @@ missing, its answer is matched exactly, and the marker is written only at the ve
 and Administrator passwords: the clean snapshot is taken again right after the lock. L: the Administrator's old password must get 401 too; the
 spare Cloud Shell way keeps the server's own failure reason; lengths counted in characters (UTF-8); stale comments fixed; a test runs the
 cleanup on a copy in the lab's real format.
+
+## Coordinator's finding on fc759c6 (23 Dec): the default Administrator password during the first minutes of a build
+Caddy forwarded the public name to the program from the start, while the site still had the default "admin" password until LAB 0. Fixed:
+Caddy now serves the program only while /var/lib/paris-trial/open exists, written by trial_up.sh as its very last step (after the build, the
+lock and the https names, and the check that no port is published on every interface); removed first whenever lab_state/owner_locked is
+missing, and at the start of --rebuild. The certificate check before the build still works (it accepts the holding page). Second layer: the
+site is created with a random Administrator password. Tested: tests/paris/test_trial_holding_page.py runs trial_up.sh with a fake build behind
+the real Caddy and this Caddyfile: 503 before any build, during the build, after a build that stops, after a reboot in the middle of one and
+after a rebuild that stops; the program only after a good build, at the very end.

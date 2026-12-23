@@ -1,4 +1,8 @@
 # TRIAL-HOST: HTTPS for the trial copy (fake data only). Let's Encrypt certificate made and renewed by Caddy itself.
+# The program is reached ONLY when /var/lib/paris-trial/open exists: trial_up.sh writes it as its very last step, after the build, after
+# the owner and the technical account are locked to random passwords (lab_state/owner_locked) and after the https names are set; it removes
+# it first whenever the copy is not built and locked, and at the start of --rebuild. Until then every request gets a holding page (503),
+# so the site's default "admin" password of the first minutes of a build is never reachable from the internet (coordinator, 23 Dec).
 __TRIAL_HOSTNAME__ {
 	encode gzip
 	header {
@@ -7,8 +11,19 @@ __TRIAL_HOSTNAME__ {
 		Referrer-Policy "same-origin"
 		-Server
 	}
-	reverse_proxy 127.0.0.1:8080 {
-		header_up Host {host}
-		header_up X-Forwarded-Proto https
+	@open file {
+		root /var/lib/paris-trial
+		try_files open
+	}
+	handle @open {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		header Cache-Control "no-store"
+		header Content-Type "text/plain; charset=utf-8"
+		respond "PARIS trial copy: being set up, please come back later. / النسخة التجريبية بتتجهز، ارجع بعدين." 503
 	}
 }

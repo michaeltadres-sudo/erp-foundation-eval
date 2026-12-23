@@ -21,6 +21,11 @@ export TRIAL_BIND_LOCAL=1
 [ "$(tr -d ' \n\r' < trial/TARGET)" = lab ] || { say "STOP: trial/TARGET must be lab"; exit 1; }
 unset LAB_OWNER_PW GEMINI_API_KEY TRIAL_SECRETS_STDIN   # no password or key comes in from outside (23 Dec): he sets his own with paris-password
 
+OPEN=${PARIS_OPEN_FLAG:-/var/lib/paris-trial/open}   # (another path only for the tests; Caddy reads the fixed one)
+# Caddy serves the program only while this file exists (Caddyfile.tmpl); a holding page otherwise
+if [ "$MODE" = --rebuild ] || [ ! -f lab_state/owner_locked ]; then rm -f "$OPEN"; fi
+[ -f "$OPEN" ] && [ ! -f lab_state/owner_locked ] && { say "STOP: the program could not be closed to the internet ($OPEN)"; exit 1; }
+
 ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
 if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
   say "rebuild: the old copy and its fake data are removed"
@@ -100,9 +105,13 @@ $B bench --site frontend set-config paris_webauthn_origin "https://$TRIAL_HOSTNA
 $B bench --site frontend set-config host_name "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: host name"; exit 1; }
 $COMPOSE restart backend > /dev/null 2>&1
 ping_ok 60 || { say "STOP: the program does not answer after the restart"; exit 1; }
+out=$(docker ps --format '{{.Ports}}' | grep -E '0\.0\.0\.0:|:::' || true)
+[ -z "$out" ] || { say "STOP: a port is published on every interface: $out"; exit 1; }
+[ -f lab_state/owner_locked ] || { say "STOP: the accounts are not locked, the program stays closed to the internet"; exit 1; }
+# the very last step: the program is opened to the internet (a holding page until here)
+( umask 022; : > "$OPEN" ) && chmod 644 "$OPEN" || { say "STOP: could not open the program to the internet ($OPEN)"; exit 1; }
+say "the program is now open on https (it was a holding page until here)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "https://$TRIAL_HOSTNAME/login")
 say "https://$TRIAL_HOSTNAME/login answers $code"
 [ "$code" = 200 ] || { say "STOP: the https page does not answer 200 (the Oracle security list must allow 80 and 443)"; exit 1; }
-out=$(docker ps --format '{{.Ports}}' | grep -E '0\.0\.0\.0:|:::' || true)
-[ -z "$out" ] || { say "STOP: a port is published on every interface: $out"; exit 1; }
 say "DONE ($MODE)"
