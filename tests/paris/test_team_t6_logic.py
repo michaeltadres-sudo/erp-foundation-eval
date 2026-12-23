@@ -70,3 +70,39 @@ def test_t6_routes_are_fixed_paths():
     assert L.route("daily_report") == "/desk/paris-daily-report" and L.route("attendance") == "/desk/paris-attendance"
     assert L.route("sales_targets") == "/app/paris-sales-target" and L.route("sync_issues") == "/app/paris-sync-issue"
     assert L.route("exceptions") == "/app/paris-exceptions-digest"
+
+
+# ---------------------------------------------------------------- step 2: SA2, RI3 and «one problem, one card»
+def test_sa2_discount_share_of_the_list_value():
+    assert L.discount_share(150, 850) == 15.0 and L.discount_share(0, 0) == 0.0
+    assert L.discount_flag(353, 2000) == "Medium"                 # 15.0% of 2,353 with sales of 2,000
+    assert L.discount_flag(352, 2000) is None                     # 14.97%
+    assert L.discount_flag(900, 1999) is None                     # sales under 2,000
+    assert "15%" in L.discount_headline(15.0, 353)
+
+
+def test_ri3_single_return_and_the_day():
+    assert L.return_single(999.99) is None and L.return_single(1000) == "High"
+    assert L.return_day(4, 199, 1000) is None
+    assert L.return_day(5, 10, 1000) == "Medium"                  # 5 returns
+    assert L.return_day(1, 200, 1000) == "Medium"                 # 20% of sales
+    assert L.return_day(1, 199.99, 1000) is None
+    assert "1,000" in L.return_single_headline(1000) and "5" in L.return_day_headline(5, 300, 30.0)
+
+
+def test_ownership_order():
+    ids = ["EX1", "RI1", "SA2", "RI3", "FI2", "FI1", "ST1", "ST2"]
+    got = L.ownership_order(ids)
+    assert got[:7] == ["ST1", "FI1", "FI2", "RI3", "SA2", "RI1", "EX1"] and got[7:] == ["ST2"]
+
+
+def test_ri1_covered_by_the_owner_checks():
+    docs = {("Sales Invoice", "A"), ("POS Closing Entry", "C")}
+    keys = {("SA2", "WH|2026-12-22"), ("RI3", "day|WH|2026-12-22")}
+    assert L.covered("high_discount", "WH", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
+    assert not L.covered("high_discount", "WH2", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
+    assert L.covered("many_cancels", "WH", "2026-12-22", [("Sales Invoice", "Z")], docs, keys)
+    assert L.covered("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A")], docs, keys)
+    assert not L.covered("return_no_original", "WH2", "2026-12-22", [("Sales Invoice", "A"), ("Sales Invoice", "B")], docs, keys)
+    assert L.covered("cash_diff_repeat", "WH2", "2026-12-22", [("POS Closing Entry", "C")], docs, keys)
+    assert not L.covered("price_edited", "WH2", "2026-12-22", [], docs, keys)        # no document: never covered by a document

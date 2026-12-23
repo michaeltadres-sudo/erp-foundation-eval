@@ -463,14 +463,15 @@ def _run(undo):
     _info(f"round {json.dumps(res, sort_keys=True)}")
     # D-072 (T3 is built in steps): the round runs every check that is built (T1, and the T3 ones written so far)
     check("round_ran_every_built_check", lambda: (set(res) == set(T._built()) and set(L.built_checks(1)) <= set(res), str(sorted(res))))
-    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8", "SA1", "HR1", "HR2", "RI4", "RI6"):
+    for cid in ("FI3", "FI4", "FI6", "FI2", "ST5", "ST6", "FI9", "PU2", "PU3", "PU4", "FI1", "FI5", "PU1", "FI7", "FI8", "SA1", "HR1", "HR2", "RI4", "RI6", "SA2", "RI3"):
         # review: «not installed» is accepted only where the source really is missing
         mod = {"FI3": ("cheques", "PARIS Cheque"), "FI4": ("overdue", None), "FI6": ("obligations", "PARIS Obligation"),
                "FI2": ("cash_handover", "PARIS Cash Handover"), "ST6": ("damaged", "PARIS Damaged Lot"), "FI9": ("month_close", None),
                "PU2": ("supplier_watch", "PARIS Supplier Alert"), "PU3": ("supplier_watch", "PARIS Supplier Alert"), "PU4": ("auto_po", None),
                "FI1": ("daily_report", None), "FI5": ("cashflow", None), "PU1": ("auto_po", None), "FI7": ("margin", None), "FI8": ("expenses", "PARIS Branch Expense"),
                "SA1": ("daily_report", None), "HR1": ("attendance", "PARIS Attendance"), "HR2": ("sales_team", "PARIS Sales Target"),
-               "RI4": ("team_checks", "PARIS Sync Issue"), "RI6": ("exceptions_report", None)}.get(cid)
+               "RI4": ("team_checks", "PARIS Sync Issue"), "RI6": ("exceptions_report", None),
+               "SA2": ("daily_report", None), "RI3": ("daily_report", None)}.get(cid)
         ok_out = ("ok", "cards") + (("not_installed",) if mod and not C.present(*mod) else ())
         check(f"t3_{cid.lower()}_ran", lambda cid=cid, ok_out=ok_out: (res.get(cid, {}).get("outcome") in ok_out, str(res.get(cid))))
     # T3 parity: each card's numbers are the source feature's own rows (the same calculator as its screen)
@@ -540,6 +541,18 @@ def _run(undo):
         y = add_days(clock.today(), -1)
         bad = [c["branch"] for c in r1["cards"] if round(flt(DRP.branch_report(c["branch"], y)["sales"]["net_total"]), 2) != round(flt(c["amount"]), 2)]
         check("t6_sa1_ran_and_its_figure_is_the_daily_reports", lambda: (r1["outcome"] in ("ok", "cards", "incomplete") and not bad, f"{r1['outcome']} {bad}"))
+        r2 = C.sa2(tctx)
+        def share(c):
+            rep = DRP.branch_report(c["branch"], y)
+            return L.discount_share(rep["discounts"]["total"], rep["sales"]["total"])
+        bad2 = [c["branch"] for c in r2["cards"] if share(c) != flt(c["figures"][0]["value"])]
+        check("t6_sa2_ran_and_its_share_is_the_daily_reports", lambda: (r2["outcome"] in ("ok", "cards", "incomplete") and not bad2, f"{r2['outcome']} {bad2}"))
+        r3 = C.ri3(dict(tctx, since=add_days(clock.today(), -2)))
+        check("t6_ri3_ran", lambda: (r3["outcome"] in ("ok", "cards"), r3["outcome"]))
+        claimed = T._claimed()
+        ri1_now = C.ri1(dict(tctx, since=add_days(clock.today(), -7)))
+        kept = T._drop_covered("RI1", ri1_now, claimed)
+        check("cx1_no_ri1_card_left_on_a_document_an_owner_card_holds", lambda: (not [c for c in kept["cards"] if c.get("docs") and set(map(tuple, c["docs"])) <= claimed[0]], ""))
     if C.present("damaged", "PARIS Damaged Lot"):
         from paris_erp import damaged_logic as DL
         lots = frappe.get_all("PARIS Damaged Lot", filters={"status": DL.OPEN}, fields=["name", "branch", "qty", "value", "recorded_on"], limit_page_length=0)

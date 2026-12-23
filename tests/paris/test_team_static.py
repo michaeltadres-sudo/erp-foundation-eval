@@ -120,3 +120,12 @@ def test_t6_sa1_skips_and_names_incomplete_branches_and_hr2_counts_branch_salesp
     sa1 = ast.unparse(f["sa1"])
     assert "PARIS Sync Issue" in sa1 and "complete=" in sa1 and "checked=" in sa1 and "'Failed'" in sa1
     assert "paris_branch" in ast.unparse(f["hr2"])
+
+
+def test_t6_one_problem_one_card_in_the_runs():
+    f = _funcs(_tree("team.py"))
+    src = ast.unparse(f["run_checks"])
+    assert "ownership_order(" in src and "_drop_covered(" in src
+    assert "L.covered(" in ast.unparse(f["_drop_covered"])
+    ri1 = ast.unparse(_funcs(_tree("team_checks.py"))["ri1"])
+    assert "documents" in ri1
