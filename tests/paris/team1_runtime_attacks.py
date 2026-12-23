@@ -827,6 +827,28 @@ def _run(undo):
     check("f1_failed_run_row_has_the_class_only", lambda: (frappe.db.exists("PARIS Team Run", {"check_id": "ST3", "error_class": "RuntimeError"}), ""))
 
     # ---------------------------------------------------------------- access (A1, A2)
+    # Gemini team review R32 claim 3 (added; no existing check changed, D-072): a sweep whose urgent check failed keeps the cursor, so the next
+    # sweep reads that window again; a clean sweep moves it (positive control)
+    held_cur = (now_datetime() - datetime.timedelta(hours=2)).replace(microsecond=0)
+    frappe.db.set_single_value("PARIS Settings", "team_sweep_cursor", str(held_cur), update_modified=False)
+    frappe.db.commit()
+    real_st1 = C.CHECK_FUNCS["ST1"]
+
+    def broken_st1(ctx):
+        raise RuntimeError("TEST broken ST1")
+
+    C.CHECK_FUNCS["ST1"] = broken_st1
+    try:
+        T.sweep()
+        frappe.db.commit()
+    finally:
+        C.CHECK_FUNCS["ST1"] = real_st1
+    cur_after_fail = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
+    check("r32_c3_a_failed_sweep_keeps_the_cursor", lambda: (get_datetime(cur_after_fail).replace(microsecond=0) == held_cur, f"{cur_after_fail} vs {held_cur}"))
+    T.sweep()
+    frappe.db.commit()
+    cur_after_ok = frappe.db.get_single_value("PARIS Settings", "team_sweep_cursor")
+    check("r32_c3_a_clean_sweep_moves_the_cursor_positive_control", lambda: (get_datetime(cur_after_ok) > held_cur, str(cur_after_ok)))
     any_card = frappe.get_all(DT, pluck="name", limit=1)[0]
     any_msg = frappe.db.get_value("PARIS Team Message", {}, "name")
     others = {"cashier": U["cashier"], "branch_manager": U["mgr_a"], "accountant": U["acc"], "system_manager": U["sysmgr"], "plain": U["plain"],
@@ -849,6 +871,14 @@ def _run(undo):
             check(f"a10_message_get_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: frappe.client.get("PARIS Team Message", any_msg))))
             check(f"a2_get_refused_{who}", lambda user=user: refused(lambda: as_user(user, lambda: frappe.client.get(DT, any_card))))
             check(f"a2_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.client.get_count(DT))))
+            # Gemini team review R32 claim 1 (added, D-072): the child rows and the runs through their parent, and the report count, at the data level
+            check(f"r32_c1_people_through_the_parent_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list(
+                "PARIS Team Card Person", parent_doctype=DT, fields=["user"], limit_page_length=5))))
+            check(f"r32_c1_events_through_the_parent_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list(
+                "PARIS Team Card Event", parent_doctype=DT, pluck="name", limit_page_length=5))))
+            check(f"r32_c1_runs_empty_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: frappe.get_list("PARIS Team Run", pluck="name"))))
+            check(f"r32_c1_report_count_zero_or_refused_{who}", lambda user=user: empty_or_refused(lambda: as_user(user, lambda: __import__(
+                "frappe.desk.reportview", fromlist=["get_count"]).get_count(doctype=DT, filters="[]"))))
         check(f"a2_request_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, f"/api/resource/{DT}", {}), "OWNER_ONLY"))
         check(f"a10_message_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/resource/PARIS Team Message", {}), "OWNER_ONLY"))
         check(f"a2_report_route_refused_{who}", lambda user=user: refused(lambda: T.refuse_request(user, "/api/method/frappe.desk.reportview.get",
