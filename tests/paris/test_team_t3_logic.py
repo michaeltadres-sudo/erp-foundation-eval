@@ -110,3 +110,24 @@ def test_t3_step2_cadence_fi9_runs_daily_and_routes():
     assert "D" in L.CHECKS["FI9"]["when"]          # a monthly run on day 1 could never see day 5: it runs daily and makes a card from day 5
     for k in ("handover", "transfers_in", "damaged", "month_close", "supplier_alerts", "purchase_orders"):
         assert L.route(k) and L.route(k).startswith("/") and not L.route(k).startswith("//"), k
+
+
+# ---------------------------------------------------------------- step 3: the drawer at closing, the cash forecast
+def test_fi1_drawer_difference_limits():
+    assert L.drawer_severity(-19.99) is None and L.drawer_severity(-20) == "Medium" and L.drawer_severity(-199.99) == "Medium"
+    assert L.drawer_severity(-200) == "High" and L.drawer_severity(-499) == "High" and L.drawer_severity(-500) == "Critical"
+    assert L.drawer_severity(49.99) is None and L.drawer_severity(50) == "Low" and L.drawer_severity(5000) == "Low"
+    assert L.drawer_severity(0) is None
+
+
+def test_fi1_headline_says_short_or_over_and_a_second_short_this_week():
+    assert "عجز" in L.drawer_headline(-30, False) and "تاني عجز الأسبوع ده" not in L.drawer_headline(-30, False)
+    assert "تاني عجز الأسبوع ده" in L.drawer_headline(-30, True)
+    assert "زيادة" in L.drawer_headline(60, False) and "تاني عجز" not in L.drawer_headline(60, True)
+
+
+def test_fi5_forecast_under_the_limit_is_critical_inside_seven_days():
+    f = {"below": True, "first_below": "2026-12-27", "lowest": {"date": "2026-12-28", "balance": -100}}
+    assert L.forecast_severity(f, TODAY) == "Critical"
+    assert L.forecast_severity(dict(f, first_below="2027-01-10"), TODAY) == "High"
+    assert L.forecast_severity({"below": False, "first_below": None}, TODAY) is None
