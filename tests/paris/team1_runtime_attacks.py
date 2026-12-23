@@ -376,10 +376,13 @@ def _run(undo):
     T.sweep()
     frappe.db.commit()
     check("st1_decided_and_seen_closes", lambda: (cards_of("ST1", S1)[0].state == "closed" and cards_of("ST1", S1)[0].close_reason == "decided_and_seen", ""))
-    S3 = as_user(U["mgr_a"], lambda: S.open_count(WA, json.dumps([U["mgr_a"]]), note=f"TEST T1 count 3 {TAG}"))["name"]
-    for it, q in ((I1, 9),):
-        add(U["mgr_a"], S3, q, it)
-    as_user(U["mgr_a"], lambda: S.submit(S3))
+    # D-072 (CI 51197986377): S3 counted one item of three in branch A, so the uncounted ones went to a second count (Recount) and no card was
+    # made; S3 and S4 now count every item of branch B (10 and 10 on the shelf) with one piece short, so they stay Submitted
+    S3 = as_user(U["mgr_b"], lambda: S.open_count(WB, json.dumps([U["mgr_b"]]), note=f"TEST T1 count 3 {TAG}"))["name"]
+    for it, q in ((I1, 9), (I2, 10)):
+        add(U["mgr_b"], S3, q, it)
+    sub3 = as_user(U["mgr_b"], lambda: S.submit(S3))
+    _info(f"S3 submit {str(sub3)[:120]}")
     frappe.db.commit()
     T.sweep()
     frappe.db.commit()
@@ -394,7 +397,7 @@ def _run(undo):
     frappe.db.set_single_value("PARIS Settings", "team_sweep_cursor", str(now_datetime()), update_modified=False)
     frappe.db.commit()
     try:
-        as_user(U["mgr_a"], lambda: S.reject(S3, f"TEST T1 count again please {TAG}"))
+        as_user(U["mgr_b"], lambda: S.reject(S3, f"TEST T1 count again please {TAG}"))
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _info(f"branch manager reject of S3 refused ({_err(e)[:80]}); the owner rejects")
@@ -407,9 +410,10 @@ def _run(undo):
     check("st1_seen_before_the_decision_must_be_seen_again", lambda: (c3b and c3b.state == "new" and not c3b.owner_seen_on, str(c3b)))
     # Gemini R31 claim 1: he saw the card while the count said Submitted, then it was decided. A pass that reaches the closing without the stock
     # check (housekeeping alone; a run of one manager that has no ST1) must not close it on the live decision: the card first shows the decision
-    S4 = as_user(U["mgr_a"], lambda: S.open_count(WA, json.dumps([U["mgr_a"]]), note=f"TEST T1 count 4 {TAG}"))["name"]
-    add(U["mgr_a"], S4, 9, I1)
-    as_user(U["mgr_a"], lambda: S.submit(S4))
+    S4 = as_user(U["mgr_b"], lambda: S.open_count(WB, json.dumps([U["mgr_b"]]), note=f"TEST T1 count 4 {TAG}"))["name"]
+    for it, q in ((I1, 9), (I2, 10)):
+        add(U["mgr_b"], S4, q, it)
+    as_user(U["mgr_b"], lambda: S.submit(S4))
     frappe.db.commit()
     T.sweep()
     frappe.db.commit()
@@ -419,7 +423,7 @@ def _run(undo):
         as_user(OWNER, lambda: T.act(c4[0].name, "seen"))
         frappe.db.commit()
         try:
-            as_user(U["mgr_a"], lambda: S.reject(S4, f"TEST T1 count four again please {TAG}"))
+            as_user(U["mgr_b"], lambda: S.reject(S4, f"TEST T1 count four again please {TAG}"))
         except Exception as e:  # noqa: BLE001
             frappe.db.rollback()
             _info(f"branch manager reject of S4 refused ({_err(e)[:80]}); the owner rejects")
