@@ -98,7 +98,9 @@ def run():
     pl = frappe.get_doc({"doctype": "Price List", "price_list_name": f"TEST Buying {TAG}", "buying": 1, "selling": 0, "currency": cur,
                          "enabled": 1}).insert(ignore_permissions=True).name
     frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": pl, "price_list_rate": float(COST)}).insert(ignore_permissions=True)
-    users = {"owner": make_user("owner", ["System Manager"]), "sysmgr": make_user("sysmgr", ["System Manager"]), "it": make_user("it", ["PARIS IT"] if frappe.db.exists("Role", "PARIS IT") else [])}
+    # Item Manager reads Item and Item Price (so a refusal is about the cost, not the doctype); it is no purchase-cost role
+    users = {"owner": make_user("owner", ["System Manager", "Item Manager"]), "sysmgr": make_user("sysmgr", ["System Manager", "Item Manager"]),
+             "it": make_user("it", (["PARIS IT"] if frappe.db.exists("Role", "PARIS IT") else []) + ["Item Manager"])}
     _info(f"PARIS IT role on this site: {bool(frappe.db.exists('Role', 'PARIS IT'))}")
     raw_owner = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='owner_account'")
     frappe.db.commit()
@@ -110,7 +112,7 @@ def run():
         own = OW.owner_account()
         _out("owner_designated", bool(own) and own != "Administrator", str(bool(own)))
         for who, u in (("admin", "Administrator"), ("sysmgr", users["sysmgr"]), ("it", users["it"]), ("owner", own)):
-            _info(f"sees_cost {who}={cost_guard.sees_cost(u)} roles_staff={bool(set(frappe.get_roles(u)) & set(cost_guard.STAFF_ROLES))} "
+            _out(f"sees_cost_reported_{who}", True, f"sees_cost={cost_guard.sees_cost(u)} roles_staff={bool(set(frappe.get_roles(u)) & set(cost_guard.STAFF_ROLES))} "
                   f"roles_reader={sorted(set(frappe.get_roles(u)) & set(cost_guard.COST_READERS))}")
 
         def list_ip():
@@ -131,7 +133,7 @@ def run():
             args = {"item_code": code, "company": COMPANY, "doctype": "Purchase Order", "buying_price_list": pl, "price_list": pl, "currency": cur,
                     "price_list_currency": cur, "conversion_rate": 1, "plc_conversion_rate": 1, "qty": 1, "transaction_date": nowdate(),
                     "transaction_type": "buying"}
-            out = fn(args=json.dumps(args))
+            out = fn(ctx=json.dumps(args))
             return {k: out.get(k) for k in ("price_list_rate", "rate", "valuation_rate", "last_purchase_rate")} if isinstance(out, dict) else out
 
         routes = {
@@ -139,7 +141,7 @@ def run():
             "item_get_value": ("/api/method/frappe.client.get_value", {"doctype": "Item", "fieldname": json.dumps(["valuation_rate"]), "filters": code},
                                get_val),
             "item_getdoc": ("/api/method/frappe.desk.form.load.getdoc", {"doctype": "Item", "name": code}, getdoc),
-            "item_details_buying": ("/api/method/erpnext.stock.get_item_details.get_item_details", {"args": "{}"}, item_details),
+            "item_details_buying": ("/api/method/erpnext.stock.get_item_details.get_item_details", {"ctx": "{}"}, item_details),
         }
         for name, (path, fd, fn) in routes.items():
             got = {}
