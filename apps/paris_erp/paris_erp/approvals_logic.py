@@ -199,3 +199,19 @@ def grant_plan(ask_branch, rules):
     if any((r.get("branch") or None) == ask_branch for r in rules):
         return "edit_rule"
     return "branch_grant_today"
+
+
+def inbox_closed_by_rule(is_owner, roles, owner_only_figures, guest=False):
+    """STAFF SCREENS (24 Dec): the inbox's FIXED rules (approvals.has_permission), asked without a refusal, for the links that lead to it:
+    None when they let the person through (the owner; anyone else then goes to the owner's rule APR-VIEW, as before), else the rule that
+    closes it: "guest", "D-036" (a System Manager who is no accountant, once an owner is designated) or "cashier" (a till account, also a
+    manager who is a cashier too). The inbox itself keeps refusing exactly as before."""
+    if is_owner:
+        return None
+    if guest:
+        return "guest"
+    if owner_only_figures:
+        return "D-036"
+    if "PARIS Cashier" in set(roles or ()):
+        return "cashier"
+    return None

@@ -153,7 +153,12 @@ def slug_names(slug):
 # answer the screen shows). A button is shown only when its target EXISTS on this site (another feature may not be merged yet) and the
 # person may open it (paris_erp.role_screens checks DocPerm / page roles / the D-097 action) and it is inside the role's scope.
 # MENU (24 Dec): the buttons come from the one menu registry (paris_erp.menu_logic), the single source of every button of the program.
+_MENU_LOGIC = []
+
+
 def _menu_logic():
+    if _MENU_LOGIC:
+        return _MENU_LOGIC[0]
     try:
         from paris_erp import menu_logic
     except ImportError:          # this file loaded on its own (unit tests): its neighbour, by path
@@ -163,6 +168,7 @@ def _menu_logic():
         spec = importlib.util.spec_from_file_location("paris_menu_logic", os.path.join(os.path.dirname(os.path.abspath(__file__)), "menu_logic.py"))
         menu_logic = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(menu_logic)
+    _MENU_LOGIC.append(menu_logic)
     return menu_logic
 
 
@@ -201,6 +207,143 @@ def target_in_scope(wss, button, module, ref=None):
     if k == "report":
         return report_allowed(wss, t, module, *(ref or (None, None)))
     return True
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------
+# STAFF SCREENS (24 Dec, owner-lab run 51607591442): the links the DESK itself draws for a person (Frappe 16.60's sidebar from
+# bootinfo.module_sidebars, its phone tab bar Home / Search / Notifications / Profile, the workspaces) must not lead to a page or a call his
+# screen refuses. Owner coordinator's decision: hide the link for now and list for the owner which roles would need which page
+# (docs/reviews/STAFF_SCREENS_24dec.md). Hiding only: SCOPE above, the DocPerms and every PARIS rule are unchanged, and a hidden target typed by
+# hand is still refused by the server exactly as before.
+# ERPNext 16.60.0's bank screen (/banking) asks for frappe.translate.get_boot_translations, which Frappe 16.60.2 does not have: Frappe answers
+# "Failed to get method" (HTTP 417) to everybody. Not a PARIS refusal and not ours to patch in Frappe: hidden from the simple screens, listed.
+CLOSED_URLS = ("/banking",)
+NO_SEARCH = {"search_bar": 0, "notifications": 0}       # the desk pages search and notifications are outside every simple screen
+FIGURE_WIDGETS = ("number_cards", "charts")             # the workspace widgets a blind-count / D-036 person is refused (blind.py)
+_LINK_KINDS = ("doctype", "page", "report", "workspace", "dashboard")
+
+
+def slug(name):
+    """The desk's route of a name (frappe.router.slug): 'Stock Entry' -> 'stock-entry'."""
+    return (name or "").strip().lower().replace(" ", "-")
+
+
+def link_of(item):
+    """(kind, target) of one desk sidebar row: kind is doctype / page / report / workspace / dashboard / url / other, (None, None) for a row
+    that links nowhere (Section Break, Spacer)."""
+    item = item or {}
+    if item.get("type") in ("Section Break", "Spacer") or not item.get("type"):
+        return (None, None)
+    lt = str(item.get("link_type") or "").lower()
+    if lt == "url":
+        return ("url", item.get("url") or "")
+    if lt in _LINK_KINDS:
+        return (lt, item.get("link_to"))
+    return ("other", item.get("link_to") or item.get("url"))
+
+
+def closed_url(url):
+    """True for a same-site address of CLOSED_URLS (or under it)."""
+    from urllib.parse import urlparse
+
+    if not isinstance(url, str) or not url:
+        return False
+    path = (urlparse(url).path or "").rstrip("/")
+    return any(path == c or path.startswith(c + "/") for c in CLOSED_URLS)
+
+
+def staff_reports(wss):
+    """The reports a simple screen's menu lists (menu_logic registry: its doors or its staff buttons): the only reports its desk links show.
+    ERPNext's other reports stay in the full desk (design paris-erp/menu-design.md); several are refused to the accountant's screen by
+    their filters (Accounting Dimension, Party Type: commit 4cdd288)."""
+    wss = set(_norm(wss))
+    if not wss:
+        return frozenset()
+    return frozenset(e["target"] for e in _menu_logic().ENTRIES if e["kind"] == "report" and (e["menu"] | e["staff"]) & wss)
+
+
+def registry_action(kind, target):
+    """The D-097 action the menu registry checks for this target (the first entry that has one), or None."""
+    for e in _menu_logic().ENTRIES:
+        if e["kind"] == kind and e["target"] == target and e.get("action"):
+            return e["action"]
+    return None
+
+
+def sidebar_link_allowed(wss, kind, target, doctype_ok, page_ok, report_ok, figures_closed=False):
+    """Whether the desk may draw one sidebar link for this person. Full desk (wss empty): every link but a dashboard when its figures are
+    refused to him (blind count, D-036). Simple screen: a list only when its doctype is in his scope (doctype_ok), a page only when his screen
+    has it and its own gate lets him in (page_ok), a report only when his menu lists it and his scope allows it (report_ok), never a
+    workspace or a dashboard (refused to every simple screen), never a CLOSED_URL."""
+    wss = _norm(wss)
+    if kind is None:
+        return True
+    if not wss:
+        return not (figures_closed and kind == "dashboard")
+    if kind == "doctype":
+        return bool(target) and bool(doctype_ok(target))
+    if kind == "page":
+        return bool(target) and page_allowed(wss, target) and bool(page_ok(target))
+    if kind == "report":
+        return bool(target) and target in staff_reports(wss) and bool(report_ok(target))
+    if kind in ("workspace", "dashboard"):
+        return False
+    if kind == "url":
+        return not closed_url(target)
+    return True
+
+
+def filter_sidebar(items, allowed):
+    """The rows of one sidebar the person may follow, in their order: a link when allowed(row); a Section Break only when one of its links is
+    kept (an empty heading is not drawn); a Spacer as it is. Returns a new list; the rows themselves are not changed."""
+    out, heading = [], None
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "Section Break":
+            heading = item
+            continue
+        if item.get("type") == "Spacer":
+            out.append(item)
+            continue
+        if allowed(item):
+            if heading is not None:
+                out.append(heading)
+                heading = None
+            out.append(item)
+    return out
+
+
+def hide_rules(wss, closed_pages, workspaces, readable_slugs, figures_closed=False):
+    """What the desk's script (public/js/paris_role_screens.js) hides outside the sidebar: links to these pages, workspaces (their routes),
+    reports not in this list, these addresses. A page or workspace whose route is also a list the person reads is left alone (the desk opens
+    the list: /desk/paris-attendance is the PARIS Attendance list). None: nothing to hide (the owner, a full desk with his figures)."""
+    wss = _norm(wss)
+    readable = set(readable_slugs or ())
+    if wss:
+        return {"pages": sorted(set(closed_pages or ()) - readable), "workspaces": sorted({slug(w) for w in workspaces or ()} - readable),
+                "reports": sorted(staff_reports(wss)), "urls": list(CLOSED_URLS)}
+    if figures_closed:
+        return {"pages": ["dashboard-view"], "workspaces": [], "reports": None, "urls": []}
+    return None
+
+
+def boot_screen(simple):
+    """The desk boot of a simple screen: /desk opens his own home (the apps page "desktop" is outside his screen), and the desk's search and
+    notifications (pages outside his screen) are not offered."""
+    return {"home_page": HOME_PAGE, "desk_settings": dict(NO_SEARCH)} if simple else {}
+
+
+def strip_figures(page):
+    """A workspace's widgets without the number cards and charts (for a person to whom number_card.get_result and dashboard_chart.get are
+    refused: the blind count, D-036). A copy; anything that is not a workspace answer is returned as it is."""
+    if not isinstance(page, dict):
+        return page
+    out = dict(page)
+    for k in FIGURE_WIDGETS:
+        if isinstance(out.get(k), dict):
+            out[k] = dict(out[k], items=[])
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------

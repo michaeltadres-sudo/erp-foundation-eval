@@ -96,7 +96,23 @@ frappe.pages["paris-home"].on_page_load = function (wrapper) {
 		}
 	}
 
+	// STAFF SCREENS (24 Dec): a person with no PARIS screen role (the lab's stock keeper holds ERPNext's Stock User only) is not asked for a
+	// screen the server would refuse him (403): a clear line instead. Which role he gets is the owner's decision.
+	const NO_SCREEN = "حسابك لسه مالوش شاشة في البرنامج. كلّم المالك يحدد دورك: كاشير، مدير فرع، أمين مخزن، محاسب أو بائع.";
+	function render_no_screen() {
+		$body.find(".ph-c").remove();
+		const $c = $('<div class="ph-c"></div>').appendTo($body);
+		const info = (frappe.user_info && frappe.user_info(frappe.session.user)) || {};
+		$c.append($('<h3 style="margin:6px 0"></h3>').text("أهلاً " + (info.fullname || "")));
+		$c.append($('<div class="ph-out"></div>').text(NO_SCREEN));
+	}
+
 	function load() {
+		const ws = (frappe.boot && frappe.boot.paris_workspace) || {};
+		if (ws.has_screen === false) {
+			render_no_screen();
+			return;
+		}
 		frappe.call({ method: "paris_erp.role_screens.my_workspace", callback: (r) => render(r.message || {}) });
 	}
 	page.set_primary_action("تحديث", load);

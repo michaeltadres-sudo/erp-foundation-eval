@@ -808,7 +808,12 @@ before_request.append("paris_erp.role_screens.before_request")
 auth_hooks.append("paris_erp.role_screens.after_auth")
 override_whitelisted_methods["frappe.utils.global_search.search"] = "paris_erp.role_screens.global_search"
 override_whitelisted_methods["frappe.desk.desktop.get_workspace_sidebar_items"] = "paris_erp.role_screens.workspace_sidebar"
+# STAFF SCREENS (24 Dec): an ERPNext workspace without the number cards and charts a person is refused (blind count, D-036); every guard of
+# the original still runs first (overrides._guarded_original), and a simple screen is still refused every workspace (request_rule)
+override_whitelisted_methods["frappe.desk.desktop.get_desktop_page"] = "paris_erp.role_screens.desktop_page"
 boot_session = "paris_erp.role_screens.boot_session"
+# STAFF SCREENS (24 Dec): the desk settings are set by Frappe after boot_session; a simple screen gets no search / notifications tab there
+extend_bootinfo = ["paris_erp.role_screens.extend_bootinfo"]
 app_include_js.append("/assets/paris_erp/js/paris_role_screens.js")
 
 # F4 (D-079, D-075): the monthly stocktake per branch (paris_erp.stocktake, docs/features/F4.md). Its documents are read through these hooks only

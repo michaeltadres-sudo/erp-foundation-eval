@@ -77,6 +77,22 @@ def has_permission(action, user=None):
     return "granted"
 
 
+def may_open(user=None):
+    """STAFF SCREENS (24 Dec): would the inbox open for this person? The same rules as has_permission("APR-VIEW") (its fixed rules, then the
+    owner's rule APR-VIEW: not Block), asked without a refusal or an audit row: for the desk's links and the menu only (paris_erp.role_screens
+    PAGE_GATES). Opening the inbox still runs has_permission itself."""
+    from paris_erp import blind
+
+    user = user or frappe.session.user
+    guest = not user or user == "Guest"
+    owner = not guest and _is_owner(user)
+    closed = L.inbox_closed_by_rule(owner, [] if guest else frappe.get_roles(user), (not guest and not owner and blind.owner_only_figures(user)),
+                                    guest=guest)
+    if closed:
+        return False
+    return owner or PR.decide(user, "APR-VIEW", ACTIONS["APR-VIEW"]) != "Block"
+
+
 # ================================================================ the registry
 def sources():
     out = list(L.SOURCES)

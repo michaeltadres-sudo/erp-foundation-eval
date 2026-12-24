@@ -24,6 +24,10 @@ PAGE_METHODS = {"frappe.desk.desk_page.getpage": "name", "frappe.desk.desk_page.
 WORKSPACE_METHODS = {"frappe.desk.desktop.get_desktop_page", "frappe.desk.desktop.save_new_widget", "frappe.desk.desktop.get_workspace_content"}
 REPORT_KEYS = ("report_name", "report")
 SCREEN_ROLES = tuple(L.ROLE_OF) + ("System Manager", "PARIS Owner")
+DESKTOP_PAGE = "frappe.desk.desktop.get_desktop_page"
+# STAFF SCREENS (24 Dec): a page whose own server call has rules of its own beyond the screen's scope: the desk's links, the menu and the staff
+# buttons ask that gate too (without a refusal), so no link is drawn to a page that would refuse the person.
+PAGE_GATES = {"paris-approvals": "paris_erp.approvals.may_open"}       # the owner's inbox: a till account never reaches it (approvals.py)
 NEW_ROLES = ("PARIS Stock Keeper", "PARIS Salesperson")       # D-075 stock keeper (same name as F18), F5 salesperson login
 
 
@@ -253,8 +257,28 @@ def workspace_sidebar(**kwargs):
     return out
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def desktop_page(**kwargs):
+    """STAFF SCREENS (24 Dec): an ERPNext workspace (Stock, ...) without its number cards and charts for a person to whom number_card.get_result
+    and dashboard_chart.get are refused (the blind count, D-036): the desk draws no widget that would answer [BLIND_COUNT] / [COMPANY_FIGURES].
+    Everything else is Frappe's own answer; a simple screen is still refused every workspace (request_rule), and the refused methods stay
+    refused when called by hand."""
+    from paris_erp import overrides
+
+    if held(frappe.session.user):          # this wrapper's own name opens no workspace to a simple screen either (request_rule refuses the original)
+        _refuse(_("An ERPNext workspace"))
+    out = overrides._guarded_original(DESKTOP_PAGE, kwargs)
+    if isinstance(out, dict) and _figures_closed(frappe.session.user):
+        out = L.strip_figures(out)
+    return out
+
+
 def boot_session(bootinfo):
-    """The desk boot: the screen, and (simple screen) only the doctypes of the scope in the lists the awesome bar and menus read."""
+    """The desk boot: the screen, and (simple screen) only the doctypes of the scope in the lists the awesome bar and menus read.
+    STAFF SCREENS (24 Dec): also no desk link to what the person is refused: the sidebar's rows (module_sidebars) and, for the desk's script,
+    the rules of the links outside it (paris_workspace.hide); a simple screen's /desk is his home and the desk offers no search or notifications
+    page (both outside his screen); has_screen tells /desk/paris-home that a person with no PARIS screen gets a clear line, not a refused call.
+    Only the view: every target keeps refusing on the server as before."""
     try:
         user = frappe.session.user
     except AttributeError:
@@ -263,16 +287,142 @@ def boot_session(bootinfo):
     h = held(user)
     ws = workspace(user)
     pages = sorted(L.ALWAYS_PAGES | set().union(*(L.SCOPE[w]["pages"] for w in h))) if h else []
-    bootinfo["paris_workspace"] = {"screen": ws, "simple": bool(h), "home": L.HOME_PAGE, "pages": pages}
-    if not h:
-        return
+    bootinfo["paris_workspace"] = {"screen": ws, "simple": bool(h), "home": L.HOME_PAGE, "pages": pages, "has_screen": _has_screen(user)}
     u = bootinfo.get("user")
-    if not isinstance(u, dict):
+    if h and isinstance(u, dict):
+        keys = [k for k, v in u.items() if k.startswith("can_") and isinstance(v, list)]
+        _prime({d for k in keys for d in u[k] if isinstance(d, str)})
+        for k in keys:
+            u[k] = [d for d in u[k] if not isinstance(d, str) or doctype_ok(user, d)]
+    figures = _figures_closed(user)
+    if not h and not figures:
         return
-    keys = [k for k, v in u.items() if k.startswith("can_") and isinstance(v, list)]
-    _prime({d for k in keys for d in u[k] if isinstance(d, str)})
-    for k in keys:
-        u[k] = [d for d in u[k] if not isinstance(d, str) or doctype_ok(user, d)]
+    try:
+        b = L.boot_screen(bool(h))
+        if b:
+            bootinfo["home_page"] = b["home_page"]          # the desk's search / notifications settings: extend_bootinfo (set after this hook)
+        heads = _filter_sidebars(bootinfo, user, h, figures)
+        rules = _hide_rules(bootinfo, user, h, figures)
+        if rules is not None and h:
+            rules["heads"] = heads
+        bootinfo["paris_workspace"]["hide"] = rules
+    except Exception:  # noqa: BLE001  (the desk still opens; every hidden target is refused by the server all the same)
+        frappe.log_error(title="paris_erp role_screens boot links", message=frappe.get_traceback())
+
+
+def extend_bootinfo(bootinfo=None, **kwargs):
+    """STAFF SCREENS (24 Dec): Frappe 16.60 sets bootinfo.desk_settings AFTER the boot_session hooks (frappe/boot.py), so the desk's own search
+    and notifications (pages outside every simple screen: the phone tab bar's Search and Notifications) are turned off here, on every boot
+    (cached or not). Only the view: both pages stay refused on the server as before."""
+    if not isinstance(bootinfo, dict):
+        return
+    try:
+        user = frappe.session.user
+    except AttributeError:
+        return
+    b = L.boot_screen(bool(held(user)))
+    if b and isinstance(bootinfo.get("desk_settings"), dict):
+        bootinfo["desk_settings"].update(b["desk_settings"])
+
+
+def _slug_closed(h, user, slug):
+    """Would the route guard refuse a desk address whose first segment is this slug (_slug_rule, the same function)? Asked without a refusal
+    reaching the person: the refusal's message is taken off again. Used for the desk's shells (/desk/<shell>/...): a shell whose own name is a
+    workspace (Frappe's "Build") is refused to a simple screen, with every address under it."""
+    saved = list(getattr(frappe.local, "message_log", None) or [])
+    try:
+        _slug_rule(h, user, slug)
+        return False
+    except frappe.PermissionError:
+        return True
+    finally:
+        frappe.local.message_log = saved
+
+
+def _has_screen(user):
+    """Would my_workspace answer this person (its own frappe.only_for)?"""
+    return user == "Administrator" or bool(set(frappe.get_roles(user)) & set(SCREEN_ROLES))
+
+
+def _figures_closed(user):
+    """True for a person to whom number cards and dashboard charts are refused by a PARIS rule: the blind count (a cashier, a branch user
+    with no accounting role, blind.is_blind) or D-036 (blind.owner_only_figures)."""
+    from paris_erp import blind
+
+    try:
+        return bool(user) and user != "Guest" and bool(blind.is_blind(user) or blind.owner_only_figures(user))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _page_gate_ok(user, page):
+    gate = PAGE_GATES.get(page)
+    if not gate:
+        return True
+    try:
+        return bool(frappe.get_attr(gate)(user))
+    except Exception:  # noqa: BLE001  (a gate that cannot answer: no link)
+        return False
+
+
+def _action_ok(user, kind, target):
+    a = L.registry_action(kind, target)
+    if not a:
+        return True
+    from paris_erp import permission_rules as PR
+
+    return PR.decide(user, a[0], a[1]) != "Block"
+
+
+def _report_scope_ok(h, name):
+    r = frappe.db.get_value("Report", name, ["name", "module", "ref_doctype"], as_dict=True, cache=True)
+    if not r:
+        return False
+    ref_module, ref_istable = _meta(r.ref_doctype)
+    return L.report_allowed(h, r.name, r.module, r.ref_doctype, ref_module, ref_istable)
+
+
+def _filter_sidebars(bootinfo, user, h, figures):
+    """bootinfo.module_sidebars (Frappe 16.60: every sidebar the desk draws), each one's rows filtered (role_screens_logic.filter_sidebar).
+    Returns the shells (their route's first segment) whose every address is refused to this simple screen: their rows are all taken off."""
+    sidebars = bootinfo.get("module_sidebars")
+    if not isinstance(sidebars, dict):
+        return []
+    memo = {}
+
+    def allowed(item):
+        kind, target = L.link_of(item)
+        key = (kind, target)
+        if key not in memo:
+            memo[key] = L.sidebar_link_allowed(
+                h, kind, target, figures_closed=figures,
+                doctype_ok=lambda d: doctype_ok(user, d) and _action_ok(user, "doctype", d),
+                page_ok=lambda p: _page_gate_ok(user, p) and _action_ok(user, "page", p),
+                report_ok=lambda r: _report_scope_ok(h, r))
+        return memo[key]
+
+    heads = []
+    for shell, entry in sidebars.items():
+        if not (isinstance(entry, dict) and isinstance(entry.get("items"), list)):
+            continue
+        head = L.slug(shell) if isinstance(shell, str) else ""
+        if h and head and _slug_closed(h, user, head):        # every address under this shell is refused to him: no link of it at all
+            entry["items"] = []
+            heads.append(head)
+            continue
+        entry["items"] = L.filter_sidebar(entry["items"], allowed)
+    return sorted(set(heads))
+
+
+def _hide_rules(bootinfo, user, h, figures):
+    u = bootinfo.get("user") if isinstance(bootinfo.get("user"), dict) else {}
+    readable = {L.slug(d) for d in (u.get("can_read") or []) if isinstance(d, str)}
+    closed, spaces = [], []
+    if h:
+        closed = [p for p in frappe.get_all("Page", pluck="name")
+                  if not (L.page_allowed(h, p) and _page_gate_ok(user, p) and _action_ok(user, "page", p))]
+        spaces = frappe.get_all("Workspace", pluck="name")
+    return L.hide_rules(h, closed, spaces, readable, figures)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -282,6 +432,8 @@ def _usable(user, h, b):
     try:
         if kind == "page":
             if not frappe.db.exists("Page", target) or not L.page_allowed(h, target) or not frappe.get_doc("Page", target).is_permitted():
+                return False
+            if target in PAGE_GATES and not _page_gate_ok(user, target):        # STAFF SCREENS: the page's own server gate (no refusal)
                 return False
         elif kind == "doctype":
             if not frappe.db.exists("DocType", target) or not doctype_ok(user, target) or not frappe.has_permission(target, "read", user=user):
