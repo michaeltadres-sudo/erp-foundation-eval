@@ -23,13 +23,15 @@ printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/pw_tty.sh\n' > /usr
 # the one-time first-password page (opened only on purpose: sudo paris-first-password-open; confirmed: paris-first-password-confirm <number>)
 printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/first_password/fp_open.sh\n' > /usr/local/bin/paris-first-password-open
 printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/first_password/fp_confirm.sh "$@"\n' > /usr/local/bin/paris-first-password-confirm
-chmod 755 /usr/local/bin/paris-first-password-open /usr/local/bin/paris-first-password-confirm
+printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/first_password/fp_open.sh --cashier\n' > /usr/local/bin/paris-cashier-password-open   # 24 Dec: one fake cashier
+chmod 755 /usr/local/bin/paris-first-password-open /usr/local/bin/paris-first-password-confirm /usr/local/bin/paris-cashier-password-open
 id paris-fp >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin paris-fp
 install -d -o paris-fp -g ubuntu -m 2775 /var/lib/paris-trial/fp                   # the page's open file (read by Caddy) and its done mark; ubuntu may remove them
 install -d -o paris-fp -g ubuntu -m 2770 /var/lib/paris-trial/fp-confirm            # the confirm channel: ubuntu writes, paris-fp reads
 install -d -o root -g root -m 755 /usr/local/lib/paris-fp
 install -o root -g root -m 644 "$(dirname "$0")/first_password/service.py" /usr/local/lib/paris-fp/service.py
-printf '%s\n' 'paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh' > /etc/sudoers.d/paris-fp.tmp
+printf '%s\n' 'paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh' \
+  'paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_cashier_password.sh' > /etc/sudoers.d/paris-fp.tmp
 chmod 440 /etc/sudoers.d/paris-fp.tmp && visudo -cf /etc/sudoers.d/paris-fp.tmp >/dev/null && mv /etc/sudoers.d/paris-fp.tmp /etc/sudoers.d/paris-fp \
   || { rm -f /etc/sudoers.d/paris-fp.tmp; echo "STOP: the sudo rule for the first-password page"; exit 1; }
 install -m 644 "$(dirname "$0")/first_password/paris-first-password.service" /etc/systemd/system/paris-first-password.service

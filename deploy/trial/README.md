@@ -154,3 +154,25 @@ M1 the open file is written in a root-only place and renamed into fp (a link put
 M2 a rebuild removes the done mark, so the page can be opened again for the rebuilt copy. L: a new site over an old lock mark also closes
 the page; a double tap's "wait" page refreshes to the success page; no second save after a success; the password tool's time limit is
 10 minutes; AF_NETLINK allowed for sudo's audit message. Not tested here (no systemd or root): the sudo rule and the unit on Ubuntu 24.04.
+
+## A password for ONE fake cashier, and the clearer Arabic translation (24 Dec; his yes to both, through the coordinator)
+Why: the owner account cannot open a shift (it holds no cashier role and is on no POS Profile), so he cannot try a sale, a return or closing a
+shift; the fake cashiers' passwords are random and shown to nobody, and changing a cashier's password in the program needs the owner's
+passkey or code, which the trial copy does not have set up. So the same one-time page now also sets the password of ONE fake cashier,
+lab.cashier.br1@test.example (BR1), with the same protections: a random link per opening, the 6-digit number confirmed from the server,
+the password on standard input only, one success closes it, 24 hours at most.
+- Open:   sudo paris-cashier-password-open        (prints the link; it ends any open link, also the owner's; the owner's page is not reopened)
+- Confirm: paris-first-password-confirm <number>  (the same command as for the owner)
+- deploy/trial/set_cashier_password.sh sets that one user only (no argument chooses it) and refuses unless it is enabled, is not the owner and
+  holds no role but PARIS Cashier. The page's user may run it as ubuntu through one more sudo rule, and nothing else.
+- Each opening allows one success; it can be opened again later (for example after a lab reset, which brings back the lab's own unknown password).
+- Arabic: apps/arabic_translations (the add-on tried in the lab on 19 Dec, MIT, pinned copy, see its VENDORED.md) is listed in trial/EXTRA_APPS
+  after paris_erp. Overlay mode only: Frappe's and ERPNext's own files are not changed. An update installs it on the existing site
+  (trial_up.sh), and a lab reset installs it again after the snapshot comes back (lab/reset.sh). A user sees Arabic when his own language is
+  Arabic; the owner's was set to Arabic on 24 Dec from the server console. New lab users are still made in English.
+- Tested in the Owner Lab (lab/lab_check.py): cashier_page_* (number, confirm, the form names the cashier only, saved, the cashier signs in with
+  it, the old one refused, the owner's password unchanged, no role added, closed after one use, not in any log, an unknown name opens nothing,
+  the tool refuses under 12), arabic_* and desk_* (installed after ERPNext and PARIS, overlay, Draft = مسودة and Item = صنف, more than 25,000
+  messages, PARIS refusal codes stay first, Frappe/ERPNext translation files the same as in the stock image, the desk opens with lang="ar"
+  and right to left, the PARIS pages open for an Arabic user). Not tested here: the sudo rule and the unit on the real Ubuntu server, a real
+  iPhone, the update of an already built copy (the lab builds from scratch), print formats in Arabic, and our own screens still in English.

@@ -34,7 +34,7 @@ if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
   rm -f .demo_ready DEMO_LOGIN.txt; rm -rf lab_state
 fi
 built=no; [ -f .demo_ready ] && grep -q '^lab@' .demo_ready && built=yes
-if [ "$built" = no ] && [ "$MODE" != --start ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open" "$(dirname "$OPEN")/fp/password-set" lab_state/owner_locked; fi   # a new site: an old lock mark means nothing
+if [ "$built" = no ] && [ "$MODE" != --start ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open" "$(dirname "$OPEN")/fp/password-set" "$(dirname "$OPEN")/fp/cashier-password-set" lab_state/owner_locked; fi   # a new site: an old lock mark means nothing
 if [ "$built" = yes ] && [ "$MODE" != --rebuild ]; then          # --deploy and --start (a reboot) alike: never a silent rebuild
   want="lab@$(grep -oE '^SETUP_REV=[0-9]+' scripts/demo_up.sh | cut -d= -f2)"
   [ "$(cat .demo_ready)" = "$want" ] || { say "STOP: this version would set the copy up again from scratch (data and logins lost); run --rebuild on purpose"; exit 1; }
@@ -54,6 +54,13 @@ grep -q "READY (lab)" demo.log || { grep -E "^\[|STOP" demo.log | tail -15 | red
 if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   say "update: the new program code goes in; logins and data are kept"
   bash scripts/app_runtime.sh apps/paris_erp paris_erp > lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update failed"; exit 1; }
+  # 24 Dec: every other app of this repository named in trial/EXTRA_APPS (the Arabic translation) also goes in, and is installed on the
+  # site when it was added after the copy was built (app_runtime.sh installs it only when it is missing)
+  for app in $(grep -v '^[[:space:]]*#' trial/EXTRA_APPS | tr -d ' \r' | grep -vx -e '' -e paris_erp); do
+    [ -f "apps/$app/pyproject.toml" ] || continue
+    say "update: $app"
+    bash scripts/app_runtime.sh "apps/$app" "$app" >> lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update of $app failed"; exit 1; }
+  done
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
 fi
 

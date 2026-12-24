@@ -10,6 +10,8 @@
   - Nothing of the password is logged, written to a file, put on a command line or in the environment (stdin only, as set_owner_password.sh).
   - Listens on 127.0.0.1 only; Caddy forwards /first-password* to it only while the open file exists. No JavaScript, no outside resources.
   - Limits: 3 live sessions, 10 new sessions an hour, a session lives 30 minutes, the page closes 24 hours after it was opened.
+  - 24 Dec: opened with `sudo paris-cashier-password-open` it sets instead the password of ONE fake cashier, lab.cashier.br1@test.example,
+    through set_cashier_password.sh (that user only, refused if it holds any role but PARIS Cashier). Same number, confirmation and limits.
 Standard library only. Holds no secret."""
 import html
 import http.server
@@ -31,6 +33,17 @@ STATE = os.environ.get("FP_STATE", "/var/lib/paris-trial/fp-confirm")          #
 OPEN_FLAG = os.environ.get("FP_OPEN_FLAG", "/var/lib/paris-trial/fp/first-password-open")   # holds this opening's secret path part
 DONE_MARK = os.environ.get("FP_DONE_MARK", "/var/lib/paris-trial/fp/password-set")
 SET_CMD = shlex.split(os.environ.get("FP_SET_CMD", "sudo -n -u ubuntu /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh"))
+# 24 Dec: the same page for ONE fake cashier (lab.cashier.br1@test.example), when the open file's second line is "cashier" (fp_open.sh --cashier).
+# Its own tool (set_cashier_password.sh: that user only, and only while it holds no role but PARIS Cashier) and its own done mark.
+CASHIER_SET_CMD = shlex.split(os.environ.get("FP_CASHIER_SET_CMD", "sudo -n -u ubuntu /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_cashier_password.sh"))
+CASHIER_DONE_MARK = os.environ.get("FP_CASHIER_DONE_MARK", "/var/lib/paris-trial/fp/cashier-password-set")
+TARGETS = {
+    "owner": {"user": "lab.owner@test.example", "set": SET_CMD, "done": DONE_MARK, "title": "اختيار باسورد النسخة التجريبية",
+              "whose": "هيبقى باسورد صاحب البرنامج في النسخة التجريبية.", "after": "ادخل البرنامج دلوقتي بالباسورد الجديد:"},
+    "cashier": {"user": "lab.cashier.br1@test.example", "set": CASHIER_SET_CMD, "done": CASHIER_DONE_MARK, "title": "اختيار باسورد الكاشير التجريبي",
+                "whose": "هيبقى باسورد الكاشير التجريبي للفرع الأول (lab.cashier.br1@test.example)، علشان تجرّب البيع والمرتجع وقفل الوردية.",
+                "after": "ادخل بحساب الكاشير بالباسورد الجديد:"},
+}
 CONFIRM = os.path.join(STATE, "confirm")
 CONFIRM_RESULT = os.path.join(STATE, "result")
 SECURE = os.environ.get("FP_INSECURE_COOKIE") != "1"
@@ -40,26 +53,49 @@ LOCK = threading.Lock()
 SESSIONS = {}          # cookie -> {"number", "csrf", "made", "confirmed"}
 MADE = []              # times of new sessions (the hourly limit)
 STOP = threading.Event()
+STARTED = threading.Event()
 
 
 def log(event):
     print(f"[first-password {time.strftime('%H:%M:%S')}] {event}", flush=True)       # events only, never a number, cookie or password
 
 
+def _open_lines():
+    try:
+        with open(OPEN_FLAG) as f:
+            return f.read().split("\n")
+    except OSError:
+        return None
+
+
+def target():
+    """Whose password this opening sets: the owner (one line in the open file), or the one fake cashier (second line "cashier").
+    Anything else opens nothing."""
+    lines = _open_lines()
+    if lines is None:
+        return None
+    rest = [x.strip() for x in lines[1:] if x.strip()]
+    if not rest:
+        return TARGETS["owner"]
+    return TARGETS["cashier"] if rest == ["cashier"] else None
+
+
 def page_path():
     """The page's path for this opening: /first-password/<random part written by fp_open into the open file> (review M1: the path is
     not guessable from the public repository, so nobody can fill the session slots without the link)."""
-    try:
-        with open(OPEN_FLAG) as f:
-            tok = f.read().strip()
-    except OSError:
+    lines = _open_lines()
+    if lines is None:
         return None
+    tok = lines[0].strip()
     return f"/first-password/{tok}" if len(tok) >= 20 and tok.replace("-", "").replace("_", "").isalnum() else None
 
 
 def is_open():
+    t = target()
+    if STARTED.is_set() and t is not TGT:
+        return False           # the open file now names someone else: this run serves nobody (fp_open stops the service before it rewrites)
     try:
-        return (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(DONE_MARK) and page_path() is not None
+        return t is not None and (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(t["done"]) and page_path() is not None
     except OSError:
         return False
 
@@ -199,7 +235,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def waiting(s):
-        return page("<h1>اختيار باسورد النسخة التجريبية</h1><p>قول الرقم ده لـ Claude:</p>"
+        return page(f"<h1>{html.escape(TGT['title'])}</h1><p>قول الرقم ده لـ Claude:</p>"
                     f'<div class="num">{s["number"][:3]} {s["number"][3:]}</div>'
                     "<p>سيب الصفحة دي مفتوحة. أول ما Claude يأكد الرقم، هتظهرلك خانة الباسورد هنا لوحدها.</p>"
                     '<p class="muted">الرقم لوحده مش بيفتح حاجة لحد غيرك. ماتقولش الباسورد نفسه لحد.</p>', refresh=True)
@@ -207,9 +243,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     @staticmethod
     def form(s, error=""):   # posts to the same (secret) path
         err = f'<p class="bad">{html.escape(error)}</p>' if error else ""
-        return page("<h1>اختار باسورد جديد</h1><p>12 حرف أو أكتر. هيبقى باسورد صاحب البرنامج في النسخة التجريبية.</p>" + err +
+        return page(f"<h1>اختار باسورد جديد</h1><p>12 حرف أو أكتر. {html.escape(TGT['whose'])}</p>" + err +
                     '<form method="post" autocomplete="on">'
-                    '<input type="text" name="username" value="lab.owner@test.example" autocomplete="username" readonly '
+                    f'<input type="text" name="username" value="{html.escape(TGT["user"])}" autocomplete="username" readonly '
                     'style="position:absolute;left:-9999px" tabindex="-1" aria-hidden="true">'
                     f'<input type="hidden" name="csrf" value="{html.escape(s["csrf"])}">'
                     '<label>الباسورد<input type="password" name="p1" minlength="12" maxlength="128" required autocomplete="new-password"></label>'
@@ -249,7 +285,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             s["busy"] = True
         ok = False
         try:
-            p = subprocess.run(SET_CMD, input=p1 + "\n", capture_output=True, text=True, encoding="utf-8", timeout=600)
+            p = subprocess.run(TGT["set"], input=p1 + "\n", capture_output=True, text=True, encoding="utf-8", timeout=600)
             out = (p.stdout or "").strip().splitlines()[-1:] or [""]
             ok = p.returncode == 0 and out[0].startswith("DONE")
         except Exception:  # noqa: BLE001  (never a traceback: it could hold the password)
@@ -264,11 +300,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             log("set: failed")
             return self.send(200, self.form(s, "الباسورد ما اتغيرش، حصلت مشكلة في البرنامج. جرّب تاني بعد دقيقة."))
         try:
-            open(DONE_MARK, "a").close()
+            open(TGT["done"], "a").close()
         except OSError:
             pass
         log("set: done")
-        self.send(200, page("<h1>تمام، الباسورد اتغيّر</h1><p>ادخل البرنامج دلوقتي بالباسورد الجديد:</p>"
+        self.send(200, page(f"<h1>تمام، الباسورد اتغيّر</h1><p>{html.escape(TGT['after'])}</p>"
                             '<p><a href="/login" style="font-size:20px">افتح صفحة الدخول</a></p>'
                             '<p class="muted">الصفحة دي اتقفلت ومش هتفتح تاني.</p>'))
         threading.Thread(target=close_for_good, args=("password set",), daemon=True).start()     # closes even if the mark could not be written
@@ -281,10 +317,17 @@ class Server(http.server.ThreadingHTTPServer):
         log("request error")
 
 
+TGT = TARGETS["owner"]          # fixed for the life of this service (main), from the open file read at start
+
+
 def main():
+    global TGT
     if not is_open():
         log("not open: nothing to do")
         return 0
+    TGT = target()
+    STARTED.set()
+    log("target: " + ("cashier" if TGT is TARGETS["cashier"] else "owner"))
     os.umask(0o027)
     os.makedirs(STATE, exist_ok=True)
     for f in (CONFIRM, CONFIRM_RESULT):

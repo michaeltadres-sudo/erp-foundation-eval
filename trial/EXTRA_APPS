@@ -2,3 +2,4 @@
 # scripts/apps_txt.sh adds each one to sites/apps.txt only if its code is present in the containers, and never twice.
 posawesome
 paris_erp
+arabic_translations

@@ -20,6 +20,14 @@ if [ "${1:-}" != "--verify" ]; then
   if [ -f lab_state/migrate_after_restore ]; then      # TRIAL-HOST: the program was updated after the snapshot; its tables follow the new code
     docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend migrate > lab_state/reset_migrate.log 2>&1 \
       || { say "RESET FAILED (migrate after restore); see lab_state/reset_migrate.log"; exit 1; }
+    # 24 Dec: an app of this repository added after the snapshot (the Arabic translation) is installed on the site again, its code is in place
+    for app in $(grep -v '^[[:space:]]*#' trial/EXTRA_APPS | tr -d ' \r' | grep -vx -e '' -e paris_erp); do
+      [ -f "apps/$app/pyproject.toml" ] || continue
+      docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend list-apps 2>/dev/null | grep -q "^$app\b" && continue
+      docker compose -f frappe_docker/pwd.yml exec -T backend bash -c "test -d /home/frappe/frappe-bench/apps/$app" || continue
+      docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend install-app "$app" >> lab_state/reset_migrate.log 2>&1 \
+        || { say "RESET FAILED (installing $app again); see lab_state/reset_migrate.log"; exit 1; }
+    done
   fi
 fi
 g=0; bash scripts/app_runtime.sh --guards paris_erp > lab_state/reset_guards.log 2>&1 || g=1
