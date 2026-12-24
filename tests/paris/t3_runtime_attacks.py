@@ -181,8 +181,10 @@ def run():
                            "territory": base.territory}).insert(ignore_permissions=True).name
     U = {"acc": make_user("acc", ["Accounts Manager"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "plain": make_user("plain", []), "sysmgr": make_user("sys", ["System Manager"]),
-         "owner_t": make_user("ownr", ["System Manager"])}
-    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"]], cust)
+         "owner_t": make_user("ownr", ["System Manager"]),
+         # R3-1: a branch manager who also holds an accountant role is chain-wide for documents, but the report's default role opens only his own branch
+         "mgracc_a": make_user("mgacca", ["PARIS Branch Manager", "Accounts User"]), "mgracc_x": make_user("mgaccx", ["PARIS Branch Manager", "Accounts Manager"])}
+    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"], U["mgracc_a"]], cust)
     PB = make_profile("B", wb, [U["mgr_b"]], cust)
     I1 = make_item("A", 100, wa, 5, 40)
     I2 = make_item("B", 50, wa, 1, 21)
@@ -318,6 +320,13 @@ def run():
     check("ordinary_user_refused", lambda: refused(lambda: rep(U["plain"])))
     check("guest_refused", lambda: refused(lambda: rep("Guest")))
     check("accountant_refused_by_default", lambda: refused(lambda: rep(U["acc"]), "NOT_ALLOWED"))
+    # R3-1 (review R3): the default role opens the branches of the user's own POS Profiles only; every other branch needs the owner's rule
+    rma = rep(U["mgracc_a"])
+    check("r3_manager_accountant_reads_only_his_branch", lambda: (rma["allowed_branches"] == [wa] and one(rma, wb) is None and rma.get("chain") is None,
+                                                                 str(rma["allowed_branches"])))
+    check("r3_manager_accountant_refused_other_branch", lambda: refused(lambda: rep(U["mgracc_a"], wb), "NOT_ALLOWED"))
+    check("r3_manager_accountant_without_branch_refused", lambda: refused(lambda: rep(U["mgracc_x"]), "NOT_ALLOWED"))
+    check("r3_manager_accountant_without_branch_refused_named", lambda: refused(lambda: rep(U["mgracc_x"], wb), "NOT_ALLOWED"))
     if not OW.owner_account():
         check("non_owner_system_manager_refused_by_default", lambda: refused(lambda: rep(U["sysmgr"]), "NOT_ALLOWED"))
     def refusal_logged():
@@ -369,6 +378,10 @@ def run():
         check("accountant_with_owner_grant_sees_the_chain", lambda: ({wa, wb} <= set(racc["allowed_branches"]) and racc.get("chain") is not None,
                                                                     str(racc["allowed_branches"])))
         drop_rule(OWNER, rules.pop())
+        rules.append(owner_rule(OWNER, U["mgracc_x"], DR.ACTION, "Grant"))
+        rmx = rep(U["mgracc_x"])
+        check("r3_manager_accountant_with_owner_grant_sees_the_chain_positive", lambda: ({wa, wb} <= set(rmx["allowed_branches"]), str(rmx["allowed_branches"])))
+        drop_rule(OWNER, rules.pop())
         check("nobody_grants_himself", lambda: raises(lambda: owner_rule(U["mgr_a"], U["mgr_a"], DR.ACTION, "Grant")))
         check("manager_cannot_grant_another", lambda: refused(lambda: owner_rule(U["mgr_a"], U["mgr_b"], DR.ACTION, "Grant", branch=wa)))      # refused by the role permissions before the owner-only check
     finally:
@@ -394,6 +407,25 @@ def run():
         check("d036_administrator_refused", lambda: refused(lambda: rep("Administrator", wa), "COMPANY_FIGURES"))
         check("d036_owner_reads_positive", lambda: (one(rep(OW.owner_account(), wa), wa) is not None, ""))
         check("d036_manager_still_reads_his_branch_positive", lambda: (one(rep(U["mgr_a"]), wa) is not None, ""))
+        # R3-2 (review R3): the rule doctype's own owner-only guard, against a role that has write rights on it (a non-owner System Manager)
+        own = OW.owner_account()
+        kept = []
+        try:
+            kept.append(owner_rule(own, U["mgr_b"], DR.ACTION, "Block", branch=wb))
+            frappe.db.commit()
+            check("r3_system_manager_cannot_make_a_rule", lambda: refused(lambda: owner_rule(U["sysmgr"], U["mgr_b"], DR.ACTION, "Grant", branch=wa), "[OWNER_ONLY]"))
+            def sm_change():
+                d = frappe.get_doc("PARIS Permission Rule", kept[0])
+                d.decision = "Grant"
+                d.save()
+            check("r3_system_manager_cannot_change_a_rule", lambda: as_user(U["sysmgr"], lambda: refused(sm_change, "[OWNER_ONLY]")))
+            check("r3_system_manager_cannot_delete_a_rule", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.delete_doc("PARIS Permission Rule", kept[0]), "[OWNER_ONLY]")))
+            frappe.db.rollback()
+            check("r3_rule_unchanged_after_the_attempts", lambda: (frappe.db.get_value("PARIS Permission Rule", kept[0], "decision") == "Block",
+                                                                  str(frappe.db.get_value("PARIS Permission Rule", kept[0], "decision"))))
+        finally:
+            for n in kept:
+                drop_rule(own, n)
     finally:
         if not had_owner:
             frappe.db.set_single_value("PARIS Settings", "owner_account", None, update_modified=False)
