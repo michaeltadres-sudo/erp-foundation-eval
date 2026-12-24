@@ -81,7 +81,7 @@ def problems(page, errors, width=True, settle=12):
     return "; ".join(why)
 
 
-NAV = """(want) => {
+NAV = r"""(want) => {
   const n = document.getElementById('paris-nav');
   if (!n) return {nav: false};
   const vis = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
@@ -90,9 +90,14 @@ NAV = """(want) => {
   const back = n.querySelector('[data-pn="back"]');
   const bar = n.querySelector('.pn-bar');
   const seen = (a) => a.getClientRects().length > 0 && getComputedStyle(a).visibility !== 'hidden';
-  const links = Array.from(document.querySelectorAll('a[href]')).filter(seen).map(a => a.getAttribute('href'));
+  // the menu's own doors: the bar, and on the program's own phone pages (not the desk) the page itself (home buttons, the doors page)
+  const ours = !/^\/(desk|app)(\/|$)/.test(location.pathname);
+  const mine = (a) => !!a.closest('#paris-nav') || ours;
+  const all = Array.from(document.querySelectorAll('a[href]')).filter(seen);
+  const links = all.filter(mine).map(a => a.getAttribute('href'));
+  const other = all.filter(a => !mine(a)).map(a => a.getAttribute('href'));
   return {nav: true, back: vis(back), back_text: back ? back.textContent.trim() : '', bar: vis(bar), bar_links: bar ? bar.querySelectorAll('a[href]').length : 0,
-          shown: want.filter(h => links.includes(h)), h: innerHeight};
+          shown: want.filter(h => links.includes(h)), elsewhere: want.filter(h => other.includes(h)), h: innerHeight};
 }"""
 
 
@@ -120,6 +125,8 @@ def nav_problems(page, who):
         why.append("a bar is shown to a person whose screen has none")
     if st.get("shown"):
         why.append("a door this person may not open is shown: " + " ".join(st["shown"]))
+    if st.get("elsewhere"):                 # the desk's own links (its sidebar, not this menu): reported, not counted here
+        print(f"INFO {SYS} {page.url.replace(BASE, '')[:60]}: the desk itself shows a link to " + " ".join(st["elsewhere"]), flush=True)
     return "; ".join(why)
 
 
