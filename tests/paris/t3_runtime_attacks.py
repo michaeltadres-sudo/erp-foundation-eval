@@ -182,9 +182,10 @@ def run():
     U = {"acc": make_user("acc", ["Accounts Manager"]), "mgr_a": make_user("mgra", ["PARIS Branch Manager"]), "mgr_b": make_user("mgrb", ["PARIS Branch Manager"]),
          "cashier": make_user("cash", ["PARIS Cashier"]), "plain": make_user("plain", []), "sysmgr": make_user("sys", ["System Manager"]),
          "owner_t": make_user("ownr", ["System Manager"]),
-         # R3-1: a branch manager who also holds an accountant role is chain-wide for documents, but the report's default role opens only his own branch
-         "mgracc_a": make_user("mgacca", ["PARIS Branch Manager", "Accounts User"]), "mgracc_x": make_user("mgaccx", ["PARIS Branch Manager", "Accounts Manager"])}
-    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"], U["mgracc_a"]], cust)
+         # R3-1: PARIS Branch Manager together with an accountant role, on no POS Profile (a sales screen refuses that mix, [CASHIER_ROLES]):
+         # chain-wide for documents, but the report's default role opens no branch for him
+         "mgracc_x": make_user("mgaccx", ["PARIS Branch Manager", "Accounts Manager"])}
+    PA = make_profile("A", wa, [U["cashier"], U["mgr_a"]], cust)
     PB = make_profile("B", wb, [U["mgr_b"]], cust)
     I1 = make_item("A", 100, wa, 5, 40)
     I2 = make_item("B", 50, wa, 1, 21)
@@ -321,10 +322,8 @@ def run():
     check("guest_refused", lambda: refused(lambda: rep("Guest")))
     check("accountant_refused_by_default", lambda: refused(lambda: rep(U["acc"]), "NOT_ALLOWED"))
     # R3-1 (review R3): the default role opens the branches of the user's own POS Profiles only; every other branch needs the owner's rule
-    rma = rep(U["mgracc_a"])
-    check("r3_manager_accountant_reads_only_his_branch", lambda: (rma["allowed_branches"] == [wa] and one(rma, wb) is None and rma.get("chain") is None,
-                                                                 str(rma["allowed_branches"])))
-    check("r3_manager_accountant_refused_other_branch", lambda: refused(lambda: rep(U["mgracc_a"], wb), "NOT_ALLOWED"))
+    check("r3_manager_accountant_cannot_be_on_a_sales_screen", lambda: raises(lambda: make_profile("X", wb, [U["mgracc_x"]], cust), "CASHIER_ROLES"))
+    frappe.db.rollback()
     check("r3_manager_accountant_without_branch_refused", lambda: refused(lambda: rep(U["mgracc_x"]), "NOT_ALLOWED"))
     check("r3_manager_accountant_without_branch_refused_named", lambda: refused(lambda: rep(U["mgracc_x"], wb), "NOT_ALLOWED"))
     if not OW.owner_account():
