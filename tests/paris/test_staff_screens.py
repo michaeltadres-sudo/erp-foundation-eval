@@ -357,3 +357,44 @@ def test_the_desk_settings_are_set_after_frappe_sets_them():
     ext = _fn("role_screens.py", "extend_bootinfo")
     assert "boot_screen" in ext and "desk_settings" in ext and "held(" in ext
     assert "desk_settings" not in _fn("role_screens.py", "boot_session")     # set there it was overwritten by Frappe
+
+
+# ------------------------------------------------------------------------------------------------------------- the script reaches the desk
+def test_the_screens_script_is_served_by_the_app_not_from_assets():
+    """owner-lab run 51639697563: the lab (and the trial copy) add the app with scripts/app_runtime.sh, which runs no `bench build`, so
+    /assets/paris_erp/... is not there and paris_role_screens.js never ran (the /desk/profile tab stayed). It is served like /paris-nav.js:
+    read from the app by a page renderer, public (it carries no data: the rules it applies come from the person's own boot)."""
+    hooks = (APP / "hooks.py").read_text(encoding="utf-8")
+    assert 'app_include_js.append("/paris-role-screens.js")' in hooks
+    assert "/assets/paris_erp/js/paris_role_screens.js" not in hooks
+    assert 'page_renderer.append("paris_erp.role_screens.ScriptPage")' in hooks
+    rs = (APP / "role_screens.py").read_text(encoding="utf-8")
+    assert 'SCRIPT_PATH = "paris-role-screens.js"' in rs and 'mimetype="application/javascript"' in rs
+    cls = next(n for n in ast.parse(rs).body if isinstance(n, ast.ClassDef) and n.name == "ScriptPage")
+    body = ast.get_source_segment(rs, cls)
+    assert "can_render" in body and "self.path == SCRIPT_PATH" in body and "public/js/paris_role_screens.js".split("/")[-1] in rs
+    assert "frappe.db" not in body and "session" not in body          # the same bytes for everybody: no data in it
+
+
+def test_the_search_bar_hiding_leaves_the_form_fields_alone():
+    """Frappe draws every Link field of a form inside .awesomplete; hiding .awesomplete everywhere would take those fields off a simple screen's
+    forms (the manager's cash move, the cashier's invoice) once the script runs. Only the navbar's search is hidden (F36: the search bar)."""
+    js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
+    css = re.search(r'const css = (".*?");', js, re.S).group(1)
+    assert "body.paris-simple .navbar .awesomplete" in css
+    assert not re.search(r"body\.paris-simple \.awesomplete", css)
+    for sel in (".desk-sidebar", ".layout-side-section", ".sidebar-toggle-btn", ".navbar .search-bar", ".navbar .dropdown-help", ".body-sidebar-container"):
+        assert "body.paris-simple " + sel in css, sel                   # the rest of F36's hiding is kept as it was
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_node_export_never_stops_the_script_in_a_browser():
+    """The unit test's export must not end the script in a page that happens to define a global `module`."""
+    js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
+    assert 'typeof window === "undefined"' in js
+    prog = ("global.window={};global.module={exports:{}};let ran=false;global.$=function(){return {on:function(){ran=true;}}};"
+            f"require({json.dumps((APP / 'public/js/paris_role_screens.js').as_posix())});process.stdout.write(String(ran));")
+    # under node (no browser window object at load time) the file only exports; with a window it registers its desk handlers
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout == "true", out.stdout                          # with a window (a page), a global `module` did not end the script
