@@ -76,13 +76,20 @@ frappe.pages["paris-daily-report"].on_page_load = function (wrapper) {
 
 	function load() {
 		$body.html('<div class="text-muted">جاري التحميل...</div>');
-		frappe.call({ method: "paris_erp.daily_report.get_daily_report", type: "GET", args: { day: day.get_value() || null, branch: branch.get_value() || null },
-			error: (e) => {
-				const text = (e && e.responseJSON && e.responseJSON._server_messages) || "";
+		// 24 Dec (trial): an empty choice is NOT sent at all. jQuery sent branch=null as branch="" and the server rightly refused "" as not
+		// his branch, so the page never opened. fetch() also lets the page read the refusal code (Frappe's own 403 handler hides it).
+		const q = new URLSearchParams();
+		if (day.get_value()) q.set("day", day.get_value());
+		if (branch.get_value()) q.set("branch", branch.get_value());
+		fetch("/api/method/paris_erp.daily_report.get_daily_report?" + q.toString(), { credentials: "same-origin", headers: { Accept: "application/json" } })
+			.then((res) => res.json().catch(() => ({})).then((j) => ({ ok: res.ok, j })))
+			.then(({ ok, j }) => {
+				if (ok && j && j.message) return render(j.message);
+				const text = JSON.stringify((j && (j._server_messages || j.exception || j.exc_type)) || "");
 				const code = Object.keys(CODES).find((k) => text.indexOf("[" + k + "]") >= 0);
 				$body.html(`<div class="alert alert-warning">${esc(code ? CODES[code] : "تعذر تحميل التقرير.")}</div>`);
-			} })
-			.then((r) => { if (r && r.message) render(r.message); });
+			})
+			.catch(() => $body.html(`<div class="alert alert-warning">${esc("تعذر تحميل التقرير. اتأكد من النت وجرّب تاني.")}</div>`));
 	}
 	load();
 };

@@ -147,6 +147,9 @@ def get_daily_report(day: str | None = None, branch: str | None = None):
     """{day, branches: [report per branch], allowed_branches, chain: totals over the branches shown (more than one), is_owner}."""
     from paris_erp import owner
 
+    # 24 Dec (trial): an empty value is no choice (an older page sent branch="" for "all my branches"); any other text is checked as before
+    branch = None if branch == "" else branch
+    day = None if day == "" else day
     shown, allowed = has_permission(branch=branch)
     try:
         d = L.parse_day(day, clock.today())
