@@ -367,10 +367,15 @@ def pages_browser_check(owner_pw):
         r = m.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", params={"branch": bad}, timeout=120)
         check(f"daily_report_other_branch_still_refused_{bad.strip()[:6] or 'space'}", r.status_code == 403 and "NOT_YOUR_BRANCH" in r.text, "403 NOT_YOUR_BRANCH",
               (r.status_code, r.text[:120]))
-    ok = subprocess.run("python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --user --break-system-packages playwright==1.49.1; "
+    # the lab's image (Ubuntu 24.04) has no pip: python3-pip from Ubuntu first, then the same pinned Playwright as the cashier screen test
+    ok = subprocess.run("python3 -c 'import playwright' 2>/dev/null || { python3 -m pip --version > /dev/null 2>&1 || { sudo -n apt-get -qq update "
+                        "&& sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y python3-pip; } > /tmp/pw_lab_pip.log 2>&1; "
+                        "python3 -m pip install -q --user --break-system-packages playwright==1.49.1 >> /tmp/pw_lab_pip.log 2>&1; }; "
                         "python3 -m playwright install --with-deps chromium > /tmp/pw_lab.log 2>&1 || python3 -m playwright install chromium >> /tmp/pw_lab.log 2>&1",
                         shell=True, capture_output=True, text=True, timeout=1500).returncode == 0
-    check("pages_browser_installed", ok, "Chromium for the phone test", open("/tmp/pw_lab.log").read()[-300:] if os.path.exists("/tmp/pw_lab.log") else "")
+    logs = "".join(open(f).read()[-200:] for f in ("/tmp/pw_lab_pip.log", "/tmp/pw_lab.log") if os.path.exists(f))
+    ok = ok and subprocess.run(["python3", "-c", "import playwright"], capture_output=True).returncode == 0
+    check("pages_browser_installed", ok, "Chromium for the phone test", logs[-400:])
     roles = {k: USERS[k] for k in ("manager_br1", "cashier_br1", "accountant", "stock") if k in USERS}
     everyone = [USERS["owner"]["user"]] + [v["user"] for v in roles.values()]
     check("pages_accounts_set_to_arabic", _set_language(everyone, "ar"), "set from the console", "")
