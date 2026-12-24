@@ -553,7 +553,17 @@ def topup_check(owner_pw):
 
 OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-approvals", "/desk/paris-damaged", "/desk/paris-month-close",
                "/desk/paris-cash-handover", "/desk/paris-branch-rank", "/desk/paris-attendance", "/desk/paris-campaigns",
-               "/desk/paris-morning-summary", "/paris-advances", "/paris-cashflow", "/paris-obligations", "/ask", "/stocktake", "/ask-ai"]
+               "/desk/paris-morning-summary", "/paris-advances", "/paris-cashflow", "/paris-obligations", "/ask", "/stocktake", "/ask-ai", "/paris-menu"]
+# MENU (24 Dec): who has the fixed bar, and doors each person may NOT open, which must not be shown to him (the server refuses them too)
+MENU_EXPECT = {
+    "owner": {"bar": True, "not_shown": ["/desk/paris-permissions"], "limit": 90},
+    "manager_br1": {"bar": True, "not_shown": ["/paris-cashflow", "/paris-obligations", "/desk/paris-morning-summary", "/desk/paris-daily-report",
+                                               "/desk/paris-branch-rank", "/desk/query-report/Profit%20and%20Loss%20Statement"], "limit": 60},
+    "cashier_br1": {"bar": False, "not_shown": ["/paris-menu", "/ask", "/paris-cashflow", "/desk/paris-approvals", "/desk/paris-daily-report",
+                                                "/desk/paris-cash-handover", "/desk/query-report/General%20Ledger"]},
+    "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-month-close"], "limit": 60},
+    "stock": {"not_shown": ["/desk/paris-pos", "/desk/sales-invoice", "/paris-cashflow", "/desk/paris-cash-handover"], "limit": 60},
+}
 
 
 def _set_language(users, lang):
@@ -600,13 +610,13 @@ def pages_browser_check(owner_pw):
     everyone = [USERS["owner"]["user"]] + [v["user"] for v in roles.values()]
     check("pages_accounts_set_to_arabic", _set_language(everyone, "ar"), "set from the console", "")
     try:
-        people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES}}
+        people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"]}}
         for k, v in roles.items():
-            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home"}
+            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home", **MENU_EXPECT.get(k, {})}
         _run_pages(people)
     finally:
         _set_language(everyone, "en")
-    _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES}})
+    _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"]}})
 
 
 def after_reset(inv):

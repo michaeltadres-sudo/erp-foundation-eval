@@ -3,6 +3,9 @@ iPhone-size window 390x844, touch), in Arabic, as the owner and as each lab role
 a call of the program answered with an error (HTTP 4xx/5xx), Frappe's message box, the page's own «تعذر» text, a PARIS refusal code
 ([NOT_YOUR_BRANCH] ...), or a page that did not load. The daily report bug of 24 Dec (the page sent an empty branch and was refused)
 is caught here, where the server-only tests could not see it.
+MENU (24 Dec, look 2 "شريط ثابت" + «رجوع»): on every screen, the fixed bar (when the person has one) and «رجوع» are present and visible in the
+390x844 window, «رجوع» goes somewhere on the same site that opens clean, the doors of the menu page open clean too, and a door the person may
+not open (USERS_JSON "not_shown") is not shown. "bar": true / false / absent (not asserted) per person.
 Usage (Owner Lab): python3 tests/paris/pages_phone_e2e.py BASE_URL USERS_JSON   (USERS_JSON: {"key": {"user", "password", "pages"}} on stdin
 instead when the path is "-"; passwords are never printed). Prints "CHECK paris_pages_phone <name>=PASS|FAIL ..." lines."""
 import json
@@ -26,14 +29,19 @@ def out(name, ok, detail=""):
         BAD.append(name)
 
 
-def visit(page, path, errors):
+def visit(page, path, errors, width=True):
     errors.clear()
+    here = page.url if page.url.startswith(BASE) else None
     try:
-        page.goto(BASE + path, wait_until="domcontentloaded", timeout=60000)
+        page.goto(BASE + path, wait_until="domcontentloaded", timeout=60000, **({"referer": here} if here else {}))
     except Exception as e:  # noqa: BLE001
         return f"did not load: {type(e).__name__}"
+    return problems(page, errors, width)
+
+
+def problems(page, errors, width=True, settle=12):
     t0 = time.time()
-    while time.time() - t0 < 12:            # the screen's own calls (no networkidle: the desk keeps a live connection)
+    while time.time() - t0 < settle:        # the screen's own calls (no networkidle: the desk keeps a live connection)
         page.wait_for_timeout(1000)
         try:
             if page.evaluate("() => !(window.frappe && frappe.request && frappe.request.ajax_count > 0)"):
@@ -65,8 +73,83 @@ def visit(page, path, errors):
             why.append("error text on the screen: " + t)
     wide = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
     if wide and wide > 8:
-        why.append(f"wider than the phone by {wide}px")
+        if width:
+            why.append(f"wider than the phone by {wide}px")
+        else:
+            print(f"INFO {SYS} {page.url.replace(BASE, '')[:80]} wider than the phone by {wide}px (an ERPNext screen)", flush=True)
     return "; ".join(why)
+
+
+NAV = """(want) => {
+  const n = document.getElementById('paris-nav');
+  if (!n) return {nav: false};
+  const vis = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return {x: r.x, y: r.y, w: r.width, h: r.height, shown: r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'
+            && r.x >= -1 && r.y >= -1 && r.x + r.width <= innerWidth + 1 && r.y + r.height <= innerHeight + 1}; };
+  const back = n.querySelector('[data-pn="back"]');
+  const bar = n.querySelector('.pn-bar');
+  const links = Array.from(document.querySelectorAll('a[href]')).map(a => a.getAttribute('href'));
+  return {nav: true, back: vis(back), back_text: back ? back.textContent.trim() : '', bar: vis(bar), bar_links: bar ? bar.querySelectorAll('a[href]').length : 0,
+          shown: want.filter(h => links.includes(h)), h: innerHeight};
+}"""
+
+
+def nav_problems(page, who):
+    """The fixed bar and «رجوع» of this screen (paris_nav.js), in the 390x844 window."""
+    t0 = time.time()
+    while time.time() - t0 < 10:            # the bar is drawn once the person's menu has come back
+        st = page.evaluate(NAV, list(who.get("not_shown") or []))
+        if st.get("nav") and (who.get("bar") is not True or st.get("bar_links")):
+            break
+        page.wait_for_timeout(500)
+    why = []
+    if not st.get("nav"):
+        return "no menu (#paris-nav) on the screen"
+    b = st.get("back") or {}
+    if not b.get("shown") or "رجوع" not in st.get("back_text", ""):
+        why.append(f"«رجوع» not visible in the phone window: {b}")
+    bar = st.get("bar")
+    if who.get("bar") is True:
+        if not bar or not bar.get("shown") or st.get("bar_links", 0) < 2:
+            why.append(f"the fixed bar is not visible: {bar} links={st.get('bar_links')}")
+        elif bar["y"] + bar["h"] < st["h"] - 2:
+            why.append(f"the bar is not at the bottom of the screen: {bar}")
+    if who.get("bar") is False and bar and bar.get("shown"):
+        why.append("a bar is shown to a person whose screen has none")
+    if st.get("shown"):
+        why.append("a door this person may not open is shown: " + " ".join(st["shown"]))
+    return "; ".join(why)
+
+
+def back_problems(page, errors):
+    """«رجوع»: goes back on the same site (or to the person's home when there is no previous page), and that screen opens clean."""
+    before = page.url
+    try:
+        page.evaluate("() => { window.__pn_mark = 1; }")
+        errors.clear()
+        page.locator('#paris-nav [data-pn="back"]').first.click(timeout=5000)
+    except Exception as e:  # noqa: BLE001
+        return f"«رجوع» could not be pressed: {type(e).__name__}"
+    t0 = time.time()
+    moved = False
+    while time.time() - t0 < 10:
+        page.wait_for_timeout(500)
+        try:
+            if page.url != before or not page.evaluate("() => window.__pn_mark === 1"):
+                moved = True
+                break
+        except Exception:  # noqa: BLE001  (the page is being replaced)
+            continue
+    if not moved:
+        return "«رجوع» did nothing"
+    if not page.url.startswith(BASE + "/"):
+        return f"«رجوع» left the site: {page.url[:80]}"
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=30000)
+    except Exception:  # noqa: BLE001
+        pass
+    why = problems(page, errors, settle=6)
+    return f"after «رجوع» to {page.url.replace(BASE, '')[:60]}: {why}" if why else ""
 
 
 def links_of(page):
@@ -103,19 +186,39 @@ def main():
             seen = set()
             todo = list(who.get("pages") or [])
             home = who.get("home")
+            limit = int(who.get("limit") or 40)
             if home:
                 why = visit(page, home, errors)
                 out(f"{key}_home_{home.strip('/').replace('/', '_')}", not why, why or "opens clean")
+                nw = nav_problems(page, who)
+                out(f"{key}_home_bar_and_back", not nw, nw or "bar and «رجوع» shown")
                 rtl = page.evaluate("() => (document.documentElement.getAttribute('dir') || getComputedStyle(document.body).direction)")
                 out(f"{key}_home_right_to_left", rtl == "rtl", str(rtl))
                 seen.add(home)
                 todo = links_of(page) + todo
+                if not nw:
+                    bw = back_problems(page, errors)
+                    out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
+            menu_links = set()
             for path in todo:
-                if path in seen or len(seen) > 40:
+                if path in seen or len(seen) > (limit if path in menu_links else 40):
                     continue
                 seen.add(path)
-                why = visit(page, path, errors)
-                out(f"{key}_screen_{path.strip('/').replace('/', '_').replace('?', '_')[:60]}", not why, why or "opens clean")
+                ours = not path.startswith("/desk/") or path.startswith("/desk/paris-")
+                why = visit(page, path, errors, width=ours or path not in menu_links)
+                name = path.strip('/').replace('/', '_').replace('?', '_').replace('=', '_').replace('%20', '_')[:60]
+                out(f"{key}_screen_{name}", not why, why or "opens clean")
+                if why.startswith("did not load"):
+                    continue
+                nw = nav_problems(page, who)
+                out(f"{key}_bar_and_back_{name}", not nw, nw or "bar and «رجوع» shown")
+                if path.startswith("/paris-menu"):           # the doors: every entry the menu shows opens clean
+                    new = [h for h in links_of(page) if h not in seen and h not in todo]
+                    menu_links.update(new)
+                    todo.extend(new)
+                if not nw:
+                    bw = back_problems(page, errors)
+                    out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
             ctx.close()
         br.close()
