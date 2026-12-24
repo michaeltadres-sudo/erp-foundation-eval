@@ -283,6 +283,10 @@ def apply_settings(values, by):
         elif k == "target_type" and v not in ("Local", "Google Drive"):
             frappe.throw(_("[BACKUP_SETTING] Unknown storage target."), frappe.ValidationError)
         clean[k] = v
+    if any(k in clean for k in LOCATION_KEYS):          # XB2_1 (RB2 m3): the second location must be another place (checked only when a location setting changes)
+        after = dict(before, **clean)
+        if after["target2_type"] != "None" and L.same_location(_location(after, 1), _location(after, 2)):
+            frappe.throw(_("[BACKUP_SETTING] The second location must be another place than the first (not the same folder or bucket)."), frappe.ValidationError)
     doc.flags.paris_backup_write = True
     doc.flags.ignore_permissions = True
     doc.update(clean)
@@ -298,9 +302,7 @@ def apply_settings(values, by):
     shown = {k: (["(key)", "(key)"] if k == "owner_public_key" else v) for k, v in changed.items()}
     if changed:
         _audit("limit_change", "backup settings changed", details={"control": "backup settings", "changed": shown})
-        shrinks = any(k.startswith(("keep_", "keep2_", "binlog_keep")) and cint(v[1]) < cint(v[0]) for k, v in changed.items())
-        if ("enabled" in changed and not cint(clean["enabled"])) or shrinks or any(k in changed for k in ("target_type", "target2_type", "s3_endpoint", "s3_bucket", "interval_hours", "after_last_shift", "owner_public_key",
-                                                                                                         "binlog_enabled", "binlog_ship_minutes", "files_sync_minutes")):
+        if L.settings_change_alerts(changed):          # XB2_1 (RB2 m2): also target_path / target2_path / s3_prefix / s3_region / quota2_gb, and a lower intraday_hours
             alert(f"Backup settings changed by {by}: " + ", ".join(sorted(shown)), detail=json.dumps(shown)[:300])
     if "binlog_enabled" in changed and cint(clean["binlog_enabled"]) and not frappe.flags.in_test:
         # B3: a point-in-time chain starts at a full backup with its binary log position: take one now
@@ -466,6 +468,22 @@ def get_target2(s=None):
     return None
 
 
+LOCATION_KEYS = ("target_type", "target_path", "drive_folder_id", "target2_type", "target2_path", "s3_endpoint", "s3_bucket", "s3_prefix")
+
+
+def _location(s, slot):
+    """XB2_1 (RB2 m3): where target `slot` really is (the same defaults as get_target / get_target2), for the same-place check."""
+    t = s["target2_type"] if slot == 2 else s["target_type"]
+    if t == "Local":
+        path = cstr(s["target2_path"] if slot == 2 else s["target_path"])
+        return {"type": "Local", "path": path or frappe.get_site_path("private", "paris_backup_target2" if slot == 2 else "paris_backup_target")}
+    if t == "S3":
+        return {"type": "S3", "endpoint": cstr(s["s3_endpoint"]), "bucket": cstr(s["s3_bucket"]), "prefix": cstr(s["s3_prefix"])}
+    if t == "Google Drive":
+        return {"type": "Google Drive", "folder": cstr(s["drive_folder_id"])}
+    return None
+
+
 def get_target(s=None):
     s = s or settings()
     if s["target_type"] == "Google Drive":
@@ -612,7 +630,7 @@ def _second_copy(s, name, enc, mpath, size, sha, md5, man_len, tmp, target2=None
         frappe.log_error(title="paris_erp backup second target", message=err[:300])
     if err:
         _finish(row, "Failed", error=err, target=kind)
-        alert(f"The SECOND backup copy {name} FAILED on {kind}: {err[:200]}", detail=name, dedupe="copy2:" + name)
+        alert(f"The SECOND backup copy {name} FAILED on {kind}: {err[:200]}", detail=name, dedupe="copy2_failed")          # XB2_1 (RB2 m6): once a day; every failed copy keeps its own Copy row
     else:
         _finish(row, "Success", size=size, sha256=sha, target=kind, detail=json.dumps({"md5": md5, **(extra or {})}))
         try:
@@ -852,6 +870,12 @@ def last_drill_slot():
     return cint(r[0][0]) if r and r[0][0] else None
 
 
+def last_drill():
+    """(slot, passed) of the last finished drill, or (None, True). XB2_1 (RB2 m1): a failed drill is retried on the same target."""
+    r = frappe.db.sql("select target_slot, status from `tabPARIS Backup Run` where kind = 'Drill' and status in ('Success', 'Failed') order by creation desc limit 1")
+    return (cint(r[0][0]) or None, r[0][1] == "Success") if r else (None, True)
+
+
 def has_second(s=None):
     return (s or settings())["target2_type"] != "None"
 
@@ -862,7 +886,10 @@ def run_drill(runner=None, target=None, slot=None):
     s = settings()
     if frappe.db.exists(RUN, {"kind": "Backup", "status": "Running"}):
         return None  # r1: a backup upload is still running; the drill would see a file with no Success row yet
-    slot = slot or (L.next_drill_slot(last_drill_slot(), has_second(s)) if target is None else 1)
+    if not slot and target is None:
+        last_slot, last_ok = last_drill()
+        slot = L.next_drill_slot(last_slot, has_second(s), last_ok=last_ok)
+    slot = slot or 1
     run = _row("Drill", "Running", target_slot=slot)
     frappe.db.commit()  # nosemgrep
     tmp = tempfile.mkdtemp(prefix="paris-drill-")
@@ -999,9 +1026,15 @@ def check_late(now=None):
             alert("The SECOND backup location has no good copy of the latest backups (late).", dedupe="backup2_late")
         d2 = frappe.db.sql("select finished_at from `tabPARIS Backup Run` where kind = 'Drill' and status = 'Success' and target_slot = 2 order by finished_at desc limit 1")
         first = frappe.db.sql("select min(finished_at) from `tabPARIS Backup Run` where kind = 'Copy' and status = 'Success'")[0][0]
-        if s["drill_enabled"] and first and L.drill_late(first, now, days=35) and L.drill_late(d2[0][0] if d2 else None, now, days=70):        # grace: the second location is judged after its first month
+        if s["drill_enabled"] and L.slot_drill_late(first, d2[0][0] if d2 else None, now):        # grace: the second location is judged after its first month
             problems.append("drill2_late")
             alert("No restore drill from the SECOND backup location succeeded in the last 70 days.", dedupe="drill2_late")
+        # XB2_1 (RB2 m1): the same rule for the FIRST location (a pass on the second must not hide a first location that never passes)
+        d1 = frappe.db.sql("select finished_at from `tabPARIS Backup Run` where kind = 'Drill' and status = 'Success' and ifnull(target_slot, 0) in (0, 1) order by finished_at desc limit 1")
+        first1 = frappe.db.sql("select min(finished_at) from `tabPARIS Backup Run` where kind = 'Backup' and status = 'Success'")[0][0]
+        if s["drill_enabled"] and L.slot_drill_late(first1, d1[0][0] if d1 else None, now):
+            problems.append("drill1_late")
+            alert("No restore drill from the FIRST backup location succeeded in the last 70 days.", dedupe="drill1_late")
     st = job_state()
     if st != "ok":
         problems.append("job_" + st)
@@ -1065,7 +1098,9 @@ def second_card(s):
         frappe.log_error(title="PARIS backup card: second target", message=safe(exc))
     return {"type": s["target2_type"], "last_copy": c[0].finished_at if c else None, "last_copy_name": c[0].backup_name if c else None, "last_failure": (f[0].finished_at if f else None),
             "used_bytes": used, "quota_bytes": int(s["quota2_gb"] * 10 ** 9), "quota_state": state, "retention": [s["keep2_daily"], s["keep2_weekly"], s["keep2_monthly"]],
-            "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL"} if d else None)}
+            "last_drill": ({"at": d[0].finished_at, "result": "PASS" if d[0].status == "Success" else "FAIL"} if d else None),
+            "warning": (_("The second location is a folder on this same server: if the server is lost, both copies are lost. Use an S3 bucket (Backblaze B2 / Cloudflare R2) for a real second place.")
+                        if s["target2_type"] == "Local" else None)}
 
 
 @frappe.whitelist()

@@ -412,11 +412,60 @@ def fingerprint_problem(recorded, found):
     return None
 
 
-def next_drill_slot(last_slot, has_second):
-    """The monthly drill alternates: first target, second target, first ... (1 or 2)."""
+def next_drill_slot(last_slot, has_second, last_ok=True):
+    """The monthly drill alternates: first target, second target, first ... (1 or 2). XB2_1 (RB2 m1): after a FAILED drill the same target is tried again (the next
+    day), so a pass on the other target cannot reset the clock of a broken one."""
     if not has_second:
         return 1
+    if not last_ok and last_slot in (1, 2):
+        return last_slot
     return 2 if last_slot == 1 else 1
+
+
+def slot_drill_late(first_success, last_slot_drill, now, grace_days=35, days=70):
+    """XB2_1 (RB2 m1): one target has had no passing restore drill in `days`, judged only after `grace_days` since its first good backup (both targets use it)."""
+    return bool(first_success) and drill_late(first_success, now, days=grace_days) and drill_late(last_slot_drill, now, days=days)
+
+
+# XB2_1 (RB2 m2): a change of any of these settings alerts the owner (desk + queued WhatsApp + alert row), not only an audit row; so does switching the job off and any
+# retention that gets shorter (keep_*, keep2_*, binlog_keep_days, and intraday_hours: fewer hours of intra-day backups kept).
+SETTINGS_ALERT_KEYS = ("target_type", "target_path", "drive_folder_id", "target2_type", "target2_path", "s3_endpoint", "s3_bucket", "s3_region", "s3_prefix", "quota2_gb",
+                       "interval_hours", "after_last_shift", "owner_public_key", "binlog_enabled", "binlog_ship_minutes", "files_sync_minutes")
+SHRINK_PREFIXES = ("keep_", "keep2_", "binlog_keep", "intraday_hours")
+
+
+def _num(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def settings_change_alerts(changed):
+    """`changed` = {key: [before, after]} of one settings save. True when the owner must be alerted."""
+    if "enabled" in changed and not _num(changed["enabled"][1]):
+        return True
+    if any(k.startswith(SHRINK_PREFIXES) and _num(v[1]) < _num(v[0]) for k, v in changed.items()):
+        return True
+    return any(k in changed for k in SETTINGS_ALERT_KEYS)
+
+
+def _place(loc):
+    if not loc:
+        return None
+    t = loc.get("type")
+    if t == "Local":
+        return ("Local", os.path.realpath(os.path.abspath(str(loc.get("path") or ""))))
+    if t == "S3":
+        return ("S3", str(loc.get("endpoint") or "").strip().rstrip("/").lower(), str(loc.get("bucket") or "").strip(), str(loc.get("prefix") or "").strip().strip("/"))
+    return (t, str(loc.get("folder") or "").strip())
+
+
+def same_location(a, b):
+    """XB2_1 (RB2 m3): two backup locations ({type, path} / {type, endpoint, bucket, prefix}) that are the same place: the second copy would be no second copy, and the
+    second target's retention would delete the first target's backups in a shared folder."""
+    pa, pb = _place(a), _place(b)
+    return bool(pa and pb) and pa == pb
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ D-104: the schedule
