@@ -1095,12 +1095,13 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 40,
    "ci": [],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "task": "INDEPENDENT REVIEW (D-072) of the daily branch report on this branch. Do not change code. Check CI, branch scope, no cost/margin leak to managers unless already allowed, numbers computed server-side and correct against the source documents, tests real. Write docs/reviews/R3_reports.md with findings and a verdict. Commit and push. Severity rule (D-093): any security, permission, data-leak, or money/stock/accounting correctness defect makes the verdict FAIL; PASS WITH FIXES is only for minor issues (wording, UX, missing nice-to-have, docs).",
    "phase": 1,
-   "after": "T3"
+   "after": "T3",
+   "note": "24 Dec: review FAIL (R3-1 permission, R3-2 test gap) at 92656cc; fixed e78c58e/8888b05/3bc2543 (red before on paris-reports-r3pre 98eb2a5, features 51578195721 green); re-review round 1 a72bb12 PASS WITH FIXES (minor: flaky F20 reason tag, R3-2 audit row not asserted)."
   },
   {
    "id": "F25",
@@ -1513,11 +1514,12 @@
     "paris-erp.yml",
     "paris-pos-api.yml"
    ],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "round": 1,
-   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RB2.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md."
+   "task": "Fix every BLOCKER and MAJOR (and MINOR where cheap) in docs/reviews/RB2.md on this branch, tests first, never weaken a test. Update docs/AGENT_STATUS.md.",
+   "note": "24 Dec: RB2 minors m1-m7 fixed fd879b8 (tests) 8b14f2d (code) e97990e (docs); features 51569642659 (b1 58/58, b2 66/66), erp 51569657539, pos-api 51569661376 green."
   },
   {
    "id": "RB2r1",
@@ -1526,13 +1528,14 @@
    "model": "claude-sonnet-5-5",
    "max_turns": 45,
    "ci": [],
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "after": "B2",
    "task": "INDEPENDENT REVIEW (D-072) of B2 (backup second location) on this branch. Do not change code. Check secrets handling (never in repo/logs/error messages, owner-only), independent verification per target, drill restores from the second target, quota guard, alerts, all B1 checks still green. Write docs/reviews/RB2_r1.md with verdict PASS / PASS WITH FIXES / FAIL (D-093 severity). Commit and push. This is re-review round 1: also confirm each finding of docs/reviews/RB2.md is fixed.",
-   "round": 1
+   "round": 1,
+   "note": "24 Dec: re-review round 1 d68fa95 PASS (each RB2 finding fixed; nits n1/n2, advisory a3/a4)."
   },
   {
    "id": "RF7",
