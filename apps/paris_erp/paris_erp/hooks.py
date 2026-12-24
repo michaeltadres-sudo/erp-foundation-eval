@@ -814,7 +814,8 @@ override_whitelisted_methods["frappe.desk.desktop.get_desktop_page"] = "paris_er
 boot_session = "paris_erp.role_screens.boot_session"
 # STAFF SCREENS (24 Dec): the desk settings are set by Frappe after boot_session; a simple screen gets no search / notifications tab there
 extend_bootinfo = ["paris_erp.role_screens.extend_bootinfo"]
-app_include_js.append("/assets/paris_erp/js/paris_role_screens.js")
+app_include_js.append("/paris-role-screens.js")          # served by paris_erp.role_screens.ScriptPage (no /assets build needed)
+page_renderer.append("paris_erp.role_screens.ScriptPage")
 
 # F4 (D-079, D-075): the monthly stocktake per branch (paris_erp.stocktake, docs/features/F4.md). Its documents are read through these hooks only
 # (Administrator skips has_permission hooks: stocktake.before_request / after_auth guard his routes, D-036). Shared keys are APPENDED to.

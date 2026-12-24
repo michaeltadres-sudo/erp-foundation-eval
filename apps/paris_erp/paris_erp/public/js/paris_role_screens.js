@@ -47,7 +47,7 @@
 		}
 		return (rules.workspaces || []).indexOf(segs[segs.length - 1].toLowerCase()) >= 0;
 	}
-	if (typeof module === "object" && module && module.exports) {
+	if (typeof window === "undefined" && typeof module === "object" && module && module.exports) {
 		module.exports = { closedPath: closedPath }; // the unit test (node)
 		return;
 	}
@@ -99,7 +99,7 @@
 
 	const css = "body.paris-simple .desk-sidebar, body.paris-simple .layout-side-section, body.paris-simple .sidebar-toggle-btn," +
 		" body.paris-simple .navbar .search-bar, body.paris-simple .navbar .dropdown-help, body.paris-simple .body-sidebar-container," +
-		" body.paris-simple .awesomplete{display:none !important}";
+		" body.paris-simple .navbar .awesomplete{display:none !important}"; // the navbar's search only: a form's Link fields sit in .awesomplete too
 	$(document).on("startup", function () {
 		watch();
 		if (!simple()) return;

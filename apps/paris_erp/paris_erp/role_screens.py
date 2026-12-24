@@ -13,8 +13,11 @@ Hiding a menu is NOT a permission. Everything outside a role's scope is refused 
 - global search answers nothing to a simple screen; the workspace sidebar lists no ERPNext workspace to it; its boot lists only its doctypes.
 D-097: the screen is the default; the owner may give one person the full desk (action WS-FULL-DESK, Grant); every other rule (DocPerm, branch
 isolation, blind count, cost guard, D-036) still applies to him."""
+import os
+
 import frappe
 from frappe import _
+from werkzeug.wrappers import Response
 
 from paris_erp import role_screens_logic as L
 
@@ -29,6 +32,10 @@ DESKTOP_PAGE = "frappe.desk.desktop.get_desktop_page"
 # buttons ask that gate too (without a refusal), so no link is drawn to a page that would refuse the person.
 PAGE_GATES = {"paris-approvals": "paris_erp.approvals.may_open"}       # the owner's inbox: a till account never reaches it (approvals.py)
 NEW_ROLES = ("PARIS Stock Keeper", "PARIS Salesperson")       # D-075 stock keeper (same name as F18), F5 salesperson login
+# STAFF SCREENS (24 Dec): the desk's script of the screens (public/js/paris_role_screens.js), served by the app itself at /paris-role-screens.js
+# (as /paris-nav.js): the lab and the trial copy add the app without a `bench build`, so /assets/paris_erp/... is not there.
+SCRIPT_PATH = "paris-role-screens.js"
+SCRIPT_JS = os.path.join(os.path.dirname(__file__), "public", "js", "paris_role_screens.js")
 
 
 def _skip():
@@ -488,3 +495,21 @@ def ensure_roles():
     for role in NEW_ROLES:
         if not frappe.db.exists("Role", role):
             frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
+
+
+class ScriptPage:
+    """hooks.page_renderer: /paris-role-screens.js, the screens' desk script (public: the same bytes for everybody, no data in it; the rules it
+    applies come from the person's own boot, paris_workspace.hide). Hiding is still not a permission: every target refuses on the server."""
+
+    def __init__(self, path=None, http_status_code=None):
+        self.path = (path or "").strip("/ ")
+
+    def can_render(self):
+        return self.path == SCRIPT_PATH
+
+    def render(self):
+        with open(SCRIPT_JS, encoding="utf-8") as f:
+            r = Response(f.read(), status=200, mimetype="application/javascript")
+        r.headers["Cache-Control"] = "no-cache, must-revalidate"         # a new version reaches the phone on its next visit
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        return r

@@ -392,7 +392,7 @@ def test_the_node_export_never_stops_the_script_in_a_browser():
     """The unit test's export must not end the script in a page that happens to define a global `module`."""
     js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
     assert 'typeof window === "undefined"' in js
-    prog = ("global.window={};global.module={exports:{}};let ran=false;global.$=function(){return {on:function(){ran=true;}}};"
+    prog = ("global.window={};global.document={};global.module={exports:{}};let ran=false;global.$=function(){return {on:function(){ran=true;}}};"
             f"require({json.dumps((APP / 'public/js/paris_role_screens.js').as_posix())});process.stdout.write(String(ran));")
     # under node (no browser window object at load time) the file only exports; with a window it registers its desk handlers
     out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
