@@ -36,6 +36,8 @@ OWNER, SM2, ACC, VICTIM, CASH, MGR, BM = (f"rpb{x}{TAG}@test.paris" for x in ("o
 ORDINARY = ["Accounts Manager", "Stock Manager", "Purchase Manager", "Sales Manager", "Item Manager", "Script Manager", "Website Manager", "Report Manager", "Workspace Manager"]
 USERS = {OWNER: ["System Manager"] + ORDINARY, SM2: ["System Manager"] + ORDINARY, CASH: ["PARIS Cashier"], ACC: ["Accounts Manager", "Accounts User"], VICTIM: ["Sales User"],
          MGR: ["PARIS Cashier", "PARIS Branch Manager"], BM: ["PARIS Branch Manager"]}
+UPG_USERS = [f"rpbup{i:02d}{TAG}@test.paris" for i in range(21)]       # UPG-1664 sec_upg: made with the others before the owner is designated (then only he makes users)
+USERS.update({u: ["Sales User"] for u in UPG_USERS})
 USED = set()
 CTX = {}
 GRANTED = []
@@ -2835,7 +2837,7 @@ def sec_upg():
     save a Custom Icon (an SVG in every desk page) or a Flow Provider, cannot render a Jinja template of his own; the new cost fields are at level 2. Everything it makes
     is removed and the settings it touches are put back, whatever happens."""
     sm2 = CTX["sm2"]
-    users = [f"rpbup{i:02d}{TAG}@test.paris" for i in range(21)]
+    users = UPG_USERS
     mcp0 = (sql("select value from tabSingles where doctype='System Settings' and field='enable_mcp'") or [{"value": "0"}])[0]["value"] or "0"
 
     def has_sm(us):
@@ -2849,8 +2851,6 @@ def sec_upg():
 
     res, levels = {}, {}
     try:
-        for u in users:
-            S.post(f"{URL}/api/resource/User", json={"email": u, "first_name": "UPG", "send_welcome_email": 0, "roles": [{"role": "Sales User"}]}, timeout=120)
         res["the 21 test users exist"] = len(sql("select name from tabUser where name in (" + ",".join("'" + u + "'" for u in users) + ")"))
         r = sm2.post(f"{URL}{M}frappe.core.doctype.user.user.bulk_add_roles", data={"users": json.dumps(users[:5]), "roles": json.dumps(["System Manager"])}, timeout=180)
         res["sm2 adds System Manager to 5 users (in the request)"] = tagof(r)
@@ -2882,8 +2882,17 @@ def sec_upg():
             res["sm2 saves a Custom Icon"] = tagof(r)
             res["no Custom Icon saved"] = not sql(f"select name from `tabCustom Icon` where icon_name='upg-{TAG}'")
         if exists("Flow Provider"):
-            r = sm2.post(f"{URL}/api/resource/Flow Provider", json={"provider": f"upg-{TAG}", "enabled": 0}, timeout=120)
-            res["sm2 saves a Flow Provider"] = tagof(r) if tagof(r) in ("ACCESS_OWNER_ONLY", "ok") else "refused (" + tagof(r) + ")"
+            # a provider Flow knows (its own validation answers before the PARIS rule): one not on the site yet, else a change of an existing one
+            have = {x["name"] for x in sql("select name from `tabFlow Provider`")}
+            free = [p_ for p_ in ("cerebras", "groq", "mistral", "deepseek", "xai") if p_ not in have]
+            if free:
+                r = sm2.post(f"{URL}/api/resource/Flow Provider", json={"provider": free[0], "enabled": 0}, timeout=120)
+                if r.status_code < 400:
+                    bench("frappe.delete_doc", args=["Flow Provider", free[0]], kwargs={"force": 1, "ignore_missing": 1})
+            else:
+                r = sm2.put(f"{URL}/api/resource/Flow Provider/cerebras", json={"enabled": 0}, timeout=120)
+            info(f"UPG sm2 Flow Provider: {r.status_code} {(r.text or '')[:200]}")
+            res["sm2 saves a Flow Provider"] = tagof(r)
         comp = first("Company")
         r = sm2.post(f"{URL}{M}frappe.utils.print_format_generator.render_jinja_template", data={"template": "{{ frappe.db.count('Sales Invoice') }}", "doctype": "Company", "docname": comp}, timeout=120)
         res["sm2 renders a Jinja template of his own"] = tagof(r) if "not whitelisted" not in (r.text or "").lower() else "ACCESS_OWNER_ONLY"
@@ -2894,8 +2903,6 @@ def sec_upg():
                 levels[f"{dt}.{f}"] = rows[0]["value"] if rows else None
     finally:
         sql("delete from `tabHas Role` where parenttype='User' and role='System Manager' and parent in (" + ",".join("'" + u + "'" for u in users) + ")")
-        for u in users:
-            S.delete(f"{URL}/api/resource/User/{u}", timeout=120)
         bench("frappe.db.set_single_value", args=["System Settings", "enable_mcp", int(mcp0 or 0)])
         sql("delete from `tabMCP Access Role` where parent='System Settings' and role='Sales User'") if exists("MCP Access Role") else None
         sql(f"delete from `tabCustom Icon` where icon_name='upg-{TAG}'") if exists("Custom Icon") else None
