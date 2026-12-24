@@ -64,6 +64,8 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
   # 24 Dec: fake sales from the last fake day up to today (never twice for one day; sales entered by hand stay); a failure does not stop the update
   bash deploy/trial/topup.sh 2>&1 | tail -1 | redact | cut -c1-200
+  # the Owner Lab's test of this update path (lab/lab_check.py update_check) stops here: no lock, no https name, nothing opened
+  if [ "${TRIAL_UPDATE_ONLY:-}" = 1 ]; then say "UPDATE DONE (lab test: stops after the update)"; exit 0; fi
 fi
 
 if [ ! -f lab_state/owner_locked ]; then      # once, and again on the next run if a run stopped before the end

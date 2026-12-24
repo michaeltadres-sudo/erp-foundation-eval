@@ -483,6 +483,9 @@ def topup():
     today = clock.today()
     last = frappe.db.sql("select max(posting_date) from `tabSales Invoice` where docstatus = 1 and remarks like %s", (f"{LAB_TAG}%",))[0][0]
     start = max(frappe.utils.getdate(last) + datetime.timedelta(days=1), today - datetime.timedelta(days=TOPUP_MAX_DAYS))
+    back = os.environ.get("LAB_TOPUP_FROM_DAYS_AGO")          # only the lab check: start earlier, to prove that a day with its sales is skipped
+    if back and back.isdigit() and int(back) <= TOPUP_MAX_DAYS:
+        start = today - datetime.timedelta(days=int(back))
     price = {r.item_code: r.price_list_rate for r in frappe.get_all("Item Price", filters={"price_list": SELL_PL}, fields=["item_code", "price_list_rate"])}
     stock = stock_map()
     customers = frappe.get_all("Customer", filters={"customer_name": ["like", "TEST Customer %"]}, pluck="name", order_by="name asc")

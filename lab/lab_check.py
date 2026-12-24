@@ -309,6 +309,8 @@ def live_sale():
     topup_check(pw2)
     # TRIAL (24 Dec): every screen each person reaches from his own home page, in a real phone-size browser, in Arabic and English
     pages_browser_check(pw2)
+    # TRIAL (24 Dec): the server's own update path, over an already built copy that runs the trial server's program
+    update_check(pw2)
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
     rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
     man = rm.json() if rm.ok else {}
@@ -345,9 +347,9 @@ frappe.connect()
 try:
     u = frappe.get_doc("User", "lab.cashier.br1@test.example")
     if sys.argv[1] == "add":
-        u.add_roles("Sales User")
+        u.add_roles("PARIS Branch Manager")     # a role a sales screen allows ([CASHIER_ROLES] refuses others), so the cashier stays on BR1
     else:
-        u.remove_roles("Sales User")
+        u.remove_roles("PARIS Branch Manager")
     frappe.db.commit()
     print("ROLES " + ",".join(sorted(r.role for r in frappe.get_doc("User", u.name).roles)))
 finally:
@@ -365,15 +367,19 @@ def _cashier_role(op):
 
 def cashier_tool_guard_check(cu):
     got = _cashier_role("add")
-    check("cashier_tool_guard_setup_extra_role", "Sales User" in got, "Sales User added from the console", got)
+    check("cashier_tool_guard_setup_extra_role", "PARIS Branch Manager" in got, "a second role added from the console", got)
     try:
-        pwx = "Cash-" + uuid.uuid4().hex[:14] + "-Xx1!"
-        p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=pwx + "\n", capture_output=True, text=True, timeout=300)
-        check("cashier_tool_refuses_a_cashier_with_another_role", p.returncode != 0 and p.stdout.startswith("FAILED"), "FAILED", (p.returncode, p.stdout[-120:]))
-        r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
-        check("cashier_password_unchanged_after_the_refusal", r.status_code == 200, 200, r.status_code)
+        if "PARIS Branch Manager" in got:              # only with the extra role in place: otherwise the tool would rightly change the lab password
+            pwx = "Cash-" + uuid.uuid4().hex[:14] + "-Xx1!"
+            p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=pwx + "\n", capture_output=True, text=True, timeout=300)
+            check("cashier_tool_refuses_a_cashier_with_another_role", p.returncode != 0 and p.stdout.startswith("FAILED"), "FAILED",
+                  (p.returncode, p.stdout[-120:]))
+            r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+            check("cashier_password_unchanged_after_the_refusal", r.status_code == 200, 200, r.status_code)
     finally:
         got = _cashier_role("remove")
+        # whatever happened above, the lab's own cashier password goes back (the later steps sign in with it)
+        subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=cu["password"] + "\n", capture_output=True, text=True, timeout=300)
     check("cashier_tool_guard_role_removed_again", got == "PARIS Cashier", "PARIS Cashier only", got)
 
 
@@ -541,8 +547,14 @@ def topup_check(owner_pw):
     q = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=1500)
     m2 = re.search(r"LAB_TOPUP (\{.*\})", q.stdout)
     second = json.loads(m2.group(1)) if m2 else {}
-    check("topup_never_twice_for_one_day", q.returncode == 0 and second.get("sales") == 0 and second.get("days") == 0 and second.get("skipped", 0) >= 1,
+    check("topup_never_twice_for_one_day", q.returncode == 0 and bool(m2) and second.get("sales") == 0 and second.get("days") == 0,
           "a second run makes nothing", (first, second))
+    # the per-day guard itself: a day in the middle that already has its fake sales is skipped, not made again (lab_seed topup, seeded check)
+    r3 = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=600, env=dict(os.environ, LAB_TOPUP_FROM_DAYS_AGO="3"))
+    m3 = re.search(r"LAB_TOPUP (\{.*\})", r3.stdout)
+    third = json.loads(m3.group(1)) if m3 else {}
+    check("topup_skips_a_day_that_has_its_sales", r3.returncode == 0 and third.get("sales") == 0 and third.get("skipped", 0) >= 3, "every day skipped",
+          third)
     o = requests.Session()
     o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
     r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", timeout=120)
@@ -627,6 +639,64 @@ def pages_browser_check(owner_pw):
         _set_language(everyone, "en")
     _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"],
                              "deep": False}})
+
+
+UPD_AR = """
+import frappe
+frappe.init(site="frontend", sites_path=".")
+frappe.connect()
+try:
+    from frappe.translate import get_all_translations
+    frappe.clear_cache()
+    print("AR", get_all_translations("ar").get("Draft"))
+finally:
+    frappe.destroy()
+"""
+UPDATE_FROM = os.environ.get("LAB_UPDATE_FROM", "0d34db16745b638770f8e303a484ce074a5bbfbc")   # what the trial server runs (or 31a917c)
+
+
+def update_check(owner_pw):
+    """The server's update path on an already built copy (deploy/trial/trial_up.sh --deploy): the copy is first put back to the program the
+    trial server runs (paris_erp of UPDATE_FROM, no Arabic translation app), then updated to this commit. Data and logins must stay."""
+    c = "docker compose -f frappe_docker/pwd.yml"
+    o = requests.Session()
+    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+    _c, before = get_list(o, "Sales Invoice", ["name"], {"docstatus": 1})
+    old = "/tmp/lab_old_app"
+    subprocess.run(f"rm -rf {old} && mkdir -p {old} && (git cat-file -e {UPDATE_FROM} 2>/dev/null || git fetch -q --depth 1 origin {UPDATE_FROM}) && git archive {UPDATE_FROM} apps/paris_erp | tar -x -C {old}", shell=True, check=False, timeout=300)
+    p = subprocess.run(["bash", "scripts/app_runtime.sh", f"{old}/apps/paris_erp", "paris_erp"], capture_output=True, text=True, timeout=1800)
+    check("update_test_old_program_put_back", p.returncode == 0, f"paris_erp of {UPDATE_FROM[:7]}", p.stdout[-200:])
+    q = subprocess.run(f"{c} exec -T backend bench --site frontend uninstall-app arabic_translations --yes --no-backup --force", shell=True,
+                       capture_output=True, text=True, timeout=900)
+    for svc in ("backend", "frontend", "queue-short", "queue-long", "scheduler", "websocket"):
+        subprocess.run(f"{c} exec -T {svc} bash -c 'cd /home/frappe/frappe-bench && rm -rf apps/arabic_translations && "
+                       f"(./env/bin/pip uninstall -y -q arabic_translations || true) && sed -i \"/^arabic_translations$/d\" sites/apps.txt'",
+                       shell=True, capture_output=True, text=True, timeout=300)
+    subprocess.run(f"{c} restart backend frontend websocket queue-short queue-long scheduler", shell=True, capture_output=True, timeout=600)
+    apps = subprocess.run(f"{c} exec -T backend bench --site frontend list-apps", shell=True, capture_output=True, text=True, timeout=300).stdout
+    check("update_test_starts_without_the_translation_app", "arabic_translations" not in apps, "not installed", (q.returncode, apps.split()[:8]))
+    env = dict(os.environ, TRIAL_HOSTNAME="lab.invalid", TRIAL_UPDATE_ONLY="1", PARIS_OPEN_FLAG="/tmp/lab_update_open/open")
+    os.makedirs("/tmp/lab_update_open/fp", exist_ok=True)
+    u = subprocess.run(["bash", "deploy/trial/trial_up.sh", "--deploy"], capture_output=True, text=True, timeout=5400, env=env)
+    check("update_runs_to_the_end", u.returncode == 0 and "UPDATE DONE" in u.stdout, "UPDATE DONE", (u.returncode, u.stdout[-500:]))
+    apps = subprocess.run(f"{c} exec -T backend bench --site frontend list-apps", shell=True, capture_output=True, text=True, timeout=300).stdout
+    check("update_installs_the_translation_app", "arabic_translations" in apps, "installed", apps.split()[:10])
+    got = subprocess.run(f"{c} exec -T backend grep -c 'an empty value is no choice' apps/paris_erp/paris_erp/daily_report.py", shell=True,
+                         capture_output=True, text=True, timeout=120).stdout.strip()
+    check("update_puts_in_the_new_program", got == "1", "the new daily report code", got)
+    o = requests.Session()
+    r = o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+    check("update_keeps_the_owner_password", r.status_code == 200, 200, r.status_code)
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["cashier_br1"]["user"], "pwd": USERS["cashier_br1"]["password"]}, timeout=60)
+    check("update_keeps_the_cashier_password", r.status_code == 200, 200, r.status_code)
+    _c, after = get_list(o, "Sales Invoice", ["name"], {"docstatus": 1})
+    check("update_keeps_the_data", len(after or []) >= len(before or []) > 0, "no sale lost", (len(before or []), len(after or [])))
+    r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", timeout=120)
+    check("update_daily_report_opens_after", r.status_code == 200, 200, r.status_code)
+    subprocess.run(f"{c} exec -T backend bash -c 'cat > /tmp/paris_ar_upd.py'", shell=True, input=UPD_AR, text=True, timeout=120)
+    d = subprocess.run(f"{c} exec -T backend bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_ar_upd.py'", shell=True,
+                       capture_output=True, text=True, timeout=300).stdout
+    check("update_arabic_words_in_place", "AR مسودة" in d, "Draft = مسودة", d[-120:])
 
 
 def after_reset(inv):
