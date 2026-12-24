@@ -119,6 +119,28 @@ def test_every_target_exists():
             assert t == "/desk"
 
 
+def test_no_list_the_desk_cannot_open():
+    """Owner lab 24 Dec: a read-only doctype ("User Cannot Search") is not routed by the desk: /desk/<its slug> answered "Page missing" for the
+    owner and [ROLE_SCOPE] for staff. The registry lists none (menu.usable also hides one by its read_only flag)."""
+    ro = set()
+    for j in (APP / "paris_erp" / "doctype").glob("*/*.json"):
+        if j.stem == j.parent.name:
+            d = json.loads(j.read_text(encoding="utf-8"))
+            if d.get("read_only"):
+                ro.add(d["name"])
+    assert {"PARIS Anomaly", "PARIS Supplier Alert"} <= ro
+    assert not [e["key"] for e in M.ENTRIES if e["kind"] == "doctype" and e["target"] in ro]
+    assert 'frappe.db.get_value("DocType", e["target"], "read_only")' in (APP / "menu.py").read_text(encoding="utf-8")
+
+
+def test_reports_the_accountants_screen_breaks_are_the_owners_only():
+    """Owner lab 24 Dec: for the accountant, Profit and Loss / Balance Sheet / Accounts Payable open but their filters are refused by his
+    screen's scope (Accounting Dimension, Party Type). Not shown to him; the scope is unchanged (a permission change is the owner's)."""
+    for k in ("r_pl", "r_bs", "r_ap"):
+        assert M.BY_KEY[k]["menu"] == {M.OWNER}, k
+    assert M.ACCOUNTANT in M.BY_KEY["r_tb"]["menu"] and M.ACCOUNTANT in M.BY_KEY["r_gl"]["menu"]
+
+
 def test_urls_stay_inside_the_site():
     for e in M.ENTRIES:
         u = M.url_of(e)

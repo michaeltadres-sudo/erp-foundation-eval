@@ -49,6 +49,8 @@ def _www_usable(user, e):
 def usable(user, h, e):
     """True when the entry's target exists on this site and this person may already open it (the target's own checks, asked here)."""
     kind = e["kind"]
+    if kind == "doctype" and frappe.db.get_value("DocType", e["target"], "read_only"):
+        return False             # a read-only doctype has no list the desk can open by address ("User Cannot Search")
     if kind in ("page", "doctype", "report", "method"):
         return RS._usable(user, h, {"kind": kind, "target": e["target"], "action": e.get("action")})
     if kind == "www":

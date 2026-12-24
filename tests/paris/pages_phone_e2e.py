@@ -89,7 +89,8 @@ NAV = """(want) => {
             && r.x >= -1 && r.y >= -1 && r.x + r.width <= innerWidth + 1 && r.y + r.height <= innerHeight + 1}; };
   const back = n.querySelector('[data-pn="back"]');
   const bar = n.querySelector('.pn-bar');
-  const links = Array.from(document.querySelectorAll('a[href]')).map(a => a.getAttribute('href'));
+  const seen = (a) => a.getClientRects().length > 0 && getComputedStyle(a).visibility !== 'hidden';
+  const links = Array.from(document.querySelectorAll('a[href]')).filter(seen).map(a => a.getAttribute('href'));
   return {nav: true, back: vis(back), back_text: back ? back.textContent.trim() : '', bar: vis(bar), bar_links: bar ? bar.querySelectorAll('a[href]').length : 0,
           shown: want.filter(h => links.includes(h)), h: innerHeight};
 }"""
@@ -122,9 +123,22 @@ def nav_problems(page, who):
     return "; ".join(why)
 
 
-def back_problems(page, errors):
-    """«رجوع»: goes back on the same site (or to the person's home when there is no previous page), and that screen opens clean."""
+COVERED = """() => { const b = document.querySelector('#paris-nav [data-pn="back"]'); if (!b) return false;
+  const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  return !!(e && !e.closest('#paris-nav')); }"""
+
+
+def back_problems(page, errors, failed=()):
+    """«رجوع»: goes back on the same site (or to the person's home when there is no previous page), and that screen opens clean.
+    A screen whose own dialog is open over the bar (the cashier screen's shift dialog) is noted, not pressed through; a screen «رجوع» lands
+    on that already failed its own check above is not counted twice."""
     before = page.url
+    try:
+        if page.evaluate(COVERED):
+            print(f"INFO {SYS} {before.replace(BASE, '')[:80]}: a dialog of the screen is open over the bar; «رجوع» not pressed", flush=True)
+            return ""
+    except Exception:  # noqa: BLE001
+        pass
     try:
         page.evaluate("() => { window.__pn_mark = 1; }")
         errors.clear()
@@ -150,7 +164,17 @@ def back_problems(page, errors):
     except Exception:  # noqa: BLE001
         pass
     why = problems(page, errors, settle=6)
-    return f"after «رجوع» to {page.url.replace(BASE, '')[:60]}: {why}" if why else ""
+    dest = page.url.replace(BASE, "").split("#")[0]
+    if why and (dest in failed or dest.split("?")[0] in failed):
+        print(f"INFO {SYS} «رجوع» from {before.replace(BASE, '')[:60]} went to {dest[:60]}, which failed its own check above", flush=True)
+        return ""
+    return f"after «رجوع» to {dest[:60]}: {why}" if why else ""
+
+
+def has_menu(path):
+    """The screens that carry the bar: the desk and the program's own phone pages (not another app's website page)."""
+    p = path.split("?")[0]
+    return p == "/desk" or p.startswith(("/desk/", "/app/", "/paris-")) or p in ("/ask", "/ask-ai", "/stocktake")
 
 
 def links_of(page):
@@ -188,17 +212,21 @@ def main():
             todo = list(who.get("pages") or [])
             home = who.get("home")
             limit = int(who.get("limit") or 40)
+            failed = set()                  # screens that failed their own check (a «رجوع» landing there is not counted twice)
             if home:
                 why = visit(page, home, errors)
                 out(f"{key}_home_{home.strip('/').replace('/', '_')}", not why, why or "opens clean")
-                nw = nav_problems(page, who)
-                out(f"{key}_home_bar_and_back", not nw, nw or "bar and «رجوع» shown")
+                if why:
+                    failed.update({home, page.url.replace(BASE, "").split("#")[0], page.url.replace(BASE, "").split("#")[0].split("?")[0]})
+                nw = nav_problems(page, who) if not why else "skipped"
+                if not why:
+                    out(f"{key}_home_bar_and_back", not nw, nw or "bar and «رجوع» shown")
                 rtl = page.evaluate("() => (document.documentElement.getAttribute('dir') || getComputedStyle(document.body).direction)")
                 out(f"{key}_home_right_to_left", rtl == "rtl", str(rtl))
                 seen.add(home)
                 todo = links_of(page) + todo
                 if not nw and who.get("deep", True):
-                    bw = back_problems(page, errors)
+                    bw = back_problems(page, errors, failed)
                     out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             menu_links = set()
             for path in todo:
@@ -209,7 +237,10 @@ def main():
                 why = visit(page, path, errors, width=ours or path not in menu_links)
                 name = path.strip('/').replace('/', '_').replace('?', '_').replace('=', '_').replace('%20', '_')[:60]
                 out(f"{key}_screen_{name}", not why, why or "opens clean")
-                if why.startswith("did not load"):
+                if why:                       # a screen that failed its own check: the bar is not checked on it (reported once, above)
+                    failed.update({path, page.url.replace(BASE, "").split("#")[0], page.url.replace(BASE, "").split("#")[0].split("?")[0]})
+                    continue
+                if not has_menu(path):
                     continue
                 nw = nav_problems(page, who)
                 out(f"{key}_bar_and_back_{name}", not nw, nw or "bar and «رجوع» shown")
@@ -218,7 +249,7 @@ def main():
                     menu_links.update(new)
                     todo.extend(new)
                 if not nw and who.get("deep", True):
-                    bw = back_problems(page, errors)
+                    bw = back_problems(page, errors, failed)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
             ctx.close()

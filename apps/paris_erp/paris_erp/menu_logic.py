@@ -108,11 +108,15 @@ ENTRIES = [
     _e("audit", "settings", None, "doctype", "PARIS Audit Log", "سجل الحركات", "مين عمل إيه وإمتى", (O,)),
     _e("import", "settings", None, "doctype", "PARIS Import Run", "نقل البيانات من برنامج تاني", "", (O,)),
     _e("full_desk", "settings", None, "desk", "/desk", "النظام الكامل (ERPNext)", "كل شاشات البرنامج الأصلي", (O,)),
+    # ---- التقارير. Not listed (proven in the owner lab, 24 Dec): «الحركات الغريبة» (PARIS Anomaly) and «تغيّر أسعار الموردين» (PARIS Supplier
+    # Alert) are read-only doctypes, which the desk cannot open as a list by address (Page missing / [ROLE_SCOPE]); their figures stay on the
+    # owner home's alerts and in «اسأل باريس». ERPNext's Profit and Loss, Balance Sheet and Accounts Payable are the owner's only here: for the
+    # accountant they open but their filters are refused by his screen's scope (Accounting Dimension, Party Type), and widening that scope is a
+    # permission change for the owner to decide.
     # ---- التقارير: المبيعات والفريق
     _e("r_daily", "reports", "s", "page", "paris-daily-report", "التقرير اليومي", "باع كام كل فرع النهارده", (O, M)),
     _e("r_morning", "reports", "s", "page", "paris-morning-summary", "ملخص الصباح", "أرقام امبارح في رسالة واحدة", (O,)),
     _e("r_rank", "reports", "s", "page", "paris-branch-rank", "ترتيب الفروع", "مين الأول ومين الأخير الشهر ده", (O, M)),
-    _e("r_anom", "reports", "s", "doctype", "PARIS Anomaly", "الحركات الغريبة", "مرتجع كبير، إلغاءات كتير، خصم فوق الحد", (O, M, A)),
     _e("r_exc", "reports", "s", "doctype", "PARIS Exceptions Digest", "تقرير الاستثناءات اليومي", "", (O,)),
     _e("r_att", "reports", "s", "page", "paris-attendance", "كشف الحضور", "مين حضر ومين اتأخر ومين غاب", (O, M, A)),
     # المخزن
@@ -133,15 +137,14 @@ ENTRIES = [
     _e("r_rec", "reports", "m", "doctype", "PARIS Reconciliation", "مطابقة كشف عميل أو مورد", "", (O, A)),
     _e("r_close", "reports", "m", "page", "paris-month-close", "إقفال الشهر", "إيه اللي ناقص قبل ما تقفل الشهر", (O, M, A)),
     _e("r_ho", "reports", "m", "page", "paris-cash-handover", "فروق تسليم النقدية", "اتسلم كام ناقص أو زيادة", (O, M, A)),
-    _e("r_pl", "reports", "m", "report", "Profit and Loss Statement", "المكسب والخسارة", "كسبت ولا خسرت بعد كل المصاريف", (O, A)),
-    _e("r_bs", "reports", "m", "report", "Balance Sheet", "الميزانية", "عندك إيه وعليك إيه", (O, A)),
+    _e("r_pl", "reports", "m", "report", "Profit and Loss Statement", "المكسب والخسارة", "كسبت ولا خسرت بعد كل المصاريف", (O,)),
+    _e("r_bs", "reports", "m", "report", "Balance Sheet", "الميزانية", "عندك إيه وعليك إيه", (O,)),
     _e("r_tb", "reports", "m", "report", "Trial Balance", "ميزان المراجعة", "رصيد كل حساب", (O, A)),
     _e("r_gl", "reports", "m", "report", "General Ledger", "دفتر الأستاذ", "كل حركة على أي حساب", (O, A)),
     # الموردين
-    _e("r_price", "reports", "v", "doctype", "PARIS Supplier Alert", "تغيّر أسعار الموردين", "أنهي مورد غلّى سعره", (O, A)),
     _e("r_claim", "reports", "v", "report", "PARIS Supplier Claim", "مطالبات الموردين", "ليك كام عند المورد", (O, A)),
     _e("r_short", "reports", "v", "doctype", "PARIS Shortage Claim", "البضاعة الناقصة من المورد", "", (O,)),
-    _e("r_ap", "reports", "v", "report", "Accounts Payable", "مستحقات الموردين", "عليك كام لكل مورد", (O, A)),
+    _e("r_ap", "reports", "v", "report", "Accounts Payable", "مستحقات الموردين", "عليك كام لكل مورد", (O,)),
     # الزباين
     _e("r_camp", "reports", "c", "page", "paris-campaigns", "الحملات", "العرض وصل لكام زبون وكام اشترى", (O,)),
     _e("r_stm", "reports", "c", "doctype", "PARIS Statement Batch", "كشوف حساب عملاء الجملة", "", (O, A)),
