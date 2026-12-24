@@ -29,13 +29,13 @@ def _port():
 
 
 class World:
-    def __init__(self, open_age=0):
+    def __init__(self, open_age=0, second_line=None, owner_done=False):
         self.t = pathlib.Path(tempfile.mkdtemp())
         self.state = self.t / "lab_state"
         self.state.mkdir()
         self.flag = self.t / "first-password-open"
         self.tok = "Tok_" + os.urandom(12).hex()
-        self.flag.write_text(self.tok + "\n")
+        self.flag.write_text(self.tok + "\n" + (second_line + "\n" if second_line is not None else ""))
         self.path = "/first-password/" + self.tok
         if open_age:
             old = time.time() - open_age
@@ -45,9 +45,17 @@ class World:
         fake = self.t / "fake_set.sh"
         fake.write_text(f'#!/bin/bash\necho "$0 $*" >> {self.argv}\nIFS= read -r p; printf "%s" "$p" > {self.got}\necho "DONE: the owner password was changed (lab.owner)"\n')
         fake.chmod(0o755)
+        # 24 Dec: the one fake cashier's tool, separate from the owner's (each records what reached it)
+        self.cgot, self.cargv = self.t / "cashier_got_stdin", self.t / "cashier_argv"
+        cfake = self.t / "fake_cashier_set.sh"
+        cfake.write_text(f'#!/bin/bash\necho "$0 $*" >> {self.cargv}\nIFS= read -r p; printf "%s" "$p" > {self.cgot}\necho "DONE: the cashier password was changed"\n')
+        cfake.chmod(0o755)
+        if owner_done:
+            (self.state / "owner_password_set").write_text("")
         self.port = _port()
         env = dict(os.environ, FP_PORT=str(self.port), FP_STATE=str(self.state), FP_OPEN_FLAG=str(self.flag), FP_SET_CMD=f"/bin/bash {fake}",
-                   FP_INSECURE_COOKIE="1", FP_REPO=str(self.t), FP_DONE_MARK=str(self.state / "owner_password_set"))
+                   FP_INSECURE_COOKIE="1", FP_REPO=str(self.t), FP_DONE_MARK=str(self.state / "owner_password_set"),
+                   FP_CASHIER_SET_CMD=f"/bin/bash {cfake}", FP_CASHIER_DONE_MARK=str(self.state / "cashier_password_set"))
         self.log = open(self.t / "service.log", "w")
         self.p = subprocess.Popen(["python3", "-I", str(SVC)], env=env, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
@@ -199,3 +207,93 @@ def test_no_new_session_once_one_is_confirmed_and_a_double_tap_saves_once(w):
 def test_the_cookie_is_lax_so_a_tap_from_the_claude_app_keeps_it(w):
     code, a, na, r = w.new()
     assert "SameSite=Lax" in r.getheader("Set-Cookie")
+
+
+# ---------------------------------------------------------------- 24 Dec: the same page for ONE fake cashier (sudo paris-cashier-password-open)
+def _cashier_world(**kw):
+    return World(second_line="cashier", **kw)
+
+
+def test_cashier_page_names_the_one_fake_cashier_and_goes_to_the_cashier_tool_only():
+    w = _cashier_world(owner_done=True)              # the owner already set his own: the cashier page still opens, the owner's stays closed
+    try:
+        code, a, na, _r = w.new()
+        assert code == 200 and na and "الكاشير" in w.req("GET", a)[1]
+        assert "CONFIRMED" in w.confirm(na).stdout.split(":")[0]
+        text = w.req("GET", a)[1]
+        assert 'value="lab.cashier.br1@test.example"' in text and "lab.owner@test.example" not in text
+        code, text, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
+        assert code == 200 and "اتغيّر" in text
+        assert w.cgot.read_text() == PW and PW not in w.cargv.read_text()
+        assert not w.got.exists() and not w.argv.exists()                        # the owner's tool was never called
+        assert (w.state / "cashier_password_set").exists()
+        for _ in range(50):
+            if w.p.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert w.p.poll() is not None and not w.flag.exists()
+        log = w.stop()
+        assert PW not in log and na not in log
+    finally:
+        w.stop() if w.p.poll() is None else None
+        shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_cashier_page_needs_the_same_confirmation():
+    w = _cashier_world()
+    try:
+        code, a, na, _r = w.new()
+        assert 'name="p1"' not in w.req("GET", a)[1]
+        assert w.req("POST", a, {"csrf": "x", "p1": PW, "p2": PW})[0] == 403
+        code, b, nb, _r = w.new()
+        assert nb != na and 'name="p1"' not in w.req("GET", b)[1]
+        assert not w.cgot.exists()
+    finally:
+        w.stop()
+        shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_an_unknown_second_line_opens_nothing():
+    for line in ("Cashier", "cashier_br2", "owner", "lab.cashier.br2@test.example"):
+        w = World(second_line=line)
+        try:
+            for _ in range(30):
+                if w.p.poll() is not None:
+                    break
+                time.sleep(0.1)
+            assert w.p.poll() is not None, line                                     # not open: the service does not even listen
+        finally:
+            w.stop()
+            shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_the_owner_page_still_uses_the_owner_tool():
+    w = World()
+    try:
+        code, a, na, _r = w.new()
+        w.confirm(na)
+        text = w.req("GET", a)[1]
+        assert 'value="lab.owner@test.example"' in text and "lab.cashier" not in text
+        w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
+        assert w.got.read_text() == PW and not w.cgot.exists() and not (w.state / "cashier_password_set").exists()
+    finally:
+        w.stop()
+        shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_cashier_open_command_and_sudo_rule():
+    s = (ROOT / "deploy/trial/first_password/fp_open.sh").read_text()
+    assert "--cashier) WHO=cashier" in s and "'%s\\ncashier\\n'" in s and 'rm -f "$FP/cashier-password-set"' in s
+    setup = (ROOT / "deploy/trial/server_setup.sh").read_text()
+    assert "fp_open.sh --cashier" in setup and "paris-cashier-password-open" in setup
+    # the page's user may run exactly the two password tools as ubuntu, nothing else
+    rules = re.findall(r"'(paris-fp [^']*)'", setup)
+    assert rules == ["paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh",
+                     "paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_cashier_password.sh"], rules
+
+
+def test_the_cashier_tool_names_one_fixed_user_with_the_cashier_role_only():
+    s = (ROOT / "deploy/trial/set_cashier_password.sh").read_text()
+    assert s.count('CASHIER = "lab.cashier.br1@test.example"') == 1 and '"$1"' not in s and "${1" not in s
+    assert 'roles != {"PARIS Cashier"}' in s and "same_user(CASHIER, owner)" in s and "u.enabled" in s
+    assert "IFS= read -r PW" in s and "echo \"$PW\"" not in s

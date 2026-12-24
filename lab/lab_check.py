@@ -8,6 +8,8 @@
 Prints CHECK owner_lab <name>=PASS|FAIL lines and exits 1 when any check fails. Fake data only."""
 import json
 import os
+import re
+import subprocess
 import sys
 import uuid
 
@@ -299,6 +301,10 @@ def live_sale():
         if svc.poll() is None:
             svc.terminate()
     pw2 = pw2_next
+    # TRIAL-HOST (24 Dec): the same page for ONE fake cashier (lab.cashier.br1, BR1), so the owner can try a sale; the real cashier tool
+    cashier_page_check(pw2)
+    # TRIAL-HOST (24 Dec): the clearer Arabic translation (apps/arabic_translations, overlay only) and the whole desk in Arabic, right to left
+    arabic_check(pw2)
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
     rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
     man = rm.json() if rm.ok else {}
@@ -325,6 +331,161 @@ def live_sale():
     _c, after = get_list(o, "PARIS Price Change", ["name", "old_rate", "new_rate"], {"item_price": ip[0]["name"]})
     check("owner_price_change_is_logged", r.status_code == 200 and len(after or []) == len(before or []) + 1, "200 and one PARIS Price Change row",
           (r.status_code, ' '.join(r.text.split())[:160] if r.status_code != 200 else "", after))
+
+
+def _fp_service(second_line):
+    import socket as _socket
+    import tempfile as _tempfile
+    import time as _time
+    fpd = _tempfile.mkdtemp()
+    os.makedirs(f"{fpd}/state")
+    tok = uuid.uuid4().hex + "Cb"
+    open(f"{fpd}/open", "w").write(tok + "\n" + (second_line + "\n" if second_line else ""))
+    _s = _socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
+    env = dict(os.environ, FP_PORT=str(port), FP_STATE=f"{fpd}/state", FP_OPEN_FLAG=f"{fpd}/open", FP_INSECURE_COOKIE="1",
+               FP_SET_CMD="/bin/false", FP_DONE_MARK=f"{fpd}/state/password-set",       # the owner's tool must not be reached from the cashier page
+               FP_CASHIER_SET_CMD="/bin/bash " + os.path.abspath("deploy/trial/set_cashier_password.sh"), FP_CASHIER_DONE_MARK=f"{fpd}/state/cashier-set")
+    svc = subprocess.Popen(["python3", "-I", "deploy/trial/first_password/service.py"], env=env, stdout=open(f"{fpd}/svc.log", "w"), stderr=subprocess.STDOUT)
+    for _i in range(50):
+        try:
+            _socket.create_connection(("127.0.0.1", port), 0.2).close()
+            break
+        except OSError:
+            _time.sleep(0.1)
+    return fpd, tok, port, svc
+
+
+def cashier_page_check(owner_pw):
+    import re as _re
+    import time as _time
+    import urllib.parse as _up
+    cu = USERS["cashier_br1"]
+    pwc = "Cash-" + uuid.uuid4().hex[:14] + "-Br1!"
+    fpd, tok, port, svc = _fp_service("cashier")
+    base = f"http://127.0.0.1:{port}/first-password/{tok}"
+    try:
+        fs = requests.Session()
+        r = fs.get(base, timeout=30)
+        m = _re.search(r'class="num">(\d{3}) (\d{3})<', r.text)
+        number = (m.group(1) + m.group(2)) if m else ""
+        check("cashier_page_shows_a_number", r.status_code == 200 and bool(number) and "الكاشير" in r.text, "200, a number, the cashier title", r.status_code)
+        cp = subprocess.run(["bash", "deploy/trial/first_password/fp_confirm.sh", number], env=dict(os.environ, FP_STATE=f"{fpd}/state"),
+                            capture_output=True, text=True, timeout=60)
+        check("cashier_page_confirm_names_the_number", cp.returncode == 0 and cp.stdout.startswith("CONFIRMED"), "CONFIRMED", cp.stdout[-120:])
+        r = fs.get(base, timeout=30)
+        check("cashier_page_form_names_the_fake_cashier_only", f'value="{cu["user"]}"' in r.text and USERS["owner"]["user"] not in r.text,
+              "the cashier's user name, not the owner's", "")
+        csrf = (_re.search(r'name="csrf" value="([^"]+)"', r.text) or [None, ""])[1]
+        r = fs.post(base, data=_up.urlencode({"csrf": csrf, "p1": pwc, "p2": pwc}), headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=240)
+        check("cashier_page_saved", r.status_code == 200 and "اتغيّر" in r.text, "200 and done", r.status_code)
+        r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": pwc}, timeout=60)
+        check("cashier_logs_in_with_the_password_from_the_page", r.status_code == 200, 200, r.status_code)
+        r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+        check("the_cashier_password_before_the_page_no_longer_works", r.status_code == 401, 401, r.status_code)
+        r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+        check("cashier_page_leaves_the_owner_password_as_it_was", r.status_code == 200, 200, r.status_code)
+        o = requests.Session()
+        o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+        code, roles = get_list(o, "Has Role", ["role"], {"parent": cu["user"], "parenttype": "User"})
+        check("cashier_page_adds_no_role", code == 200 and sorted(x["role"] for x in roles or []) == ["PARIS Cashier"], "PARIS Cashier only",
+              (code, roles))
+        _time.sleep(2)
+        check("cashier_page_closed_after_one_use", svc.poll() is not None and not os.path.exists(f"{fpd}/open"), "stopped and closed", svc.poll())
+        logs = open(f"{fpd}/svc.log").read() + subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1", shell=True,
+                                                                capture_output=True, text=True, timeout=300).stdout
+        check("cashier_password_in_no_log", pwc not in logs and number not in open(f"{fpd}/svc.log").read(), "not in the logs", len(logs))
+    finally:
+        if svc.poll() is None:
+            svc.terminate()
+        # the lab's own cashier password back, so the later steps (live sale, reset) sign in as before; through the same tool, on stdin
+        p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=cu["password"] + "\n", capture_output=True, text=True, timeout=300)
+        check("cashier_tool_sets_the_lab_password_back", p.returncode == 0 and p.stdout.startswith("DONE"), "DONE", (p.returncode, p.stdout[-120:]))
+    r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+    check("cashier_logs_in_with_the_lab_password_again", r.status_code == 200, 200, r.status_code)
+    p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input="short\n", capture_output=True, text=True, timeout=120)
+    check("cashier_tool_refuses_under_12", p.returncode == 2 and "REFUSED" in p.stdout, "REFUSED", (p.returncode, p.stdout[-120:]))
+    fpd2, tok2, port2, svc2 = _fp_service("cashier_br2")
+    try:
+        _r = requests.get(f"http://127.0.0.1:{port2}/first-password/{tok2}", timeout=10) if svc2.poll() is None else None
+    except requests.RequestException:
+        _r = None
+    check("an_unknown_name_in_the_open_file_opens_nothing", _r is None or _r.status_code == 404, "closed", getattr(_r, "status_code", "no service"))
+    if svc2.poll() is None:
+        svc2.terminate()
+
+
+AR_SCRIPT = r"""
+import json, re, hashlib, os
+import frappe
+frappe.init(site="frontend", sites_path=".")
+frappe.connect()
+try:
+    from frappe.translate import get_all_translations
+    AR = re.compile(r"[\u0600-\u06FF]")
+    frappe.clear_cache()
+    tr = get_all_translations("ar")
+    apps = frappe.get_installed_apps()
+    out = {"apps": apps, "size": len(tr), "draft": tr.get("Draft", ""), "item": tr.get("Item", ""), "submit": tr.get("Submit", ""),
+           "si": tr.get("Sales Invoice", ""), "mode": frappe.conf.get("arabic_translations_mode")}
+    words = ["Sales Invoice", "Stock Entry", "Customer", "Warehouse", "Payment Entry", "POS Profile", "Item Price", "Cancel", "Save", "Report"]
+    out["missing"] = [w for w in words if not AR.search(tr.get(w, ""))]
+    frappe.local.lang = "ar"
+    out["paris_code"] = frappe._("[COMPANY_FIGURES] {0}: the company-wide figures are for the designated owner account only.")
+    h = {}
+    for app in ("frappe", "erpnext"):
+        f = frappe.get_app_path(app, "locale", "ar.po")
+        h[app] = hashlib.sha256(open(f, "rb").read()).hexdigest() if os.path.exists(f) else None
+    out["core_po"] = h
+    print("ARJSON " + json.dumps(out, ensure_ascii=False))
+finally:
+    frappe.destroy()
+"""
+
+
+def arabic_check(owner_pw):
+    c = "docker compose -f frappe_docker/pwd.yml exec -T backend"
+    subprocess.run(f"{c} bash -c 'cat > /tmp/paris_ar_check.py'", shell=True, input=AR_SCRIPT, text=True, timeout=120)
+    p = subprocess.run(f"{c} bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_ar_check.py; rm -f /tmp/paris_ar_check.py'",
+                       shell=True, capture_output=True, text=True, timeout=300)
+    line = [ln for ln in p.stdout.splitlines() if ln.startswith("ARJSON ")]
+    d = json.loads(line[-1][7:]) if line else {}
+    apps = d.get("apps") or []
+    check("arabic_translation_installed_after_erpnext_and_paris",
+          "arabic_translations" in apps and apps.index("arabic_translations") > max(apps.index("erpnext"), apps.index("paris_erp")), "after both", apps)
+    check("arabic_translation_overlay_mode_only", d.get("mode") in (None, "overlay"), "overlay", d.get("mode"))
+    check("arabic_clearer_words", d.get("draft") == "مسودة" and d.get("item") == "صنف" and not d.get("missing"),
+          "Draft=مسودة, Item=صنف, common words in Arabic", {k: d.get(k) for k in ("draft", "item", "submit", "si", "missing")})
+    check("arabic_catalog_size", (d.get("size") or 0) > 25000, ">25000", d.get("size"))
+    check("arabic_paris_refusal_code_stays", str(d.get("paris_code", "")).startswith("[COMPANY_FIGURES]"), "[COMPANY_FIGURES] first", d.get("paris_code", "")[:80])
+    core = d.get("core_po") or {}
+    # the same files in a new container made from the stock image (overlay mode never writes into Frappe or ERPNext)
+    q = subprocess.run("docker compose -f frappe_docker/pwd.yml run --rm --no-deps -T --entrypoint sha256sum backend "
+                       "apps/frappe/frappe/locale/ar.po apps/erpnext/erpnext/locale/ar.po", shell=True, capture_output=True, text=True, timeout=300)
+    stock = {ln.split()[1].split("/")[1]: ln.split()[0] for ln in q.stdout.splitlines() if len(ln.split()) == 2 and ln.split()[1].startswith("apps/")}
+    check("arabic_core_translation_files_untouched", bool(stock) and core.get("frappe") == stock.get("frappe") and core.get("erpnext") == stock.get("erpnext"),
+          "the same as in the stock image", (core, stock, q.stderr[-160:]))
+    # the whole desk in Arabic and right to left, for a user whose language is Arabic: the owner's language set from the server console
+    # (as on the trial copy, 24 Dec; in the program a change of a User record is an access change that needs his code), put back after
+    def lang(v):
+        return subprocess.run(f"{c} bench --site frontend execute frappe.client.set_value --args " + repr(json.dumps(["User", USERS["owner"]["user"], "language", v])),
+                              shell=True, capture_output=True, text=True, timeout=300)
+    q = lang("ar")
+    check("owner_language_set_to_arabic_from_the_console", q.returncode == 0, "exit 0", (q.returncode, q.stderr[-200:]))
+    try:
+        o = requests.Session()                 # a new sign-in, so the desk's start data is made in the new language
+        o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+        r = o.get(f"{URL}/desk", timeout=120)
+        tag = (re.search(r"<html[^>]*>", r.text) or [""])[0] if r.ok else ""
+        check("desk_opens_in_arabic_right_to_left", r.status_code == 200 and 'lang="ar"' in tag and "dir=rtl" in tag.replace('"', ""), 'lang="ar" dir=rtl',
+              (r.status_code, tag[:160]))
+        check("desk_sends_the_clearer_arabic_words", '"Draft":"مسودة"' in r.text and '"Item":"صنف"' in r.text, "Draft=مسودة, Item=صنف in the desk's start data",
+              (r.status_code, len(r.text)))
+        r = o.get(f"{URL}/desk/paris-pos", timeout=120)
+        check("paris_cashier_page_opens_for_an_arabic_user", r.status_code == 200, 200, r.status_code)
+        r = o.get(f"{URL}/paris-home", timeout=120)
+        check("paris_home_opens_for_an_arabic_user", r.status_code == 200 and 'dir="rtl"' in r.text, "200 rtl", r.status_code)
+    finally:
+        lang("en")
 
 
 def after_reset(inv):
