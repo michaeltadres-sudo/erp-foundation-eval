@@ -398,3 +398,144 @@ def test_the_node_export_never_stops_the_script_in_a_browser():
     out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     assert out.stdout == "true", out.stdout                          # with a window (a page), a global `module` did not end the script
+
+
+# ------------------------------------------------------------------------------------------------- review of 862faf9 (MENU_STAFF_24dec.md)
+import sys  # noqa: E402
+import types  # noqa: E402
+
+
+def _stub_frappe(monkeypatch, tables, user="cashier@lab.test"):
+    """A stand-in for frappe, enough to run role_screens._hide_rules and the PARIS Permission Rule's hooks without a site. Its get_all applies
+    filters / or_filters as Frappe does (a permission-free read: every row of the table that matches)."""
+    calls = {"hdel": [], "get_all": []}
+    fake = types.ModuleType("frappe")
+    fake._ = lambda s, *a, **k: s
+    fake.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False, in_uninstall=False, in_test=True)
+    fake.local = types.SimpleNamespace()
+    fake.session = types.SimpleNamespace(user=user)
+    fake.PermissionError = type("PermissionError", (Exception,), {})
+    fake.ValidationError = type("ValidationError", (Exception,), {})
+
+    def match(row, cond):
+        if isinstance(cond, dict):
+            return all(row.get(k) == v for k, v in cond.items())
+        field, op, value = (cond[0], "=", cond[1]) if len(cond) == 2 else cond[-3:]
+        assert op == "=", op
+        return row.get(field) == value
+
+    def get_all(doctype, filters=None, or_filters=None, pluck=None, fields=None, **kw):
+        calls["get_all"].append((doctype, filters, or_filters))
+        rows = [r for r in tables.get(doctype, []) if match(r, filters or {})]
+        if or_filters:
+            ors = list(or_filters.items()) if isinstance(or_filters, dict) else or_filters
+            rows = [r for r in rows if any(match(r, ({c[0]: c[1]} if isinstance(c, tuple) else c)) for c in ors)]
+        return [r[pluck] for r in rows] if pluck else rows
+
+    fake.get_all = get_all
+    fake.whitelist = lambda *a, **k: (a[0] if a and callable(a[0]) and not k else (lambda f: f))
+    fake.read_only = lambda *a, **k: (lambda f: f)
+    fake.only_for = lambda *a, **k: None
+    fake.cache = types.SimpleNamespace(hdel=lambda key, field: calls["hdel"].append((key, field)))
+    fake.log_error = lambda *a, **k: None
+    fake.get_traceback = lambda: ""
+    fake.throw = lambda msg, exc=None, **k: (_ for _ in ()).throw((exc or Exception)(msg))
+    model = types.ModuleType("frappe.model")
+    document = types.ModuleType("frappe.model.document")
+    document.Document = type("Document", (), {})
+    utils = types.ModuleType("frappe.utils")
+    utils.now_datetime = lambda: "2026-12-24 12:00:00"
+    utils.getdate = lambda x: x
+    wz = types.ModuleType("werkzeug")
+    wzw = types.ModuleType("werkzeug.wrappers")
+    wzw.Response = object
+    pkg = types.ModuleType("paris_erp")
+    pkg.__path__ = [str(APP)]
+    for name, mod in (("frappe", fake), ("frappe.model", model), ("frappe.model.document", document), ("frappe.utils", utils),
+                      ("werkzeug", wz), ("werkzeug.wrappers", wzw), ("paris_erp", pkg)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    for name in ("paris_erp.role_screens_logic", "paris_erp.role_screens"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    return fake, calls
+
+
+def _load_as(monkeypatch, name, path):
+    spec = importlib.util.spec_from_file_location(name, APP / path)
+    m = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, m)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_another_persons_private_workspace_never_reaches_a_simple_screens_boot(monkeypatch):
+    """Review M1: Frappe 16.60.2 names a private workspace "{title}-{for_user}" (the owner's login email in it); the boot of a simple screen
+    lists only the workspaces the person could be shown (the public ones and his own), never another person's private one."""
+    tables = {"Page": [], "Workspace": [
+        {"name": "Stock", "public": 1, "for_user": None},
+        {"name": "Accounting", "public": 1, "for_user": None},
+        {"name": "My Workspace-owner@lab.test", "public": 0, "for_user": "owner@lab.test"},
+        {"name": "Notes-manager@lab.test", "public": 0, "for_user": "manager@lab.test"},
+        {"name": "Mine-cashier@lab.test", "public": 0, "for_user": "cashier@lab.test"}]}
+    _stub_frappe(monkeypatch, tables)
+    rs = _load_as(monkeypatch, "paris_erp.role_screens", "role_screens.py")
+    rules = rs._hide_rules({"user": {"can_read": []}}, "cashier@lab.test", (L.CASHIER,), False)
+    spaces = rules["workspaces"]
+    assert not [w for w in spaces if "owner@" in w or "manager@" in w], spaces       # no other person's login reaches his browser
+    assert "stock" in spaces and "accounting" in spaces                              # the public ones are still hidden from him
+    assert "mine-cashier@lab.test" in spaces                                         # and his own private one too (as before)
+    src = _fn("role_screens.py", "_hide_rules")
+    assert '"public"' in src and '"for_user"' in src
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_a_document_named_like_a_page_keeps_its_link():
+    """Review L3: a page is matched only where the desk puts one: the first segment (/desk/<page>) or the one after a shell
+    (/desk/<shell>/<page>); a shell is a first segment that is not a list the person reads. A document named like a page keeps its link."""
+    closed = [p for p in ALL_PAGES if not L.page_allowed((L.MANAGER,), p)]
+    rules = dict(L.hide_rules((L.MANAGER,), closed, ["Accounting"], {"paris-attendance", "sales-invoice"}),
+                 lists=["paris-attendance", "sales-invoice", "item"])
+    for h in ("/desk/sales-invoice/profile", "/desk/sales-invoice/backups", "/desk/item/activity", "/desk/paris-erp/item/profile",
+              "/desk/sales-invoice/SINV-1/profile"):
+        assert _closed(h, rules) is False, h
+    for h in ("/desk/profile", "/desk/backups", "/desk/paris-erp/paris-damaged", "/desk/accounts/dashboard-view/Accounts", "/app/selling/backups",
+              "/desk/search"):
+        assert _closed(h, rules) is True, h
+    js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
+    assert "can_read" in js and "lists" in js                     # the sweep gives the rule the person's own lists (the boot's can_read)
+
+
+def test_a_rule_change_forgets_the_persons_cached_boot(monkeypatch):
+    """Review L4: Frappe caches each person's boot ("bootinfo"); the desk's hidden links are computed in it. When the owner saves or removes a
+    PARIS Permission Rule, that person's cached boot is dropped, so his next page load is drawn from the rule as it now is."""
+    fake, calls = _stub_frappe(monkeypatch, {}, user="owner@lab.test")
+    logged = []
+    audit = types.ModuleType("paris_erp.audit_log")
+    audit.log = lambda *a, **k: logged.append(a)
+    audit.defer = lambda *a, **k: None
+    owner = types.ModuleType("paris_erp.owner")
+    owner.is_owner = lambda u: u == "owner@lab.test"
+    owner.same_user = lambda a, b: a == b
+    pr = types.ModuleType("paris_erp.permission_rules")
+    pr.works_in_branch = lambda u, b: True
+    for name, mod in (("paris_erp.audit_log", audit), ("paris_erp.owner", owner), ("paris_erp.permission_rules", pr)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    mod = _load_as(monkeypatch, "paris_erp.paris_erp.doctype.paris_permission_rule.paris_permission_rule",
+                   "paris_erp/doctype/paris_permission_rule/paris_permission_rule.py")
+    doc = mod.PARISPermissionRule()
+    doc.doctype, doc.name, doc.user, doc.action, doc.branch, doc.decision = "PARIS Permission Rule", "PPR-1", "manager@lab.test", "APR-VIEW", None, "Block"
+    doc.reason, doc.valid_until = "the owner's choice", None
+    doc.get_doc_before_save = lambda: None
+    doc.on_update()
+    assert ("bootinfo", "manager@lab.test") in calls["hdel"]
+    calls["hdel"].clear()
+    doc.on_trash()
+    assert ("bootinfo", "manager@lab.test") in calls["hdel"]
+    assert logged                                                  # the audit rows are still written
+
+
+def test_the_owners_list_cites_the_runtime_proof_of_the_refusals():
+    """Review L6: "a hidden page typed by hand is refused exactly as before" is proven by the unchanged runtime attacks (f36_runtime_attacks.py,
+    paris-features run 51648333282), not by the static scope check."""
+    doc = (ROOT / "docs/reviews/STAFF_SCREENS_24dec.md").read_text(encoding="utf-8")
+    para = doc.split("\n\n")[2]
+    assert "f36_runtime_attacks.py" in para and "51648333282" in para, para

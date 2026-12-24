@@ -418,3 +418,93 @@ def test_back_goes_back_on_the_same_site_else_home():
     assert _back(**dict(base, deskDepth=3), referrer="") == "back"                         # inside the desk: its own history
     assert _back(**dict(base, home="javascript:alert(1)"), referrer="") == "/desk"         # a home that is not a path of this site
     assert _back(**dict(base, home="//evil.test/"), referrer="") == "/desk"
+
+
+# ------------------------------------------------------------------------------------------------- review of 862faf9 (MENU_STAFF_24dec.md)
+def _nav(expr):
+    js = (APP / "public/js/paris_nav.js").as_posix()
+    prog = f"const N=require({json.dumps(js)});process.stdout.write(JSON.stringify({expr}));"
+    return json.loads(subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30, check=True).stdout)
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_bars_node_export_never_stops_the_script_in_a_browser():
+    """Review L1: as paris_role_screens.js (862faf9), a page that defines a global `module` must not end the bar's script."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert 'typeof window === "undefined" && typeof module === "object"' in js
+    prog = ("global.window={};global.document={body:null,addEventListener:function(){global.__ran=true;}};global.module={exports:{}};"
+            f"require({json.dumps((APP / 'public/js/paris_nav.js').as_posix())});process.stdout.write(String(!!global.__ran));")
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout == "true", out.stdout             # with a window (a page) the script went on to wait for the page
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_one_same_site_rule_for_every_link_of_the_bar():
+    """Review L2: a path that starts with /\\ is read by browsers as //host (another site). The bar's links and its home share one rule."""
+    for good in ("/desk", "/paris-home", "/desk/paris-pos?x=1", "/paris-menu?door=stock"):
+        assert _nav(f"N.safe({json.dumps(good)})") is True, good
+    for bad in ("//evil.test/", "/\\evil.test", "\\\\evil.test", "https://evil.test/", "javascript:alert(1)", "", "desk", None, 7):
+        assert _nav(f"N.safe({json.dumps(bad)})") is False, bad
+    assert _nav('N.safeHome("/\\\\evil.test")') == "/desk"
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    draw = js[js.index("function draw()"):js.index("function load()")]
+    assert "safe(b.u)" in draw and 'charAt(1) !== "/"' not in draw
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_desks_depth_counts_screens_not_repeats():
+    """Review L5: the desk records a route more than once (a re-route, a page that sets its own address); «رجوع» counts distinct screens, and
+    the desk's own start (/desk, Workspaces) is no screen to go back to (a simple screen's /desk is his home)."""
+    assert _nav('N.deskDepth([["paris-home"],["paris-home"]])') == 1
+    assert _nav('N.deskDepth([[""],["paris-home"]])') == 1
+    assert _nav('N.deskDepth([["Workspaces"],["paris-home"]])') == 1
+    assert _nav('N.deskDepth([["paris-home"],["List","Item"],["paris-home"]])') == 2
+    assert _nav("N.deskDepth(null)") == 0 and _nav("N.deskDepth([])") == 0
+
+
+def test_the_dock_sits_above_frappes_own_phone_tab_bar():
+    """Review M2: on a phone Frappe 16.60.2 draws its tab bar (Home, Search, Notifications, Profile; frappe-mobile-nav.desk-mobile-nav, fixed at
+    bottom 0, z-index 1010) while body has .has-mobile-nav, below 768px (mobile_nav.scss, --desk-mobile-nav-height). For every person whose
+    desk keeps those tabs (the owner, a System Manager, a full desk, a person with no screen) the PARIS dock sits just above it, so Search,
+    Notifications and Profile (the desk's sign-out) stay reachable. A simple screen's tabs are switched off or swept (paris_role_screens.js)."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{bottom:var(--desk-mobile-nav-height,57px)}}" in js
+    assert "getBoundingClientRect" in js                    # --pn-dock is what the dock covers from the bottom (the cashier screen's room)
+    rs = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
+    assert 'classList.add("paris-simple")' in rs
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_sign_out_is_on_every_screen_and_uses_frappes_own_sign_out():
+    """Review M3: «خروج» in the bar of every screen (a till or a shared phone: the next person must not work in this one's session). It uses
+    Frappe's own sign-out and opens nothing: on the desk frappe.app.logout() (asks first), elsewhere POST /api/method/logout with the
+    session's CSRF token, then the sign-in page."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "خروج" in js and 'setAttribute("data-pn", "out")' in js
+    assert "frappe.app.logout()" in js
+    assert '"/api/method/logout"' in js and 'method: "POST"' in js and '"X-Frappe-CSRF-Token"' in js
+    assert 'location.assign("/login")' in js
+    build = js[js.index("function build()"):js.index("function active(")]
+    assert build.count("outButton(") == 2                  # the desk's dock and the phone pages' top strip
+    assert _nav('N.signOutWay({desk: true, app: true, token: ""})') == "desk"
+    assert _nav('N.signOutWay({desk: true, app: false, token: "abc"})') == "post"
+    assert _nav('N.signOutWay({desk: false, app: false, token: "abc"})') == "post"
+    m = (APP / "menu.py").read_text(encoding="utf-8")
+    wn = m[m.index("def with_nav("):m.index("class NavScriptPage")]
+    assert "get_csrf_token" in wn and 'id="pn-csrf"' in wn        # the phone pages carry the session's token for the sign-out
+    assert "pn-csrf" in js and "csrf-token" in js                # the page's own token first (ask-ai, stocktake), else the bar's
+
+
+def test_the_phone_check_proves_profile_sign_out_and_where_back_lands():
+    """Review M2, M3, L5: the phone browser check (pages_phone_e2e.py): Frappe's Profile tab is reachable (not covered) for the owner and the
+    person with no screen; «خروج» is visible and ends the session (every person); «رجوع» lands on the previous same-site screen, or on the
+    person's home when there is none; the cashier and the branch manager open the cashier screen itself (its dialog over the bar is noted)."""
+    e2e = (ROOT / "tests/paris/pages_phone_e2e.py").read_text(encoding="utf-8")
+    assert "_desk_profile_reachable" in e2e and "/desk/profile" in e2e and "elementFromPoint" in e2e
+    assert "_signs_out" in e2e and 'data-pn="out"' in e2e and "frappe.auth.get_logged_user" in e2e
+    assert "def back_problems(page, errors, failed=(), prev=None)" in e2e and "expected" in e2e
+    lab = (ROOT / "lab/lab_check.py").read_text(encoding="utf-8")
+    exp = ast.literal_eval(re.search(r"MENU_EXPECT = (\{.*?\n\})\n", lab, re.S).group(1))
+    assert "/desk/paris-pos" in exp["cashier_br1"]["pages"] and "/desk/paris-pos" in exp["manager_br1"]["pages"]
+    assert exp["owner"].get("profile") is True and exp["stock"].get("profile") is True
