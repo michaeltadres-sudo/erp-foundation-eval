@@ -20,13 +20,13 @@
    "branch": "paris-integ-upg",
    "base": "paris-integ",
    "model": "claude-duet",
-   "status": "duet",
+   "status": "done",
    "attempts": 0,
    "cost_usd": 0,
    "phase": 1,
    "ci": [],
    "task": "Michael 18 Dec: use the latest ERPNext before real work. Move the test stack from ERPNext v16.60.0 / Frappe v16.60.2 to the latest v16 tags (as of 18 Dec: ERPNext v16.64.0, Frappe v16.67.0; re-check tags with git ls-remote first) on a sub-branch of paris-integ: every workflow/image/pin, then run paris-features, paris-erp, paris-pos-api and the full regression. The FDEL-FIX pinned File.on_trash check must tell whether Frappe changed it: if it did, re-verify the fix and update the pin with proof. List every failure caused by the upgrade, fix in paris_erp only (no core edits, D-072), and write docs/reviews/UPG_v16_64.md (what changed upstream that touches PARIS: permissions, POS, File, scheduler, mobile UI). Do not merge; Claude reviews.",
-   "note": "D-141 (23 Dec): priority 2 of 5; no step waits for Fable"
+   "note": "D-141 (23 Dec): priority 2 of 5; no step waits for Fable | 24 Dec: DONE on paris-integ-upg (not merged, his word): ERPNext 16.64.0 / Frappe 16.68.0; what the new version adds is classified and guarded (docs/reviews/UPG_v16_64.md: new cost methods and fields, Custom Icon / Flow Provider / Flow Model owner only, print and Jinja routes, MCP settings, bulk role jobs; two independent reviews). CI: audit 51494105318 = base set; features 51444749428, erp 51444753546, pos-api 51444757306, pos-ui 51444761155 green."
   },
   {
    "base": "paris-integ",
