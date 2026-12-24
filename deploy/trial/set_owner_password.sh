@@ -6,10 +6,12 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8          # a password's length in characters, as the program counts it
 cd "$(dirname "$0")/../.."
-# review of 987859e (Low): the page's user (paris-fp, through its sudo rule) may set the owner's password only while it was never set through the page
-FPD=${FP_DIR:-/var/lib/paris-trial/fp}          # (another folder only for the tests; sudo does not pass it on)
-if [ "${SUDO_USER:-}" = paris-fp ] && [ -e "$FPD/password-set" ]; then echo "REFUSED: the owner's password was already set through the page"; exit 2; fi
+# review of 987859e (Low) and of f2c11d2 (M1): the page's user (paris-fp, through its sudo rule) may set the owner's password only while root's turn
+# names an open owner page (younger than 24 hours, not used yet) and the password was never set through the page; see deploy/trial/fp_guard.sh
+. deploy/trial/fp_guard.sh || { echo "FAILED: the tool's guard (deploy/trial/fp_guard.sh) is missing"; exit 1; }
+fp_guard owner
 IFS= read -r PW || true
+[[ "$PW" != *[[:cntrl:]]* ]] || { unset PW; echo "REFUSED: the password has a character it may not have"; exit 2; }
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }
 C="docker compose -f frappe_docker/pwd.yml exec -T backend"
@@ -45,6 +47,6 @@ PY
 out=$(printf '%s\n' "$PW" | $C bash -c "cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_set_owner_pw_$$.py; rc=\$?; rm -f /tmp/paris_set_owner_pw_$$.py; exit \$rc" 2>&1 | grep -E '^(OK|FAILED)' | tail -1)
 unset PW
 case "$out" in
-  OK*) echo "DONE: the owner password was changed (${out#OK }). / اتغيّر الباسورد."; exit 0;;
+  OK*) fp_mark_used owner; echo "DONE: the owner password was changed (${out#OK }). / اتغيّر الباسورد."; exit 0;;
   *) echo "FAILED: the password was not changed (${out:-no answer from the program}). / الباسورد ما اتغيرش."; exit 1;;
 esac

@@ -6,6 +6,7 @@
   live_sale    the BR1 cashier opens a shift and sells one piece through the PARIS cashier API (the real screen's path); prints LAB_LIVE_SALE <invoice>
   after_reset  the live sale is gone and the users still log in
 Prints CHECK owner_lab <name>=PASS|FAIL lines and exits 1 when any check fails. Fake data only."""
+import datetime
 import json
 import os
 import re
@@ -383,6 +384,22 @@ def cashier_tool_guard_check(cu):
     check("cashier_tool_guard_role_removed_again", got == "PARIS Cashier", "PARIS Cashier only", got)
 
 
+def page_user_turn_check(cu, owner_pw):
+    """Review of f2c11d2 M1: on this real site, the two tools called as the page's user (SUDO_USER=paris-fp, as its sudo rule sets it) with no turn
+    written by root (the lab has none) change nothing; the passwords before still work."""
+    env = dict(os.environ, SUDO_USER="paris-fp")
+    for k in ("FP_DIR", "FP_TURN_DIR", "FP_USED_DIR", "FP_TURN_UID"):
+        env.pop(k, None)
+    for tool, who in (("set_cashier_password.sh", "cashier"), ("set_owner_password.sh", "owner")):
+        pwx = "Turn-" + uuid.uuid4().hex[:14] + "-Xx1!"
+        p = subprocess.run(["bash", f"deploy/trial/{tool}"], input=pwx + "\n", capture_output=True, text=True, timeout=300, env=env)
+        check(f"page_user_needs_roots_turn_{who}_tool", p.returncode == 2 and p.stdout.startswith("REFUSED"), "REFUSED", (p.returncode, p.stdout[-120:]))
+    r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+    check("page_user_without_a_turn_leaves_the_cashier_password", r.status_code == 200, 200, r.status_code)
+    r = requests.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+    check("page_user_without_a_turn_leaves_the_owner_password", r.status_code == 200, 200, r.status_code)
+
+
 def _fp_service(second_line):
     import socket as _socket
     import tempfile as _tempfile
@@ -453,6 +470,7 @@ def cashier_page_check(owner_pw):
     r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
     check("cashier_logs_in_with_the_lab_password_again", r.status_code == 200, 200, r.status_code)
     cashier_tool_guard_check(cu)
+    page_user_turn_check(cu, owner_pw)
     p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input="short\n", capture_output=True, text=True, timeout=120)
     check("cashier_tool_refuses_under_12", p.returncode == 2 and "REFUSED" in p.stdout, "REFUSED", (p.returncode, p.stdout[-120:]))
     fpd2, tok2, port2, svc2 = _fp_service("cashier_br2")
@@ -559,8 +577,20 @@ def topup_check(owner_pw):
     o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
     r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", timeout=120)
     msg = (r.json().get("message") or {}) if r.ok else {}
-    n = sum((b.get("sales") or {}).get("count") or 0 for b in msg.get("branches") or [])
-    check("topup_today_has_sales_in_the_daily_report", r.status_code == 200 and n > 0, "today's report has sales", (r.status_code, msg.get("day"), n))
+    today = str(msg.get("day") or "")
+    # review of f2c11d2 L1 (D-072): the top-up stops at yesterday, so his own sales today as the BR1 cashier are never mixed with made-up ones of
+    # the same cashier and day; the report check moves to yesterday, and today must hold no fake sale at all
+    try:
+        yday = (datetime.date.fromisoformat(today) - datetime.timedelta(days=1)).isoformat()
+    except ValueError:
+        yday = ""
+    r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", params={"day": yday}, timeout=120)
+    ymsg = (r.json().get("message") or {}) if r.ok else {}
+    n = sum((b.get("sales") or {}).get("count") or 0 for b in ymsg.get("branches") or [])
+    check("topup_yesterday_has_sales_in_the_daily_report", r.status_code == 200 and bool(yday) and ymsg.get("day") == yday and n > 0,
+          "yesterday's report has sales", (r.status_code, ymsg.get("day"), n))
+    code, fake_today = get_list(o, "Sales Invoice", ["name"], {"remarks": f"LAB FAKE HISTORY: sale of {today}"})
+    check("topup_makes_no_fake_sale_today", code == 200 and bool(today) and fake_today == [], "no fake sale dated today", (code, today, len(fake_today or [])))
 
 
 OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-approvals", "/desk/paris-damaged", "/desk/paris-month-close",

@@ -17,6 +17,7 @@ def _world():
     srv.mkdir(parents=True)
     (srv / "pw_tty.sh").write_text((ROOT / "deploy/trial/pw_tty.sh").read_text())
     (srv / "set_owner_password.sh").write_text((ROOT / "deploy/trial/set_owner_password.sh").read_text())
+    (srv / "fp_guard.sh").write_text((ROOT / "deploy/trial/fp_guard.sh").read_text())       # review of f2c11d2 M1: the tool's guard, next to it
     (t / "home" / "pw.sh").write_text((ROOT / "deploy/trial/owner_password.sh").read_text())
     (t / "home" / ".paris_trial_ip").write_text("10.1.2.3\n")
     (t / "bin" / "ssh").write_text(f'#!/bin/bash\necho "ARGV ssh $*" >> {t}/argv.log\ncd {t}/home && exec bash -c "${{@: -1}}"\n')   # runs the real remote command

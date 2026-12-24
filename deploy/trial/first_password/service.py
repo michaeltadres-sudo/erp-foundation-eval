@@ -13,9 +13,11 @@
   - 24 Dec: opened with `sudo paris-cashier-password-open` it sets instead the password of ONE fake cashier, lab.cashier.br1@test.example,
     through set_cashier_password.sh (that user only, refused if it holds any role but PARIS Cashier). Same number, confirmation and limits.
 Standard library only. Holds no secret."""
+import hashlib
 import html
 import http.server
 import os
+import re
 import secrets
 import shlex
 import subprocess
@@ -37,12 +39,18 @@ SET_CMD = shlex.split(os.environ.get("FP_SET_CMD", "sudo -n -u ubuntu /usr/bin/b
 # Its own tool (set_cashier_password.sh: that user only, and only while it holds no role but PARIS Cashier) and its own done mark.
 CASHIER_SET_CMD = shlex.split(os.environ.get("FP_CASHIER_SET_CMD", "sudo -n -u ubuntu /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_cashier_password.sh"))
 CASHIER_DONE_MARK = os.environ.get("FP_CASHIER_DONE_MARK", "/var/lib/paris-trial/fp/cashier-password-set")
+# review of f2c11d2 (M1, L5): root's turn (fp_open.sh): whose page, the opening id (sha256 of the link's random part), the opening time. The two
+# password tools obey it (deploy/trial/fp_guard.sh), not this service's own files; when it is there, this page follows it too, so the page is never
+# open when the tool would refuse. The marks below stay this page's own, for what it shows.
+TURN = os.environ.get("FP_TURN", "/var/lib/paris-trial/fp-turn/turn")
 TARGETS = {
     "owner": {"user": "lab.owner@test.example", "set": SET_CMD, "done": DONE_MARK, "title": "اختيار باسورد النسخة التجريبية",
-              "whose": "هيبقى باسورد صاحب البرنامج في النسخة التجريبية.", "after": "ادخل البرنامج دلوقتي بالباسورد الجديد:"},
+              "whose": "هيبقى باسورد صاحب البرنامج في النسخة التجريبية.", "after": "ادخل البرنامج دلوقتي بالباسورد الجديد:",
+              "closed": "الصفحة دي اتقفلت ومش هتفتح تاني."},
     "cashier": {"user": "lab.cashier.br1@test.example", "set": CASHIER_SET_CMD, "done": CASHIER_DONE_MARK, "title": "اختيار باسورد الكاشير التجريبي",
                 "whose": "هيبقى باسورد الكاشير التجريبي للفرع الأول (lab.cashier.br1@test.example)، علشان تجرّب البيع والمرتجع وقفل الوردية.",
-                "after": "ادخل بحساب الكاشير بالباسورد الجديد:"},
+                "after": "ادخل بحساب الكاشير بالباسورد الجديد:",
+                "closed": "الصفحة دي اتقفلت. لو احتجت تغيّره تاني، Claude يقدر يفتحلك لينك جديد."},          # review of f2c11d2 (L6): it may be opened again
 }
 CONFIRM = os.path.join(STATE, "confirm")
 CONFIRM_RESULT = os.path.join(STATE, "result")
@@ -70,7 +78,7 @@ def _open_lines():
 
 def target():
     """Whose password this opening sets: the owner (one line in the open file), or the one fake cashier (second line "cashier").
-    Anything else opens nothing."""
+    Anything else opens nothing. The same rule as fp_guard.sh fp_open_target (review of f2c11d2, L5)."""
     lines = _open_lines()
     if lines is None:
         return None
@@ -80,14 +88,39 @@ def target():
     return TARGETS["cashier"] if rest == ["cashier"] else None
 
 
+def _token():
+    lines = _open_lines()
+    tok = lines[0].strip() if lines else ""
+    return tok if re.fullmatch(r"[A-Za-z0-9_-]{20,}", tok) else None
+
+
+def turn_agrees(t):
+    """True when root's turn is missing (an opening made before it existed: the tools refuse the page's user then anyway), or names this
+    target and this opening and is younger than 24 hours."""
+    try:
+        with open(TURN) as f:
+            who, oid, opened = (f.read().split("\n") + ["", "", ""])[:3]
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    tok = _token()
+    name = "cashier" if t is TARGETS["cashier"] else "owner"
+    try:
+        age = time.time() - int(opened.strip())
+    except ValueError:
+        return False
+    return (who.strip() == name and tok is not None and oid.strip() == hashlib.sha256(tok.encode()).hexdigest() and -60 <= age < OPEN_S)
+
+
 def page_path():
     """The page's path for this opening: /first-password/<random part written by fp_open into the open file> (review M1: the path is
     not guessable from the public repository, so nobody can fill the session slots without the link)."""
     lines = _open_lines()
     if lines is None:
         return None
-    tok = lines[0].strip()
-    return f"/first-password/{tok}" if len(tok) >= 20 and tok.replace("-", "").replace("_", "").isalnum() else None
+    tok = _token()
+    return f"/first-password/{tok}" if tok else None
 
 
 def is_open():
@@ -95,7 +128,8 @@ def is_open():
     if STARTED.is_set() and t is not TGT:
         return False           # the open file now names someone else: this run serves nobody (fp_open stops the service before it rewrites)
     try:
-        return t is not None and (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(t["done"]) and page_path() is not None
+        return (t is not None and (time.time() - os.path.getmtime(OPEN_FLAG)) < OPEN_S and not os.path.exists(t["done"]) and page_path() is not None
+                and turn_agrees(t))
     except OSError:
         return False
 
@@ -276,7 +310,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, self.form(s, "الاتنين مش زي بعض. اكتبهم تاني."))
         if not 12 <= len(p1) <= 128:
             return self.send(200, self.form(s, "لازم 12 حرف أو أكتر."))
-        if "\n" in p1 or "\r" in p1:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in p1):     # a new line, a NUL (the tool's read would drop it) or any control character
             return self.send(200, self.form(s, "الباسورد فيه حرف مش مسموح."))
         with LOCK:
             if s["busy"] or s.get("done"):
@@ -306,7 +340,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         log("set: done")
         self.send(200, page(f"<h1>تمام، الباسورد اتغيّر</h1><p>{html.escape(TGT['after'])}</p>"
                             '<p><a href="/login" style="font-size:20px">افتح صفحة الدخول</a></p>'
-                            '<p class="muted">الصفحة دي اتقفلت ومش هتفتح تاني.</p>'))
+                            f'<p class="muted">{html.escape(TGT["closed"])}</p>'))
         threading.Thread(target=close_for_good, args=("password set",), daemon=True).start()     # closes even if the mark could not be written
 
 

@@ -472,10 +472,12 @@ def is_lab_site():
 
 
 def topup():
-    """TRIAL (24 Dec): fake sales from the day after the last fake day up to today, in the shape of history() (same tag, same branches and
-    cashiers), so today's figures, last week's comparison and the daily report have data. Never twice for one day (a day that already has a
-    sale with the tag is skipped), never on another site (is_lab_site), and nothing is changed or removed: sales entered by hand stay as they are.
-    Each day's sales are deterministic (seeded by the date). At most TOPUP_MAX_DAYS days in one run."""
+    """TRIAL (24 Dec): fake sales from the day after the last fake day up to YESTERDAY, in the shape of history() (same tag, same branches and
+    cashiers), so last week's comparison and the daily report of past days have data. Never for today (review of f2c11d2 L1: whoever sells
+    today as a lab cashier, the owner trying the BR1 cashier included, sees only his own sales of today, never made-up ones of the same cashier
+    and day). Never twice for one day (a day that already has a sale with the tag is skipped), never on another site (is_lab_site), and nothing
+    is changed or removed: sales entered by hand stay as they are. Each day's sales are deterministic (seeded by the date). At most
+    TOPUP_MAX_DAYS days in one run."""
     from paris_erp import clock
 
     if not is_lab_site():
@@ -493,7 +495,7 @@ def topup():
     cashier = {"BR1": LAB_USERS["cashier_br1"], "BR2": LAB_USERS["cashier_br2"], "BR3": LAB_USERS["cashier_br3"]}
     count = {"days": 0, "sales": 0, "returns": 0, "skipped": 0}
     d = start
-    while d <= today:
+    while d < today:                     # up to yesterday only (L1)
         posting = d.isoformat()
         if frappe.db.exists("Sales Invoice", {"remarks": f"{LAB_TAG}: sale of {posting}", "docstatus": 1}):
             count["skipped"] += 1

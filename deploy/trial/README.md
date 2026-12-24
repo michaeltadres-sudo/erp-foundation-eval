@@ -121,8 +121,9 @@ after a rebuild that stops; the program only after a good build, at the very end
 ## Review of bc6eeb1 (independent, 23 Dec): no High or Medium
 L1 fixed: when a brand-new site is to be built, an old lock mark is removed first (it could have kept the program open during that build).
 Noted, not changed: a manual lab reset run at the same moment as the lock could re-snapshot an earlier state (its passwords are random, not the
-default); if an update fails and the code is put back, the site stays on the holding page (safe) until the next good run; a rebuild cut by a
-reboot before its first step reopens the old, still locked copy. Not tested: Ubuntu's own Caddy package (the tests used Caddy 2.8.4).
+default); a rebuild cut by a reboot before its first step reopens the old, still locked copy. (Corrected 24 Dec, review of f2c11d2 M2: an
+UPDATE that fails does NOT go back to the holding page: the site stays open, and if it failed after the new program went into the containers
+the server is half-updated; see "HALF-UPDATED" below.) Not tested: Ubuntu's own Caddy package (the tests used Caddy 2.8.4).
 
 ## The easy way for his first password: a one-time page on the phone (23 Dec; his yes on a call to opening it once it passes)
 1. The server thread runs on the server:  sudo paris-first-password-open   (prints the link https://<HOST>/first-password/<random part>,
@@ -191,3 +192,26 @@ the password on standard input only, one success closes it, 24 hours at most.
 - Review of 987859e (Medium fixed): the lab check now reads the cashier's roles through the User record. Lows fixed: the cashier tool is
   tested in the lab with an extra role (refused, password unchanged); the page's user (paris-fp) can reach the owner's tool only while
   the owner's password was never set through the page, and the cashier's tool only while the cashier's page is open.
+
+## Review of f2c11d2 (independent, 24 Dec): PASS WITH FIXES; all fixed in the next commits
+- M1: the page's user (paris-fp) owns its own folder (/var/lib/paris-trial/fp), so nothing there decides any more whose turn it is. `sudo
+  paris-first-password-open [--cashier]` (root) writes /var/lib/paris-trial/fp-turn/turn (a root-only folder): owner or cashier, the opening id
+  (sha256 of the link's random part) and the opening time. The two password tools, when called by the page's user (SUDO_USER=paris-fp), run
+  only if that turn names them, is younger than 24 hours, names the opening the page's open file shows, and was not used yet; after DONE they
+  write the used mark in /var/lib/paris-trial/fp-used (ubuntu's): owner-<id> or cashier-<id>, and for the owner also `owner` (his page stays
+  closed until a rebuild or a lab reset). The page's service follows the same turn, and systemd ends it 24 hours after it started
+  (RuntimeMaxSec). The server's own admin path (paris-password over SSH as ubuntu) and the Owner Lab are not limited by it. The guard is
+  deploy/trial/fp_guard.sh; a tool without it refuses. An update over a copy whose owner password was already set through the page carries
+  that over (fp/password-set -> fp-used/owner). A page opened BEFORE this update has no turn: open it again after the update.
+- M2 HALF-UPDATED: trial_up.sh writes lab_state/update_incomplete (the commit) just before the first app goes in and removes it only at the end
+  of a good update. While it is there, every stop prints "STOP: HALF-UPDATED: ..." with what to do: run the same update again (safe), or restore
+  the backup taken at its start together with the older commit. bootstrap.sh still says "the code is back on <older commit>" after a stop: that
+  is the checkout on disk only, not the containers (the STOP line says so). A start after a reboot says it first, also from
+  /usr/local/sbin/paris-trial-half-check (outside the checkout, run by the paris-trial unit before trial_up.sh). Check by hand:
+  ls /home/ubuntu/paris/lab_state/update_incomplete  (no such file = not half-updated).
+- L1 the top-up makes fake sales only up to YESTERDAY (never today, so his own sales today as lab.cashier.br1 are not mixed with made-up ones);
+  L2 one top-up at a time (lab_state/topup.lock) and its own temp names per run; L3 tested: refused, writing nothing, on any site that is not the
+  lab or the trial copy; L4 a lab reset removes the pages' done marks (fp/password-set, fp/cashier-password-set, fp-used/owner), so the owner's
+  and the cashier's pages can be opened again on purpose; L5 the tools and the page read the open file by one rule (tested side by side);
+  L6 a password with a NUL or any control character is refused (not cut), and the cashier's success page no longer says it never opens again.
+  Not changed: the trace of a cashier password set from the server stays a Comment on that user.

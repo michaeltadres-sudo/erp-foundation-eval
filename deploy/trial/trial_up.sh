@@ -22,9 +22,21 @@ export TRIAL_BIND_LOCAL=1
 unset LAB_OWNER_PW GEMINI_API_KEY TRIAL_SECRETS_STDIN   # no password or key comes in from outside (23 Dec): he sets his own with paris-password
 
 OPEN=${PARIS_OPEN_FLAG:-/var/lib/paris-trial/open}   # (another path only for the tests; Caddy reads the fixed one)
+# review of f2c11d2 (M2): an update that stops once the new program went into the containers must say so. This mark (the commit being
+# installed) is written just before the first app goes in and removed only at the end of a good update; while it is there, every stop says
+# HALF-UPDATED and what to do, and a start after a reboot says it first (also server_setup.sh's paris-trial-half-check, outside the checkout).
+HALF=lab_state/update_incomplete
+half_msg() {
+  say "STOP: HALF-UPDATED: the containers already run the new program of $(head -c 40 "$HALF" 2>/dev/null) and the database was migrated (a backup was taken first); if bootstrap.sh now says the code is back on an older commit, that is the checkout on disk only, not the containers. Do: run the same update again (safe), or restore the backup taken at the start together with the older commit."
+}
+on_exit() { local rc=$?; if [ "$rc" -ne 0 ] && [ -f "$HALF" ]; then half_msg; fi; return "$rc"; }
+trap on_exit EXIT
+if [ "$MODE" = --start ] && [ -f "$HALF" ]; then
+  say "NOTE: HALF-UPDATED: an update to $(head -c 40 "$HALF") stopped after the new program went into the containers; starting what is there. Run the same update again."
+fi
 # Caddy serves the program only while this file exists (Caddyfile.tmpl); a holding page otherwise
 if [ "$MODE" = --rebuild ] || [ ! -f lab_state/owner_locked ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open"; fi
-[ "$MODE" = --rebuild ] && rm -f "$(dirname "$OPEN")/fp/password-set"      # a rebuilt copy has a new random owner password: the page may open again
+[ "$MODE" = --rebuild ] && rm -f "$HALF" "$(dirname "$OPEN")/fp/password-set" "$(dirname "$OPEN")/fp-used/owner"   # a rebuilt copy has a new random owner password: the page may open again
 [ -f "$OPEN" ] && [ ! -f lab_state/owner_locked ] && { say "STOP: the program could not be closed to the internet ($OPEN)"; exit 1; }
 
 ping_ok() { for i in $(seq 1 "$1"); do curl -s -m 5 http://127.0.0.1:8080/api/method/ping | grep -q pong && return 0; sleep 5; done; return 1; }
@@ -34,7 +46,7 @@ if [ "$MODE" = --rebuild ] && [ -f .demo_ready ]; then
   rm -f .demo_ready DEMO_LOGIN.txt; rm -rf lab_state
 fi
 built=no; [ -f .demo_ready ] && grep -q '^lab@' .demo_ready && built=yes
-if [ "$built" = no ] && [ "$MODE" != --start ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open" "$(dirname "$OPEN")/fp/password-set" "$(dirname "$OPEN")/fp/cashier-password-set" lab_state/owner_locked; fi   # a new site: an old lock mark means nothing
+if [ "$built" = no ] && [ "$MODE" != --start ]; then rm -f "$OPEN" "$(dirname "$OPEN")/fp/first-password-open" "$(dirname "$OPEN")/fp/password-set" "$(dirname "$OPEN")/fp/cashier-password-set" "$(dirname "$OPEN")/fp-used/owner" lab_state/owner_locked; fi   # a new site: an old lock mark means nothing
 if [ "$built" = yes ] && [ "$MODE" != --rebuild ]; then          # --deploy and --start (a reboot) alike: never a silent rebuild
   want="lab@$(grep -oE '^SETUP_REV=[0-9]+' scripts/demo_up.sh | cut -d= -f2)"
   [ "$(cat .demo_ready)" = "$want" ] || { say "STOP: this version would set the copy up again from scratch (data and logins lost); run --rebuild on purpose"; exit 1; }
@@ -53,6 +65,7 @@ grep -q "READY (lab)" demo.log || { grep -E "^\[|STOP" demo.log | tail -15 | red
 
 if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   say "update: the new program code goes in; logins and data are kept"
+  ( umask 022; git rev-parse -q --verify HEAD 2>/dev/null || echo "(unknown commit)" ) > "$HALF"
   bash scripts/app_runtime.sh apps/paris_erp paris_erp > lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update failed"; exit 1; }
   # 24 Dec: every other app of this repository named in trial/EXTRA_APPS (the Arabic translation) also goes in, and is installed on the
   # site when it was added after the copy was built (app_runtime.sh installs it only when it is missing)
@@ -65,7 +78,7 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
   # 24 Dec: fake sales from the last fake day up to today (never twice for one day; sales entered by hand stay); a failure does not stop the update
   bash deploy/trial/topup.sh 2>&1 | tail -1 | redact | cut -c1-200
   # the Owner Lab's test of this update path (lab/lab_check.py update_check) stops here: no lock, no https name, nothing opened
-  if [ "${TRIAL_UPDATE_ONLY:-}" = 1 ]; then say "UPDATE DONE (lab test: stops after the update)"; exit 0; fi
+  if [ "${TRIAL_UPDATE_ONLY:-}" = 1 ]; then rm -f "$HALF"; say "UPDATE DONE (lab test: stops after the update)"; exit 0; fi
 fi
 
 if [ ! -f lab_state/owner_locked ]; then      # once, and again on the next run if a run stopped before the end
@@ -127,4 +140,5 @@ say "the program is now open on https (it was a holding page until here)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "https://$TRIAL_HOSTNAME/login")
 say "https://$TRIAL_HOSTNAME/login answers $code"
 [ "$code" = 200 ] || { say "STOP: the https page does not answer 200 (the Oracle security list must allow 80 and 443)"; exit 1; }
+[ "$MODE" = --deploy ] && rm -f "$HALF"                 # a good update (or build) to the end: no longer half-updated
 say "DONE ($MODE)"

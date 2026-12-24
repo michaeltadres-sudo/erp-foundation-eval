@@ -29,7 +29,7 @@ def _port():
 
 
 class World:
-    def __init__(self, open_age=0, second_line=None, owner_done=False):
+    def __init__(self, open_age=0, second_line=None, owner_done=False, env_extra=None):
         self.t = pathlib.Path(tempfile.mkdtemp())
         self.state = self.t / "lab_state"
         self.state.mkdir()
@@ -56,6 +56,7 @@ class World:
         env = dict(os.environ, FP_PORT=str(self.port), FP_STATE=str(self.state), FP_OPEN_FLAG=str(self.flag), FP_SET_CMD=f"/bin/bash {fake}",
                    FP_INSECURE_COOKIE="1", FP_REPO=str(self.t), FP_DONE_MARK=str(self.state / "owner_password_set"),
                    FP_CASHIER_SET_CMD=f"/bin/bash {cfake}", FP_CASHIER_DONE_MARK=str(self.state / "cashier_password_set"))
+        env.update(env_extra(self) if callable(env_extra) else (env_extra or {}))
         self.log = open(self.t / "service.log", "w")
         self.p = subprocess.Popen(["python3", "-I", str(SVC)], env=env, stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
@@ -304,18 +305,22 @@ def _tool_world():
     t = pathlib.Path(tempfile.mkdtemp())
     (t / "bin").mkdir()
     (t / "fp").mkdir()
+    for d in ("fp-turn", "fp-used"):                 # review of f2c11d2 M1: root's turn and the tools' used marks (stand-ins in the test folder)
+        (t / d).mkdir()
+        (t / d).chmod(0o755)
     (t / "bin" / "docker").write_text(f'#!/bin/bash\necho "ARGV docker $*" >> {t}/docker.log\ncat > /dev/null\necho "OK lab.x@test.example"\n')
     (t / "bin" / "docker").chmod(0o755)
     return t
 
 
-def _tool(t, name, sudo_user):
-    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], FP_DIR=str(t / "fp"))
+def _tool(t, name, sudo_user, pw=PW, turn_uid=None):
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], FP_DIR=str(t / "fp"), FP_TURN_DIR=str(t / "fp-turn"), FP_USED_DIR=str(t / "fp-used"),
+               FP_TURN_UID=str(os.getuid() if turn_uid is None else turn_uid))
     if sudo_user:
         env["SUDO_USER"] = sudo_user
     else:
         env.pop("SUDO_USER", None)
-    return subprocess.run(["bash", str(ROOT / "deploy/trial" / name)], input=PW + "\n", capture_output=True, text=True, env=env, timeout=30)
+    return subprocess.run(["bash", str(ROOT / "deploy/trial" / name)], input=pw + "\n", capture_output=True, text=True, env=env, timeout=30)
 
 
 def test_the_page_user_cannot_set_the_owner_password_once_it_was_set():
@@ -334,6 +339,286 @@ def test_the_page_user_reaches_the_cashier_tool_only_while_the_cashier_page_is_o
     (t / "fp" / "first-password-open").write_text("Tok_" + "a" * 24 + "\n")      # the owner's page is open, not the cashier's
     assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
     (t / "fp" / "first-password-open").write_text("Tok_" + "a" * 24 + "\ncashier\n")
+    _turn(t, "cashier", "Tok_" + "a" * 24)                       # review of f2c11d2 M1: and root's turn names this opening (fp_open.sh)
     p = _tool(t, "set_cashier_password.sh", "paris-fp")
     assert p.returncode == 0 and "DONE" in p.stdout
     assert _tool(t, "set_cashier_password.sh", None).returncode == 0      # the server thread and the lab test still can
+
+
+# ---------------------------------------------------------------- review of f2c11d2, M1: the page's turn and its "used" marks are kept where the page's
+# user cannot write. fp_open.sh (root) writes fp-turn/turn: whose page (owner|cashier), the opening id (sha256 of the link's random part) and the opening
+# time. The two tools (as ubuntu, through sudo) refuse the page's user unless that turn names them, is younger than 24 hours, names the opening the open
+# file shows, and was not used yet; after DONE they write the used mark in fp-used (ubuntu's). The page's own folder (fp) is the page user's: every
+# test below tampers with it, and the tools must still refuse.
+import hashlib  # noqa: E402
+
+GUARD = ROOT / "deploy/trial/fp_guard.sh"
+
+
+def _oid(tok):
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def _turn(t, who, tok, age=0):
+    f = t / "fp-turn" / "turn"
+    f.write_text(f"{who}\n{_oid(tok)}\n{int(time.time()) - age}\n")
+    f.chmod(0o644)
+
+
+def _open_page(t, who, age=0):
+    """What `sudo paris-first-password-open [--cashier]` leaves behind: the page's open file and root's turn for this opening."""
+    tok = "Tok_" + os.urandom(12).hex()
+    (t / "fp" / "first-password-open").write_text(tok + "\n" + ("cashier\n" if who == "cashier" else ""))
+    _turn(t, who, tok, age)
+    return tok
+
+
+def _ran(t):          # how many times a tool reached the program (each run sends its program to the container once, then runs it)
+    return (t / "docker.log").read_text().count("cat > /tmp/paris_set_") if (t / "docker.log").exists() else 0
+
+
+def test_m1_the_page_user_needs_roots_turn_for_the_owner_tool_whatever_its_own_folder_says():
+    t = _tool_world()
+    # the page's user wrote a fresh open file for the owner and holds no done mark: no turn from root, so no
+    (t / "fp" / "first-password-open").write_text("Tok_" + "b" * 24 + "\n")
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and _ran(t) == 0
+    assert _tool(t, "set_owner_password.sh", None).returncode == 0      # the server's own admin path (ubuntu over SSH: paris-password) needs no turn
+    assert list((t / "fp-used").iterdir()) == []                        # and leaves no used mark
+
+
+def test_m1_the_owner_tool_works_once_per_opening_even_if_the_page_removes_its_done_mark():
+    t = _tool_world()
+    tok = _open_page(t, "owner")
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 0 and "DONE" in p.stdout and _ran(t) == 1
+    assert (t / "fp-used" / f"owner-{_oid(tok)}").exists() and (t / "fp-used" / "owner").exists()
+    assert not (t / "fp" / "password-set").exists()                     # the page's own mark is the page's business (display only)
+    (t / "fp" / "first-password-open").write_text(tok + "\n")           # the page user touches its open file again: the 24-hour clock is root's
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and _ran(t) == 1
+    (t / "fp-used" / "owner").unlink()                                  # (a lab reset removes this one) the opening itself stays used
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2 and _ran(t) == 1
+
+
+def test_m1_a_turn_for_the_other_page_opens_neither_tool_for_the_wrong_target():
+    t = _tool_world()
+    tok = _open_page(t, "cashier")
+    (t / "fp" / "first-password-open").write_text(tok + "\n")           # the page user drops the "cashier" line: the open file now says owner
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2      # and it no longer agrees with the turn
+    tok = _open_page(t, "owner")
+    (t / "fp" / "first-password-open").write_text(tok + "\ncashier\n")  # the page user writes "cashier" under the owner's opening
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2
+    assert _ran(t) == 0
+
+
+def test_m1_an_old_turn_stays_closed_even_when_the_page_touches_its_open_file():
+    t = _tool_world()
+    tok = _open_page(t, "cashier", age=25 * 3600)
+    (t / "fp" / "first-password-open").write_text(tok + "\ncashier\n")   # a fresh modification time on the page user's file
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    _open_page(t, "owner", age=25 * 3600)
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2
+    _open_page(t, "owner", age=-3600)                                    # a time in the future is not a turn either
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2
+    assert _ran(t) == 0
+
+
+def test_m1_a_turn_not_written_by_root_or_in_a_folder_others_may_write_is_no_turn():
+    t = _tool_world()
+    _open_page(t, "cashier")
+    assert _tool(t, "set_cashier_password.sh", "paris-fp", turn_uid=os.getuid() + 4242).returncode == 2   # the file is not root's
+    (t / "fp-turn").chmod(0o777)
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2                                 # the folder is not root's alone
+    (t / "fp-turn").chmod(0o755)
+    (t / "fp-turn" / "turn").chmod(0o666)
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    (t / "fp-turn" / "turn").chmod(0o644)
+    (t / "fp-turn" / "turn").rename(t / "elsewhere")
+    (t / "fp-turn" / "turn").symlink_to(t / "elsewhere")
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2                                 # a link is not the turn
+    assert _ran(t) == 0
+
+
+def test_m1_the_turn_and_the_open_file_must_name_the_same_opening():
+    t = _tool_world()
+    _open_page(t, "cashier")
+    (t / "fp" / "first-password-open").write_text("Tok_" + "c" * 24 + "\ncashier\n")   # another link in the page user's file
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    (t / "fp" / "first-password-open").unlink()
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    assert _ran(t) == 0
+
+
+def test_m1_the_cashier_tool_works_once_per_opening_and_again_for_a_new_opening():
+    t = _tool_world()
+    tok = _open_page(t, "cashier")
+    p = _tool(t, "set_cashier_password.sh", "paris-fp")
+    assert p.returncode == 0 and "DONE" in p.stdout and (t / "fp-used" / f"cashier-{_oid(tok)}").exists()
+    (t / "fp" / "cashier-password-set").unlink(missing_ok=True)          # whatever the page user removes or rewrites in its own folder
+    (t / "fp" / "first-password-open").write_text(tok + "\ncashier\n")
+    p = _tool(t, "set_cashier_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and _ran(t) == 1
+    _open_page(t, "cashier")                                              # root opens it again on purpose: a new opening, one more use
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 0 and _ran(t) == 2
+    assert _tool(t, "set_cashier_password.sh", None).returncode == 0     # the lab and the server thread (not the page's user) need no turn
+
+
+def test_m1_a_used_folder_the_tool_does_not_own_alone_refuses():
+    t = _tool_world()
+    _open_page(t, "cashier")
+    (t / "fp-used").chmod(0o777)
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    (t / "fp-used").rmdir()
+    (t / "fp" / "used").mkdir()
+    (t / "fp-used").symlink_to(t / "fp" / "used")                         # a link into the page user's own folder
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    assert _ran(t) == 0
+
+
+def test_m1_the_owners_page_turn_is_refused_once_his_password_was_set_through_the_page():
+    t = _tool_world()
+    _open_page(t, "owner")
+    (t / "fp-used" / "owner").write_text("")                              # set through the page before (or migrated from fp/password-set)
+    assert _tool(t, "set_owner_password.sh", "paris-fp").returncode == 2 and _ran(t) == 0
+
+
+def test_m1_the_test_folders_are_ignored_for_the_ubuntu_user_and_the_tools_refuse_without_their_guard():
+    g = GUARD.read_text()
+    assert '"$(id -un)" != ubuntu' in g                                   # on the server (ubuntu) the fixed folders only, whatever the environment says
+    for d in ("/var/lib/paris-trial/fp-turn", "/var/lib/paris-trial/fp-used", "/var/lib/paris-trial/fp"):
+        assert d in g
+    for name, who in (("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")):
+        s = (ROOT / "deploy/trial" / name).read_text()
+        assert ". deploy/trial/fp_guard.sh || {" in s and f"fp_guard {who}" in s and "fp_mark_used" in s, name
+        assert s.index(f"fp_guard {who}") < s.index("IFS= read -r PW") < s.index("fp_mark_used"), name
+    t = _tool_world()                                                     # a copy of the tool without its guard file next to it refuses
+    (t / "deploy/trial").mkdir(parents=True)
+    shutil.copy(ROOT / "deploy/trial/set_cashier_password.sh", t / "deploy/trial/set_cashier_password.sh")
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"])
+    env.pop("SUDO_USER", None)
+    p = subprocess.run(["bash", str(t / "deploy/trial/set_cashier_password.sh")], input=PW + "\n", capture_output=True, text=True, env=env, timeout=30)
+    assert p.returncode != 0 and _ran(t) == 0
+
+
+def test_m1_root_writes_the_turn_and_the_folders_belong_to_root_and_ubuntu():
+    setup = (ROOT / "deploy/trial/server_setup.sh").read_text()
+    assert "install -d -o root -g root -m 755 /var/lib/paris-trial/fp-turn" in setup
+    assert "install -d -o ubuntu -g ubuntu -m 755 /var/lib/paris-trial/fp-used" in setup
+    assert "/var/lib/paris-trial/fp-used/owner" in setup                   # an owner password already set through the page stays closed after the update
+    o = (ROOT / "deploy/trial/first_password/fp_open.sh").read_text()
+    assert "mktemp /var/lib/paris-trial/fp-turn/" in o and 'mv -fT "$ttmp" "$TURN"' in o and "sha256sum" in o and "date +%s" in o
+    assert '[ ! -e /var/lib/paris-trial/fp-used/owner ]' in o              # the owner's page stays closed once it was used
+    assert o.index("systemctl stop paris-first-password") < o.index('mv -fT "$ttmp" "$TURN"') < o.index("systemctl start paris-first-password")
+    unit = (ROOT / "deploy/trial/first_password/paris-first-password.service").read_text()
+    assert "RuntimeMaxSec=86400" in unit                                   # systemd (root) ends the page after 24 hours whatever its own user does
+
+
+# ---------------------------------------------------------------- review of f2c11d2, L5: the tools and the page read the open file by the same rule
+OPEN_FILES = ["Tok_" + "a" * 24 + "\n", "Tok_" + "a" * 24 + "\ncashier\n", "Tok_" + "a" * 24 + "\n\n  cashier \n\n", "Tok_" + "a" * 24 + "\ncashier\nx\n",
+              "Tok_" + "a" * 24 + "\nCashier\n", "Tok_" + "a" * 24 + "\nowner\n", "Tok_" + "a" * 24 + "\nx\ncashier\n", "Tok_" + "a" * 24 + "\r\ncashier\r\n",
+              "Tok_" + "a" * 24 + "\ncashier_br2\n", "Tok_" + "a" * 24 + "\n\n\n", ""]
+
+
+def test_l5_the_tools_and_the_page_read_the_open_file_the_same_way():
+    import importlib.util
+    t = pathlib.Path(tempfile.mkdtemp())
+    f = t / "first-password-open"
+    os.environ["FP_OPEN_FLAG"] = str(f)
+    try:
+        spec = importlib.util.spec_from_file_location("fp_service_parity", SVC)
+        svc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(svc)
+    finally:
+        os.environ.pop("FP_OPEN_FLAG", None)
+    for content in OPEN_FILES + [None]:
+        if content is None:
+            f.unlink(missing_ok=True)
+        else:
+            f.write_text(content)
+        want = svc.target()
+        want = None if want is None else ("cashier" if want is svc.TARGETS["cashier"] else "owner")
+        b = subprocess.run(["bash", "-c", f'FPD={t}; . {GUARD}; fp_open_target || echo NONE'], capture_output=True, text=True, timeout=10)
+        got = b.stdout.strip()
+        assert (None if got == "NONE" else got) == want, (content, got, want)
+
+
+# ---------------------------------------------------------------- review of f2c11d2, L5: the page also follows root's turn, when there is one
+def _turn_env(who, age=0, tok_of=None):
+    def make(w):
+        tok = tok_of or w.tok
+        (w.t / "turn").write_text(f"{who}\n{_oid(tok)}\n{int(time.time()) - age}\n")
+        return {"FP_TURN": str(w.t / "turn")}
+    return make
+
+
+def _closes(w):
+    for _ in range(40):
+        if w.p.poll() is not None:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_l5_the_page_opens_when_roots_turn_agrees():
+    w = World(second_line="cashier", env_extra=_turn_env("cashier"))
+    try:
+        code, a, na, _r = w.new()
+        assert code == 200 and na
+    finally:
+        w.stop()
+        shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_l5_the_page_stays_closed_when_roots_turn_disagrees():
+    for kw, env in ((dict(second_line="cashier"), _turn_env("owner")), (dict(), _turn_env("cashier")),
+                    (dict(second_line="cashier"), _turn_env("cashier", age=25 * 3600)),
+                    (dict(second_line="cashier"), _turn_env("cashier", tok_of="Tok_" + "z" * 24))):
+        w = World(env_extra=env, **kw)
+        try:
+            assert _closes(w), kw
+        finally:
+            w.stop()
+            shutil.rmtree(w.t, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- review of f2c11d2, L6: control characters and the cashier's closing words
+def test_l6_a_password_with_a_nul_or_another_control_character_is_refused_not_cut(w):
+    code, a, na, _r = w.new()
+    w.confirm(na)
+    text = w.req("GET", a)[1]
+    for bad in (PW + "\x00", PW[:6] + "\x00" + PW[6:], PW + "\t", PW + "\x7f", PW + "\x1b"):
+        code, body, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": bad, "p2": bad})
+        assert code == 200 and "مش مسموح" in body, repr(bad)
+    assert not w.got.exists() and not w.argv.exists()
+
+
+def test_l6_the_tools_refuse_a_control_character_too():
+    t = _tool_world()
+    for name in ("set_owner_password.sh", "set_cashier_password.sh"):
+        p = _tool(t, name, None, pw=PW + "\t")
+        assert p.returncode == 2 and "REFUSED" in p.stdout, name
+    assert _ran(t) == 0
+
+
+def test_l6_the_cashier_success_page_does_not_say_it_never_opens_again():
+    w = _cashier_world()
+    try:
+        code, a, na, _r = w.new()
+        w.confirm(na)
+        text = w.req("GET", a)[1]
+        code, text, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
+        assert code == 200 and "اتغيّر" in text and "مش هتفتح تاني" not in text and "لينك جديد" in text
+    finally:
+        w.stop()
+        shutil.rmtree(w.t, ignore_errors=True)
+
+
+def test_l6_the_owner_success_page_still_says_it_is_closed_for_good(w):
+    code, a, na, _r = w.new()
+    w.confirm(na)
+    text = w.req("GET", a)[1]
+    code, text, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
+    assert code == 200 and "مش هتفتح تاني" in text

@@ -29,6 +29,14 @@ if [ "${1:-}" != "--verify" ]; then
         || { say "RESET FAILED (installing $app again); see lab_state/reset_migrate.log"; exit 1; }
     done
   fi
+  # review of f2c11d2 (L4): the snapshot brings back the lab's own unknown owner and cashier passwords, so the one-time pages may be opened again
+  # (on purpose, with sudo paris-first-password-open / paris-cashier-password-open): their done marks go, old and new places. Each opening's own
+  # used mark (fp-used/owner-<id>, cashier-<id>) stays: an earlier link never works again.
+  PT=${PARIS_TRIAL_STATE:-/var/lib/paris-trial}
+  if [ -d "$PT" ]; then
+    rm -f "$PT/fp/password-set" "$PT/fp/cashier-password-set" "$PT/fp-used/owner" 2>/dev/null
+    say "the first-password pages may be opened again (their done marks were removed)"
+  fi
 fi
 g=0; bash scripts/app_runtime.sh --guards paris_erp > lab_state/reset_guards.log 2>&1 || g=1
 now=$(bash lab/snapshot.sh fingerprint); clean=$(cat lab_state/clean_fingerprint.json 2>/dev/null)
