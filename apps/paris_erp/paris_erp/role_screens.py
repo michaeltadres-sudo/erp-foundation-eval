@@ -428,7 +428,9 @@ def _hide_rules(bootinfo, user, h, figures):
     if h:
         closed = [p for p in frappe.get_all("Page", pluck="name")
                   if not (L.page_allowed(h, p) and _page_gate_ok(user, p) and _action_ok(user, "page", p))]
-        spaces = frappe.get_all("Workspace", pluck="name")
+        # review M1: only the workspaces this person could ever be shown (the public ones and his own). Frappe names a private workspace
+        # "{title}-{for_user}": another person's would put that person's login in this browser (get_all reads without permissions)
+        spaces = frappe.get_all("Workspace", or_filters=[["public", "=", 1], ["for_user", "=", user]], pluck="name")
     return L.hide_rules(h, closed, spaces, readable, figures)
 
 

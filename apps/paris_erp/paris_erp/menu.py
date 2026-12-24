@@ -112,7 +112,22 @@ def with_nav(html):
         js = nav_script().replace("</", "<\\/")
     except OSError:
         return html.replace(NAV_MARK, "")
-    return html.replace(NAV_MARK, '<script nonce="{{NONCE}}">' + js + "</script>", 1)
+    return html.replace(NAV_MARK, _signout_token() + '<script nonce="{{NONCE}}">' + js + "</script>", 1)
+
+
+def _signout_token():
+    """Review M3 (24 Dec): «خروج» on a phone page posts Frappe's own /api/method/logout, which asks for this session's CSRF token (Frappe's
+    own desk and web pages carry it the same way). Only for a person signed in; letters, digits, - and _ only. Every phone page is sent
+    no-store (never cached), and a page without it still signs out when the session has no token yet."""
+    try:
+        if not frappe.session.user or frappe.session.user == "Guest":
+            return ""
+        from frappe.sessions import get_csrf_token
+
+        token = "".join(c for c in str(get_csrf_token() or "") if c.isalnum() or c in "-_")
+    except Exception:  # noqa: BLE001
+        return ""
+    return f'<span id="pn-csrf" hidden data-t="{token}"></span>' if token else ""
 
 
 class NavScriptPage:

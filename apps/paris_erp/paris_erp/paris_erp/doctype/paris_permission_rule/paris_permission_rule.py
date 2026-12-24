@@ -24,6 +24,18 @@ def _only_owner(doc, what):
     frappe.throw(_("[OWNER_ONLY] Only the designated owner account sets who may do what ({0}).").format(what), frappe.PermissionError)
 
 
+def _forget_boot(user):
+    """Review L4 (24 Dec): Frappe keeps each person's desk boot in its cache ("bootinfo"), and the desk's hidden links (role_screens.boot_session:
+    the sidebar's rows, paris_workspace.hide) are computed in it. A changed or removed rule drops that person's cached boot, so his next page
+    load is drawn from the rule as it now is. Only the view: every target checks the rule itself on the server, cached boot or not."""
+    if not user:
+        return
+    try:
+        frappe.cache.hdel("bootinfo", user)
+    except Exception:  # noqa: BLE001  (the rule is saved all the same; the links follow at his next sign-in)
+        frappe.log_error(title="paris_erp permission rule: boot cache", message=frappe.get_traceback())
+
+
 class PARISPermissionRule(Document):
     def validate(self):
         before = None if self.is_new() else self.get_doc_before_save()
@@ -59,11 +71,13 @@ class PARISPermissionRule(Document):
         audit_log.log("permission_rule", self.doctype, self.name, reason=self.reason, target_user=self.user,
                       details={"action": self.action, "branch": self.branch, "before": before.decision if before else None, "after": self.decision,
                                "valid_until": str(self.valid_until or "")})
+        _forget_boot(self.user)
 
     def on_trash(self):
         _only_owner(self, "removal")
         audit_log.log("permission_rule", self.doctype, self.name, reason="removed", target_user=self.user,
                       details={"action": self.action, "branch": self.branch, "before": self.decision, "after": None})
+        _forget_boot(self.user)
 
     def before_rename(self, old, new, merge=False):
         frappe.throw(_("[BAD_PAYLOAD] A permission rule is not renamed."), frappe.PermissionError)

@@ -5,7 +5,10 @@ a call of the program answered with an error (HTTP 4xx/5xx), Frappe's message bo
 is caught here, where the server-only tests could not see it.
 MENU (24 Dec, look 2 "شريط ثابت" + «رجوع»): on every screen, the fixed bar (when the person has one) and «رجوع» are present and visible in the
 390x844 window, «رجوع» goes somewhere on the same site that opens clean, the doors of the menu page open clean too, and a door the person may
-not open (USERS_JSON "not_shown") is not shown. "bar": true / false / absent (not asserted) per person. "deep": false skips the menu's doors and the «رجوع» presses (the presence of
+not open (USERS_JSON "not_shown") is not shown.
+Review of 862faf9 (MENU_STAFF_24dec.md): «رجوع» must land on the screen opened before this one on the same site, or on the person's home when
+there is none (L5); "profile": true asserts that Frappe's own Profile tab (/desk/profile, where the desk's sign-out is on a phone) is reachable
+from a visible, uncovered element on the desk (M2); every person last presses «خروج», which must be visible and end the session (M3). "bar": true / false / absent (not asserted) per person. "deep": false skips the menu's doors and the «رجوع» presses (the presence of
 the bar and «رجوع» is still checked on every screen): the lab runs the deep pass once per job, the scope runs after it repeat the short one.
 Usage (Owner Lab): python3 tests/paris/pages_phone_e2e.py BASE_URL USERS_JSON   (USERS_JSON: {"key": {"user", "password", "pages"}} on stdin
 instead when the path is "-"; passwords are never printed). Prints "CHECK paris_pages_phone <name>=PASS|FAIL ..." lines."""
@@ -135,11 +138,32 @@ COVERED = """() => { const b = document.querySelector('#paris-nav [data-pn="back
   return !!(e && !e.closest('#paris-nav')); }"""
 
 
-def back_problems(page, errors, failed=()):
-    """«رجوع»: goes back on the same site (or to the person's home when there is no previous page), and that screen opens clean.
+NO_BACK = re.compile(r"^/(login|api/|update-password|logout)")
+
+
+def _path(u):
+    return (u or "").replace(BASE, "").split("#")[0]
+
+
+def back_expected(page, before, prev):
+    """Where «رجوع» must land (paris_nav.js backTarget): the screen opened before this one on the same site, else the person's home."""
+    here = _path(before)
+    p = _path(prev) if prev and prev.startswith(BASE + "/") else ""
+    if p and not NO_BACK.match(p) and p != here:
+        return p
+    try:
+        return page.evaluate("() => { const h = document.querySelector('#paris-nav [data-pn=\"home\"]'); return h ? h.getAttribute('href') : null; }")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def back_problems(page, errors, failed=(), prev=None):
+    """«رجوع»: goes back to the screen opened before this one on the same site (or to the person's home when there is no previous page), and
+    that screen opens clean.
     A screen whose own dialog is open over the bar (the cashier screen's shift dialog) is noted, not pressed through; a screen «رجوع» lands
     on that already failed its own check above is not counted twice."""
     before = page.url
+    expected = back_expected(page, before, prev)
     try:
         if page.evaluate(COVERED):
             print(f"INFO {SYS} {before.replace(BASE, '')[:80]}: a dialog of the screen is open over the bar; «رجوع» not pressed", flush=True)
@@ -172,10 +196,85 @@ def back_problems(page, errors, failed=()):
         pass
     why = problems(page, errors, settle=6)
     dest = page.url.replace(BASE, "").split("#")[0]
+    if expected:
+        same = dest == expected or dest.split("?")[0] == expected.split("?")[0]
+        home_too = expected.split("?")[0] in ("/desk", "/app") and dest.split("?")[0] == (back_expected(page, page.url, None) or "").split("?")[0]
+        if not (same or home_too):
+            return f"«رجوع» from {_path(before)[:60]} landed on {dest[:60]}, expected {expected[:60]}"
     if why and (dest in failed or dest.split("?")[0] in failed):
         print(f"INFO {SYS} «رجوع» from {before.replace(BASE, '')[:60]} went to {dest[:60]}, which failed its own check above", flush=True)
         return ""
     return f"after «رجوع» to {dest[:60]}: {why}" if why else ""
+
+
+REACHABLE = """(to) => {
+  const els = Array.from(document.querySelectorAll('frappe-mobile-nav-item[to], a[href]')).filter(e => (e.getAttribute('to') || e.getAttribute('href')) === to
+    || (e.getAttribute('href') || '').endsWith(to));
+  for (const e of els) {
+    const r = e.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0 && r.x >= -1 && r.y >= -1 && r.x + r.width <= innerWidth + 1 && r.y + r.height <= innerHeight + 1)) continue;
+    const s = getComputedStyle(e); if (s.visibility === 'hidden' || s.display === 'none') continue;
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (hit && (hit === e || e.contains(hit) || (hit.closest && hit.closest('frappe-mobile-nav-item') === e))) return {ok: true, y: r.y, h: r.height};
+    return {ok: false, covered_by: hit ? (hit.closest && hit.closest('#paris-nav') ? '#paris-nav' : hit.tagName) : null, y: r.y};
+  }
+  return {ok: false, found: els.length};
+}"""
+
+
+def profile_problems(page):
+    """M2: Frappe's own Profile tab is on the screen and not covered by the PARIS dock (the bar appears once the desk has loaded it)."""
+    st = {}
+    t0 = time.time()
+    while time.time() - t0 < 12:
+        st = page.evaluate(REACHABLE, "/desk/profile")
+        if st.get("ok"):
+            return ""
+        page.wait_for_timeout(500)
+    return f"/desk/profile is not reachable from a visible element: {st}"
+
+
+OUT = """() => { const b = document.querySelector('#paris-nav [data-pn="out"]'); if (!b) return {found: false};
+  const r = b.getBoundingClientRect(); const s = getComputedStyle(b);
+  const shown = r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.x >= -1 && r.y >= -1
+    && r.x + r.width <= innerWidth + 1 && r.y + r.height <= innerHeight + 1;
+  const hit = shown ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+  return {found: true, shown: shown, free: !!(hit && b.contains(hit)), text: b.textContent.trim()}; }"""
+
+
+def signout_problems(page, ctx, home):
+    """M3: «خروج» is visible on the person's home and ends his session (Frappe's own sign-out; the desk asks first, the phone pages too)."""
+    if home:
+        why = visit(page, home, [])
+        if why:
+            return f"his home did not open: {why}"
+    st = {}
+    t0 = time.time()
+    while time.time() - t0 < 10:
+        st = page.evaluate(OUT)
+        if st.get("shown"):
+            break
+        page.wait_for_timeout(500)
+    if not (st.get("shown") and st.get("free") and "خروج" in st.get("text", "")):
+        return f"«خروج» not visible: {st}"
+    page.once("dialog", lambda d: d.accept())
+    try:
+        page.locator('#paris-nav [data-pn="out"]').first.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        yes = page.locator(".modal.show .btn-primary")             # the desk's own "Are you sure?" (frappe.app.logout)
+        if yes.count() and yes.first.is_visible():
+            yes.first.click(timeout=5000)
+    except Exception as e:  # noqa: BLE001
+        return f"«خروج» could not be pressed: {type(e).__name__}"
+    t0 = time.time()
+    who = None
+    while time.time() - t0 < 15:
+        page.wait_for_timeout(1000)
+        r = ctx.request.get(BASE + "/api/method/frappe.auth.get_logged_user")
+        who = (r.status, (r.json().get("message") if r.ok else None))
+        if not r.ok or who[1] in (None, "Guest"):
+            return ""
+    return f"still signed in after «خروج»: {who}"
 
 
 def has_menu(path):
@@ -220,7 +319,9 @@ def main():
             home = who.get("home")
             limit = int(who.get("limit") or 40)
             failed = set()                  # screens that failed their own check (a «رجوع» landing there is not counted twice)
+            profile_done = not who.get("profile")
             if home:
+                prev = page.url
                 why = visit(page, home, errors)
                 out(f"{key}_home_{home.strip('/').replace('/', '_')}", not why, why or "opens clean")
                 if why:
@@ -232,8 +333,12 @@ def main():
                 out(f"{key}_home_right_to_left", rtl == "rtl", str(rtl))
                 seen.add(home)
                 todo = links_of(page) + todo
+                if not why and not profile_done and home.startswith("/desk"):
+                    pw = profile_problems(page)
+                    out(f"{key}_desk_profile_reachable", not pw, pw or f"Profile reachable on {home}")
+                    profile_done = True
                 if not nw and who.get("deep", True):
-                    bw = back_problems(page, errors, failed)
+                    bw = back_problems(page, errors, failed, prev)
                     out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             menu_links = set()
             for path in todo:
@@ -241,6 +346,7 @@ def main():
                     continue
                 seen.add(path)
                 ours = not path.startswith("/desk/") or path.startswith("/desk/paris-")
+                prev = page.url
                 why = visit(page, path, errors, width=ours or path not in menu_links)
                 name = path.strip('/').replace('/', '_').replace('?', '_').replace('=', '_').replace('%20', '_')[:60]
                 out(f"{key}_screen_{name}", not why, why or "opens clean")
@@ -251,14 +357,22 @@ def main():
                     continue
                 nw = nav_problems(page, who)
                 out(f"{key}_bar_and_back_{name}", not nw, nw or "bar and «رجوع» shown")
+                if not profile_done and path.startswith("/desk/"):
+                    pw = profile_problems(page)
+                    out(f"{key}_desk_profile_reachable", not pw, pw or f"Profile reachable on {path}")
+                    profile_done = True
                 if path.startswith("/paris-menu") and who.get("deep", True):       # the doors: every entry the menu shows opens clean
                     new = [h for h in links_of(page) if h not in seen and h not in todo]
                     menu_links.update(new)
                     todo.extend(new)
                 if not nw and who.get("deep", True):
-                    bw = back_problems(page, errors, failed)
+                    bw = back_problems(page, errors, failed, prev)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
+            if not profile_done:
+                out(f"{key}_desk_profile_reachable", False, "no desk screen was opened to check it")
+            sw = signout_problems(page, ctx, home)                 # last: it ends this person's session
+            out(f"{key}_signs_out", not sw, sw or "«خروج» visible, the session ended")
             ctx.close()
         br.close()
     print(f"RESULT {SYS}: {'PASS' if not BAD else 'FAILED ' + ', '.join(BAD)}", flush=True)

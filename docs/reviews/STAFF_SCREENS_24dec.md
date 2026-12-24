@@ -5,7 +5,10 @@ Source: the phone-size browser test (tests/paris/pages_phone_e2e.py) in owner-la
 
 The coordinator's decision: where a page is closed to a role, the link is hidden for now, and this list goes to the owner as one question.
 Nothing was opened: role_screens_logic.SCOPE, the DocPerms and every PARIS rule are unchanged, and a hidden page typed by hand is refused
-exactly as before (tests/paris/test_staff_screens.py, test_the_scope_is_not_widened).
+exactly as before. The proof of that is the unchanged runtime attack test tests/paris/f36_runtime_attacks.py, all PASS in paris-features
+run 51648333282 (among them workspace_page_cashier_refused, method_search_link_cashier_refused, page_getpage_*_refused and url_*_refused),
+and the phone browser pass, which fails on any refused link it opens. tests/paris/test_staff_screens.py, test_the_scope_is_not_widened only
+checks that the SCOPE constants are the same.
 
 What "refused today by" means: SCOPE = the simple screen's scope (role_screens_logic.SCOPE, [ROLE_SCOPE]); owner-only = the page's own
 fixed rule; BLIND_COUNT = the blind count (blind.py); version = a Frappe/ERPNext mismatch, not a PARIS rule.

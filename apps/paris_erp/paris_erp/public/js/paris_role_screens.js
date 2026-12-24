@@ -41,10 +41,12 @@
 			var rep = segs[q + 1];
 			return !!(rep && Array.isArray(rules.reports) && rules.reports.indexOf(rep) < 0);
 		}
+		// review L3: a page only where the desk puts one: /desk/<page>, or /desk/<shell>/<page> where the shell is not a list this person
+		// reads (/desk/<doctype>/<name> is a document, which may be named like a page: its link stays)
 		var pages = rules.pages || [];
-		for (var j = 0; j < segs.length; j++) {
-			if (pages.indexOf(segs[j]) >= 0) return true;
-		}
+		if (pages.indexOf(segs[0]) >= 0) return true;
+		var lists = rules.lists || [];
+		if (segs.length > 1 && lists.indexOf(segs[0].toLowerCase()) < 0 && pages.indexOf(segs[1]) >= 0) return true;
 		return (rules.workspaces || []).indexOf(segs[segs.length - 1].toLowerCase()) >= 0;
 	}
 	if (typeof window === "undefined" && typeof module === "object" && module && module.exports) {
@@ -82,7 +84,15 @@
 		const ws = window.frappe && frappe.boot && frappe.boot.paris_workspace; // the boot's rules (role_screens.boot_session)
 		if (watching || !ws || !ws.hide || !document.documentElement) return;
 		watching = true;
-		const rules = ws.hide;
+		// the person's own lists (the boot's can_read, as the desk itself slugs them): /desk/<list>/<name> is a document, never a page (L3)
+		const can = (frappe.boot.user && Array.isArray(frappe.boot.user.can_read) && frappe.boot.user.can_read) || [];
+		const rules = Object.assign({}, ws.hide, {
+			lists: can.filter(function (d) {
+				return typeof d === "string";
+			}).map(function (d) {
+				return d.toLowerCase().replace(/ /g, "-");
+			}),
+		});
 		let queued = false;
 		const run = function () {
 			queued = false;
