@@ -6,28 +6,56 @@ frappe.pages["paris-home"].on_page_load = function (wrapper) {
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "شاشتي", single_column: true });
 	const $body = $('<div dir="rtl" class="paris-home" style="text-align:right;max-width:520px;margin:auto;padding:4px"></div>').appendTo(page.main);
+	// MENU (Michael 24 Dec): the design's navy and orange (paris-erp/menu-design.md); the fixed bar and «رجوع» come from paris_nav.js
 	$("<style>").text(
+		".paris-home{color:#1A1A1A}.paris-home h3{color:#13294B}" +
 		".paris-home .ph-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}" +
-		".paris-home .ph-btn{min-height:84px;border-radius:14px;border:1px solid #d0d7de;background:#fff;padding:10px;text-align:right;font-size:18px;font-weight:600;width:100%}" +
-		".paris-home .ph-btn small{display:block;font-size:12px;font-weight:400;color:#57606a;margin-top:4px}" +
-		".paris-home .ph-chip{display:inline-block;border-radius:12px;background:#eef2ff;padding:4px 10px;margin:2px;font-size:14px}" +
-		".paris-home .ph-out{border:1px solid #ddd;border-radius:10px;padding:8px;margin-top:10px;font-size:14px;overflow-x:auto}" +
+		".paris-home .ph-btn{min-height:84px;border-radius:14px;border:1px solid #E4DED3;background:#fff;color:#13294B;padding:10px;text-align:right;font-size:18px;font-weight:700;width:100%}" +
+		".paris-home .ph-btn:first-child{background:#13294B;color:#fff;border-color:#13294B}.paris-home .ph-btn:first-child small{color:#C9D3E3}" +
+		".paris-home .ph-btn small{display:block;font-size:12px;font-weight:400;color:#5F5A52;margin-top:4px}" +
+		".paris-home .ph-chip{display:inline-block;border-radius:12px;background:#F6F4EF;color:#13294B;padding:4px 10px;margin:2px;font-size:14px}" +
+		".paris-home .ph-out{border:1px solid #E4DED3;border-radius:12px;padding:8px;margin-top:10px;font-size:14px;overflow-x:auto;background:#fff}" +
+		".paris-home .ph-out th{color:#5F5A52;font-weight:600;white-space:nowrap}.paris-home .ph-out td{white-space:nowrap}" +
 		"@media (max-width:380px){.paris-home .ph-btn{font-size:16px;min-height:76px}}"
-	).appendTo($body);
+	).appendTo(page.main);
 
+	// design defect 2 (MENU, 24 Dec): «فريق البيع» and «مبيعاتي» answer their figures in rows; they are shown as a table with the names, and
+	// with Arabic headers only (no raw English key on the screen). Keys the screen does not know are not shown.
+	const LABELS = {
+		name: "الاسم", branch: "الفرع", pieces_sold: "قطع اتباعت", pieces_returned: "قطع مرتجعة", net_pieces: "صافي القطع",
+		target_pieces: "التارجت (قطع)", pieces_pct: "من التارجت %", net_value: "صافي المبيعات", target_value: "التارجت (فلوس)",
+		value_pct: "من تارجت الفلوس %", commission_due: "العمولة",
+	};
+	const ORDER = Object.keys(LABELS);
+	function cell(v) {
+		if (v === null || v === undefined || v === "") return "-";
+		if (typeof v === "number") return v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+		return v;
+	}
 	function show_result(label, r) {
 		const $o = $('<div class="ph-out"></div>');
-		$o.append($("<b></b>").text(label));
-		const rows = [];
-		const walk = (obj, prefix) => {
-			Object.keys(obj || {}).forEach((k) => {
-				const v = obj[k];
-				if (v !== null && typeof v === "object" && !Array.isArray(v)) walk(v, prefix + k + " ");
-				else if (!Array.isArray(v)) rows.push("<tr><td>" + esc(prefix + k) + "</td><td><b>" + esc(v) + "</b></td></tr>");
+		$o.append($("<b></b>").text(label + (r && r.month ? " — " + r.month : "")));
+		const rows = r && Array.isArray(r.rows) ? r.rows : [];
+		const cols = ORDER.filter((k) => k !== "branch" || rows.some((x) => x.branch)).filter((k) => rows.some((x) => x[k] !== undefined && x[k] !== null));
+		if (rows.length && cols.length) {
+			const $t = $('<table class="table table-sm"></table>');
+			const $h = $("<tr></tr>").appendTo($("<thead></thead>").appendTo($t));
+			cols.forEach((k) => $h.append($("<th></th>").text(LABELS[k])));
+			const $b = $("<tbody></tbody>").appendTo($t);
+			rows.forEach((x) => {
+				const $r = $("<tr></tr>").appendTo($b);
+				cols.forEach((k) => $r.append($("<td></td>").text(cell(k === "name" ? x.name || x.sales_person : x[k]))));
 			});
-		};
-		walk(r, "");
-		$o.append(rows.length ? '<table class="table table-sm">' + rows.join("") + "</table>" : '<div class="text-muted">لا توجد أرقام</div>');
+			const tot = (r && r.totals) || {};
+			const tcols = cols.filter((k) => tot[k] !== undefined);
+			if (tcols.length) {
+				const $f = $("<tr></tr>").appendTo($b);
+				cols.forEach((k, i) => $f.append($("<th></th>").text(i === 0 ? "الإجمالي" : tot[k] !== undefined ? cell(tot[k]) : "")));
+			}
+			$o.append($t);
+		} else {
+			$o.append('<div class="text-muted">مفيش أرقام للشهر ده لسه</div>');
+		}
 		$body.find(".ph-out").remove();
 		$body.find(".ph-grid").after($o);
 	}

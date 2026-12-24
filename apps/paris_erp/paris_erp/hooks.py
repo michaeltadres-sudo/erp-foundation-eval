@@ -1026,3 +1026,9 @@ doc_events["PARIS Settings"]["on_update"] = ([_cur] if isinstance(_cur, str) els
 for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_opening"), ("on_submit", "log_opening")):
     _cur = doc_events.setdefault("POS Opening Entry", {}).get(_ev)
     doc_events["POS Opening Entry"][_ev] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.shift_open." + _fn]
+# MENU (Michael 24 Dec 2026, look 2 "شريط ثابت"): one menu registry (paris_erp.menu_logic) for the owner home, the staff screens and the bar;
+# the fixed bar and «رجوع» on every desk screen (one small fixed element, no ERPNext file changed) and the doors page /paris-menu.
+# The menu lists only what a person may already open: it gives no access and changes no permission (paris_erp.menu).
+app_include_js.append("/paris-nav.js")                  # served by paris_erp.menu.NavScriptPage (no /assets build needed)
+page_renderer.append("paris_erp.menu.MenuPage")
+page_renderer.append("paris_erp.menu.NavScriptPage")

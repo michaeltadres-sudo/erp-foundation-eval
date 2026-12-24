@@ -134,6 +134,27 @@ def age_hours(on, now):
     return max(0.0, round((now - on).total_seconds() / 3600.0, 1))
 
 
+def _count(n, one, two, few, many):
+    """Arabic counting as people say it: 1 يوم, 2 يومين, 3 to 10 أيام, 11 and more يوم (the number written in digits)."""
+    if n == 1:
+        return one
+    if n == 2:
+        return two
+    return f"{n} {few if 3 <= n <= 10 else many}"
+
+
+def wait_text(hours):
+    """How long a request has waited, the way the owner reads it (MENU, Michael 24 Dec: «23 يوم», not «565.9 ساعة»)."""
+    if hours is None:
+        return ""
+    h = max(0.0, float(hours))
+    if h < 1:
+        return "أقل من ساعة"
+    if h < 24:
+        return _count(int(h), "ساعة", "ساعتين", "ساعات", "ساعة")
+    return _count(int(h // 24), "يوم", "يومين", "أيام", "يوم")
+
+
 def sort_items(items):
     """Oldest first (what waits longest is on top), then by source and name: the same order every time."""
     return sorted(items, key=lambda x: (-float(x.get("age_hours") or 0), x.get("source") or "", x.get("name") or ""))

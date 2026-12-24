@@ -154,9 +154,10 @@ def _who(user):
 
 
 def _item(src, name, amount=None, branch=None, by=None, on=None, link=None, evidence=None, title=None, now=None, actions=True):
+    age = L.age_hours(get_datetime(on) if on else None, now)
     return {"source": src.key, "label": src.label, "name": name, "title": title, "amount": None if amount is None else flt(amount, 2),
-            "branch": branch, "by": by, "by_name": _who(by), "on": str(on) if on else None, "age_hours": L.age_hours(get_datetime(on) if on else None, now),
-            "link": link, "evidence": evidence,
+            "branch": branch, "by": by, "by_name": _who(by), "on": str(on) if on else None, "age_hours": age,
+            "age_text": L.wait_text(age) if on else "", "link": link, "evidence": evidence,
             "can_approve": bool(actions and _offered(src.approve)), "can_reject": bool(actions and _offered(src.reject))}
 
 

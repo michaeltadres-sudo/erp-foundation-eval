@@ -37,6 +37,13 @@ def refusal(user):
     return None if S._allowed("STK-COUNT", user) else "NOT_ALLOWED"
 
 
+def _with_nav(html):
+    """MENU (24 Dec): the fixed bar and «رجوع» (public/js/paris_nav.js, inlined with this page's nonce; paris_erp.menu.with_nav)."""
+    from paris_erp import menu
+
+    return menu.with_nav(html)
+
+
 class StocktakePage:
     """hooks.page_renderer: /stocktake and /stocktake/decoder.js."""
 
@@ -73,5 +80,5 @@ class StocktakePage:
         nonce = secrets.token_urlsafe(16)
         token = "".join(c for c in str(_csrf() or "") if c.isalnum() or c in "-_")
         with open(frappe.get_app_path("paris_erp", "public", "html", "stocktake.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
+            body = _with_nav(fh.read()).replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)

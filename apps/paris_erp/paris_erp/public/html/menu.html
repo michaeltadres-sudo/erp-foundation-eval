@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#13294B">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PARIS">
+<link rel="icon" href="/paris-home-192.png">
+<link rel="apple-touch-icon" href="/paris-home-192.png">
+<title>PARIS - القايمة</title>
+<!-- MENU (Michael 24 Dec, look 2): the doors and the reports of the person signed in. This page holds no figure: it asks paris_erp.menu.my_menu,
+     which lists only what he may already open, and writes the answer as text only. Every target checks its own rules when it opens. -->
+<style nonce="{{NONCE}}">
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#F6F4EF;color:#1A1A1A;font-size:16px;line-height:1.5}
+header{position:sticky;top:0;background:#1E3A5F;color:#fff;padding:12px 14px;z-index:2}
+header h1{font-size:20px;margin:0}
+header small{display:block;color:#C9D3E3;font-size:13px}
+main{padding:12px;max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.go{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.go a{display:flex;align-items:center;justify-content:center;min-height:62px;border-radius:14px;background:#13294B;color:#fff;text-decoration:none;font-weight:700;font-size:17px;text-align:center;padding:6px}
+.go a:first-child{background:#B8430A}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tiles a{display:flex;flex-direction:column;gap:3px;min-height:92px;border-radius:16px;background:#fff;color:#13294B;text-decoration:none;padding:12px;box-shadow:0 1px 2px rgba(19,41,75,.1)}
+.tiles a.r{background:#FBE9DF}
+.tiles b{font-size:18px}.tiles small{color:#5F5A52;font-size:13px}
+.list{background:#fff;border-radius:16px;overflow:hidden}
+.list h2{margin:0;padding:12px 14px 4px;font-size:15px;color:#5F5A52;font-weight:600}
+.list a{display:flex;align-items:center;gap:10px;min-height:54px;padding:8px 14px;border-top:1px solid #F0ECE4;color:#1A1A1A;text-decoration:none}
+.list h2+a{border-top:0}
+.list a span{flex:1;font-weight:600}
+.list a small{display:block;font-weight:400;color:#5F5A52;font-size:13.5px}
+.list a i{font-style:normal;color:#A79F90}
+.find{width:100%;border:1px solid #CFC8BB;border-radius:12px;min-height:46px;padding:0 14px;background:#fff;font:inherit}
+.msg{text-align:center;padding:30px 10px;color:#5F5A52}
+a:focus-visible,input:focus-visible{outline:3px solid #E8590C;outline-offset:2px}
+</style>
+</head>
+<body>
+<header><h1 id="title">القايمة</h1><small id="sub">بيحمّل...</small></header>
+<main id="main"><div class="msg">بيحمّل...</div></main>
+<!--PARIS_NAV-->
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var door = new URLSearchParams(location.search).get("door") || "";
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function safe(u) { return typeof u === "string" && u.charAt(0) === "/" && u.charAt(1) !== "/" && u.charAt(1) !== "\\"; }
+  function link(u, cls) { var a = el("a", cls); if (safe(u)) { a.href = u; } return a; }
+  function row(x) {
+    var a = link(x.u);
+    var t = el("span", null, x.l);
+    if (x.h) { t.appendChild(el("small", null, x.h)); }
+    a.appendChild(t);
+    a.appendChild(el("i", null, "‹"));
+    return a;
+  }
+  function show(nodes) { var m = document.getElementById("main"); m.replaceChildren.apply(m, nodes); }
+  function message(t) { show([el("div", "msg", t)]); }
+
+  function home(m) {
+    var out = [];
+    var direct = (m.direct || []).filter(function (x) { return safe(x.u); });
+    if (direct.length) {
+      var g = el("div", "go");
+      direct.forEach(function (x) { var a = link(x.u); a.textContent = x.l; g.appendChild(a); });
+      out.push(g);
+    }
+    var t = el("div", "tiles");
+    (m.doors || []).forEach(function (d) {
+      var a = link(d.u, d.k === "reports" ? "r" : "");
+      a.appendChild(el("b", null, d.l));
+      a.appendChild(el("small", null, d.h));
+      t.appendChild(a);
+    });
+    if ((m.doors || []).length) { out.push(t); }
+    if (!out.length) { out.push(el("div", "msg", "مفيش أبواب تانية لشاشتك. ارجع للرئيسية.")); }
+    return out;
+  }
+
+  function reports(m, sections) {
+    var mine = (m.entries || []).filter(function (e) { return e.door === "reports"; });
+    var box = el("div");
+    function fill(q) {
+      var nodes = [];
+      var hit = mine.filter(function (e) { return !q || (e.l + " " + (e.h || "")).indexOf(q) >= 0; });
+      sections.forEach(function (s) {
+        var l = hit.filter(function (e) { return e.sec === s[0]; });
+        if (!l.length) { return; }
+        var list = el("div", "list");
+        list.appendChild(el("h2", null, s[1] + " (" + l.length + ")"));
+        l.forEach(function (e) { list.appendChild(row(e)); });
+        nodes.push(list);
+      });
+      if (!nodes.length) { nodes.push(el("div", "msg", q ? "مفيش تقرير بالاسم ده" : "مفيش تقارير لشاشتك")); }
+      box.replaceChildren.apply(box, nodes);
+    }
+    var f = el("input", "find");
+    f.type = "search";
+    f.placeholder = "دوّر على تقرير";
+    f.setAttribute("aria-label", "دوّر على تقرير");
+    f.addEventListener("input", function () { fill(f.value.trim()); });
+    fill("");
+    return [f, box];
+  }
+
+  var SECTIONS = [["s", "المبيعات والفريق"], ["k", "المخزن"], ["m", "الفلوس"], ["v", "الموردين"], ["c", "الزباين"]];
+
+  fetch("/api/method/paris_erp.menu.my_menu", {credentials: "same-origin", cache: "no-store", headers: {"Accept": "application/json"}})
+    .then(function (r) {
+      if (r.status === 401 || r.status === 403) { throw {login: true}; }
+      if (!r.ok) { throw {status: r.status}; }
+      return r.json();
+    })
+    .then(function (j) {
+      var m = j.message || {};
+      document.getElementById("sub").textContent = "";
+      if (!door) { show(home(m)); return; }
+      var d = (m.doors || []).filter(function (x) { return x.k === door; })[0];
+      if (!d) {
+        document.getElementById("title").textContent = "القايمة";
+        message("الباب ده مش في شاشتك.");
+        return;
+      }
+      document.getElementById("title").textContent = d.l;
+      document.title = "PARIS - " + d.l;
+      if (door === "reports") { show(reports(m, SECTIONS)); return; }
+      var list = el("div", "list");
+      (m.entries || []).filter(function (e) { return e.door === door; }).forEach(function (e) { list.appendChild(row(e)); });
+      show([list]);
+    })
+    .catch(function (e) {
+      document.getElementById("sub").textContent = "";
+      message(e && e.login ? "سجّل دخول بحسابك الأول." : "مش قادر يحمّل دلوقتي. جرّب تاني.");
+    });
+})();
+</script>
+</body>
+</html>

@@ -152,27 +152,21 @@ def slug_names(slug):
 # The buttons of each screen. kind: page (desk page name), doctype (its list), report (query report), method (a whitelisted method whose
 # answer the screen shows). A button is shown only when its target EXISTS on this site (another feature may not be merged yet) and the
 # person may open it (paris_erp.role_screens checks DocPerm / page roles / the D-097 action) and it is inside the role's scope.
-BUTTONS = [
-    {"key": "pos", "for": {CASHIER, MANAGER}, "kind": "page", "target": "paris-pos", "label": "شاشة البيع", "hint": "بيع، مرتجع، وفتح وقفل الوردية"},
-    {"key": "approvals", "for": {MANAGER}, "kind": "page", "target": "paris-approvals", "label": "الموافقات", "hint": "طلبات مستنية موافقتك",
-     "action": ("APR-VIEW", ())},
-    {"key": "handover", "for": {MANAGER, ACCOUNTANT}, "kind": "page", "target": "paris-cash-handover", "label": "تسليم النقدية",
-     "hint": "تسليم واستلام فلوس الفرع"},
-    {"key": "expenses", "for": {MANAGER, ACCOUNTANT}, "kind": "doctype", "target": "PARIS Branch Expense", "label": "مصروفات الفرع",
-     "hint": "تسجيل مصروف بإيصال"},
-    {"key": "stocktake", "for": {MANAGER, KEEPER}, "kind": "doctype", "target": "PARIS Stocktake", "label": "الجرد", "hint": "عدّ البضاعة في الفرع"},
-    {"key": "transfers", "for": {KEEPER, MANAGER}, "kind": "doctype", "target": "PARIS Transfer Suggestion", "label": "تحويلات الفروع",
-     "hint": "بضاعة رايحة وجاية بين الفروع"},
-    {"key": "cheques", "for": {MANAGER, ACCOUNTANT}, "kind": "doctype", "target": "PARIS Cheque", "label": "الشيكات", "hint": "شيكات العملاء والموردين"},
-    {"key": "team", "for": {MANAGER}, "kind": "method", "target": "paris_erp.sales_team.sales_team_report", "label": "فريق البيع",
-     "hint": "قطع ومبيعات كل بائع"},
-    {"key": "my_sales", "for": {SALES}, "kind": "method", "target": "paris_erp.sales_team.my_sales", "label": "مبيعاتي", "hint": "قطعك والتارجت بتاعك"},
-    {"key": "invoices", "for": {ACCOUNTANT}, "kind": "doctype", "target": "Sales Invoice", "label": "فواتير المبيعات", "hint": "مراجعة الفواتير"},
-    {"key": "payments", "for": {ACCOUNTANT}, "kind": "doctype", "target": "Payment Entry", "label": "سندات القبض والصرف", "hint": "تحصيل ودفع"},
-    {"key": "journals", "for": {ACCOUNTANT}, "kind": "doctype", "target": "Journal Entry", "label": "قيود اليومية", "hint": "قيد يدوي"},
-    {"key": "ledger", "for": {ACCOUNTANT}, "kind": "report", "target": "General Ledger", "label": "دفتر الأستاذ", "hint": "حركة أي حساب"},
-    {"key": "receivable", "for": {ACCOUNTANT}, "kind": "report", "target": "Accounts Receivable", "label": "مديونيات العملاء", "hint": "مين عليه فلوس ومن إمتى"},
-]
+# MENU (24 Dec): the buttons come from the one menu registry (paris_erp.menu_logic), the single source of every button of the program.
+def _menu_logic():
+    try:
+        from paris_erp import menu_logic
+    except ImportError:          # this file loaded on its own (unit tests): its neighbour, by path
+        import importlib.util
+        import os
+
+        spec = importlib.util.spec_from_file_location("paris_menu_logic", os.path.join(os.path.dirname(os.path.abspath(__file__)), "menu_logic.py"))
+        menu_logic = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(menu_logic)
+    return menu_logic
+
+
+BUTTONS = _menu_logic().staff_buttons()
 
 
 def route_of(button):

@@ -53,9 +53,8 @@ PROVIDERS = (
 # {"ok": bool, "since": text} for the standby.
 APPROVAL_CARDS = ("paris_erp.approvals_inbox", "paris_erp.approvals", "paris_erp.approval_inbox")
 STANDBY_CARDS = ("paris_erp.standby", "paris_erp.standby_guard")
-# Quick actions: (key, desk Page) shown only when the page exists; every target keeps its own server-side rules.
-ACTIONS = (("daily", "paris-daily-report"), ("approvals", "paris-approvals"), ("handover", "paris-cash-handover"),
-           ("permissions", "paris-permissions"))
+# Quick actions (MENU, Michael 24 Dec): from the one menu registry (menu_logic.OWNER_HOME: «شاشة البيع», «اسأل باريس», the approvals,
+# the reports he opens most, the full desk), each shown only when its target exists and may be opened; every target keeps its own rules.
 
 
 # ---------------------------------------------------------------- who may see it
@@ -241,8 +240,13 @@ def _backup():
 
 
 def _actions():
-    out = [{"k": k, "u": f"/desk/{page}"} for k, page in ACTIONS if frappe.db.exists("Page", page)]
-    return out + [{"k": "desk", "u": "/desk"}]
+    from paris_erp import menu
+
+    ok, out = _call(menu.home_actions)
+    out = [a for a in (out or []) if isinstance(a, dict) and isinstance(a.get("u"), str)] if ok else []
+    if not any(a.get("k") == "desk" for a in out):
+        out.append({"k": "desk", "l": "النظام الكامل", "u": "/desk"})
+    return out
 
 
 def build(day=None):
@@ -345,6 +349,13 @@ REFUSED_PAGE = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><meta charset=\"ut
                 "<p><a href=\"/desk\">رجوع للنظام</a></p></body></html>")
 
 
+def _with_nav(html):
+    """MENU (24 Dec): the fixed bar and «رجوع» (public/js/paris_nav.js, inlined with this page's nonce; paris_erp.menu.with_nav)."""
+    from paris_erp import menu
+
+    return menu.with_nav(html)
+
+
 class OwnerHomePage:
     """hooks.page_renderer: /paris-home (the owner only), /paris-home.webmanifest and the icons (public: they carry no data)."""
 
@@ -384,5 +395,5 @@ class OwnerHomePage:
             return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
         nonce = secrets.token_urlsafe(16)
         with open(HTML, encoding="utf-8") as f:
-            body = f.read().replace("{{NONCE}}", nonce)
+            body = _with_nav(f.read()).replace("{{NONCE}}", nonce)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)

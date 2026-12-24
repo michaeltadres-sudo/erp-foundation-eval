@@ -325,16 +325,31 @@ def test_palette_is_the_design_navy_and_orange():
 WWW = ("owner_home", "ask", "ask_ai", "cashflow", "obligations", "advances", "stocktake", "menu")
 
 
+RENDERERS = {"owner_home": "owner_home.py", "ask": "ask.py", "ask_ai": "ask_ai.py", "cashflow": "cashflow.py", "obligations": "obligations.py",
+             "advances": "advances.py", "stocktake": "stocktake_page.py", "menu": "menu.py"}
+
+
 def test_every_phone_page_carries_the_bar_with_its_nonce():
+    """The bar's script is inlined in every phone page at its marker, under the page's own CSP nonce (an app installed at runtime has no
+    /assets build, so the script is read from the app, as the stocktake decoder and the cashier's service worker are)."""
     for f in WWW:
         page = (APP / "public/html" / f"{f}.html").read_text(encoding="utf-8")
-        assert '<script nonce="{{NONCE}}" src="/assets/paris_erp/js/paris_nav.js"></script>' in page, f
+        assert page.count("<!--PARIS_NAV-->") == 1, f
+        assert page.index("<!--PARIS_NAV-->") > page.index("<body>"), f
+        src = (APP / RENDERERS[f]).read_text(encoding="utf-8")
+        assert re.search(r"with_nav\((?:fh|f)\.read\(\)\)\.replace\(\"\{\{NONCE\}\}\", nonce\)", src), (f, "the nav first, then the nonce")
+    m = (APP / "menu.py").read_text(encoding="utf-8")
+    assert """'<script nonce="{{NONCE}}">' + js + "</script>\"""" in m
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "{{NONCE}}" not in js and "{{CSRF}}" not in js and "<!--PARIS_NAV-->" not in js
 
 
 def test_hooks_carry_the_bar_on_the_desk_and_the_menu_page():
     h = (APP / "hooks.py").read_text(encoding="utf-8")
-    assert 'app_include_js.append("/assets/paris_erp/js/paris_nav.js")' in h
-    assert 'page_renderer.append("paris_erp.menu.MenuPage")' in h
+    assert 'app_include_js.append("/paris-nav.js")' in h
+    assert 'page_renderer.append("paris_erp.menu.MenuPage")' in h and 'page_renderer.append("paris_erp.menu.NavScriptPage")' in h
+    m = (APP / "menu.py").read_text(encoding="utf-8")
+    assert 'NAV_PATH = "paris-nav.js"' in m and 'mimetype="application/javascript"' in m
 
 
 def test_nav_script_is_safe():

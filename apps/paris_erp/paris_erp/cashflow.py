@@ -324,6 +324,15 @@ def get_forecast(company=None):
 
 
 # ---------------------------------------------------------------- the phone page
+
+
+def _with_nav(html):
+    """MENU (24 Dec): the fixed bar and «رجوع» (public/js/paris_nav.js, inlined with this page's nonce; paris_erp.menu.with_nav)."""
+    from paris_erp import menu
+
+    return menu.with_nav(html)
+
+
 class CashflowPage:
     """hooks.page_renderer: /paris-cashflow (the owner, or a person he granted CASHFLOW-VIEW). The page holds no figure."""
 
@@ -354,6 +363,6 @@ class CashflowPage:
             return self._headers(Response(REFUSED_PAGE, status=403, mimetype="text/html"))
         nonce = secrets.token_urlsafe(16)
         with open(frappe.get_app_path("paris_erp", "public", "html", "cashflow.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce)
+            body = _with_nav(fh.read()).replace("{{NONCE}}", nonce)
         return self._headers(Response(body, status=200, mimetype="text/html"), nonce)
 

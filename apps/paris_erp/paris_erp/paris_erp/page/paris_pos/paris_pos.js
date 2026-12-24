@@ -2607,6 +2607,13 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			openPay();
 		});
 		R.querySelector("#pp-return-btn").addEventListener("click", openReturn);
+		// MENU (24 Dec, design: «خروج» went to /desk): it goes to the person's own home (paris_nav.js), /desk when that is not loaded
+		R.querySelector(".pp-exit").addEventListener("click", (e) => {
+			if (window.parisNav && window.parisNav.home) {
+				e.preventDefault();
+				window.parisNav.home();
+			}
+		});
 		R.querySelector("#pp-exchange-btn").addEventListener("click", openExchange);
 		R.querySelector("#pp-cash-btn").addEventListener("click", openCash);
 		R.querySelector("#pp-close-btn").addEventListener("click", openClose);

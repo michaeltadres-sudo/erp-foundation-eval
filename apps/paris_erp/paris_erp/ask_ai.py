@@ -208,6 +208,13 @@ def _csrf():
         return ""
 
 
+def _with_nav(html):
+    """MENU (24 Dec): the fixed bar and «رجوع» (public/js/paris_nav.js, inlined with this page's nonce; paris_erp.menu.with_nav)."""
+    from paris_erp import menu
+
+    return menu.with_nav(html)
+
+
 class AskAiPage:
     """hooks.page_renderer: /ask-ai (the people of /ask). The page holds no figure."""
 
@@ -228,7 +235,7 @@ class AskAiPage:
         nonce = secrets.token_urlsafe(16)
         token = "".join(c for c in cstr(_csrf()) if c.isalnum() or c in "-_")
         with open(frappe.get_app_path("paris_erp", "public", "html", "ask_ai.html"), encoding="utf-8") as fh:
-            body = fh.read().replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
+            body = _with_nav(fh.read()).replace("{{NONCE}}", nonce).replace("{{CSRF}}", token)
         r = A.AskPage._headers(Response(body, status=200, mimetype="text/html"), nonce)
         r.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"    # the voice button: this page's own microphone only
         return r
