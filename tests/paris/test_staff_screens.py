@@ -318,3 +318,42 @@ def test_the_sweep_never_touches_the_menu_bar_and_runs_where_the_rules_are():
     assert 'closest("#paris-nav")' in js                  # the bar's links come from my_menu, already checked by the server
     assert "MutationObserver" in js and "frappe-mobile-nav-item" in js
     assert "ws.hide" in js
+
+
+# ------------------------------------------------------------------------------------------------------------- the shells (Frappe "Build")
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_a_shell_the_server_refuses_closes_every_address_under_it():
+    """owner-lab run 51614605945: the cashier's desk drew /desk/build/<doctype> links; the route guard refuses a desk address by its FIRST
+    segment (role_screens._slug_rule: "build" is Frappe's Build workspace), so every address under that shell is refused to him."""
+    closed = [p for p in ALL_PAGES if not L.page_allowed((L.CASHIER,), p)]
+    rules = dict(L.hide_rules((L.CASHIER,), closed, ["Build", "Stock"], {"sales-invoice", "todo"}), heads=["build"])
+    for h in ("/desk/build", "/desk/build/todo", "/desk/Build/event", "/app/build/tag", "/desk/build/notification-settings"):
+        assert _closed(h, rules) is True, h
+    for h in ("/desk", "/desk/paris-pos", "/desk/paris-erp/paris-cash-move", "/desk/sales-invoice", "/desk/todo", "/desk/accounts/sales-invoice",
+              "/desk/buildings"):
+        assert _closed(h, rules) is False, h
+    # without a head the first segment is not judged on its own (the server's own answer decides which shells are heads)
+    assert _closed("/desk/stock/item", dict(rules, heads=[])) is False
+
+
+def test_closed_shells_lose_every_row_and_are_judged_by_the_route_guard_itself():
+    fs = _fn("role_screens.py", "_filter_sidebars")
+    assert "_slug_closed" in fs and "heads" in fs and 'entry["items"] = []' in fs
+    sc = _fn("role_screens.py", "_slug_closed")
+    assert "_slug_rule(h, user, slug)" in sc                       # the very function that refuses the address, not a copy of it
+    assert "message_log" in sc and "finally" in sc                 # the refusal's message does not reach the person's boot
+    assert "except frappe.PermissionError" in sc and "except Exception" not in sc
+    boot = _fn("role_screens.py", "boot_session")
+    assert 'rules["heads"]' in boot
+    rule = _fn("role_screens.py", "_slug_rule")
+    assert rule.count("_refuse(") == 3                            # the route guard itself is unchanged: doctype, page, workspace
+
+
+def test_the_desk_settings_are_set_after_frappe_sets_them():
+    """Frappe 16.60.2 (frappe/boot.py) sets bootinfo.desk_settings AFTER the boot_session hooks: the search / notifications tabs are turned
+    off in extend_bootinfo (frappe/sessions.py runs it on every boot, cached or not)."""
+    hooks = (APP / "hooks.py").read_text(encoding="utf-8")
+    assert 'extend_bootinfo = ["paris_erp.role_screens.extend_bootinfo"]' in hooks
+    ext = _fn("role_screens.py", "extend_bootinfo")
+    assert "boot_screen" in ext and "desk_settings" in ext and "held(" in ext
+    assert "desk_settings" not in _fn("role_screens.py", "boot_session")     # set there it was overwritten by Frappe
