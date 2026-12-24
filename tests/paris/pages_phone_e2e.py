@@ -99,8 +99,13 @@ NAV = r"""(want) => {
   const all = Array.from(document.querySelectorAll('a[href]')).filter(seen);
   const links = all.filter(mine).map(a => a.getAttribute('href'));
   const other = all.filter(a => !mine(a)).map(a => a.getAttribute('href'));
+  // review M2: on the desk the dock sits just above Frappe's own phone tab bar when that bar is shown; its floor is that bar's top
+  const fm = document.querySelector('frappe-mobile-nav.desk-mobile-nav');
+  // (not on a simple screen: its tabs are switched off or swept and the dock covers that row, paris_nav.js)
+  const fr = fm && !document.body.classList.contains('paris-simple') && getComputedStyle(fm).display !== 'none' ? fm.getBoundingClientRect() : null;
+  const floor = fr && fr.height > 0 && fr.bottom >= innerHeight - 2 ? fr.top : innerHeight;
   return {nav: true, back: vis(back), back_text: back ? back.textContent.trim() : '', bar: vis(bar), bar_links: bar ? bar.querySelectorAll('a[href]').length : 0,
-          shown: want.filter(h => links.includes(h)), elsewhere: want.filter(h => other.includes(h)), h: innerHeight};
+          shown: want.filter(h => links.includes(h)), elsewhere: want.filter(h => other.includes(h)), h: innerHeight, floor: floor};
 }"""
 
 
@@ -122,8 +127,8 @@ def nav_problems(page, who):
     if who.get("bar") is True:
         if not bar or not bar.get("shown") or st.get("bar_links", 0) < 2:
             why.append(f"the fixed bar is not visible: {bar} links={st.get('bar_links')}")
-        elif bar["y"] + bar["h"] < st["h"] - 2:
-            why.append(f"the bar is not at the bottom of the screen: {bar}")
+        elif bar["y"] + bar["h"] < st.get("floor", st["h"]) - 2 or bar["y"] + bar["h"] > st.get("floor", st["h"]) + 2:
+            why.append(f"the bar is not at the bottom of the screen (just above Frappe's own tab bar when shown): {bar} floor={st.get('floor')}")
     if who.get("bar") is False and bar and bar.get("shown"):
         why.append("a bar is shown to a person whose screen has none")
     if st.get("shown"):
@@ -155,6 +160,18 @@ def back_expected(page, before, prev):
         return page.evaluate("() => { const h = document.querySelector('#paris-nav [data-pn=\"home\"]'); return h ? h.getAttribute('href') : null; }")
     except Exception:  # noqa: BLE001
         return None
+
+
+def same_screen(a, b):
+    """The same screen: the same path (the query aside), or a desk path with and without its shell segment (Frappe 16 writes the shell into
+    the address of a list or report and drops it for a page: /desk/paris-erp/paris-home and /desk/paris-home are one screen)."""
+    a, b = (a or "").split("?")[0].rstrip("/"), (b or "").split("?")[0].rstrip("/")
+    if a == b:
+        return True
+    if not (a.startswith("/desk/") and b.startswith("/desk/")):
+        return False
+    sa, sb = a[6:].split("/"), b[6:].split("/")
+    return (len(sa) == len(sb) + 1 and sa[1:] == sb) or (len(sb) == len(sa) + 1 and sb[1:] == sa)
 
 
 def back_problems(page, errors, failed=(), prev=None):
@@ -197,8 +214,8 @@ def back_problems(page, errors, failed=(), prev=None):
     why = problems(page, errors, settle=6)
     dest = page.url.replace(BASE, "").split("#")[0]
     if expected:
-        same = dest == expected or dest.split("?")[0] == expected.split("?")[0]
-        home_too = expected.split("?")[0] in ("/desk", "/app") and dest.split("?")[0] == (back_expected(page, page.url, None) or "").split("?")[0]
+        same = dest == expected or same_screen(dest, expected)
+        home_too = expected.split("?")[0] in ("/desk", "/app") and same_screen(dest, back_expected(page, page.url, None) or "")
         if not (same or home_too):
             return f"«رجوع» from {_path(before)[:60]} landed on {dest[:60]}, expected {expected[:60]}"
     if why and (dest in failed or dest.split("?")[0] in failed):
@@ -214,24 +231,39 @@ REACHABLE = """(to) => {
     const r = e.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0 && r.x >= -1 && r.y >= -1 && r.x + r.width <= innerWidth + 1 && r.y + r.height <= innerHeight + 1)) continue;
     const s = getComputedStyle(e); if (s.visibility === 'hidden' || s.display === 'none') continue;
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    if (hit && (hit === e || e.contains(hit) || (hit.closest && hit.closest('frappe-mobile-nav-item') === e))) return {ok: true, y: r.y, h: r.height};
-    return {ok: false, covered_by: hit ? (hit.closest && hit.closest('#paris-nav') ? '#paris-nav' : hit.tagName) : null, y: r.y};
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    const own = hit && (hit === e || e.contains(hit) || (hit.closest && (hit.closest('frappe-mobile-nav-item') === e
+      || (!hit.closest('#paris-nav') && hit.closest('frappe-mobile-nav')))));
+    if (own) return {ok: true, x: x, y: y};
+    return {ok: false, covered_by: hit ? (hit.closest && hit.closest('#paris-nav') ? '#paris-nav' : hit.tagName + '.' + hit.className) : null, y: r.y};
   }
   return {ok: false, found: els.length};
 }"""
 
 
 def profile_problems(page):
-    """M2: Frappe's own Profile tab is on the screen and not covered by the PARIS dock (the bar appears once the desk has loaded it)."""
+    """M2: Frappe's own Profile tab is on the screen, not covered by the PARIS dock (the bar appears once the desk has loaded it), and a press
+    on that very point opens /desk/profile (the desk's sign-out on a phone)."""
     st = {}
     t0 = time.time()
     while time.time() - t0 < 12:
         st = page.evaluate(REACHABLE, "/desk/profile")
         if st.get("ok"):
-            return ""
+            break
         page.wait_for_timeout(500)
-    return f"/desk/profile is not reachable from a visible element: {st}"
+    if not st.get("ok"):
+        return f"/desk/profile is not reachable from a visible element: {st}"
+    try:
+        page.mouse.click(st["x"], st["y"])
+    except Exception as e:  # noqa: BLE001
+        return f"the Profile tab could not be pressed: {type(e).__name__}"
+    t0 = time.time()
+    while time.time() - t0 < 15:
+        page.wait_for_timeout(500)
+        if _path(page.url).split("?")[0] == "/desk/profile":
+            return ""
+    return f"pressing the Profile tab did not open /desk/profile: {_path(page.url)[:80]}"
 
 
 OUT = """() => { const b = document.querySelector('#paris-nav [data-pn="out"]'); if (!b) return {found: false};
@@ -260,10 +292,13 @@ def signout_problems(page, ctx, home):
     page.once("dialog", lambda d: d.accept())
     try:
         page.locator('#paris-nav [data-pn="out"]').first.click(timeout=5000)
-        page.wait_for_timeout(1500)
-        yes = page.locator(".modal.show .btn-primary")             # the desk's own "Are you sure?" (frappe.app.logout)
-        if yes.count() and yes.first.is_visible():
-            yes.first.click(timeout=5000)
+        yes = page.locator(".modal.show .btn-modal-primary, .modal.show .modal-footer .btn-primary")   # the desk's own "Are you sure?" (frappe.confirm)
+        t0 = time.time()
+        while time.time() - t0 < 8 and "/login" not in page.url:
+            page.wait_for_timeout(500)
+            if yes.count() and yes.first.is_visible():
+                yes.first.click(timeout=5000)
+                break
     except Exception as e:  # noqa: BLE001
         return f"«خروج» could not be pressed: {type(e).__name__}"
     t0 = time.time()
@@ -319,7 +354,7 @@ def main():
             home = who.get("home")
             limit = int(who.get("limit") or 40)
             failed = set()                  # screens that failed their own check (a «رجوع» landing there is not counted twice)
-            profile_done = not who.get("profile")
+            first_desk = None              # the first desk screen that opened clean: the Profile check (M2) is made there, at the end
             if home:
                 prev = page.url
                 why = visit(page, home, errors)
@@ -333,10 +368,8 @@ def main():
                 out(f"{key}_home_right_to_left", rtl == "rtl", str(rtl))
                 seen.add(home)
                 todo = links_of(page) + todo
-                if not why and not profile_done and home.startswith("/desk"):
-                    pw = profile_problems(page)
-                    out(f"{key}_desk_profile_reachable", not pw, pw or f"Profile reachable on {home}")
-                    profile_done = True
+                if not why and home.startswith("/desk"):
+                    first_desk = home
                 if not nw and who.get("deep", True):
                     bw = back_problems(page, errors, failed, prev)
                     out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
@@ -357,10 +390,8 @@ def main():
                     continue
                 nw = nav_problems(page, who)
                 out(f"{key}_bar_and_back_{name}", not nw, nw or "bar and «رجوع» shown")
-                if not profile_done and path.startswith("/desk/"):
-                    pw = profile_problems(page)
-                    out(f"{key}_desk_profile_reachable", not pw, pw or f"Profile reachable on {path}")
-                    profile_done = True
+                if first_desk is None and path.startswith("/desk/") and not path.startswith("/desk/paris-pos"):
+                    first_desk = path       # not the cashier screen: its own shift dialog and backdrop sit over the whole window
                 if path.startswith("/paris-menu") and who.get("deep", True):       # the doors: every entry the menu shows opens clean
                     new = [h for h in links_of(page) if h not in seen and h not in todo]
                     menu_links.update(new)
@@ -369,8 +400,12 @@ def main():
                     bw = back_problems(page, errors, failed, prev)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
-            if not profile_done:
-                out(f"{key}_desk_profile_reachable", False, "no desk screen was opened to check it")
+            if who.get("profile"):
+                if not first_desk:
+                    out(f"{key}_desk_profile_reachable", False, "no desk screen was opened to check it")
+                else:
+                    pw = visit(page, first_desk, errors) or profile_problems(page)
+                    out(f"{key}_desk_profile_reachable", not pw, pw or f"Profile reachable and opened from {first_desk}")
             sw = signout_problems(page, ctx, home)                 # last: it ends this person's session
             out(f"{key}_signs_out", not sw, sw or "«خروج» visible, the session ended")
             ctx.close()

@@ -508,3 +508,29 @@ def test_the_phone_check_proves_profile_sign_out_and_where_back_lands():
     exp = ast.literal_eval(re.search(r"MENU_EXPECT = (\{.*?\n\})\n", lab, re.S).group(1))
     assert "/desk/paris-pos" in exp["cashier_br1"]["pages"] and "/desk/paris-pos" in exp["manager_br1"]["pages"]
     assert exp["owner"].get("profile") is True and exp["stock"].get("profile") is True
+
+
+def test_the_phone_check_knows_the_dock_sits_on_frappes_tab_bar_and_a_screen_keeps_its_shell(monkeypatch, tmp_path):
+    """owner-lab run 51682641516 (D-072): the bar's floor is the top of Frappe's own phone tab bar when that bar is shown (review M2), not the
+    window's bottom; a desk screen is the same with or without its shell segment (/desk/paris-erp/paris-home = /desk/paris-home); the Profile
+    tab is pressed and must open /desk/profile; the desk's "Are you sure?" button is .btn-modal-primary (Frappe 16.60.2 dialog.js)."""
+    import importlib.util
+    import sys
+    import types
+    e2e = (ROOT / "tests/paris/pages_phone_e2e.py").read_text(encoding="utf-8")
+    assert "frappe-mobile-nav.desk-mobile-nav" in e2e and "floor" in e2e and "paris-simple" in e2e
+    assert ".btn-modal-primary" in e2e and "page.mouse.click" in e2e
+    sync = types.ModuleType("playwright.sync_api")
+    sync.sync_playwright = lambda: None
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync)
+    people = tmp_path / "people.json"
+    people.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["pages_phone_e2e.py", "https://lab.invalid", str(people)])
+    spec = importlib.util.spec_from_file_location("pages_phone_e2e_t", ROOT / "tests/paris/pages_phone_e2e.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.same_screen("/desk/paris-erp/paris-home", "/desk/paris-home") and m.same_screen("/desk/paris-home", "/desk/accounts/paris-home")
+    assert m.same_screen("/desk/paris-pos?x=1", "/desk/paris-pos")
+    assert not m.same_screen("/desk/paris-erp/paris-cash-move", "/desk/paris-home")
+    assert not m.same_screen("/desk/paris-pos", "/paris-pos") and not m.same_screen("/paris-home", "/desk/paris-home")

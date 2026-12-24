@@ -62,6 +62,10 @@
 	function guard() {
 		if (!simple() || !frappe.get_route) return;
 		document.body.classList.add("paris-simple");
+		// the desk's "startup" comes before its router has read the address (frappe.router.route() is async): no route yet is not the
+		// home page. Sending him home then turned every opened or reloaded screen (the cashier screen too) into his home; the router's
+		// "change", once the address is read, calls this again.
+		if (!frappe.router || frappe.router.current_route == null) return;
 		const r = frappe.get_route() || [];
 		const head = String(r[0] || "");
 		// the home page and the workspaces are never this person's start: his screen is. Any other route (a list, form or report a button opens)

@@ -198,7 +198,10 @@ def scope():
 def live_sale():
     s = login("cashier_br1")
     import datetime
-    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    import zoneinfo
+    # the site's own day (erpnext_setup.sh: Africa/Cairo), not the runner's UTC clock: between 22:00 and 24:00 UTC the shift was dated the
+    # day before the site's today and the sale was refused [NO_OPEN_SHIFT] "opened on another day" (owner-lab run 51682641516)
+    now = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d %H:%M:%S")
     r = s.post(f"{URL}/api/resource/POS Opening Entry", json={"doctype": "POS Opening Entry", "period_start_date": now, "posting_date": now[:10],
                                                            "company": "TEST PARIS GROUP", "pos_profile": P["BR1"], "user": USERS["cashier_br1"]["user"], "docstatus": 1,
                                                            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500},

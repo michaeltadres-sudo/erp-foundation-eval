@@ -539,3 +539,16 @@ def test_the_owners_list_cites_the_runtime_proof_of_the_refusals():
     doc = (ROOT / "docs/reviews/STAFF_SCREENS_24dec.md").read_text(encoding="utf-8")
     para = doc.split("\n\n")[2]
     assert "f36_runtime_attacks.py" in para and "51648333282" in para, para
+
+
+def test_the_route_guard_waits_for_the_desk_to_read_the_address():
+    """owner-lab run 51682641516: the desk's "startup" comes before its router has read the address (Frappe 16.60.2 desk.js set_route ->
+    router.route() is async), so frappe.get_route() was still empty and the guard sent every opened or reloaded screen (the cashier screen
+    too) to the person's home. The guard now waits for a read route; the router's "change" calls it again. It still sends the home page and
+    the workspaces to his screen, and it opens nothing: the server refuses what is outside the screen."""
+    js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
+    g = js[js.index("function guard()"):js.index("function sweep(")]
+    assert "frappe.router.current_route == null) return;" in g
+    assert g.index("current_route == null") < g.index("frappe.set_route(")
+    assert '["", "home", "workspaces", "workspace"].includes(head.toLowerCase())' in g
+    assert 'frappe.router.on("change", guard)' in js
