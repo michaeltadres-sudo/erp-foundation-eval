@@ -11,7 +11,8 @@ Who may read (has_permission, the only gate; every route goes through it):
 - Blind count (fixed, D-032 / D-034): a cashier, any branch user without the manager role, and a branch manager while he has his own
   open shift (he could add up his drawer's expected cash) are refused ([BLIND_COUNT]); no per-person rule opens it to them.
 - D-097: RPT-DAILY-VIEW is the owner's per-person choice (Grant / Ask / Block, paris_erp.permission_rules). Default: the owner (always) and
-  PARIS Branch Manager. An accountant or a System Manager reads only with the owner's grant.
+  PARIS Branch Manager for the branches of his own POS Profiles. An accountant or a System Manager reads only with the owner's grant, also
+  when he holds PARIS Branch Manager too (review R3-1: the default role never opens a branch that is not his own).
 - Branch isolation (fixed): a branch-restricted user reads the branches of the POS Profiles he is listed on, never another, whatever rule;
   the owner and chain-wide users (with the grant) read every branch. A refused branch is [NOT_YOUR_BRANCH] and is logged.
 Nothing here reads or returns a cost (valuation, incoming rate, margin): managers never see cost (daily_report_logic.assert_no_cost)."""
@@ -62,16 +63,24 @@ def has_permission(user=None, branch=None):
         _refuse("BLIND_COUNT", f"{WHAT}: not open to a cashier, nor to a manager while he sells in his own open shift (blind count)", branch)
     chain = owner.is_owner(user) or not B.is_restricted(user)
     candidates = all_branches() if chain else B.user_branches(user)
-    granted = [b for b in candidates if PR.decide(user, ACTION, DEFAULT_ROLES, b) == "Grant"]
+    own = set(B.user_branches(user))
+
+    def roles_for(b):
+        # review R3-1: the default role opens only the branches of the user's own POS Profiles. A chain-wide user (an accountant role, or
+        # System Manager) who also holds PARIS Branch Manager reads any other branch only with the owner's rule (D-097, D-114).
+        return DEFAULT_ROLES if b in own else ()
+
+    granted = [b for b in candidates if PR.decide(user, ACTION, roles_for(b), b) == "Grant"]
     if branch is not None:
         # exact match on the server's own list: the database compares ids without case or trailing spaces, Python does not
         if not isinstance(branch, str) or branch not in candidates:
             _refuse("NOT_YOUR_BRANCH", f"{WHAT}: this branch is not yours", branch)
-        PR.require(ACTION, DEFAULT_ROLES, f"{WHAT} of {branch}", branch=branch, user=user)      # Ask / Block: refused, logged, owner alerted
+        PR.require(ACTION, roles_for(branch), f"{WHAT} of {branch}", branch=branch, user=user)      # Ask / Block: refused, logged, owner alerted
         return [branch], granted
     if not granted:
         # refused for every branch he has (a Block or Ask rule), or he has no branch at all
-        PR.require(ACTION, DEFAULT_ROLES, WHAT, branch=candidates[0] if candidates else None, user=user)
+        first = candidates[0] if candidates else None
+        PR.require(ACTION, roles_for(first), WHAT, branch=first, user=user)
     return granted, granted
 
 
