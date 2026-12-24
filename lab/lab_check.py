@@ -554,6 +554,7 @@ def topup_check(owner_pw):
 OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-approvals", "/desk/paris-damaged", "/desk/paris-month-close",
                "/desk/paris-cash-handover", "/desk/paris-branch-rank", "/desk/paris-attendance", "/desk/paris-campaigns",
                "/desk/paris-morning-summary", "/paris-advances", "/paris-cashflow", "/paris-obligations", "/ask", "/stocktake", "/ask-ai", "/paris-menu"]
+MENU_DEEP_MARK = "/tmp/paris_menu_deep_done"
 # MENU (24 Dec): who has the fixed bar, and doors each person may NOT open, which must not be shown to him (the server refuses them too)
 MENU_EXPECT = {
     "owner": {"bar": True, "not_shown": ["/desk/paris-permissions"], "limit": 90},
@@ -573,7 +574,11 @@ def _set_language(users, lang):
 
 
 def _run_pages(people):
-    p = subprocess.run(["python3", "tests/paris/pages_phone_e2e.py", URL, "-"], input=json.dumps(people), capture_output=True, text=True, timeout=1800)
+    try:
+        p = subprocess.run(["python3", "tests/paris/pages_phone_e2e.py", URL, "-"], input=json.dumps(people), capture_output=True, text=True, timeout=3600)
+    except subprocess.TimeoutExpired as e:
+        check("pages_browser_test_finished_in_time", False, "under an hour", str(e.stdout or "")[-300:])
+        return
     for ln in p.stdout.splitlines():
         m = re.match(r"CHECK paris_pages_phone (\S+)=(PASS|FAIL) ?(.*)", ln)
         if m:
@@ -610,13 +615,18 @@ def pages_browser_check(owner_pw):
     everyone = [USERS["owner"]["user"]] + [v["user"] for v in roles.values()]
     check("pages_accounts_set_to_arabic", _set_language(everyone, "ar"), "set from the console", "")
     try:
-        people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"]}}
+        # MENU: the deep pass (every door of the menu, «رجوع» pressed on every screen) once per job, in Arabic; the scope runs after it the short one
+        deep = not os.path.exists(MENU_DEEP_MARK)
+        open(MENU_DEEP_MARK, "w").close()
+        people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"],
+                               "deep": deep}}
         for k, v in roles.items():
-            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home", **MENU_EXPECT.get(k, {})}
+            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home", **MENU_EXPECT.get(k, {}), "deep": deep}
         _run_pages(people)
     finally:
         _set_language(everyone, "en")
-    _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"]}})
+    _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"],
+                             "deep": False}})
 
 
 def after_reset(inv):

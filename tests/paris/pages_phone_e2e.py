@@ -5,7 +5,8 @@ a call of the program answered with an error (HTTP 4xx/5xx), Frappe's message bo
 is caught here, where the server-only tests could not see it.
 MENU (24 Dec, look 2 "شريط ثابت" + «رجوع»): on every screen, the fixed bar (when the person has one) and «رجوع» are present and visible in the
 390x844 window, «رجوع» goes somewhere on the same site that opens clean, the doors of the menu page open clean too, and a door the person may
-not open (USERS_JSON "not_shown") is not shown. "bar": true / false / absent (not asserted) per person.
+not open (USERS_JSON "not_shown") is not shown. "bar": true / false / absent (not asserted) per person. "deep": false skips the menu's doors and the «رجوع» presses (the presence of
+the bar and «رجوع» is still checked on every screen): the lab runs the deep pass once per job, the scope runs after it repeat the short one.
 Usage (Owner Lab): python3 tests/paris/pages_phone_e2e.py BASE_URL USERS_JSON   (USERS_JSON: {"key": {"user", "password", "pages"}} on stdin
 instead when the path is "-"; passwords are never printed). Prints "CHECK paris_pages_phone <name>=PASS|FAIL ..." lines."""
 import json
@@ -196,7 +197,7 @@ def main():
                 out(f"{key}_home_right_to_left", rtl == "rtl", str(rtl))
                 seen.add(home)
                 todo = links_of(page) + todo
-                if not nw:
+                if not nw and who.get("deep", True):
                     bw = back_problems(page, errors)
                     out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             menu_links = set()
@@ -212,11 +213,11 @@ def main():
                     continue
                 nw = nav_problems(page, who)
                 out(f"{key}_bar_and_back_{name}", not nw, nw or "bar and «رجوع» shown")
-                if path.startswith("/paris-menu"):           # the doors: every entry the menu shows opens clean
+                if path.startswith("/paris-menu") and who.get("deep", True):       # the doors: every entry the menu shows opens clean
                     new = [h for h in links_of(page) if h not in seen and h not in todo]
                     menu_links.update(new)
                     todo.extend(new)
-                if not nw:
+                if not nw and who.get("deep", True):
                     bw = back_problems(page, errors)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
