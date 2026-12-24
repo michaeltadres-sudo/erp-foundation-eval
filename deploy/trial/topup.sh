@@ -7,7 +7,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 C="docker compose -f frappe_docker/pwd.yml exec -T backend"
 $C bash -c 'cat > /tmp/lab_seed_topup.py' < lab/lab_seed.py || { echo "FAILED: the program is not running"; exit 1; }
-out=$($C bash -c 'echo "{}" > /tmp/lab_none.json; cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/lab_seed_topup.py /tmp/lab_none.json topup; rc=$?; rm -f /tmp/lab_seed_topup.py; exit $rc' 2>&1)
+out=$(docker compose -f frappe_docker/pwd.yml exec -T -e LAB_TOPUP_FROM_DAYS_AGO="${LAB_TOPUP_FROM_DAYS_AGO:-}" backend bash -c 'echo "{}" > /tmp/lab_none.json; cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/lab_seed_topup.py /tmp/lab_none.json topup; rc=$?; rm -f /tmp/lab_seed_topup.py; exit $rc' 2>&1)
 rc=$?
 line=$(printf '%s\n' "$out" | grep -E '^(LAB_TOPUP|REFUSED)' | tail -1)
 [ $rc -eq 0 ] && [ "${line%% *}" = LAB_TOPUP ] && { echo "DONE: $line"; exit 0; }

@@ -345,9 +345,9 @@ frappe.connect()
 try:
     u = frappe.get_doc("User", "lab.cashier.br1@test.example")
     if sys.argv[1] == "add":
-        u.add_roles("Sales User")
+        u.add_roles("PARIS Branch Manager")     # a role a sales screen allows ([CASHIER_ROLES] refuses others), so the cashier stays on BR1
     else:
-        u.remove_roles("Sales User")
+        u.remove_roles("PARIS Branch Manager")
     frappe.db.commit()
     print("ROLES " + ",".join(sorted(r.role for r in frappe.get_doc("User", u.name).roles)))
 finally:
@@ -365,15 +365,19 @@ def _cashier_role(op):
 
 def cashier_tool_guard_check(cu):
     got = _cashier_role("add")
-    check("cashier_tool_guard_setup_extra_role", "Sales User" in got, "Sales User added from the console", got)
+    check("cashier_tool_guard_setup_extra_role", "PARIS Branch Manager" in got, "a second role added from the console", got)
     try:
-        pwx = "Cash-" + uuid.uuid4().hex[:14] + "-Xx1!"
-        p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=pwx + "\n", capture_output=True, text=True, timeout=300)
-        check("cashier_tool_refuses_a_cashier_with_another_role", p.returncode != 0 and p.stdout.startswith("FAILED"), "FAILED", (p.returncode, p.stdout[-120:]))
-        r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
-        check("cashier_password_unchanged_after_the_refusal", r.status_code == 200, 200, r.status_code)
+        if "PARIS Branch Manager" in got:              # only with the extra role in place: otherwise the tool would rightly change the lab password
+            pwx = "Cash-" + uuid.uuid4().hex[:14] + "-Xx1!"
+            p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=pwx + "\n", capture_output=True, text=True, timeout=300)
+            check("cashier_tool_refuses_a_cashier_with_another_role", p.returncode != 0 and p.stdout.startswith("FAILED"), "FAILED",
+                  (p.returncode, p.stdout[-120:]))
+            r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+            check("cashier_password_unchanged_after_the_refusal", r.status_code == 200, 200, r.status_code)
     finally:
         got = _cashier_role("remove")
+        # whatever happened above, the lab's own cashier password goes back (the later steps sign in with it)
+        subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=cu["password"] + "\n", capture_output=True, text=True, timeout=300)
     check("cashier_tool_guard_role_removed_again", got == "PARIS Cashier", "PARIS Cashier only", got)
 
 
@@ -541,8 +545,14 @@ def topup_check(owner_pw):
     q = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=1500)
     m2 = re.search(r"LAB_TOPUP (\{.*\})", q.stdout)
     second = json.loads(m2.group(1)) if m2 else {}
-    check("topup_never_twice_for_one_day", q.returncode == 0 and second.get("sales") == 0 and second.get("days") == 0 and second.get("skipped", 0) >= 1,
+    check("topup_never_twice_for_one_day", q.returncode == 0 and bool(m2) and second.get("sales") == 0 and second.get("days") == 0,
           "a second run makes nothing", (first, second))
+    # the per-day guard itself: a day in the middle that already has its fake sales is skipped, not made again (lab_seed topup, seeded check)
+    r3 = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=600, env=dict(os.environ, LAB_TOPUP_FROM_DAYS_AGO="3"))
+    m3 = re.search(r"LAB_TOPUP (\{.*\})", r3.stdout)
+    third = json.loads(m3.group(1)) if m3 else {}
+    check("topup_skips_a_day_that_has_its_sales", r3.returncode == 0 and third.get("sales") == 0 and third.get("skipped", 0) >= 3, "every day skipped",
+          third)
     o = requests.Session()
     o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
     r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", timeout=120)
