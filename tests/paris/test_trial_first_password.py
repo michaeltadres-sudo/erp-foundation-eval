@@ -373,8 +373,8 @@ def _open_page(t, who, age=0):
     return tok
 
 
-def _ran(t):
-    return (t / "docker.log").read_text().count("ARGV docker") if (t / "docker.log").exists() else 0
+def _ran(t):          # how many times a tool reached the program (each run sends its program to the container once, then runs it)
+    return (t / "docker.log").read_text().count("cat > /tmp/paris_set_") if (t / "docker.log").exists() else 0
 
 
 def test_m1_the_page_user_needs_roots_turn_for_the_owner_tool_whatever_its_own_folder_says():

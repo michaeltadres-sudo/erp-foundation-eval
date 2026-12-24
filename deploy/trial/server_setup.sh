@@ -28,6 +28,13 @@ chmod 755 /usr/local/bin/paris-first-password-open /usr/local/bin/paris-first-pa
 id paris-fp >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin paris-fp
 install -d -o paris-fp -g ubuntu -m 2775 /var/lib/paris-trial/fp                   # the page's open file (read by Caddy) and its done mark; ubuntu may remove them
 install -d -o paris-fp -g ubuntu -m 2770 /var/lib/paris-trial/fp-confirm            # the confirm channel: ubuntu writes, paris-fp reads
+# review of f2c11d2 (M1): whose turn it is (written by fp_open.sh as root) and each opening's used mark (written by the two tools as ubuntu):
+# places the page's user cannot write, so the tools never trust the page user's own folder (deploy/trial/fp_guard.sh)
+install -d -o root -g root -m 755 /var/lib/paris-trial/fp-turn
+install -d -o ubuntu -g ubuntu -m 755 /var/lib/paris-trial/fp-used
+if [ -e /var/lib/paris-trial/fp/password-set ] && [ ! -e /var/lib/paris-trial/fp-used/owner ]; then   # set through the page before this update
+  install -o ubuntu -g ubuntu -m 644 /dev/null /var/lib/paris-trial/fp-used/owner
+fi
 install -d -o root -g root -m 755 /usr/local/lib/paris-fp
 install -o root -g root -m 644 "$(dirname "$0")/first_password/service.py" /usr/local/lib/paris-fp/service.py
 printf '%s\n' 'paris-fp ALL=(ubuntu) NOPASSWD: /usr/bin/bash /home/ubuntu/paris/deploy/trial/set_owner_password.sh' \
@@ -105,6 +112,16 @@ systemctl enable caddy >/dev/null && systemctl reload-or-restart caddy
 
 say "7 the trial copy starts again after a reboot or a Docker update"
 printf 'TRIAL_HOSTNAME=%s\n' "$TRIAL_HOSTNAME" > /etc/paris-trial.env && chmod 644 /etc/paris-trial.env
+# review of f2c11d2 (M2): after an update that stopped once the new program was in the containers, bootstrap.sh puts the OLD commit back on disk,
+# so the start after a reboot may run old code that does not know the mark. This check lives outside the checkout and says it first.
+cat > /usr/local/sbin/paris-trial-half-check <<'HALF'
+#!/bin/sh
+if [ -f lab_state/update_incomplete ]; then
+  echo "HALF-UPDATED: an update to commit $(head -c 40 lab_state/update_incomplete) stopped after the new program went into the containers and the database was migrated; the checkout on disk may be the older commit. Run the same update again (safe), or restore the backup taken at its start with the older commit."
+fi
+exit 0
+HALF
+chmod 755 /usr/local/sbin/paris-trial-half-check
 cat > /etc/systemd/system/paris-trial.service <<'UNIT'
 [Unit]
 Description=PARIS trial copy (fake data): start it again after a reboot
@@ -115,6 +132,7 @@ Type=oneshot
 User=ubuntu
 EnvironmentFile=/etc/paris-trial.env
 WorkingDirectory=/home/ubuntu/paris
+ExecStartPre=-/usr/local/sbin/paris-trial-half-check
 ExecStart=/usr/bin/bash deploy/trial/trial_up.sh --start
 TimeoutStartSec=1800
 [Install]

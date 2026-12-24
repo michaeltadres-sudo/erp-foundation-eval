@@ -117,7 +117,7 @@ def _topup_repo():
         (r / d).mkdir(parents=True)
     shutil.copy(ROOT / "deploy/trial/topup.sh", r / "deploy/trial/topup.sh")
     (r / "lab/lab_seed.py").write_text("# fake\n")
-    (r / "bin/docker").write_text(f'#!/bin/bash\necho "ARGV $*" >> {r}/docker.log\ncat > /dev/null\necho \'LAB_TOPUP {{"days": 0}}\'\n')
+    (r / "bin/docker").write_text(f'#!/bin/bash\necho "ARGV $*" >> {r}/docker.log\ncat > /dev/null\n[[ "$*" == *" topup;"* ]] && echo \'LAB_TOPUP {{"days": 0}}\'\nexit 0\n')
     (r / "bin/docker").chmod(0o755)
     return r
 

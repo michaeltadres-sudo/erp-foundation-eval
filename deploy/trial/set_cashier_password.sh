@@ -7,10 +7,12 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8
 cd "$(dirname "$0")/../.."
-# review of 987859e (Low): the page's user (paris-fp, through its sudo rule) may use this tool only while the cashier's page is open
-FPD=${FP_DIR:-/var/lib/paris-trial/fp}          # (another folder only for the tests; sudo does not pass it on)
-if [ "${SUDO_USER:-}" = paris-fp ] && ! tail -n +2 "$FPD/first-password-open" 2>/dev/null | grep -qx cashier; then echo "REFUSED: the cashier's page is not open"; exit 2; fi
+# review of 987859e (Low) and of f2c11d2 (M1, L5): the page's user (paris-fp, through its sudo rule) may use this tool only while root's turn names
+# an open cashier page (younger than 24 hours), once per opening; the open file is read by the same rule as the page (deploy/trial/fp_guard.sh)
+. deploy/trial/fp_guard.sh || { echo "FAILED: the tool's guard (deploy/trial/fp_guard.sh) is missing"; exit 1; }
+fp_guard cashier
 IFS= read -r PW || true
+[[ "$PW" != *[[:cntrl:]]* ]] || { unset PW; echo "REFUSED: the password has a character it may not have"; exit 2; }
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }
 C="docker compose -f frappe_docker/pwd.yml exec -T backend"
@@ -49,6 +51,6 @@ PY
 out=$(printf '%s\n' "$PW" | $C bash -c "cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_set_cashier_pw_$$.py; rc=\$?; rm -f /tmp/paris_set_cashier_pw_$$.py; exit \$rc" 2>&1 | grep -E '^(OK|FAILED)' | tail -1)
 unset PW
 case "$out" in
-  OK*) echo "DONE: the cashier password was changed (${out#OK }). / اتغيّر باسورد الكاشير."; exit 0;;
+  OK*) fp_mark_used cashier; echo "DONE: the cashier password was changed (${out#OK }). / اتغيّر باسورد الكاشير."; exit 0;;
   *) echo "FAILED: the password was not changed (${out:-no answer from the program}). / الباسورد ما اتغيرش."; exit 1;;
 esac
