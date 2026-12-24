@@ -62,6 +62,8 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
     bash scripts/app_runtime.sh "apps/$app" "$app" >> lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update of $app failed"; exit 1; }
   done
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
+  # 24 Dec: fake sales from the last fake day up to today (never twice for one day; sales entered by hand stay); a failure does not stop the update
+  bash deploy/trial/topup.sh 2>&1 | tail -1 | redact | cut -c1-200
 fi
 
 if [ ! -f lab_state/owner_locked ]; then      # once, and again on the next run if a run stopped before the end

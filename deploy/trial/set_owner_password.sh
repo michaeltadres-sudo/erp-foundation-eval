@@ -6,6 +6,9 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8          # a password's length in characters, as the program counts it
 cd "$(dirname "$0")/../.."
+# review of 987859e (Low): the page's user (paris-fp, through its sudo rule) may set the owner's password only while it was never set through the page
+FPD=${FP_DIR:-/var/lib/paris-trial/fp}          # (another folder only for the tests; sudo does not pass it on)
+if [ "${SUDO_USER:-}" = paris-fp ] && [ -e "$FPD/password-set" ]; then echo "REFUSED: the owner's password was already set through the page"; exit 2; fi
 IFS= read -r PW || true
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }

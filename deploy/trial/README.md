@@ -176,3 +176,18 @@ the password on standard input only, one success closes it, 24 hours at most.
   messages, PARIS refusal codes stay first, Frappe/ERPNext translation files the same as in the stock image, the desk opens with lang="ar"
   and right to left, the PARIS pages open for an Arabic user). Not tested here: the sudo rule and the unit on the real Ubuntu server, a real
   iPhone, the update of an already built copy (the lab builds from scratch), print formats in Arabic, and our own screens still in English.
+
+## 24 Dec, later: the daily report fix, the fake sales top-up, and the review of 987859e
+- The daily report page never opened (his screenshot: [NOT_YOUR_BRANCH] for the owner): the page sent branch="" for "no choice" and the
+  server refused it as a branch that is not his. Fixed on paris-trial-fix (283b00a tests, ea87d0b fix, 31a917c test set-up) and merged here.
+  The page now sends no empty choice and shows the Arabic reason of a refusal; the server takes an empty value as no choice; any other
+  branch is checked and logged as before. A new phone-size browser test (tests/paris/pages_phone_e2e.py, run by lab/lab_check.py) opens
+  every screen each person reaches from his home page, in Arabic and English, and fails on a refusal or an error.
+- Fake sales up to today:  bash deploy/trial/topup.sh  (as ubuntu in /home/ubuntu/paris; also run by every update). The same shape and tag as
+  the fake history, never twice for one day, refused on any site that is not the lab or the trial copy, nothing removed (his own entries
+  stay). After a lab reset the history ends where it ended at the build again: run it once more. A daily timer is possible and costs nothing,
+  but it does not keep Oracle from seeing the server as idle (its rule looks at a week of CPU, network and memory use, which a few minutes a
+  day do not change), so it is not set up.
+- Review of 987859e (Medium fixed): the lab check now reads the cashier's roles through the User record. Lows fixed: the cashier tool is
+  tested in the lab with an extra role (refused, password unchanged); the page's user (paris-fp) can reach the owner's tool only while
+  the owner's password was never set through the page, and the cashier's tool only while the cashier's page is open.

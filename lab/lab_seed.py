@@ -459,6 +459,75 @@ def history(ms, creds):
     say(f"history ready: {count}")
 
 
+LAB_USERS = {"cashier_br1": "lab.cashier.br1@test.example", "cashier_br2": "lab.cashier.br2@test.example", "cashier_br3": "lab.cashier.br3@test.example"}
+TOPUP_MAX_DAYS = 60
+
+
+def is_lab_site():
+    """Only the Owner Lab and the trial copy (both built by lab/lab_up.sh): the fake company, the lab owner designated, the lab's own history."""
+    from paris_erp.owner import owner_account
+
+    return (frappe.db.exists("Company", COMPANY) and owner_account() == "lab.owner@test.example"
+            and bool(frappe.db.exists("Sales Invoice", {"remarks": ["like", f"{LAB_TAG}%"], "docstatus": 1})))
+
+
+def topup():
+    """TRIAL (24 Dec): fake sales from the day after the last fake day up to today, in the shape of history() (same tag, same branches and
+    cashiers), so today's figures, last week's comparison and the daily report have data. Never twice for one day (a day that already has a
+    sale with the tag is skipped), never on another site (is_lab_site), and nothing is changed or removed: sales entered by hand stay as they are.
+    Each day's sales are deterministic (seeded by the date). At most TOPUP_MAX_DAYS days in one run."""
+    from paris_erp import clock
+
+    if not is_lab_site():
+        raise SystemExit("REFUSED: this is not the Owner Lab or the trial copy (fake company, lab owner and lab history not all found)")
+    today = clock.today()
+    last = frappe.db.sql("select max(posting_date) from `tabSales Invoice` where docstatus = 1 and remarks like %s", (f"{LAB_TAG}%",))[0][0]
+    start = max(frappe.utils.getdate(last) + datetime.timedelta(days=1), today - datetime.timedelta(days=TOPUP_MAX_DAYS))
+    price = {r.item_code: r.price_list_rate for r in frappe.get_all("Item Price", filters={"price_list": SELL_PL}, fields=["item_code", "price_list_rate"])}
+    stock = stock_map()
+    customers = frappe.get_all("Customer", filters={"customer_name": ["like", "TEST Customer %"]}, pluck="name", order_by="name asc")
+    walk_in = frappe.db.get_value("Customer", {"customer_name": WALK_IN}, "name")
+    cashier = {"BR1": LAB_USERS["cashier_br1"], "BR2": LAB_USERS["cashier_br2"], "BR3": LAB_USERS["cashier_br3"]}
+    count = {"days": 0, "sales": 0, "returns": 0, "skipped": 0}
+    d = start
+    while d <= today:
+        posting = d.isoformat()
+        if frappe.db.exists("Sales Invoice", {"remarks": f"{LAB_TAG}: sale of {posting}", "docstatus": 1}):
+            count["skipped"] += 1
+            d += datetime.timedelta(days=1)
+            continue
+        rng = random.Random(f"topup {posting}")
+        for branch in BRANCHES:
+            code, w = branch[0], branch[1]
+            base = {"BR1": 9, "BR2": 7, "BR3": 5}[code] + (3 if d.weekday() in (3, 4) else 0)
+            made = []
+            for k in range(rng.randint(base - 2, base + 2)):
+                avail = sorted(c for (w_, c), q in stock.items() if w_ == wh(w) and q > 0 and price.get(c))
+                if not avail:
+                    break
+                picks = rng.sample(avail, min(len(avail), rng.choice((1, 1, 1, 2, 2, 3))))
+                lines = [(c, 1, price[c]) for c in picks]
+                named = rng.random() < 0.35
+                cust = rng.choice(customers) if (named and customers) else walk_in
+                disc = rng.choice((0, 0, 0, 0, 5, 10)) if named else 0
+                hh = 11 + int(k * 10 / max(base, 1))
+                si = sale(branch, cashier[code], posting, f"{min(hh, 21):02d}:{rng.randint(0, 59):02d}:00", lines, cust, rng.random() < 0.3, disc)
+                for c, q, _r in lines:
+                    stock[(wh(w), c)] -= q
+                made.append((si, lines))
+                count["sales"] += 1
+            if made and rng.random() < 0.45:
+                si, lines = rng.choice(made)
+                sale_return(si, posting, cashier[code], {lines[0][0]: 1})
+                stock[(wh(w), lines[0][0])] += 1
+                count["returns"] += 1
+        frappe.db.commit()
+        count["days"] += 1
+        d += datetime.timedelta(days=1)
+    say(f"topup done: {count}")
+    print("LAB_TOPUP " + json.dumps(count, sort_keys=True), flush=True)
+
+
 # ------------------------------------------------------------------------------------------------------------------------------ settings and the owner
 def settings(creds):
     """While no owner is designated, Administrator (the bench) is the owner (D-033): the initial setup load mode is switched off with a reason, then the lab
@@ -526,6 +595,9 @@ def main():
         what = sys.argv[2] if len(sys.argv) > 2 else "all"
         if what == "fingerprint":
             print("LAB_FINGERPRINT " + json.dumps(fingerprint(), sort_keys=True), flush=True)
+            return
+        if what == "topup":
+            topup()
             return
         if frappe.db.get_single_value("Stock Settings", "allow_negative_stock"):
             raise SystemExit("negative stock is allowed on this site: the lab keeps it off")

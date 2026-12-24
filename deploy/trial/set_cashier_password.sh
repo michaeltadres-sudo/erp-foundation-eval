@@ -7,6 +7,9 @@
 set -uo pipefail
 export LC_ALL=C.UTF-8
 cd "$(dirname "$0")/../.."
+# review of 987859e (Low): the page's user (paris-fp, through its sudo rule) may use this tool only while the cashier's page is open
+FPD=${FP_DIR:-/var/lib/paris-trial/fp}          # (another folder only for the tests; sudo does not pass it on)
+if [ "${SUDO_USER:-}" = paris-fp ] && ! tail -n +2 "$FPD/first-password-open" 2>/dev/null | grep -qx cashier; then echo "REFUSED: the cashier's page is not open"; exit 2; fi
 IFS= read -r PW || true
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }
