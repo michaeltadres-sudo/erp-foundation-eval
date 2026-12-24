@@ -55,6 +55,10 @@ def clear_alert_cache():
         frappe.cache.delete_value(k)
 
 
+def n_wa_like(text):
+    return frappe.db.count("PARIS WhatsApp Message", {"status": "Pending", "message": ["like", f"PARIS backup:%{text}%"]})
+
+
 def fake_dump(tmpdir):
     db = os.path.join(tmpdir, "db.sql.gz")
     with gzip.open(db, "wb") as f:
@@ -181,6 +185,12 @@ try:
     L.open_file(os.path.join(b, name + ".enc"), os.path.join(tmp, "from2.tar"), priv, expect_name=name)
     check("the_owner_key_opens_the_copy_from_the_second_target", os.path.getsize(os.path.join(tmp, "from2.tar")) > 0)
     check("clean_state_has_no_problems", [p for p in B.check_late() if p.startswith(("backup", "job_", "quota"))] == [])
+    # XB2_1 (RB2 m3): a Local second location is a folder on this same server: the owner's card says so
+    frappe.set_user(OWNER)
+    card = B.status_card()
+    frappe.set_user("Administrator")
+    check("m3_card_warns_when_the_second_location_is_on_this_server", bool((card.get("second") or {}).get("warning")) and "same server" in (card["second"]["warning"] or ""))
+
 
     # ---- 2. second target missing -> alert
     clear_alert_cache()
@@ -225,6 +235,65 @@ try:
     check("drill_alternates_first_second_first", r1 is True and r2 is True and r3 is True and slots == [1, 2, 1])
     check("a_restore_from_the_second_target_passed", frappe.db.exists(B.RUN, {"kind": "Drill", "target_slot": 2, "status": "Success"}) is not None and len(StandIn.opened) == 3)
 
+    # ---- XB2_1 (RB2 m1): a failed drill is retried on the SAME target, and each target has its own "no passing drill in 70 days" alert
+    a, b = fresh("m1")
+    bk()
+    n1 = B.backups(B.LocalTarget(a))[-1][0]
+    good1 = open(os.path.join(a, n1 + ".enc"), "rb").read()
+    bad1 = bytearray(good1)
+    bad1[len(bad1) // 2] ^= 1
+    open(os.path.join(a, n1 + ".enc"), "wb").write(bytes(bad1))
+    StandIn.opened.clear()
+    f1 = B.run_drill(runner=StandIn())
+    open(os.path.join(a, n1 + ".enc"), "wb").write(good1)
+    f2 = B.run_drill(runner=StandIn())
+    f3 = B.run_drill(runner=StandIn())
+    slots = [x[0] for x in frappe.db.sql("select target_slot from `tabPARIS Backup Run` where kind='Drill' order by creation")]
+    check("m1_after_a_failed_drill_the_same_target_is_tried_again_then_alternation", f1 is False and f2 is True and f3 is True and slots == [1, 1, 2])
+    clear_alert_cache()
+    now0 = frappe.utils.now_datetime()
+    p80 = B.check_late(now0 + datetime.timedelta(days=80))
+    clear_alert_cache()
+    p50 = B.check_late(now0 + datetime.timedelta(days=50))
+    clear_alert_cache()
+    p0 = B.check_late()
+    check("m1_first_target_no_passing_drill_in_70_days_alerts", "drill1_late" in p80 and n_wa_like("FIRST backup location succeeded") > 0)
+    check("m1_first_target_drill_alert_waits_70_days_and_the_first_month", "drill1_late" not in p50 and "drill1_late" not in p0)
+
+    # ---- XB2_1 (RB2 m5 a): N1 on the SECOND target's drill: the newest copy deleted, an older one kept -> the drill FAILS (no roll back to old data)
+    a, b = fresh("m5a")
+    bk()
+    bk()
+    names2 = [n for n, _d in B.backups(B.LocalTarget(b))]
+    for ext in (".enc", ".json"):
+        os.remove(os.path.join(b, names2[-1] + ext))
+    StandIn.opened.clear()
+    w = n_wa()
+    r5 = B.run_drill(runner=StandIn(), slot=2)
+    check("m5_drill_from_the_second_target_with_its_newest_copy_deleted_FAILS_and_alerts",
+          len(names2) == 2 and r5 is False and not StandIn.opened and "newest" in (last_row("Drill", "error") or "") and n_wa() > w)
+
+    # ---- XB2_1 (RB2 m3): the second location must be another place than the first
+    a, b = fresh("same")
+    check("m3_second_folder_equal_to_the_first_is_refused", raises(lambda: B.apply_settings({"target2_path": a}, OWNER), frappe.ValidationError) and
+          raises(lambda: B.apply_settings({"target2_path": a + "/"}, OWNER), frappe.ValidationError) and
+          raises(lambda: B.apply_settings({"target2_path": os.path.join(a, "..", os.path.basename(a))}, OWNER), frappe.ValidationError) and B.settings()["target2_path"] == b)
+    check("m3_first_folder_moved_onto_the_second_is_refused", raises(lambda: B.apply_settings({"target_path": b}, OWNER), frappe.ValidationError) and B.settings()["target_path"] == a)
+    check("m3_default_folders_cannot_be_made_the_same", raises(lambda: B.apply_settings({"target_path": "", "target2_path": frappe.get_site_path("private", "paris_backup_target")}, OWNER), frappe.ValidationError))
+    B.apply_settings({"target2_path": b + "-other"}, OWNER)
+    check("m3_a_different_folder_is_accepted", B.settings()["target2_path"] == b + "-other")
+
+    # ---- XB2_1 (RB2 m2): every change that moves or thins a backup location alerts the owner (not only an audit row)
+    a, b = fresh("m2")
+    for key, val in (("target2_path", b + "-moved"), ("s3_prefix", "moved/"), ("s3_region", "eu-central-003"), ("quota2_gb", 7.5), ("target_path", a + "-moved"), ("intraday_hours", 24)):
+        w = n_wa_like("Backup settings changed by")
+        B.apply_settings({key: val}, OWNER)
+        check(f"m2_change_of_{key}_alerts_the_owner", n_wa_like("Backup settings changed by") > w and n_wa_like(key) > 0)
+    w = n_wa_like("Backup settings changed by")
+    B.apply_settings({"intraday_hours": 48}, OWNER)
+    check("m2_a_higher_intraday_hours_is_not_a_shrink_no_alert", n_wa_like("Backup settings changed by") == w and B.settings()["intraday_hours"] == 48)
+    B.apply_settings({"s3_prefix": "", "s3_region": "", "quota2_gb": 8}, OWNER)
+
     # ---- 5. a failure on EITHER target alerts the owner
     a, b = fresh("fail2")
     clear_alert_cache()
@@ -233,6 +302,10 @@ try:
     r = bk()
     check("second_target_failure_alerts_and_is_recorded_first_target_still_succeeds",
           r is not None and last_row("Copy", "status") == "Failed" and last_row("Backup", "status") == "Success" and n_wa() > w and len(B.backups(B.LocalTarget(a))) == 1)
+    w6 = n_wa_like("SECOND backup copy")
+    r6 = bk()
+    check("m6_a_second_failed_copy_the_same_day_is_recorded_but_not_alerted_again",
+          r6 is not None and frappe.db.count(B.RUN, {"kind": "Copy", "status": "Failed"}) == 2 and n_wa_like("SECOND backup copy") == w6 and w6 >= 1)
     a, b = fresh("fail1")
     clear_alert_cache()
     w = n_wa()
@@ -332,6 +405,10 @@ try:
     check("drill_from_the_S3_second_target_passes", B.run_drill(runner=StandIn(), slot=2) is True and len(StandIn.opened) == 1)
     clear_alert_cache()
     check("S3_check_is_clean", not [p for p in B.check_late() if p.startswith("backup2") or p.startswith("quota")])
+    frappe.set_user(OWNER)
+    card = B.status_card()
+    frappe.set_user("Administrator")
+    check("m3_card_has_no_same_server_warning_for_an_S3_second_location", (card.get("second") or {}).get("type") == "S3" and not (card["second"].get("warning")))
     nm = ([k for k in FakeS3.store if k.endswith(".enc")] or ["none"])[0]
     FakeS3.store.setdefault(nm, bytes(200))
     FakeS3.store[nm] = FakeS3.store[nm][:100] + bytes([FakeS3.store[nm][100] ^ 1]) + FakeS3.store[nm][101:]
@@ -382,6 +459,43 @@ try:
         check(f"{who.split('@')[0].lower()}_cannot_set_the_second_location_or_its_keys", e1 and e2 and get_decrypted_password(B.SETTINGS, B.SETTINGS, "s3_secret_key") == FAKE_SECRET and B.settings()["s3_endpoint"].startswith("http://127.0.0.1"))
     check("the_bench_function_refuses_to_run_from_a_web_request", raises(lambda: (setattr(frappe.local, "request", object()), B.set_second_target_secrets("x" * 10, "y" * 10)), frappe.PermissionError))
     frappe.local.request = None
+
+    # ---- XB2_1 (RB2 m5 b): frappe.client.get_password for the S3 secret, as a non-owner System Manager on the request route (the method Frappe really dispatches, with the override)
+    hook = (frappe.get_hooks("override_whitelisted_methods") or {}).get("frappe.client.get_password") or []
+    wrapped = frappe.get_attr(hook[-1]) if hook else None
+    got, refused, orig_fd = None, False, frappe.local.form_dict
+    frappe.set_user(SM)
+    frappe.local.request = frappe._dict(method="POST", path="/api/method/frappe.client.get_password", headers={})
+    frappe.local.form_dict = frappe._dict(doctype=B.SETTINGS, name=B.SETTINGS, fieldname="s3_secret_key")
+    try:
+        got = wrapped(doctype=B.SETTINGS, name=B.SETTINGS, fieldname="s3_secret_key") if wrapped else None
+    except frappe.PermissionError:
+        refused = True
+    except Exception as exc:  # noqa: BLE001
+        print("INFO m5b other error:", type(exc).__name__)
+    finally:
+        frappe.local.request, frappe.local.form_dict = None, orig_fd
+        frappe.set_user("Administrator")
+    check("m5_system_manager_get_password_for_the_S3_secret_is_refused", bool(wrapped) and refused and got != FAKE_SECRET)
+    got = None
+    try:
+        got = wrapped(doctype=B.SETTINGS, name=B.SETTINGS, fieldname="s3_secret_key") if wrapped else None          # positive control: the same route works for the bench (no request)
+    except Exception as exc:  # noqa: BLE001
+        print("INFO m5b control error:", type(exc).__name__)
+    check("m5_positive_control_the_same_route_reads_the_secret_on_the_bench", got == FAKE_SECRET)
+    got = None
+
+    # ---- XB2_1 (RB2 m5 c): a forged Copy row by a non-owner is refused, even with permission checks off
+    frappe.set_user(SM)
+
+    def forge_copy():
+        d = frappe.get_doc({"doctype": B.RUN, "kind": "Copy", "status": "Success", "backup_name": "forged-copy", "target_slot": 2, "sha256": "0" * 64, "size": 1})
+        d.flags.ignore_permissions = True
+        d.insert()
+    e5 = raises(forge_copy, frappe.PermissionError)
+    frappe.set_user("Administrator")
+    frappe.db.rollback()
+    check("m5_forged_copy_row_by_a_non_owner_is_refused", e5 and not frappe.db.exists(B.RUN, {"backup_name": "forged-copy"}))
     frappe.set_user(OWNER)
     ok = B.save_second_target_secrets(access_key=FAKE_ACCESS, secret_key=FAKE_SECRET)
     bad_keys = raises(lambda: B.save_second_target_secrets(access_key="a b", secret_key="x"), frappe.ValidationError)

@@ -273,3 +273,53 @@ def test_fingerprint_tamper_rule():
     assert L.fingerprint_problem("aa" * 16, "bb" * 16) is not None
     assert L.fingerprint_problem("aa" * 16, None) is None                     # the target gives none: only size and the drill can tell
     assert L.fingerprint_problem(None, "bb" * 16) is None
+
+
+# ---------------------------------------------------------------------------------------------------------------- XB2_1 (RB2 m1): a failed drill is retried on the same target
+def test_after_a_failed_drill_the_same_target_is_tried_again():
+    assert L.next_drill_slot(1, True, last_ok=False) == 1                     # target 1 failed: target 1 again (a pass on target 2 must not reset its clock)
+    assert L.next_drill_slot(2, True, last_ok=False) == 2
+    assert L.next_drill_slot(2, False, last_ok=False) == 1                    # no second target any more: always the first
+    assert L.next_drill_slot(None, True, last_ok=False) == 1
+    assert L.next_drill_slot(1, True, last_ok=True) == 2 and L.next_drill_slot(2, True, last_ok=True) == 1      # after a pass: alternation as before
+
+
+def test_per_target_drill_late_after_70_days_with_a_first_month_grace():
+    now = D(2026, 12, 20, 12, 0)
+    first = now - datetime.timedelta(days=100)
+    assert L.slot_drill_late(first, None, now) is True                                            # never a passing drill from this target
+    assert L.slot_drill_late(first, now - datetime.timedelta(days=71), now) is True
+    assert L.slot_drill_late(first, now - datetime.timedelta(days=69), now) is False
+    assert L.slot_drill_late(now - datetime.timedelta(days=20), None, now) is False                # grace: judged only after its first month
+    assert L.slot_drill_late(None, None, now) is False                                            # nothing on this target yet
+
+
+# ---------------------------------------------------------------------------------------------------------------- XB2_1 (RB2 m2): which settings changes alert the owner
+def test_second_location_and_first_path_changes_alert_the_owner():
+    for k, old, new in (("target2_path", "/a", "/b"), ("s3_prefix", "p/", "q/"), ("s3_region", "auto", "eu-central-003"), ("quota2_gb", 8.0, 9.5), ("quota2_gb", 8.0, 1.0),
+                        ("target_path", "/x", "/y"), ("target_type", "Local", "Google Drive"), ("target2_type", "Local", "S3"), ("s3_endpoint", "https://a", "https://b"),
+                        ("s3_bucket", "a", "b"), ("interval_hours", 6, 24), ("after_last_shift", 1, 0), ("owner_public_key", "k1", "k2")):
+        assert L.settings_change_alerts({k: [old, new]}) is True, k
+
+
+def test_a_lower_intraday_hours_is_a_shrink_and_alerts_a_higher_one_does_not():
+    assert L.settings_change_alerts({"intraday_hours": [48, 24]}) is True
+    assert L.settings_change_alerts({"intraday_hours": [48, 0]}) is True
+    assert L.settings_change_alerts({"intraday_hours": [24, 48]}) is False
+    assert L.settings_change_alerts({"keep2_daily": [7, 3]}) is True and L.settings_change_alerts({"keep_monthly": [12, 13]}) is False
+    assert L.settings_change_alerts({"enabled": [1, 0]}) is True and L.settings_change_alerts({"enabled": [0, 1]}) is False
+    assert L.settings_change_alerts({"run_time": ["02:00", "03:00"]}) is False and L.settings_change_alerts({}) is False
+
+
+# ---------------------------------------------------------------------------------------------------------------- XB2_1 (RB2 m3): the second location must be another place
+def test_the_same_folder_or_bucket_is_the_same_location(tmp_path):
+    a = str(tmp_path / "bk")
+    assert L.same_location({"type": "Local", "path": a}, {"type": "Local", "path": a})
+    assert L.same_location({"type": "Local", "path": a}, {"type": "Local", "path": a + "/"})
+    assert L.same_location({"type": "Local", "path": a}, {"type": "Local", "path": str(tmp_path / "x" / ".." / "bk")})
+    assert not L.same_location({"type": "Local", "path": a}, {"type": "Local", "path": a + "2"})
+    s3 = {"type": "S3", "endpoint": "https://s3.eu-central-003.backblazeb2.com", "bucket": "paris-bk", "prefix": "site1/"}
+    assert L.same_location(s3, dict(s3, endpoint="https://S3.EU-CENTRAL-003.backblazeb2.com/", prefix="/site1"))
+    assert not L.same_location(s3, dict(s3, bucket="paris-bk2")) and not L.same_location(s3, dict(s3, prefix="site2/"))
+    assert not L.same_location({"type": "Local", "path": a}, s3)
+    assert not L.same_location(None, s3) and not L.same_location({"type": "Local", "path": a}, None)
