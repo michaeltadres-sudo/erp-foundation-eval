@@ -8,6 +8,8 @@
 Prints CHECK owner_lab <name>=PASS|FAIL lines and exits 1 when any check fails. Fake data only."""
 import json
 import os
+import re
+import subprocess
 import sys
 import uuid
 
@@ -299,6 +301,8 @@ def live_sale():
         if svc.poll() is None:
             svc.terminate()
     pw2 = pw2_next
+    # TRIAL (24 Dec): every screen each person reaches from his own home page, in a real phone-size browser, in Arabic and English
+    pages_browser_check(pw2)
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
     rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
     man = rm.json() if rm.ok else {}
@@ -325,6 +329,59 @@ def live_sale():
     _c, after = get_list(o, "PARIS Price Change", ["name", "old_rate", "new_rate"], {"item_price": ip[0]["name"]})
     check("owner_price_change_is_logged", r.status_code == 200 and len(after or []) == len(before or []) + 1, "200 and one PARIS Price Change row",
           (r.status_code, ' '.join(r.text.split())[:160] if r.status_code != 200 else "", after))
+
+
+OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-approvals", "/desk/paris-damaged", "/desk/paris-month-close",
+               "/desk/paris-cash-handover", "/desk/paris-branch-rank", "/desk/paris-attendance", "/desk/paris-campaigns",
+               "/desk/paris-morning-summary", "/paris-advances", "/paris-cashflow", "/paris-obligations", "/ask", "/stocktake", "/ask-ai"]
+
+
+def _set_language(users, lang):
+    c = "docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute frappe.client.set_value --args "
+    return all(subprocess.run(c + repr(json.dumps(["User", u, "language", lang])), shell=True, capture_output=True, text=True, timeout=300).returncode == 0
+               for u in users)
+
+
+def _run_pages(people):
+    p = subprocess.run(["python3", "tests/paris/pages_phone_e2e.py", URL, "-"], input=json.dumps(people), capture_output=True, text=True, timeout=1800)
+    for ln in p.stdout.splitlines():
+        m = re.match(r"CHECK paris_pages_phone (\S+)=(PASS|FAIL) ?(.*)", ln)
+        if m:
+            check("pages_" + m.group(1), m.group(2) == "PASS", "opens clean", m.group(3)[:300])
+    if "RESULT paris_pages_phone" not in p.stdout:
+        check("pages_browser_test_ran", False, "a RESULT line", (p.returncode, p.stdout[-300:], p.stderr[-600:]))
+
+
+def pages_browser_check(owner_pw):
+    # the daily report bug of 24 Dec on the API itself: an empty branch is "all my branches"; a branch that is not his is still refused
+    o = requests.Session()
+    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+    r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", params={"branch": "", "day": ""}, timeout=120)
+    check("daily_report_empty_branch_is_all_his_branches", r.status_code == 200 and len((r.json().get("message") or {}).get("branches") or []) >= 1,
+          "200 with his branches", (r.status_code, r.text[:160]))
+    m = requests.Session()
+    m.post(f"{URL}/api/method/login", data={"usr": USERS["manager_br1"]["user"], "pwd": USERS["manager_br1"]["password"]}, timeout=60)
+    allb = ((r.json().get("message") or {}).get("allowed_branches") or []) if r.ok else []
+    other = next((b for b in allb if "BR1" not in b), "TEST-WH-BR2")
+    for bad in (" ", other, "%"):
+        r = m.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", params={"branch": bad}, timeout=120)
+        check(f"daily_report_other_branch_still_refused_{bad.strip()[:6] or 'space'}", r.status_code == 403 and "NOT_YOUR_BRANCH" in r.text, "403 NOT_YOUR_BRANCH",
+              (r.status_code, r.text[:120]))
+    ok = subprocess.run("python3 -c 'import playwright' 2>/dev/null || python3 -m pip install -q --user --break-system-packages playwright==1.49.1; "
+                        "python3 -m playwright install --with-deps chromium > /tmp/pw_lab.log 2>&1 || python3 -m playwright install chromium >> /tmp/pw_lab.log 2>&1",
+                        shell=True, capture_output=True, text=True, timeout=1500).returncode == 0
+    check("pages_browser_installed", ok, "Chromium for the phone test", open("/tmp/pw_lab.log").read()[-300:] if os.path.exists("/tmp/pw_lab.log") else "")
+    roles = {k: USERS[k] for k in ("manager_br1", "cashier_br1", "accountant", "stock") if k in USERS}
+    everyone = [USERS["owner"]["user"]] + [v["user"] for v in roles.values()]
+    check("pages_accounts_set_to_arabic", _set_language(everyone, "ar"), "set from the console", "")
+    try:
+        people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES}}
+        for k, v in roles.items():
+            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home"}
+        _run_pages(people)
+    finally:
+        _set_language(everyone, "en")
+    _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES}})
 
 
 def after_reset(inv):
