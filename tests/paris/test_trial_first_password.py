@@ -297,3 +297,43 @@ def test_the_cashier_tool_names_one_fixed_user_with_the_cashier_role_only():
     assert s.count('CASHIER = "lab.cashier.br1@test.example"') == 1 and '"$1"' not in s and "${1" not in s
     assert 'roles != {"PARIS Cashier"}' in s and "same_user(CASHIER, owner)" in s and "u.enabled" in s
     assert "IFS= read -r PW" in s and "echo \"$PW\"" not in s
+
+
+# ---------------------------------------------------------------- review of 987859e (Low): the page's user may reach each tool only while it is its turn
+def _tool_world():
+    t = pathlib.Path(tempfile.mkdtemp())
+    (t / "bin").mkdir()
+    (t / "fp").mkdir()
+    (t / "bin" / "docker").write_text(f'#!/bin/bash\necho "ARGV docker $*" >> {t}/docker.log\ncat > /dev/null\necho "OK lab.x@test.example"\n')
+    (t / "bin" / "docker").chmod(0o755)
+    return t
+
+
+def _tool(t, name, sudo_user):
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], FP_DIR=str(t / "fp"))
+    if sudo_user:
+        env["SUDO_USER"] = sudo_user
+    else:
+        env.pop("SUDO_USER", None)
+    return subprocess.run(["bash", str(ROOT / "deploy/trial" / name)], input=PW + "\n", capture_output=True, text=True, env=env, timeout=30)
+
+
+def test_the_page_user_cannot_set_the_owner_password_once_it_was_set():
+    t = _tool_world()
+    (t / "fp" / "password-set").write_text("")
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and not (t / "docker.log").exists()
+    p = _tool(t, "set_owner_password.sh", None)                 # the server thread itself (ubuntu, over SSH) still can
+    assert p.returncode == 0 and "DONE" in p.stdout
+
+
+def test_the_page_user_reaches_the_cashier_tool_only_while_the_cashier_page_is_open():
+    t = _tool_world()
+    p = _tool(t, "set_cashier_password.sh", "paris-fp")         # no page open
+    assert p.returncode == 2 and "REFUSED" in p.stdout and not (t / "docker.log").exists()
+    (t / "fp" / "first-password-open").write_text("Tok_" + "a" * 24 + "\n")      # the owner's page is open, not the cashier's
+    assert _tool(t, "set_cashier_password.sh", "paris-fp").returncode == 2
+    (t / "fp" / "first-password-open").write_text("Tok_" + "a" * 24 + "\ncashier\n")
+    p = _tool(t, "set_cashier_password.sh", "paris-fp")
+    assert p.returncode == 0 and "DONE" in p.stdout
+    assert _tool(t, "set_cashier_password.sh", None).returncode == 0      # the server thread and the lab test still can

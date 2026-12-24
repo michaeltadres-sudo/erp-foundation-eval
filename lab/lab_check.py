@@ -305,6 +305,8 @@ def live_sale():
     cashier_page_check(pw2)
     # TRIAL-HOST (24 Dec): the clearer Arabic translation (apps/arabic_translations, overlay only) and the whole desk in Arabic, right to left
     arabic_check(pw2)
+    # TRIAL (24 Dec): fake sales up to today, once per day, refused twice
+    topup_check(pw2)
     # TRIAL (24 Dec): every screen each person reaches from his own home page, in a real phone-size browser, in Arabic and English
     pages_browser_check(pw2)
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
@@ -333,6 +335,46 @@ def live_sale():
     _c, after = get_list(o, "PARIS Price Change", ["name", "old_rate", "new_rate"], {"item_price": ip[0]["name"]})
     check("owner_price_change_is_logged", r.status_code == 200 and len(after or []) == len(before or []) + 1, "200 and one PARIS Price Change row",
           (r.status_code, ' '.join(r.text.split())[:160] if r.status_code != 200 else "", after))
+
+
+ROLE_SCRIPT = r"""
+import sys
+import frappe
+frappe.init(site="frontend", sites_path=".")
+frappe.connect()
+try:
+    u = frappe.get_doc("User", "lab.cashier.br1@test.example")
+    if sys.argv[1] == "add":
+        u.add_roles("Sales User")
+    else:
+        u.remove_roles("Sales User")
+    frappe.db.commit()
+    print("ROLES " + ",".join(sorted(r.role for r in frappe.get_doc("User", u.name).roles)))
+finally:
+    frappe.destroy()
+"""
+
+
+def _cashier_role(op):
+    c = "docker compose -f frappe_docker/pwd.yml exec -T backend"
+    subprocess.run(f"{c} bash -c 'cat > /tmp/paris_role_lab.py'", shell=True, input=ROLE_SCRIPT, text=True, timeout=120)
+    p = subprocess.run(f"{c} bash -c 'cd /home/frappe/frappe-bench/sites && ../env/bin/python /tmp/paris_role_lab.py {op}'", shell=True,
+                       capture_output=True, text=True, timeout=300)
+    return ([ln[6:] for ln in p.stdout.splitlines() if ln.startswith("ROLES ")] or [""])[-1]
+
+
+def cashier_tool_guard_check(cu):
+    got = _cashier_role("add")
+    check("cashier_tool_guard_setup_extra_role", "Sales User" in got, "Sales User added from the console", got)
+    try:
+        pwx = "Cash-" + uuid.uuid4().hex[:14] + "-Xx1!"
+        p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input=pwx + "\n", capture_output=True, text=True, timeout=300)
+        check("cashier_tool_refuses_a_cashier_with_another_role", p.returncode != 0 and p.stdout.startswith("FAILED"), "FAILED", (p.returncode, p.stdout[-120:]))
+        r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
+        check("cashier_password_unchanged_after_the_refusal", r.status_code == 200, 200, r.status_code)
+    finally:
+        got = _cashier_role("remove")
+    check("cashier_tool_guard_role_removed_again", got == "PARIS Cashier", "PARIS Cashier only", got)
 
 
 def _fp_service(second_line):
@@ -388,9 +430,9 @@ def cashier_page_check(owner_pw):
         check("cashier_page_leaves_the_owner_password_as_it_was", r.status_code == 200, 200, r.status_code)
         o = requests.Session()
         o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
-        code, roles = get_list(o, "Has Role", ["role"], {"parent": cu["user"], "parenttype": "User"})
-        check("cashier_page_adds_no_role", code == 200 and sorted(x["role"] for x in roles or []) == ["PARIS Cashier"], "PARIS Cashier only",
-              (code, roles))
+        code, udoc = get_doc(o, "User", cu["user"])           # review of 987859e: the child table cannot be listed on its own (403); read it through the User
+        roles = sorted(x.get("role") for x in (udoc.get("roles") if isinstance(udoc, dict) else None) or [])
+        check("cashier_page_adds_no_role", code == 200 and roles == ["PARIS Cashier"], "PARIS Cashier only", (code, roles))
         _time.sleep(2)
         check("cashier_page_closed_after_one_use", svc.poll() is not None and not os.path.exists(f"{fpd}/open"), "stopped and closed", svc.poll())
         logs = open(f"{fpd}/svc.log").read() + subprocess.run("docker compose -f frappe_docker/pwd.yml logs --no-color 2>&1", shell=True,
@@ -404,6 +446,7 @@ def cashier_page_check(owner_pw):
         check("cashier_tool_sets_the_lab_password_back", p.returncode == 0 and p.stdout.startswith("DONE"), "DONE", (p.returncode, p.stdout[-120:]))
     r = requests.post(f"{URL}/api/method/login", data={"usr": cu["user"], "pwd": cu["password"]}, timeout=60)
     check("cashier_logs_in_with_the_lab_password_again", r.status_code == 200, 200, r.status_code)
+    cashier_tool_guard_check(cu)
     p = subprocess.run(["bash", "deploy/trial/set_cashier_password.sh"], input="short\n", capture_output=True, text=True, timeout=120)
     check("cashier_tool_refuses_under_12", p.returncode == 2 and "REFUSED" in p.stdout, "REFUSED", (p.returncode, p.stdout[-120:]))
     fpd2, tok2, port2, svc2 = _fp_service("cashier_br2")
@@ -488,6 +531,24 @@ def arabic_check(owner_pw):
         check("paris_home_opens_for_an_arabic_user", r.status_code == 200 and 'dir="rtl"' in r.text, "200 rtl", r.status_code)
     finally:
         lang("en")
+
+
+def topup_check(owner_pw):
+    p = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=1500)
+    m = re.search(r"LAB_TOPUP (\{.*\})", p.stdout)
+    first = json.loads(m.group(1)) if m else {}
+    check("topup_runs", p.returncode == 0 and bool(m), "DONE with counts", (p.returncode, p.stdout[-200:]))
+    q = subprocess.run(["bash", "deploy/trial/topup.sh"], capture_output=True, text=True, timeout=1500)
+    m2 = re.search(r"LAB_TOPUP (\{.*\})", q.stdout)
+    second = json.loads(m2.group(1)) if m2 else {}
+    check("topup_never_twice_for_one_day", q.returncode == 0 and second.get("sales") == 0 and second.get("days") == 0 and second.get("skipped", 0) >= 1,
+          "a second run makes nothing", (first, second))
+    o = requests.Session()
+    o.post(f"{URL}/api/method/login", data={"usr": USERS["owner"]["user"], "pwd": owner_pw}, timeout=60)
+    r = o.get(f"{URL}/api/method/paris_erp.daily_report.get_daily_report", timeout=120)
+    msg = (r.json().get("message") or {}) if r.ok else {}
+    n = sum((b.get("sales") or {}).get("count") or 0 for b in msg.get("branches") or [])
+    check("topup_today_has_sales_in_the_daily_report", r.status_code == 200 and n > 0, "today's report has sales", (r.status_code, msg.get("day"), n))
 
 
 OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-approvals", "/desk/paris-damaged", "/desk/paris-month-close",
