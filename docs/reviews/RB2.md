@@ -65,3 +65,17 @@ No security, permission, data-leak or money/stock correctness defect was found (
 ## Not in scope / not changed
 - B1 minors f1–f3, m2, m3 (RB1_final) remain as they were; B3 (point-in-time) and B4 (replica) are not part of B2 (D-106: study and test only).
 - No code or test was changed by this review.
+
+## XB2_1 fixes (24 Dec 2026)
+Tests first in fd879b8, code and docs in 8b14f2d; CI on 8b14f2d green (paris-features 51569642659: b1 58/58, b2 66/66; paris-erp 51569657539; paris-pos-api 51569661376).
+
+| # | Status | Commit |
+|---|---|---|
+| m1 | fixed: same-slot retry after a failed drill; `drill1_late` (70 days, first-month grace) | fd879b8 (tests), 8b14f2d |
+| m2 | fixed: target_path, target2_path, s3_prefix, s3_region, quota2_gb alert; lower intraday_hours = shrink | fd879b8, 8b14f2d |
+| m3 | fixed: second location equal to the first refused (folder or S3); card warning for a Local second location | fd879b8, 8b14f2d |
+| m4 | docs: both limits next to the quota in docs/features/B1.md (English and Arabic steps) | 8b14f2d |
+| m5 | fixed (tests only): N1 on the second target's drill, get_password for s3_secret_key by a non-owner System Manager, forged Copy row | fd879b8 |
+| m6 | fixed: copy-failure alert once a day (`copy2_failed`) | fd879b8, 8b14f2d |
+| m7 | docs: the Arabic steps no longer mention a keys screen | 8b14f2d |
+| a1, a2 | advisory, not in this task | - |

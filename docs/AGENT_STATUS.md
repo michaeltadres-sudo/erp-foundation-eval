@@ -209,3 +209,15 @@ Not tested: a real SMTP provider (login rules, limits, spam, delay); the real cr
 
 ## B6 integration (16 Dec 2026)
 - The three parts (NET, PITR, ALERT) are merged on paris-f-backup. First integration run 49707555215 failed only in b6p: after b6p restarts db2, NET's require_secure_transport is ON again and b6p's plain root logins were refused (error 3159). Fix: b6p's root and slave logins use TLS with the server certificate verified, as b4 does (reason recorded in the test, D-072); no check was changed or removed.
+
+## XB2_1 — fix round for docs/reviews/RB2.md (24 Dec 2026)
+RB2 has no BLOCKER or MAJOR; the cheap minors were fixed, tests first (commit fd879b8 = tests only, 8b14f2d = code + docs). No existing test or CHECK was changed, loosened or removed.
+- m1: a failed drill is retried on the SAME target (`next_drill_slot(..., last_ok)`, `backup.last_drill`); new `drill1_late` = no passing drill from the first location in 70 days after its first month (`slot_drill_late`, also used for `drill2_late`, same rule as before).
+- m2: `settings_change_alerts` (backup_logic): target_path, target2_path, s3_prefix, s3_region, quota2_gb, drive_folder_id now alert the owner; a lower intraday_hours is a shrink (alerts), a higher one does not.
+- m3: a second location equal to the first (resolved folder incl. the default folders, or S3 endpoint+bucket+prefix) is refused when a location setting is saved; the status card's `second.warning` says a Local second location is on this same server. (The first location cannot be S3 on this branch, so the S3 = first case is a guard in `same_location` only.)
+- m4 (docs) and m7 (docs, cheap): docs/features/B1.md states both quota-guard limits (hidden Backblaze versions not seen; the verify download uses the free 1 GB/day, a backup above ~200 MB with 4-5 a day fails and alerts) in English and in the Arabic steps; the Arabic steps no longer send the owner to a keys screen that does not exist (keys go in from the server at go-live).
+- m5: three runtime attacks added: N1 on the second target's drill (newest copy deleted -> FAIL + alert), a non-owner System Manager's `frappe.client.get_password` for `s3_secret_key` through the real override (refused; positive control on the bench reads it), a forged Copy row by a non-owner (refused).
+- m6: the copy-failure alert is sent once a day (`copy2_failed`); each failed copy keeps its own Copy row.
+- Not done: a1 / a2 (advisory, go-live / B3 items).
+CI on 8b14f2d: paris-features 51569642659 success (unit 352 passed; b1_runtime_attacks 58/58, b2_runtime_attacks 66/66 (45 old + 21 new), b3 62, b4 112, b6a 34, b6p 28, h2 29, all 0 failed / 0 tracebacks; the fake key values are not in the log); paris-erp 51569657539 success; paris-pos-api 51569661376 success.
+Note: `audit_static.py` check `every_whitelisted_method_has_a_permission_gate` prints FAIL locally both on 301f79f and on this branch (same list; the `_need` gate is not known to it, see the B6 ALERT note above); unchanged by XB2_1.
