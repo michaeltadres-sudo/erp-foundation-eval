@@ -520,6 +520,25 @@ def _run(rules):
                                          and T.version_permission(frappe._dict(ref_doctype="ToDo"), "read", U["acc"]) is True, ""))
     check("no_version_rows_kept", lambda: (frappe.db.count("Version", {"ref_doctype": ["in", [RULE, TARGET]], "creation": [">=", T0]}) == 0, ""))
 
+    # ---------------------------------------------------------------- the «fast» invoice: two salespeople on the SAME item (design 24 Dec 2026)
+    # the screen keeps one line per salesperson; the server takes the two rows of one item: stock down by 2, each row its salesperson, each
+    # salesperson his own piece and commission (SA1 per piece 5, SA3 per piece 4: the rules above)
+    rep_before = as_user(U["acc"], lambda: T.sales_team_report(MONTH))
+    st_before = flt(frappe.db.get_value("Bin", {"item_code": I4, "warehouse": WA}, "actual_qty"))
+    r_two = sell(U["cashier"], PA, [ln(I4, sp=SA1), ln(I4, sp=SA3)], 200, sp=SA1)
+    frappe.db.commit()
+    rep_after = as_user(U["acc"], lambda: T.sales_team_report(MONTH))
+
+    def delta(sp, key):
+        a, b = row_of(rep_after, sp), row_of(rep_before, sp)
+        return round(flt((a or {}).get(key)) - flt((b or {}).get(key)), 2)
+    check("two_salespeople_same_item_two_rows", lambda: (line_sp(r_two["invoice"]) == [(I4, SA1), (I4, SA3)], str(line_sp(r_two["invoice"]))))
+    check("two_salespeople_same_item_stock_down_by_two",
+          lambda: (st_before - flt(frappe.db.get_value("Bin", {"item_code": I4, "warehouse": WA}, "actual_qty")) == 2, str(st_before)))
+    check("two_salespeople_same_item_each_his_piece_and_commission",
+          lambda: ((delta(SA1, "pieces_sold"), delta(SA1, "commission_earned"), delta(SA3, "pieces_sold"), delta(SA3, "commission_earned")) == (1, 5.0, 1, 4.0),
+                   str((delta(SA1, "pieces_sold"), delta(SA1, "commission_earned"), delta(SA3, "pieces_sold"), delta(SA3, "commission_earned")))))
+
     # ---------------------------------------------------------------- a manager selling himself sees pieces only (blind drawer rule)
     try:
         PA2 = make_profile("PA2", WA, [U["mgr_a"]], cust)
