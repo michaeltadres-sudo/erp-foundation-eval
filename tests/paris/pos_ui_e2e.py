@@ -123,7 +123,10 @@ def pay(pg, amounts, *, gift=None, loyalty=None, whatsapp=False, expect="created
     pg.click("#pp-pay-btn")
     pg.wait_for_selector("#pp-pay.open", timeout=T)
     for mode, amount in amounts.items():
+        way(pg, mode)
         pg.fill(f".pp-pay-amt[data-mode='{mode}']", str(amount))
+    if gift or loyalty:
+        redeem(pg)
     if gift:
         pg.fill("#pp-gc-code", gift[0])
         pg.click("#pp-gc-check")
@@ -139,6 +142,36 @@ def pay(pg, amounts, *, gift=None, loyalty=None, whatsapp=False, expect="created
         return None
     pg.wait_for_selector(f"#pp-done.open[data-status='{expect}']", timeout=T)
     return pg.evaluate("() => ({...document.querySelector('#pp-done').dataset})")
+
+
+def way(pg, mode):
+    """The «fast» invoice (24 Dec): the payment shows cash first; another way gets its amount box when its chip is tapped."""
+    if not pg.locator(f".pp-pay-amt[data-mode='{mode}']").count():
+        pg.click(f".pp-way[data-mode='{mode}']")
+        pg.wait_for_selector(f".pp-pay-amt[data-mode='{mode}']", timeout=T)
+
+
+def redeem(pg):
+    """The gift card and the points sit under «كارت هدية أو نقاط» in the payment."""
+    if not pg.is_visible("#pp-gc-code") and not pg.is_visible("#pp-loy-points"):
+        pg.click("#pp-redeem-btn")
+        pg.wait_for_selector("#pp-loy-points", state="visible", timeout=T)
+
+
+def more(pg):
+    """On a phone, return, exchange, cash in/out, close shift and sync sit in «المزيد» (on a computer they are a row of the header)."""
+    if pg.is_visible("#pp-more-btn") and not pg.is_visible("#pp-more.open"):
+        pg.click("#pp-more-btn")
+        pg.wait_for_selector("#pp-more.open", timeout=T)
+
+
+def payable(x):
+    """The screen's whole-pound total (ERPNext's rounding for EGP: .5 goes to the even pound)."""
+    t = round(x + 1e-9, 2)
+    f = int(t // 1)
+    if round(t - f, 2) == 0.5:
+        return f if f % 2 == 0 else f + 1
+    return int(round(t))
 
 
 def new_sale_ready(pg):
@@ -806,6 +839,102 @@ def U18d_manager_discount_above_the_cashier_cap_needs_a_reason(pg):
 
 
 @step
+def U18e_fast_invoice_example_line_and_invoice_discounts_two_ways(pg):
+    """The «fast» invoice (design 24 Dec 2026), the design's example with this site's TEST prices: 4 % off piece A, 20 off piece B (a fixed
+    amount per piece), piece C, 22 off the invoice; cash + card leave 0; the address is kept; the copy equals the saved invoice."""
+    new_sale_ready(pg)
+    a, b, c = (pick_variant(m, USED) for m in ("TEST-M06", "TEST-M07", "TEST-M08"))
+    for sku in (a, b, c):
+        scan(pg, BARCODE[sku])
+        pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+    pg.click(f"#pp-cart .pp-line[data-item='{a}']")
+    numpad(pg, "disc", 4)
+    pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{a}'][data-disc='4']", timeout=T)
+    pg.click(f"#pp-cart .pp-line[data-item='{b}']")
+    numpad(pg, "disc_amt", 20)
+    pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{b}'][data-disc-amt='20']", timeout=T)
+    pg.click("#pp-invdisc-btn")
+    numpad(pg, "inv_amt", 22)
+    expected = payable(round(PRICE[a] * 0.96, 2) + PRICE[b] - 20 + PRICE[c] - 22)
+    pg.wait_for_selector(f"#pp-total[data-value='{expected}']", timeout=T)
+    pg.click("#pp-cust-btn")
+    pg.wait_for_selector("#pp-cust.open", timeout=T)
+    pg.fill("#pp-cust-addr", "TEST عنوان العميل U18e")
+    pg.fill("#pp-cust-new-name", "TEST UI Address " + uuid.uuid4().hex[:4])
+    pg.fill("#pp-cust-new-phone", "0102" + str(int(time.time()))[-7:])
+    pg.click("#pp-cust-new-use")
+    pg.wait_for_selector("#pp-cust.open", state="detached", timeout=T)
+    pg.click("#pp-pay-btn")
+    pg.wait_for_selector("#pp-pay.open", timeout=T)
+    pg.fill(".pp-pay-amt[data-mode='Cash']", str(expected - 150))
+    way(pg, "TEST Card")
+    pg.fill(".pp-pay-amt[data-mode='TEST Card']", "150")
+    left = pg.get_attribute("#pp-pay-remaining", "data-value")
+    shot(pg, "18e_fast_invoice")
+    pg.click("#pp-pay-confirm")
+    pg.wait_for_selector("#pp-done.open[data-status='created']", timeout=T)
+    inv_name = pg.get_attribute("#pp-done", "data-invoice")
+    rc = pg.evaluate("() => ({text: document.querySelector('#pp-receipt').innerText, inv: document.querySelector('#pp-receipt').dataset.invoice})")
+    pg.click("#pp-done-new")
+    inv = invoices({"name": inv_name}, fields=("name", "rounded_total", "grand_total", "outstanding_amount", "paris_customer_address")) if inv_name else []
+    inv = inv[0] if inv else {}
+    text = " ".join(rc["text"].split())
+    R.check("U18e_fast_invoice_example_line_and_invoice_discounts_two_ways",
+            (float(left or -1), inv.get("rounded_total") or inv.get("grand_total"), inv.get("outstanding_amount"), inv_payments(inv_name) if inv_name else None,
+             inv.get("paris_customer_address"), rc["inv"] == inv_name, f"{expected:,}" in text, "خصم الفاتورة" in text, a in text),
+            (0.0, float(expected), 0.0, {"Cash": float(expected - 150), "TEST Card": 150.0}, "TEST عنوان العميل U18e", True, True, True, False))
+
+
+def hassal_free(p, width):
+    """«حصّل»: shown, inside the width, and the element at its centre is the button itself (no bar, no dock over it)."""
+    loc = p.locator("#pp-pay-btn")
+    bb = loc.bounding_box() if loc.count() and loc.is_visible() else None
+    if not bb:
+        return "not shown"
+    own = p.evaluate("""() => { const b = document.querySelector('#pp-pay-btn').getBoundingClientRect();
+        const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        const d = document.querySelector('#paris-nav .pn-dock'); const dr = d && d.offsetHeight ? d.getBoundingClientRect() : null;
+        return {own: !!e && !!e.closest('#pp-pay-btn'), dock_below: !dr || dr.top >= b.bottom - 0.5, in_view: b.bottom <= window.innerHeight + 0.5}; }""")
+    bad = [k for k, v in own.items() if not v]
+    if bb["x"] < -1 or bb["x"] + bb["width"] > width + 1:
+        bad.append("width")
+    return bad
+
+
+@step
+def U18f_layout_350_390_1366_bar_does_not_cover_hassal(pg):
+    """The «fast» invoice: the total and «حصّل» stay in view and the bottom bar never covers «حصّل», on a 350 px and a 390 px phone and on the
+    shop computer (1366 px). The same cashier, his shift open; one piece in the cart of each phone (its own browser storage)."""
+    new_sale_ready(pg)
+    sku = pick_variant("TEST-M02", USED)
+    scan(pg, BARCODE[sku])
+    pg.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+    out = {"1366": (hassal_free(pg, 1366), overflow(pg))}
+    br = pg.context.browser
+    for w, h in ((350, 740), (390, 844)):
+        ctx = br.new_context(viewport={"width": w, "height": h}, is_mobile=True, has_touch=True, device_scale_factor=2, locale="ar-EG", timezone_id="Africa/Cairo")
+        try:
+            ph = ctx.new_page()
+            ph.set_default_timeout(T)
+            ctx.request.post(BASE + "/api/method/login", form={"usr": CASHIER, "pwd": PW})
+            ph.goto(BASE + PAGE)
+            ph.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
+            ph.fill("#pp-search", sku)
+            ph.wait_for_selector(f".pp-result[data-item='{sku}']", timeout=T)
+            ph.click(f".pp-result[data-item='{sku}']")
+            ph.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=T)
+            ph.fill("#pp-search", "")
+            shot(ph, f"18f_phone_{w}")
+            out[str(w)] = (hassal_free(ph, w), overflow(ph))
+        finally:
+            ctx.close()
+    # the computer's cart is emptied again for the next step
+    pg.click(f"#pp-cart .pp-line[data-item='{sku}']")
+    pg.click(".pp-np-key[data-key='del']")
+    R.check("U18f_layout_350_390_1366_bar_does_not_cover_hassal", out, {"1366": ([], 0), "350": ([], 0), "390": ([], 0)})
+
+
+@step
 def U19_close_shift(pg):
     """Blind count (owner decision D-025 #6): the closing screen asks for the counted cash first and shows no expected
     amount; after the closing it shows the expected amount and the difference, as the server recorded them."""
@@ -908,8 +1037,12 @@ def U20_phone_size_sell_offline_sync_close(pg):
         ph.wait_for_selector("#pp-shift-name[data-shift]", timeout=T)
         shot(ph, "20_phone_main")
         page_text(ph, "U20_phone_main")
-        key = ["#pp-search", "#pp-cust-btn", "#pp-pay-btn", "#pp-sync-btn", "#pp-net", "#pp-return-btn", "#pp-cash-btn", "#pp-close-btn"]
-        R.check("U20b_phone_main_screen_fits", (overflow(ph), off_screen(ph, key)), (0, []))
+        key = ["#pp-search", "#pp-cust-btn", "#pp-pay-btn", "#pp-more-btn", "#pp-net"]
+        main_fit = off_screen(ph, key)
+        more(ph)                       # the «fast» invoice (24 Dec): on a phone these sit in «المزيد», one tap away; each must fit there
+        more_fit = off_screen(ph, ["#pp-sync-btn", "#pp-return-btn", "#pp-cash-btn", "#pp-close-btn", "#pp-exchange-btn", "#pp-reprint-btn"])
+        ph.click("#pp-more-btn")
+        R.check("U20b_phone_main_screen_fits", (overflow(ph), main_fit, more_fit), (0, [], []))
         # one sale online
         s1 = pick_variant("TEST-M07", USED)
         b1 = onhand(s1, BRANCH)
@@ -941,6 +1074,7 @@ def U20_phone_size_sell_offline_sync_close(pg):
         ph.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced')",
                              arg=u, timeout=60000, polling=1000)
         ph.evaluate("(u) => window.parisPOS.markPendingForRetry(u)", u)
+        more(ph)
         ph.click("#pp-sync-btn")
         ph.wait_for_function("(u) => window.parisPOS.state.queue.some(x => x.client_uuid === u && x.status === 'synced' && x.attempts >= 2)",
                              arg=u, timeout=60000, polling=1000)
@@ -958,6 +1092,7 @@ def U20_phone_size_sell_offline_sync_close(pg):
         end = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
         sess = call("erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices", start=start, end=end, pos_profile=PROFILE, user=CASHIER)
         expected = round(300 + sum(p["amount"] for p in sess["payments"] if p["mode_of_payment"] == "Cash"), 2)
+        more(ph)
         ph.click("#pp-close-btn")
         ph.wait_for_selector("#pp-close.open .pp-close-count[data-mode='Cash']", timeout=T)
         close_fit = off_screen(ph, [".pp-close-count[data-mode='Cash']", "#pp-close-submit"])
