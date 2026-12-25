@@ -159,6 +159,7 @@ def cover_verdict(c):
     return "dialog" if c.get("by") == "dialog" else "fail"
 
 
+EARLIER = {"u": None}                 # the screen before a repeated one (back_problems; set before each press)
 WHO = {"key": ""}                      # the person being checked (for the CHECK lines back_problems prints itself)
 
 
@@ -169,11 +170,15 @@ def _path(u):
     return (u or "").replace(BASE, "").split("#")[0]
 
 
-def back_expected(page, before, prev):
-    """Where «رجوع» must land (paris_nav.js backTarget): the screen opened before this one on the same site, else the person's home."""
+def back_expected(page, before, prev, earlier=None):
+    """Where «رجوع» must land (paris_nav.js backTarget): the screen opened before this one on the same site, else the person's home.
+    When the tab shows this same screen twice in a row (prev is this screen), «رجوع» steps over the repeat to the screen before it
+    (earlier: the last screen of this tab that is not this one), else the person's home."""
     here = _path(before)
     p = _path(prev) if prev and prev.startswith(BASE + "/") else ""
-    if p and not NO_BACK.match(p) and p != here:
+    if p and same_screen(p, here):
+        p = _path(earlier) if earlier and earlier.startswith(BASE + "/") else ""
+    if p and not NO_BACK.match(p) and p != here and not same_screen(p, here):
         return p
     try:
         return page.evaluate("() => { const h = document.querySelector('#paris-nav [data-pn=\"home\"]'); return h ? h.getAttribute('href') : null; }")
@@ -199,7 +204,8 @@ def back_problems(page, errors, failed=(), prev=None):
     A screen whose own dialog is open over the bar (the cashier screen's shift dialog) is noted, not pressed through; a screen «رجوع» lands
     on that already failed its own check above is not counted twice."""
     before = page.url
-    expected = back_expected(page, before, prev)
+    earlier = EARLIER.get("u")              # the last screen of this tab that is not this one (set by the caller)
+    expected = back_expected(page, before, prev, earlier)
     try:
         cov = page.evaluate(COVERED)
     except Exception as e:  # noqa: BLE001
@@ -240,6 +246,10 @@ def back_problems(page, errors, failed=(), prev=None):
     if expected:
         same = dest == expected or same_screen(dest, expected)
         home_too = expected.split("?")[0] in ("/desk", "/app") and same_screen(dest, back_expected(page, page.url, None) or "")
+        # the tab showed this screen twice in a row (a simple screen's /desk re-routes to his home): «رجوع» steps over the repeat to the
+        # screen before it, or to his home when the desk cannot prove that screen is one this tab showed (never another site, never nothing)
+        if not home_too and prev and same_screen(_path(prev), _path(before)):
+            home_too = same_screen(dest, back_expected(page, page.url, None) or "")
         if not (same or home_too):
             return f"«رجوع» from {_path(before)[:60]} landed on {dest[:60]}, expected {expected[:60]}"
     if why and (dest in failed or dest.split("?")[0] in failed):
@@ -440,9 +450,17 @@ def main():
             limit = int(who.get("limit") or 40)
             failed = set()                  # screens that failed their own check (a «رجوع» landing there is not counted twice)
             first_desk = None              # the first desk screen that opened clean: the Profile check (M2) is made there, at the end
+            trail = []                      # the screens this tab showed, in order (for a «رجوع» that steps over a repeated screen)
+
+            def earlier_than(u):
+                for t in reversed(trail):
+                    if not same_screen(_path(t), _path(u)):
+                        return t
+                return None
             if home:
                 prev = page.url
                 why = visit(page, home, errors)
+                trail.append(page.url)
                 out(f"{key}_home_{home.strip('/').replace('/', '_')}", not why, why or "opens clean")
                 if why:
                     failed.update({home, page.url.replace(BASE, "").split("#")[0], page.url.replace(BASE, "").split("#")[0].split("?")[0]})
@@ -456,7 +474,9 @@ def main():
                 if not why and home.startswith("/desk"):
                     first_desk = home
                 if not nw and who.get("deep", True):
+                    EARLIER["u"] = earlier_than(page.url)
                     bw = back_problems(page, errors, failed, prev)
+                    trail.append(page.url)
                     out(f"{key}_home_back", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             menu_links = set()
             for path in todo:
@@ -466,6 +486,7 @@ def main():
                 ours = not path.startswith("/desk/") or path.startswith("/desk/paris-")
                 prev = page.url
                 why = visit(page, path, errors, width=ours or path not in menu_links)
+                trail.append(page.url)
                 name = path.strip('/').replace('/', '_').replace('?', '_').replace('=', '_').replace('%20', '_')[:60]
                 out(f"{key}_screen_{name}", not why, why or "opens clean")
                 if why:                       # a screen that failed its own check: the bar is not checked on it (reported once, above)
@@ -482,7 +503,9 @@ def main():
                     menu_links.update(new)
                     todo.extend(new)
                 if not nw and who.get("deep", True):
+                    EARLIER["u"] = earlier_than(page.url)
                     bw = back_problems(page, errors, failed, prev)
+                    trail.append(page.url)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
             if who.get("pos_dock"):         # re-review N1: «رجوع» and «خروج» free on the cashier screen with his shift open

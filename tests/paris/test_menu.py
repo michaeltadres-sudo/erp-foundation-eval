@@ -694,6 +694,34 @@ def test_n2_back_on_the_desk_steps_only_onto_pages_of_this_site_this_tab_showed(
     assert "deskDepth(frappe.route_history)" not in gb
 
 
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_back_from_a_screen_that_reroutes_here_steps_over_it_or_goes_home_never_nothing():
+    """owner-lab 51700813931: on a simple screen /desk re-routes to the person's home, so «رجوع» stepped back onto /desk, was sent home again
+    and, once its two tries were spent, did nothing. hopSteps counts the entries to step over (the repeat, or the re-routing entry and every
+    push since it, by the stamps), only onto stamped entries of this tab; when there are not enough, «رجوع» goes home, and once the tries are
+    spent it goes home too: it never ends doing nothing."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    # the same screen recorded twice: one more step
+    assert _nav('N.hopSteps({pn: 2}, {pn: 1}, "/desk/a", "/desk/a")') == 1
+    # the entry landed on (/desk, pn 1) re-routed here with one push (pn 2): step over it and the push, onto pn 0's entry
+    assert _nav('N.hopSteps({pn: 2}, {pn: 1}, "/desk", "/desk/paris-home")') == 2
+    # two pushes since it: three steps
+    assert _nav('N.hopSteps({pn: 3}, {pn: 1}, "/desk", "/desk/paris-home")') == 3
+    # /desk was the tab's first entry (pn 0): nothing of this site before it, so home (0)
+    assert _nav('N.hopSteps({pn: 1}, {pn: 0}, "/desk", "/desk/paris-home")') == 0
+    # no stamp on the current entry: home
+    assert _nav('N.hopSteps(null, {pn: 0}, "/desk", "/desk/paris-home")') == 0
+    assert _nav('N.hopSteps("x", null, "/desk", "/desk/paris-home")') == 0
+    # the landed entry lost its stamp: the old two-step hop, only if the current one proves two
+    assert _nav('N.hopSteps({pn: 2}, null, "/desk", "/desk/paris-home")') == 2
+    assert _nav('N.hopSteps({pn: 1}, null, "/desk", "/desk/paris-home")') == 0
+    gb = js[js.index("function goBack()"):js.index("function csrfToken()")]
+    assert "hopSteps(history.state, landedState, landed, screen)" in gb
+    # still on this screen after a step: a hop or home, with no branch that ends doing nothing once the tries are spent
+    still = gb[gb.index("location.pathname === screen"):]
+    assert "tries < 2" not in gb and "else goHome();" in still[:900]
+
+
 def _signout_token_fn(session_user, data, calls):
     """menu._signout_token, run with a stand-in frappe (menu.py itself needs a site)."""
     import sys
