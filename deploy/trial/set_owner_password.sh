@@ -50,5 +50,5 @@ unset PW
 case "$out" in
   OK*) fp_mark_used owner; echo "DONE: the owner password was changed (${out#OK }). / اتغيّر الباسورد."; exit 0;;
   FAILED*) fp_release owner; echo "FAILED: the password was not changed (${out:-no answer from the program}). / الباسورد ما اتغيرش."; exit 1;;
-  *) echo "FAILED: the password was not changed (${out:-no answer from the program}; this opening stays used, open the page again if needed). / الباسورد ما اتغيرش."; exit 1;;
+  *) echo "FAILED: the password may not have been changed (${out:-no answer from the program}). This opening stays used and the owner page stays closed: check whether the old password still signs in; then either set it with paris-password over SSH, or remove the mark with sudo rm /var/lib/paris-trial/fp-used/owner and open a new page with sudo paris-first-password-open. / الباسورد غالبًا ما اتغيرش."; exit 1;;
 esac
