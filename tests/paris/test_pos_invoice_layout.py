@@ -107,8 +107,9 @@ def test_customer_strip_and_the_two_invoice_buttons():
 def test_payment_parts():
     rp = _fn("renderPay")
     for x in ("pp-way", "pp-cashq", "pp-pay-add", "طريقة تانية", "pp-pay-paid", "pp-pay-change", "pp-pay-remaining", "pp-pay-whatsapp", "pp-redeem-btn",
-              "modeAr("):
+              "modeLabel("):                     # review item 1 (D-072): the chips' Arabic names through modeLabel (modeAr + one name per way)
         assert x in rp, x
+    assert "modeAr(" in _fn("modeLabel")
     cb = _fn("cashButtons")                       # drawn again live as the amounts change (updatePay)
     assert "pp-cash-q" in cb and "cashChoices(" in cb and "cashButtons(" in _fn("updatePay")
 

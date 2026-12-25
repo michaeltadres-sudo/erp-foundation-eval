@@ -84,6 +84,6 @@ def test_the_managers_approval_form_is_kept_and_a_changed_discount_asks_again():
     lc = _fn("localChecks")
     assert "APPROVAL_NEEDED" in lc and "DISCOUNT_REASON_REQUIRED" in lc
     dc = _fn("discountChanged")
-    assert 'apprPin = ""' in dc and "apprAgain" in dc
+    assert "pinTyped = false" in dc and 'pin.value = ""' in dc and "apprAgain" in dc   # review item 2: no PIN kept in S.pay (D-072)
     rp = _fn("renderPay")
     assert "pp-appr-user" in rp and "pp-appr-pin" in rp and "pp-appr-reason" in rp and "apprAgain" in rp
