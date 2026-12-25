@@ -273,6 +273,54 @@ def profiles(creds):
     say("POS profiles ready: " + ", ".join(b[2] for b in BRANCHES))
 
 
+# ------------------------------------------------------------------------------------------------------------------------------ the «fast» invoice (24 Dec 2026)
+# Fake ways to pay for the lab only (design paris-erp/invoice-design.md): a wallet and InstaPay, each with its own clearing account, so the day's
+# closing can be matched (F9 already reads Bank, InstaPay, Wallet and Cash statements). The shops' real wallets, accounts and numbers are set
+# before opening, never in this repo.
+EXTRA_MODES = (("TEST Wallet", "TEST Wallet Clearing"), ("TEST InstaPay", "TEST InstaPay Clearing"))
+
+
+def payment_modes():
+    """Each fake way and its account, then added to every lab POS Profile that does not have it yet (also a lab made before this)."""
+    bank_group = frappe.db.get_value("Account", {"account_type": "Bank", "is_group": 1, "company": COMPANY}, "account_name")
+    for mop, acc_name in EXTRA_MODES:
+        if not frappe.db.exists("Mode of Payment", mop):
+            acc = account(acc_name, bank_group, "Bank", "Asset")
+            frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": mop, "type": "Bank",
+                            "accounts": [{"company": COMPANY, "default_account": acc}]}).insert(ignore_permissions=True)
+    for _code, _w, prof, _act, _label in BRANCHES:
+        if not frappe.db.exists("POS Profile", prof):
+            continue
+        d = frappe.get_doc("POS Profile", prof)
+        have = {p.mode_of_payment for p in d.payments}
+        added = [mop for mop, _a in EXTRA_MODES if mop not in have]
+        for mop in added:
+            d.append("payments", {"mode_of_payment": mop, "default": 0})
+        if added:
+            d.paris_limit_change_reason = f"Owner Lab: the fake ways to pay {', '.join(added)} for the fast invoice"
+            d.save(ignore_permissions=True)
+    frappe.db.commit()
+    say("payment ways ready: Cash, TEST Card, Gift Card, " + ", ".join(m for m, _a in EXTRA_MODES))
+
+
+def legal_settings():
+    """The legal line of the customer's copy (decided 24 Dec 2026) with clearly invented values: the lab company's tax registration number and
+    commercial register, each branch's address and a phone that nobody can own (000-...). Before opening: the real ones from the accountant."""
+    comp = frappe.get_doc("Company", COMPANY)
+    want = {"tax_id": "TEST-000-000-000", "paris_commercial_register": "TEST-CR-00000"}
+    if comp.meta.has_field("paris_commercial_register") and any(comp.get(k) != v for k, v in want.items()):
+        comp.update(want)
+        comp.save(ignore_permissions=True)
+    for i, (code, w, _prof, _act, label) in enumerate(BRANCHES, start=1):
+        d = frappe.get_doc("Warehouse", wh(w))
+        vals = {"address_line_1": f"TEST عنوان تجريبي لفرع {code} ({label})", "city": "TEST مدينة تجريبية", "phone_no": f"000-0000-{i:03d}"}
+        if any(d.get(k) != v for k, v in vals.items()):
+            d.update(vals)
+            d.save(ignore_permissions=True)
+    frappe.db.commit()
+    say("legal line set with invented TEST values")
+
+
 # ------------------------------------------------------------------------------------------------------------------------------ purchases (opening stock)
 def day(offset):
     return (datetime.date.today() - datetime.timedelta(days=offset)).isoformat()
@@ -611,6 +659,8 @@ def main():
         items(ms)
         users(creds)
         profiles(creds)
+        payment_modes()
+        legal_settings()
         opening_stock(ms)
         history(ms, creds)
         secret = settings(creds)

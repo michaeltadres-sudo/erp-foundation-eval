@@ -254,12 +254,13 @@ def live_sale():
     check("lab_legal_line_values_are_invented_test_values",
           all(str(lg.get(k) or "").startswith(("TEST", "000-")) for k in ("tax_number", "commercial_register", "address", "phone")),
           "every value TEST (or a 000- phone)", lg)
-    two = next((i for i in items if i.get("item_code") != code_ and (i.get("stock") or 0) > 0), None)
-    if two and price:
-        p2 = two.get("price") or 0
-        total = price + p2
+    others = [i for i in items if i.get("item_code") != code_ and (i.get("stock") or 0) >= 2 and (i.get("price") or 0) >= 100][:2]
+    one, two = (others + [None, None])[:2]
+    if one and two:
+        p1, p2 = one.get("price") or 0, two.get("price") or 0
+        total = p1 + p2
         three = {"client_uuid": str(uuid.uuid4()), "pos_profile": P["BR1"], "customer_address": "TEST عنوان تجريبي للعميل",
-                 "items": [{"item_code": code_, "qty": 1, "discount_percentage": 0}, {"item_code": two["item_code"], "qty": 1, "discount_percentage": 0}],
+                 "items": [{"item_code": one["item_code"], "qty": 1, "discount_percentage": 0}, {"item_code": two["item_code"], "qty": 1, "discount_percentage": 0}],
                  "payments": [{"mode_of_payment": "Cash", "amount": total - 100}, {"mode_of_payment": "TEST Card", "amount": 60},
                               {"mode_of_payment": "TEST Wallet", "amount": 40}]}
         code3, res3 = call(s, "paris_erp.api.pos.submit_invoice", payload=json.dumps(three))
@@ -273,7 +274,7 @@ def live_sale():
         codeo, reso = call(s, "paris_erp.api.pos.submit_invoice", payload=json.dumps(over))
         check("lab_wallet_above_the_total_stops", codeo != 200 and "PAYMENT_TOO_HIGH" in json.dumps(reso), "PAYMENT_TOO_HIGH", (codeo, json.dumps(reso)[:200]))
     else:
-        check("lab_three_ways_at_once", False, "two items in stock with a price", (bool(two), price))
+        check("lab_three_ways_at_once", False, "two more items in stock with a price", len(others))
     # a transfer between branches, made by the owner (chain-wide; the stock keeper role has no branch, see scope())
     o = login("owner")
     _c, bins = get_list(o, "Bin", ["item_code", "actual_qty"], {"warehouse": W["BR1"], "actual_qty": [">", 1]}, limit=1)
