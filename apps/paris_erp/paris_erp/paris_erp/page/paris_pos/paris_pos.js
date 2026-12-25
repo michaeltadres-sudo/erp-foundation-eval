@@ -268,14 +268,64 @@
 		[/gift|هدي/i, "كارت هدية"],
 		[/visa|master|meeza|card|بطاق|فيزا|ميزة/i, "فيزا"],
 	];
-	function modeAr(mode, type) {
+	// labelAr: our own Mode of Payment.paris_label_ar (review of the invoice, item 1), set before opening, wins over the guess
+	function modeAr(mode, type, labelAr) {
 		const name = String(mode || "");
-		let ar = type === "Cash" ? "كاش" : null;
+		let ar = String(labelAr == null ? "" : labelAr).trim() || (type === "Cash" ? "كاش" : null);
 		if (!ar) {
 			const hit = MODE_AR.find(([re]) => re.test(name));
 			ar = hit ? hit[1] : type === "Bank" ? "بطاقة — " + name : name;
 		}
-		return /^TEST\b/i.test(name) ? ar + " (تجربة)" : ar;
+		return /^TEST\b/i.test(name) && !ar.includes("تجربة") ? ar + " (تجربة)" : ar;
+	}
+	// the bootstrap's ways [{mode_of_payment, type, label_ar}] -> {mode: label}: when two ways still end with the same Arabic name (two wallets
+	// «محفظة», a TEST card and a real Visa «فيزا»), each says its raw mode name too, «محفظة — <mode>», on the chips, the rows, the copy and
+	// the close-shift table; the mode name itself stays the value sent to the server
+	function modeLabels(modes) {
+		const seen = new Map();
+		(modes || []).forEach((m) => {
+			if (m && m.mode_of_payment && !seen.has(m.mode_of_payment)) seen.set(m.mode_of_payment, modeAr(m.mode_of_payment, m.type, m.label_ar));
+		});
+		const n = {};
+		seen.forEach((ar) => (n[ar] = (n[ar] || 0) + 1));
+		const out = {};
+		seen.forEach((ar, mode) => (out[mode] = n[ar] > 1 && ar !== mode ? ar + " — " + mode : ar));
+		return out;
+	}
+	// the manager's PIN is never kept (review of the invoice, item 2): pay has only a «typed» flag; a redraw that empties a typed PIN (or one
+	// still in its box) asks for it again, and the note says why (a changed discount keeps its own note)
+	function pinLost(pay, hadPin) {
+		if (pay.pinTyped || hadPin) {
+			pay.pinTyped = false;
+			pay.apprAgain = true;
+			if (!pay.apprWhy) pay.apprWhy = "redraw";
+		}
+		return pay;
+	}
+	// the last customer copy (name, mobile, address) for «إعادة طباعة» in this tab and this shift only (review of the invoice, item 4)
+	function rcKeep(store, key, rc) {
+		try {
+			store.setItem(key, JSON.stringify(rc));
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+	function rcRead(store, key) {
+		try {
+			return JSON.parse((store && store.getItem(key)) || "null");
+		} catch (e) {
+			return null;
+		}
+	}
+	function rcDrop(stores, key) {
+		(stores || []).forEach((st) => {
+			try {
+				if (st) st.removeItem(key);
+			} catch (e) {
+				/* nothing kept there */
+			}
+		});
 	}
 	// a piece by its Arabic model name, colour and size (the cart and the paper printed the item code)
 	function attrOf(attrs, re) {
@@ -425,8 +475,8 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		modelsOpen: true,
 	};
 	// the «fast» invoice's inline payment: the ways in use (rows), the gift card / points, the WhatsApp tick and the manager's approval
-	const freshPay = () => ({ open: false, cart: null, rows: [], gcCode: "", gcAmt: "", pts: "", wa: false, redeem: false, apprUser: "", apprPin: "", apprReason: "",
-		discReason: "", apprAgain: false });
+	const freshPay = () => ({ open: false, cart: null, rows: [], gcCode: "", gcAmt: "", pts: "", wa: false, redeem: false, apprUser: "", pinTyped: false, apprReason: "",
+		discReason: "", apprAgain: false, apprWhy: "" });
 	S.pay = freshPay();
 	const newKey = () => "l" + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
 	const lineByKey = (c, k) => (c && k ? c.lines.find((x) => x.k === k) : null) || null;
@@ -1229,9 +1279,10 @@ ${
 	// design 24 Dec: any change to a discount cancels the manager's approval typed for this sale; he types his PIN again
 	function discountChanged(c) {
 		const pin = document.getElementById("pp-appr-pin");
-		if (S.pay.apprPin || (pin && pin.value)) {
-			S.pay.apprPin = "";
+		if (S.pay.pinTyped || (pin && pin.value)) {
+			S.pay.pinTyped = false;
 			S.pay.apprAgain = true;
+			S.pay.apprWhy = "disc";
 			if (pin) pin.value = "";
 		}
 		return c;
@@ -1684,9 +1735,18 @@ ${
 	}
 
 	// ------------------------------------------------------------------ payment
+	let mlFor = null,
+		mlMap = {};
 	function modeLabel(m) {
-		// Arabic names (design 24 Dec): كاش، فيزا، محفظة، إنستاباي ... (the English mode name stays the value sent to the server)
-		return modeAr(m.mode_of_payment || m.mode, m.type);
+		// Arabic names (design 24 Dec): كاش، فيزا، محفظة، إنستاباي ... (the English mode name stays the value sent to the server); the
+		// bootstrap's ways with our own labels and the same-name rule (review item 1), the guess for a way the bootstrap does not list
+		const boot = (S.boot && S.boot.payment_modes) || [];
+		if (mlFor !== boot) {
+			mlMap = modeLabels(boot);
+			mlFor = boot;
+		}
+		const mode = m.mode_of_payment || m.mode;
+		return mlMap[mode] || modeAr(mode, m.type);
 	}
 	const payModes = () => ((S.boot && S.boot.payment_modes) || []).filter((x) => x.mode_of_payment !== GIFT);
 	const modeType = (mode) => (((S.boot && S.boot.payment_modes) || []).find((x) => x.mode_of_payment === mode) || {}).type || null;
@@ -1836,12 +1896,15 @@ ${
 		const used = new Set(P.rows.map((r) => r.mode));
 		const hasGift = ((S.boot && S.boot.payment_modes) || []).some((x) => x.mode_of_payment === GIFT);
 		const reasons = (((S.boot && S.boot.profile) || {}).discounts || {}).reasons || [];
+		// the PIN box is drawn again empty: a PIN typed in it is asked for again, with a note (review item 2)
+		const oldPin = m.querySelector("#pp-appr-pin");
+		pinLost(P, !!(oldPin && oldPin.value));
 		m.innerHTML = `<div class="pp-paytotal">الدفع <b>${fmt(t.payable)}</b></div>
 <div class="pp-ways">${modes
 			.map(
 				(x) =>
 					`<button class="pp-way ${used.has(x.mode_of_payment) ? "on" : ""}" data-mode="${esc(x.mode_of_payment)}" aria-pressed="${used.has(x.mode_of_payment)}">${esc(
-						modeAr(x.mode_of_payment, x.type)
+						modeLabel(x)
 					)}</button>`
 			)
 			.join("")}</div>
@@ -1871,7 +1934,9 @@ ${
 				P.apprUser
 		  )}"><input id="pp-appr-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="الرقم السري"><select id="pp-appr-reason"><option value="">سبب الخصم…</option>${reasons
 				.map((r) => `<option value="${esc(r)}" ${r === P.apprReason ? "selected" : ""}>${esc(r)}</option>`)
-				.join("")}</select></div>${P.apprAgain ? `<div class="pp-warnbox" id="pp-appr-again">الخصم اتغيّر: المدير يكتب الرقم السري تاني.</div>` : ""}`
+				.join("")}</select></div>${P.apprAgain ? `<div class="pp-warnbox" id="pp-appr-again">${
+					P.apprWhy === "disc" ? "الخصم اتغيّر: المدير يكتب الرقم السري تاني." : "الشاشة اتحدّثت: اكتب الرقم السري تاني."
+				}</div>` : ""}`
 		: ""
 }
 ${
@@ -2133,13 +2198,26 @@ ${
 	}
 
 	const lastReceiptKey = () => `lastrc::${S.site}::${S.user}`;
+	// the copy holds the customer's name, mobile and address: this tab only (sessionStorage), dropped when the shift closes (review item 4)
+	const tabStore = () => {
+		try {
+			return window.sessionStorage || null;
+		} catch (e) {
+			return null;
+		}
+	};
 	function keepReceipt(rc) {
 		S.lastReceipt = rc;
-		try {
-			localStorage.setItem(lastReceiptKey(), JSON.stringify(rc));
-		} catch (e) {
-			/* full: the reprint button prints the copy kept in memory */
-		}
+		// full or blocked: the reprint button prints the copy kept in memory
+		if (tabStore()) rcKeep(tabStore(), lastReceiptKey(), rc);
+	}
+	function forgetReceipt() {
+		S.lastReceipt = null;
+		rcDrop([tabStore(), window.localStorage], lastReceiptKey());
+	}
+	// a copy an older screen kept in localStorage (forever) is removed once
+	function forgetLegacyReceipt() {
+		rcDrop([window.localStorage], lastReceiptKey());
 	}
 	function showDone(rc) {
 		keepReceipt(rc);
@@ -2372,7 +2450,7 @@ ${x.lines
 						number: `مرتجع رقم ${r.return_invoice} من فاتورة ${st.inv.invoice}`,
 						date: nowStr(),
 						cashier: S.user,
-						customer: { name: st.inv.customer_name || "", phone: st.inv.customer_phone || "" },
+						customer: { name: st.inv.customer_name || "", phone: st.inv.customer_phone || "", address: st.inv.customer_address || "" },
 						lines: st.inv.lines
 							.map((l) => ({ l, b: lines.find((x) => x.row === l.row) }))
 							.filter((x) => x.b)
@@ -2870,6 +2948,7 @@ ${(sum.modes || [])
 					.join("<br>")}${r.journal_entry ? `<br>قيد الفرق: ${esc(r.journal_entry)}` : ""}</div>
 <button class="pp-btn pp-primary" id="pp-close-done">تم</button>`;
 				S.boot.open_shift = null;
+				forgetReceipt();
 				saveBoot();
 				renderHeader();
 				out.querySelector("#pp-close-done").addEventListener("click", () => {
@@ -3208,8 +3287,12 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			else if (t.id === "pp-loy-points") P().pts = t.value;
 			else if (t.id === "pp-appr-user") P().apprUser = t.value;
 			else if (t.id === "pp-appr-pin") {
-				P().apprPin = t.value;
-				if (t.value) P().apprAgain = false;
+				// only that a PIN was typed; its value stays in its box and goes to the server once, with this sale (buildPayload)
+				P().pinTyped = !!t.value;
+				if (t.value) {
+					P().apprAgain = false;
+					P().apprWhy = "";
+				}
 			} else if (t.id === "pp-disc-reason") P().discReason = t.value;
 			updatePay();
 		});
@@ -3282,14 +3365,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 		});
 	}
 	function reprintLast() {
-		let rc = S.lastReceipt;
-		if (!rc) {
-			try {
-				rc = JSON.parse(localStorage.getItem(lastReceiptKey()) || "null");
-			} catch (e) {
-				rc = null;
-			}
-		}
+		const rc = S.lastReceipt || rcRead(tabStore(), lastReceiptKey());
 		if (!rc) return toast("لا توجد فاتورة سابقة على هذا الجهاز.", "warn");
 		printReceipt(Object.assign({}, rc, { kindLabel: [rc.kindLabel, "نسخة مكررة"].filter(Boolean).join(" — ") }));
 	}
@@ -3300,6 +3376,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 		S.user = (frappe.session && frappe.session.user) || (frappe.boot && frappe.boot.user && frappe.boot.user.name) || "";
 		S.build = String(window._version_number || (frappe.boot && frappe.boot.build_version) || "0");
 		skeleton(wrapper);
+		forgetLegacyReceipt();
 		window.parisPOS = {
 			state: S,
 			item: (c) => S.items.get(c) || null,

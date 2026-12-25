@@ -596,7 +596,7 @@ the brackets. Codes:
              "max_discount_percent": 15, "allow_credit": 1, "default_customer": "TEST Walk-in Customer",
              "loyalty_enabled": 1},
  "open_shift": {"name": "POS-OPE-...", "period_start_date": "..."} | null,
- "payment_modes": [{"mode_of_payment": "Cash", "type": "Cash", "default": 1}, {"mode_of_payment": "Gift Card", "type": "General", "default": 0}],
+ "payment_modes": [{"mode_of_payment": "Cash", "type": "Cash", "default": 1, "label_ar": null}, {"mode_of_payment": "Gift Card", "type": "General", "default": 0, "label_ar": null}],
  "items": [{"item_code": "TEST-M01-BLK-M", "item_name": "...", "template": "TEST-M01", "attributes": {"TEST Color": "BLK", "TEST Size": "M"},
             "barcodes": ["2901..."], "price": 220.0, "stock": 4, "image": "/files/x.jpg" | null}],
  "templates": [{"template": "TEST-M01", "item_name": "...", "image": null, "colors": ["BLK", ...], "sizes": ["S", ...]}],
@@ -606,6 +606,8 @@ the brackets. Codes:
 `since` (datetime) limits `items`/`customers` to rows modified after it (delta refresh), and also returns every item
 whose Item Price in the profile's list changed after it (a price change does not touch the Item); stock and price are
 always current values. `profile` also carries `max_discount_percent_for_me`, `cash_move_cap` and `is_manager`.
+`payment_modes[].label_ar` is our own optional Arabic name of the way (Mode of Payment `paris_label_ar`, for the screen only; the money rules
+read `mode_of_payment` and `type`); the screen guesses a name when it is empty, and two ways with the same Arabic name each show their mode name too.
 The cache holds every customer's name, phone and balance (open question Q8). Gift-card balances are **not** cached (online only).
 
 ### `customer_balance(customer, pos_profile)` → live balance (online)

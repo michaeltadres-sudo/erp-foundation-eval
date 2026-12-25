@@ -193,6 +193,21 @@ def scope():
     code, rep = call(owner, "frappe.desk.query_report.run", report_name="Stock Projected Qty", filters=json.dumps({"company": "TEST PARIS GROUP"}))
     rows = ((rep or {}).get("message") or {}).get("result") or []
     check("owner_report_stock_projected_qty_has_rows", code == 200 and len(rows) > 100, ">100 rows", (code, len(rows), json.dumps(rep)[:200] if code != 200 else ""))
+    legal_readiness_check(owner, acc)
+
+
+def legal_readiness_check(owner, acc):
+    """Before opening (review of the invoice, item 3): the empty legal settings of the customer copy are listed for the owner only. The lab's
+    company and branch warehouses have their invented TEST values (lab_seed.legal_settings), so none of them is listed."""
+    r = owner.get(f"{URL}/api/method/paris_erp.legal_readiness.missing", timeout=120)
+    body = (r.json().get("message") if r.ok else None) or {}
+    rows = body.get("rows") if isinstance(body, dict) else None
+    lab = {"TEST PARIS GROUP", *W.values()}
+    named = [x.get("name") for x in (rows or []) if x.get("name") in lab]
+    check("legal_settings_ready_before_opening", r.status_code == 200 and isinstance(rows, list) and not named and body.get("ready") == (not rows),
+          "200, no lab company or branch warehouse listed", (r.status_code, named, (rows or [])[:5], r.text[:200] if not r.ok else ""))
+    r = acc.get(f"{URL}/api/method/paris_erp.legal_readiness.missing", timeout=120)
+    check("legal_readiness_refused_to_a_non_owner", r.status_code in (401, 403, 417) and "rows" not in r.text, "401/403/417, no rows", (r.status_code, r.text[:160]))
 
 
 _TZ = []

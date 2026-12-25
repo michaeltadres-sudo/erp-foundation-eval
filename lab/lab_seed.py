@@ -303,6 +303,20 @@ def payment_modes():
     say("payment ways ready: Cash, TEST Card, Gift Card, " + ", ".join(m for m, _a in EXTRA_MODES))
 
 
+def payment_labels():
+    """Our own Arabic name of each fake way (Mode of Payment.paris_label_ar, review of the invoice item 1): clearly TEST, and all different,
+    so the lab shows the label winning over the guess. The shops' real ways get their names before opening."""
+    labels = {"TEST Card": "فيزا تجربة", "TEST Wallet": "محفظة تجربة", "TEST InstaPay": "إنستاباي تجربة"}
+    if not frappe.get_meta("Mode of Payment").has_field("paris_label_ar"):
+        say("payment labels skipped: the field is not installed yet")
+        return
+    for mop, ar in labels.items():
+        if frappe.db.exists("Mode of Payment", mop) and frappe.db.get_value("Mode of Payment", mop, "paris_label_ar") != ar:
+            frappe.db.set_value("Mode of Payment", mop, "paris_label_ar", ar)
+    frappe.db.commit()
+    say("payment labels set: " + ", ".join(labels))
+
+
 def legal_settings():
     """The legal line of the customer's copy (decided 24 Dec 2026) with clearly invented values: the lab company's tax registration number and
     commercial register, each branch's address and a phone that nobody can own (000-...). Before opening: the real ones from the accountant."""
@@ -660,6 +674,7 @@ def main():
         users(creds)
         profiles(creds)
         payment_modes()
+        payment_labels()
         legal_settings()
         opening_stock(ms)
         history(ms, creds)

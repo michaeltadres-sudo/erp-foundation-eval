@@ -47,6 +47,7 @@ PROVIDERS = (
     ("anomalies", "paris_erp.anomaly", "anomaly_list"),         # F15 -> [rows]
     ("dead_stock", "paris_erp.dead_stock", "get_alerts"),       # F19 -> {"rows"}
     ("handover", "paris_erp.cash_handover", "pending_list"),    # F25 -> {"rows" (late flag)}
+    ("legal", "paris_erp.legal_readiness", "missing_list"),     # before opening: the copy's empty legal settings -> {"rows"} (invoice review 3)
 )
 # The approvals inbox (F29) and the standby status (B4, D-107) are built on other branches: whichever module first answers owner_home_card()
 # is used. Contract: owner_home_card() -> {"n": int, "top": [{"t": text, "a": amount, "b": branch, "at": when, "u": route}]} for approvals,

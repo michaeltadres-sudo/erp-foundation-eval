@@ -1063,5 +1063,21 @@
   "no_copy": 0,
   "search_index": 0,
   "description": "F37: this line's share of the invoice discount, per piece, folded into its rate."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Mode of Payment-paris_label_ar",
+  "dt": "Mode of Payment",
+  "module": "PARIS ERP",
+  "fieldname": "paris_label_ar",
+  "fieldtype": "Data",
+  "label": "Arabic name on the till and the copy (PARIS)",
+  "insert_after": "type",
+  "permlevel": 0,
+  "reqd": 0,
+  "read_only": 0,
+  "no_copy": 0,
+  "search_index": 0,
+  "description": "Optional. The way's name on the cashier screen, the customer copy and the close-shift table; empty: the screen guesses it from the mode name. Two ways with the same name each show their mode name too."
  }
 ]

@@ -188,6 +188,16 @@ def _mode_types(profile):
     return {n: types.get(n) for n in names}
 
 
+def _mode_labels(profile):
+    """Our own Arabic name of each way (Mode of Payment.paris_label_ar, review of the invoice item 1), for the screen only: the money rules
+    read the mode name and its type (_mode_types), never this. A site before the fixture has no field: no label, the screen guesses."""
+    names = [p.mode_of_payment for p in profile.payments]
+    if not names or not frappe.get_meta("Mode of Payment").has_field("paris_label_ar"):
+        return {}
+    return {n: cstr(v).strip() for n, v in frappe.get_all("Mode of Payment", filters={"name": ["in", names]}, fields=["name", "paris_label_ar"],
+                                                        as_list=True) if cstr(v).strip()}
+
+
 def _payment_account(mode, company):
     from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
 
@@ -302,6 +312,7 @@ def bootstrap(pos_profile: str, since: str | None = None):
     profile = _profile(pos_profile)
     _check_invoice_type()
     types = _mode_types(profile)
+    labels = _mode_labels(profile)
     filters = _profile_item_filters(profile)
     if since:
         # A price change does not touch the Item, so changed Item Prices of the profile's list count too (finding 14).
@@ -342,7 +353,8 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "salesperson_required": cint(bool(people)),
                     "exchange": _exchange_info()},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
-        "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
+        "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default),
+                           "label_ar": labels.get(p.mode_of_payment) or None}
                           for p in profile.payments],
         "items": rows, "templates": _templates(rows), "sales_people": people,
         "legal": _legal(profile),
@@ -958,9 +970,10 @@ def find_invoice_for_return(pos_profile: str, invoice: str | None = None, date: 
     if phone:
         filters["paris_customer_phone"] = L.normalize_phone(phone)
     invs = frappe.get_all(SI, filters=filters, fields=["name", "posting_date", "customer", "paris_customer_name", "paris_customer_phone",
-                                                       "grand_total", "rounded_total"], order_by="creation desc", limit=50)
+                                                       "paris_customer_address", "grand_total", "rounded_total"], order_by="creation desc", limit=50)
     return {"invoices": [{"invoice": inv.name, "posting_date": str(inv.posting_date), "customer": inv.customer,
                           "customer_name": inv.paris_customer_name, "customer_phone": inv.paris_customer_phone,
+                          "customer_address": inv.paris_customer_address,      # for the return copy (review of the invoice item 5)
                           "grand_total": flt(inv.rounded_total or inv.grand_total), "lines": _invoice_lines(inv.name)} for inv in invs]}
 
 

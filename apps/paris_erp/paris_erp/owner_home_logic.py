@@ -2,7 +2,7 @@
 tests/paris/test_owner_home.py. paris_erp.owner_home reads the data and decides who may see it (the owner only)."""
 
 # The keys the page knows; the server never sends a label (the Arabic labels live in the page) and never a cost.
-ALERT_KEYS = ("overdue", "cheques", "anomalies", "dead_stock", "handover", "backup", "standby")
+ALERT_KEYS = ("overdue", "cheques", "anomalies", "dead_stock", "handover", "backup", "standby", "legal")
 COST_WORDS = ("cost", "valuation", "margin", "profit", "incoming", "buying")
 TOP = 3                      # items shown on a card: readable in ten seconds
 BACKUP_LATE_HOURS = 26       # a daily backup that is more than a day (and a little) old is late
