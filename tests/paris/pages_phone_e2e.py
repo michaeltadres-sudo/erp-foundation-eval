@@ -152,6 +152,13 @@ COVERED = """() => { const b = document.querySelector('#paris-nav [data-pn="back
   return {covered: true, by: by, what: what, y: r.y}; }"""
 
 
+# review of ed29522 (F1): a dialog over «رجوع» excuses the press only when the person can still leave it: a close button, or the screen's
+# own «الرئيسية» (.pp-leave) inside it, visible on the phone (the shift dialog had neither and kept him there)
+WAY_OUT = """() => { const ms = Array.from(document.querySelectorAll('.pp-modal.open, .modal.show'));
+  const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.y >= -1 && r.y + r.height <= innerHeight + 1; };
+  return ms.every(m => Array.from(m.querySelectorAll('.pp-x, .pp-leave, .btn-modal-close, .modal-header .close')).some(vis)); }"""
+
+
 def cover_verdict(c):
     """None (nothing covers «رجوع»), "dialog" (a dialog of the screen is open over it: noted, not pressed through) or "fail"."""
     if not isinstance(c, dict) or not c.get("covered"):
@@ -215,6 +222,12 @@ def back_problems(page, errors, failed=(), prev=None):
         return f"«رجوع» is covered by {cov.get('by')} ({cov.get('what')}) and cannot be pressed"
     if v == "dialog":
         nm = _path(before).strip("/").replace("/", "_").replace("?", "_").replace("=", "_")[:60]
+        try:
+            way = page.evaluate(WAY_OUT)
+        except Exception:  # noqa: BLE001
+            way = False
+        if not way:
+            return f"a dialog of the screen covers «رجوع» ({cov.get('what')}) and has no way out (no close button, no «الرئيسية»)"
         out(f"{WHO['key']}_back_covered_by_a_dialog_{nm}", True, f"a dialog of the screen is open over «رجوع» ({cov.get('what')}); not pressed")
         return ""
     try:

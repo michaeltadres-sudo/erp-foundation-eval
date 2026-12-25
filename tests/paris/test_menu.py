@@ -722,6 +722,24 @@ def test_back_from_a_screen_that_reroutes_here_steps_over_it_or_goes_home_never_
     assert "tries < 2" not in gb and "else goHome();" in still[:900]
 
 
+def test_a_dialog_that_cannot_be_closed_keeps_a_way_home_on_the_cashier_screen():
+    """review of ed29522 (F1, Medium): on a phone the cashier screen's shift dialog (and the choose-a-till dialog) cover «رجوع» and «خروج» and
+    had no close button: with the shift open on another device or no internet, the person had no way out (worst from the iPhone home screen,
+    with no browser back). Each such dialog now carries the screen's own «الرئيسية» (.pp-leave, the person's own home through paris_nav.js);
+    the phone check fails when a dialog covers «رجوع» with no close button and no «الرئيسية» in it."""
+    js = (APP / "paris_erp/page/paris_pos/paris_pos.js").read_text(encoding="utf-8")
+    m = js[js.index("function modal(id, title, html, opts)"):js.index("function closeModal(id)")]
+    assert "opts.leave" in m and "pp-leave" in m and "الرئيسية" in m
+    sh = js[js.index("function openShiftDialog()"):]
+    sh = sh[:sh.index("addEventListener")]
+    assert "leave: true" in sh and "noClose: true" in sh
+    pr = js[js.index('"pp-profile"'):]
+    assert "leave: true" in pr[:600]
+    assert "parisNav.home" in js[js.index(".pp-leave"):][:1200]
+    e2e = (ROOT / "tests/paris/pages_phone_e2e.py").read_text(encoding="utf-8")
+    assert "WAY_OUT" in e2e and "has no way out" in e2e and ".pp-leave" in e2e
+
+
 def _signout_token_fn(session_user, data, calls):
     """menu._signout_token, run with a stand-in frappe (menu.py itself needs a site)."""
     import sys
