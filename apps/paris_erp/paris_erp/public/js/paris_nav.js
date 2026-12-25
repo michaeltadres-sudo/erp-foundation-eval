@@ -82,6 +82,21 @@
 	function firstBack(referrer, origin, here) {
 		return backTarget({ referrer: referrer, origin: origin, here: here, home: "/", deskDepth: 0 }) === "back" ? 1 : 0;
 	}
+	// owner-lab 51700813931: after a step back the tab is still on this screen. How many entries more to step from the current one (cur) so
+	// the step leaves it, or 0 when that entry is not a stamped page of this site this tab showed (then «رجوع» goes home, never nothing):
+	// the desk recorded this screen twice (landed on it again, or no entry was seen): one more; the entry landed on re-routes here on opening
+	// (a simple screen's /desk sends him to his home, one push or more): every entry pushed since it, and it, are stepped over, counted by
+	// the stamps (each push counts one more), so any number of re-route pushes is passed in one hop
+	function hopSteps(cur, landed, landedPath, screen) {
+		var c = stampOf(cur);
+		if (!c) return 0;
+		var k = 1;
+		if (landedPath !== null && landedPath !== undefined && landedPath !== screen) {
+			var l = stampOf(landed);
+			k = l && c.pn >= l.pn ? c.pn - l.pn + 1 : 2;
+		}
+		return canStep(c, k) ? k : 0;
+	}
 	// «رجوع» on the desk: back while the entry before is a page of this site this tab showed; else the person's home
 	function deskBackTarget(c) {
 		return canStep(c.state, 1) ? "back" : safeHome(c.home);
@@ -120,7 +135,8 @@
 			: 0;
 	}
 	var core = { backTarget: backTarget, safe: safe, safeHome: safeHome, sameSitePath: sameSitePath, deskDepth: deskDepth, signOutWay: signOutWay,
-		carry: carry, canStep: canStep, firstBack: firstBack, deskBackTarget: deskBackTarget, installStamps: installStamps, unsentCount: unsentCount };
+		carry: carry, canStep: canStep, firstBack: firstBack, deskBackTarget: deskBackTarget, hopSteps: hopSteps, installStamps: installStamps,
+		unsentCount: unsentCount };
 	// the unit test (node) only: a page that defines a global `module` must not end the script (review L1, as paris_role_screens.js)
 	if (typeof window === "undefined" && typeof module === "object" && module && module.exports) {
 		module.exports = core;          // the unit test (node)
@@ -234,8 +250,10 @@
 		(function step(n) {
 			var before = location.href;
 			var landed = null;
+			var landedState = null;
 			var pop = function () {
 				landed = location.pathname;
+				landedState = history.state;          // the stamp of the entry landed on, before the screen re-routes from it
 			};
 			window.addEventListener("popstate", pop, { once: true });
 			history.go(n);
@@ -244,12 +262,13 @@
 				if (left || document.visibilityState !== "visible") return;          // the page was left (another page is open now)
 				if (location.href === before && landed === null) {
 					goHome();                                                         // nothing to go back to in this tab
-				} else if (DESK && location.pathname === screen && tries < 2) {
+				} else if (DESK && location.pathname === screen) {
 					// still this screen: the desk had recorded it twice (one step more), or the screen before it sends the desk back here
-					// (it re-routes on opening: step over it, two entries back); only onto stamped desk entries of this tab (N2), else home
+					// (it re-routes on opening: step over it and what it pushed, hopSteps); only onto stamped desk entries of this tab (N2),
+					// else home; owner-lab 51700813931: once the tries are spent, home too: «رجوع» never ends doing nothing
+					var k = stamps && tries < 3 ? hopSteps(history.state, landedState, landed, screen) : 0;
 					tries++;
-					var k = landed !== null && landed !== screen ? 2 : 1;
-					if (stamps && canStep(history.state, k)) step(-k);
+					if (k && canStep(history.state, k)) step(-k);
 					else goHome();
 				}
 			}, 900);
