@@ -780,3 +780,17 @@ def test_n2_the_guard_reads_the_fixed_lock_mark_on_the_server():
     g = GUARD.read_text()
     assert "/home/ubuntu/paris/lab_state/owner_locked" in g
     assert g.index('"$(id -un)" != ubuntu') < g.index("FP_LOCKED_MARK")
+
+
+# ---------------------------------------------------------------- review of a89b62d (25 Dec), L1: when the program gives no answer, the owner's page stays
+# closed (his done mark is written with the claim), so his message must say how to get back in, not "open the page again"; nothing changes for the cashier
+def test_l1_owner_no_answer_says_how_to_reopen_his_page():
+    t = _tool_world()
+    _open_page(t, "owner")
+    _docker(t, RUN_STEP + 'exit 137; fi\ncat > /dev/null\n')
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 1 and "no answer from the program" in p.stdout
+    assert "open the page again if needed" not in p.stdout
+    assert "fp-used/owner" in p.stdout and "paris-first-password-open" in p.stdout and "paris-password" in p.stdout
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "sudo rm /var/lib/paris-trial/fp-used/owner" in readme
