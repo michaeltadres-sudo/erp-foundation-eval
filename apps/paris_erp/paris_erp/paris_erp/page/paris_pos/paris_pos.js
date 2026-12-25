@@ -132,10 +132,6 @@
 	}
 
 	// ------------------------------------------------------------------ small helpers
-	const esc = (s) =>
-		String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-	const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
-	const fmt = (x) => r2(x).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 	const num = (v) => {
 		const t = String(v == null ? "" : v)
 			.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
@@ -167,6 +163,13 @@
 		for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
 		return h.toString(36);
 	}
+	// INV pure begin
+	// The sales invoice's pure parts (design paris-erp/invoice-design.md, 24 Dec 2026: the «fast» invoice). No screen state, no server call:
+	// tests/paris/test_pos_invoice_*.py cut this block out and run it in node. The caps, the rounding and the totals stay the program's own.
+	const esc = (s) =>
+		String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+	const r2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
+	const fmt = (x) => r2(x).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 	// ERPNext rounds the payable total to a whole pound for EGP (no smallest fraction set): banker's rounding on .5
 	function payable(total) {
 		const t = r2(total);
@@ -175,6 +178,183 @@
 		if (d === 0.5) return f % 2 === 0 ? f : f + 1;
 		return Math.round(t);
 	}
+	// one piece after its own line discount: a % OR a fixed amount per piece (never both, F37)
+	function lineUnit(l) {
+		const p = Number(l.price || 0);
+		return l.discAmt ? r2(Math.max(0, p - Number(l.discAmt))) : r2(p * (1 - Number(l.disc || 0) / 100));
+	}
+	function cartTotals(c) {
+		let list = 0,
+			net = 0,
+			qty = 0;
+		c.lines.forEach((l) => {
+			const rate = lineUnit(l);
+			l.amount = r2(rate * l.qty);
+			list += l.price * l.qty;
+			net += l.amount;
+			qty += l.qty;
+		});
+		net = r2(net);
+		const discAmt = c.invAmt ? r2(Math.min(c.invAmt, net)) : r2((net * (c.invDisc || 0)) / 100);
+		const grand = r2(net - discAmt);
+		const pay = payable(grand);
+		// lineDisc: the line discounts; rounding: what the whole-pound total adds (+) or takes (-), printed as «تقريب» on the paper
+		return { list: r2(list), net, discAmt, grand, payable: pay, qty, lineDisc: r2(list - net), rounding: r2(pay - grand) };
+	}
+	// switching the kind replaces the other: a line or an invoice never carries a % and an amount together (the server refuses both)
+	function setLineDisc(l, kind, v) {
+		v = r2(Math.max(0, Number(v) || 0));
+		if (kind === "amt") {
+			l.discAmt = v;
+			l.disc = 0;
+		} else {
+			l.disc = v;
+			l.discAmt = 0;
+		}
+		return l;
+	}
+	function setInvDisc(c, kind, v) {
+		v = r2(Math.max(0, Number(v) || 0));
+		if (kind === "amt") {
+			c.invAmt = v;
+			c.invDisc = 0;
+		} else {
+			c.invDisc = v;
+			c.invAmt = 0;
+		}
+		return c;
+	}
+	const discKind = (x, pct, amt) => (Number(x[amt] || 0) ? "amt" : Number(x[pct] || 0) ? "pct" : null);
+	// F5 gap (design 24 Dec): a new piece joins a line only when the item, its salesperson and its discount are all the same; else a line of its own
+	function mergeIndex(lines, code, sp, invSp) {
+		const eff = (x) => x || invSp || null;
+		return (lines || []).findIndex((l) => l.item_code === code && eff(l.sp) === eff(sp) && !Number(l.disc || 0) && !Number(l.discAmt || 0));
+	}
+	// «فصل قطعة»: one piece of a line becomes a line of its own (same price, discount and salesperson), so another salesperson can take it
+	function splitLine(lines, i, key) {
+		const l = lines[i];
+		if (!l || !(Number(l.qty) > 1)) return -1;
+		l.qty = Number(l.qty) - 1;
+		lines.splice(i + 1, 0, Object.assign({}, l, { k: key, qty: 1 }));
+		return i + 1;
+	}
+	// the cash buttons: the exact amount, then the next round-ups of 50 / 100 / 200 / 500 (design 24 Dec)
+	function cashChoices(due) {
+		const b = Math.max(0, Math.ceil(r2(due) - 1e-9));
+		const out = [b];
+		[50, 100, 200, 500].forEach((s) => {
+			const v = Math.ceil(b / s) * s;
+			if (v > b && !out.includes(v)) out.push(v);
+		});
+		return out;
+	}
+	// paid, change and what is left (credit) for payments [{type, amount}] and the gift card + points (extra); change is given back in cash only
+	function payCalc(total, pays, extra) {
+		const paid = r2((pays || []).reduce((a, p) => a + Number(p.amount || 0), 0) + Number(extra || 0));
+		const cash = r2((pays || []).filter((p) => p.type === "Cash").reduce((a, p) => a + Number(p.amount || 0), 0));
+		const change = paid > total ? r2(paid - total) : 0;
+		const unpaid = paid < total ? r2(total - paid) : 0;
+		// PAYMENT_TOO_HIGH: more than the total by card, wallet, gift card or points (the excess cannot be given back from the drawer)
+		return { paid, cash, change, unpaid, tooHigh: change > cash + 0.005 };
+	}
+	// Arabic names for the ways to pay (modeLabel and the paper printed the English mode name raw); a TEST way says so
+	const MODE_AR = [
+		[/insta\s*pay|انستا|إنستا/i, "إنستاباي"],
+		[/vodafone|فودافون/i, "فودافون كاش"],
+		[/orange|أورنج|اورنج/i, "أورنج كاش"],
+		[/etisalat|e&|اتصالات/i, "اتصالات كاش"],
+		[/we\s*pay|وي باي/i, "وي باي"],
+		[/wallet|محفظ/i, "محفظة"],
+		[/gift|هدي/i, "كارت هدية"],
+		[/visa|master|meeza|card|بطاق|فيزا|ميزة/i, "فيزا"],
+	];
+	function modeAr(mode, type) {
+		const name = String(mode || "");
+		let ar = type === "Cash" ? "كاش" : null;
+		if (!ar) {
+			const hit = MODE_AR.find(([re]) => re.test(name));
+			ar = hit ? hit[1] : type === "Bank" ? "بطاقة — " + name : name;
+		}
+		return /^TEST\b/i.test(name) ? ar + " (تجربة)" : ar;
+	}
+	// a piece by its Arabic model name, colour and size (the cart and the paper printed the item code)
+	function attrOf(attrs, re) {
+		const k = Object.keys(attrs || {}).find((x) => re.test(x));
+		return k ? attrs[k] : "";
+	}
+	function itemTitle(it, modelName) {
+		it = it || {};
+		const model = modelName || it.item_name || it.item_code || "";
+		const colour = attrOf(it.attributes, /colou?r|لون/i),
+			size = attrOf(it.attributes, /size|مقاس/i);
+		const rest = [colour, size ? "مقاس " + size : ""].filter(Boolean).join("، ");
+		return rest ? `${model} — ${rest}` : String(model);
+	}
+	// the legal line at the foot of every customer copy (decided 24 Dec 2026), from the settings only; an empty setting prints nothing
+	function legalParts(lg) {
+		lg = lg || {};
+		const s = (v) => String(v == null ? "" : v).trim();
+		return [
+			s(lg.tax_number) && "رقم التسجيل الضريبي " + s(lg.tax_number),
+			s(lg.commercial_register) && "سجل تجاري " + s(lg.commercial_register),
+			s(lg.address),
+			s(lg.phone) && "تليفون " + s(lg.phone),
+		].filter(Boolean);
+	}
+	// the discount summary of a copy from its lines [{price, unit, qty}], the total before rounding and the whole-pound total:
+	// before - pieces' discount - invoice discount + rounding = total, always
+	function rcTotals(lines, grand, rounded) {
+		const list = r2((lines || []).reduce((a, l) => a + Number(l.price) * Number(l.qty), 0));
+		const after = r2((lines || []).reduce((a, l) => a + Number(l.unit) * Number(l.qty), 0));
+		const g = r2(grand),
+			t = r2(rounded == null ? g : rounded);
+		return { list, lineDisc: r2(list - after), invDisc: r2(after - g), rounding: r2(t - g), total: t };
+	}
+	// salespeople on a copy: once at the foot when the invoice has one, under each line when it has several
+	function spPlacement(names) {
+		const u = [...new Set((names || []).filter(Boolean))];
+		return { once: u.length === 1 ? u[0] : "", perLine: u.length > 1 };
+	}
+	// the customer's copy (80 mm paper, the view on the screen, return / exchange copies and reprints): rc is built by the screen
+	function receiptHtml(rc) {
+		const sp = spPlacement((rc.lines || []).map((l) => l.sp));
+		const row = (a, b, cls) => `<div class="rc-row${cls ? " " + cls : ""}"><span>${a}</span><span>${b}</span></div>`;
+		const cust = rc.customer || {};
+		const sums = rc.sums || {};
+		const legal = legalParts(rc.legal);
+		return `
+<div class="rc-head"><b>PARIS</b><div>${esc(rc.shop || "")}</div></div>
+<div class="rc-kind">${esc(rc.kindLabel || "")}</div>
+<div>${esc(rc.number || "")}</div>
+<div>${esc(rc.date || "")}${rc.cashier ? " — " + esc(rc.cashier) : ""}</div>
+${cust.name || cust.phone || cust.address ? `<div class="rc-cust">${cust.name ? "العميل: " + esc(cust.name) : ""}${cust.phone ? ` <span class="rc-phone">${esc(cust.phone)}</span>` : ""}${
+			cust.address ? `<div class="rc-addr">${esc(cust.address)}</div>` : ""
+		}</div>` : ""}
+<table class="rc-lines">${(rc.lines || [])
+			.map(
+				(l) =>
+					`<tr><td>${esc(l.title)}${l.note ? `<br><small>${esc(l.note)}</small>` : ""}${sp.perLine && l.sp ? `<br><small class="rc-sp">البيّاع: ${esc(l.sp)}</small>` : ""}${
+						l.back ? `<br><small>مرتجع</small>` : ""
+					}</td><td>${fmt(l.qty)}×${Number(l.price) !== Number(l.unit) ? `<s>${fmt(l.price)}</s> ` : ""}${fmt(l.unit)}${l.discText ? `<br><small>${esc(l.discText)}</small>` : ""}</td><td>${fmt(
+						r2(Number(l.unit) * Number(l.qty))
+					)}</td></tr>`
+			)
+			.join("")}</table>
+${sums.list != null && (sums.lineDisc || sums.invDisc || sums.rounding) ? row("قبل الخصم", fmt(sums.list)) : ""}
+${sums.lineDisc ? row("خصم القطع", "-" + fmt(sums.lineDisc)) : ""}
+${sums.invDisc ? row("خصم الفاتورة" + (rc.invPct ? " " + fmt(rc.invPct) + "%" : ""), "-" + fmt(sums.invDisc)) : ""}
+${sums.rounding ? row("تقريب", (sums.rounding > 0 ? "+" : "-") + fmt(Math.abs(sums.rounding))) : ""}
+${row(esc(rc.totalLabel || "الإجمالي"), fmt(rc.total), "rc-total")}
+${(rc.extra || []).map((x) => row(esc(x[0]), fmt(x[1]))).join("")}
+${(rc.payments || []).map((p) => row(esc(p.label), fmt(p.amount))).join("")}
+${rc.change ? row("الباقي للعميل", fmt(rc.change)) : ""}
+${rc.unpaid ? row("المتبقي آجل على العميل", fmt(rc.unpaid)) : ""}
+${sp.once ? `<div class="rc-sp">البيّاع: ${esc(sp.once)}</div>` : ""}
+${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
+<div class="rc-foot">شكرًا لزيارتكم</div>
+${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` : ""}`;
+	}
+	// INV pure end
 
 	// ------------------------------------------------------------------ IndexedDB
 	const DB = {
@@ -239,7 +419,30 @@
 		lastSync: null,
 		root: null,
 		cartSeq: 0,
+		open: null, // the panel open under one line (its key) or "inv" (the invoice discount); only one numpad at a time
+		pay: null, // the inline payment (freshPay); never saved on the device (the manager's PIN lives here only until the sale)
+		moreOpen: false,
+		modelsOpen: true,
 	};
+	// the «fast» invoice's inline payment: the ways in use (rows), the gift card / points, the WhatsApp tick and the manager's approval
+	const freshPay = () => ({ open: false, cart: null, rows: [], gcCode: "", gcAmt: "", pts: "", wa: false, redeem: false, apprUser: "", apprPin: "", apprReason: "",
+		discReason: "", apprAgain: false });
+	S.pay = freshPay();
+	const newKey = () => "l" + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
+	const lineByKey = (c, k) => (c && k ? c.lines.find((x) => x.k === k) : null) || null;
+	const selLine = () => lineByKey(cart(), S.sel);
+	// lines of a cart parked before the «fast» invoice have no key yet
+	function ensureKeys(c) {
+		(c.lines || []).forEach((l) => {
+			if (!l.k) l.k = newKey();
+		});
+	}
+	const templateName = (t) => ((S.templates || []).find((x) => x.template === t) || {}).item_name || "";
+	function titleOf(code) {
+		const it = S.items.get(code) || { item_code: code };
+		return itemTitle(it, templateName(it.template));
+	}
+	const discText = (l) => (l.discAmt ? `خصم ${fmt(l.discAmt)} للقطعة` : l.disc ? `خصم ${fmt(l.disc)}%` : "");
 	// the caller's own cap: cashier or PARIS Branch Manager (owner decision 2)
 	const maxDisc = () => {
 		const p = (S.boot && S.boot.profile) || {};
@@ -529,22 +732,6 @@
 		const best = [a, b].filter((x) => x && x.carts && x.carts.length).sort((x, y) => (y.ts || 0) - (x.ts || 0))[0];
 		return best || null;
 	}
-	function cartTotals(c) {
-		let list = 0,
-			net = 0,
-			qty = 0;
-		c.lines.forEach((l) => {
-			const rate = l.discAmt ? r2(Math.max(0, l.price - l.discAmt)) : r2(l.price * (1 - (l.disc || 0) / 100));
-			l.amount = r2(rate * l.qty);
-			list += l.price * l.qty;
-			net += l.amount;
-			qty += l.qty;
-		});
-		net = r2(net);
-		const discAmt = c.invAmt ? r2(Math.min(c.invAmt, net)) : r2((net * (c.invDisc || 0)) / 100);
-		const grand = r2(net - discAmt);
-		return { list: r2(list), net, discAmt, grand, payable: payable(grand), qty };
-	}
 
 	// ------------------------------------------------------------------ bootstrap cache
 	function computeCacheKey(profile) {
@@ -658,59 +845,68 @@
 		root.dir = "rtl";
 		root.lang = "ar";
 		root.dataset.ready = "0";
+		// the «fast» invoice (design 24 Dec 2026): lines on one side, customer + payment on the other (one column on a phone); the total always in
+		// view; «حصّل» in the bar at the foot of the screen (above the PARIS bottom bar, which ends #pp-root); «المزيد» holds what is not in every sale
 		root.innerHTML = `
 <header class="pp-head">
   <div class="pp-brand">PARIS <span>نقطة البيع</span></div>
   <div class="pp-headinfo"><span id="pp-profile-name"></span><span id="pp-shift-name"></span><span id="pp-user"></span></div>
-  <div class="pp-headbtns">
+  <span id="pp-net" class="pp-net" data-online="${navigator.onLine ? 1 : 0}">${navigator.onLine ? "متصل" : "غير متصل"}</span>
+  <button class="pp-btn pp-more-btn" id="pp-more-btn" aria-expanded="false" aria-controls="pp-more">المزيد <b id="pp-more-badge" class="pp-badge pp-hidden"></b></button>
+  <nav class="pp-headbtns" id="pp-more" aria-label="المزيد">
     <button class="pp-btn" id="pp-return-btn">مرتجع</button>
     <button class="pp-btn" id="pp-exchange-btn">استبدال</button>
     <button class="pp-btn" id="pp-cash-btn">نقدية داخل/خارج</button>
-    <button class="pp-btn" id="pp-close-btn">إغلاق الوردية</button>
+    <button class="pp-btn" id="pp-reprint-btn">إعادة طباعة</button>
     <button class="pp-btn" id="pp-sync-btn">مزامنة <span id="pp-sync" data-pending="0" data-review="0"></span></button>
-    <span id="pp-net" class="pp-net" data-online="${navigator.onLine ? 1 : 0}">${navigator.onLine ? "متصل" : "غير متصل"}</span>
-    <a class="pp-btn pp-exit" href="/desk" title="خروج من شاشة الكاشير">خروج</a>
-  </div>
+    <button class="pp-btn" id="pp-close-btn">إغلاق الوردية</button>
+  </nav>
+  <a class="pp-btn pp-exit" href="/desk" title="خروج من شاشة الكاشير">خروج</a>
 </header>
 <div id="pp-msg" class="pp-msg pp-hidden" data-code=""></div>
 <main class="pp-main">
-  <section class="pp-cartcol">
-    <div class="pp-tabs" id="pp-tabs"></div>
-    <div class="pp-custbar"><button class="pp-btn" id="pp-cust-btn">العميل</button><div id="pp-cust-info"></div><button class="pp-btn pp-hidden" id="pp-sp-btn">البائع</button><div id="pp-sp-info"></div></div>
-    <div class="pp-cart" id="pp-cart"></div>
-    <div class="pp-cartfoot">
-      <textarea id="pp-inv-note" rows="1" placeholder="ملاحظة على الفاتورة"></textarea>
-      <div class="pp-totals" id="pp-totals"></div>
-      <button class="pp-btn pp-pay" id="pp-pay-btn">الدفع</button>
-    </div>
-  </section>
-  <section class="pp-padcol">
-    <div class="pp-np-modes">
-      <button class="pp-np-mode" data-mode="qty">الكمية</button>
-      <button class="pp-np-mode" data-mode="disc">خصم %</button>
-      <button class="pp-np-mode" data-mode="price">السعر</button>
-      <button class="pp-np-mode" data-mode="inv_disc">خصم الفاتورة %</button>
-      <button class="pp-np-mode" data-mode="disc_amt">خصم مبلغ للقطعة</button>
-      <button class="pp-np-mode" data-mode="inv_amt">خصم الفاتورة مبلغ</button>
-      <button class="pp-np-approval" id="pp-np-approval">بموافقة المدير</button>
-    </div>
-    <div class="pp-np-display" id="pp-np-display"></div>
-    <div class="pp-np-keys">
-      ${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"].map((k) => `<button class="pp-np-key" data-key="${k}">${k === "back" ? "⌫" : k}</button>`).join("")}
-      <button class="pp-np-key pp-np-c" data-key="C">C</button>
-      <button class="pp-np-key pp-np-del" data-key="del">حذف السطر</button>
-    </div>
-  </section>
-  <section class="pp-catcol">
-    <div class="pp-searchbox"><input id="pp-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الكود أو الباركود"><div id="pp-results"></div></div>
+  <section class="pp-sell">
+    <div class="pp-sum"><div class="pp-sum-total"><span>الإجمالي</span><b id="pp-sum-total">0</b></div><div class="pp-sum-sub" id="pp-sum-sub"></div></div>
+    <div class="pp-searchbox"><input id="pp-search" type="search" autocomplete="off" placeholder="امسح الباركود أو ابحث بالاسم أو الكود"><div id="pp-results"></div></div>
+    <button class="pp-linkbtn" id="pp-models-btn" aria-expanded="true" aria-controls="pp-models">أو اختار من القايمة</button>
     <div class="pp-models" id="pp-models"></div>
+    <div class="pp-tabs" id="pp-tabs"></div>
+    <div class="pp-cart" id="pp-cart"></div>
+  </section>
+  <section class="pp-side">
+    <div class="pp-custbar"><button class="pp-btn pp-cust-strip" id="pp-cust-btn">العميل</button><div id="pp-cust-info"></div></div>
+    <div class="pp-invbtns"><button class="pp-btn" id="pp-invdisc-btn" aria-expanded="false">خصم الفاتورة</button><button class="pp-btn pp-hidden" id="pp-sp-btn">البيّاع</button><div id="pp-sp-info"></div></div>
+    <div id="pp-invdisc" class="pp-invdisc"></div>
+    <textarea id="pp-inv-note" rows="1" placeholder="ملاحظة على الفاتورة"></textarea>
+    <section id="pp-pay" class="pp-paypanel" aria-label="الدفع"></section>
+    <div class="pp-totals" id="pp-totals"></div>
   </section>
 </main>
+<footer class="pp-paybar">
+  <button class="pp-btn pp-hidden" id="pp-pay-cancel">رجوع</button>
+  <button class="pp-btn pp-pay" id="pp-pay-btn">حصّل <b class="pp-paybar-total">0</b></button>
+  <button class="pp-btn pp-pay pp-hidden" id="pp-pay-confirm">حصّل <b class="pp-paybar-total">0</b></button>
+</footer>
 <div id="pp-receipt" class="pp-receipt" data-width="80mm"></div>`;
 		wrapper.innerHTML = "";
 		wrapper.appendChild(root);
 		S.root = root;
+		S.modelsOpen = !(window.matchMedia && window.matchMedia("(max-width: 999px)").matches);
+		renderModelsOpen();
 		bindStatic();
+	}
+	function renderModelsOpen() {
+		const el = document.getElementById("pp-models"),
+			b = document.getElementById("pp-models-btn");
+		if (el) el.classList.toggle("pp-hidden", !S.modelsOpen);
+		if (b) b.setAttribute("aria-expanded", S.modelsOpen ? "true" : "false");
+	}
+	function setMore(open) {
+		S.moreOpen = !!open;
+		const el = document.getElementById("pp-more"),
+			b = document.getElementById("pp-more-btn");
+		if (el) el.classList.toggle("open", S.moreOpen);
+		if (b) b.setAttribute("aria-expanded", S.moreOpen ? "true" : "false");
 	}
 
 	function renderHeader() {
@@ -776,13 +972,14 @@
 	function renderCust() {
 		const c = cart();
 		const el = document.getElementById("pp-cust-info");
+		const addr = c && (c.address || "").trim() ? ` <span class="pp-addr">${esc(c.address.trim())}</span>` : "";
 		if (!c || !c.customer) {
-			el.innerHTML = `<span class="pp-muted">عميل نقدي</span>`;
+			el.innerHTML = `<span class="pp-muted">عميل نقدي</span>${addr}`;
 			return;
 		}
 		const cu = c.customer;
 		const rec = cu.customer ? S.customers.get(cu.customer) : null;
-		let html = `<b>${esc(cu.customer_name)}</b> <span class="pp-phone">${esc(cu.mobile || "بدون موبايل")}</span>`;
+		let html = `<b>${esc(cu.customer_name)}</b> <span class="pp-phone">${esc(cu.mobile || "بدون موبايل")}</span>${addr}`;
 		if (cu.isNew) html += ` <span class="pp-muted">(عميل جديد، يُسجل مع الفاتورة)</span>`;
 		if (rec) {
 			const live = rec._live && S.online;
@@ -804,7 +1001,10 @@
 		if (!btn || !el) return;
 		const has = salesPeople().length > 0;
 		btn.classList.toggle("pp-hidden", !has);
-		el.innerHTML = !has || !c ? "" : c.sp ? `البائع: <b id="pp-sp-name" data-sp="${esc(c.sp)}">${esc(spName(c.sp))}</b>` : `<span class="pp-warn-t">اختر البائع</span>`;
+		// «البيّاع» for one, «البيّاعين» when the lines have several (each line can have its own, F5)
+		const names = c ? [...new Set(c.lines.map((l) => lineSp(c, l)).filter(Boolean))] : [];
+		btn.textContent = names.length > 1 ? "البيّاعين" : "البيّاع";
+		el.innerHTML = !has || !c ? "" : c.sp ? `البائع: <b id="pp-sp-name" data-sp="${esc(c.sp)}">${esc(spName(c.sp))}</b>${names.length > 1 ? ` <span class="pp-muted">+ ${names.length - 1}</span>` : ""}` : `<span class="pp-warn-t">اختر البائع</span>`;
 	}
 
 	function renderCart() {
@@ -815,17 +1015,28 @@
 		const hasSp = salesPeople().length > 0;
 		const el = document.getElementById("pp-cart");
 		if (!c) return;
+		ensureKeys(c);
+		if (S.open && S.open !== "inv" && !lineByKey(c, S.open)) S.open = null;
 		const t = cartTotals(c);
 		el.innerHTML = c.lines.length
 			? c.lines
 					.map((l) => {
 						const it = S.items.get(l.item_code) || {};
-						return `<div class="pp-line ${S.sel === l.item_code ? "sel" : ""}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" ${l.note ? `data-note="${esc(l.note)}"` : ""} data-sp="${esc(lineSp(c, l) || "")}">
+						const sp = lineSp(c, l);
+						const unit = lineUnit(l);
+						const edit = [hasSp ? (sp ? spName(sp) : "بدون بيّاع") : "", discText(l) || "+ خصم"].filter(Boolean).join("، ");
+						// one line: the model's name (colour, size), its price before (struck) and after, a stepper, and ONE button for its salesperson and
+						// discount that opens a panel under this line only
+						return `<div class="pp-line ${S.sel === l.k ? "sel" : ""}" data-key="${esc(l.k)}" data-item="${esc(l.item_code)}" data-qty="${l.qty}" data-disc="${l.disc || 0}" data-disc-amt="${
+							l.discAmt || 0
+						}" ${l.note ? `data-note="${esc(l.note)}"` : ""} data-sp="${esc(sp || "")}">
   <div class="pp-lpic">${picture(it.image, it.template || l.item_code)}</div>
-  <div class="pp-linfo"><div class="pp-lname">${esc(l.item_code)}</div><div class="pp-lattr">${esc(attrText(it))}${l.note ? ` — <i>${esc(l.note)}</i>` : ""}${hasSp ? ` — <span class="pp-lsp ${lineSp(c, l) ? "" : "pp-warn-t"}">${lineSp(c, l) ? "البائع: " + esc(spName(lineSp(c, l))) : "بدون بائع"}</span>` : ""}</div></div>
-  <div class="pp-lnums"><span class="pp-qty">${fmt(l.qty)} ×</span> <span>${fmt(l.price)}</span>${l.disc ? ` <span class="pp-disc">-${fmt(l.disc)}%</span>` : ""}${l.discAmt ? ` <span class="pp-disc">-${fmt(l.discAmt)}</span>` : ""}</div>
-  <div class="pp-amount">${fmt(l.amount)}</div>
-  <button class="pp-line-note-btn" title="ملاحظة">✎</button>${hasSp ? `<button class="pp-line-sp-btn" title="بائع هذا الصنف">👤</button>` : ""}</div>`;
+  <div class="pp-linfo"><div class="pp-lname">${esc(itemTitle(it.item_code ? it : { item_code: l.item_code }, templateName(it.template)))}</div><div class="pp-lattr"><span class="pp-lcode">${esc(
+							l.item_code
+						)}</span>${l.note ? ` — <i>${esc(l.note)}</i>` : ""}</div><button class="pp-line-edit ${hasSp && !sp ? "pp-warn-t" : ""}" aria-expanded="${S.open === l.k}">${esc(edit)}</button></div>
+  <div class="pp-lprice">${unit !== Number(l.price) ? `<s>${fmt(l.price * l.qty)}</s>` : ""}<b class="pp-amount">${fmt(l.amount)}</b>${l.qty > 1 ? `<small>${fmt(unit)} للقطعة</small>` : ""}</div>
+  <div class="pp-step"><button class="pp-step-btn" data-step="-1" aria-label="قلّل">−</button><span class="pp-qty">${fmt(l.qty)}</span><button class="pp-step-btn" data-step="1" aria-label="زوّد">+</button></div>
+  <button class="pp-line-note-btn" title="ملاحظة">✎</button></div>${S.open === l.k ? linePanel(c, l, hasSp) : ""}`;
 					})
 					.join("")
 			: `<div class="pp-empty">امسح باركود أو اختر موديلاً</div>`;
@@ -833,34 +1044,107 @@
 		document.getElementById("pp-totals").innerHTML = `
 <div><span>عدد القطع</span><b>${fmt(t.qty)}</b></div>
 <div><span>قبل الخصم</span><b>${fmt(t.list)}</b></div>
+${t.lineDisc ? `<div><span>خصم القطع</span><b>-${fmt(t.lineDisc)}</b></div>` : ""}
 ${c.invDisc ? `<div><span>خصم الفاتورة ${fmt(c.invDisc)}%</span><b>-${fmt(t.discAmt)}</b></div>` : ""}${c.invAmt ? `<div><span>خصم الفاتورة</span><b>-${fmt(t.discAmt)}</b></div>` : ""}
+${t.rounding ? `<div><span>تقريب</span><b>${t.rounding > 0 ? "+" : "-"}${fmt(Math.abs(t.rounding))}</b></div>` : ""}
 ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><span>الخصم الفعلي${chk.over && !c.mgr ? " (يحتاج موافقة المدير)" : ""}</span><b>${fmt(r2(chk.eff))}%</b></div>` : ""}
 <div class="pp-grand"><span>الإجمالي</span><b id="pp-total" data-value="${t.payable}">${fmt(t.payable)}</b></div>`;
+		renderSummary(c, t);
+		renderInvDisc(c);
 		const note = document.getElementById("pp-inv-note");
 		if (document.activeElement !== note) note.value = c.note || "";
 		renderNp();
+		if (S.pay.open) {
+			if (!c.lines.length || S.pay.cart !== c.id) closePay();
+			else renderPay();
+		}
+		renderPayBar(t);
 		saveCarts();
+	}
+
+	// the total, very large and always in view, with the pieces and the whole discount under it
+	function renderSummary(c, t) {
+		const tot = document.getElementById("pp-sum-total"),
+			sub = document.getElementById("pp-sum-sub");
+		if (!tot || !sub) return;
+		tot.textContent = fmt(t.payable);
+		const off = r2(t.list - t.payable);
+		sub.textContent = `${fmt(t.qty)} قطعة${off > 0 ? ` — الخصم ${fmt(off)}` : ""}`;
+	}
+
+	const NP_LABELS = { qty: "الكمية", disc: "خصم %", price: "السعر", inv_disc: "خصم الفاتورة %", disc_amt: "خصم مبلغ للقطعة", inv_amt: "خصم الفاتورة مبلغ" };
+	const LINE_MODES = ["disc", "disc_amt", "price", "qty"],
+		INV_MODES = ["inv_disc", "inv_amt"];
+	// the number pad (one at a time on the screen): under the open line, or in the invoice discount's panel
+	function numpadHtml(modes, c) {
+		return `<div class="pp-np">
+<div class="pp-np-modes">${modes.map((m) => `<button class="pp-np-mode" data-mode="${m}">${NP_LABELS[m]}</button>`).join("")}<button class="pp-np-approval ${
+			c && c.mgr ? "active" : ""
+		}" id="pp-np-approval">بموافقة المدير</button></div>
+<div class="pp-np-display" id="pp-np-display"></div>
+<div class="pp-np-keys">${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"].map((k) => `<button class="pp-np-key" data-key="${k}">${k === "back" ? "⌫" : k}</button>`).join("")}
+<button class="pp-np-key pp-np-c" data-key="C">C</button>${modes.includes("qty") ? `<button class="pp-np-key pp-np-del" data-key="del">حذف السطر</button>` : ""}</div></div>`;
+	}
+	// the panel under one line: its price before / after, the discount as % OR a fixed amount per piece (the numpad), its salesperson, «فصل قطعة»
+	function linePanel(c, l, hasSp) {
+		const cur = lineSp(c, l);
+		return `<div class="pp-lpanel" data-key="${esc(l.k)}">
+<div class="pp-lp-price">القطعة ${fmt(l.price)} تبقى <b>${fmt(lineUnit(l))}</b> <span class="pp-muted">الخصم نسبة أو مبلغ للقطعة، واحد بس: الجديد يلغي القديم</span></div>
+${numpadHtml(LINE_MODES, c)}
+${
+	hasSp
+		? `<div class="pp-lp-sp"><span>مين باع القطعة دي؟</span><div class="pp-chips">${salesPeople()
+				.map((p) => `<button class="pp-chip pp-lsp-pick" data-sp="${esc(p.sales_person)}" aria-pressed="${p.sales_person === cur}">${esc(p.name)}</button>`)
+				.join("")}${l.sp ? `<button class="pp-chip pp-lsp-same">مثل بيّاع الفاتورة</button>` : ""}</div></div>`
+		: ""
+}
+<div class="pp-lp-actions">${l.qty > 1 ? `<button class="pp-btn pp-split" title="قطعة من السطر ده لبيّاع تاني أو بخصم تاني">فصل قطعة</button>` : ""}<button class="pp-btn pp-nodisc">شيل الخصم</button><button class="pp-btn pp-primary pp-lp-done">تم</button></div>
+</div>`;
+	}
+	// «خصم الفاتورة»: % OR an amount on the whole invoice (the server spreads it over the lines, F37)
+	function renderInvDisc(c) {
+		const el = document.getElementById("pp-invdisc"),
+			b = document.getElementById("pp-invdisc-btn");
+		if (!el || !b) return;
+		b.textContent = c.invDisc ? `خصم الفاتورة ${fmt(c.invDisc)}%` : c.invAmt ? `خصم الفاتورة ${fmt(c.invAmt)}` : "خصم الفاتورة";
+		b.setAttribute("aria-expanded", S.open === "inv" ? "true" : "false");
+		el.innerHTML =
+			S.open === "inv"
+				? `<div class="pp-lpanel pp-invpanel"><div class="pp-lp-price">خصم على الفاتورة كلها: نسبة أو مبلغ، واحد بس</div>${numpadHtml(INV_MODES, c)}
+<div class="pp-lp-actions"><button class="pp-btn pp-invnodisc">شيل خصم الفاتورة</button><button class="pp-btn pp-primary pp-inv-done">تم</button></div></div>`
+				: "";
+	}
+	// «حصّل» with the total, at the foot of the screen: opens the payment, then (with the payment open) finishes the sale
+	function renderPayBar(t) {
+		const c = cart();
+		t = t || (c ? cartTotals(c) : { payable: 0 });
+		S.root.querySelectorAll(".pp-paybar-total").forEach((b) => (b.textContent = fmt(t.payable)));
+		const open = !!S.pay.open;
+		document.getElementById("pp-pay-btn").classList.toggle("pp-hidden", open);
+		document.getElementById("pp-pay-confirm").classList.toggle("pp-hidden", !open);
+		document.getElementById("pp-pay-cancel").classList.toggle("pp-hidden", !open);
 	}
 
 	function renderNp() {
 		S.root.querySelectorAll(".pp-np-mode").forEach((b) => b.classList.toggle("active", b.dataset.mode === S.np.mode));
 		const c = cart();
-		const l = c && c.lines.find((x) => x.item_code === S.sel);
-		const labels = { qty: "الكمية", disc: "خصم %", price: "السعر", inv_disc: "خصم الفاتورة %", disc_amt: "خصم مبلغ للقطعة", inv_amt: "خصم الفاتورة مبلغ" };
+		const l = selLine();
 		const ab = document.getElementById("pp-np-approval");
 		if (ab) ab.classList.toggle("active", !!(c && c.mgr));
+		const disp = document.getElementById("pp-np-display");
+		if (!disp) return;
 		let cur = "";
 		if (S.np.mode === "inv_disc") cur = fmt(c ? c.invDisc : 0);
 		else if (S.np.mode === "inv_amt") cur = fmt(c ? c.invAmt || 0 : 0);
 		else if (l && S.np.mode === "disc_amt") cur = fmt(l.discAmt || 0);
-		else if (l) cur = S.np.mode === "qty" ? fmt(l.qty) : S.np.mode === "disc" ? fmt(l.disc || 0) : fmt(r2(l.price * (1 - (l.disc || 0) / 100)));
-		document.getElementById("pp-np-display").innerHTML = `<span>${labels[S.np.mode]}${l ? " — " + esc(l.item_code) : ""}</span><b>${esc(S.np.buf || cur || "—")}</b>`;
+		else if (l) cur = S.np.mode === "qty" ? fmt(l.qty) : S.np.mode === "disc" ? fmt(l.disc || 0) : fmt(lineUnit(l));
+		disp.innerHTML = `<span>${NP_LABELS[S.np.mode]}${l && !INV_MODES.includes(S.np.mode) ? " — " + esc(titleOf(l.item_code)) : ""}</span><b>${esc(S.np.buf || cur || "—")}</b>`;
 	}
 
 	// ------------------------------------------------------------------ items: add, scan, search
 	function lineQty(code) {
-		const l = cart().lines.find((x) => x.item_code === code);
-		return l ? l.qty : 0;
+		// every line of the item (two salespeople can each have a line of the same item)
+		return cart().lines.filter((x) => x.item_code === code).reduce((a, l) => a + Number(l.qty || 0), 0);
 	}
 	async function liveStock(code) {
 		try {
@@ -874,31 +1158,83 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		}
 		return null;
 	}
-	async function addItem(code, qty) {
-		qty = qty || 1;
-		const it = S.items.get(code);
-		if (!it) return showMsg("ITEM_NOT_FOUND", code);
-		const want = lineQty(code) + qty;
+	// the stock check of a new piece: the cached stock, then the live one (online); offline the sale is never held back (checked on sync)
+	async function stockOk(code, want) {
+		const it = S.items.get(code) || {};
 		let stock = Number(it.stock || 0);
 		if (want > stock) {
 			if (S.online) {
 				const live = await liveStock(code);
 				if (live !== null) stock = live;
-				if (want > stock) return showMsg("INSUFFICIENT_STOCK", `${code}: ${fmt(stock)}`);
+				if (want > stock) {
+					showMsg("INSUFFICIENT_STOCK", `${code}: ${fmt(stock)}`);
+					return false;
+				}
 			} else {
 				toast(`تنبيه: المخزون المسجل لـ ${code} هو ${fmt(stock)}. سيُراجع عند المزامنة.`, "warn");
 			}
 		}
+		return true;
+	}
+	async function addItem(code, qty) {
+		qty = qty || 1;
+		const it = S.items.get(code);
+		if (!it) return showMsg("ITEM_NOT_FOUND", code);
+		if (!(await stockOk(code, lineQty(code) + qty))) return;
 		const c = cart();
-		let l = c.lines.find((x) => x.item_code === code);
+		// design 24 Dec (F5 gap): the piece joins a line only with the same item, salesperson and discount; else a line of its own
+		const i = mergeIndex(c.lines, code, null, c.sp);
+		let l = i >= 0 ? c.lines[i] : null;
 		if (l) l.qty += qty;
 		else {
-			l = { item_code: code, qty, price: Number(it.price), disc: 0, note: "" };
+			l = { k: newKey(), item_code: code, qty, price: Number(it.price), disc: 0, discAmt: 0, note: "" };
 			c.lines.push(l);
 		}
-		S.sel = code;
+		S.sel = l.k;
+		if (S.open && S.open !== "inv" && S.open !== l.k) S.open = null;
 		S.np = { mode: "qty", buf: "", start: l.qty };
 		renderCart();
+	}
+	async function stepLine(k, d) {
+		const c = cart();
+		const l = lineByKey(c, k);
+		if (!l) return;
+		S.sel = k;
+		if (d < 0) {
+			if (l.qty > 1) l.qty -= 1;
+			return renderCart();
+		}
+		if (!(await stockOk(l.item_code, lineQty(l.item_code) + 1))) return;
+		l.qty += 1;
+		renderCart();
+	}
+	// a tap on a line (or on its one button) opens its panel under it
+	function openLine(k) {
+		S.sel = S.open = k;
+		if (!LINE_MODES.includes(S.np.mode)) S.np.mode = "disc";
+		npStart();
+		renderCart();
+		const p = S.root.querySelector(`.pp-lpanel[data-key="${CSS.escape(k)}"]`);
+		if (p && p.scrollIntoView) p.scrollIntoView({ block: "nearest" });
+	}
+	function toggleInvDisc() {
+		S.open = S.open === "inv" ? null : "inv";
+		if (S.open === "inv") {
+			const c = cart();
+			S.np.mode = c.invAmt ? "inv_amt" : "inv_disc";
+			npStart();
+		}
+		renderCart();
+	}
+	// design 24 Dec: any change to a discount cancels the manager's approval typed for this sale; he types his PIN again
+	function discountChanged(c) {
+		const pin = document.getElementById("pp-appr-pin");
+		if (S.pay.apprPin || (pin && pin.value)) {
+			S.pay.apprPin = "";
+			S.pay.apprAgain = true;
+			if (pin) pin.value = "";
+		}
+		return c;
 	}
 	async function onScan(code) {
 		code = String(code).trim();
@@ -1004,7 +1340,9 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 			? res
 					.map(
 						(it) =>
-							`<button class="pp-result" data-item="${esc(it.item_code)}" ${Number(it.stock) > 0 ? "" : 'data-nostock="1"'}><span>${esc(it.item_code)}</span><span>${esc(attrText(it))}</span><span>${fmt(it.price)}</span><span class="pp-muted">مخزون ${fmt(it.stock)}</span></button>`
+							`<button class="pp-result" data-item="${esc(it.item_code)}" ${Number(it.stock) > 0 ? "" : 'data-nostock="1"'}><span>${esc(titleOf(it.item_code))}</span><span class="pp-lcode">${esc(
+								it.item_code
+							)}</span><span>${fmt(it.price)}</span><span class="pp-muted">مخزون ${fmt(it.stock)}</span></button>`
 					)
 					.join("")
 			: `<div class="pp-muted pp-noresult">لا توجد نتائج</div>`;
@@ -1064,7 +1402,7 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		m.querySelectorAll(".pp-cell[data-item]").forEach((b) =>
 			b.addEventListener("click", async () => {
 				await addItem(b.dataset.item, 1);
-				toast("أضيف " + b.dataset.item);
+				toast("أضيف " + titleOf(b.dataset.item));
 			})
 		);
 	}
@@ -1072,15 +1410,28 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 	// ------------------------------------------------------------------ numpad
 	function npStart() {
 		const c = cart();
-		const l = c.lines.find((x) => x.item_code === S.sel);
+		const l = selLine();
 		if (S.np.mode === "inv_disc") S.np.start = c.invDisc || 0;
 		else if (S.np.mode === "inv_amt") S.np.start = c.invAmt || 0;
 		else if (l && S.np.mode === "disc_amt") S.np.start = l.discAmt || 0;
 		else if (l) S.np.start = S.np.mode === "qty" ? l.qty : l.disc || 0;
+		// what a refused entry goes back to: both kinds (a switch replaced the other kind) and the quantity
+		S.np.snap = { disc: l ? l.disc || 0 : 0, discAmt: l ? l.discAmt || 0 : 0, qty: l ? l.qty : 0, invDisc: c ? c.invDisc || 0 : 0, invAmt: c ? c.invAmt || 0 : 0 };
 		S.np.buf = "";
 	}
 	function npRevert(l, c) {
-		if (S.np.mode === "inv_disc") c.invDisc = S.np.start || 0;
+		const z = S.np.snap;
+		if (z) {
+			if (c) {
+				c.invDisc = z.invDisc;
+				c.invAmt = z.invAmt;
+			}
+			if (l) {
+				l.disc = z.disc;
+				l.discAmt = z.discAmt;
+				l.qty = z.qty || l.qty;
+			}
+		} else if (S.np.mode === "inv_disc") c.invDisc = S.np.start || 0;
 		else if (S.np.mode === "inv_amt") c.invAmt = S.np.start || 0;
 		else if (S.np.mode === "disc_amt") l.discAmt = S.np.start || 0;
 		else if (S.np.mode === "qty") l.qty = S.np.start || l.qty;
@@ -1089,11 +1440,12 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 	}
 	function npKey(key) {
 		const c = cart();
-		const l = c.lines.find((x) => x.item_code === S.sel);
+		const l = selLine();
 		if (key === "del") {
 			if (!l) return showMsg("SELECT_LINE");
 			c.lines = c.lines.filter((x) => x !== l);
-			S.sel = c.lines.length ? c.lines[c.lines.length - 1].item_code : null;
+			S.sel = c.lines.length ? c.lines[c.lines.length - 1].k : null;
+			S.open = null;
 			npStart();
 			return renderCart();
 		}
@@ -1113,7 +1465,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 			const q = Math.floor(v);
 			if (q <= 0) return renderNp();
 			const it = S.items.get(l.item_code) || {};
-			if (S.online && q > Number(it.stock || 0)) {
+			const others = c.lines.filter((x) => x !== l && x.item_code === l.item_code).reduce((a, x) => a + Number(x.qty || 0), 0);
+			if (S.online && q + others > Number(it.stock || 0)) {
 				npRevert(l, c);
 				showMsg("INSUFFICIENT_STOCK", `${l.item_code}: ${fmt(it.stock || 0)}`);
 				return renderCart();
@@ -1125,8 +1478,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)}% > ${fmt(max)}%`);
 				return renderCart();
 			}
-			l.disc = r2(v);
-			l.discAmt = 0;
+			setLineDisc(l, "pct", v);
+			discountChanged(c);
 		} else if (S.np.mode === "disc_amt") {
 			// F37: a fixed amount off each piece; the client checks it against my % cap, the server against every cap and the floor
 			if (v > l.price + 1e-9 || (l.price && (v * 100) / l.price > max + 1e-9)) {
@@ -1134,8 +1487,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)} > ${fmt(r2((l.price * max) / 100))}`);
 				return renderCart();
 			}
-			l.discAmt = r2(v);
-			l.disc = 0;
+			setLineDisc(l, "amt", v);
+			discountChanged(c);
 		} else if (S.np.mode === "price") {
 			if (v > l.price + 1e-9) {
 				npRevert(l, c);
@@ -1152,16 +1505,16 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 				}
 				return renderNp();
 			}
-			l.disc = d;
-			l.discAmt = 0;
+			setLineDisc(l, "pct", d);
+			discountChanged(c);
 		} else if (S.np.mode === "inv_disc") {
 			if (v > max + 1e-9) {
 				npRevert(l, c);
 				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)}% > ${fmt(max)}%`);
 				return renderCart();
 			}
-			c.invDisc = r2(v);
-			c.invAmt = 0;
+			setInvDisc(c, "pct", v);
+			discountChanged(c);
 		} else if (S.np.mode === "inv_amt") {
 			const net = cartTotals(c).net;
 			if (v > net + 1e-9 || (net && (v * 100) / net > max + 1e-9)) {
@@ -1169,8 +1522,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 				showMsg("DISCOUNT_OVER_LIMIT", `${fmt(v)} > ${fmt(r2((net * max) / 100))}`);
 				return renderCart();
 			}
-			c.invAmt = r2(v);
-			c.invDisc = 0;
+			setInvDisc(c, "amt", v);
+			discountChanged(c);
 		}
 		// F37b (RF37 m1): line + invoice discounts together, amounts per item and per invoice, as the server counts them
 		const finished = S.np.mode !== "price" || b.length >= String(Math.floor(l ? l.price : 0)).length;
@@ -1186,12 +1539,12 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 	}
 
 	// ------------------------------------------------------------------ notes
-	function openNote(code) {
-		const l = cart().lines.find((x) => x.item_code === code);
+	function openNote(k) {
+		const l = lineByKey(cart(), k);
 		if (!l) return;
 		const m = modal(
 			"pp-note",
-			"ملاحظة على " + code,
+			"ملاحظة على " + titleOf(l.item_code),
 			`<textarea id="pp-note-text" rows="3">${esc(l.note || "")}</textarea><div class="pp-actions"><button class="pp-btn pp-primary" id="pp-note-save">حفظ</button></div>`
 		);
 		m.querySelector("#pp-note-text").focus();
@@ -1204,15 +1557,16 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 
 	// ------------------------------------------------------------------ salespeople (F5, D-091)
 	// code null: the invoice's salesperson (preselected on every line that has none of its own); a code: that line's salesperson
-	function openSalesperson(code) {
+	// k null: the invoice's salesperson (preselected on every line that has none of its own); a line's key: that line's (also its panel's chips)
+	function openSalesperson(k) {
 		const c = cart();
-		const l = code ? c.lines.find((x) => x.item_code === code) : null;
-		if (code && !l) return;
+		const l = k ? lineByKey(c, k) : null;
+		if (k && !l) return;
 		const cur = l ? lineSp(c, l) : c.sp;
 		const people = salesPeople();
 		const m = modal(
 			"pp-sp",
-			l ? "بائع " + code : "بائع الفاتورة",
+			l ? "بيّاع " + titleOf(l.item_code) : "بيّاع الفاتورة",
 			`<div class="pp-sp-list">${people
 				.map((p) => `<button class="pp-btn pp-sp-pick ${p.sales_person === cur ? "pp-primary" : ""}" data-sp="${esc(p.sales_person)}">${esc(p.name)}</button>`)
 				.join("")}</div>${l && l.sp ? `<div class="pp-actions"><button class="pp-btn" id="pp-sp-same">مثل بائع الفاتورة</button></div>` : ""}`
@@ -1260,7 +1614,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		const m = modal(
 			"pp-cust",
 			"العميل",
-			`<input id="pp-cust-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الموبايل">
+			`<label class="pp-custaddr">العنوان (اختياري، يتطبع على نسخة العميل) <input id="pp-cust-addr" autocomplete="off" maxlength="300" placeholder="مثال: شارع النخيل، عمارة 12" value="${esc(c.address || "")}"></label>
+<input id="pp-cust-search" type="search" autocomplete="off" placeholder="ابحث بالاسم أو الموبايل">
 <div id="pp-cust-list" class="pp-list"></div>
 <button class="pp-btn" id="pp-cust-walkin">عميل نقدي (بدون اسم)</button>
 <fieldset class="pp-newcust"><legend>عميل جديد</legend>
@@ -1271,6 +1626,12 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 </fieldset>`
 		);
 		const list = m.querySelector("#pp-cust-list");
+		// the address is the sale's (optional, our own field on the invoice), kept as it is typed
+		m.querySelector("#pp-cust-addr").addEventListener("input", (e) => {
+			c.address = e.target.value;
+			saveCarts();
+			renderCust();
+		});
 		const render = () => {
 			const q = m.querySelector("#pp-cust-search").value.trim().toLowerCase();
 			const qp = normPhone(q);
@@ -1324,10 +1685,11 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 
 	// ------------------------------------------------------------------ payment
 	function modeLabel(m) {
-		if (m.type === "Cash") return "نقدي";
-		if (m.type === "Bank") return "بطاقة — " + m.mode_of_payment;
-		return m.mode_of_payment;
+		// Arabic names (design 24 Dec): كاش، فيزا، محفظة، إنستاباي ... (the English mode name stays the value sent to the server)
+		return modeAr(m.mode_of_payment || m.mode, m.type);
 	}
+	const payModes = () => ((S.boot && S.boot.payment_modes) || []).filter((x) => x.mode_of_payment !== GIFT);
+	const modeType = (mode) => (((S.boot && S.boot.payment_modes) || []).find((x) => x.mode_of_payment === mode) || {}).type || null;
 	function payState() {
 		const c = cart();
 		const t = cartTotals(c);
@@ -1340,16 +1702,13 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		const cu = c.customer && c.customer.customer;
 		const cf = cu && S.loyalty[cu] ? Number(S.loyalty[cu].conversion_factor || 0) : 0;
 		const loyAmt = r2(pts * cf);
-		const paid = r2(pays.reduce((a, p) => a + p.amount, 0) + (gcCode.trim() ? gcAmt : 0) + loyAmt);
-		const cash = r2(pays.filter((p) => p.type === "Cash").reduce((a, p) => a + p.amount, 0));
 		const total = t.payable;
-		const change = paid > total ? r2(paid - total) : 0;
-		const unpaid = paid < total ? r2(total - paid) : 0;
-		return { c, t, total, pays, gcCode: gcCode.trim(), gcAmt, pts, loyAmt, paid, cash, change, unpaid, tooHigh: change > cash + 0.005 };
+		const k = payCalc(total, pays, (gcCode.trim() ? gcAmt : 0) + loyAmt);
+		return { c, t, total, pays, gcCode: gcCode.trim(), gcAmt, pts, loyAmt, paid: k.paid, cash: k.cash, change: k.change, unpaid: k.unpaid, tooHigh: k.tooHigh };
 	}
 	function renderPayRedeem() {
 		const m = document.getElementById("pp-pay");
-		if (!m) return;
+		if (!m || !S.pay.open) return;
 		const c = cart();
 		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
 		const lp = cu ? S.loyalty[cu.customer] : null;
@@ -1374,10 +1733,27 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		if (note) note.classList.toggle("pp-hidden", !off);
 		updatePay();
 	}
+	// a way the screen filled itself (the cash at first) follows what is left: the total minus every amount typed by hand
+	function syncAuto() {
+		const m = document.getElementById("pp-pay");
+		const auto = S.pay.rows.filter((r) => r.auto);
+		if (!m || !auto.length) return;
+		const typed = r2(S.pay.rows.filter((r) => !r.auto).reduce((a, r) => a + num(r.amount), 0));
+		const s0 = payState();
+		const extra = r2((s0.gcCode ? s0.gcAmt : 0) + s0.loyAmt);
+		auto.forEach((r, i) => {
+			r.amount = i === 0 ? r2(Math.max(0, s0.total - typed - extra)) : 0;
+			const inp = m.querySelector(`.pp-pay-amt[data-i="${S.pay.rows.indexOf(r)}"]`);
+			if (inp && document.activeElement !== inp) inp.value = r.amount;
+		});
+	}
 	function updatePay() {
 		const m = document.getElementById("pp-pay");
-		if (!m) return;
+		if (!m || !S.pay.open) return;
+		syncAuto();
 		const s = payState();
+		const q = m.querySelector(".pp-cashq");
+		if (q) q.innerHTML = cashButtons(s);
 		const ch = m.querySelector("#pp-pay-change");
 		ch.dataset.value = s.change;
 		ch.textContent = fmt(s.change);
@@ -1415,98 +1791,126 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 	function openPay() {
 		const c = cart();
 		if (!c.lines.length) return showMsg("EMPTY_CART");
+		if (S.pay.cart !== c.id) S.pay = freshPay();
+		S.pay.cart = c.id;
+		if (!S.pay.rows.length) {
+			// cash first, the exact amount, filled by the screen (it follows the total until the cashier types)
+			const cm = cashModes()[0];
+			const x = payModes().find((y) => y.mode_of_payment === cm) || payModes()[0];
+			if (x) S.pay.rows.push({ mode: x.mode_of_payment, type: x.type, amount: cartTotals(c).payable, auto: x.type === "Cash" });
+		}
+		S.pay.open = true;
+		const el = document.getElementById("pp-pay");
+		el.classList.add("open");
+		renderPay();
+		renderPayBar();
+		if (el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
+		if (cu && cu.loyalty_program && S.online && !S.loyalty[cu.customer]) refreshCustomer(cu.customer).then(renderPayRedeem);
+	}
+	function closePay() {
+		S.pay = freshPay();
+		const el = document.getElementById("pp-pay");
+		if (el) {
+			el.classList.remove("open");
+			el.innerHTML = "";
+		}
+		renderPayBar();
+	}
+	function cashButtons(s) {
+		// exact + the next round-ups, for what is left to pay in cash after every other way
+		const other = r2(s.pays.filter((p) => p.type !== "Cash").reduce((a, p) => a + p.amount, 0) + (s.gcCode ? s.gcAmt : 0) + s.loyAmt);
+		return cashChoices(Math.max(0, s.total - other))
+			.map((v, i) => `<button class="pp-btn pp-cash-q" data-amt="${v}">${i === 0 ? "بالظبط " : ""}${fmt(v)}</button>`)
+			.join("");
+	}
+	// the payment, inline (no pay dialog): way chips, the ways in use with their amounts, the cash buttons, «+ طريقة تانية», the gift card and
+	// points, the WhatsApp tick, the manager's approval or the reason above the cashier cap, and paid / change / left, live
+	function renderPay() {
+		const m = document.getElementById("pp-pay");
+		if (!m || !S.pay.open) return;
+		const c = cart();
 		const t = cartTotals(c);
-		const modes = (S.boot.payment_modes || []).filter((x) => x.mode_of_payment !== GIFT);
-		const hasGift = (S.boot.payment_modes || []).some((x) => x.mode_of_payment === GIFT);
-		const m = modal(
-			"pp-pay",
-			"الدفع",
-			`<div class="pp-paytotal">الإجمالي <b>${fmt(t.payable)}</b></div>
-<div class="pp-paygrid">
- <div class="pp-payrows">
-  ${modes
-		.map(
-			(x) =>
-				`<label class="pp-payrow"><span>${esc(modeLabel(x))}</span><input class="pp-pay-amt" data-mode="${esc(x.mode_of_payment)}" data-type="${esc(x.type || "")}" inputmode="decimal" value="${
-					x.type === "Cash" && cashModes()[0] === x.mode_of_payment ? t.payable : 0
-				}"><button class="pp-btn pp-fill" data-fill="${esc(x.mode_of_payment)}">الباقي</button></label>`
-		)
-		.join("")}
-  ${
-		hasGift
-			? `<div class="pp-payrow pp-redeem"><span>كارت هدية</span><input id="pp-gc-code" placeholder="كود الكارت"><button class="pp-btn" id="pp-gc-check">رصيد</button><span id="pp-gc-balance"></span><input id="pp-gc-amt" inputmode="decimal" placeholder="المبلغ"></div>`
-			: ""
-  }
-  <div class="pp-payrow pp-redeem"><span>نقاط الولاء</span><input id="pp-loy-points" inputmode="numeric" placeholder="عدد النقاط"><span id="pp-loy-available" class="pp-muted"></span></div>
-  <div id="pp-redeem-offline-note" class="pp-note-off pp-hidden">${esc(REDEEM_OFFLINE_NOTE)}</div>
-  <label class="pp-wa"><input type="checkbox" id="pp-pay-whatsapp"> إرسال الفاتورة على واتساب</label>
-  ${
-		c.mgr
-			? `<div class="pp-payrow pp-approval"><span>موافقة المدير</span><input id="pp-appr-user" placeholder="بريد المدير" autocomplete="off"><input id="pp-appr-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="الرقم السري"><select id="pp-appr-reason"><option value="">سبب الخصم…</option>${(
-					((S.boot.profile || {}).discounts || {}).reasons || []
-			  )
-					.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`)
-					.join("")}</select></div>`
-			: ""
-  }
-  ${
-		aboveCashierCap(c, t) && !c.mgr
-			? `<label class="pp-payrow pp-discreason"><span>سبب الخصم (أعلى من حد الكاشير ${fmt(cashierCap())}%)</span><textarea id="pp-disc-reason" rows="2" maxlength="500" placeholder="مثال: آخر قطعة وبها عيب بسيط"></textarea></label>`
-			: ""
-  }
- </div>
- <div class="pp-paysum">
+		const P = S.pay;
+		const modes = payModes();
+		const used = new Set(P.rows.map((r) => r.mode));
+		const hasGift = ((S.boot && S.boot.payment_modes) || []).some((x) => x.mode_of_payment === GIFT);
+		const reasons = (((S.boot && S.boot.profile) || {}).discounts || {}).reasons || [];
+		m.innerHTML = `<div class="pp-paytotal">الدفع <b>${fmt(t.payable)}</b></div>
+<div class="pp-ways">${modes
+			.map(
+				(x) =>
+					`<button class="pp-way ${used.has(x.mode_of_payment) ? "on" : ""}" data-mode="${esc(x.mode_of_payment)}" aria-pressed="${used.has(x.mode_of_payment)}">${esc(
+						modeAr(x.mode_of_payment, x.type)
+					)}</button>`
+			)
+			.join("")}</div>
+<div class="pp-payrows">${P.rows
+			.map(
+				(r, i) =>
+					`<label class="pp-payrow"><span>${esc(modeLabel(r))}</span><input class="pp-pay-amt" data-mode="${esc(r.mode)}" data-type="${esc(r.type || "")}" data-i="${i}" inputmode="decimal" value="${esc(
+						r.amount
+					)}"><button class="pp-btn pp-fill" data-fill="${esc(r.mode)}">الباقي</button>${P.rows.length > 1 ? `<button class="pp-btn pp-pay-rm" data-i="${i}" title="شيل الطريقة دي">×</button>` : ""}</label>`
+			)
+			.join("")}</div>
+<div class="pp-cashq"></div>
+<div class="pp-payopts">${used.size < modes.length ? `<button class="pp-linkbtn" id="pp-pay-add">+ طريقة تانية</button>` : ""}<button class="pp-linkbtn" id="pp-redeem-btn" aria-expanded="${
+			P.redeem
+		}">كارت هدية أو نقاط</button><label class="pp-wa"><input type="checkbox" id="pp-pay-whatsapp" ${P.wa ? "checked" : ""}> إرسال الفاتورة على واتساب</label></div>
+<div class="pp-redeem-box ${P.redeem ? "" : "pp-hidden"}" id="pp-redeem-box">${
+			hasGift
+				? `<div class="pp-payrow pp-redeem"><span>كارت هدية</span><input id="pp-gc-code" placeholder="كود الكارت" value="${esc(P.gcCode)}"><button class="pp-btn" id="pp-gc-check">رصيد</button><span id="pp-gc-balance"></span><input id="pp-gc-amt" inputmode="decimal" placeholder="المبلغ" value="${esc(
+						P.gcAmt
+				  )}"></div>`
+				: ""
+		}<div class="pp-payrow pp-redeem"><span>نقاط الولاء</span><input id="pp-loy-points" inputmode="numeric" placeholder="عدد النقاط" value="${esc(P.pts)}"><span id="pp-loy-available" class="pp-muted"></span></div></div>
+<div id="pp-redeem-offline-note" class="pp-note-off pp-hidden">${esc(REDEEM_OFFLINE_NOTE)}</div>
+${
+	c.mgr
+		? `<div class="pp-payrow pp-approval"><span>موافقة المدير</span><input id="pp-appr-user" placeholder="بريد المدير" autocomplete="off" value="${esc(
+				P.apprUser
+		  )}"><input id="pp-appr-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="الرقم السري"><select id="pp-appr-reason"><option value="">سبب الخصم…</option>${reasons
+				.map((r) => `<option value="${esc(r)}" ${r === P.apprReason ? "selected" : ""}>${esc(r)}</option>`)
+				.join("")}</select></div>${P.apprAgain ? `<div class="pp-warnbox" id="pp-appr-again">الخصم اتغيّر: المدير يكتب الرقم السري تاني.</div>` : ""}`
+		: ""
+}
+${
+	aboveCashierCap(c, t) && !c.mgr
+		? `<label class="pp-payrow pp-discreason"><span>سبب الخصم (أعلى من حد الكاشير ${fmt(cashierCap())}%)</span><textarea id="pp-disc-reason" rows="2" maxlength="500" placeholder="مثال: آخر قطعة وبها عيب بسيط">${esc(
+				P.discReason
+		  )}</textarea></label>`
+		: ""
+}
+<div class="pp-paysum">
   <div><span>المدفوع</span><b id="pp-pay-paid">0</b></div>
   <div><span>الباقي للعميل (فكة)</span><b id="pp-pay-change" class="pp-change">0</b></div>
   <div><span>المتبقي (آجل)</span><b id="pp-pay-remaining">0</b></div>
   <div id="pp-pay-kind" class="pp-muted"></div>
   <div id="pp-credit-warn" class="pp-warnbox pp-hidden" data-over="0"></div>
-  <div class="pp-minipad">${["7", "8", "9", "4", "5", "6", "1", "2", "3", "0", ".", "back"].map((k) => `<button class="pp-mk" data-k="${k}">${k === "back" ? "⌫" : k}</button>`).join("")}</div>
- </div>
 </div>
-<div id="pp-pay-error" class="pp-err pp-hidden"></div>
-<div class="pp-actions"><button class="pp-btn" id="pp-pay-cancel" data-close="pp-pay">رجوع</button><button class="pp-btn pp-primary pp-big" id="pp-pay-confirm">إتمام البيع</button></div>`,
-			{ cls: "pp-wide" }
-		);
-		let lastInput = m.querySelector(".pp-pay-amt");
-		m.addEventListener("focusin", (e) => {
-			if (e.target.tagName === "INPUT" && e.target.type !== "checkbox") lastInput = e.target;
-		});
-		m.addEventListener("input", updatePay);
-		m.querySelectorAll(".pp-fill").forEach((b) =>
-			b.addEventListener("click", () => {
-				const inp = m.querySelector(`.pp-pay-amt[data-mode="${CSS.escape(b.dataset.fill)}"]`);
-				inp.value = 0;
-				const s = payState();
-				inp.value = r2(Math.max(0, s.total - s.paid));
-				updatePay();
-			})
-		);
-		m.querySelectorAll(".pp-mk").forEach((b) =>
-			b.addEventListener("click", () => {
-				if (!lastInput) return;
-				lastInput.value = b.dataset.k === "back" ? lastInput.value.slice(0, -1) : (lastInput.value === "0" ? "" : lastInput.value) + b.dataset.k;
-				updatePay();
-			})
-		);
-		const gcCheck = m.querySelector("#pp-gc-check");
-		if (gcCheck)
-			gcCheck.addEventListener("click", async () => {
-				const code = m.querySelector("#pp-gc-code").value.trim();
-				const out = m.querySelector("#pp-gc-balance");
-				try {
-					const r = await pos("gift_card_balance", { pos_profile: S.profile, card_code: code });
-					out.dataset.balance = r.balance;
-					out.textContent = `الرصيد ${fmt(r.balance)}${r.status !== "Active" ? " (" + r.status + ")" : ""}`;
-				} catch (e) {
-					delete out.dataset.balance;
-					boxError("pp-pay-error", e);
-				}
-			});
-		m.querySelector("#pp-pay-confirm").addEventListener("click", () => doPay(m));
+<div id="pp-pay-error" class="pp-err pp-hidden"></div>`;
 		renderPayRedeem();
-		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
-		if (cu && cu.loyalty_program && S.online && !S.loyalty[cu.customer]) refreshCustomer(cu.customer).then(renderPayRedeem);
+	}
+	// a chip or «+ طريقة تانية»: a new way fills itself with what is left (design 24 Dec); the box of a way already in use gets the focus
+	function addWay(mode) {
+		const P = S.pay;
+		const m = document.getElementById("pp-pay");
+		if (!mode) mode = (payModes().find((x) => !P.rows.some((r) => r.mode === x.mode_of_payment)) || {}).mode_of_payment;
+		if (!mode) return;
+		const i = P.rows.findIndex((r) => r.mode === mode);
+		if (i < 0) {
+			const x = payModes().find((y) => y.mode_of_payment === mode);
+			if (!x) return;
+			P.rows.forEach((r) => (r.amount = r.auto ? 0 : r.amount));
+			const s0 = payState();
+			const typed = r2(P.rows.filter((r) => !r.auto).reduce((a, r) => a + num(r.amount), 0));
+			const row = { mode, type: x.type, amount: r2(Math.max(0, s0.total - typed - (s0.gcCode ? s0.gcAmt : 0) - s0.loyAmt)), auto: true };
+			row.auto = false; // typed by the screen once: what is left now (s0.unpaid with the auto ways at 0); then the cashier's
+			P.rows.push(row);
+			renderPay();
+		}
+		const inp = m && m.querySelector(`.pp-pay-amt[data-mode="${CSS.escape(mode)}"]`);
+		if (inp) inp.focus();
 	}
 
 	function buildPayload(s, offline) {
@@ -1549,6 +1953,8 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 			p.customer_name = c.customer.customer_name;
 			if (c.customer.mobile) p.customer_phone = c.customer.mobile;
 		}
+		// the customer's address for the copy (optional; kept on the sale only)
+		if ((c.address || "").trim()) p.customer_address = c.address.trim().slice(0, 300);
 		if (offline) p.offline_created_at = nowStr();
 		return p;
 	}
@@ -1604,7 +2010,7 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		if (pre) return boxError("pp-pay-error", pre);
 		if (offlineNow && (s.pts || (s.gcCode && s.gcAmt))) return boxError("pp-pay-error", { code: s.pts ? "LOYALTY_OFFLINE" : "GIFT_CARD_OFFLINE" });
 		paying = true;
-		m.querySelector("#pp-pay-confirm").disabled = true;
+		document.getElementById("pp-pay-confirm").disabled = true;
 		try {
 			if (!offlineNow) {
 				try {
@@ -1659,41 +2065,84 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 			S.customers.set(res.customer, rec);
 		}
 		saveBoot();
-		const receipt = {
-			invoice: res ? res.invoice : null,
-			uuid: c.uuid,
-			status: res ? "created" : "queued",
-			dup: res && res.status === "duplicate",
-			date: nowStr(),
-			lines: c.lines.map((l) => ({ ...l, attrs: attrText(S.items.get(l.item_code)) })),
-			totals: s.t,
-			invDisc: c.invDisc,
-			invAmt: c.invAmt || 0,
-			payments: s.pays.filter((p) => p.amount > 0),
-			gift: s.gcCode && s.gcAmt ? s.gcAmt : 0,
-			loyalty: s.loyAmt,
-			change: res ? Number(res.change_amount || 0) : s.change,
-			unpaid: res ? Number(res.outstanding_amount || 0) : s.unpaid,
-			total: res ? Number(res.grand_total || s.total) : s.total,
-			customer_name: (res && res.customer_name) || (c.customer && c.customer.customer_name) || "",
-			customer_phone: (res && res.customer_phone) || (c.customer && c.customer.mobile) || "",
-			note: c.note || "",
-			whatsapp: res && res.whatsapp_message,
-		};
+		const receipt = rcFromSale(c, s, res, entry);
 		// the sold tab is closed; the other (parked) tabs stay as they are
 		S.carts = S.carts.filter((x) => x.id !== c.id);
 		if (!S.carts.length) S.carts.push(newCart());
 		S.activeId = S.carts[S.carts.length - 1].id;
 		S.sel = null;
+		S.open = null;
 		await saveCartsNow().catch(() => {});
-		closeModal("pp-pay");
+		closePay();
 		renderCart();
 		renderSyncBadge();
 		showDone(receipt);
 	}
+	function rcPayments(list) {
+		return (list || [])
+			.filter((p) => Number(p.amount))
+			.map((p) => ({ mode_of_payment: p.mode_of_payment, label: modeLabel({ mode_of_payment: p.mode_of_payment, type: p.type || modeType(p.mode_of_payment) }), amount: p.amount }));
+	}
+	// the customer's copy of a sale. Online it is printed from the SAVED invoice the server answered with (its prices, each line's own discount, the
+	// invoice discount's share, the rounding, every way paid); offline from the cart, with the same arithmetic (cartTotals) the server checks on sync.
+	function rcFromSale(c, s, res, entry) {
+		const t = s.t;
+		let lines, sums, total, payments;
+		if (res && res.items && res.items.length) {
+			const same = res.items.length === c.lines.length;
+			lines = res.items.map((i, n) => {
+				const l = same ? c.lines[n] : null;
+				return { title: titleOf(i.item_code), qty: i.qty, price: i.price_list_rate, unit: r2(i.price_list_rate - i.line_discount), sp: i.sales_person ? spName(i.sales_person) : "",
+					discText: l ? discText(l) : "", note: l ? l.note || "" : "" };
+			});
+			total = Number(res.grand_total);
+			sums = rcTotals(lines, res.net_grand_total != null ? res.net_grand_total : total, total);
+			payments = rcPayments(res.payments);
+		} else {
+			lines = c.lines.map((l) => ({ title: titleOf(l.item_code), qty: l.qty, price: l.price, unit: lineUnit(l), sp: lineSp(c, l) ? spName(lineSp(c, l)) : "", discText: discText(l), note: l.note || "" }));
+			total = res ? Number(res.grand_total || s.total) : s.total;
+			sums = rcTotals(lines, t.grand, t.payable);
+			payments = rcPayments(s.pays.concat(s.gcCode && s.gcAmt ? [{ mode_of_payment: GIFT, type: "General", amount: s.gcAmt }] : []));
+		}
+		if (s.loyAmt) payments.push({ mode_of_payment: "", label: "نقاط ولاء", amount: s.loyAmt });
+		const cu = c.customer || {};
+		return {
+			kind: "sale",
+			invoice: res ? res.invoice : null,
+			uuid: c.uuid,
+			status: res ? "created" : "queued",
+			dup: !!(res && res.status === "duplicate"),
+			date: nowStr(),
+			number: res ? "فاتورة رقم " + res.invoice : "فاتورة غير مُرحّلة — رقم مؤقت " + c.uuid.slice(0, 8),
+			shop: ((S.boot && S.boot.profile) || {}).name || "",
+			cashier: S.user,
+			customer: { name: (res && res.customer_name) || cu.customer_name || "", phone: (res && res.customer_phone) || cu.mobile || "", address: (res && res.customer_address) || (c.address || "").trim() },
+			customer_name: (res && res.customer_name) || cu.customer_name || "",
+			customer_phone: (res && res.customer_phone) || cu.mobile || "",
+			lines,
+			sums,
+			invPct: c.invDisc || 0,
+			total,
+			payments,
+			change: res ? Number(res.change_amount || 0) : s.change,
+			unpaid: res ? Number(res.outstanding_amount || 0) : s.unpaid,
+			note: c.note || "",
+			whatsapp: res && res.whatsapp_message,
+			legal: (S.boot && S.boot.legal) || {},
+		};
+	}
 
-	function showDone(rc) {
+	const lastReceiptKey = () => `lastrc::${S.site}::${S.user}`;
+	function keepReceipt(rc) {
 		S.lastReceipt = rc;
+		try {
+			localStorage.setItem(lastReceiptKey(), JSON.stringify(rc));
+		} catch (e) {
+			/* full: the reprint button prints the copy kept in memory */
+		}
+	}
+	function showDone(rc) {
+		keepReceipt(rc);
 		const m = modal(
 			"pp-done",
 			rc.status === "created" ? "تم البيع" : "تم الحفظ بدون إنترنت",
@@ -1705,6 +2154,7 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 <div class="pp-donegrid"><div>الإجمالي<b>${fmt(rc.total)}</b></div><div>الباقي للعميل<b id="pp-done-change">${fmt(rc.change)}</b></div><div>آجل<b>${fmt(rc.unpaid)}</b></div></div>
 <div class="pp-actions">
   <button class="pp-btn pp-big" id="pp-done-print">طباعة</button>
+  <button class="pp-btn pp-big" id="pp-done-view" aria-expanded="false">عرض نسخة العميل</button>
   <button class="pp-btn pp-big" id="pp-done-whatsapp" ${rc.invoice && rc.customer_phone ? "" : "disabled"} title="${
 				rc.invoice ? (rc.customer_phone ? "" : "لا يوجد موبايل") : "تُرسل بعد المزامنة إذا اخترت واتساب عند الدفع"
 			}">واتساب</button>
@@ -1718,6 +2168,16 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 		if (rc.invoice) m.dataset.invoice = rc.invoice;
 		if (rc.dup) m.dataset.dup = "1";
 		fillReceipt(rc);
+		const body = m.querySelector(".pp-dlg-body");
+		const view = document.createElement("div");
+		view.className = "pp-rcprev pp-hidden";
+		view.id = "pp-done-copy";
+		view.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {} }, rc));
+		body.appendChild(view);
+		m.querySelector("#pp-done-view").addEventListener("click", (e) => {
+			const open = view.classList.toggle("pp-hidden") === false;
+			e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+		});
 		m.querySelector("#pp-done-print").addEventListener("click", () => printReceipt(rc));
 		m.querySelector("#pp-done-new").addEventListener("click", () => {
 			closeModal("pp-done");
@@ -1747,31 +2207,10 @@ ${chk.eff > 0 ? `<div class="pp-eff${chk.over && !c.mgr ? " pp-disc" : ""}"><spa
 	// ------------------------------------------------------------------ 80 mm receipt
 	function fillReceipt(rc) {
 		const el = document.getElementById("pp-receipt");
-		const b = S.boot || { profile: {} };
 		el.dataset.invoice = rc.invoice || "";
-		el.dataset.uuid = rc.uuid;
-		el.innerHTML = `
-<div class="rc-head"><b>PARIS</b><div>${esc(b.profile.name || "")}</div></div>
-<div>${rc.invoice ? "فاتورة رقم " + esc(rc.invoice) : "فاتورة غير مُرحّلة — رقم مؤقت " + esc(rc.uuid.slice(0, 8))}</div>
-<div>${esc(rc.date)} — ${esc(S.user)}</div>
-${rc.customer_name || rc.customer_phone ? `<div class="rc-cust">العميل: ${esc(rc.customer_name)} ${esc(rc.customer_phone)}</div>` : ""}
-<table class="rc-lines">${rc.lines
-			.map(
-				(l) =>
-					`<tr><td>${esc(l.item_code)}<br><small>${esc(l.attrs)}${l.note ? " — " + esc(l.note) : ""}</small></td><td>${fmt(l.qty)}×${fmt(l.discAmt ? r2(l.price - l.discAmt) : r2(l.price * (1 - (l.disc || 0) / 100)))}${
-						l.disc ? `<br><small>خصم ${fmt(l.disc)}%</small>` : l.discAmt ? `<br><small>خصم ${fmt(l.discAmt)}</small>` : ""
-					}</td><td>${fmt(l.amount)}</td></tr>`
-			)
-			.join("")}</table>
-${rc.invDisc || rc.invAmt ? `<div class="rc-row"><span>خصم الفاتورة${rc.invDisc ? " " + fmt(rc.invDisc) + "%" : ""}</span><span>-${fmt(rc.totals.discAmt)}</span></div>` : ""}
-<div class="rc-row rc-total"><span>الإجمالي</span><span>${fmt(rc.total)}</span></div>
-${rc.payments.map((p) => `<div class="rc-row"><span>${esc(p.mode_of_payment)}</span><span>${fmt(p.amount)}</span></div>`).join("")}
-${rc.gift ? `<div class="rc-row"><span>كارت هدية</span><span>${fmt(rc.gift)}</span></div>` : ""}
-${rc.loyalty ? `<div class="rc-row"><span>نقاط ولاء</span><span>${fmt(rc.loyalty)}</span></div>` : ""}
-${rc.change ? `<div class="rc-row"><span>الباقي</span><span>${fmt(rc.change)}</span></div>` : ""}
-${rc.unpaid ? `<div class="rc-row"><span>آجل على العميل</span><span>${fmt(rc.unpaid)}</span></div>` : ""}
-${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
-<div class="rc-foot">شكرًا لزيارتكم</div>`;
+		el.dataset.uuid = rc.uuid || "";
+		// the legal line from the settings (cached with the bootstrap, so offline too); an empty setting prints nothing
+		el.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "" }, rc));
 	}
 	function printReceipt(rc) {
 		fillReceipt(rc);
@@ -1892,7 +2331,7 @@ ${x.lines
 	)
 	.join("")}</table>
 <div class="pp-retopts"><label>رد المبلغ <select id="pp-ret-mode"><option value="">نفس طريقة الدفع الأصلية</option>${modes
-				.map((x) => `<option>${esc(x)}</option>`)
+				.map((x) => `<option value="${esc(x)}">${esc(modeLabel({ mode_of_payment: x, type: modeType(x) }))}</option>`)
 				.join("")}</select></label><input id="pp-ret-note" placeholder="سبب الإرجاع / ملاحظة"><button class="pp-btn" id="pp-ret-mode-request">طلب موافقة لطريقة رد أخرى</button><button class="pp-btn pp-primary" id="pp-ret-submit">تأكيد المرتجع</button></div>
 <div class="pp-muted">الرد يكون بنفس طريقة الدفع الأصلية. طريقة أخرى (مثل نقدي لفاتورة بطاقة) تحتاج موافقة مدير الفرع.</div>`;
 			m.querySelector("#pp-ret-mode-request").addEventListener("click", () => {
@@ -1923,7 +2362,30 @@ ${x.lines
 						.join(" + ");
 					out.innerHTML = `<div class="pp-okbox">تم المرتجع <b>${esc(r.return_invoice)}</b> — رد ${refunds || "0"}${
 						r.loyalty_points_back ? ` — نقاط ولاء رجعت: ${fmt(r.loyalty_points_back)}` : ""
-					}</div>`;
+					}</div><button class="pp-btn" id="pp-ret-print">طباعة نسخة العميل</button>`;
+					// the customer's copy of the return (the same paper, with the legal line)
+					const rrc = {
+						kind: "return",
+						kindLabel: "مرتجع",
+						invoice: r.return_invoice,
+						uuid: st.uuid,
+						number: `مرتجع رقم ${r.return_invoice} من فاتورة ${st.inv.invoice}`,
+						date: nowStr(),
+						cashier: S.user,
+						customer: { name: st.inv.customer_name || "", phone: st.inv.customer_phone || "" },
+						lines: st.inv.lines
+							.map((l) => ({ l, b: lines.find((x) => x.row === l.row) }))
+							.filter((x) => x.b)
+							.map((x) => ({ title: titleOf(x.l.item_code), qty: x.b.qty, price: x.l.rate, unit: x.l.rate, back: true })),
+						totalLabel: "المردود للعميل",
+						total: r2((r.refunds && r.refunds.length ? r.refunds : r.refund ? [r.refund] : []).reduce((a, x) => a + Math.abs(Number(x.amount || 0)), 0)),
+						payments: (r.refunds && r.refunds.length ? r.refunds : r.refund ? [r.refund] : []).map((x) => ({
+							label: "رد " + modeLabel({ mode_of_payment: x.mode, type: modeType(x.mode) }),
+							amount: Math.abs(Number(x.amount || 0)),
+						})),
+					};
+					keepReceipt(rrc);
+					out.querySelector("#pp-ret-print").addEventListener("click", () => printReceipt(rrc));
 					st.inv.lines.forEach((l) => {
 						const back = lines.find((x) => x.row === l.row);
 						const it = back && S.items.get(l.item_code);
@@ -2019,7 +2481,9 @@ ${x.lines
 			if (!st.back.some((b) => b.qty > 0)) html += `</div>`;
 			else if (d >= 0)
 				html += `<span>الفرق المطلوب: <b id="pp-ex-diff">${fmt(d)}</b></span></div>${
-					d > 0 ? `<label>الدفع <select id="pp-ex-mode">${modes.map((x) => `<option ${x === st.payMode ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>` : ""
+					d > 0 ? `<label>الدفع <select id="pp-ex-mode">${modes
+							.map((x) => `<option value="${esc(x)}" ${x === st.payMode ? "selected" : ""}>${esc(modeLabel({ mode_of_payment: x, type: modeType(x) }))}</option>`)
+							.join("")}</select></label>` : ""
 				}`;
 			else if (!S.online) html += `</div><div class="pp-err">${esc(arMsg("EXCHANGE_LOWER_OFFLINE"))}</div>`;
 			else
@@ -2156,6 +2620,34 @@ ${x.lines
 	}
 	async function afterExchange(m, st, res, entry) {
 		const c = cart();
+		// the customer's copy of the exchange: the new pieces, the pieces back, the difference (before the cart is closed)
+		const t0 = cartTotals(c);
+		const xrc = {
+			kind: "exchange",
+			kindLabel: "استبدال",
+			invoice: res ? res.sale_invoice : null,
+			uuid: st.uuid,
+			number: res ? `استبدال: فاتورة ${res.sale_invoice} ومرتجع ${res.return_invoice} من فاتورة ${st.invoice}` : `استبدال محفوظ بدون إنترنت من فاتورة ${st.invoice}`,
+			date: nowStr(),
+			cashier: S.user,
+			customer: { name: (c.customer && c.customer.customer_name) || st.name || "", phone: (c.customer && c.customer.mobile) || st.phone || "" },
+			lines: c.lines
+				.map((l) => ({ title: titleOf(l.item_code), qty: l.qty, price: l.price, unit: lineUnit(l), sp: lineSp(c, l) ? spName(lineSp(c, l)) : "", discText: discText(l) }))
+				.concat(st.back.filter((b) => b.qty > 0).map((b) => ({ title: titleOf(b.item_code), qty: b.qty, price: b.piece, unit: b.piece, back: true }))),
+			sums: { list: t0.list, lineDisc: t0.lineDisc, invDisc: t0.discAmt, rounding: t0.rounding },
+			totalLabel: "القطع الجديدة",
+			total: t0.payable,
+			extra: [["قيمة القطع الراجعة", r2(st.back.reduce((a, b) => a + b.qty * b.piece, 0))]],
+			payments: res
+				? [
+						...(res.paid_in > 0 ? [{ label: "الفرق المدفوع " + modeLabel({ mode_of_payment: st.payMode, type: modeType(st.payMode) }), amount: res.paid_in }] : []),
+						...(res.cash_back > 0 ? [{ label: "رُد نقدي", amount: res.cash_back }] : []),
+						...(res.store_credit_card ? [{ label: "رصيد العميل في المحل", amount: res.store_credit_balance }] : []),
+				  ]
+				: st.payIn > 0
+				? [{ label: "الفرق " + modeLabel({ mode_of_payment: st.payMode, type: modeType(st.payMode) }), amount: st.payIn }]
+				: [],
+		};
 		c.lines.forEach((l) => {
 			const it = S.items.get(l.item_code);
 			if (it) it.stock = Number(it.stock || 0) - l.qty;
@@ -2180,11 +2672,13 @@ ${x.lines
 		}
 		out.dataset.sale = res.sale_invoice;
 		out.dataset.return = res.return_invoice;
+		keepReceipt(xrc);
 		out.innerHTML = `<div class="pp-okbox">تم الاستبدال: مرتجع <b>${esc(res.return_invoice)}</b> + فاتورة <b>${esc(res.sale_invoice)}</b>${
 			res.paid_in > 0 ? ` — الفرق المدفوع ${fmt(res.paid_in)}` : ""
 		}${res.cash_back > 0 ? ` — رُد نقدي ${fmt(res.cash_back)}` : ""}${
 			res.store_credit_card ? ` — رصيد العميل في المحل: <b>${fmt(res.store_credit_balance)}</b> (كود ${esc(res.store_credit_card)})` : ""
-		}</div>`;
+		}</div><button class="pp-btn" id="pp-ex-print">طباعة نسخة العميل</button>`;
+		out.querySelector("#pp-ex-print").addEventListener("click", () => printReceipt(xrc));
 	}
 
 	// ------------------------------------------------------------------ cash in / out (reasons are a fixed list, owner decision 3)
@@ -2329,8 +2823,9 @@ ${(sum.modes || [])
 			: blind
 			? `<span class="pp-muted">يُحسب من الفواتير</span>`
 			: `<span class="pp-muted">${fmt(x.expected_amount)}</span>`;
-		if (blind) return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${count}</td></tr>`;
-		return `<tr><td>${esc(x.mode_of_payment)}</td><td>${fmt(x.opening_amount)}</td><td>${fmt(x.invoice_payments)}</td><td>${fmt(x.drawer_moves)}</td><td><b id="pp-close-expected-${idOf(
+		const ml = esc(modeLabel({ mode_of_payment: x.mode_of_payment, type: types[x.mode_of_payment] }));
+		if (blind) return `<tr><td>${ml}</td><td>${fmt(x.opening_amount)}</td><td>${count}</td></tr>`;
+		return `<tr><td>${ml}</td><td>${fmt(x.opening_amount)}</td><td>${fmt(x.invoice_payments)}</td><td>${fmt(x.drawer_moves)}</td><td><b id="pp-close-expected-${idOf(
 			x.mode_of_payment
 		)}" data-value="${r2(x.expected_amount)}">${fmt(x.expected_amount)}</b></td><td>${count}</td></tr>`;
 	})
@@ -2397,6 +2892,13 @@ ${(sum.modes || [])
 		el.dataset.pending = pending;
 		el.dataset.review = review;
 		el.innerHTML = `${pending ? `<b class="pp-badge">${pending} معلقة</b>` : ""}${review ? `<b class="pp-badge warn">${review} للمراجعة</b>` : ""}`;
+		// beside «المزيد» on a phone too: the count of sales not sent yet (and to review) stays in view
+		const mb = document.getElementById("pp-more-badge");
+		if (mb) {
+			mb.textContent = pending + review ? String(pending + review) : "";
+			mb.classList.toggle("pp-hidden", !(pending + review));
+			mb.classList.toggle("warn", !!review);
+		}
 		const panel = document.getElementById("pp-sync-panel");
 		if (panel) renderSyncPanel(panel);
 	}
@@ -2548,11 +3050,13 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				if (!S.carts.length) S.carts.push(newCart());
 				if (S.activeId === x) S.activeId = S.carts[S.carts.length - 1].id;
 				S.sel = null;
+				S.open = null;
 				return renderCart();
 			}
 			if (tab) {
 				S.activeId = tab.dataset.tab;
 				S.sel = null;
+				S.open = null;
 				return renderCart();
 			}
 			if (t.id === "pp-tab-new") {
@@ -2560,21 +3064,25 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				S.carts.push(n);
 				S.activeId = n.id;
 				S.sel = null;
+				S.open = null;
 				return renderCart();
 			}
-			const spBtn = t.closest(".pp-line-sp-btn");
-			if (spBtn) return openSalesperson(spBtn.closest(".pp-line").dataset.item);
+			if (t.closest("#pp-more-btn")) return setMore(!S.moreOpen);
+			if (S.moreOpen && t.closest("#pp-more .pp-btn")) setMore(false); // the button's own action still runs (its listener below)
+			if (t.closest("#pp-models-btn")) {
+				S.modelsOpen = !S.modelsOpen;
+				return renderModelsOpen();
+			}
 			const noteBtn = t.closest(".pp-line-note-btn");
-			if (noteBtn) return openNote(noteBtn.closest(".pp-line").dataset.item);
+			if (noteBtn) return openNote(noteBtn.closest(".pp-line").dataset.key);
+			const step = t.closest(".pp-step-btn");
+			if (step) return stepLine(step.closest(".pp-line").dataset.key, Number(step.dataset.step));
 			const line = t.closest(".pp-line");
-			if (line) {
-				S.sel = line.dataset.item;
-				npStart();
-				return renderCart();
-			}
+			if (line) return openLine(line.dataset.key);
 			if (t.closest("#pp-np-approval")) {
 				const cc = cart();
-				cc.mgr = !cc.mgr;           // F37: discounts above my cap, sent with a manager's PIN and a reason from the owner's list
+				cc.mgr = !cc.mgr; // F37: discounts above my cap, sent with a manager's PIN and a reason from the owner's list
+				discountChanged(cc);
 				if (cc.mgr) showMsg("APPROVAL_NEEDED");
 				return renderCart();
 			}
@@ -2586,6 +3094,50 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			}
 			const key = t.closest(".pp-np-key");
 			if (key) return npKey(key.dataset.key);
+			const panel = t.closest(".pp-lpanel[data-key]");
+			if (panel) {
+				const c = cart();
+				const l = lineByKey(c, panel.dataset.key);
+				if (!l) return;
+				const pick = t.closest(".pp-lsp-pick");
+				if (pick) {
+					l.sp = pick.dataset.sp === c.sp ? null : pick.dataset.sp;
+					return renderCart();
+				}
+				if (t.closest(".pp-lsp-same")) {
+					l.sp = null;
+					return renderCart();
+				}
+				if (t.closest(".pp-split")) {
+					const j = splitLine(c.lines, c.lines.indexOf(l), newKey());
+					if (j >= 0) S.sel = S.open = c.lines[j].k;
+					npStart();
+					return renderCart();
+				}
+				if (t.closest(".pp-nodisc")) {
+					setLineDisc(l, "pct", 0);
+					discountChanged(c);
+					npStart();
+					return renderCart();
+				}
+				if (t.closest(".pp-lp-done")) {
+					S.open = null;
+					return renderCart();
+				}
+				return;
+			}
+			if (t.closest("#pp-invdisc-btn")) return toggleInvDisc();
+			if (t.closest(".pp-invnodisc")) {
+				const c = cart();
+				setInvDisc(c, "pct", 0);
+				discountChanged(c);
+				npStart();
+				return renderCart();
+			}
+			if (t.closest(".pp-inv-done")) {
+				S.open = null;
+				return renderCart();
+			}
 			const model = t.closest(".pp-model");
 			if (model) return openGrid(model.dataset.template);
 			const res = t.closest(".pp-result");
@@ -2618,6 +3170,11 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			}
 			openPay();
 		});
+		R.querySelector("#pp-pay-confirm").addEventListener("click", () => {
+			if (S.pay.open) doPay(document.getElementById("pp-pay"));
+		});
+		R.querySelector("#pp-pay-cancel").addEventListener("click", closePay);
+		bindPay(R.querySelector("#pp-pay"));
 		R.querySelector("#pp-return-btn").addEventListener("click", openReturn);
 		// MENU (24 Dec, design: «خروج» went to /desk): it goes to the person's own home (paris_nav.js), /desk when that is not loaded
 		R.querySelector(".pp-exit").addEventListener("click", (e) => {
@@ -2629,10 +3186,112 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 		R.querySelector("#pp-exchange-btn").addEventListener("click", openExchange);
 		R.querySelector("#pp-cash-btn").addEventListener("click", openCash);
 		R.querySelector("#pp-close-btn").addEventListener("click", openClose);
+		R.querySelector("#pp-reprint-btn").addEventListener("click", reprintLast);
 		R.querySelector("#pp-sync-btn").addEventListener("click", () => {
 			openSyncPanel();
 			syncNow();
 		});
+	}
+	// the inline payment's own events (bound once: #pp-pay stays in the page, its inside is drawn again)
+	function bindPay(m) {
+		const P = () => S.pay;
+		m.addEventListener("input", (e) => {
+			const t = e.target;
+			if (t.classList.contains("pp-pay-amt")) {
+				const r = P().rows[Number(t.dataset.i)];
+				if (r) {
+					r.amount = t.value;
+					r.auto = false;
+				}
+			} else if (t.id === "pp-gc-code") P().gcCode = t.value;
+			else if (t.id === "pp-gc-amt") P().gcAmt = t.value;
+			else if (t.id === "pp-loy-points") P().pts = t.value;
+			else if (t.id === "pp-appr-user") P().apprUser = t.value;
+			else if (t.id === "pp-appr-pin") {
+				P().apprPin = t.value;
+				if (t.value) P().apprAgain = false;
+			} else if (t.id === "pp-disc-reason") P().discReason = t.value;
+			updatePay();
+		});
+		m.addEventListener("change", (e) => {
+			const t = e.target;
+			if (t.id === "pp-pay-whatsapp") P().wa = t.checked;
+			else if (t.id === "pp-appr-reason") P().apprReason = t.value;
+		});
+		m.addEventListener("click", async (e) => {
+			const t = e.target;
+			const w = t.closest(".pp-way");
+			if (w) return addWay(w.dataset.mode);
+			if (t.closest("#pp-pay-add")) return addWay(null);
+			const fill = t.closest(".pp-fill");
+			if (fill) {
+				e.preventDefault();
+				const inp = m.querySelector(`.pp-pay-amt[data-mode="${CSS.escape(fill.dataset.fill)}"]`);
+				if (!inp) return;
+				inp.value = 0;
+				const s = payState();
+				inp.value = r2(Math.max(0, s.total - s.paid));
+				const r = P().rows[Number(inp.dataset.i)];
+				if (r) {
+					r.amount = inp.value;
+					r.auto = false;
+				}
+				return updatePay();
+			}
+			const rm = t.closest(".pp-pay-rm");
+			if (rm) {
+				e.preventDefault();
+				P().rows.splice(Number(rm.dataset.i), 1);
+				return renderPay();
+			}
+			const q = t.closest(".pp-cash-q");
+			if (q) {
+				const cm = cashModes()[0];
+				let i = P().rows.findIndex((r) => r.type === "Cash");
+				if (i < 0 && cm) {
+					P().rows.push({ mode: cm, type: "Cash", amount: 0, auto: false });
+					i = P().rows.length - 1;
+					renderPay();
+				}
+				const inp = m.querySelector(`.pp-pay-amt[data-i="${i}"]`);
+				if (inp) {
+					inp.value = q.dataset.amt;
+					P().rows[i].amount = q.dataset.amt;
+					P().rows[i].auto = false;
+				}
+				return updatePay();
+			}
+			if (t.closest("#pp-redeem-btn")) {
+				P().redeem = !P().redeem;
+				m.querySelector("#pp-redeem-box").classList.toggle("pp-hidden", !P().redeem);
+				t.closest("#pp-redeem-btn").setAttribute("aria-expanded", P().redeem ? "true" : "false");
+				return;
+			}
+			if (t.closest("#pp-gc-check")) {
+				const code = m.querySelector("#pp-gc-code").value.trim();
+				const out = m.querySelector("#pp-gc-balance");
+				try {
+					const r = await pos("gift_card_balance", { pos_profile: S.profile, card_code: code });
+					out.dataset.balance = r.balance;
+					out.textContent = `الرصيد ${fmt(r.balance)}${r.status !== "Active" ? " (" + r.status + ")" : ""}`;
+				} catch (x) {
+					delete out.dataset.balance;
+					boxError("pp-pay-error", x);
+				}
+			}
+		});
+	}
+	function reprintLast() {
+		let rc = S.lastReceipt;
+		if (!rc) {
+			try {
+				rc = JSON.parse(localStorage.getItem(lastReceiptKey()) || "null");
+			} catch (e) {
+				rc = null;
+			}
+		}
+		if (!rc) return toast("لا توجد فاتورة سابقة على هذا الجهاز.", "warn");
+		printReceipt(Object.assign({}, rc, { kindLabel: [rc.kindLabel, "نسخة مكررة"].filter(Boolean).join(" — ") }));
 	}
 
 	// ------------------------------------------------------------------ start
@@ -2646,6 +3305,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			item: (c) => S.items.get(c) || null,
 			queueAll: () => DB.qAll(),
 			activeCart: () => cart(),
+			pay: () => S.pay,
 			markPendingForRetry,
 			syncNow,
 			cacheKey: () => S.cacheKey,
@@ -2659,6 +3319,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			const saved = await loadCarts();
 			if (saved && saved.carts && saved.carts.length) {
 				S.carts = saved.carts;
+				S.carts.forEach(ensureKeys);
 				S.activeId = saved.activeId;
 				S.cartSeq = saved.seq || saved.carts.length;
 			} else {
