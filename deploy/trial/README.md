@@ -20,7 +20,8 @@ The server's private key stays in his Oracle Cloud Shell. The server's address i
    Cloud Shell: deploy/trial/owner_password.sh as ~/pw.sh with the IP in ~/.paris_trial_ip, then  bash pw.sh  (the same, from Cloud Shell).
 3. Update: step 1 again with a newer commit id, using /home/ubuntu/paris/deploy/trial/bootstrap.sh (a database backup is taken first; the data
    and his login stay; a version that would set the copy up again from scratch stops instead). Roll back = restore that backup with the older
-   commit (tables only move forward), done by the Duet thread or his other Claude, not by hand.
+   commit (tables only move forward), then rm /home/ubuntu/paris/lab_state/update_incomplete (else every later stop still says HALF-UPDATED),
+   done by the Duet thread or his other Claude, not by hand.
 
 ## What gets installed
 Hardening (SSH key only, no root login, automatic security updates), the firewall inside Ubuntu with only 22/80/443 open (kept after reboots),
@@ -205,13 +206,28 @@ the password on standard input only, one success closes it, 24 hours at most.
   that over (fp/password-set -> fp-used/owner). A page opened BEFORE this update has no turn: open it again after the update.
 - M2 HALF-UPDATED: trial_up.sh writes lab_state/update_incomplete (the commit) just before the first app goes in and removes it only at the end
   of a good update. While it is there, every stop prints "STOP: HALF-UPDATED: ..." with what to do: run the same update again (safe), or restore
-  the backup taken at its start together with the older commit. bootstrap.sh still says "the code is back on <older commit>" after a stop: that
+  the backup taken at its start together with the older commit, then rm /home/ubuntu/paris/lab_state/update_incomplete (review 25 Dec, N3: a
+  rollback by hand leaves the marker, and it would keep saying HALF-UPDATED). bootstrap.sh still says "the code is back on <older commit>" after a stop: that
   is the checkout on disk only, not the containers (the STOP line says so). A start after a reboot says it first, also from
   /usr/local/sbin/paris-trial-half-check (outside the checkout, run by the paris-trial unit before trial_up.sh). Check by hand:
-  ls /home/ubuntu/paris/lab_state/update_incomplete  (no such file = not half-updated).
+  ls /home/ubuntu/paris/lab_state/update_incomplete  (no such file = not half-updated). One rare case the marker does not cover: when a
+  container was recreated, demo_up.sh's self-heal (run before the marker is written) copies the new commit's app code into it before the marker
+  exists; a stop between that self-heal and the marker (only the steps of demo_up.sh after it) is then not reported as HALF-UPDATED although that
+  container already runs the new code. Running the same update again is safe in that case too.
 - L1 the top-up makes fake sales only up to YESTERDAY (never today, so his own sales today as lab.cashier.br1 are not mixed with made-up ones);
   L2 one top-up at a time (lab_state/topup.lock) and its own temp names per run; L3 tested: refused, writing nothing, on any site that is not the
   lab or the trial copy; L4 a lab reset removes the pages' done marks (fp/password-set, fp/cashier-password-set, fp-used/owner), so the owner's
   and the cashier's pages can be opened again on purpose; L5 the tools and the page read the open file by one rule (tested side by side);
   L6 a password with a NUL or any control character is refused (not cut), and the cashier's success page no longer says it never opens again.
   Not changed: the trace of a cashier password set from the server stays a Comment on that user.
+
+## Review of the first-password page (independent, 25 Dec): N1-N3 and nits fixed
+- N1: a password tool claims its opening (fp-used/<who>-<id>, and for the owner fp-used/owner) after the password passed its own checks and
+  before the program is reached; the claim is given back only when the run ends cleanly with nothing changed (the program is not running, or
+  it answered FAILED). A run killed after the program saved leaves the opening used: the same link never saves twice.
+- N2: a turn counts only when it was made after lab_state/owner_locked was last written (a --rebuild locks the new copy again), so a page opened
+  on the old copy cannot set the rebuilt copy's passwords; no lock mark is no turn. A turn made in the very same second as the lock is refused
+  too: open the page again.
+- N3: the rollback steps above end with removing lab_state/update_incomplete; the self-heal case is written down under M2.
+- Nits: the lock waits 60 seconds at most; the top-up comment says yesterday; a lab reset says the pages may be opened again only when their
+  marks were removed.

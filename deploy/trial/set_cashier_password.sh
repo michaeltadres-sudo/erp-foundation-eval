@@ -15,8 +15,9 @@ IFS= read -r PW || true
 [[ "$PW" != *[[:cntrl:]]* ]] || { unset PW; echo "REFUSED: the password has a character it may not have"; exit 2; }
 [ "${#PW}" -ge 12 ] || { echo "REFUSED: the password must be 12 characters or more"; exit 2; }
 [ "${#PW}" -le 128 ] || { echo "REFUSED: the password is too long"; exit 2; }
+fp_claim cashier                    # review 25 Dec (N1): from here on this opening counts as used, also if the run is killed (fp_guard.sh)
 C="docker compose -f frappe_docker/pwd.yml exec -T backend"
-$C bash -c "umask 077; cat > /tmp/paris_set_cashier_pw_$$.py" <<'PY' || { echo "FAILED: the program is not running"; exit 1; }
+$C bash -c "umask 077; cat > /tmp/paris_set_cashier_pw_$$.py" <<'PY' || { fp_release cashier; echo "FAILED: the program is not running"; exit 1; }
 import sys
 
 import frappe
@@ -52,5 +53,6 @@ out=$(printf '%s\n' "$PW" | $C bash -c "cd /home/frappe/frappe-bench/sites && ..
 unset PW
 case "$out" in
   OK*) fp_mark_used cashier; echo "DONE: the cashier password was changed (${out#OK }). / اتغيّر باسورد الكاشير."; exit 0;;
-  *) echo "FAILED: the password was not changed (${out:-no answer from the program}). / الباسورد ما اتغيرش."; exit 1;;
+  FAILED*) fp_release cashier; echo "FAILED: the password was not changed (${out:-no answer from the program}). / الباسورد ما اتغيرش."; exit 1;;
+  *) echo "FAILED: the password was not changed (${out:-no answer from the program}; this opening stays used, open the page again if needed). / الباسورد ما اتغيرش."; exit 1;;
 esac

@@ -34,8 +34,11 @@ if [ "${1:-}" != "--verify" ]; then
   # used mark (fp-used/owner-<id>, cashier-<id>) stays: an earlier link never works again.
   PT=${PARIS_TRIAL_STATE:-/var/lib/paris-trial}
   if [ -d "$PT" ]; then
-    rm -f "$PT/fp/password-set" "$PT/fp/cashier-password-set" "$PT/fp-used/owner" 2>/dev/null
-    say "the first-password pages may be opened again (their done marks were removed)"
+    if rm -f "$PT/fp/password-set" "$PT/fp/cashier-password-set" "$PT/fp-used/owner" 2>/dev/null; then
+      say "the first-password pages may be opened again (their done marks were removed)"
+    else
+      say "NOTE: not every done mark of the first-password pages could be removed ($PT); a page whose mark stays, stays closed"
+    fi
   fi
 fi
 g=0; bash scripts/app_runtime.sh --guards paris_erp > lab_state/reset_guards.log 2>&1 || g=1

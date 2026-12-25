@@ -27,7 +27,7 @@ OPEN=${PARIS_OPEN_FLAG:-/var/lib/paris-trial/open}   # (another path only for th
 # HALF-UPDATED and what to do, and a start after a reboot says it first (also server_setup.sh's paris-trial-half-check, outside the checkout).
 HALF=lab_state/update_incomplete
 half_msg() {
-  say "STOP: HALF-UPDATED: the containers already run the new program of $(head -c 40 "$HALF" 2>/dev/null) and the database was migrated (a backup was taken first); if bootstrap.sh now says the code is back on an older commit, that is the checkout on disk only, not the containers. Do: run the same update again (safe), or restore the backup taken at the start together with the older commit."
+  say "STOP: HALF-UPDATED: the containers already run the new program of $(head -c 40 "$HALF" 2>/dev/null) and the database was migrated (a backup was taken first); if bootstrap.sh now says the code is back on an older commit, that is the checkout on disk only, not the containers. Do: run the same update again (safe), or restore the backup taken at the start together with the older commit, then rm /home/ubuntu/paris/lab_state/update_incomplete (only after that rollback)."
 }
 on_exit() { local rc=$?; if [ "$rc" -ne 0 ] && [ -f "$HALF" ]; then half_msg; fi; return "$rc"; }
 trap on_exit EXIT
@@ -75,7 +75,7 @@ if [ "$built" = yes ] && [ "$MODE" = --deploy ]; then
     bash scripts/app_runtime.sh "apps/$app" "$app" >> lab_state/update.log 2>&1 || { tail -15 lab_state/update.log | redact | cut -c1-200; say "STOP: the update of $app failed"; exit 1; }
   done
   touch lab_state/migrate_after_restore          # a reset restores the clean snapshot, then migrates it to this code (lab/reset.sh)
-  # 24 Dec: fake sales from the last fake day up to today (never twice for one day; sales entered by hand stay); a failure does not stop the update
+  # 24 Dec: fake sales from the last fake day up to yesterday (never today) (never twice for one day; sales entered by hand stay); a failure does not stop the update
   bash deploy/trial/topup.sh 2>&1 | tail -1 | redact | cut -c1-200
   # the Owner Lab's test of this update path (lab/lab_check.py update_check) stops here: no lock, no https name, nothing opened
   if [ "${TRIAL_UPDATE_ONLY:-}" = 1 ]; then rm -f "$HALF"; say "UPDATE DONE (lab test: stops after the update)"; exit 0; fi

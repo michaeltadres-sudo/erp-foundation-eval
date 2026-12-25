@@ -117,7 +117,7 @@ printf 'TRIAL_HOSTNAME=%s\n' "$TRIAL_HOSTNAME" > /etc/paris-trial.env && chmod 6
 cat > /usr/local/sbin/paris-trial-half-check <<'HALF'
 #!/bin/sh
 if [ -f lab_state/update_incomplete ]; then
-  echo "HALF-UPDATED: an update to commit $(head -c 40 lab_state/update_incomplete) stopped after the new program went into the containers and the database was migrated; the checkout on disk may be the older commit. Run the same update again (safe), or restore the backup taken at its start with the older commit."
+  echo "HALF-UPDATED: an update to commit $(head -c 40 lab_state/update_incomplete) stopped after the new program went into the containers and the database was migrated; the checkout on disk may be the older commit. Run the same update again (safe), or restore the backup taken at its start with the older commit, then rm /home/ubuntu/paris/lab_state/update_incomplete."
 fi
 exit 0
 HALF
