@@ -1158,7 +1158,7 @@ def copy_of(r):
 def P51_invoice_1310_with_line_and_invoice_discounts_is_1250():
     """4 % off a 450 piece, 20 off a 620 piece (a fixed amount per piece), a 240 piece, 22 off the invoice: 1310 -> 1250. Cash 700 + card 550
     leaves 0. The optional address is kept on the sale; the answer carries what the copy prints, equal to the saved invoice."""
-    (a, _), (b, _), (c, _) = take(), take(), take()
+    (a, _), (b, _), (c, _) = take(min_qty=2), take(min_qty=2), take(min_qty=2)        # 2: P56 sells the same pieces again offline
     for sku, rate in ((a, 450), (b, 620), (c, 240)):
         set_price(sku, rate)
     pl = sale([(a, 1, 4), (b, 1, 0), (c, 1, 0)], [("Cash", 700), ("TEST Card", 550)], discount_amount=22, customer_address="TEST عنوان العميل 12")

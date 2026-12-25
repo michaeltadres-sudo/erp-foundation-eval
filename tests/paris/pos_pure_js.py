@@ -24,9 +24,12 @@ def css():
 
 
 def block():
+    """The invoice's pure block, plus the F37b discountCheck block (the program's own caps, tests/paris/test_pos_discount_ui.py)."""
     text = page()
     assert BEGIN in text and END in text, "the invoice's pure block markers are missing in paris_pos.js"
-    return text.split(BEGIN, 1)[1].split(END, 1)[0]
+    b, e = "// F37b discountCheck begin", "// F37b discountCheck end"
+    assert b in text and e in text, "the discountCheck markers are missing in paris_pos.js"
+    return text.split(BEGIN, 1)[1].split(END, 1)[0] + "\n" + text.split(b, 1)[1].split(e, 1)[0]
 
 
 def run(expr):

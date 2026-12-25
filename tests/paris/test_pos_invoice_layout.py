@@ -93,7 +93,9 @@ def test_lines_show_name_price_before_and_after_stepper_and_one_edit_button():
     for x in ("pp-lname", "<s", "pp-step-btn", "pp-line-edit", "pp-line-note-btn", "data-key", "data-item", "data-qty", "data-disc", "itemTitle("):
         assert x in rc, x
     lp = _fn("linePanel")
-    assert "pp-np-mode" in lp and "pp-np-key" in lp and "pp-lsp-pick" in lp and "pp-split" in lp
+    assert "numpadHtml(LINE_MODES" in lp and "pp-lsp-pick" in lp and "pp-split" in lp
+    nh = _fn("numpadHtml")
+    assert "pp-np-mode" in nh and "pp-np-key" in nh and 'data-key="del"' in nh
 
 
 def test_customer_strip_and_the_two_invoice_buttons():
@@ -104,9 +106,11 @@ def test_customer_strip_and_the_two_invoice_buttons():
 
 def test_payment_parts():
     rp = _fn("renderPay")
-    for x in ("pp-way", "pp-cash-q", "pp-pay-add", "طريقة تانية", "pp-pay-paid", "pp-pay-change", "pp-pay-remaining", "pp-pay-whatsapp", "pp-redeem-btn",
-              "cashChoices(", "modeAr("):
+    for x in ("pp-way", "pp-cashq", "pp-pay-add", "طريقة تانية", "pp-pay-paid", "pp-pay-change", "pp-pay-remaining", "pp-pay-whatsapp", "pp-redeem-btn",
+              "modeAr("):
         assert x in rp, x
+    cb = _fn("cashButtons")                       # drawn again live as the amounts change (updatePay)
+    assert "pp-cash-q" in cb and "cashChoices(" in cb and "cashButtons(" in _fn("updatePay")
 
 
 def test_phone_and_shop_computer_layouts():

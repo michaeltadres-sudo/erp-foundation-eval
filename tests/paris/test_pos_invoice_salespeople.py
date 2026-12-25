@@ -48,7 +48,7 @@ def test_each_line_keeps_its_salesperson_in_the_payload_and_lines_have_a_key():
     ai = _fn("addItem")
     assert "mergeIndex(" in ai and "newKey()" in ai
     s = page()
-    assert "function lineByKey(" in s and "S.sel === l.k" in _fn("renderCart")
+    assert "const lineByKey = " in s and "S.sel === l.k" in _fn("renderCart")
 
 
 def test_salespeople_on_the_copy_once_or_under_each_line():
