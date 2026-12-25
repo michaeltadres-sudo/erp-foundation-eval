@@ -88,6 +88,21 @@
  },
  {
   "doctype": "Custom Field",
+  "name": "Sales Invoice-paris_customer_address",
+  "dt": "Sales Invoice",
+  "module": "PARIS ERP",
+  "fieldname": "paris_customer_address",
+  "fieldtype": "Small Text",
+  "label": "Customer Address (PARIS)",
+  "insert_after": "paris_customer_phone",
+  "read_only": 0,
+  "no_copy": 0,
+  "search_index": 0,
+  "print_hide": 0,
+  "description": "Optional address given at the till; printed on the customer's copy. Not an ERPNext Address."
+ },
+ {
+  "doctype": "Custom Field",
   "name": "Sales Invoice-paris_invoice_note",
   "dt": "Sales Invoice",
   "module": "PARIS ERP",
@@ -170,6 +185,20 @@
   "search_index": 0,
   "options": "Account",
   "description": "Ledger account for cash put into or taken out of a POS drawer (PARIS Cash Move)."
+ },
+ {
+  "doctype": "Custom Field",
+  "name": "Company-paris_commercial_register",
+  "dt": "Company",
+  "module": "PARIS ERP",
+  "fieldname": "paris_commercial_register",
+  "fieldtype": "Data",
+  "label": "Commercial Register No. (PARIS)",
+  "insert_after": "tax_id",
+  "read_only": 0,
+  "no_copy": 0,
+  "search_index": 0,
+  "description": "Printed with the tax registration number (Tax ID) on every customer copy (Consumer Protection Law 181/2018). Empty prints nothing; the real number comes from the accountant before opening."
  },
  {
   "doctype": "Custom Field",

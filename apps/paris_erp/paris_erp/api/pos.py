@@ -345,11 +345,35 @@ def bootstrap(pos_profile: str, since: str | None = None):
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default)}
                           for p in profile.payments],
         "items": rows, "templates": _templates(rows), "sales_people": people,
+        "legal": _legal(profile),
         "customers": [{"customer": c.name, "customer_name": c.customer_name, "mobile": c.paris_mobile,
                        "loyalty_program": c.loyalty_program, "loyalty_points": cint(points.get(c.name) or 0),
                        "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
                        "balance_as_of": as_of} for c in customers],
     }
+
+
+def _legal(profile):
+    """The legal line at the foot of every customer copy (owner decision 24 Dec 2026, Consumer Protection Law 181/2018 arts. 5 and 10), from
+    settings only: the tax registration number (Company.tax_id) and the commercial register (Company.paris_commercial_register) of the
+    company, the shop's address and phone of the branch (its Warehouse: address_line_1/2, city, phone_no or mobile_no). Cached with the rest
+    of the bootstrap, so offline copies have it too. An empty setting is empty here and prints nothing."""
+    def pick(doctype, name, fields):
+        meta = frappe.get_meta(doctype)
+        have = [f for f in fields if meta.has_field(f)]
+        row = frappe.db.get_value(doctype, name, have, as_dict=True) if (name and have) else None
+        return {f: cstr((row or {}).get(f)).strip() for f in fields}
+
+    comp = pick("Company", profile.company, ["tax_id", "paris_commercial_register"])
+    wh = pick("Warehouse", profile.warehouse, ["address_line_1", "address_line_2", "city", "phone_no", "mobile_no"])
+    return {"company": cstr(profile.company), "tax_number": comp["tax_id"], "commercial_register": comp["paris_commercial_register"],
+            "address": "، ".join(x for x in (wh["address_line_1"], wh["address_line_2"], wh["city"]) if x),
+            "phone": wh["phone_no"] or wh["mobile_no"]}
+
+
+def _address(data):
+    """The customer's address for the copy (optional, typed at the till; our own field, no ERPNext Address is made)."""
+    return cstr((data or {}).get("customer_address")).strip()[:300] or None
 
 
 def _exchange_info():
@@ -506,7 +530,7 @@ def _existing(uuid, profile=None):
 def _response(name, status):
     inv = frappe.db.get_value(SI, name, ["name", "docstatus", "customer", "paris_customer_name", "paris_customer_phone", "grand_total",
                                          "rounded_total", "paid_amount", "change_amount", "outstanding_amount", "loyalty_points",
-                                         "is_return", "return_against"], as_dict=True)
+                                         "is_return", "return_against", "rounding_adjustment", "paris_customer_address"], as_dict=True)
     gc = frappe.db.get_value("PARIS Gift Card Entry", {"sales_invoice": name, "entry_type": "Redeem"}, ["gift_card", "balance_after"], as_dict=True)
     wa = frappe.db.get_value("PARIS WhatsApp Message", {"sales_invoice": name}, "name")
     return {"status": status, "invoice": inv.name, "docstatus": inv.docstatus, "customer": inv.customer,
@@ -514,7 +538,18 @@ def _response(name, status):
             "grand_total": flt(inv.rounded_total or inv.grand_total), "paid_amount": flt(inv.paid_amount),
             "change_amount": flt(inv.change_amount), "outstanding_amount": flt(inv.outstanding_amount),
             "loyalty_points_redeemed": cint(inv.loyalty_points), "gift_card_balance": flt(gc.balance_after) if gc else None,
-            "whatsapp_message": wa}
+            "whatsapp_message": wa,
+            # the «fast» invoice's customer copy is printed from the SAVED invoice (design 24 Dec 2026): each row's list price, its own discount per
+            # piece, its share of the invoice discount and its salesperson; every way paid; the total before the whole-pound rounding
+            "net_grand_total": flt(inv.grand_total), "rounding_adjustment": flt(inv.rounding_adjustment), "customer_address": inv.paris_customer_address,
+            "items": [{"item_code": i.item_code, "qty": flt(i.qty), "price_list_rate": flt(i.price_list_rate), "rate": flt(i.rate), "amount": flt(i.amount),
+                       "line_discount": flt(i.paris_line_discount), "invoice_share": flt(i.paris_invoice_discount_share), "sales_person": i.paris_sales_person}
+                      for i in frappe.get_all("Sales Invoice Item", filters={"parent": inv.name, "parenttype": SI},
+                                              fields=["item_code", "qty", "price_list_rate", "rate", "amount", "paris_line_discount",
+                                                      "paris_invoice_discount_share", "paris_sales_person"], order_by="idx asc")],
+            "payments": [{"mode_of_payment": p.mode_of_payment, "amount": flt(p.amount)}
+                         for p in frappe.get_all("Sales Invoice Payment", filters={"parent": inv.name, "parenttype": SI},
+                                                 fields=["mode_of_payment", "amount"], order_by="idx asc") if flt(p.amount)]}
 
 
 def _locked_points(customer, program, company):
@@ -733,6 +768,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=
         "payments": [{"mode_of_payment": p["mode_of_payment"], "amount": p["amount"], "account": _payment_account(p["mode_of_payment"], profile.company)}
                      for p in payments],
         UUID_FIELD: uuid, "paris_customer_name": name or None, "paris_customer_phone": phone or None,
+        "paris_customer_address": _address(data),
         "paris_invoice_note": cstr(data.get("note")).strip() or None,
         "paris_offline_created_at": when if offline else None,
     })
@@ -1741,6 +1777,7 @@ def _review_draft(entry, profile):
                          for p in entry.get("payments") or [] if p.get("mode_of_payment") in types and p.get("mode_of_payment") != GIFT_CARD_MODE],
             UUID_FIELD: cstr(entry.get("client_uuid")).strip(), "paris_customer_name": cstr(entry.get("customer_name")).strip() or None,
             "paris_customer_phone": cstr(entry.get("customer_phone")).strip()[:40] or None,
+            "paris_customer_address": _address(entry),
             "paris_invoice_note": cstr(entry.get("note")).strip() or None, "paris_offline_created_at": when})
         doc.insert()
         return doc.name
