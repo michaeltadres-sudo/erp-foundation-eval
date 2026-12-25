@@ -28,7 +28,8 @@
 	function safeHome(h) {
 		return safe(h) ? h : "/desk";
 	}
-	// the desk's own history, in screens (review L5): a route recorded twice (a re-route, a page setting its own address) is one screen, and
+	// the desk's own history, in screens (review L5; re-review N2: the stamps below decide «رجوع» now, this count is no longer asked): a
+	// route recorded twice (a re-route, a page setting its own address) is one screen, and
 	// the desk's start (/desk, Workspaces: a simple screen's /desk is his home) is no screen to go back to
 	function deskDepth(routes) {
 		if (!Array.isArray(routes)) return 0;
@@ -54,7 +55,72 @@
 		if (p && !NO_BACK.test(p) && p !== c.here) return "back";
 		return home;
 	}
-	var core = { backTarget: backTarget, safe: safe, safeHome: safeHome, sameSitePath: sameSitePath, deskDepth: deskDepth, signOutWay: signOutWay };
+	// re-review N2 of fb17d26: the desk's own history, entry by entry. Each desk entry of this tab carries a stamp in history.state: pn, how
+	// many entries just behind it, in a row, are pages of this site this tab showed (its own desk entries, and the page of this site a desk
+	// document was opened from). Frappe's own pushState / replaceState keep it (a replace keeps the entry's stamp, a push counts one more), so
+	// «رجوع» steps back only while the entry it lands on is one of them, never onto another site's page (the history.go(-2) hop could), and
+	// goes to the person's home when there is none. Nothing is kept on the phone: the stamp lives in the tab's own history.
+	function stampOf(st) {
+		return st && typeof st === "object" && typeof st.pn === "number" && st.pn >= 0 ? st : null;
+	}
+	// a state with this stamp (a copy); a state that is not an object (a string ...) cannot carry one and is left as it is (an unstamped entry)
+	function carry(s, stamp) {
+		if (!stamp) return s;
+		if (s === null || s === undefined) s = {};
+		else if (typeof s !== "object" || Array.isArray(s)) return s;
+		var o = {};
+		for (var k in s) if (Object.prototype.hasOwnProperty.call(s, k)) o[k] = s[k];
+		o.pn = stamp.pn;
+		return o;
+	}
+	// `steps` entries back from this one are all pages of this site this tab showed
+	function canStep(st, steps) {
+		var s = stampOf(st);
+		return !!s && s.pn >= steps;
+	}
+	// the first entry of a desk document: one page of this site behind it when it was opened from one (not the sign-in page, not itself)
+	function firstBack(referrer, origin, here) {
+		return backTarget({ referrer: referrer, origin: origin, here: here, home: "/", deskDepth: 0 }) === "back" ? 1 : 0;
+	}
+	// «رجوع» on the desk: back while the entry before is a page of this site this tab showed; else the person's home
+	function deskBackTarget(c) {
+		return canStep(c.state, 1) ? "back" : safeHome(c.home);
+	}
+	// the stamps on a history object (the desk's window.history; a stand-in in the unit test); first: the first entry's count (firstBack)
+	function installStamps(H, first) {
+		if (!H || H.__pnStamps || typeof H.pushState !== "function" || typeof H.replaceState !== "function") return null;
+		var push = H.pushState;
+		var rep = H.replaceState;
+		var stampedOnce = false;
+		function stamp() {
+			if (stampOf(H.state)) return H.state;
+			// the document's first entry: what it was opened from; a later entry that lost its stamp (a state that could not carry one): none
+			var n = stampedOnce ? 0 : first === 1 ? 1 : 0;
+			stampedOnce = true;
+			rep.call(H, carry(H.state, { pn: n }), "");
+			return H.state;
+		}
+		H.pushState = function (s, t, u) {
+			var from = stampOf(stamp());
+			return push.call(H, carry(s, { pn: from ? Math.min(from.pn + 1, 1000) : 0 }), t, u);
+		};
+		H.replaceState = function (s, t, u) {
+			var keep = stampOf(H.state);
+			return rep.call(H, carry(s, keep ? { pn: keep.pn } : null), t, u);
+		};
+		H.__pnStamps = true;
+		return { stamp: stamp };
+	}
+	// re-review N5: the sales still waiting on this device (the cashier screen's queue, status "pending")
+	function unsentCount(q) {
+		return Array.isArray(q)
+			? q.filter(function (e) {
+					return !!e && e.status === "pending";
+			  }).length
+			: 0;
+	}
+	var core = { backTarget: backTarget, safe: safe, safeHome: safeHome, sameSitePath: sameSitePath, deskDepth: deskDepth, signOutWay: signOutWay,
+		carry: carry, canStep: canStep, firstBack: firstBack, deskBackTarget: deskBackTarget, installStamps: installStamps, unsentCount: unsentCount };
 	// the unit test (node) only: a page that defines a global `module` must not end the script (review L1, as paris_role_screens.js)
 	if (typeof window === "undefined" && typeof module === "object" && module && module.exports) {
 		module.exports = core;          // the unit test (node)
@@ -103,13 +169,16 @@
 		// review M2: on a phone Frappe's own tab bar (Search, Notifications, Profile) sits at the bottom below 768px while body has .has-mobile-nav;
 		// the dock goes just above it for every person whose desk keeps those tabs (a simple screen's are off or swept: the dock covers that row)
 		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{bottom:var(--desk-mobile-nav-height,57px)}}" +
+		// re-review N3: that height already holds the iPhone's home-indicator inset (mobile_nav.scss): no second inset under the dock's buttons
+		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{padding-bottom:0}}" +
 		"body.pn-www{padding-top:48px !important}" +
 		"body.pn-www>header{top:48px !important}" +
 		"body.pn-has-dock{padding-bottom:calc(var(--pn-dock,64px) + 4px) !important}" +
 		"body.pn-has-dock #pp-root{bottom:var(--pn-dock,64px)}" +
 		"body.pn-has-dock .pp-msg{bottom:calc(var(--pn-dock,64px) + 8px)}" +
-		// the cashier screen: its dialogs (fixed, inside #pp-root, z 1029) cover the bar, never the other way round
-		"body.pn-pos #paris-nav .pn-dock{z-index:1000}" +
+		// the cashier screen: its dialogs (fixed, inside #pp-root, z 1029) cover the bar, never the other way round; re-review N1: the dock is
+		// still above Frappe's own phone tab bar (frappe-mobile-nav, z 1010, Frappe 16.60.2 mobile_nav.scss), which hid «رجوع» and «خروج» here
+		"body.pn-pos #paris-nav .pn-dock{z-index:1020}" +
 		"@media (min-width:900px){#paris-nav.pn-desk .pn-dock{left:16px;right:auto;bottom:16px;border:1px solid #E4DED3;border-radius:14px;overflow:hidden}" +
 		"#paris-nav.pn-desk .pn-bar{display:none !important}#paris-nav.pn-desk .pn-tab.pn-home{display:flex !important}" +
 		"#paris-nav.pn-desk .pn-tab{min-height:48px;flex:0 0 76px}" +
@@ -149,9 +218,13 @@
 		location.assign(safeHome(state.home));
 	}
 	var left = false;
+	// re-review N2: the desk decides by its entries' stamps (deskBackTarget), never by Frappe's count of screens (frappe.route_history),
+	// which also counts the screens of a tab that came from another site; deskDepth (review L5) is no longer asked here
 	function goBack() {
-		var depth = DESK && window.frappe ? deskDepth(frappe.route_history) : 0;
-		var t = backTarget({ referrer: document.referrer, origin: location.origin, here: here(), home: state.home, deskDepth: depth });
+		var c = { referrer: document.referrer, origin: location.origin, here: here(), home: state.home, deskDepth: 0 };
+		var t = DESK
+			? deskBackTarget({ state: stamps ? history.state : null, home: c.home })
+			: backTarget(c);
 		if (t !== "back") {
 			location.assign(t);
 			return;
@@ -173,9 +246,11 @@
 					goHome();                                                         // nothing to go back to in this tab
 				} else if (DESK && location.pathname === screen && tries < 2) {
 					// still this screen: the desk had recorded it twice (one step more), or the screen before it sends the desk back here
-					// (it re-routes on opening: step over it, two entries back)
+					// (it re-routes on opening: step over it, two entries back); only onto stamped desk entries of this tab (N2), else home
 					tries++;
-					step(landed !== null && landed !== screen ? -2 : -1);
+					var k = landed !== null && landed !== screen ? 2 : 1;
+					if (stamps && canStep(history.state, k)) step(-k);
+					else goHome();
 				}
 			}, 900);
 		})(-1);
@@ -190,7 +265,29 @@
 		return /^[A-Za-z0-9_-]+$/.test(t) ? t : "";
 	}
 	// «خروج» (review M3): Frappe's own sign-out, nothing else; the desk's asks first, the phone pages ask the same here
+	// re-review N5: on the cashier screen, the sales still waiting on this device are counted first and the person is asked (never stopped)
 	function signOut() {
+		var pos = window.parisPOS;
+		if (!pos || typeof pos.queueAll !== "function") return signOutNow();
+		var asked = false;
+		var ask = function (q) {
+			if (asked) return;
+			asked = true;
+			var n = unsentCount(q);
+			if (n > 0 && !window.confirm("فيه " + n + " فاتورة على الجهاز ده لسه ما اتبعتتش للسيرفر. الأحسن تستنى لما تتبعت قبل ما تخرج. تخرج برضه؟")) return;
+			signOutNow();
+		};
+		var fallback = function () {
+			ask(pos.state && pos.state.queue);
+		};
+		setTimeout(fallback, 1500);          // the device's queue did not answer: what the screen holds
+		Promise.resolve()
+			.then(function () {
+				return pos.queueAll();
+			})
+			.then(ask, fallback);
+	}
+	function signOutNow() {
 		var app = !!(window.frappe && frappe.app && typeof frappe.app.logout === "function");
 		if (signOutWay({ desk: DESK, app: app }) === "desk") {
 			frappe.app.logout();
@@ -212,6 +309,15 @@
 	}
 
 	var root, top, dock, bar;
+	var stamps = DESK ? installStamps(window.history, firstBack(document.referrer || "", location.origin, here())) : null;
+	function stampHere() {
+		if (!stamps) return;
+		try {
+			stamps.stamp();
+		} catch (e) {
+			/* an entry that cannot be stamped: «رجوع» goes home from it */
+		}
+	}
 
 	function css() {
 		var s = document.createElement("style");
@@ -338,10 +444,15 @@
 	function start() {
 		if (document.getElementById("paris-nav") || !document.body) return;
 		if (DESK) state.home = deskHome();
+		stampHere();
 		css();
 		build();
 		load();
-		if (DESK && window.frappe && frappe.router && frappe.router.on) frappe.router.on("change", draw);
+		if (DESK && window.frappe && frappe.router && frappe.router.on)
+			frappe.router.on("change", function () {
+				stampHere();
+				draw();
+			});
 		window.addEventListener("pageshow", function () {
 			left = false;
 			draw();

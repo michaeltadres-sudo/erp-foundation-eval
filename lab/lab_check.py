@@ -195,13 +195,40 @@ def scope():
     check("owner_report_stock_projected_qty_has_rows", code == 200 and len(rows) > 100, ">100 rows", (code, len(rows), json.dumps(rep)[:200] if code != 200 else ""))
 
 
+_TZ = []
+
+
+def _site_tz():
+    """The site's own time zone (System Settings.time_zone; erpnext_setup.sh sets Africa/Cairo), read once from the console (re-review N5 of
+    fb17d26: no zone written in here). Africa/Cairo only when the setting cannot be read or is not a zone; the line printed says which."""
+    import zoneinfo
+    if _TZ:
+        return _TZ[0]
+    tz, how = "", "read"
+    try:
+        c = ("docker compose -f frappe_docker/pwd.yml exec -T backend bench --site frontend execute frappe.db.get_single_value --args "
+             + repr(json.dumps(["System Settings", "time_zone"])))
+        lines = [ln.strip() for ln in subprocess.run(c, shell=True, capture_output=True, text=True, timeout=300).stdout.splitlines() if ln.strip()]
+        tz = lines[-1] if lines else ""
+        try:
+            tz = json.loads(tz)
+        except ValueError:
+            pass
+        zoneinfo.ZoneInfo(tz if isinstance(tz, str) and tz else "-")
+    except Exception:  # noqa: BLE001  (not read or not a zone)
+        tz, how = "Africa/Cairo", "fallback"
+    print(f"INFO owner_lab site_time_zone={tz} ({how})", flush=True)
+    _TZ.append(tz)
+    return tz
+
+
 def live_sale():
     s = login("cashier_br1")
     import datetime
     import zoneinfo
-    # the site's own day (erpnext_setup.sh: Africa/Cairo), not the runner's UTC clock: between 22:00 and 24:00 UTC the shift was dated the
+    # the site's own day (System Settings.time_zone), not the runner's UTC clock: between 22:00 and 24:00 UTC the shift was dated the
     # day before the site's today and the sale was refused [NO_OPEN_SHIFT] "opened on another day" (owner-lab run 51682641516)
-    now = datetime.datetime.now(zoneinfo.ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.datetime.now(zoneinfo.ZoneInfo(_site_tz())).strftime("%Y-%m-%d %H:%M:%S")
     r = s.post(f"{URL}/api/resource/POS Opening Entry", json={"doctype": "POS Opening Entry", "period_start_date": now, "posting_date": now[:10],
                                                            "company": "TEST PARIS GROUP", "pos_profile": P["BR1"], "user": USERS["cashier_br1"]["user"], "docstatus": 1,
                                                            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500},
@@ -608,7 +635,7 @@ MENU_EXPECT = {
                     "pages": ["/desk/paris-pos"]},
     "cashier_br1": {"bar": False, "not_shown": ["/paris-menu", "/ask", "/paris-cashflow", "/desk/paris-approvals", "/desk/paris-daily-report",
                                                 "/desk/paris-cash-handover", "/desk/query-report/General%20Ledger"],
-                    "pages": ["/desk/paris-pos"]},
+                    "pages": ["/desk/paris-pos"], "pos_dock": True},
     "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-month-close"], "limit": 60},
     "stock": {"not_shown": ["/desk/paris-pos", "/desk/sales-invoice", "/paris-cashflow", "/desk/paris-cash-handover"], "limit": 60, "profile": True},
 }
@@ -666,14 +693,15 @@ def pages_browser_check(owner_pw):
         deep = not os.path.exists(MENU_DEEP_MARK)
         open(MENU_DEEP_MARK, "w").close()
         people = {"owner_ar": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"],
-                               "deep": deep}}
+                               "deep": deep, "tz": _site_tz()}}
         for k, v in roles.items():
-            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home", **MENU_EXPECT.get(k, {}), "deep": deep}
+            people[k + "_ar"] = {"user": v["user"], "password": v["password"], "home": "/desk/paris-home", **MENU_EXPECT.get(k, {}), "deep": deep,
+                                 "tz": _site_tz()}
         _run_pages(people)
     finally:
         _set_language(everyone, "en")
     _run_pages({"owner_en": {"user": USERS["owner"]["user"], "password": owner_pw, "home": "/paris-home", "pages": OWNER_PAGES, **MENU_EXPECT["owner"],
-                             "deep": False}})
+                             "deep": False, "tz": _site_tz()}})
 
 
 UPD_AR = """

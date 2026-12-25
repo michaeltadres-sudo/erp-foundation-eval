@@ -118,13 +118,16 @@ def with_nav(html):
 def _signout_token():
     """Review M3 (24 Dec): «خروج» on a phone page posts Frappe's own /api/method/logout, which asks for this session's CSRF token (Frappe's
     own desk and web pages carry it the same way). Only for a person signed in; letters, digits, - and _ only. Every phone page is sent
-    no-store (never cached), and a page without it still signs out when the session has no token yet."""
+    no-store (never cached), and a page without it still signs out when the session has no token yet.
+    Re-review N4 of fb17d26: the token is READ from the session (frappe.local.session.data.csrf_token), never made: frappe.sessions' token getter creates
+    and saves one for a session that had none (a write on every phone page). With none, Frappe's logout does not ask for one."""
     try:
         if not frappe.session.user or frappe.session.user == "Guest":
             return ""
-        from frappe.sessions import get_csrf_token
-
-        token = "".join(c for c in str(get_csrf_token() or "") if c.isalnum() or c in "-_")
+        sess = getattr(frappe.local, "session", None)
+        data = (sess.get("data") if isinstance(sess, dict) else getattr(sess, "data", None)) or {}
+        raw = data.get("csrf_token") if isinstance(data, dict) else getattr(data, "csrf_token", None)
+        token = "".join(c for c in str(raw or "") if c.isalnum() or c in "-_")
     except Exception:  # noqa: BLE001
         return ""
     return f'<span id="pn-csrf" hidden data-t="{token}"></span>' if token else ""

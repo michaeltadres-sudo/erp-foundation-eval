@@ -10,6 +10,8 @@ Review of 862faf9 (MENU_STAFF_24dec.md): «رجوع» must land on the screen op
 there is none (L5); "profile": true asserts that Frappe's own Profile tab (/desk/profile, where the desk's sign-out is on a phone) is reachable
 from a visible, uncovered element on the desk (M2); every person last presses «خروج», which must be visible and end the session (M3). "bar": true / false / absent (not asserted) per person. "deep": false skips the menu's doors and the «رجوع» presses (the presence of
 the bar and «رجوع» is still checked on every screen): the lab runs the deep pass once per job, the scope runs after it repeat the short one.
+Re-review of fb17d26 (N1): a «رجوع» covered by anything but a dialog of the screen is a FAIL (a dialog prints its own CHECK line), and
+"pos_dock": true checks «رجوع» and «خروج» free on the cashier screen once his shift is open; "tz" runs the browser in the site's time zone.
 Usage (Owner Lab): python3 tests/paris/pages_phone_e2e.py BASE_URL USERS_JSON   (USERS_JSON: {"key": {"user", "password", "pages"}} on stdin
 instead when the path is "-"; passwords are never printed). Prints "CHECK paris_pages_phone <name>=PASS|FAIL ..." lines."""
 import json
@@ -138,9 +140,26 @@ def nav_problems(page, who):
     return "; ".join(why)
 
 
-COVERED = """() => { const b = document.querySelector('#paris-nav [data-pn="back"]'); if (!b) return false;
+# re-review N1 of fb17d26: what covers «رجوع» (the element at its centre), by kind: a dialog of the screen (Frappe's .modal and its backdrop, the
+# cashier screen's .pp-modal) excuses the press; Frappe's own phone tab bar (frappe-mobile-nav) or anything else is a FAIL (it hid «رجوع» and
+# «خروج» on the cashier screen while this check skipped the press silently)
+COVERED = """() => { const b = document.querySelector('#paris-nav [data-pn="back"]'); if (!b) return {covered: false};
   const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-  return !!(e && !e.closest('#paris-nav')); }"""
+  if (e && e.closest('#paris-nav')) return {covered: false};
+  const what = e ? (e.tagName + '.' + String(e.className || '')).slice(0, 80) : '';
+  const by = !e ? 'nothing' : e.closest('frappe-mobile-nav') ? 'frappe-mobile-nav'
+    : e.closest('.modal, .modal-backdrop, .pp-modal') ? 'dialog' : 'other';
+  return {covered: true, by: by, what: what, y: r.y}; }"""
+
+
+def cover_verdict(c):
+    """None (nothing covers «رجوع»), "dialog" (a dialog of the screen is open over it: noted, not pressed through) or "fail"."""
+    if not isinstance(c, dict) or not c.get("covered"):
+        return None
+    return "dialog" if c.get("by") == "dialog" else "fail"
+
+
+WHO = {"key": ""}                      # the person being checked (for the CHECK lines back_problems prints itself)
 
 
 NO_BACK = re.compile(r"^/(login|api/|update-password|logout)")
@@ -182,11 +201,16 @@ def back_problems(page, errors, failed=(), prev=None):
     before = page.url
     expected = back_expected(page, before, prev)
     try:
-        if page.evaluate(COVERED):
-            print(f"INFO {SYS} {before.replace(BASE, '')[:80]}: a dialog of the screen is open over the bar; «رجوع» not pressed", flush=True)
-            return ""
-    except Exception:  # noqa: BLE001
-        pass
+        cov = page.evaluate(COVERED)
+    except Exception as e:  # noqa: BLE001
+        cov = {"covered": True, "by": "unknown", "what": f"the check could not run: {type(e).__name__}"}
+    v = cover_verdict(cov)
+    if v == "fail":
+        return f"«رجوع» is covered by {cov.get('by')} ({cov.get('what')}) and cannot be pressed"
+    if v == "dialog":
+        nm = _path(before).strip("/").replace("/", "_").replace("?", "_").replace("=", "_")[:60]
+        out(f"{WHO['key']}_back_covered_by_a_dialog_{nm}", True, f"a dialog of the screen is open over «رجوع» ({cov.get('what')}); not pressed")
+        return ""
     try:
         page.evaluate("() => { window.__pn_mark = 1; }")
         errors.clear()
@@ -312,6 +336,64 @@ def signout_problems(page, ctx, home):
     return f"still signed in after «خروج»: {who}"
 
 
+POS_DOCK = """() => { const r = {}; for (const k of ['back', 'out']) {
+    const b = document.querySelector('#paris-nav [data-pn="' + k + '"]'); if (!b) { r[k] = {found: false}; continue; }
+    const q = b.getBoundingClientRect(); const s = getComputedStyle(b);
+    const shown = q.width > 0 && q.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && q.x >= -1 && q.y >= -1
+      && q.x + q.width <= innerWidth + 1 && q.y + q.height <= innerHeight + 1;
+    const hit = shown ? document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2) : null;
+    r[k] = {found: true, shown: shown, free: !!(hit && b.contains(hit)), text: b.textContent.trim(),
+            by: hit && !b.contains(hit) ? (hit.closest('frappe-mobile-nav') ? 'frappe-mobile-nav' : (hit.tagName + '.' + String(hit.className || '')).slice(0, 60)) : null}; }
+  return r; }"""
+
+
+def pos_dock_problems(page, errors):
+    """Re-review N1: on the cashier screen (/desk/paris-pos), once the cashier's shift is open (opened from the screen itself when it asks, as
+    a cashier does at the start of his day), «رجوع» and «خروج» of the PARIS dock are visible, the element at their centre is theirs (not
+    Frappe's own phone tab bar) and Playwright's own actionability check of a press passes. Nothing is pressed for real here."""
+    why = visit(page, "/desk/paris-pos", errors)
+    if why:
+        return f"the cashier screen did not open clean: {why}"
+    t0 = time.time()
+    while time.time() - t0 < 40 and not page.evaluate("() => !!document.querySelector('#pp-root[data-ready=\"1\"]')"):
+        page.wait_for_timeout(500)
+    if not page.evaluate("() => !!document.querySelector('#pp-root[data-ready=\"1\"]')"):
+        return "the cashier screen did not get ready"
+    dlg = page.locator("#pp-shift-open")
+    if dlg.count() and dlg.first.is_visible():
+        btn = page.locator("#pp-shift-open #pp-open-btn")
+        if not btn.count() or btn.first.is_disabled():
+            return "the shift dialog does not let him open a shift: " + dlg.first.inner_text()[:200].replace("\n", " ")
+        page.fill("#pp-open-cash", "0")
+        btn.first.click(timeout=10000)
+        t0 = time.time()
+        while time.time() - t0 < 30 and dlg.count() and dlg.first.is_visible():
+            page.wait_for_timeout(500)
+        if dlg.count() and dlg.first.is_visible():
+            return "his shift did not open from the screen: " + dlg.first.inner_text()[:200].replace("\n", " ")
+    shift = page.evaluate("() => { const e = document.getElementById('pp-shift-name'); return e ? (e.dataset.shift || '') : ''; }")
+    if not shift:
+        return "no open shift on the cashier screen"
+    st = {}
+    t0 = time.time()
+    while time.time() - t0 < 10:
+        st = page.evaluate(POS_DOCK)
+        if all((st.get(k) or {}).get("free") for k in ("back", "out")):
+            break
+        page.wait_for_timeout(500)
+    why = []
+    for k, word in (("back", "رجوع"), ("out", "خروج")):
+        x = st.get(k) or {}
+        if not (x.get("shown") and x.get("free") and word in x.get("text", "")):
+            why.append(f"«{word}» not free on the cashier screen: {x}")
+            continue
+        try:
+            page.locator(f'#paris-nav [data-pn="{k}"]').first.click(trial=True, timeout=5000)
+        except Exception as e:  # noqa: BLE001
+            why.append(f"«{word}» cannot be pressed on the cashier screen: {type(e).__name__}")
+    return "; ".join(why)
+
+
 def has_menu(path):
     """The screens that carry the bar: the desk and the program's own phone pages (not another app's website page)."""
     p = path.split("?")[0]
@@ -339,7 +421,10 @@ def main():
     with sync_playwright() as p:
         br = p.chromium.launch()
         for key, who in PEOPLE.items():
-            ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="ar-EG")
+            WHO["key"] = key
+            # the site's own time zone (lab_check passes it): the cashier screen's "today" is then the shift's day, as on a phone in the shop
+            ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="ar-EG",
+                                 **({"timezone_id": who["tz"]} if who.get("tz") else {}))
             r = ctx.request.post(BASE + "/api/method/login", form={"usr": who["user"], "pwd": who["password"]})
             out(f"{key}_signs_in", r.ok, str(r.status))
             if not r.ok:
@@ -400,6 +485,9 @@ def main():
                     bw = back_problems(page, errors, failed, prev)
                     out(f"{key}_back_{name}", not bw, bw or f"«رجوع» to {page.url.replace(BASE, '')[:60]}")
             out(f"{key}_screens_checked", len(seen) >= 1, f"{len(seen)} screens: {' '.join(sorted(seen))[:400]}")
+            if who.get("pos_dock"):         # re-review N1: «رجوع» and «خروج» free on the cashier screen with his shift open
+                pd = pos_dock_problems(page, errors)
+                out(f"{key}_pos_dock_back_and_out_free", not pd, pd or "«رجوع» and «خروج» visible, uncovered and pressable on /desk/paris-pos, shift open")
             if who.get("profile"):
                 if not first_desk:
                     out(f"{key}_desk_profile_reachable", False, "no desk screen was opened to check it")
