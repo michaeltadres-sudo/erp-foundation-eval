@@ -465,11 +465,23 @@
 		m.className = "pp-modal open " + ((opts && opts.cls) || "");
 		m.innerHTML = `<div class="pp-dialog"><div class="pp-dlg-head"><h3>${esc(title)}</h3>${
 			opts && opts.noClose ? "" : `<button class="pp-x" data-close="${id}" title="إغلاق">×</button>`
-		}</div><div class="pp-dlg-body">${html}</div></div>`;
+		}</div><div class="pp-dlg-body">${html}${
+			// review of ed29522 (F1): a dialog that cannot be closed keeps a way home, so nobody is kept on this screen (the phone hides «رجوع» under it)
+			opts && opts.leave ? `<div class="pp-actions"><a class="pp-btn pp-big pp-leave" href="/desk">الرئيسية</a></div>` : ""
+		}</div></div>`;
 		S.root.appendChild(m);
 		m.addEventListener("click", (e) => {
 			if (e.target.dataset && e.target.dataset.close === id) closeModal(id);
 		});
+		const leave = m.querySelector(".pp-leave");
+		if (leave)
+			leave.addEventListener("click", (e) => {
+				// the person's own home (paris_nav.js), /desk when that is not loaded (as «خروج» on the screen)
+				if (window.parisNav && window.parisNav.home) {
+					e.preventDefault();
+					window.parisNav.home();
+				}
+			});
 		return m;
 	}
 	function closeModal(id) {
@@ -627,7 +639,7 @@
 				"pp-profile",
 				"اختر نقطة البيع",
 				names.map((n) => `<button class="pp-btn pp-big pp-profile-choice" data-profile="${esc(n)}">${esc(n)}</button>`).join(""),
-				{ noClose: true }
+				{ noClose: true, leave: true }
 			);
 			m.querySelectorAll(".pp-profile-choice").forEach((b) =>
 				b.addEventListener("click", () => {
@@ -2256,7 +2268,7 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 <label>النقدية في الدرج عند البداية <input id="pp-open-cash" inputmode="decimal" value="0"></label>
 <div id="pp-open-error" class="pp-err pp-hidden"></div>
 <div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-open-btn" ${other ? "disabled" : ""}>فتح الوردية</button></div>`,
-			{ noClose: true }
+			{ noClose: true, leave: true }
 		);
 		m.querySelector("#pp-open-btn").addEventListener("click", async () => {
 			if (!S.online) return boxError("pp-open-error", { code: "OFFLINE_ONLY_ONLINE" });
