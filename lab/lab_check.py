@@ -245,6 +245,35 @@ def live_sale():
     inv = ((res or {}).get("message") or {}).get("invoice") if code == 200 else None
     check("cashier_br1_sells_through_the_cashier_api", code == 200 and inv, "an invoice", (code, inv or json.dumps(res)[:300]))
     print(f"LAB_LIVE_SALE {inv}", flush=True)
+    # the «fast» sales invoice (design 24 Dec 2026): the lab's fake ways (TEST Wallet, TEST InstaPay) on the branch, three ways at once, a card
+    # above the total stopped, the optional address kept, and the legal line's clearly invented TEST values in the cached bootstrap
+    b = (boot or {}).get("message") or {}
+    modes = {m.get("mode_of_payment") for m in b.get("payment_modes") or []}
+    check("lab_branch_has_the_fake_wallet_and_instapay", {"TEST Wallet", "TEST InstaPay"} <= modes, "TEST Wallet and TEST InstaPay", sorted(modes))
+    lg = b.get("legal") or {}
+    check("lab_legal_line_values_are_invented_test_values",
+          all(str(lg.get(k) or "").startswith(("TEST", "000-")) for k in ("tax_number", "commercial_register", "address", "phone")),
+          "every value TEST (or a 000- phone)", lg)
+    two = next((i for i in items if i.get("item_code") != code_ and (i.get("stock") or 0) > 0), None)
+    if two and price:
+        p2 = two.get("price") or 0
+        total = price + p2
+        three = {"client_uuid": str(uuid.uuid4()), "pos_profile": P["BR1"], "customer_address": "TEST عنوان تجريبي للعميل",
+                 "items": [{"item_code": code_, "qty": 1, "discount_percentage": 0}, {"item_code": two["item_code"], "qty": 1, "discount_percentage": 0}],
+                 "payments": [{"mode_of_payment": "Cash", "amount": total - 100}, {"mode_of_payment": "TEST Card", "amount": 60},
+                              {"mode_of_payment": "TEST Wallet", "amount": 40}]}
+        code3, res3 = call(s, "paris_erp.api.pos.submit_invoice", payload=json.dumps(three))
+        m3 = (res3 or {}).get("message") or {}
+        pays = {p["mode_of_payment"]: p["amount"] for p in m3.get("payments") or []}
+        check("lab_three_ways_at_once", code3 == 200 and m3.get("outstanding_amount") == 0 and pays == {"Cash": total - 100, "TEST Card": 60, "TEST Wallet": 40},
+              "created, nothing left, the three ways", (code3, json.dumps(res3)[:300]))
+        check("lab_address_kept_on_the_sale", m3.get("customer_address") == "TEST عنوان تجريبي للعميل", "the address", m3.get("customer_address"))
+        over = {"client_uuid": str(uuid.uuid4()), "pos_profile": P["BR1"], "items": [{"item_code": two["item_code"], "qty": 1, "discount_percentage": 0}],
+                "payments": [{"mode_of_payment": "TEST Wallet", "amount": p2 + 50}]}
+        codeo, reso = call(s, "paris_erp.api.pos.submit_invoice", payload=json.dumps(over))
+        check("lab_wallet_above_the_total_stops", codeo != 200 and "PAYMENT_TOO_HIGH" in json.dumps(reso), "PAYMENT_TOO_HIGH", (codeo, json.dumps(reso)[:200]))
+    else:
+        check("lab_three_ways_at_once", False, "two items in stock with a price", (bool(two), price))
     # a transfer between branches, made by the owner (chain-wide; the stock keeper role has no branch, see scope())
     o = login("owner")
     _c, bins = get_list(o, "Bin", ["item_code", "actual_qty"], {"warehouse": W["BR1"], "actual_qty": [">", 1]}, limit=1)
