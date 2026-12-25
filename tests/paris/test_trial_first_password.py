@@ -310,12 +310,17 @@ def _tool_world():
         (t / d).chmod(0o755)
     (t / "bin" / "docker").write_text(f'#!/bin/bash\necho "ARGV docker $*" >> {t}/docker.log\ncat > /dev/null\necho "OK lab.x@test.example"\n')
     (t / "bin" / "docker").chmod(0o755)
+    # review N2 (25 Dec): the copy was locked (lab_state/owner_locked, ubuntu's) two days before any opening these tests make
+    (t / "lab_state").mkdir()
+    (t / "lab_state" / "owner_locked").write_text("")
+    old = time.time() - 2 * 86400
+    os.utime(t / "lab_state" / "owner_locked", (old, old))
     return t
 
 
 def _tool(t, name, sudo_user, pw=PW, turn_uid=None):
     env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], FP_DIR=str(t / "fp"), FP_TURN_DIR=str(t / "fp-turn"), FP_USED_DIR=str(t / "fp-used"),
-               FP_TURN_UID=str(os.getuid() if turn_uid is None else turn_uid))
+               FP_TURN_UID=str(os.getuid() if turn_uid is None else turn_uid), FP_LOCKED_MARK=str(t / "lab_state" / "owner_locked"))
     if sudo_user:
         env["SUDO_USER"] = sudo_user
     else:
@@ -622,3 +627,156 @@ def test_l6_the_owner_success_page_still_says_it_is_closed_for_good(w):
     text = w.req("GET", a)[1]
     code, text, _c, _r = w.req("POST", a, {"csrf": w.csrf(text), "p1": PW, "p2": PW})
     assert code == 200 and "مش هتفتح تاني" in text
+
+
+# ---------------------------------------------------------------- review of the trial first-password page (25 Dec), N1: the opening is claimed BEFORE the
+# program is reached. A run killed after the program saved but before the used mark was written must not leave the opening usable a second time. The
+# claim is taken back only when the run ends cleanly with a FAILED line from the program, or "the program is not running".
+import signal  # noqa: E402
+
+
+def _docker(t, body):
+    (t / "bin" / "docker").write_text(f'#!/bin/bash\necho "ARGV docker $*" >> {t}/docker.log\n' + body)
+    (t / "bin" / "docker").chmod(0o755)
+
+
+RUN_STEP = 'if [[ "$*" == *env/bin/python* ]]; then cat > /dev/null; '
+OK_DOCKER = 'cat > /dev/null\necho "OK lab.x@test.example"\n'
+
+
+def _killed_mid_run(t, name):
+    _docker(t, RUN_STEP + 'echo "OK lab.x@test.example"; sleep 60; exit 0; fi\ncat > /dev/null\n')     # the program saved, then the tool is killed
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], FP_DIR=str(t / "fp"), FP_TURN_DIR=str(t / "fp-turn"), FP_USED_DIR=str(t / "fp-used"),
+               FP_TURN_UID=str(os.getuid()), FP_LOCKED_MARK=str(t / "lab_state" / "owner_locked"), SUDO_USER="paris-fp")
+    p = subprocess.Popen(["bash", str(ROOT / "deploy/trial" / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         env=env, start_new_session=True)
+    p.stdin.write((PW + "\n").encode())
+    p.stdin.close()
+    for _ in range(200):
+        if (t / "docker.log").exists() and "env/bin/python" in (t / "docker.log").read_text():
+            break
+        time.sleep(0.05)
+    else:
+        os.killpg(p.pid, signal.SIGKILL)
+        raise AssertionError("the tool never reached the program")
+    time.sleep(0.3)
+    os.killpg(p.pid, signal.SIGKILL)               # the whole run (the tool and its docker step) dies: no line after the program's answer
+    p.wait(timeout=10)
+    out = p.stdout.read().decode()
+    assert "DONE" not in out
+    _docker(t, OK_DOCKER)
+
+
+def test_n1_a_cashier_run_killed_after_the_program_saved_leaves_its_opening_used():
+    t = _tool_world()
+    tok = _open_page(t, "cashier")
+    _killed_mid_run(t, "set_cashier_password.sh")
+    assert (t / "fp-used" / f"cashier-{_oid(tok)}").exists()              # claimed before the program was reached
+    p = _tool(t, "set_cashier_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and "already used" in p.stdout and _ran(t) == 1, p.stdout
+
+
+def test_n1_an_owner_run_killed_after_the_program_saved_leaves_his_page_closed():
+    t = _tool_world()
+    tok = _open_page(t, "owner")
+    _killed_mid_run(t, "set_owner_password.sh")
+    assert (t / "fp-used" / f"owner-{_oid(tok)}").exists() and (t / "fp-used" / "owner").exists()
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and _ran(t) == 1, p.stdout
+    (t / "fp-used" / "owner").unlink()                                    # even without his done mark, this opening itself stays used
+    p = _tool(t, "set_owner_password.sh", "paris-fp")
+    assert p.returncode == 2 and "already used" in p.stdout and _ran(t) == 1, p.stdout
+
+
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n1_a_clean_failed_answer_from_the_program_gives_the_opening_back(name, who):
+    t = _tool_world()
+    tok = _open_page(t, who)
+    _docker(t, RUN_STEP + 'echo "FAILED: fake refusal"; exit 1; fi\ncat > /dev/null\n')
+    p = _tool(t, name, "paris-fp")
+    assert p.returncode == 1 and "FAILED" in p.stdout and _ran(t) == 1
+    assert list((t / "fp-used").glob(f"{who}*")) == []                     # nothing was changed: the same opening may be tried again
+    _docker(t, OK_DOCKER)
+    p = _tool(t, name, "paris-fp")
+    assert p.returncode == 0 and "DONE" in p.stdout and (t / "fp-used" / f"{who}-{_oid(tok)}").exists()
+    assert _tool(t, name, "paris-fp").returncode == 2                      # and then once only
+
+
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n1_the_program_not_running_gives_the_opening_back(name, who):
+    t = _tool_world()
+    _open_page(t, who)
+    _docker(t, 'cat > /dev/null\nexit 1\n')                                # docker compose exec fails: the program is not running
+    p = _tool(t, name, "paris-fp")
+    assert p.returncode == 1 and "the program is not running" in p.stdout
+    assert list((t / "fp-used").glob(f"{who}*")) == []
+    _docker(t, OK_DOCKER)
+    assert _tool(t, name, "paris-fp").returncode == 0
+
+
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n1_no_answer_from_the_program_keeps_the_opening_used(name, who):
+    t = _tool_world()
+    tok = _open_page(t, who)
+    _docker(t, RUN_STEP + 'exit 137; fi\ncat > /dev/null\n')               # the program died without a line: it may have saved
+    p = _tool(t, name, "paris-fp")
+    assert p.returncode == 1 and "no answer from the program" in p.stdout
+    assert (t / "fp-used" / f"{who}-{_oid(tok)}").exists()
+    _docker(t, OK_DOCKER)
+    assert _tool(t, name, "paris-fp").returncode == 2 and _ran(t) == 1
+
+
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n1_a_refused_password_before_the_program_does_not_use_the_opening(name, who):
+    t = _tool_world()
+    _open_page(t, who)
+    p = _tool(t, name, "paris-fp", pw="short")
+    assert p.returncode == 2 and "12 characters" in p.stdout and _ran(t) == 0
+    assert list((t / "fp-used").glob(f"{who}*")) == []
+    assert _tool(t, name, "paris-fp").returncode == 0
+
+
+def test_n1_the_claim_comes_before_the_program_and_its_lock_waits_one_minute_at_most():
+    g = GUARD.read_text()
+    assert "flock -w 60 6" in g and "flock -w 900" not in g
+    for name, who in (("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")):
+        s = (ROOT / "deploy/trial" / name).read_text()
+        assert s.index("IFS= read -r PW") < s.index(f"fp_claim {who}") < s.index('C="docker compose'), name
+        assert s.count("fp_release") == 2, name                           # the program not running, and its own FAILED line; nowhere else
+
+
+# ---------------------------------------------------------------- review (25 Dec), N2: a turn made before the copy was (re)locked is no turn. A --rebuild
+# makes a new copy and locks it again (lab_state/owner_locked is written anew); an unused owner page opened on the old copy must not set the new one.
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n2_a_turn_from_before_the_copy_was_locked_again_is_no_turn(name, who):
+    t = _tool_world()
+    _open_page(t, who, age=3600)                                           # opened an hour ago, on the old copy
+    lock = t / "lab_state" / "owner_locked"
+    os.utime(lock, None)                                                   # then a --rebuild locked the new copy just now
+    p = _tool(t, name, "paris-fp")
+    assert p.returncode == 2 and "REFUSED" in p.stdout and _ran(t) == 0
+    assert list((t / "fp-used").iterdir()) == []
+    before = time.time() - 30
+    os.utime(lock, (before, before))
+    _open_page(t, who)                                                     # root opens the page again on the new copy
+    assert _tool(t, name, "paris-fp").returncode == 0 and _ran(t) == 1
+
+
+@pytest.mark.parametrize("name,who", [("set_owner_password.sh", "owner"), ("set_cashier_password.sh", "cashier")])
+def test_n2_no_lock_mark_means_no_turn(name, who):
+    t = _tool_world()
+    _open_page(t, who)
+    (t / "lab_state" / "owner_locked").unlink()                            # a copy being built again, not locked yet
+    assert _tool(t, name, "paris-fp").returncode == 2 and _ran(t) == 0
+    (t / "lab_state" / "owner_locked").symlink_to(t / "fp" / "x")          # nor a link
+    (t / "fp" / "x").write_text("")
+    old = time.time() - 86400
+    os.utime(t / "fp" / "x", (old, old))
+    assert _tool(t, name, "paris-fp").returncode == 2 and _ran(t) == 0
+    assert _tool(t, name, None).returncode == 0                            # the server's own admin path is not limited by it
+
+
+def test_n2_the_guard_reads_the_fixed_lock_mark_on_the_server():
+    g = GUARD.read_text()
+    assert "/home/ubuntu/paris/lab_state/owner_locked" in g
+    assert g.index('"$(id -un)" != ubuntu') < g.index("FP_LOCKED_MARK")

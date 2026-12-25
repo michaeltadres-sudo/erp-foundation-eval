@@ -125,3 +125,55 @@ def test_the_check_script_itself_reports_the_mark(tmp_path):
     (tmp_path / "lab_state/update_incomplete").write_text("abc123\n")
     p = subprocess.run(["sh", str(s)], cwd=tmp_path, capture_output=True, text=True, timeout=10)
     assert p.returncode == 0 and "HALF-UPDATED" in p.stdout and "abc123" in p.stdout
+
+
+def test_n3_the_rollback_steps_remove_the_marker_and_the_self_heal_case_is_written_down():
+    """Review (25 Dec), N3: after a rollback by hand (backup + older commit) the marker would stay and every later stop would say HALF-UPDATED."""
+    rm = "rm /home/ubuntu/paris/lab_state/update_incomplete"
+    up = (ROOT / "deploy/trial/trial_up.sh").read_text()
+    half = up[up.index("half_msg() {"):up.index("on_exit()")]
+    assert "restore the backup" in half and rm in half and half.index("restore the backup") < half.index(rm)
+    readme = (ROOT / "deploy/trial/README.md").read_text()
+    head = readme[:readme.index("## What gets installed")]
+    assert "Roll back" in head and rm in head and head.index("Roll back") < head.index(rm)
+    m2 = readme[readme.index("- M2 HALF-UPDATED"):]
+    assert rm in m2[:1500]
+    assert "self-heal" in readme and "before the marker" in readme
+    setup = (ROOT / "deploy/trial/server_setup.sh").read_text()
+    chk = setup[setup.index("paris-trial-half-check <<'HALF'"):]
+    assert rm in chk[:chk.index("\nHALF\n")]
+
+
+def test_n3_a_stop_while_half_updated_names_the_marker_to_remove_after_a_rollback():
+    r, _ = _repo()
+    p = _up(r, PARIS_TEST_FAIL_APP="arabic_translations")
+    assert p.returncode == 1 and "HALF-UPDATED" in p.stdout and "rm /home/ubuntu/paris/lab_state/update_incomplete" in p.stdout, p.stdout
+
+
+def test_nit_the_top_up_comment_says_yesterday():
+    up = (ROOT / "deploy/trial/trial_up.sh").read_text()
+    line = next(ln for ln in up.splitlines() if "fake sales from the last fake day" in ln)
+    assert "up to yesterday" in line and "up to today" not in line
+
+
+def _reset_marks_block():
+    s = (ROOT / "lab/reset.sh").read_text()
+    start = s.index("  PT=${PARIS_TRIAL_STATE")
+    return s[start:s.index("\n  fi\n", start) + len("\n  fi\n")]
+
+
+def test_nit_a_lab_reset_says_the_pages_may_open_again_only_when_their_marks_went(tmp_path):
+    body = 'say() { echo "$*"; }\n' + _reset_marks_block()
+    sh = tmp_path / "marks.sh"
+    sh.write_text(body)
+    pt = tmp_path / "pt"
+    for d in ("fp", "fp-used"):
+        (pt / d).mkdir(parents=True)
+    for f in ("fp/password-set", "fp/cashier-password-set", "fp-used/owner"):
+        (pt / f).write_text("")
+    p = subprocess.run(["bash", str(sh)], env=dict(os.environ, PARIS_TRIAL_STATE=str(pt)), capture_output=True, text=True, timeout=10)
+    assert "may be opened again" in p.stdout and not (pt / "fp-used/owner").exists(), p.stdout
+    (pt / "fp-used/owner").mkdir()                     # a mark that cannot be removed (a folder in its place: also fails as root)
+    (pt / "fp-used/owner/x").write_text("")
+    p = subprocess.run(["bash", str(sh)], env=dict(os.environ, PARIS_TRIAL_STATE=str(pt)), capture_output=True, text=True, timeout=10)
+    assert "may be opened again" not in p.stdout and "could not" in p.stdout, p.stdout
