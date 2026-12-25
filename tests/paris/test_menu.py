@@ -492,7 +492,7 @@ def test_sign_out_is_on_every_screen_and_uses_frappes_own_sign_out():
     assert _nav('N.signOutWay({desk: false, app: false, token: "abc"})') == "post"
     m = (APP / "menu.py").read_text(encoding="utf-8")
     wn = m[m.index("def with_nav("):m.index("class NavScriptPage")]
-    assert "get_csrf_token" in wn and 'id="pn-csrf"' in wn        # the phone pages carry the session's token for the sign-out
+    assert "csrf_token" in wn and 'id="pn-csrf"' in wn            # the phone pages carry the session's token for the sign-out (read, N4)
     assert "pn-csrf" in js and "csrf-token" in js                # the page's own token first (ask-ai, stocktake), else the bar's
 
 
@@ -534,3 +534,234 @@ def test_the_phone_check_knows_the_dock_sits_on_frappes_tab_bar_and_a_screen_kee
     assert m.same_screen("/desk/paris-pos?x=1", "/desk/paris-pos")
     assert not m.same_screen("/desk/paris-erp/paris-cash-move", "/desk/paris-home")
     assert not m.same_screen("/desk/paris-pos", "/paris-pos") and not m.same_screen("/paris-home", "/desk/paris-home")
+
+
+# ------------------------------------------------------------------------------------------- re-review of fb17d26 (PASS WITH FIXES, N1..N5)
+def _z(js, sel):
+    m = re.search(re.escape(sel) + r"\{z-index:(\d+)\}", js)
+    return int(m.group(1)) if m else None
+
+
+def test_n1_the_dock_is_above_frappes_tab_bar_on_the_cashier_screen():
+    """N1 (Medium): on a phone, on /desk/paris-pos, Frappe 16.60.2 draws its own tab bar (frappe-mobile-nav.desk-mobile-nav, fixed at bottom 0,
+    z-index 1010, mobile_nav.scss) over the PARIS dock when the dock's z-index is under it (it was 1000), hiding «رجوع» and «خروج». The dock
+    must be above Frappe's bar (1010) and still under the cashier screen's own dialogs (#pp-root, 1029)."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    z = _z(js, "body.pn-pos #paris-nav .pn-dock")
+    assert z is not None and 1010 < z < 1029, z
+    css = (APP / "paris_erp/page/paris_pos/paris_pos.css").read_text(encoding="utf-8")
+    assert re.search(r"#pp-root\s*\{[^}]*z-index:\s*1029", css)                 # the cashier screen's dialogs stay over the dock
+    # on every other screen the dock (1040) was already over Frappe's bar (1010)
+    assert "#paris-nav .pn-dock{position:fixed;bottom:0;left:0;right:0;z-index:1040;" in js
+
+
+def test_n3_no_blank_band_under_the_dock_when_it_sits_above_frappes_bar():
+    """N3 (Low): when the dock sits above Frappe's tab bar (bottom: --desk-mobile-nav-height, which already holds the iPhone's home-indicator
+    inset), its own padding-bottom env(safe-area-inset-bottom) drew a blank band under its buttons; inside that phone rule it is 0."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{padding-bottom:0}}" in js
+
+
+def _e2e(monkeypatch, tmp_path):
+    import importlib.util
+    import sys
+    import types
+    sync = types.ModuleType("playwright.sync_api")
+    sync.sync_playwright = lambda: None
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", sync)
+    people = tmp_path / "people.json"
+    people.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["pages_phone_e2e.py", "https://lab.invalid", str(people)])
+    spec = importlib.util.spec_from_file_location("pages_phone_e2e_n1", ROOT / "tests/paris/pages_phone_e2e.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_n1_the_phone_check_fails_when_anything_but_a_dialog_covers_back(monkeypatch, tmp_path):
+    """N1 test side: the phone check skipped pressing «رجوع» whenever anything covered it, and lab_check forwards only CHECK lines, so a dock
+    hidden under Frappe's own tab bar passed silently. Now a cover by frappe-mobile-nav (or by anything that is not a dialog of the screen) is
+    a FAIL; a dialog (.modal / the cashier screen's .pp-modal) still excuses the press, with a CHECK line of its own."""
+    m = _e2e(monkeypatch, tmp_path)
+    assert m.cover_verdict(None) is None and m.cover_verdict({"covered": False}) is None
+    assert m.cover_verdict({"covered": True, "by": "frappe-mobile-nav", "what": "FRAPPE-MOBILE-NAV-ITEM."}) == "fail"
+    assert m.cover_verdict({"covered": True, "by": "other", "what": "DIV.x"}) == "fail"
+    assert m.cover_verdict({"covered": True, "by": "nothing"}) == "fail"
+    assert m.cover_verdict({"covered": True, "by": "dialog", "what": "DIV.pp-modal"}) == "dialog"
+    e2e = (ROOT / "tests/paris/pages_phone_e2e.py").read_text(encoding="utf-8")
+    cov = e2e[e2e.index("COVERED = "):e2e.index("NO_BACK = ")]
+    assert "frappe-mobile-nav" in cov and ".pp-modal" in cov and ".modal" in cov
+    bp = e2e[e2e.index("def back_problems("):e2e.index("REACHABLE = ")]
+    assert "cover_verdict(" in bp and "_back_covered_by_a_dialog" in bp and 'return ""' in bp
+    assert bp.index('"fail"') < bp.index("click(timeout=5000)")          # the FAIL is returned before any press
+
+
+def test_n1_the_phone_check_proves_back_and_out_free_on_the_cashier_screen_with_his_shift_open(monkeypatch, tmp_path):
+    """N1: for cashier_br1, once his shift is open (opened from the screen itself when it asks, as a cashier does), «رجوع» and «خروج» on
+    /desk/paris-pos are visible, the very element at their centre is theirs, and Playwright's own actionability check (trial press) passes.
+    The browser runs in the site's time zone (lab_check passes it), so the screen's "today" is the shift's day."""
+    m = _e2e(monkeypatch, tmp_path)
+    e2e = (ROOT / "tests/paris/pages_phone_e2e.py").read_text(encoding="utf-8")
+    pd = e2e[e2e.index("def pos_dock_problems("):e2e.index("def has_menu(")]
+    assert '"/desk/paris-pos"' in pd and "#pp-shift-open" in pd and "#pp-open-btn" in pd and "pp-shift-name" in pd
+    assert "trial=True" in pd and "elementFromPoint" in m.POS_DOCK and '"back"' in pd and '"out"' in pd
+    assert "_pos_dock_back_and_out_free" in e2e and 'who.get("pos_dock")' in e2e
+    assert 'timezone_id' in e2e and 'who.get("tz")' in e2e
+    lab = (ROOT / "lab/lab_check.py").read_text(encoding="utf-8")
+    exp = ast.literal_eval(re.search(r"MENU_EXPECT = (\{.*?\n\})\n", lab, re.S).group(1))
+    assert exp["cashier_br1"].get("pos_dock") is True
+    pbc = lab[lab.index("def pages_browser_check("):lab.index("UPD_AR = ")]
+    assert '"tz": _site_tz()' in pbc
+
+
+# N2: «رجوع» never steps back to another site's page
+_HIST = r"""
+function FakeHistory(url) { this.e = [{state: null, url: url}]; this.i = 0; }
+FakeHistory.prototype.pushState = function (s, t, u) { this.e = this.e.slice(0, this.i + 1); this.e.push({state: s == null ? null : JSON.parse(JSON.stringify(s)), url: u}); this.i++; };
+FakeHistory.prototype.replaceState = function (s, t, u) { this.e[this.i] = {state: s == null ? null : JSON.parse(JSON.stringify(s)), url: u || this.e[this.i].url}; };
+Object.defineProperty(FakeHistory.prototype, "state", {get: function () { return this.e[this.i].state; }});
+FakeHistory.prototype.go = function (n) { this.i += n; };
+"""
+
+
+def _hist(body):
+    js = (APP / "public/js/paris_nav.js").as_posix()
+    prog = f"const N=require({json.dumps(js)});{_HIST}\nconst R=(function(){{{body}}})();process.stdout.write(JSON.stringify(R));"
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_n2_back_on_the_desk_steps_only_onto_pages_of_this_site_this_tab_showed():
+    """N2 (Low): «رجوع» on the desk could step back to another site's page (the history.go(-2) hop, or Frappe's count of screens when the tab
+    came from another site). Each desk entry now carries a stamp in history.state: how many entries just behind it are pages of this site this
+    tab showed (Frappe's own pushState / replaceState keep it: a replace keeps the entry's stamp, a push counts one more). «رجوع» steps back
+    only while that holds, otherwise it goes to the person's home. Nothing is kept on the phone (test_nav_script_is_safe): the stamp lives in
+    the tab's own history, not in sessionStorage."""
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "installStamps(" in js and "canStep(" in js and "deskBackTarget(" in js and "sessionStorage" not in js
+    # the desk opened from another site, then one more desk screen
+    r = _hist(r"""
+      const H = new FakeHistory('/desk/paris-home');
+      const first = N.firstBack('https://evil.test/x', 'https://shop.test', '/desk/paris-home');
+      const T = N.installStamps(H, first); T.stamp();
+      const home = N.deskBackTarget({state: H.state, home: '/desk/paris-home'});
+      H.pushState(null, null, '/desk/paris-pos');
+      const one = N.canStep(H.state, 1), two = N.canStep(H.state, 2);
+      H.replaceState(null, null, '/desk/paris-pos?x=1');                        // Frappe's list / form replace with null: the stamp stays
+      const kept = N.canStep(H.state, 1), pos = N.deskBackTarget({state: H.state, home: '/desk/paris-home'});
+      H.replaceState(H.state, '', '/desk/paris-pos');                           // Frappe's replace with its own state
+      H.pushState(null, null, '/desk/paris-pos');                               // the same screen recorded twice
+      const three = N.canStep(H.state, 2), four = N.canStep(H.state, 3);
+      H.go(-2);                                                                 // back on the first entry
+      const back0 = N.deskBackTarget({state: H.state, home: '/desk/paris-home'});
+      return {first, home, one, two, kept, pos, three, four, back0, again: N.installStamps(H, 1) === null};
+    """)
+    assert r["first"] == 0 and r["home"] == "/desk/paris-home"     # opened from another site: home, never back there
+    assert r["one"] is True and r["two"] is False                  # two entries back is the other site: no hop
+    assert r["kept"] is True and r["pos"] == "back"
+    assert r["three"] is True and r["four"] is False and r["back0"] == "/desk/paris-home" and r["again"] is True
+    # the desk opened from a phone page of this site: back there (its referrer), and the hop over a repeated screen reaches it
+    r = _hist(r"""
+      const H = new FakeHistory('/desk/paris-daily-report');
+      const T = N.installStamps(H, N.firstBack('https://shop.test/paris-home', 'https://shop.test', '/desk/paris-daily-report')); T.stamp();
+      const b = N.deskBackTarget({state: H.state, home: '/desk/paris-home'});
+      H.pushState(null, null, '/desk/paris-pos');
+      return {b, two: N.canStep(H.state, 2), three: N.canStep(H.state, 3)};
+    """)
+    assert r == {"b": "back", "two": True, "three": False}
+    for ref in ("https://shop.test/login?redirect-to=/desk", "https://shop.test/desk/x", "", "https://shop.test.evil.test/desk"):
+        assert _nav(f'N.firstBack({json.dumps(ref)}, "https://shop.test", "/desk/x")') == 0, ref
+    # an entry with a state that cannot carry a stamp, or none at all: home; a push from it counts nothing behind
+    r = _hist(r"""
+      const H = new FakeHistory('/desk/a'); const T = N.installStamps(H, 1); T.stamp();
+      H.replaceState('x', '', '/desk/a');
+      const lost = N.deskBackTarget({state: H.state, home: '/desk/paris-home'});
+      H.pushState(null, null, '/desk/b');
+      return {lost, b: N.canStep(H.state, 1)};
+    """)
+    assert r == {"lost": "/desk/paris-home", "b": False}
+    assert _nav('N.deskBackTarget({state: null, home: "/desk/paris-home"})') == "/desk/paris-home"
+    assert _nav('N.deskBackTarget({state: {pn: 3}, home: "//evil.test"})') == "back"
+    assert _nav('N.deskBackTarget({state: {pn: -1}, home: "//evil.test"})') == "/desk"
+    assert _nav('N.carry("x", {pn: 1})') == "x"
+    assert _nav('N.carry({a: 1, pn: 9}, {pn: 2})') == {"a": 1, "pn": 2}
+    # goBack's every step (the first and the hops over a repeated screen) asks the stamps first
+    gb = js[js.index("function goBack()"):js.index("function csrfToken()")]
+    assert "deskBackTarget(" in gb and "canStep(history.state, k)" in gb and "history.go(" in gb
+    assert "deskDepth(frappe.route_history)" not in gb
+
+
+def _signout_token_fn(session_user, data, calls):
+    """menu._signout_token, run with a stand-in frappe (menu.py itself needs a site)."""
+    import sys
+    import types
+    src = (APP / "menu.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_signout_token")
+    mod = ast.Module(body=[fn], type_ignores=[])
+    sessions = types.ModuleType("frappe.sessions")
+
+    def get_csrf_token():
+        calls.append(1)
+        return "made-by-get_csrf_token"
+    sessions.get_csrf_token = get_csrf_token
+    fr = types.ModuleType("frappe")
+    fr.sessions = sessions
+    sess = {"user": session_user, "sid": "x", "data": data}
+    fr.session = types.SimpleNamespace(user=session_user)
+    fr.local = types.SimpleNamespace(session=sess)
+    old = {k: sys.modules.get(k) for k in ("frappe", "frappe.sessions")}
+    sys.modules["frappe"], sys.modules["frappe.sessions"] = fr, sessions
+    try:
+        ns = {"frappe": fr}
+        exec(compile(mod, "menu.py", "exec"), ns)
+        return ns["_signout_token"]()
+    finally:
+        for k, v in old.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+
+def test_n4_the_sign_out_token_is_read_never_created():
+    """N4 (Low): get_csrf_token() creates and saves a token for a session that had none (a write on every phone page). The phone pages now
+    read the session's own token (frappe.local.session.data.csrf_token) and create nothing; with none, the bar carries none and Frappe's
+    logout passes (it checks the token only when the session has one)."""
+    calls = []
+    assert _signout_token_fn("lab.cashier@test.example", {"csrf_token": "abc-_123"}, calls) == '<span id="pn-csrf" hidden data-t="abc-_123"></span>'
+    assert _signout_token_fn("lab.cashier@test.example", {"csrf_token": 'a"b<c>d'}, calls) == '<span id="pn-csrf" hidden data-t="abcd"></span>'
+    assert _signout_token_fn("lab.cashier@test.example", {}, calls) == ""
+    assert _signout_token_fn("lab.cashier@test.example", None, calls) == ""
+    assert _signout_token_fn("Guest", {"csrf_token": "abc"}, calls) == ""
+    assert calls == []                                   # never created
+    src = (APP / "menu.py").read_text(encoding="utf-8")
+    fn = src[src.index("def _signout_token("):src.index("class NavScriptPage")]
+    assert "get_csrf_token" not in fn and "csrf_token" in fn
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_n5_sign_out_on_the_cashier_screen_warns_of_unsent_sales():
+    """N5 (Info): «خروج» on the cashier screen first counts the sales still waiting on this device (paris_pos.js keeps them in IndexedDB,
+    status "pending") and asks in Arabic before signing out. A question only: the person may still sign out."""
+    assert _nav('N.unsentCount([{status: "pending"}, {status: "synced"}, {status: "pending"}, null, {status: "refused"}])') == 2
+    assert _nav("N.unsentCount(null)") == 0 and _nav("N.unsentCount([])") == 0
+    js = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    so = js[js.index("function signOut()"):js.index("var root, top, dock, bar;")]
+    assert "parisPOS" in so and "queueAll" in so and "unsentCount(" in so and "window.confirm(" in so
+    assert re.search(r"[\u0600-\u06FF]", so[so.index("unsentCount("):])
+    pos = (APP / "paris_erp/page/paris_pos/paris_pos.js").read_text(encoding="utf-8")
+    assert "queueAll: () => DB.qAll()" in pos and 'status === "pending"' in pos
+
+
+def test_n5_the_lab_sale_uses_the_sites_own_time_zone():
+    """N5 (Info): lab live_sale dates the shift in the site's own time zone (System Settings.time_zone), not a written-in Africa/Cairo
+    (that stays only as the fallback when the setting cannot be read)."""
+    lab = (ROOT / "lab/lab_check.py").read_text(encoding="utf-8")
+    ls = lab[lab.index("def live_sale():"):lab.index("def _cashier_role(")]
+    assert "_site_tz()" in ls and 'ZoneInfo("Africa/Cairo")' not in ls
+    st = lab[lab.index("def _site_tz("):lab.index("def live_sale():")]
+    assert '"System Settings", "time_zone"' in st and "Africa/Cairo" in st and "ZoneInfo(" in st
