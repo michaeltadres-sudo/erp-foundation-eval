@@ -498,8 +498,10 @@ def validate_settings(doc, method=None):
         _refuse("BAD_PAYLOAD", str(e), frappe.ValidationError)
 
 
-def scheduled():
-    """Every morning: one reminder to the owner of the items waiting longer than his hours (desk alert, WhatsApp QUEUED Pending; once a day)."""
+def scheduled(since=None):
+    """Every morning: one reminder to the owner of the items waiting longer than his hours (desk alert, WhatsApp QUEUED Pending; once a day).
+    The scheduler calls it without `since`: the guard looks at the whole PARIS day. `since` (a datetime, only from Python: the runtime test, so a
+    reminder the site's own job made earlier today does not hide the claim under test) may only start the guard's window later within today."""
     from paris_erp import audit_log
     from paris_erp.owner import owner_account
 
@@ -509,7 +511,8 @@ def scheduled():
     if not text:
         return None
     today = getdate(clock.today())
-    if frappe.db.exists("PARIS Audit Log", {"event": REMINDER_EVENT, "logged_at": [">=", str(today)]}):
+    start = L.reminder_window_start(today, now_datetime(), get_datetime(since) if since else None)
+    if frappe.db.exists("PARIS Audit Log", {"event": REMINDER_EVENT, "logged_at": [">=", str(start)]}):
         return None          # already reminded today (R29 claim 5: the inbox's own audit row, never the text of a message of another source)
     owner = owner_account() or "Administrator"
     _notify(owner, text)

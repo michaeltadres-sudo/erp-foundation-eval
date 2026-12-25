@@ -37,7 +37,7 @@ if [ "${1:-}" != "--verify" ]; then
     if rm -f "$PT/fp/password-set" "$PT/fp/cashier-password-set" "$PT/fp-used/owner" 2>/dev/null; then
       say "the first-password pages may be opened again (their done marks were removed)"
     else
-      say "NOTE: not every done mark of the first-password pages could be removed ($PT); a page whose mark stays, stays closed"
+      say "NOTE: some done marks of the first-password pages could not be removed ($PT); a page whose mark stays, stays closed"
     fi
   fi
 fi

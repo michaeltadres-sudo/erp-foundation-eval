@@ -8,6 +8,7 @@ four eyes, step-up, reasons, states) applies unchanged and approval through the 
 A source with no approve (or reject) method here is shown with its evidence link only: the decision is taken on its own screen."""
 from collections import namedtuple
 from datetime import datetime
+from datetime import time as _time
 
 MIN_REASON = 10
 MAX_TEXT = 500
@@ -175,6 +176,15 @@ def reminder_hours(v):
 
 def stale(items, hours):
     return [x for x in items if float(x.get("age_hours") or 0) >= hours]
+
+
+def reminder_window_start(today, now, since=None):
+    """The start of the window the owner's once-a-day reminder guard looks at: the start of the PARIS day (the scheduler job passes no `since`).
+    A caller in Python (the runtime test, 25 Dec) may only move it LATER within the same day, never earlier and never past now."""
+    start = datetime.combine(today, _time.min)
+    if since is None:
+        return start
+    return min(max(since, start), max(now, start))
 
 
 def reminder_text(items, hours, labels):

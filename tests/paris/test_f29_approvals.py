@@ -163,8 +163,8 @@ def test_the_job_is_called_without_the_window_and_stays_not_whitelisted():
     i = src.index("def scheduled(")
     head = src[i:src.index("\n", i)]
     assert head == "def scheduled(since=None):", head
-    assert "@frappe.whitelist" not in src[src.rindex("\n\n\n", 0, i):i]
-    body = src[i:src.index("\n\n\n", i)]
+    assert not src[:i].rstrip("\n").splitlines()[-1].startswith("@")          # no decorator: not whitelisted
+    body = src[i:src.index("\nreturn m.name", i) if "\nreturn m.name" in src[i:] else src.index("    return m.name", i)]
     assert "L.reminder_window_start(" in body and '"logged_at": [">=", str(start)]' in body
     assert '"scheduler_events"' not in body
     hooks = (root / "hooks.py").read_text()
