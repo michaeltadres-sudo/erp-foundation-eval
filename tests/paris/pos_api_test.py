@@ -1136,6 +1136,136 @@ def P50_return_after_earned_points_were_redeemed():
             (True, True, "created", -int(earned[0]["loyalty_points"]) if earned else "(no points earned)"))
 
 
+# ---------------- the «fast» sales invoice (design paris-erp/invoice-design.md, 24 Dec 2026): the server stays the judge
+def set_price(sku, rate):
+    """Administrator moves a TEST item's retail price UP to the design's example (above its TEST cost, so no price floor is reached)."""
+    ip = get_list("Item Price", ["name"], {"item_code": sku, "price_list": "TEST RETAIL"})[0]["name"]
+    put(f"Item Price/{ip}", {"price_list_rate": rate})
+    PRICE[sku] = rate
+
+
+def inv_payments(name):
+    return {p["mode_of_payment"]: p["amount"] for p in get_doc("Sales Invoice", name)["payments"] if p["amount"]}
+
+
+def copy_of(r):
+    """The customer's copy as the screen builds it from the answer: (rows, payments, total, rounding)."""
+    rows = sorted((i["item_code"], i["qty"], i["price_list_rate"], i["line_discount"], i["sales_person"]) for i in r.get("items") or [])
+    return rows, {p["mode_of_payment"]: p["amount"] for p in r.get("payments") or []}, r.get("grand_total"), r.get("rounding_adjustment")
+
+
+@test
+def P51_invoice_1310_with_line_and_invoice_discounts_is_1250():
+    """4 % off a 450 piece, 20 off a 620 piece (a fixed amount per piece), a 240 piece, 22 off the invoice: 1310 -> 1250. Cash 700 + card 550
+    leaves 0. The optional address is kept on the sale; the answer carries what the copy prints, equal to the saved invoice."""
+    (a, _), (b, _), (c, _) = take(), take(), take()
+    for sku, rate in ((a, 450), (b, 620), (c, 240)):
+        set_price(sku, rate)
+    pl = sale([(a, 1, 4), (b, 1, 0), (c, 1, 0)], [("Cash", 700), ("TEST Card", 550)], discount_amount=22, customer_address="TEST عنوان العميل 12")
+    pl["items"][1]["discount_amount"] = 20
+    ok, r = api("submit_invoice", payload=pl)
+    ST["p51"] = (pl, r, (a, b, c))
+    if not ok:
+        return R.check("P51_invoice_1310_with_line_and_invoice_discounts_is_1250", r, "created")
+    inv = get_doc("Sales Invoice", r["invoice"])
+    rows = {i["item_code"]: (i["price_list_rate"], i["paris_line_discount"], i["qty"]) for i in inv["items"]}
+    shares = round(sum(i["paris_invoice_discount_share"] * i["qty"] for i in inv["items"]), 2)
+    saved = (sorted((i["item_code"], i["qty"], i["price_list_rate"], i["paris_line_discount"], i.get("paris_sales_person")) for i in inv["items"]),
+             inv_payments(inv["name"]), inv["rounded_total"] or inv["grand_total"], inv["rounding_adjustment"])
+    R.check("P51_invoice_1310_with_line_and_invoice_discounts_is_1250",
+            (r["status"], inv["rounded_total"] or inv["grand_total"], inv["outstanding_amount"], inv["change_amount"], inv_payments(inv["name"]), rows, shares,
+             inv.get("paris_customer_address"), r.get("customer_address"), copy_of(r) == saved, r.get("net_grand_total")),
+            ("created", 1250.0, 0.0, 0.0, {"Cash": 700.0, "TEST Card": 550.0}, {a: (450.0, 18.0, 1.0), b: (620.0, 20.0, 1.0), c: (240.0, 0.0, 1.0)}, 22.0,
+             "TEST عنوان العميل 12", "TEST عنوان العميل 12", True, 1250.0))
+
+
+@test
+def P52_fixed_amount_with_quantity_2_comes_off_each_piece():
+    sku, p = take(min_qty=2, min_price=100)
+    pl = sale([(sku, 2, 0)], [("Cash", 2 * (p - 25))])
+    pl["items"][0]["discount_amount"] = 25
+    ok, r = api("submit_invoice", payload=pl)
+    inv = get_doc("Sales Invoice", r["invoice"]) if ok else {}
+    row = (inv.get("items") or [{}])[0]
+    R.check("P52_fixed_amount_with_quantity_2_comes_off_each_piece",
+            (r["status"] if ok else r, row.get("qty"), row.get("rate"), row.get("paris_line_discount"), inv.get("rounded_total") or inv.get("grand_total"),
+             inv.get("outstanding_amount")),
+            ("created", 2.0, float(p - 25), 25.0, float(2 * (p - 25)), 0.0))
+
+
+@test
+def P53_both_kinds_on_one_line_or_one_invoice_refused():
+    sku, p = take()
+    line = sale([(sku, 1, 5)], [("Cash", p)])
+    line["items"][0]["discount_amount"] = 10
+    inv = sale([(sku, 1, 0)], [("Cash", p)], discount_percentage=2, discount_amount=10)
+    got = [api("submit_invoice", payload=x)[1] for x in (line, inv)]
+    R.check("P53_both_kinds_on_one_line_or_one_invoice_refused", (got, len(invoices_with_uuid(line["client_uuid"])) + len(invoices_with_uuid(inv["client_uuid"]))),
+            (["BAD_PAYLOAD", "BAD_PAYLOAD"], 0))
+
+
+@test
+def P54_three_ways_at_once_and_card_above_the_total_stops():
+    sku, p = take(min_price=200)
+    code, _r = issue_card(50)
+    three = sale([(sku, 1, 0)], [("Cash", p - 150), ("TEST Card", 100)], gift_card={"card_code": code, "amount": 50})
+    ok, r = api("submit_invoice", payload=three)
+    inv = get_doc("Sales Invoice", r["invoice"]) if ok else {}
+    sku2, p2 = take()
+    over = sale([(sku2, 1, 0)], [("TEST Card", p2 + 10)])
+    over_mix = sale([(sku2, 1, 0)], [("TEST Card", p2 + 10), ("Cash", 5)])
+    cash_change = sale([(sku2, 1, 0)], [("TEST Card", p2 - 20), ("Cash", 50)])
+    oc, rc = api("submit_invoice", payload=cash_change)
+    R.check("P54_three_ways_at_once_and_card_above_the_total_stops",
+            (r["status"] if ok else r, inv_payments(inv["name"]) if inv else None, inv.get("outstanding_amount"), api("submit_invoice", payload=over)[1],
+             api("submit_invoice", payload=over_mix)[1], rc.get("change_amount") if oc else rc, len(invoices_with_uuid(over["client_uuid"]))),
+            ("created", {"Cash": float(p - 150), "TEST Card": 100.0, "Gift Card": 50.0}, 0.0, "PAYMENT_TOO_HIGH", "PAYMENT_TOO_HIGH", 30.0, 0))
+
+
+@test
+def P55_two_rows_of_one_item_stay_two_rows():
+    """Two salespeople on the same item: the screen sends two rows of one item (here without salespeople: this branch has none, F5's runtime
+    test proves the salespeople and the commission); the server keeps both rows, each with its own discount, and the stock goes down by 2."""
+    sku, p = take(min_qty=2, min_price=100)
+    before = onhand(sku, W)
+    pl = sale([(sku, 1, 0), (sku, 1, 10)], [("Cash", p + round(p * 0.9, 2))])
+    ok, r = api("submit_invoice", payload=pl)
+    inv = get_doc("Sales Invoice", r["invoice"]) if ok else {}
+    R.check("P55_two_rows_of_one_item_stay_two_rows",
+            (r["status"] if ok else r, [(i["item_code"], i["qty"], i["discount_percentage"]) for i in inv.get("items", [])], before - onhand(sku, W),
+             len(r.get("items") or []) if ok else None),
+            ("created", [(sku, 1.0, 0.0), (sku, 1.0, 10.0)], 2, 2))
+
+
+@test
+def P56_offline_then_synced_equals_online():
+    """The same «fast» invoice made offline, then synced: same totals, payments, address and rows as the server's own sale of it."""
+    if "p51" not in ST or not isinstance(ST["p51"][1], dict):
+        return R.check("P56_offline_then_synced_equals_online", "(P51 failed)", "P51's sale")
+    pl, r51, (a, b, c) = ST["p51"]
+    if min(onhand(x, W) for x in (a, b, c)) < 1:
+        return R.check("P56_offline_then_synced_equals_online", "no stock left for the same pieces", "stock")
+    x = offline([(a, 1, 4), (b, 1, 0), (c, 1, 0)], [("Cash", 700), ("TEST Card", 550)], discount_amount=22, customer_address="TEST عنوان العميل 12")
+    x["items"][1]["discount_amount"] = 20
+    ok, res = api("sync_offline", batch=[x])
+    one = res["results"][0] if ok else {"status": res}
+    inv = get_doc("Sales Invoice", one["invoice"]) if one.get("invoice") else {}
+    first = get_doc("Sales Invoice", r51["invoice"])
+    key = lambda d: (d.get("rounded_total") or d.get("grand_total"), d.get("outstanding_amount"), d.get("paris_customer_address"),  # noqa: E731
+                     sorted((i["item_code"], i["qty"], i["rate"], i["paris_line_discount"], i["paris_invoice_discount_share"]) for i in d.get("items", [])))
+    R.check("P56_offline_then_synced_equals_online", (one["status"], inv.get("docstatus"), key(inv) == key(first), inv_payments(inv["name"]) if inv else None),
+            ("created", 1, True, {"Cash": 700.0, "TEST Card": 550.0}))
+
+
+@test
+def P57_bootstrap_carries_the_legal_line_and_the_ways():
+    ok, b = api("bootstrap", pos_profile=PROFILE)
+    lg = (b or {}).get("legal") if ok else b
+    R.check("P57_bootstrap_carries_the_legal_line_and_the_ways",
+            (sorted(lg) if isinstance(lg, dict) else lg, sorted(m["mode_of_payment"] for m in b["payment_modes"]) if ok else None),
+            (["address", "commercial_register", "company", "phone", "tax_number"], ["Cash", "Gift Card", "TEST Card"]))
+
+
 @test
 def P34_desk_closing_after_cash_moves():
     """Finding 3: the native desk closing sends expected = opening + invoice payments (it does not know the cash moves and
