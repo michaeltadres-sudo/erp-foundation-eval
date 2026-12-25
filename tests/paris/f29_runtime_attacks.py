@@ -572,24 +572,53 @@ def run():
 
     frappe.db.commit()
     # ---------------------------------------------------------------- the daily reminder (queued Pending, once a day, counts only)
+    # 25 Dec (D-072; paris-features run 51741154292 attempt 1): the site's OWN job (cron "0 9 * * *" site time, hooks.py) may run during the CI
+    # run before this block, queueing today's reminder and its PARIS Audit Log row, which the once-a-day guard reads: then the first reminder of
+    # the day can no longer be made here and both c5 checks failed. The block is made independent of the site's job WITHOUT touching any audit
+    # row and without loosening a check: (1) the scheduler is paused for the block (restored in finally), so the job cannot run in the middle
+    # of it; (2) the claim runs on the SAME guard over a window that starts at this block (approvals.scheduled(since=t0); the job itself is
+    # called without it and keeps the whole day; the window can only move later within the day, see approvals_logic.reminder_window_start);
+    # (3) the old setup check c5_setup_no_reminder_yet_today still runs, unchanged, whenever the site's job made no reminder today; when it
+    # did, that earlier reminder is shown as INFO and the same setup check is made over the block's window (no reminder message and no
+    # reminder audit row since t0); (4) at the end, the only reminder row of the window must be the one this block made (a job that slipped in
+    # despite the pause is a FAIL, not hidden).
+    from frappe.installer import update_site_config
+
+    paused_before = frappe.conf.get("pause_scheduler")
     old = todo(U["mgr_a"], "OLD", hours_ago=3)
     had_h = frappe.db.get_single_value("PARIS Settings", "approvals_reminder_hours")
     frappe.db.set_single_value("PARIS Settings", "approvals_reminder_hours", 1, update_modified=False)
     frappe.db.commit()
     try:
+        update_site_config("pause_scheduler", 1)          # the site's own daily job would race this block (B2 lesson); restored in finally
+        frappe.conf["pause_scheduler"] = 1
+        check("c5_setup_the_scheduler_is_paused_for_this_block", lambda: (frappe.get_site_config().get("pause_scheduler") == 1, ""))
         flt_today = str(clock.today())
+        t0 = now_datetime()           # the block's own start, in the clock the guard's audit rows use (audit_log: now_datetime)
+        earlier = frappe.get_all("PARIS Audit Log", filters={"event": A.REMINDER_EVENT, "logged_at": [">=", flt_today]}, fields=["name", "logged_at"],
+                                 order_by="logged_at asc")
         # R29 claim 5 (added; no existing check changed, D-072): another source's message starting with the same words as the reminder
         # must not suppress the inbox's own reminder of the day; the once-a-day guard still holds (positive control)
         pre = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]}, pluck="name")
-        check("c5_setup_no_reminder_yet_today", lambda: (not pre, str(pre)))
+        if not earlier:
+            check("c5_setup_no_reminder_yet_today", lambda: (not pre, str(pre)))
+        else:
+            _info(f"c5 the site's own daily job already reminded today before this block ({len(earlier)} reminder audit row(s), first at "
+                  f"{earlier[0].logged_at}; {len(pre)} reminder message(s)): the claim runs on the same guard over the window from {t0}")
+        pre_w = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", str(t0)]}, pluck="name")
+        rows_w = frappe.get_all("PARIS Audit Log", filters={"event": A.REMINDER_EVENT, "logged_at": [">=", str(t0)]}, pluck="name")
+        check("c5_setup_no_reminder_yet_in_the_blocks_window", lambda: (not pre_w and not rows_w, f"{pre_w} {rows_w}"))
         fm = frappe.get_doc({"doctype": "PARIS WhatsApp Message", "status": "Pending", "phone": "(TEST)", "customer_name": "TEST another source",
                              "message": f"{L.MARKER} (TEST another source's own message {secrets.token_hex(3)})"})
         fm.flags.ignore_permissions = fm.flags.ignore_mandatory = fm.flags.ignore_links = True
         fm.insert()
         frappe.db.commit()
-        got5 = A.scheduled()
+        got5 = A.scheduled(since=t0)
         check("c5_another_sources_message_with_the_same_words_does_not_suppress_the_reminder", lambda: (bool(got5) and got5 != fm.name, f"scheduled() returned {got5}"))
-        check("c5_the_reminder_is_still_once_a_day_positive_control", lambda: A.scheduled() is None)
+        check("c5_the_reminder_is_still_once_a_day_positive_control", lambda: A.scheduled(since=t0) is None)
+        check("c5_the_jobs_own_path_is_once_a_day_too_positive_control", lambda: A.scheduled() is None)
+        rows_w = frappe.get_all("PARIS Audit Log", filters={"event": A.REMINDER_EVENT, "logged_at": [">=", str(t0)]}, fields=["reference_name"])
+        check("c5_the_only_reminder_of_the_window_is_this_blocks", lambda: ([r.reference_name for r in rows_w] == [got5], str(rows_w)))
         before = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]}, pluck="name")
         A.scheduled()
         after = frappe.get_all("PARIS WhatsApp Message", filters={"message": ["like", L.MARKER + "%"], "creation": [">=", flt_today]},
@@ -604,6 +633,11 @@ def run():
     finally:
         frappe.db.set_single_value("PARIS Settings", "approvals_reminder_hours", had_h or 24, update_modified=False)
         frappe.db.commit()
+        try:
+            update_site_config("pause_scheduler", paused_before if paused_before is not None else 0)
+            frappe.conf["pause_scheduler"] = paused_before if paused_before is not None else 0
+        except Exception as exc:  # noqa: BLE001
+            _info(f"c5 cleanup scheduler: {str(exc)[:80]}")
 
     # ---------------------------------------------------------------- the owner-only setting
     check("setting_range_checked", lambda: raises(lambda: A.validate_settings(frappe._dict({"approvals_reminder_hours": 9999})), "BAD_PAYLOAD"))

@@ -138,3 +138,34 @@ def test_r29_claim10_mixed_naive_and_aware_is_a_typeerror_no_path_gives_it():
         L.age_hours(NOW - timedelta(hours=1), aware)
     with pytest.raises(TypeError):
         L.age_hours(aware - timedelta(hours=1), NOW)
+
+
+# 25 Dec (paris-features run 51741154292 attempt 1): the once-a-day guard's window. The scheduler job (no argument) always starts it at the
+# start of the PARIS day, exactly as before; a caller in Python (the runtime test) may only move it LATER within the same day, up to now: never
+# earlier (no second reminder from an older window) and never past now.
+def test_reminder_window_starts_at_the_start_of_the_day_for_the_job():
+    today = NOW.date()
+    assert L.reminder_window_start(today, NOW) == datetime(2026, 12, 12, 0, 0, 0)
+
+
+def test_reminder_window_may_only_move_later_within_the_day():
+    today = NOW.date()
+    t0 = datetime(2026, 12, 12, 10, 15, 0)
+    assert L.reminder_window_start(today, NOW, t0) == t0
+    assert L.reminder_window_start(today, NOW, datetime(2026, 12, 11, 23, 0, 0)) == datetime(2026, 12, 12, 0, 0, 0)    # never earlier
+    assert L.reminder_window_start(today, NOW, datetime(2026, 12, 13, 1, 0, 0)) == NOW                                 # never past now
+    assert L.reminder_window_start(today, NOW, NOW + timedelta(minutes=1)) == NOW
+
+
+def test_the_job_is_called_without_the_window_and_stays_not_whitelisted():
+    root = pathlib.Path(__file__).resolve().parents[2] / "apps" / "paris_erp" / "paris_erp"
+    src = (root / "approvals.py").read_text()
+    i = src.index("def scheduled(")
+    head = src[i:src.index("\n", i)]
+    assert head == "def scheduled(since=None):", head
+    assert "@frappe.whitelist" not in src[src.rindex("\n\n\n", 0, i):i]
+    body = src[i:src.index("\n\n\n", i)]
+    assert "L.reminder_window_start(" in body and '"logged_at": [">=", str(start)]' in body
+    assert '"scheduler_events"' not in body
+    hooks = (root / "hooks.py").read_text()
+    assert 'scheduler_events["cron"].setdefault("0 9 * * *", []).append("paris_erp.approvals.scheduled")' in hooks
