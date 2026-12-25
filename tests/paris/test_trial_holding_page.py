@@ -83,7 +83,7 @@ def _repo(t, outcome):
     (r / "bin").mkdir()
     shutil.copy(ROOT / "deploy/trial/trial_up.sh", r / "deploy/trial/trial_up.sh")
     (r / "trial/TARGET").write_text("lab\n")
-    rev = next(l for l in (ROOT / "scripts/demo_up.sh").read_text().splitlines() if l.startswith("SETUP_REV="))
+    rev = next(ln for ln in (ROOT / "scripts/demo_up.sh").read_text().splitlines() if ln.startswith("SETUP_REV="))
     (r / "scripts/demo_up.sh").write_text(f'''#!/bin/bash
 {rev}
 code=$(curl -s -o /dev/null -w '%{{http_code}}' "$PARIS_TEST_FRONT")       # what the internet sees DURING the build
