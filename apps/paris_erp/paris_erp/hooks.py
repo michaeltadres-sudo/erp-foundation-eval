@@ -74,7 +74,8 @@ doc_events = {
     # Branch separation (branch.py, owner decision D-025 #2): keep the users' User Permissions in step with the profiles.
     "POS Profile": {
         "validate": ["paris_erp.roles.validate_pos_profile",       # D-026 #5: a cashier is never an accountant
-                     "paris_erp.limits.validate_pos_profile"],     # D-027 B: limit changes need a reason and are logged
+                     "paris_erp.limits.validate_pos_profile",      # D-027 B: limit changes need a reason and are logged
+                     "paris_erp.owner_till.validate_profile"],     # D-148: the owner's own drawer lists the owner alone, marked by him only
         "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
     },
     "User": {

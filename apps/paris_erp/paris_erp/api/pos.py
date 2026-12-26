@@ -353,7 +353,7 @@ def bootstrap(pos_profile: str, since: str | None = None):
                     "cash_out_shift_limit": _shift_cash_out_limit(profile), "gift_card_max": _gift_card_max(),
                     "allow_credit": cint(profile.allow_partial_payment), "default_customer": profile.customer,
                     "loyalty_enabled": cint(bool(frappe.db.exists("Loyalty Program", {"company": profile.company}))),
-                    "salesperson_required": cint(bool(people)),
+                    "salesperson_required": cint(bool(people)) if not _owner_drawer(profile) else 0,      # D-148: none needed in the owner's own drawer
                     "exchange": _exchange_info()},
         "open_shift": {"name": shift.name, "period_start_date": str(shift.period_start_date), "user": shift.user} if shift else None,
         "payment_modes": [{"mode_of_payment": p.mode_of_payment, "type": types.get(p.mode_of_payment), "default": cint(p.default),
@@ -1442,7 +1442,12 @@ def open_shift(pos_profile: str, opening_cash: str | float | None = None):
 
     shift_open.check_caller(pos_profile, fail)     # D-132: a cashier (PARIS Cashier) listed on this enabled profile, logged refusals
     _profile(pos_profile)                          # the cashier API's own gate (review finding 11)
-    return shift_open.open_for(pos_profile, opening_cash, fail)
+    r = shift_open.open_for(pos_profile, opening_cash, fail)
+    if _owner_drawer(pos_profile):
+        from paris_erp import owner_till
+
+        owner_till.log_owner_shift("owner_shift_opened", pos_profile, r.get("name"), numbers={"opening_cash": opening_cash})
+    return r
 
 
 # ---------------------------------------------------------------- shift closing (finding 3)
@@ -1480,6 +1485,13 @@ def _sees_expected(profile):
 
 def _blind(modes):
     return [{"mode_of_payment": m["mode_of_payment"], "opening_amount": m["opening_amount"]} for m in modes]
+
+
+def _owner_drawer(profile):
+    """D-148: the profile (a name or a document) is the owner's own drawer."""
+    from paris_erp.owner_till import is_owner_drawer
+
+    return is_owner_drawer(profile)
 
 
 def _log_late_close(profile, shift, closing):
@@ -1531,6 +1543,12 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
         doc.insert()         # the cashier's own POS Closing Entry permission, like the desk
         doc.submit()
     _log_late_close(profile, shift, doc.name)
+    if _owner_drawer(profile):
+        from paris_erp import owner_till
+
+        owner_till.log_owner_shift("owner_shift_closed", profile.name, shift.name, closing=doc.name,
+                                   numbers={"differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
+                                            "grand_total": flt(doc.grand_total)})
     return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
             "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
             "expected": {r.mode_of_payment: flt(r.expected_amount) for r in doc.payment_reconciliation},

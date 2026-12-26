@@ -991,6 +991,21 @@
  },
  {
   "doctype": "Custom Field",
+  "name": "POS Profile-paris_owner_drawer",
+  "dt": "POS Profile",
+  "module": "PARIS ERP",
+  "fieldname": "paris_owner_drawer",
+  "fieldtype": "Check",
+  "label": "PARIS Owner's Own Drawer",
+  "insert_after": "paris_cash_move_cap",
+  "read_only": 1,
+  "no_copy": 1,
+  "search_index": 0,
+  "default": "0",
+  "description": "D-148: the owner's own drawer for this branch. Set only by the owner (Sell from my account); the owner account is its only user."
+ },
+ {
+  "doctype": "Custom Field",
   "name": "Sales Invoice-paris_discount_reason_code",
   "dt": "Sales Invoice",
   "module": "PARIS ERP",

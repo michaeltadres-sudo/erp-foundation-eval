@@ -191,8 +191,11 @@ def line_people(profile, data, lines, offline=False):
     enabled = {p.name for p in branch_people(branch)}
     allowed = {p.name for p in branch_people(branch, enabled_only=False)} if offline else enabled
     asked = [x.get("sales_person") if isinstance(x, dict) else None for x in lines]
-    people = L.resolve_lines(asked, data.get("sales_person"), allowed, bool(enabled) and not offline)
-    missing = [i for i, sp in enumerate(people, start=1) if not sp] if (offline and enabled) else []
+    from paris_erp.owner_till import is_owner_drawer
+
+    own = is_owner_drawer(profile)          # D-148: a line sold in the owner's own drawer may carry no salesperson (it counts for none)
+    people = L.resolve_lines(asked, data.get("sales_person"), allowed, bool(enabled) and not offline and not own)
+    missing = [i for i, sp in enumerate(people, start=1) if not sp] if (offline and enabled and not own) else []
     return people, missing
 
 

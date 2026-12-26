@@ -106,7 +106,14 @@ def check_caller(pos_profile, fail, ref=None, route=PATH):
         _refuse(fail, "BAD_PAYLOAD", f"POS Profile {pos_profile!r} does not exist", log=False)
     r = {"pos_profile": pos_profile, "ref": ref, "route": route}
     if CASHIER_ROLE not in frappe.get_roles(user):
-        _refuse(fail, "NOT_A_CASHIER", f"{user} does not hold the {CASHIER_ROLE} role", **r)
+        from paris_erp import owner_till
+
+        if owner_till.owner_himself():
+            # D-148: the owner sells from his own account, in his own drawer only (never in a cashier's drawer or shift)
+            if not owner_till.is_owner_drawer(pos_profile):
+                _refuse(fail, "OWNER_USE_OWN_DRAWER", f"{pos_profile} is a cashier's drawer; the owner sells in his own drawer (D-148)", **r)
+        else:
+            _refuse(fail, "NOT_A_CASHIER", f"{user} does not hold the {CASHIER_ROLE} role", **r)
     if not frappe.db.exists("POS Profile User", {"parent": pos_profile, "parenttype": "POS Profile", "user": user}):
         _refuse(fail, "PERMISSION", f"{user} is not a cashier of POS Profile {pos_profile}", **r)
     profile = frappe.get_doc("POS Profile", pos_profile)
