@@ -21,6 +21,9 @@
 		POS_SETTINGS_INVOICE_TYPE: "إعدادات نقطة البيع يجب أن تستخدم فاتورة المبيعات (Sales Invoice). راجع مدير النظام.",
 		NO_OPEN_SHIFT: "لا توجد وردية مفتوحة باسمك اليوم. افتح وردية أولاً.",
 		SHIFT_OPEN_ELSEWHERE: "توجد وردية مفتوحة لمستخدم آخر أو من يوم سابق على نقطة البيع هذه. يجب إغلاقها أولاً.",
+		OWNER_DRAWER_INTRO: "البيع من حسابك بيكون في درج باسمك لوحدك في الفرع، منفصل عن درج الكاشير، وكل حركة بتتسجل باسمك.",
+		OWNER_USE_OWN_DRAWER: "ده درج كاشير. البيع من حسابك بيكون من درجك انت في الفرع.",
+		OWNER_ONLY: "الدرج ده لحساب المالك بس.",
 		SHIFT_OLD_MINE: "ورديتك اللي اتفتحت يوم {day} لسه مفتوحة. اقفلها الأول، وبعدها افتح وردية النهارده.",
 		// SHIFT-1 (D-132): the server's own shift opening
 		SHIFT_ALREADY_OPEN: "لديك وردية مفتوحة بالفعل (هنا أو على نقطة بيع أخرى). أغلقها أولاً.",
@@ -853,7 +856,55 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 
 	// ------------------------------------------------------------------ profile choice
 	const profileKey = () => `paris_pos.profile::${S.site}::${S.user}`;
+	// D-148: the owner sells from his own account, in his own drawer per branch (never a cashier's drawer); offline, the saved choice is kept
+	async function ownerDrawer() {
+		let mine;
+		try {
+			mine = await call("paris_erp.owner_till.my_drawers", {}, { get: true });
+		} catch (e) {
+			return null; // offline or an older server: the usual choice below
+		}
+		if (!mine || !mine.owner) return null;
+		const drawers = (mine.drawers || []).filter((d) => !d.disabled);
+		const saved = localStorage.getItem(profileKey());
+		if (saved && drawers.some((d) => d.pos_profile === saved)) return saved;
+		if (drawers.length === 1 && !(mine.branches_without || []).length) {
+			localStorage.setItem(profileKey(), drawers[0].pos_profile);
+			return drawers[0].pos_profile;
+		}
+		return new Promise((resolve) => {
+			const m = modal(
+				"pp-owner-drawer",
+				"البيع من حسابك",
+				`<div class="pp-muted">${esc(arMsg("OWNER_DRAWER_INTRO"))}</div>
+${drawers.map((d) => `<button class="pp-btn pp-big pp-owner-use" data-profile="${esc(d.pos_profile)}">درجي في ${esc(d.branch)}</button>`).join("")}
+${(mine.branches_without || []).map((b) => `<button class="pp-btn pp-big pp-owner-make" data-branch="${esc(b)}">افتح درج باسمي في ${esc(b)}</button>`).join("")}
+<div id="pp-owner-error" class="pp-err pp-hidden"></div>`,
+				{ noClose: true, leave: true }
+			);
+			const pick = (name) => {
+				localStorage.setItem(profileKey(), name);
+				closeModal("pp-owner-drawer");
+				resolve(name);
+			};
+			m.querySelectorAll(".pp-owner-use").forEach((btn) => btn.addEventListener("click", () => pick(btn.dataset.profile)));
+			m.querySelectorAll(".pp-owner-make").forEach((btn) =>
+				btn.addEventListener("click", async () => {
+					btn.disabled = true;
+					try {
+						const r = await call("paris_erp.owner_till.make_drawer", { branch: btn.dataset.branch });
+						pick(r.pos_profile);
+					} catch (e) {
+						btn.disabled = false;
+						boxError("pp-owner-error", e);
+					}
+				})
+			);
+		});
+	}
 	async function chooseProfile() {
+		const own = await ownerDrawer();
+		if (own) return own;
 		const fromUrl = new URLSearchParams(location.search).get("profile");
 		if (fromUrl) {
 			localStorage.setItem(profileKey(), fromUrl);
