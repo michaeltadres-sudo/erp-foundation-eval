@@ -10,7 +10,9 @@ What must hold (CHECK late_close <name>=PASS|FAIL):
   - the closing leaves one PARIS Audit Log row "shift_closed_late" naming the shift, the day it was opened and the days late (the owner's daily
     exceptions report lists every log row); a same-day closing leaves none;
   - the old shift still sells nothing (a sale needs today's shift), and another cashier of the same branch still cannot close it;
-  - after the late closing the cashier opens a new shift and sells.
+  - after the late closing the cashier opens a new shift and sells;
+  - (closing_reason_*) the reason field of a submitted closing is written only by an exception user (the owner, Accounts Manager, System Manager),
+    no longer by a cashier (found by ROLES-1 step 1).
 Fake data only: TEST users with random passwords, a TEST price list, warehouse, item and POS profile made by this run; a TEST owner is designated
 for the run when the site has none and the setting is put back. The shift's start is moved to the day before through the database (the only way to
 make yesterday on a lab site). Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
@@ -235,6 +237,34 @@ def _run():
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
         _out("owner_daily_report_lists_the_late_close", False, _err(e))
+
+    # ---------------------------------------------------------------- the reason field of a SUBMITTED closing (found by ROLES-1 step 1, 26 Dec)
+    # paris_exception_reason is allow-on-submit on a closing so the owner (an exception user) can write it and then cancel from the desk; a cashier
+    # or a branch manager could save it too. Only an exception user (Accounts Manager / System Manager) may write it; every attempt is rolled back.
+    from paris_erp import pos_guard as G
+
+    def write_reason(user, name):
+        def go():
+            doc = frappe.get_doc("POS Closing Entry", name)
+            doc.set(G.REASON_FIELD, f"TEST closing reason written by {user} for the runtime run {TAG}")
+            doc.save()
+        try:
+            as_user(user, go)
+            ok = True
+            detail = "saved"
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, _err(e)
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        return ok, detail
+    target = closing or same
+    if target:
+        ok, d = write_reason(CA, target)
+        _out("closing_reason_cashier_cannot_write_it_after_submit", not ok, d)
+        ok, d = write_reason(OWNER, target)
+        _out("closing_reason_owner_still_writes_it_after_submit", ok, d)
+        stored = frappe.db.get_value("POS Closing Entry", target, G.REASON_FIELD)
+        _out("closing_reason_nothing_stored_by_the_attempts", not (stored or "").startswith("TEST closing reason"), f"stored={_clean(stored, 80)}")
 
     ok, r = attempt(CA, lambda: P.open_shift(PA, 200))
     _out("new_shift_opens_after_the_late_close", ok, r if not ok else r.get("name"))

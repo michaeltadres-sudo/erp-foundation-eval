@@ -29,7 +29,8 @@ OPENING, CLOSING = "POS Opening Entry", "POS Closing Entry"
 
 # allow-on-submit fields of the money documents (scan of erpnext v16.60.0): what is guarded and why
 OPENING_FIELDS = ("status", "pos_closing_entry")                  # shift state
-CLOSING_FIELDS = ("status",)                                      # shift state (paris_exception_reason stays: the owner's logged cancel reason)
+CLOSING_FIELDS = ("status",)                                      # shift state
+REASON_FIELD = "paris_exception_reason"                           # pos_guard.REASON_FIELD: allow-on-submit, written only by an exception user (ROLES-1, 26 Dec)
 INVOICE_HEADER_FIELDS = (                                         # money routing / branch
     "cost_center", "project", "loyalty_redemption_account", "cash_bank_account", "account_for_change_amount", "write_off_account",
     "unrealized_profit_loss_account", "additional_discount_account")
@@ -109,10 +110,15 @@ def before_update_after_submit(doc, method=None):
             _refuse(doc, f"status / pos_closing_entry set to {got}", {"status": want[0], "pos_closing_entry": want[1]},
                     {"status": got[0], "pos_closing_entry": got[1]})
     elif doc.doctype == CLOSING:
-        stored = frappe.db.get_value(CLOSING, doc.name, list(CLOSING_FIELDS), as_dict=True) or {}
+        stored = frappe.db.get_value(CLOSING, doc.name, list(CLOSING_FIELDS) + [REASON_FIELD], as_dict=True) or {}
         for f in CLOSING_FIELDS:
             if cstr(doc.get(f)) != cstr(stored.get(f)):
                 _refuse(doc, f"{f} set to {doc.get(f)!r}", {f: stored.get(f)}, {f: doc.get(f)})
+        # ROLES-1 finding (26 Dec): the reason stays allow-on-submit for the owner's desk cancel, but only an exception user writes it
+        from paris_erp.pos_guard import is_exception_user
+
+        if cstr(doc.get(REASON_FIELD)) != cstr(stored.get(REASON_FIELD)) and not is_exception_user():
+            _refuse(doc, f"{REASON_FIELD} written by a user without an exception role", {REASON_FIELD: stored.get(REASON_FIELD)}, {REASON_FIELD: doc.get(REASON_FIELD)})
     elif doc.doctype in ("Sales Invoice", "POS Invoice"):
         _invoice(doc)
 
