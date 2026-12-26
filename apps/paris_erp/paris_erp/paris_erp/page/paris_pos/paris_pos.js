@@ -21,6 +21,7 @@
 		POS_SETTINGS_INVOICE_TYPE: "إعدادات نقطة البيع يجب أن تستخدم فاتورة المبيعات (Sales Invoice). راجع مدير النظام.",
 		NO_OPEN_SHIFT: "لا توجد وردية مفتوحة باسمك اليوم. افتح وردية أولاً.",
 		SHIFT_OPEN_ELSEWHERE: "توجد وردية مفتوحة لمستخدم آخر أو من يوم سابق على نقطة البيع هذه. يجب إغلاقها أولاً.",
+		SHIFT_OLD_MINE: "ورديتك اللي اتفتحت يوم {day} لسه مفتوحة. اقفلها الأول، وبعدها افتح وردية النهارده.",
 		// SHIFT-1 (D-132): the server's own shift opening
 		SHIFT_ALREADY_OPEN: "لديك وردية مفتوحة بالفعل (هنا أو على نقطة بيع أخرى). أغلقها أولاً.",
 		SHIFT_BUSY: "يتم الآن حفظ فتح وردية أخرى. حدّث الصفحة وحاول مرة أخرى.",
@@ -2833,15 +2834,26 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 		if (document.getElementById("pp-shift-open")) return;
 		const sh = S.boot && S.boot.open_shift;
 		const other = sh && !shiftOk();
+		// D-145 (1): the cashier's OWN shift from an earlier day is closed here, from the screen (the server logs it as closed late)
+		const oldDay = sh ? String(sh.period_start_date).slice(0, 10) : "";
+		const mineOld = !!(other && sh.user === S.user && oldDay < todayStr());
 		const m = modal(
 			"pp-shift-open",
 			"فتح وردية",
-			`${other ? `<div class="pp-warnbox">${esc(arMsg("SHIFT_OPEN_ELSEWHERE"))} (${esc(sh.name)} — ${esc(sh.user)} — ${esc(String(sh.period_start_date).slice(0, 16))})</div>` : ""}
+			`${mineOld ? `<div class="pp-warnbox" id="pp-old-shift">${esc(arMsg("SHIFT_OLD_MINE", { day: oldDay }))}</div>
+<div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-close-old-btn">اقفل وردية يوم ${esc(oldDay)}</button></div>` : ""}
+${other && !mineOld ? `<div class="pp-warnbox">${esc(arMsg("SHIFT_OPEN_ELSEWHERE"))} (${esc(sh.name)} — ${esc(sh.user)} — ${esc(String(sh.period_start_date).slice(0, 16))})</div>` : ""}
 <label>النقدية في الدرج عند البداية <input id="pp-open-cash" inputmode="decimal" value="0"></label>
 <div id="pp-open-error" class="pp-err pp-hidden"></div>
 <div class="pp-actions"><button class="pp-btn pp-primary pp-big" id="pp-open-btn" ${other ? "disabled" : ""}>فتح الوردية</button></div>`,
 			{ noClose: true, leave: true }
 		);
+		const closeOld = m.querySelector("#pp-close-old-btn");
+		if (closeOld)
+			closeOld.addEventListener("click", () => {
+				closeModal("pp-shift-open");
+				openClose();
+			});
 		m.querySelector("#pp-open-btn").addEventListener("click", async () => {
 			if (!S.online) return boxError("pp-open-error", { code: "OFFLINE_ONLY_ONLINE" });
 			const cash = num(m.querySelector("#pp-open-cash").value);

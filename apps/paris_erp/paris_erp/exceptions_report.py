@@ -49,6 +49,7 @@ LABELS = {
     "figures_grant": "Right to see sales figures granted / removed (D-034)",
     "stock_chain_grant": "CHAIN-WIDE STOCK granted / revoked for a person (D-075)",
     "cash_limit_approval": "Cash move above the limit decided",
+    "shift_closed_late": "Shift closed late (opened on an earlier day, D-145)",
     "control_change_refused": "Refused attempt to change a limit or control",
     "gift_card_cancel": "Gift card issue / top-up cancelled",
     "cash_move_cancel": "Posted cash move cancelled",

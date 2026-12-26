@@ -97,7 +97,9 @@ def _check_invoice_type():
         fail("POS_SETTINGS_INVOICE_TYPE", "POS Settings > Invoice Type must be Sales Invoice for the PARIS cashier screen")
 
 
-def _open_shift(profile, required=True):
+def _open_shift(profile, required=True, closing=False):
+    """closing=True (close_shift only, D-145 (1)): the caller's own shift opened on an EARLIER day is accepted, so a shift left open at night is
+    closed the next morning from the cashier screen (the closing logs shift_closed_late); every other call still needs today's shift."""
     from paris_erp import shift_guard      # review 9 R9-1: open = submitted and no submitted closing (status is not trusted)
 
     rows = shift_guard.open_shifts(pos_profile=profile.name)
@@ -109,7 +111,8 @@ def _open_shift(profile, required=True):
     if required:
         if len(rows) > 1:
             fail("NO_OPEN_SHIFT", f"{profile.name} has more than one open shift; close the extra ones")
-        if get_datetime(shift.period_start_date).date() != get_datetime(today()).date():
+        opened_on = get_datetime(shift.period_start_date).date()
+        if opened_on != get_datetime(today()).date() and not (closing and opened_on < get_datetime(today()).date()):
             fail("NO_OPEN_SHIFT", f"shift {shift.name} was opened on another day; close it and open a new one")
         if shift.user != frappe.session.user:
             fail("NO_OPEN_SHIFT", f"shift {shift.name} belongs to {shift.user}; open your own shift")
@@ -1479,6 +1482,20 @@ def _blind(modes):
     return [{"mode_of_payment": m["mode_of_payment"], "opening_amount": m["opening_amount"]} for m in modes]
 
 
+def _log_late_close(profile, shift, closing):
+    """D-145 (1): a shift opened on an earlier day and closed now leaves one PARIS Audit Log row, in the same transaction, so the owner's daily
+    exceptions report shows that it was closed late (by whom, the shift, the day it was opened and how many days later)."""
+    opened_on = get_datetime(shift.period_start_date).date()
+    days = (get_datetime(today()).date() - opened_on).days
+    if days <= 0:
+        return
+    from paris_erp import audit_log
+
+    audit_log.log("shift_closed_late", "POS Closing Entry", closing, pos_profile=profile.name,
+                  reason=f"shift {shift.name} opened on {opened_on} was closed {days} day(s) later",
+                  details={"shift": shift.name, "opened_on": str(opened_on), "days_late": days, "closed_at": str(now_datetime())[:19]})
+
+
 @frappe.whitelist(methods=["POST", "GET"])
 def close_shift(pos_profile: str, counted: str | None = None, preview: str | int = 0):
     """preview=1: the shift's modes, moves and pending approvals; the server's expected amount per mode (opening + sales
@@ -1487,7 +1504,7 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
     Entry whose expected amounts are the server's, so the PARIS cash difference check posts the real difference; the
     answer then shows the expected amount and the difference of each mode."""
     profile = _profile(pos_profile)
-    shift = _open_shift(profile)
+    shift = _open_shift(profile, closing=True)     # D-145 (1): yesterday's own shift is closed here too, and logged as late
     opening, invoices, end, modes, moves, pending = _shift_numbers(profile, shift)
     if cint(preview):
         if _sees_expected(profile):
@@ -1513,6 +1530,7 @@ def close_shift(pos_profile: str, counted: str | None = None, preview: str | int
     with cashier_api():      # D-026 #2: the only path that closes a shift without a logged exception (pos_guard)
         doc.insert()         # the cashier's own POS Closing Entry permission, like the desk
         doc.submit()
+    _log_late_close(profile, shift, doc.name)
     return {"status": "closed", "closing": doc.name, "journal_entry": doc.get("paris_cash_difference_je"),
             "differences": {r.mode_of_payment: flt(r.difference) for r in doc.payment_reconciliation},
             "expected": {r.mode_of_payment: flt(r.expected_amount) for r in doc.payment_reconciliation},
