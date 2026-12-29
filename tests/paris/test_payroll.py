@@ -83,7 +83,7 @@ def test_the_server():
     assert "SELF" in r and "RQ.check(" in r and "NOT_YOUR_BRANCH" in r
     s = PY[PY.index("def monthly_sheet("):]
     s = s[:s.index("\n\n\n")]
-    assert "_view(" in s and "'Approved'" in s and "PARIS Advance Deduction" in PY
+    assert "_view(" in s and '"Approved"' in s and "PARIS Advance Deduction" in PY
     for bad in ("make_gl_entries", "Journal Entry", "Payment Entry"):
         assert bad not in PY, bad                        # read only: it posts nothing
     assert "OWNER_ONLY" in PY[PY.index("def validate_rate("):]
@@ -101,3 +101,13 @@ def test_the_settings_and_the_permissions_screen():
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"paris-payroll"' in x][0]
     assert "(O, A)" in line
+
+
+def test_salaries_are_read_by_the_owner_and_the_sheet_readers_only():
+    # a non-owner System Manager reads no salary through the desk either (D-036, personal data)
+    hooks = (APP / "hooks.py").read_text(encoding="utf-8")
+    assert '"PARIS Pay Rate", "PARIS Pay Adjustment"' in hooks and "paris_erp.payroll.pay_permission" in hooks and "paris_erp.payroll.pay_query" in hooks
+    p = PY[PY.index("def pay_permission("):]
+    assert "_is_owner(user)" in p[:p.index("\n\n\n")] and "_can_view(user)" in p[:p.index("\n\n\n")]
+    s = PY[PY.index("def monthly_sheet("):]
+    assert "calendar.monthrange(" in s[:s.index("\n\n\n")]        # a real last day of the month (never the 31st of every month)

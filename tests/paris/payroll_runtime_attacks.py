@@ -285,6 +285,8 @@ def _run():
         check(f"a_{who}_cannot_read_the_sheet", lambda who=who: refused(lambda: as_user(U[who], lambda: PY.monthly_sheet(month))))
     as_user(OWNER, lambda: PY.monthly_sheet_csv(month))
     body = (frappe.response.get("filecontent") or b"").decode("utf-8")
+    check("a_system_manager_reads_no_salary_through_the_desk", lambda: (not as_user(U["sysmgr"], lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
+    check("the_owner_reads_the_salaries", lambda: (R1 in as_user(OWNER, lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
     check("the_csv_has_the_rows", lambda: (f"TEST PAY SELLER {TAG}" in body and "4000" in body, body[:120]))
 
 try:
