@@ -681,9 +681,9 @@ MENU_EXPECT = {
                                                "/desk/query-report/Profit%20and%20Loss%20Statement"], "limit": 60,
                     "pages": ["/desk/paris-pos"]},
     "cashier_br1": {"bar": False, "not_shown": ["/paris-menu", "/ask", "/paris-cashflow", "/desk/paris-approvals", "/desk/paris-daily-report",
-                                                "/desk/paris-cash-handover", "/desk/query-report/General%20Ledger"],
+                                                "/desk/paris-cash-handover", "/desk/query-report/General%20Ledger", "/desk/paris-branch-desk"],
                     "pages": ["/desk/paris-pos"], "pos_dock": True},
-    "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-campaigns"], "limit": 60},
+    "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-campaigns", "/desk/paris-branch-desk"], "limit": 60},
     "stock": {"not_shown": ["/desk/paris-pos", "/desk/sales-invoice", "/paris-cashflow", "/desk/paris-cash-handover"], "limit": 60, "profile": True},
 }
 

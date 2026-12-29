@@ -96,7 +96,8 @@ def test_the_scope_is_not_widened():
     assert {w: L.SCOPE[w]["pages"] for w in L.SIMPLE} == {
         L.CASHIER: frozenset({"paris-pos", "paris-attendance"}),
         L.MANAGER: frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged", "paris-month-close",
-                              "paris-branch-rank", "paris-attendance"}),
+                              "paris-branch-rank", "paris-attendance",
+                              "paris-branch-desk"}),      # D-072 (29 Dec): D-145 item 2, the branch manager's one screen (its server scope: branch_desk_runtime_attacks.py)
         L.KEEPER: frozenset(), L.ACCOUNTANT: frozenset({"paris-cash-handover", "paris-damaged", "paris-month-close", "paris-attendance"}),
         L.SALES: frozenset({"paris-attendance"})}
     assert L.ALWAYS_PAGES == frozenset({"paris-home", "print"})
