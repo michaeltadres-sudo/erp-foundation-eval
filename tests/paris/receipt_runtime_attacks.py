@@ -131,7 +131,7 @@ def _run():
     ok, r = change(ACCM, {"receipt_width": "58"})
     _out("accounts_manager_refused", not ok and ("OWNER_ONLY" in str(r) or "PermissionError" in str(r)), str(r)[:200])
     ok, r = change(CA, {"receipt_logo": "/files/x.png"})
-    _out("cashier_refused", not ok, str(r)[:200])
+    _out("cashier_refused", not ok and ("OWNER_ONLY" in str(r) or "PermissionError" in str(r)), str(r)[:200])
     POLICY = f"TEST الاستبدال خلال 14 يوم بالفاتورة {TAG}"
     LOGO = f"/files/TEST-logo-{TAG}.png"
     ok, r = change(OWNER, {"receipt_policy": POLICY, "receipt_logo": LOGO, "receipt_width": "58"})

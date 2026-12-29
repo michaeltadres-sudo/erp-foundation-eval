@@ -75,9 +75,9 @@ def test_the_printed_code_is_short_and_scans_back_to_the_invoice():
     assert run("invoiceFromScan('2026-00012')") == "ACC-SINV-2026-00012"
     assert run("invoiceFromScan('RET-2026-00003')") == "ACC-SINV-RET-2026-00003"
     assert run("invoiceFromScan('ACC-SINV-2026-00012')") == "ACC-SINV-2026-00012"
-    assert run("invoiceFromScan('OTHER-0001')") == "OTHER-0001"
-    assert run("invoiceFromScan(' <b>x</b> ')") is None                 # never a code that is not an invoice name
-    assert run("invoiceFromScan('')") is None
+    # review of 3361099 (2): only an invoice name of the series, so an unknown piece's barcode stays «not found»
+    for bad in ("OTHER-0001", "6221234567890", " <b>x</b> ", "", "2026-1", "ACC-SINV-"):
+        assert run(f"invoiceFromScan({js(bad)})") is None, bad
 
 
 # ---------------------------------------------------------------- the copy
@@ -116,7 +116,7 @@ def test_no_barcode_without_a_posted_invoice():
 
 def test_58mm_paper_in_print():
     c = css()
-    assert re.search(r"#pp-receipt\.rc-58\s*\{[^}]*width:\s*5\dmm", c)
+    assert re.search(r"#pp-receipt\.rc-58\s*\{[^}]*width:\s*48mm", c)         # review (8): a 58 mm printer prints about 48 mm
     f = _fn("fillReceipt")
     assert "rc-58" in f and "receipt" in f
     p = _fn("printReceipt")
@@ -141,7 +141,9 @@ def test_scan_route():
     assert r(ret=True) == "return_box_item"                         # a piece scanned in the return box is not added to the cart
     assert r(exch=True, item=False, invoice="ACC-SINV-2026-00012") == "exchange_box"
     assert r(exch=True, exchOff=True) == "exchange_piece"
-    assert r(exch=True) == "add"                                   # the exchange's new pieces are the cart: scanned as usual
+    # review of 3361099 (3): the new pieces are scanned BEFORE the exchange window opens; a piece scanned into the open window online is
+    # refused (it was added to the cart while the window's totals stayed as they were)
+    assert r(exch=True) == "exchange_piece_refused"
     assert r(grid=True) == "add"
     assert r(other=True) == "refuse"
     assert r(item=False, invoice="ACC-SINV-2026-00012") == "invoice"
@@ -151,6 +153,7 @@ def test_scan_route():
 def test_the_last_salesperson_stays_only_while_listed():
     people = [{"sales_person": "SP-A", "name": "منى"}, {"sales_person": "SP-B", "name": "أحمد"}]
     assert run(f"keepSp('SP-A', {js(people)})") == "SP-A"
+    assert run(f"keepSp('SP-A', {js(people)}, false)") is None          # review (11): the owner's own drawer needs none, none is kept
     assert run(f"keepSp('SP-X', {js(people)})") is None
     assert run(f"keepSp(null, {js(people)})") is None
     assert run("keepSp('SP-A', [])") is None
@@ -165,16 +168,20 @@ def test_card_in_one_tap():
     assert run(f"oneTapRows([{js(cash)}, {js(cash)}], 'Card', 'Bank', 450)") is None
     assert run(f"oneTapRows([{js(cash)}], 'Cash 2', 'Cash', 450)") is None        # cash for cash: the usual way
     assert run(f"oneTapRows([{js(cash)}], 'Card', 'Bank', 0)") is None
+    # review (4): with a gift card or points entered, the card takes what is left after them, never the whole total
+    assert run("dueAfterRedeem({total: 450, gcCode: 'G1', gcAmt: 100, loyAmt: 20})") == 330
+    assert run("dueAfterRedeem({total: 450, gcCode: '', gcAmt: 100, loyAmt: 0})") == 450
+    assert run("dueAfterRedeem({total: 50, gcCode: 'G1', gcAmt: 100, loyAmt: 0})") == 0
 
 
 def test_the_screen_uses_them():
     p = page()
     on = _fn("onScan")
     assert "scanRoute(" in on and "invoiceFromScan(" in on and "newInvoice(" in on
-    assert "oneTapRows(" in _fn("addWay")
+    assert "oneTapRows(" in _fn("addWay") and "dueAfterRedeem(payState())" in _fn("addWay") and "dueAfterRedeem(payState())" in _fn("openPayCard")
     assert "keepSp(" in _fn("newInvoice")
     assert 'id="pp-pay-card"' in p and "openPayCard" in p
-    assert "S.lastSp = " in _fn("afterSale")
+    assert "S.lastSp = " in _fn("afterSale") and "newInvoice(" in _fn("afterSale")      # review (5): after the sale an EMPTY tab, never a parked one
     assert "newInvoice(" in _fn("showDone")
 
 
@@ -201,3 +208,35 @@ def test_the_bootstrap_sends_them_checked():
     assert '"receipt": _receipt()' in POS
     r = _py("_receipt")
     assert "/files/" in r and ".." in r and "58" in r
+
+
+def test_the_bars_keep_whole_printer_dots_when_they_fit():
+    """review of 3361099 (8): 0.25 mm a module (2 dots at 203 dpi) when the code fits the paper's printable width; stretched only when not."""
+    svg = run("barcodeSvg('2026-00012', 40, 0.25)")
+    n = len("".join("x" * int(w) for w in run("code128('2026-00012').widths"))) + 20
+    assert f'style="width:{n * 0.25:g}mm"' in svg
+    assert "style=" not in run("barcodeSvg('2026-00012')")
+    assert run("barcodeModule('2026-00012', 48)") == 0.25                 # 165 modules: 41 mm
+    assert run("barcodeModule('RET-2026-00003', 48)") is None              # 209 modules: 52 mm, more than 48: stretched
+    assert run("barcodeModule('RET-2026-00003', 72)") == 0.25
+
+
+def test_the_scan_never_stops_at_the_server_before_the_route():
+    """review of 3361099 (1): online, an invoice number is not a piece; the server's ITEM_NOT_FOUND must not end the scan before it is routed."""
+    on = _fn("onScan")
+    assert on.index("invoiceFromScan(code)") < on.index('pos("scan_barcode"')
+    assert "ITEM_NOT_FOUND" in on
+
+
+def test_the_card_way_is_the_card_not_a_wallet():
+    """review (10): «كارت» takes a Bank way named like a card first."""
+    f = page()
+    i = f.index("const cardMode = ")
+    assert "visa" in f[i:i + 400].lower()
+
+
+def test_the_logo_is_loaded_before_the_paper_prints():
+    """review (6) and (7): the owner's upload is public, and printing waits a moment for the logo."""
+    f = {x["fieldname"]: x for x in SETTINGS["fields"]}
+    assert f["receipt_logo"].get("make_attachment_public") == 1
+    assert ".decode()" in _fn("printReceipt")
