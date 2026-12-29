@@ -8,7 +8,7 @@ import datetime as _dt
 # the modules whose ACTIONS table (action -> default roles) the screen reads
 MODULES = ("advances", "anomaly", "approvals", "attendance", "auto_po", "bank_rec", "branch_rank", "campaigns", "cash_handover", "cheques",
            "daily_report", "damaged", "dead_stock", "deposits", "discounts", "exchange", "expenses", "month_close", "morning_summary",
-           "obligations", "online_orders", "overdue", "reconcile", "sales_team", "season_pack_logic", "shortage_claim_logic", "size_curve",
+           "obligations", "online_orders", "overdue", "payroll", "reconcile", "sales_team", "season_pack_logic", "shortage_claim_logic", "size_curve",
            "statement_logic", "stocktake", "supplier_score", "supplier_watch", "transfer_suggest")
 
 # review 29 Dec (group D, finding 2): actions whose default is the person's own roles (the exchange check passes them: everyone at the till);
@@ -32,7 +32,7 @@ _PREFIX = {
     "CHQ": "cheque", "BNK": "cheque", "REC": "cheque",
     "STK": "stock", "DMG": "stock", "DSA": "stock", "TRS": "stock", "SZC": "stock",
     "APO": "buy", "SUP": "buy", "SHC": "buy", "STM": "buy", "SSC": "buy", "SPK": "buy",
-    "ATT": "staff",
+    "ATT": "staff", "PAY": "staff",
     "RPT": "reports", "RANK": "reports", "MARGIN": "reports", "ANM": "reports", "MSUM": "reports", "APR": "reports",
     "OO": "online", "CAMP": "online", "OVD": "online",
     "MCL": "close", "OBL": "close",
@@ -53,6 +53,7 @@ LABELS = {
     "HO-BOOK": "يسجل فرق التسليم",
     "EXP-VIEW": "يشوف مصروفات الفرع", "EXP-RECORD": "يسجل مصروف", "EXP-APPROVE": "يوافق على مصروف", "EXP-CANCEL": "يلغي مصروف اتسجل",
     "EXP-REPORT": "يشوف تقرير المصروفات الشهري", "EXP-DESK": "يفتح شاشة المصروفات", "EXP-DESK-REPORT": "يفتح تقرير المصروفات الشهري",
+    "PAY-VIEW": "يشوف كشف المرتبات", "PAY-ADJ-RECORD": "يسجل مكافأة أو خصم لموظف",
     "ADV-VIEW": "يشوف سلف الموظفين", "ADV-REQUEST": "يطلب سلفة", "ADV-APPROVE": "يوافق على سلفة", "ADV-PAY": "يصرف سلفة",
     "ADV-DEDUCT": "يخصم سلفة من المرتب", "ADV-REVERSE": "يرجّع خصم سلفة", "ADV-CANCEL": "يلغي طلب سلفة",
     # الشيكات والبنك

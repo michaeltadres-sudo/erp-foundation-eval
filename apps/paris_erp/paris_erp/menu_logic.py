@@ -139,6 +139,7 @@ ENTRIES = [
     _e("r_due", "reports", "m", "report", "PARIS Overdue Receivables", "المديونيات المتأخرة", "مين عليه فلوس وبقاله قد إيه", (O, A)),
     _e("r_chq", "reports", "m", "doctype", "PARIS Cheque", "الشيكات المستحقة", "أنهي شيك قرب معاده", (O, M, A)),
     _e("r_obl", "reports", "m", "www", "paris-obligations", "الالتزامات الثابتة", "الإيجار والتأمينات ومعاد كل واحد", (O,), module="paris_erp.obligations"),
+    _e("r_pay", "reports", "m", "page", "paris-payroll", "كشف المرتبات", "المرتب والعمولة والمكافآت والخصومات لكل موظف", (O, A)),      # D-146
     _e("r_adv", "reports", "m", "www", "paris-advances", "سلف الموظفين", "مين واخد سلفة وفاضل عليه كام", (O, A), module="paris_erp.advances"),
     _e("r_bank", "reports", "m", "doctype", "PARIS Bank Statement", "مطابقة البنك", "كشف البنك قصاد دفاترنا", (O, A)),
     _e("r_rec", "reports", "m", "doctype", "PARIS Reconciliation", "مطابقة كشف عميل أو مورد", "", (O, A)),

@@ -175,7 +175,9 @@
   "receipt_policy",
   "receipt_logo",
   "receipt_width",
-  "expense_no_receipt_below"
+  "expense_no_receipt_below",
+  "commission_per_piece",
+  "commission_held_percent"
  ],
  "fields": [
   {
@@ -1420,6 +1422,22 @@
    "label": "Expense without a photo: under this amount / مصروف بدون صورة تحت مبلغ",
    "permlevel": 1,
    "description": "D-145 item 6: an expense strictly under this amount may be recorded without a receipt photo; it is marked and always waits for the owner. Empty or 0: a photo for every expense (the default). Owner only, with a new reason (limit_change_reason), logged before and after."
+  },
+  {
+   "fieldname": "commission_per_piece",
+   "fieldtype": "Currency",
+   "label": "Sales commission per piece / عمولة القطعة",
+   "default": "1",
+   "permlevel": 1,
+   "description": "D-146: the salesperson's commission per piece sold on the monthly pay sheet (his rule: 1 EGP). Owner only, with a new reason (limit_change_reason), logged before and after."
+  },
+  {
+   "fieldname": "commission_held_percent",
+   "fieldtype": "Percent",
+   "label": "Commission held back against returns / محجوز للمرتجع %",
+   "default": "15",
+   "permlevel": 1,
+   "description": "D-146: the share of the commission held back until the season ends (his rule: 15 % now). Owner only, with a new reason, logged before and after."
   }
  ],
  "hide_toolbar": 0,

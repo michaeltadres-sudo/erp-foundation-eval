@@ -335,6 +335,9 @@ if "paris_erp.permission_rules.flush_asks" not in after_request:
 # for who may view their expense (list, permission, every route; Administrator too), never deleted, moved, made public or shared; the expense's
 # Journal Entries change only through the expense; the Version rows of the expenses and categories are the owner's.
 permission_query_conditions["PARIS Branch Expense"] = "paris_erp.expenses.q_expense"
+for _pay_dt in ("PARIS Pay Rate", "PARIS Pay Adjustment"):          # D-146: salaries are personal data (the owner, the pay sheet's readers)
+    permission_query_conditions[_pay_dt] = "paris_erp.payroll.pay_query"
+    has_permission[_pay_dt] = "paris_erp.payroll.pay_permission"
 has_permission["PARIS Branch Expense"] = "paris_erp.expenses.expense_permission"
 # permission_query_conditions["File"] is set with every feature's hook in the integration block at the end          # wraps paris_erp.branch.q_file (review 2, Q04)
 # has_permission["File"] is set with every feature's hook in the integration block at the end
