@@ -31,7 +31,7 @@ CLOSES_ONLY_BY_ITSELF = {"ST1"}
 WEEKLY = {"ST3"}
 SATURDAY = 5          # Python's weekday(): Monday is 0
 # an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
-COVERED_BY = {"cash_diff_repeat": "FI1", "high_discount": "SA2"}
+COVERED_BY = {"cash_diff_repeat": "FI1"}          # high_discount stays RI1's (one invoice); only a branch day SA2 raised is left out
 NO_ORIGINAL = "without an original invoice"      # the F15 finding's own words (anomaly_logic.return_no_original)
 BACKUP_LATE_HOURS = 26                            # as the backup screen (backup_logic.is_late)
 RI1_HIGH = {"price_edited", "after_close"}

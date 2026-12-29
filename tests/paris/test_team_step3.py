@@ -43,10 +43,11 @@ def test_weekly_checks_run_on_saturday_or_when_he_asks():
 def test_ri1_leaves_to_each_built_check_its_own_rule():
     t = L()
     # review 1 #4: many cancellations stay RI1's (RI3 reads returns only; a group made only of returns is left to RI3 in ri1 itself)
-    assert t.COVERED_BY == {"cash_diff_repeat": "FI1", "high_discount": "SA2"}
+    # D-072 (step 5 review #2): the unusual discount of one invoice stays RI1's; ri1 leaves out only a branch day SA2 raised
+    assert t.COVERED_BY == {"cash_diff_repeat": "FI1"}
     rules = ["dup_invoice", "high_discount", "many_cancels", "return_no_original", "below_cost", "price_edited", "cash_diff_repeat"]
     assert t.ri1_rules(rules, {"RI3", "RI1"}) == rules
-    assert t.ri1_rules(rules, {"RI3", "FI1", "SA2"}) == ["dup_invoice", "many_cancels", "return_no_original", "below_cost", "price_edited"]
+    assert t.ri1_rules(rules, {"RI3", "FI1", "SA2"}) == ["dup_invoice", "high_discount", "many_cancels", "return_no_original", "below_cost", "price_edited"]
     assert t.ri1_severity("price_edited") == "High" and t.ri1_severity("after_close") == "High" and t.ri1_severity("dup_invoice") == "Medium"
 
 

@@ -182,6 +182,11 @@ def ri1(ctx):
     groups = {}
     for r in rows:
         groups.setdefault((r.branch or "", r.rule, str(r.day)), []).append(r)
+    # step 5 review #2: the unusual discount of one invoice stays here, except on a branch day the sales manager already raised (SA2)
+    for key in [k for k in groups if k[1] == "high_discount"]:
+        co = frappe.db.get_value("Warehouse", key[0], "company") if key[0] else None
+        if frappe.db.exists("PARIS Team Card", {"card_key": L.card_key("SA2", co, key[0] or None, "discount", key[2])}):
+            del groups[key]
     # review 1 #4: many cancellations stay here, but a group made only of returns is RI3's (it reads every return)
     for key in [k for k in groups if k[1] == "many_cancels"]:
         docs = [d[1] for x in groups[key] for d in (json.loads(x.documents or "[]") or []) if d and d[0] == "Sales Invoice"]
@@ -246,8 +251,14 @@ def sa1(ctx):
     past = [getdate(add_days(y, -7 * k)) for k in range(1, 5)]
     per = _branch_days(ctx, [y] + past)
     branches = {(co, br) for (co, br, _d) in per}
-    cards = []
+    closed = {B.branch_of_profile(c.pos_profile) for c in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": y},
+                                                                          fields=["pos_profile", "status"], limit_page_length=0) if (c.status or "") != "Failed"}
+    unsynced = {B.branch_of_profile(p) for p in frappe.get_all("PARIS Sync Issue", filters={"status": "Open"}, pluck="pos_profile") if p}
+    cards, missing = [], []
     for co, br in sorted(branches, key=str):
+        if br not in closed or br in unsynced:
+            missing.append(br)              # design 2.5: no closing for the day or an unsent till: no «البيع نزل», the check says it could not see
+            continue
         hist = [DRL.sales_block(per.get((co, br, str(d)), []))["net_total"] for d in past]
         now_net = DRL.sales_block(per.get((co, br, str(y)), []))["net_total"]
         sev = L.sales_drop_severity(now_net, hist)
@@ -257,7 +268,7 @@ def sa1(ctx):
             cards.append(_card("SA1", "O", co, br, "drop", str(y), sev,
                                f"بيع {_branch_name(br)} امبارح {now_net:,.0f} بس، والمعتاد في اليوم ده حوالي {avg:,.0f}",
                                ["شوف التقرير اليومي للفرع", "اتأكد إن كل الورديات اتقفلت والمبيعات اترفعت"], "daily", amount=now_net))
-    return _done(cards)
+    return _done(cards, complete=not missing, notes=[f"not closed or not synced yesterday: {L.safe_name(b) or '-'}" for b in missing])
 
 
 def sa2(ctx):
@@ -266,7 +277,8 @@ def sa2(ctx):
     from paris_erp import daily_report as DR
 
     start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
-    days = [getdate(add_days(start, k)) for k in range((getdate(ctx["today"]) - start).days + 1)]
+    last = getdate(add_days(ctx["today"], -1))                    # a whole day only: today is still selling
+    days = [getdate(add_days(start, k)) for k in range((last - start).days + 1)] if last >= start else []
     per = _branch_days(ctx, days)
     names = [i["name"] for invs in per.values() for i in invs if not i.get("is_return")]
     items = DR._trusted_children("Sales Invoice Item", "Sales Invoice", names, ["qty", "rate", "price_list_rate"]) if names else []
@@ -280,7 +292,7 @@ def sa2(ctx):
         sev = L.discount_severity(disc, sales)
         if sev:
             cards.append(_card("SA2", "O", co, br, "discount", day, sev,
-                               f"خصومات {_branch_name(br)} يوم {day} بـ{disc:,.0f} ({L.discount_pct(disc, sales)} % من البيع)",
+                               f"خصومات {_where(br)} يوم {day} بـ{disc:,.0f} ({L.discount_pct(disc, sales)} % من البيع قبل الخصم)",
                                ["شوف الخصومات في التقرير اليومي", "ده يتراجع، مش اتهام"], "daily", amount=disc))
     return _done(cards)
 
@@ -403,7 +415,7 @@ CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1
           "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
-         "FI1": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
+         "FI1": "paris_erp.daily_report", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
 
 
 def as_of_dt(ctx):
