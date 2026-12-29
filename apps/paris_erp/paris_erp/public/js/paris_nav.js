@@ -379,6 +379,11 @@
 		return a;
 	}
 	// one bar on the phone (Frappe's own tab bar is hidden under ours): its Profile tab, the person's own page and the desk's sign-out, is here
+	// owner-lab 52546079142: a simple screen (branch manager, cashier, accountant, salesperson) opens no /desk/profile, so it is never offered
+	function simpleScreen() {
+		var ws = window.frappe && frappe.boot && frappe.boot.paris_workspace;
+		return !!(ws && ws.simple);
+	}
 	function profileLink(cls) {
 		var a = el("a", cls);
 		a.setAttribute("data-pn", "me");
@@ -407,7 +412,7 @@
 		bar.setAttribute("aria-label", "القايمة");
 		dock.appendChild(bar);
 		if (DESK) dock.appendChild(homeLink("pn-tab pn-home"));
-		if (DESK) dock.appendChild(profileLink("pn-tab pn-me"));
+		if (DESK && !simpleScreen()) dock.appendChild(profileLink("pn-tab pn-me"));
 		if (DESK) dock.appendChild(outButton("pn-tab pn-out"));
 		root.appendChild(dock);
 		document.body.appendChild(root);
