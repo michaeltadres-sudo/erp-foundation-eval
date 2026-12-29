@@ -11,7 +11,8 @@ from paris_erp import branch as B
 from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
-ROUTES = {"daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
+ROUTES = {"transfer": "/app/stock-entry", "damaged": "/app/paris-damaged", "handover": "/app/paris-cash-handover", "deposit": "/app/paris-deposit",
+          "daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
 
@@ -228,6 +229,54 @@ def ri5(ctx):
     return _done(cards, notes=["MON-1 health events are not in this copy"])
 
 
+def st5(ctx):
+    """ST5: a transfer between branches sent and not confirmed by the receiving branch 3 days later (the branch desk's own query)."""
+    old = add_days(ctx["today"], -3)
+    rows = frappe.db.sql("""select se.name, se.company, se.posting_date, min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, sum(d.qty) as qty
+                            from `tabStock Entry` se join `tabStock Entry Detail` d on d.parent = se.name and d.parenttype = 'Stock Entry'
+                            where se.docstatus = 1 and se.purpose = 'Material Transfer' and se.paris_receipt_status = 'Pending' and se.posting_date <= %s
+                            group by se.name, se.company, se.posting_date""", (old,), as_dict=True)
+    cards = []
+    for r in rows:
+        cards.append(_card("ST5", "S", r.company, r.to_branch, r.name, "", "Medium",
+                           f"نقل {flt(r.qty):,.0f} قطعة من {_where(r.from_branch)} لـ{_where(r.to_branch)} من يوم {r.posting_date} ولسه ما اتأكدش",
+                           ["كلّم الفرع اللي استلم يأكّد الاستلام"], "transfer", evidence=[{"doctype": "Stock Entry", "name": r.name}], quantity=flt(r.qty)))
+    return _done(cards)
+
+
+def st6(ctx):
+    """ST6: a damaged lot still Recorded with no decision 7 days after it was recorded (the damaged goods table), one card per branch."""
+    old = add_days(ctx["today"], -7)
+    rows = frappe.get_all("PARIS Damaged Lot", filters={"status": "Recorded", "recorded_on": ["<", f"{old} 00:00:00"]},
+                          fields=["name", "company", "branch", "qty"], limit_page_length=0)
+    per = {}
+    for r in rows:
+        per.setdefault((r.company, r.branch or ""), []).append(r)
+    cards = []
+    for (co, br), items in sorted(per.items(), key=str):
+        cards.append(_card("ST6", "S", co, br or None, "waiting", "", "Medium",
+                           f"{len(items)} بضاعة تالفة في {_where(br)} مستنية قرار من أكتر من أسبوع ({sum(flt(x.qty) for x in items):,.0f} قطعة)",
+                           ["افتح البضاعة التالفة وقرّر: ترجع للمورد، تتباع، ولا تتشطب"], "damaged",
+                           evidence=[{"doctype": "PARIS Damaged Lot", "name": x.name} for x in items[:10]], quantity=len(items)))
+    return _done(cards)
+
+
+# ---------------------------------------------------------------- the customers manager (learning: shown, never sent)
+def cu1(ctx):
+    """CU1: reservations past their pickup date, a count per branch (who the customers are stays on the reservations screen)."""
+    rows = frappe.get_all("PARIS Deposit", filters={"status": "Open", "pickup_date": ["<", str(ctx["today"])]}, fields=["name", "company", "branch"],
+                          limit_page_length=0)
+    per = {}
+    for r in rows:
+        per.setdefault((r.company, r.branch or ""), []).append(r.name)
+    cards = []
+    for (co, br), names in sorted(per.items(), key=str):
+        cards.append(_card("CU1", "S", co, br or None, "late_pickup", "", "Medium", f"{len(names)} حجز في {_where(br)} عدّى ميعاد استلامه",
+                           ["كلّم الزباين أو قرّر في الحجوزات"], "deposit", evidence=[{"doctype": "PARIS Deposit", "name": n} for n in names[:10]],
+                           quantity=len(names)))
+    return _done(cards)
+
+
 # ---------------------------------------------------------------- the sales manager
 INV_FIELDS = ["name", "company", "pos_profile", "posting_date", "is_return", "grand_total", "rounded_total", "discount_amount"]
 
@@ -394,6 +443,30 @@ def fi6(ctx):
     return _done(cards)
 
 
+def fi2(ctx):
+    """FI2: a cash handover not confirmed past the owner's own late hours (the handover screen's pending list core, standing) and one
+    confirmed with a difference in the last 7 days since the switch-on (a fact)."""
+    from paris_erp import cash_handover as HO
+    from paris_erp import handover_logic as HL
+
+    cards = []
+    for r in HL.pending(HO._rows({"status": "Pending"}), get_datetime(ctx["as_of"]), HO.settings().late_hours):
+        if not r.get("late"):
+            continue
+        cards.append(_card("FI2", "S", r.get("company"), r.get("branch"), r["name"], "", "High",
+                           f"كاش متبعت من {_where(r.get('branch'))} من {int(r['age_hours'])} ساعة ولسه ما اتأكدش ({flt(r['amount']):,.0f})",
+                           ["اتأكد إن الفلوس وصلت وأكّد الاستلام"], "handover", evidence=[{"doctype": "PARIS Cash Handover", "name": r["name"]}],
+                           amount=flt(r["amount"]), people=[r.get("from_user")]))
+    start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
+    for r in frappe.get_all("PARIS Cash Handover", filters={"status": "Confirmed with Difference", "confirmed_on": [">=", f"{start} 00:00:00"]},
+                            fields=["name", "company", "branch", "difference", "from_user", "confirmed_on"], limit_page_length=0):
+        cards.append(_card("FI2", "O", r.company, r.branch, r.name, "", "High",
+                           f"كاش وصل من {_where(r.branch)} بفرق {abs(flt(r.difference)):,.0f} يوم {getdate(r.confirmed_on)}",
+                           ["راجع التسليم مع اللي بعته", "ده يتراجع، مش اتهام"], "handover", evidence=[{"doctype": "PARIS Cash Handover", "name": r.name}],
+                           amount=abs(flt(r.difference)), people=[r.from_user]))
+    return _done(cards)
+
+
 # ---------------------------------------------------------------- the purchasing manager
 def pu4(ctx):
     """PU4: an automatic draft purchase order (the purchase screen's own drafts) waiting over 2 days for approval."""
@@ -412,10 +485,11 @@ def pu4(ctx):
 
 
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
-          "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2}
+          "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2,
+          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
-         "FI1": "paris_erp.daily_report", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
+         "FI1": "paris_erp.daily_report", "ST6": "PARIS Damaged Lot", "FI2": "PARIS Cash Handover", "CU1": "PARIS Deposit", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
 
 
 def as_of_dt(ctx):
