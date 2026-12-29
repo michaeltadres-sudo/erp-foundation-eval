@@ -338,6 +338,8 @@ permission_query_conditions["PARIS Branch Expense"] = "paris_erp.expenses.q_expe
 for _pay_dt in ("PARIS Pay Rate", "PARIS Pay Adjustment"):          # D-146: salaries are personal data (the owner, the pay sheet's readers)
     permission_query_conditions[_pay_dt] = "paris_erp.payroll.pay_query"
     has_permission[_pay_dt] = "paris_erp.payroll.pay_permission"
+before_request.append("paris_erp.payroll.before_request")           # D-036 at every route (Frappe lets Administrator past has_permission hooks)
+auth_hooks.append("paris_erp.payroll.after_auth")
 has_permission["PARIS Branch Expense"] = "paris_erp.expenses.expense_permission"
 # permission_query_conditions["File"] is set with every feature's hook in the integration block at the end          # wraps paris_erp.branch.q_file (review 2, Q04)
 # has_permission["File"] is set with every feature's hook in the integration block at the end

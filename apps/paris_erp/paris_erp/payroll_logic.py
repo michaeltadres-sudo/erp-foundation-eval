@@ -22,12 +22,17 @@ def _r(x):
     return round(float(x) + 1e-9, 2)
 
 
-def commission(pieces, per_piece, held_percent):
-    """His rule: a fixed amount per piece sold; a share is held back against returns until the season ends (paid then, less 1 a returned piece)."""
-    p = max(0.0, float(pieces or 0))
-    gross = _r(p * float(per_piece or 0))
-    held = _r(gross * max(0.0, min(100.0, float(held_percent or 0))) / 100.0)
-    return {"pieces": int(p) if p == int(p) else p, "gross": gross, "held": held, "paid": _r(gross - held)}
+def held_split(due, held_percent):
+    """The commission due (F5's, returns already taken back) and the owner's share held back against returns until the season ends. A month
+    with more returned than sold takes the difference back and holds nothing."""
+    gross = _r(due or 0)
+    held = _r(gross * max(0.0, min(100.0, float(held_percent or 0))) / 100.0) if gross > 0 else 0.0
+    return {"gross": gross, "held": held, "paid": _r(gross - held)}
+
+
+def whole(x):
+    x = float(x or 0)
+    return int(x) if x == int(x) else x
 
 
 def net_row(salary, commission_paid, bonuses, penalties, advance):
@@ -58,5 +63,5 @@ def csv_text(rows):
     w = csv.writer(buf)
     w.writerow([AR[c] for c in COLUMNS])
     for r in rows:
-        w.writerow([("'" + str(r.get(c) or "")) if c in ("employee_name", "branch") and str(r.get(c) or "")[:1] in "=+-@" else r.get(c) for c in COLUMNS])
+        w.writerow([("'" + str(r.get(c) or "")) if c in ("employee_name", "branch") and str(r.get(c) or "")[:1] in ("=", "+", "-", "@", "\t", "\r") else r.get(c) for c in COLUMNS])
     return "\ufeff" + buf.getvalue()

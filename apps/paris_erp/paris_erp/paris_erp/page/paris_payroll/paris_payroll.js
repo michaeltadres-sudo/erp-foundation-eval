@@ -25,6 +25,7 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 				try {
 					await frappe.xcall("paris_erp.payroll.record_adjustment", { employee: v.employee, month: month.get_value(), kind: v.kind, amount: v.amount, reason: v.reason });
 					frappe.show_alert({ message: "اتسجل، ومستني موافقة المالك", indicator: "green" });
+					loadPending();
 				} catch (e) {
 					frappe.msgprint("ماتسجلش.");
 				}
@@ -33,22 +34,65 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 		d.show();
 	});
 
+	const $pending = $('<div dir="rtl" style="text-align:right;max-width:900px;margin:auto"></div>').prependTo(page.main);
+
+	// the owner approves or rejects here (review 1 #9); anybody else sees nothing of this list
+	async function loadPending() {
+		let rows;
+		try {
+			rows = await frappe.xcall("paris_erp.payroll.pending_adjustments", {}, "GET");
+		} catch (e) {
+			$pending.empty();
+			return;
+		}
+		if (!rows.length) {
+			$pending.empty();
+			return;
+		}
+		const kindAr = { Bonus: "مكافأة", Penalty: "خصم" };
+		$pending.get(0).innerHTML = `<h5>${esc("مستني موافقتك")}</h5>` + rows.map((r, i) => `<div class="frappe-card" style="padding:10px;margin-bottom:8px">
+<b>${esc(kindAr[r.kind] || r.kind)} ${num(r.amount)}</b> ${esc("لـ")} ${esc(r.employee_name)} <span class="text-muted small">${esc(r.month)} ${esc(r.branch || "")}</span>
+<div class="small">${esc(r.reason)}</div><div class="text-muted small">${esc("سجّلها")} ${esc(r.recorded_by)}</div>
+<button class="btn btn-xs btn-primary" data-ok="1" data-i="${i}">${esc("موافق")}</button>
+<button class="btn btn-xs btn-default" data-ok="0" data-i="${i}">${esc("رفض")}</button></div>`).join("");
+		$pending.find("button").on("click", function () {
+			const r = rows[cint($(this).attr("data-i"))];
+			const ok = $(this).attr("data-ok") === "1";
+			const send = async (note) => {
+				try {
+					await frappe.xcall("paris_erp.payroll.decide_adjustment", { name: r.name, approve: ok ? 1 : 0, note: note || "" });
+					frappe.show_alert({ message: ok ? "اتوافق عليها" : "اترفضت", indicator: ok ? "green" : "orange" });
+				} catch (e) {
+					frappe.msgprint("ماتمتش.");
+				}
+				loadPending();
+				load();
+			};
+			if (ok) {
+				frappe.confirm(esc("توافق على " + (kindAr[r.kind] || r.kind) + " " + format_number(r.amount, null, 2) + " لـ " + r.employee_name + "؟"), () => send(""));
+			} else {
+				frappe.prompt({ fieldname: "note", fieldtype: "Small Text", label: "سبب الرفض", reqd: 1 }, (v) => send(v.note), "رفض");
+			}
+		});
+	}
+
 	async function load() {
 		const args = { month: month.get_value() || "" };
 		let r;
 		try {
 			r = await frappe.xcall("paris_erp.payroll.monthly_sheet", args, "GET");
 		} catch (e) {
-			$body.html(`<div class="text-muted" style="padding:20px">${esc("الكشف ده للمالك والمحاسب بس، أو الشهر مش صح (سنة-شهر).")}</div>`);
+			$body.html(`<div class="text-muted" style="padding:20px">${esc("الكشف ده للمالك والمحاسب بس، أو الشهر مش صح (سنة-شهر). مدير الفرع يقدر يسجّل مكافأة أو خصم لموظفين فرعه من الزرار فوق.")}</div>`);
 			return;
 		}
 		const L = r.labels || {};
 		const cols = ["employee_name", "salary", "commission_paid", "commission_held", "bonuses", "penalties", "advance", "net"];
 		const head = cols.map((c) => `<th>${esc(L[c] || c)}</th>`).join("");
 		const rows = r.rows.map((x) => "<tr>" + cols.map((c) => `<td>${c === "employee_name" ? esc(x[c]) + `<div class="text-muted small">${esc(x.branch || "")}</div>` : num(x[c])}</td>`).join("") + "</tr>").join("");
-		$body.get(0).innerHTML = `<div class="text-muted small" style="margin-bottom:8px">${esc("العمولة " + r.commission_per_piece + " للقطعة، ومحجوز " + r.commission_held_percent + "% للمرتجع لآخر الموسم. الكشف بيحسب بس، الصرف عندك.")}</div>
+		$body.get(0).innerHTML = `<div class="text-muted small" style="margin-bottom:8px">${esc("العمولة من قاعدة كل بياع في شاشة البياعين، ومحجوز منها " + r.commission_held_percent + "% للمرتجع لآخر الموسم. الكشف بيحسب بس، الصرف عندك.")}</div>
 <div style="overflow-x:auto"><table class="table table-condensed"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody>
 <tfoot><tr><th>${esc("الإجمالي")}</th>${cols.slice(1).map((c) => `<th>${num(r.totals[c])}</th>`).join("")}</tr></tfoot></table></div>`;
 	}
+	loadPending();
 	load();
 };
