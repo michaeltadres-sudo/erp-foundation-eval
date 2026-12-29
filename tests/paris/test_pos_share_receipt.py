@@ -53,3 +53,9 @@ def test_sharing_is_the_cashiers_choice_and_works_offline():
     assert "AbortError" in f                                 # the cashier closing the share sheet is no error
     for b in ("pp-done-share", "pp-ret-share", "pp-ex-share"):
         assert f'id="{b}"' in js, b
+
+
+def test_the_browser_check_draws_the_picture():
+    import pathlib
+    e2e = (pathlib.Path(__file__).resolve().parent / "pos_ui_e2e.py").read_text(encoding="utf-8")
+    assert "U18h_receipt_picture" in e2e and "receiptPicture" in page()

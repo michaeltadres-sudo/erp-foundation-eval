@@ -1027,6 +1027,12 @@ def U18g_phone_camera_scan(pg):
         R.check("U18g_phone_camera_scan", got1, [(sku, 1)])
         ph.wait_for_timeout(3000)        # the same tag still in front of the camera, the window kept open: never a second piece
         R.check("U18g_same_piece_not_added_twice", [(x["item"], x["qty"]) for x in lines(ph)], [(sku, 1)])
+        # printing from the phone (step 2): the customer's copy drawn as a picture at the paper's width, with writing on it
+        rc = {"shop": BRANCH, "kindLabel": "فاتورة بيع", "number": "ACC-SINV-2026-00042", "invoice": "ACC-SINV-2026-00042", "total": 850,
+              "lines": [{"title": "جاكيت أسود L", "qty": 1, "price": 850, "unit": 850}], "payments": [{"label": "نقدي", "amount": 850}],
+              "receipt": {"width": "80"}}
+        pic = ph.evaluate("(rc) => window.parisPOS.receiptPicture(rc)", rc)
+        R.check("U18h_receipt_picture", (pic["width"], pic["height"] > 300, pic["dark"] > 2000), (576, True, True))
         ph.keyboard.press("Escape")
         ph.wait_for_timeout(1500)
         R.check("U18g_camera_stops", ph.evaluate("() => [...document.querySelectorAll('.barcode-scanner video')].filter(v => v.srcObject && v.srcObject.active).length"), 0)
