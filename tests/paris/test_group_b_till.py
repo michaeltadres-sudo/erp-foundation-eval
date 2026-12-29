@@ -189,7 +189,7 @@ def test_the_screen_uses_them():
 def test_the_receipt_settings_fields():
     f = {x["fieldname"]: x for x in SETTINGS["fields"]}
     for k in RECEIPT_FIELDS:
-        assert k in f and f[k].get("permlevel") == 1, k
+        assert k in f and f[k].get("permlevel") == 1 and k in SETTINGS["field_order"], k
     assert f["receipt_policy"]["fieldtype"] in ("Small Text", "Text")
     assert f["receipt_logo"]["fieldtype"] == "Attach Image"
     assert f["receipt_width"]["fieldtype"] == "Select" and f["receipt_width"]["options"].split("\n") == ["80", "58"] and str(f["receipt_width"]["default"]) == "80"
