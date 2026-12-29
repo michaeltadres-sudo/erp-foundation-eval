@@ -22,18 +22,21 @@ try:
         prof, last = rows[0][0], getdate(rows[0][1])
         branch = B.branch_of_profile(prof)
         mine = B.profiles_of_branches([branch])
-        newest = frappe.db.sql("""select max(posting_date) from `tabSales Invoice` where docstatus = 1 and is_return = 0 and pos_profile in %s""",
-                               (tuple(mine),))[0][0]
-        empty = add_days(getdate(newest), 1)
-        while frappe.db.exists("Sales Invoice", {"docstatus": 1, "is_return": 0, "pos_profile": ["in", mine], "posting_date": empty}):
-            empty = add_days(empty, 1)
-        if getdate(empty) > getdate():
-            print("INFO daily_report_empty the branch sold today: the empty day is in the future, nothing to check", flush=True)
-        else:
+        days = sorted({getdate(d[0]) for d in frappe.db.sql("""select distinct posting_date from `tabSales Invoice` where docstatus = 1
+                                                                 and is_return = 0 and pos_profile in %s""", (tuple(mine),))})
+        # CI sells today, so the day after the newest sale is in the future: take the first EARLIER day with no sale in these branches
+        # (between two sale days), else the day before the first sale (no earlier sale: none named). Always checks something.
+        sold = set(days)
+        empty = next((add_days(d, 1) for d in days if add_days(d, 1) not in sold and getdate(add_days(d, 1)) <= getdate()), None)
+        if empty and getdate(empty) <= getdate():
+            before = max(d for d in days if d < getdate(empty))
             r = DR.get_daily_report(str(empty), branch)
-            check("an_empty_day_names_the_last_day_with_a_sale", r.get("last_sales_day") == str(getdate(newest)), r.get("last_sales_day"))
-            r = DR.get_daily_report(str(newest), branch)
-            check("a_day_with_sales_names_none", r.get("last_sales_day") is None, r.get("last_sales_day"))
+            check("an_empty_day_names_the_last_day_with_a_sale", r.get("last_sales_day") == str(before), f"{empty} {r.get('last_sales_day')} {before}")
+        first = add_days(days[0], -1)
+        r = DR.get_daily_report(str(first), branch)
+        check("an_empty_day_before_any_sale_names_none", r.get("last_sales_day") is None, f"{first} {r.get('last_sales_day')}")
+        r = DR.get_daily_report(str(days[-1]), branch)
+        check("a_day_with_sales_names_none", r.get("last_sales_day") is None, r.get("last_sales_day"))
 finally:
     frappe.set_user("Administrator")
 print("INFO daily_report_empty end of script", flush=True)
