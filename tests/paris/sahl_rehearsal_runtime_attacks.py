@@ -128,6 +128,8 @@ try:
     CUSTOMERS = [["اسم العميل", "الموبايل", "الرصيد الافتتاحي", "حد الائتمان"]]
     for n in range(1, 81):
         CUSTOMERS.append([f"عميلة تجربة {TAG} {n}", f"010{int(TAG, 16) % 10 ** 4:04d}{n:04d}", RNG.choice((0, 0, 150, 300, 1250.5)), RNG.choice((0, 1000, 3000))])
+    # CI run 52569676256: a customer who already owes more than his credit limit (normal in a real move) comes in as he is
+    CUSTOMERS[1][2], CUSTOMERS[1][3] = 1250.5, 1000
     SUPPLIERS = [["اسم المورد", "الموبايل", "الرصيد الافتتاحي"]]
     for n in range(1, 16):
         SUPPLIERS.append([f"مورد تجربة {TAG} {n}", f"011{int(TAG, 16) % 10 ** 4:04d}{n:04d}", RNG.choice((2500, 10000, 42000.75))])
@@ -173,6 +175,11 @@ try:
         got = party_total("Customer", names)
         check("all_customers_are_there", len(names) == len(CUSTOMERS) - 1, len(names))
         check("the_customers_opening_balances_add_up_to_the_file", got == want, f"{got} vs {want}")
+        over = frappe.db.get_value("Customer", {"customer_name": CUSTOMERS[1][0]}, "name")
+        lim = frappe.db.get_value("Customer Credit Limit", {"parent": over, "parenttype": "Customer"}, "credit_limit")
+        check("a_customer_over_his_limit_comes_in_with_his_balance_and_his_limit", party_total("Customer", [over]) == 1250.5 and float(lim or 0) == 1000,
+              f"{party_total('Customer', [over])} {lim}")
+        check("his_limit_is_logged", bool(frappe.get_all("PARIS Audit Log", filters={"event": "credit_limit_change", "reference_name": over}, limit=1)))
         mob = CUSTOMERS[1][1]
         check("a_mobile_keeps_its_leading_zero", bool(frappe.db.exists("Contact Phone", {"phone": mob})), mob)
         step("suppliers", "supplier", "sahl_suppliers.xlsx", SUPPLIERS)
