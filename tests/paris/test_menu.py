@@ -262,19 +262,23 @@ def test_the_menu_grants_nothing():
 
 
 def test_role_screens_scope_is_unchanged():
-    """The menu adds no page, doctype or module to any staff screen (a permission change is the owner's)."""
-    assert RS.SCOPE[RS.MANAGER]["pages"] == frozenset({"paris-pos", "paris-approvals", "paris-cash-handover"})
-    assert RS.SCOPE[RS.ACCOUNTANT]["pages"] == frozenset({"paris-cash-handover"})
-    assert RS.SCOPE[RS.CASHIER]["pages"] == frozenset({"paris-pos"})
-    assert RS.SCOPE[RS.SALES]["pages"] == frozenset() and RS.SCOPE[RS.KEEPER]["pages"] == frozenset()
+    """The menu adds no page, doctype or module to any staff screen (a permission change is the owner's).
+    D-072 (29 Dec 2026): the pages below were opened by the OWNER's decision D-143 (25 Dec, «آه، امشي على كده»): branch manager the daily report,
+    damaged goods, month close, his branch's ranking card and attendance; accountant damaged goods, month close and attendance; cashier and
+    salesperson their own attendance. The test still pins the scope exactly: any other change fails it."""
+    assert RS.SCOPE[RS.MANAGER]["pages"] == frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged",
+                                                       "paris-month-close", "paris-branch-rank", "paris-attendance"})
+    assert RS.SCOPE[RS.ACCOUNTANT]["pages"] == frozenset({"paris-cash-handover", "paris-damaged", "paris-month-close", "paris-attendance"})
+    assert RS.SCOPE[RS.CASHIER]["pages"] == frozenset({"paris-pos", "paris-attendance"})
+    assert RS.SCOPE[RS.SALES]["pages"] == frozenset({"paris-attendance"}) and RS.SCOPE[RS.KEEPER]["pages"] == frozenset()
     assert RS.ALWAYS_PAGES == frozenset({"paris-home", "print"})
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------- design defects
 def test_defect_1_pages_the_feature_allows_but_the_simple_screen_closes():
-    """PROVEN, NOT FIXED (it would open pages to roles: the owner decides). The page's own roles (and its feature's default) let the role in,
-    but role_screens_logic.SCOPE closes the page to that simple screen, so the menu does not show it (same detection) and a direct link is
-    refused [ROLE_SCOPE]."""
+    """Was PROVEN, NOT FIXED (it would open pages to roles: the owner decides). The owner decided (D-143, 25 Dec 2026): the ten pages are open.
+    D-072 (29 Dec 2026): the check is turned round: none of the ten is closed any more, and the menu now lists each of them for its screen
+    (the menu still follows the screen: it shows a page only where the scope has it)."""
     att = (APP / "attendance.py").read_text(encoding="utf-8")
     assert '"ATT-SELF": ("All",)' in att and '"ATT-REPORT": BACK_OFFICE + (B.MANAGER_ROLE,)' in att
     dr = (APP / "daily_report.py").read_text(encoding="utf-8")
@@ -290,12 +294,14 @@ def test_defect_1_pages_the_feature_allows_but_the_simple_screen_closes():
                          ("paris-attendance", RS.CASHIER), ("paris-attendance", RS.SALES)):
         if _page_roles(page) == [] and not RS.page_allowed(screen, page):          # a page with no roles is open to every desk user
             found.append((page, screen))
-    assert len(found) == 10, found
-    # the menu follows the screen, never the other way round
-    for page, screen in found:
+    assert found == [], found
+    # the menu follows the screen: each opened page is now listed where a menu entry names that screen
+    for page, screen in (("paris-daily-report", RS.MANAGER), ("paris-branch-rank", RS.MANAGER), ("paris-attendance", RS.MANAGER),
+                         ("paris-damaged", RS.MANAGER), ("paris-month-close", RS.MANAGER), ("paris-damaged", RS.ACCOUNTANT),
+                         ("paris-month-close", RS.ACCOUNTANT), ("paris-attendance", RS.ACCOUNTANT)):
         shown = [e["key"] for e in M.ENTRIES if e["kind"] == "page" and e["target"] == page and screen in e["menu"]]
         m = M.menu_for(screen, lambda e: not (e["kind"] == "page" and not RS.page_allowed(screen, e["target"])))
-        assert not {e["k"] for e in m["entries"]} & set(shown), (page, screen)
+        assert shown and set(shown) <= {e["k"] for e in m["entries"]}, (page, screen)
 
 
 def test_defect_3_transfers_button_follows_the_feature_rule():

@@ -90,10 +90,15 @@ def _kept(items, allowed):
 
 # ------------------------------------------------------------------------------------------------------------- the server's refusals stay
 def test_the_scope_is_not_widened():
-    """Hiding is the whole change: no page, module, report module or doctype was added to any screen's scope."""
+    """Hiding is the whole change: no page, module, report module or doctype was added to any screen's scope (but the owner's D-143 pages)."""
+    # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
     assert {w: L.SCOPE[w]["pages"] for w in L.SIMPLE} == {
-        L.CASHIER: frozenset({"paris-pos"}), L.MANAGER: frozenset({"paris-pos", "paris-approvals", "paris-cash-handover"}),
-        L.KEEPER: frozenset(), L.ACCOUNTANT: frozenset({"paris-cash-handover"}), L.SALES: frozenset()}
+        L.CASHIER: frozenset({"paris-pos", "paris-attendance"}),
+        L.MANAGER: frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged", "paris-month-close",
+                              "paris-branch-rank", "paris-attendance"}),
+        L.KEEPER: frozenset(), L.ACCOUNTANT: frozenset({"paris-cash-handover", "paris-damaged", "paris-month-close", "paris-attendance"}),
+        L.SALES: frozenset({"paris-attendance"})}
     assert L.ALWAYS_PAGES == frozenset({"paris-home", "print"})
     assert {w: L.SCOPE[w]["modules"] for w in L.SIMPLE} == {L.CASHIER: frozenset(), L.MANAGER: frozenset(), L.KEEPER: frozenset({"Stock"}),
                                                             L.ACCOUNTANT: frozenset({"Accounts"}), L.SALES: frozenset()}
@@ -116,9 +121,11 @@ def test_no_sidebar_link_to_a_page_the_screen_closes(ws):
 
 def test_the_manager_sees_his_pages_and_not_the_others():
     pages = {t for k, t in _kept(PARIS_SIDEBAR, _keep((L.MANAGER,))) if k == "Page"}
-    assert {"paris-pos", "paris-cash-handover", "paris-home"} <= pages
-    for p in ("paris-damaged", "paris-month-close", "paris-campaigns", "paris-daily-report", "paris-branch-rank", "paris-attendance",
-              "paris-morning-summary"):
+    # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    assert {"paris-pos", "paris-cash-handover", "paris-home", "paris-damaged", "paris-month-close", "paris-daily-report", "paris-branch-rank",
+            "paris-attendance"} <= pages
+    for p in ("paris-campaigns", "paris-morning-summary"):
         assert p not in pages, p
     # the approvals page is in his scope, but its own gate (the inbox) decides: not shown when it would refuse him
     gated = {t for k, t in _kept(PARIS_SIDEBAR, _keep((L.MANAGER,), page_ok=lambda p: p != "paris-approvals")) if k == "Page"}
@@ -197,9 +204,11 @@ def test_link_of_and_closed_urls():
 def test_hide_rules_for_the_desk_links_outside_the_sidebar():
     closed = [p for p in ALL_PAGES if not L.page_allowed((L.MANAGER,), p)]
     r = L.hide_rules((L.MANAGER,), closed, ["Accounting", "Stock", "Home"], {"paris-attendance", "sales-invoice", "stock"})
-    for p in ("desktop", "search", "notifications", "profile", "dashboard-view", "paris-damaged", "paris-month-close", "paris-campaigns",
-              "paris-daily-report", "paris-branch-rank"):
+    # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    for p in ("desktop", "search", "notifications", "profile", "dashboard-view", "paris-campaigns", "paris-morning-summary"):
         assert p in r["pages"], p
+    assert not {"paris-damaged", "paris-month-close", "paris-daily-report", "paris-branch-rank"} & set(r["pages"])
     assert "paris-attendance" not in r["pages"]          # the doctype list of the same slug opens (the person reads PARIS Attendance)
     assert not {"paris-pos", "paris-cash-handover", "paris-home", "print"} & set(r["pages"])
     assert r["workspaces"] == ["accounting", "home"]     # "stock" is also a list he reads: never hidden by its slug
@@ -297,12 +306,14 @@ def _closed(href, rules, origin="https://shop.test"):
 def test_the_desk_links_the_screen_closes_are_recognised():
     closed = [p for p in ALL_PAGES if not L.page_allowed((L.MANAGER,), p)]
     rules = L.hide_rules((L.MANAGER,), closed, ["Accounting", "Stock", "Selling"], {"paris-attendance", "sales-invoice"})
-    for h in ("/desk/search", "/desk/notifications", "/desk/profile", "/desk/paris-erp/paris-damaged", "/desk/paris-erp/paris-month-close",
-              "/desk/paris-erp/paris-campaigns", "/desk/paris-erp/paris-daily-report", "/desk/paris-erp/paris-branch-rank",
+    # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    for h in ("/desk/search", "/desk/notifications", "/desk/profile", "/desk/paris-erp/paris-campaigns", "/desk/paris-erp/paris-morning-summary",
               "/desk/accounts/dashboard-view/Accounts", "/desk/accounts/accounting", "/desk/stock", "/app/selling", "/banking", "/banking/x",
               "https://shop.test/desk/profile", "/desk/query-report/Profit%20and%20Loss%20Statement", "/desk/accounts/query-report/Balance%20Sheet"):
         assert _closed(h, rules) is True, h
     for h in ("/desk", "/desk/paris-home", "/desk/paris-pos", "/desk/paris-erp/paris-cash-handover", "/desk/paris-erp/paris-attendance",
+              "/desk/paris-erp/paris-damaged", "/desk/paris-erp/paris-month-close", "/desk/paris-erp/paris-daily-report", "/desk/paris-erp/paris-branch-rank",
               "/desk/paris-erp/paris-cash-move", "/desk/sales-invoice", "/desk/sales-invoice/SINV-0001", "/desk/stock/item",
               "/desk/query-report/PARIS%20Monthly%20Branch%20Expenses", "/paris-menu?door=stock", "/stocktake", "https://other.test/desk/profile",
               "#", "javascript:void(0)", "/bankingx"):
@@ -497,7 +508,7 @@ def test_a_document_named_like_a_page_keeps_its_link():
     for h in ("/desk/sales-invoice/profile", "/desk/sales-invoice/backups", "/desk/item/activity", "/desk/paris-erp/item/profile",
               "/desk/sales-invoice/SINV-1/profile"):
         assert _closed(h, rules) is False, h
-    for h in ("/desk/profile", "/desk/backups", "/desk/paris-erp/paris-damaged", "/desk/accounts/dashboard-view/Accounts", "/app/selling/backups",
+    for h in ("/desk/profile", "/desk/backups", "/desk/paris-erp/paris-campaigns", "/desk/accounts/dashboard-view/Accounts", "/app/selling/backups",
               "/desk/search"):
         assert _closed(h, rules) is True, h
     js = (APP / "public/js/paris_role_screens.js").read_text(encoding="utf-8")
