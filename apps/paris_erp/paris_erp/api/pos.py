@@ -1924,7 +1924,11 @@ def sync_offline(batch: str):
     if len(entries) > 200:
         fail("BAD_PAYLOAD", "at most 200 invoices per batch")
     with cashier_api():        # D-025 #1 (paris_erp.pos_guard)
-        return {"results": [_sync_one(e if isinstance(e, dict) else {}) for e in entries]}
+        results = [_sync_one(e if isinstance(e, dict) else {}) for e in entries]
+    from paris_erp import unsent_alert
+
+    unsent_alert.late_arrivals(entries, results)       # D-145 item 8: a sale that reached the server two hours late alerts (never raises)
+    return {"results": results}
 
 
 # ---------------------------------------------------------------- WhatsApp (stub)

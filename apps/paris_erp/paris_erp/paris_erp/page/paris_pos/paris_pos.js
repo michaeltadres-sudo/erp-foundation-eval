@@ -499,6 +499,34 @@ ${bc ? `<div class="rc-bcwrap">${bc}<div class="rc-bcnum">${esc(barcodeText(rc.i
 ${policy ? `<div class="rc-policy">${esc(policy).replace(/\n/g, "<br>")}</div>` : ""}
 ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` : ""}`;
 	}
+	// D-145 item 8: the sales still on this device. A time the till saved ("YYYY-MM-DD HH:MM:SS", device time); a bad one never counts as
+	// overdue. overdue = waiting `hours` or more.
+	function unsentState(queue, nowMs, hours) {
+		const pend = (queue || []).filter((e) => e && e.status === "pending");
+		let oldest = null,
+			oldestMs = null,
+			overdue = 0;
+		pend.forEach((e) => {
+			const t = Date.parse(String(e.created_at || "").replace(" ", "T"));
+			if (isNaN(t)) return;
+			if (nowMs - t >= hours * 3600000) overdue += 1;
+			if (oldestMs === null || t < oldestMs) {
+				oldestMs = t;
+				oldest = e.created_at;
+			}
+		});
+		return { pending: pend.length, overdue, oldest_at: oldest, oldest_hours: oldestMs === null ? 0 : Math.floor((nowMs - oldestMs) / 3600000) };
+	}
+	// the paper list of the sales not sent yet (oldest first), for the end of a shift without internet (the study's point 3)
+	function unsentListHtml(queue) {
+		const pend = (queue || []).filter((e) => e && e.status === "pending").sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+		const total = pend.reduce((t, e) => t + Number((e.meta || {}).total || 0), 0);
+		return `<div class="rc-head"><b>بيع ما اتبعتش لسه</b><div>${esc(pend.length)} بيعة — ${fmt(total)}</div></div>
+<table class="rc-items">${pend
+			.map((e) => `<tr><td>${esc(e.created_at)}</td><td>${esc((e.meta || {}).customer_name || "عميل نقدي")}</td><td>${fmt((e.meta || {}).total || 0)}</td></tr>`)
+			.join("")}</table>
+<div class="rc-foot">الورقة دي تتسلم للمدير مع الوردية</div>`;
+	}
 	// INV pure end
 
 	// ------------------------------------------------------------------ IndexedDB
@@ -2504,6 +2532,11 @@ ${
 					? `فاتورة <b>${esc(rc.invoice)}</b>${rc.dup ? " (مسجلة من قبل)" : ""}`
 					: `محفوظة على هذا الجهاز وستُرسل تلقائيًا عند عودة الإنترنت<br><small>رقم مؤقت ${esc(rc.uuid.slice(0, 8))}</small>`
 			}</div>
+${
+	rc.status === "created"
+		? ""
+		: `<div class="pp-unsent-note" id="pp-done-offline-print">اطبع الإيصال وادّيه للعميل: البيعة دي لسه على الجهاز ده بس، والورقة هي نسختها لو الجهاز حصله حاجة.</div>`
+}
 <div class="pp-donegrid"><div>الإجمالي<b>${fmt(rc.total)}</b></div><div>الباقي للعميل<b id="pp-done-change">${fmt(rc.change)}</b></div><div>آجل<b>${fmt(rc.unpaid)}</b></div></div>
 <div class="pp-actions">
   <button class="pp-btn pp-big" id="pp-done-print">طباعة</button>
@@ -3257,6 +3290,48 @@ ${(sum.modes || [])
 	}
 
 	// ------------------------------------------------------------------ offline queue sync
+	// D-145 item 8: a sale on this device unsent for two hours or more shows a red line (it needs no internet); online, the till tells the
+	// server (paris_erp.unsent_alert.report), which alerts the owner and the branch's managers once
+	const UNSENT_HOURS = 2;
+	function renderUnsentOld() {
+		const st = unsentState(S.queue, Date.now(), UNSENT_HOURS);
+		let el = document.getElementById("pp-unsent-old");
+		if (!st.overdue) {
+			if (el) el.remove();
+			return st;
+		}
+		if (!el) {
+			el = document.createElement("div");
+			el.id = "pp-unsent-old";
+			el.className = "pp-unsent-old";
+			el.setAttribute("role", "alert");
+			S.root.insertBefore(el, S.root.firstChild);
+		}
+		el.dataset.overdue = String(st.overdue);
+		el.textContent = `فيه ${st.pending} بيعة على الجهاز ده ما اتبعتتش، أقدمهم من ${st.oldest_hours} ساعة. شغّل النت وادوس «مزامنة»، ولو مانفعش بلّغ المدير واطبع قايمتهم.`;
+		return st;
+	}
+	async function reportUnsent() {
+		const st = unsentState(S.queue, Date.now(), UNSENT_HOURS);
+		if (!S.online || !st.pending || !st.overdue || !S.profile) return;
+		try {
+			await call("paris_erp.unsent_alert.report", { pos_profile: S.profile, pending: st.pending, oldest_at: st.oldest_at });
+		} catch (e) {
+			/* the red line on the screen stays the alert */
+		}
+	}
+	function printUnsent() {
+		const r = document.getElementById("pp-receipt");
+		if (!r) return;
+		r.classList.toggle("rc-58", String(((S.boot && S.boot.receipt) || {}).width) === "58");
+		r.innerHTML = unsentListHtml(S.queue);
+		document.body.classList.add("pp-printing");
+		try {
+			window.print();
+		} finally {
+			setTimeout(() => document.body.classList.remove("pp-printing"), 500);
+		}
+	}
 	function renderSyncBadge() {
 		const el = document.getElementById("pp-sync");
 		if (!el) return;
@@ -3274,6 +3349,7 @@ ${(sum.modes || [])
 		}
 		const panel = document.getElementById("pp-sync-panel");
 		if (panel) renderSyncPanel(panel);
+		renderUnsentOld();
 	}
 	const STATUS_AR = { pending: "لم تُرسل", synced: "تم الترحيل", review: "مسودة للمراجعة", refused: "مرفوضة — للمراجعة" };
 	function renderSyncPanel(m) {
@@ -3298,10 +3374,11 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			m = modal(
 				"pp-sync-panel",
 				"الفواتير المحفوظة بدون إنترنت",
-				`<div class="pp-synclast pp-muted"></div><div class="pp-qlist"></div><div class="pp-actions"><button class="pp-btn" id="pp-sync-close" data-close="pp-sync-panel">إغلاق</button></div>`,
+				`<div class="pp-synclast pp-muted"></div><div class="pp-qlist"></div><div class="pp-actions"><button class="pp-btn" id="pp-sync-print">اطبع اللي ما اتبعتش</button><button class="pp-btn" id="pp-sync-close" data-close="pp-sync-panel">إغلاق</button></div>`,
 				{ cls: "pp-wide" }
 			);
 			m.addEventListener("click", async (e) => {
+				if (e.target.id === "pp-sync-print") return printUnsent();
 				const u = e.target.dataset && e.target.dataset.retry;
 				if (!u) return;
 				await markPendingForRetry(u);
@@ -3720,6 +3797,10 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			if (!S.sw) registerSW();
 			setInterval(ping, 20000);
 			setInterval(() => S.queue.some((e) => e.status === "pending") && syncNow(), 20000);
+			setInterval(() => {
+				renderUnsentOld();
+				reportUnsent();
+			}, 600000);          // D-145 item 8: every 10 minutes (the server alerts once per till and oldest sale)
 			if (S.online) syncNow();
 		} catch (e) {
 			console.error(e);

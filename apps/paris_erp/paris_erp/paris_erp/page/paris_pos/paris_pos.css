@@ -325,3 +325,7 @@
 /* EXCH-1 (D-130 / D-131): the exchange dialog */
 .pp-exsum { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; font-size: 15px; }
 .pp-exsettle { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+
+/* D-145 item 8: sales not sent from this device (the reminder on an offline sale's window, the red line after two hours) */
+#pp-root .pp-unsent-note { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: #fff4e5; color: #8a4b00; font-weight: 600; }
+#pp-root .pp-unsent-old { margin: 0 0 6px; padding: 8px 12px; background: #c62828; color: #fff; font-weight: 700; border-radius: 6px; }
