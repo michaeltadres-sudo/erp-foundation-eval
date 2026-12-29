@@ -11,7 +11,7 @@ from paris_erp import branch as B
 from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
-ROUTES = {"closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/Accounts Receivable", "obligations": "/paris-obligations",
+ROUTES = {"closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
 
@@ -26,6 +26,11 @@ def _card(check_id, kind, company, branch, subject, period, severity, headline, 
 
 def _done(cards, complete=True, notes=None):
     return {"outcome": "cards" if cards else "ok", "complete": complete, "cards": cards, "notes": notes or []}
+
+
+def _where(b):
+    """A row with no branch (a cheque or a customer not tied to a till) is said so, not called all the branches."""
+    return L.safe_name(b) if b else "من غير فرع"
 
 
 def _branch_name(b):
@@ -232,6 +237,7 @@ def fi1(ctx):
     diff = {}
     for r in rows:
         diff[r.parent] = diff.get(r.parent, 0.0) + flt(r.closing_amount) - flt(r.expected_amount)
+    by_day = {h.name: h.posting_date for h in heads}
     shorts = {}
     for h in heads:
         if L.drawer_severity(diff.get(h.name, 0.0)) and diff.get(h.name, 0.0) < 0:
@@ -243,7 +249,7 @@ def fi1(ctx):
         if not sev:
             continue
         br = B.branch_of_profile(h.pos_profile)
-        again = d < 0 and len(shorts.get(br, [])) > 1
+        again = d < 0 and sum(1 for n in shorts.get(br, []) if n != h.name and getdate(by_day[n]) <= getdate(h.posting_date)) >= 1
         head = (f"عجز {abs(d):,.0f} في درج {_branch_name(br)} يوم {h.posting_date}" if d < 0 else f"زيادة {d:,.0f} في درج {_branch_name(br)} يوم {h.posting_date}")
         cards.append(_card("FI1", "O", h.company, br, h.name, "", sev, head + ("، وده تاني عجز في الأسبوع ده" if again else ""),
                            ["افتح قفل الوردية وراجع العد مع الكاشير", "ده يتراجع، مش اتهام"], "closing",
@@ -258,6 +264,7 @@ def fi3(ctx):
     from paris_erp import cheques as CQ
 
     rows = CQL.due(CQ._open_rows(None), ctx["today"], CQ.settings().days_ahead)
+    today = getdate(ctx["today"])
     per = {}
     for r in rows:
         per.setdefault((r["direction"], r.get("branch") or ""), []).append(r)
@@ -265,15 +272,19 @@ def fi3(ctx):
     for (direction, br), items in sorted(per.items()):
         total = sum(flt(x["amount"]) for x in items)
         word = "شيك علينا" if direction == "Issued" else "شيك لينا"
+        late = sum(1 for x in items if getdate(x["cheque_date"]) < today)
+        when = "مستحق قريب" + (f"، منهم {late} فات معاده" if late else "")
         cards.append(_card("FI3", "S", None, br or None, direction, "", "High" if direction == "Issued" else "Medium",
-                           f"{len(items)} {word} مستحق قريب بـ{total:,.0f} ({_branch_name(br)})",
+                           f"{len(items)} {word} {when} بـ{total:,.0f} ({_where(br)})",
                            ["افتح الشيكات وجهّز الرصيد أو التحصيل"], "cheques", evidence=[{"doctype": "PARIS Cheque", "name": x["name"]} for x in items[:10]],
                            amount=total, quantity=len(items)))
     return _done(cards)
 
 
 def fi4(ctx):
-    """FI4: the overdue customers of each branch (the overdue screen's own rows, chain-wide): one card per branch with the count and total."""
+    """FI4: the overdue customers of each branch (the overdue report's own rows, chain-wide): one standing card per branch with the count
+    and total, while any customer is overdue. The design's "new or up 10 %" decides when he is TOLD again; this step sends nothing, and the
+    team's general tell-again rule (L.tell_again, 25 % and 50 EGP) is replaced for FI4 in the sending step."""
     from paris_erp import overdue as OV
 
     rows = OV.overdue_rows(ctx["today"])
@@ -283,21 +294,26 @@ def fi4(ctx):
     cards = []
     for br, items in sorted(per.items()):
         total = sum(flt(x["overdue_amount"]) for x in items)
-        cards.append(_card("FI4", "S", None, br or None, "overdue", "", "Medium", f"{len(items)} عميل متأخر في الدفع بـ{total:,.0f} ({_branch_name(br)})",
+        cards.append(_card("FI4", "S", None, br or None, "overdue", "", "Medium", f"{len(items)} عميل متأخر في الدفع بـ{total:,.0f} ({_where(br)})",
                            ["افتح المتأخرات وكلّم العملاء"], "overdue", amount=total, quantity=len(items)))
     return _done(cards)
 
 
 def fi6(ctx):
     """FI6: an open obligation (rent, a bill, a tax) due inside the obligations screen's reminder days, or late (High)."""
+    from paris_erp import obligation_logic as OBL
     from paris_erp import obligations as OB
 
-    upto = add_days(ctx["today"], OB.default_days())
-    rows = frappe.get_all("PARIS Obligation", filters={"status": "Open", "due_date": ["<=", upto], "company": ["in", ctx["companies"] or ["-"]]},
-                          fields=["name", "title", "company", "branch", "due_date", "amount"], order_by="due_date asc", limit_page_length=0)
+    today = getdate(ctx["today"])
+    default = OB.default_days()
+    rows = frappe.get_all("PARIS Obligation", filters={"status": "Open", "due_date": ["<=", add_days(today, OBL.MAX_REMINDER_DAYS)],
+                                                       "company": ["in", ctx["companies"] or ["-"]]},
+                          fields=["name", "title", "company", "branch", "due_date", "amount", "reminder_days"], order_by="due_date asc", limit_page_length=0)
     cards = []
     for r in rows:
-        late = getdate(r.due_date) < getdate(ctx["today"])
+        late = getdate(r.due_date) < today
+        if not late and getdate(r.due_date) > getdate(add_days(today, OBL.effective_days(r.reminder_days, default))):
+            continue                    # each obligation's own reminder days, as its screen's reminders (review 1 #3)
         cards.append(_card("FI6", "S", r.company, r.branch, r.name, str(r.due_date), "High" if late else "Medium",
                            f"{L.safe_name(r.title)} {'فات معاده' if late else 'معاده'} يوم {r.due_date}", ["افتح الالتزامات وسجّل الدفع"], "obligations",
                            evidence=[{"doctype": "PARIS Obligation", "name": r.name}], amount=flt(r.amount) or None))
