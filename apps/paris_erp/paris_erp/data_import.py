@@ -15,7 +15,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime, nowdate
+from frappe.utils import flt, getdate, now_datetime, nowdate
 
 from paris_erp import audit_log
 from paris_erp import import_logic as L
@@ -295,6 +295,20 @@ def _insert(doc, created, submit=False):
     return doc
 
 
+def _add_limit(customer, company, limit):
+    """CI run 52569676256: the limit is added AFTER the opening entry (ERPNext's Journal Entry refuses a balance above the limit, and a
+    customer who already owes more than his limit is normal in a move). The same row the Customer form makes, logged like any limit change
+    (credit_guard._log_change, the setup-load reason); the customer itself was inserted by this import."""
+    from paris_erp.credit_guard import _log_change
+    from paris_erp.limits import SETUP_REASON
+
+    doc = frappe.get_doc("Customer", customer)
+    idx = len(doc.get("credit_limits") or []) + 1
+    frappe.get_doc({"doctype": "Customer Credit Limit", "parent": customer, "parenttype": "Customer", "parentfield": "credit_limits", "idx": idx,
+                    "company": company, "credit_limit": flt(limit)}).db_insert()
+    _log_change(doc, {}, {company: (flt(limit), 0)}, SETUP_REASON)
+
+
 def _opening_je(created, run, party_type, party, amount, company, date):
     acc = "default_receivable_account" if party_type == "Customer" else "default_payable_account"
     party_account = frappe.get_cached_value("Company", company, acc)
@@ -393,8 +407,6 @@ def _create_parties(created, run, recs, kind, company, date):
     for r in recs:
         if kind == "Customer":
             d = {"doctype": "Customer", "customer_name": r["customer_name"], "customer_type": "Individual", "customer_group": group, "territory": terr}
-            if r.get("credit_limit"):
-                d["credit_limits"] = [{"company": company, "credit_limit": r["credit_limit"]}]
             name = _insert(frappe.get_doc(d), created).name
         else:
             name = _insert(frappe.get_doc({"doctype": "Supplier", "supplier_name": r["supplier_name"], "supplier_group": group, "supplier_type": "Company"}), created).name
@@ -402,6 +414,8 @@ def _create_parties(created, run, recs, kind, company, date):
             _contact(created, kind, name, r["mobile"])
         if r.get("opening_balance"):
             _opening_je(created, run, kind, name, r["opening_balance"], company, date)
+        if kind == "Customer" and r.get("credit_limit"):
+            _add_limit(name, company, r["credit_limit"])
 
 
 def _lots(doc, recs):
