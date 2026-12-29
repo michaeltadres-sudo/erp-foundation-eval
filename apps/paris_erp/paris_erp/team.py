@@ -298,8 +298,10 @@ def stocktake_closes(card):
 
 def _close(name, reason, by="فريقك"):
     row = frappe.db.get_value(CARD, name, ["state", "kind", "amount"], as_dict=True)
-    _set(name, {"state": "closed", "closed_on": now_datetime(), "closed_by": by, "close_reason": reason,
-                "open_key": None if row.kind == "S" else frappe.db.get_value(CARD, name, "card_key")})
+    _set(name, {"state": "closed", "closed_on": now_datetime(), "closed_by": by, "close_reason": reason})
+    if row.kind == "S":
+        # a standing problem frees its key so it may open again; NULL (not an empty string) so many closed cards never collide on the unique index
+        frappe.db.sql(f"update `tab{CARD}` set `open_key` = NULL where `name` = %s", (name,))
     _event(name, "closed", row.state, "closed", flt(row.amount), None, reason)
 
 
@@ -444,10 +446,12 @@ def act(card: str, action: str, expected_state: str, reason: str | None = None, 
             _refuse("BAD_PAYLOAD", _("A snooze is 1, 3 or 7 days."), frappe.ValidationError)
         vals["snooze_until"] = add_to_date(now_datetime(), days=d)
     if new == "closed":
-        vals.update(closed_on=now_datetime(), closed_by=frappe.session.user, close_reason=why, open_key=None if r.kind == "S" else r.card_key)
+        vals.update(closed_on=now_datetime(), closed_by=frappe.session.user, close_reason=why)
     if new in ("dismissed", "wrong"):
         vals.update({"close_reason": why, "muted_on": now_datetime()})
     _set(card, vals)
+    if new == "closed" and r.kind == "S":
+        frappe.db.sql(f"update `tab{CARD}` set `open_key` = NULL where `name` = %s", (card,))      # as _close: NULL, never ""
     _event(card, action, r.state, new, note=why or None)          # history: PARIS Team Card Event (append only)
     audit_log.log("team_card_" + action, CARD, card, reason=why or None, details={"check": r.check_id, "from": r.state, "to": new})
     if r.check_id == "ST1" and stocktake_closes(frappe.db.get_value(CARD, card, ["evidence", "owner_seen_on"], as_dict=True)):
