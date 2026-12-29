@@ -193,7 +193,8 @@ def run_round(kind="morning", force=False):
         results = []
         for m in L.MANAGERS:
             for check_id in m["checks"]:
-                results.append(_run_check(kind, m["id"], check_id, ctx))
+                if L.due(check_id, getdate(ctx["today"]).weekday(), kind):          # a weekly check runs on Saturday or when he asks
+                    results.append(_run_check(kind, m["id"], check_id, ctx))
         open_n = _open_count(ctx["as_of"])
         state = L.team_state(results, open_n)
         ran = all(r["complete"] and r["outcome"] in ("ok", "cards") for r in results)
@@ -322,7 +323,7 @@ def scheduled():
 
 
 # ---------------------------------------------------------------- the owner's screen and actions
-EVIDENCE_DOCTYPES = ("Sales Invoice", "PARIS Stocktake", "PARIS Sync Issue", "POS Opening Entry", "Item", "PARIS Cash Move", "PARIS Return Approval")
+EVIDENCE_DOCTYPES = ("PARIS Anomaly", "PARIS Transfer Suggestion", "Sales Invoice", "PARIS Stocktake", "PARIS Sync Issue", "POS Opening Entry", "Item", "PARIS Cash Move", "PARIS Return Approval")
 
 
 def _evidence_links(raw):

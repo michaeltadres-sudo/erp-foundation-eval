@@ -12,20 +12,40 @@ OPEN_STATES = ("new", "seen", "mine", "snoozed")
 MANAGERS = (
     {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
     {"id": "sales", "name_ar": "مدير المبيعات", "checks": ()},
-    {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST4")},
+    {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST3", "ST4")},
     {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ()},
     {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ()},
     {"id": "production", "name_ar": "مدير الإنتاج", "checks": (), "waiting": "مستني نسخة المصنع"},
     {"id": "staff", "name_ar": "مدير الموظفين", "checks": ()},
     {"id": "customers", "name_ar": "مدير العملاء", "checks": (), "learning": True},
     {"id": "marketing", "name_ar": "مدير التسويق", "checks": (), "learning": True},
-    {"id": "risk", "name_ar": "مدير المخاطر", "checks": ("RI3", "RI4")},
+    {"id": "risk", "name_ar": "مدير المخاطر", "checks": ("RI1", "RI3", "RI4", "RI5")},
     {"id": "growth", "name_ar": "مدير التوسع", "checks": (), "learning": True},
 )
 MANAGER_OF = {c: m["id"] for m in MANAGERS for c in m["checks"]}
 # checks whose card can never be dismissed, snoozed or called wrong, and that a person never closes by hand
 NO_DISMISS = {"ST1", "RI5"}
 CLOSES_ONLY_BY_ITSELF = {"ST1"}
+
+# checks that run once a week (Saturday's round), or whenever he presses «راجع دلوقتي»
+WEEKLY = {"ST3"}
+SATURDAY = 5          # Python's weekday(): Monday is 0
+# an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
+COVERED_BY = {"many_cancels": "RI3", "cash_diff_repeat": "FI1", "high_discount": "SA2"}
+RI1_HIGH = {"price_edited", "after_close"}
+
+
+def due(check_id, weekday, kind):
+    return check_id not in WEEKLY or kind == "now" or int(weekday) == SATURDAY
+
+
+def ri1_rules(rules, built):
+    return [r for r in rules if COVERED_BY.get(r) not in set(built)]
+
+
+def ri1_severity(rule):
+    return "High" if rule in RI1_HIGH else "Medium"
+
 
 # the owner's limits approved in principle on 28 Nov (D1); he changes them later from the settings
 DRAWER_SHORT = ((500, "Critical"), (200, "High"), (20, "Medium"))

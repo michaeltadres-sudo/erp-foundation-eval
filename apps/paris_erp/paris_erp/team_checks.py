@@ -9,7 +9,7 @@ from paris_erp import branch as B
 from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
-ROUTES = {"approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
+ROUTES = {"anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
 
 
@@ -147,8 +147,69 @@ def ri4(ctx):
     return _done(cards)
 
 
-CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST4": st4, "RI3": ri3, "RI4": ri4}
-NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close"}
+def st3(ctx):
+    """ST3 (weekly): the open transfer suggestions of the transfer screen, one card for all of them."""
+    rows = frappe.get_all("PARIS Transfer Suggestion", filters={"status": "Open"}, fields=["name", "from_branch", "to_branch", "qty"],
+                          order_by="creation desc", limit_page_length=0)
+    if not rows:
+        return _done([])
+    pieces = sum(flt(r.qty) for r in rows)
+    card = _card("ST3", "S", None, None, "open", "", "Medium", f"{len(rows)} اقتراح نقل بضاعة بين الفروع مستني قرار ({pieces:,.0f} قطعة)",
+                 ["افتح اقتراحات النقل ووافق على اللي ينفع"], "transfers", evidence=[{"doctype": "PARIS Transfer Suggestion", "name": r.name} for r in rows[:10]],
+                 quantity=len(rows))
+    return _done([card])
+
+
+def ri1(ctx):
+    """RI1: the F15 unusual cases (PARIS Anomaly) since the switch-on, one card per branch, rule and day, except the rules whose own check
+    is built (COVERED_BY). A cost rule (below cost, stock adjustment) carries no figure on the card."""
+    from paris_erp import anomaly_logic as AL
+
+    start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
+    rules = L.ri1_rules([r["id"] for r in AL.RULES], CHECKS.keys())
+    rows = frappe.get_all("PARIS Anomaly", filters={"day": [">=", start], "rule": ["in", rules or ["-"]]},
+                          fields=["name", "rule", "day", "branch", "actor"], order_by="day asc", limit_page_length=0)
+    groups = {}
+    for r in rows:
+        groups.setdefault((r.branch or "", r.rule, str(r.day)), []).append(r)
+    cards = []
+    for (br, rule, day), items in sorted(groups.items()):
+        co = frappe.db.get_value("Warehouse", br, "company") if br else None
+        if co and ctx["companies"] and co not in ctx["companies"]:
+            continue
+        r = items[0]
+        cost = AL.RULE[r.rule]["cost"]          # a cost rule's figure stays on its own screen (owner only), never on the card
+        cards.append(_card("RI1", "O", co, br or None, rule, day, L.ri1_severity(rule),
+                           f"{AL.RULE[r.rule]['label_ar']}: {len(items)} حالة يوم {day} في {_branch_name(br)}",
+                           ["افتح الحالات وراجع المستندات", "ده يتراجع، مش اتهام"] + (["الأرقام في شاشة الحالات الغريبة"] if cost else []), "anomaly",
+                           evidence=[{"doctype": "PARIS Anomaly", "name": x.name} for x in items[:10]],
+                           amount=None, quantity=len(items), people=[x.actor for x in items]))
+    return _done(cards)
+
+
+def ri5(ctx):
+    """RI5: the program's health as the owner home reads it: the newest backup's age (OH._backup()), and a backup run that failed after the
+    newest good one. Critical; never dismissed. The health events of MON-1 are not in this copy: said in the notes."""
+    from paris_erp import owner_home as OH
+
+    st = OH._backup()
+    cards = []
+    if not st.get("ok"):
+        head = "مفيش نسخة احتياطية خالص" if st.get("age_h") is None else f"آخر نسخة احتياطية من {int(st['age_h'])} ساعة"
+        cards.append(_card("RI5", "S", None, None, "backup_age", "", "Critical", head, ["راجع النسخ الاحتياطي من الإعدادات"], "backup"))
+    good = frappe.get_all("PARIS Backup Run", filters={"kind": "Backup", "status": "Success"}, fields=["finished_at"], order_by="creation desc",
+                          limit_page_length=1)
+    failed = frappe.get_all("PARIS Backup Run", filters={"kind": "Backup", "status": "Failed", **({"creation": [">", good[0].finished_at]} if good and
+                                                         good[0].finished_at else {})}, fields=["name"], order_by="creation desc", limit_page_length=5)
+    if failed:
+        cards.append(_card("RI5", "S", None, None, "backup_failed", "", "Critical", f"{len(failed)} محاولة نسخ احتياطي فشلت بعد آخر نسخة سليمة",
+                           ["راجع النسخ الاحتياطي من الإعدادات"], "backup", quantity=len(failed)))
+    return _done(cards, notes=["MON-1 health events are not in this copy"])
+
+
+CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5}
+NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
+         "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run"}
 
 
 def as_of_dt(ctx):
