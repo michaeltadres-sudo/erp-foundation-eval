@@ -44,3 +44,9 @@ def test_the_expense_field_and_its_rules():
     assert "receipt_needed(" in chk and "RECEIPT_REQUIRED" in chk
     after = EXP[EXP.index("def after_insert("):EXP.index("def _month_auto_total(")]
     assert after.index("no_receipt") < after.index("L.auto_approved(")       # never approved by itself
+
+
+def test_review_fixes_a_no_photo_expense_waits_for_the_owner_himself():
+    """Review 29 Dec (group C, finding 5): someone the owner granted expense approval still never approves an expense with no receipt photo."""
+    ap = EXP[EXP.index("def approve("):EXP.index("def reject(")]
+    assert "cint(doc.no_receipt)" in ap and "OWNER_ONLY" in ap and ap.index("cint(doc.no_receipt)") < ap.index("_post(doc")

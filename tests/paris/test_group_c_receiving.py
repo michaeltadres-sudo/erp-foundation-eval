@@ -15,9 +15,11 @@ PAGE = APP / "paris_erp/page/paris_goods_receiving"
 
 def test_the_server():
     assert "@frappe.whitelist(methods=[\"GET\"])\ndef pending(" in GR and "@frappe.whitelist(methods=[\"POST\"])\ndef count(" in GR
-    # the receipt is built line by line from the order on the server (ERPNext's make_purchase_receipt asks the caller for read / create rights
-    # on buying documents, which branch staff never get): each line points at its order line
-    assert '"purchase_order_item": it.name' in GR and ".submit(" not in GR and "def sanctioned(" in GR
+    # D-072 (29 Dec, review of group C finding 2): the receipt is mapped from the order with ERPNext's own table map and set_missing_values
+    # (taxes, discounts, address, linked request carried), run without asking the caller for read / create rights on buying documents
+    # (ERPNext's make_purchase_receipt does, and branch staff never get them); never submitted
+    assert "get_mapped_doc(" in GR and "ignore_permissions=True" in GR and "set_missing_values" in GR and '"name": "purchase_order_item"' in GR
+    assert ".submit(" not in GR and "def sanctioned(" in GR
     for code in ("NOT_A_RECEIVER", "NOT_YOUR_BRANCH", "BUSY", "BAD_PAYLOAD"):
         assert code in GR, code
     assert "keeper_branch(" in GR and "manages_branch(" in GR
@@ -50,3 +52,27 @@ def test_the_screens_and_the_menu():
     i = menu.index('"paris-goods-receiving"')
     line = menu[menu.rfind("\n", 0, i):menu.find("\n", i)]
     assert "(O, M, K)" in line
+
+
+def test_review_fixes_the_count_rechecks_the_order_and_locks():
+    """Review 29 Dec (group C, findings 1, 3): the draft check after the order's lock is a locking read (a plain read keeps the request's old
+    snapshot, so two counts at once could both pass); count refuses an order pending() would not list and lines with nothing due; drop-ship
+    lines are never offered."""
+    busy = GR[GR.index("def _busy("):GR.index("\n\n\n", GR.index("def _busy("))]
+    assert "for update" in busy and "lock=" in busy
+    c = GR[GR.index("def count("):]
+    assert c.index("for update") < c.index("_open_order(") < c.index("_busy(purchase_order, lock=True)")
+    assert "NOT_OPEN" in c and 'if x["due"] > 0' in c
+    o = GR[GR.index("def _open_order("):GR.index("\n\n\n", GR.index("def _open_order("))]
+    for w in ("Closed", "Completed", "On Hold", "per_received"):
+        assert w in o, w
+    assert "delivered_by_supplier" in GR[GR.index("def _lines("):GR.index("def _busy(")]
+
+
+def test_review_fixes_the_page_is_a_blind_count():
+    """Review 29 Dec (group C, finding 8): the boxes start empty (pressing the button without counting records nothing), Arabic-Indic digits
+    are read as numbers, and an empty or unreadable box is refused, never sent as 0."""
+    js = (PAGE / "paris_goods_receiving.js").read_text(encoding="utf-8")
+    assert 'value="${n(l.due)}"' not in js and 'value=""' in js
+    assert "\\u0660-\\u0669" in js and "\\u06f0-\\u06f9" in js and "readCount(" in js and "q === null" in js
+    assert "|| 0 }" not in js

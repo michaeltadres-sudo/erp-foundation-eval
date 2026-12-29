@@ -521,6 +521,7 @@ def run():
             frappe.db.sql("insert into `tabSingles` (doctype, field, value) values ('PARIS Settings', 'expense_no_receipt_below', %s)", (str(v),))
         frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         frappe.db.commit()
+    norec_rules = []
     try:
         check("no_photo_still_refused_while_the_setting_is_off", lambda: raises(lambda: rec(U["mgr_b"], branch=wb, category=NOREC, receipt=None, amount=10), "RECEIPT_REQUIRED"))
         set_no_receipt(50)
@@ -548,7 +549,34 @@ def run():
             st.save(ignore_permissions=True)
         check("non_owner_system_manager_cannot_set_the_no_photo_amount", lambda: as_user(U["sysmgr"], lambda: refused(sys_sets, "OWNER_ONLY")))
         frappe.db.rollback()
+        # review 29 Dec (group C, findings 5, 12): a granted approver never approves a no-photo expense (it waits for the owner himself);
+        # the owner's own change of the amount needs a fresh reason and is logged with before and after
+        rA = rec(U["mgr_a2"], branch=wa, category=NOREC, receipt=None, amount=30)
+        norec_rules.append(owner_rule(OWNER, U["mgr_a"], "EXP-APPROVE", "Grant"))
+        frappe.db.commit()
+        check("granted_manager_cannot_approve_a_no_photo_expense", lambda: refused(lambda: act(U["mgr_a"], "approve", rA["name"]), "OWNER_ONLY"))
+        check("the_no_photo_expense_still_waits", lambda: (get(rA["name"], "status") == "Pending Approval", get(rA["name"], "status")))
+        def owner_sets(reason):
+            st = frappe.get_single("PARIS Settings")
+            st.expense_no_receipt_below = 77
+            st.limit_change_reason = reason
+            st.save(ignore_permissions=True)
+        check("owner_change_of_the_no_photo_amount_without_a_reason_refused", lambda: as_user(OWNER, lambda: refused(lambda: owner_sets(""), "LIMIT_REASON_REQUIRED")))
+        frappe.db.rollback()
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        why = f"TEST F12 {TAG} owner sets the no-photo amount {secrets.token_hex(2)}"
+        as_user(OWNER, lambda: owner_sets(why))
+        frappe.db.commit()
+        logs = frappe.get_all("PARIS Audit Log", filters={"event": "limit_change", "reason": why}, fields=["details"], limit=1)
+        check("owner_change_of_the_no_photo_amount_is_logged_with_before_and_after", lambda: (
+            bool(logs) and "expense_no_receipt_below" in str(logs[0].details) and "77" in str(logs[0].details), str(logs)[:300]))
     finally:
+        for n in norec_rules:
+            try:
+                as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n))
+            except Exception as e:  # noqa: BLE001
+                print(f"INFO f12 cleanup rule {n}: {_err(e)}", flush=True)
+        frappe.db.commit()
         set_no_receipt(None)
     # ---------------------------------------------------------------- D-036: a non-owner System Manager with an owner designated
     had_owner = OW.owner_account()

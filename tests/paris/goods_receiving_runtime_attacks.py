@@ -106,7 +106,7 @@ def _priceless(obj):
 
 
 def _run():
-    from frappe.utils import add_days, nowdate
+    from frappe.utils import add_days, flt, nowdate
 
     from paris_erp import goods_receiving as GR
     from paris_erp import owner as OW
@@ -197,10 +197,53 @@ def _run():
     _out("the_count_is_logged", bool(logged), str(logged))
     ok, r = attempt(BMA, lambda: GR.count(POA, json.dumps([{"row": row, "qty": 5}])))
     _out("a_second_count_while_the_draft_waits_is_refused", not ok and "BUSY" in str(r), str(r)[:200])
-    if pr:
-        frappe.db.sql("delete from `tabPurchase Receipt Item` where parent=%s", (pr,))
-        frappe.db.sql("delete from `tabPurchase Receipt` where name=%s", (pr,))
-        frappe.db.commit()
+    # review 29 Dec (group C, findings 2, 3, 12): the draft carries the order's rate on the server; branch staff never open, change, submit or
+    # delete it through the desk; a receipt they build themselves is refused; a closed order is refused; the owner submits the draft and
+    # the order's received pieces move; a later count above what is still due is recorded with its difference
+    rate = frappe.db.get_value("Purchase Receipt Item", {"parent": pr}, "rate") if pr else None
+    _out("the_draft_carries_the_orders_rate_on_the_server", pr and flt(rate) == 40, str(rate))
+    import frappe.client as FC
+    for who in (KA, BMA):
+        for label, fn in (("get", lambda: FC.get("Purchase Receipt", pr)), ("getdoc", lambda: frappe.get_doc("Purchase Receipt", pr).check_permission("read")),
+                          ("list", lambda: FC.get_list("Purchase Receipt", fields=["name", "grand_total"], limit_page_length=5)),
+                          ("save", lambda: frappe.get_doc("Purchase Receipt", pr).save()),
+                          ("submit", lambda: frappe.get_doc("Purchase Receipt", pr).submit()),
+                          ("delete", lambda: FC.delete("Purchase Receipt", pr))):
+            ok, r = attempt(who, fn)
+            seen = ok and label == "list" and not r
+            _out(f"staff_{'keeper' if who == KA else 'manager'}_cannot_{label}_the_draft", (not ok) or seen, str(r)[:160])
+    still = frappe.db.get_value("Purchase Receipt", pr, "docstatus") if pr else None
+    _out("the_draft_is_still_a_draft_after_the_staff_tries", still == 0, str(still))
+
+    def own_receipt():
+        d = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": supplier, "company": COMPANY, "posting_date": nowdate(), "set_warehouse": WA,
+                            "items": [{"item_code": item, "qty": 1, "rate": 1, "warehouse": WA}]})
+        d.insert(ignore_permissions=True)
+        return d.name
+    ok, r = attempt(KA, own_receipt)
+    _out("a_receipt_the_keeper_builds_himself_is_refused", not ok and "BRANCH_STOCK_GUARD" in str(r), str(r)[:200])
+    POC = make_po(WA)
+    frappe.db.set_value("Purchase Order", POC, "status", "Closed")
+    frappe.db.commit()
+    rowc = frappe.db.get_value("Purchase Order Item", {"parent": POC}, "name")
+    ok, r = attempt(KA, lambda: GR.count(POC, json.dumps([{"row": rowc, "qty": 5}])))
+    _out("a_closed_order_is_refused", not ok and "NOT_OPEN" in str(r), str(r)[:200])
+    ok, r = attempt(KA, lambda: GR.pending())
+    _out("a_closed_order_is_not_listed", ok and POC not in orders(r), str(orders(r) if ok else r)[:200])
+    ok, r = attempt(OWNER, lambda: frappe.get_doc("Purchase Receipt", pr).submit())
+    _out("the_owner_submits_the_draft", ok and frappe.db.get_value("Purchase Receipt", pr, "docstatus") == 1, str(r)[:300])
+    got = frappe.db.get_value("Purchase Order Item", row, "received_qty")
+    _out("the_orders_received_pieces_move_to_the_count", flt(got) == 4, str(got))
+    ok, r = attempt(KA, lambda: GR.count(POA, json.dumps([{"row": row, "qty": 3}]), "TEST more than due"))
+    pr2 = (r or {}).get("receipt") if ok else None
+    _out("a_count_above_what_is_due_is_recorded_with_its_difference",
+         ok and any(d.get("due") == 1 and d.get("counted") == 3 and d.get("difference") == 2 for d in (r.get("differences") or [])), str(r)[:300])
+    ok, r = attempt(OWNER, lambda: frappe.get_doc("Purchase Receipt", pr).cancel())
+    for x in (pr2, pr if ok else None):
+        if x and frappe.db.get_value("Purchase Receipt", x, "docstatus") == 0:
+            frappe.db.sql("delete from `tabPurchase Receipt Item` where parent=%s", (x,))
+            frappe.db.sql("delete from `tabPurchase Receipt` where name=%s", (x,))
+    frappe.db.commit()
 
 try:
     run()

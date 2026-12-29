@@ -45,3 +45,11 @@ def test_the_manager_screen_opens_it_and_the_menu_offers_it():
     i = menu.index('"paris-branch-desk"')
     line = menu[menu.rfind("\n", 0, i):menu.find("\n", i)]
     assert "(O, M)" in line and "(M,)" in line
+
+
+def test_review_fixes_transfers_and_stocktakes():
+    """Review 29 Dec (group C, findings 4, 10): only transfers still waiting for the branch (status Pending) are listed (an empty status is an
+    old or inside-one-branch move and would never leave the screen); open stocktakes are asked for per open status, not filtered out of
+    the newest hundred."""
+    assert "se.paris_receipt_status = 'Pending'" in BD and "not in ('Received'" not in BD
+    assert "for status in OPEN_STOCKTAKES" in BD and "list_stocktakes(status=status)" in BD
