@@ -62,6 +62,7 @@ ENTRIES = [
     _e("pos", DIRECT, None, "page", "paris-pos", "شاشة البيع", "بيع، مرتجع، وفتح وقفل الوردية", (O, M, C), (C, M)),
     _e("ask", DIRECT, None, "www", "ask", "اسأل باريس", "سؤال وإجابته بالأرقام", (O, M, A), module="paris_erp.ask"),
     _e("approvals", DIRECT, None, "page", "paris-approvals", "الموافقات", "طلبات مستنية موافقتك", (O, M), (M,), action=("APR-VIEW", ())),
+    _e("branch_desk", DIRECT, None, "page", "paris-branch-desk", "شغل الفرع", "مرتجعات وصرف مستنيين موافقتك، والجرد، والتحويلات", (O, M), (M,)),      # D-145 item 2
     _e("attendance_me", DIRECT, None, "page", "paris-attendance", "تسجيل الحضور", "حضور وانصراف", (C, S)),
     # ---- the staff screens' own buttons (role_screens_logic.BUTTONS), also in the doors
     _e("handover", "money", None, "page", "paris-cash-handover", "تسليم النقدية", "تسليم واستلام فلوس الفرع", (O, M, A), (M, A)),
