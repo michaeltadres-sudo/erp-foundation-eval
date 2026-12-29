@@ -1094,5 +1094,34 @@
   "no_copy": 0,
   "search_index": 0,
   "description": "Optional. The way's name on the cashier screen, the customer copy and the close-shift table; empty: the screen guesses it from the mode name. Two ways with the same name each show their mode name too."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Sales Invoice Item",
+  "module": "PARIS ERP",
+  "read_only": 1,
+  "no_copy": 0,
+  "search_index": 0,
+  "name": "Sales Invoice Item-paris_promotion",
+  "fieldname": "paris_promotion",
+  "fieldtype": "Link",
+  "options": "PARIS Promotion",
+  "label": "PARIS Promotion",
+  "insert_after": "paris_invoice_discount_share",
+  "description": "D-146: the till promotion that priced this line (its price_list_rate is the promotion price)."
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "Sales Invoice Item",
+  "module": "PARIS ERP",
+  "read_only": 1,
+  "no_copy": 0,
+  "search_index": 0,
+  "name": "Sales Invoice Item-paris_regular_price",
+  "fieldname": "paris_regular_price",
+  "fieldtype": "Currency",
+  "label": "PARIS Regular Price (per piece)",
+  "insert_after": "paris_promotion",
+  "description": "D-146: the price list price before the promotion."
  }
 ]

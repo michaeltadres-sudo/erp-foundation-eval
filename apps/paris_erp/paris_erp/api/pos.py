@@ -17,6 +17,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, now_datetime, today
 
 from paris_erp import branch as B
 from paris_erp import pos_logic as L
+from paris_erp import promotions as PROMO
 from paris_erp import reason as RQ
 from paris_erp.audit_log import log
 from paris_erp.drawer import lock_open_shift, shift_cash_out, shift_cash_out_limit
@@ -263,6 +264,7 @@ def _item_rows(profile, codes):
                            fields=["name", "item_name", "variant_of", "image", "stock_uom"])
     prices = _prices(profile, [i.name for i in items])
     items = [i for i in items if i.name in prices]
+    prices, promo = PROMO.apply(profile, prices)          # D-146: the till's price IS the promotion price on its days (the floor never sent)
     stock = _stock(profile, [i.name for i in items])
     from paris_erp import stocktake
 
@@ -279,6 +281,7 @@ def _item_rows(profile, codes):
             barcodes.setdefault(b.parent, []).append(b.barcode)
     return [{"item_code": i.name, "item_name": i.item_name, "template": i.variant_of, "uom": i.stock_uom,
              "attributes": attrs.get(i.name, {}), "barcodes": barcodes.get(i.name, []), "price": prices[i.name],
+             "regular_price": promo[i.name]["regular_price"] if i.name in promo else None, "promotion": promo[i.name]["promotion"] if i.name in promo else None,
              "stock": None if blind else stock.get(i.name, 0.0), "image": i.image or t_images.get(i.variant_of) or None}
             for i in sorted(items, key=lambda x: x.name)]
 
@@ -329,6 +332,11 @@ def bootstrap(pos_profile: str, since: str | None = None):
         repriced = frappe.get_all("Item Price", filters={"price_list": profile.selling_price_list, "modified": [">", since]}, pluck="item_code")
         if repriced:
             changed.update(frappe.get_all("Item", filters=dict(filters, name=["in", repriced]), pluck="name"))
+        promoted = PROMO.changed_codes(profile, since)        # D-146: a promotion changed, started or ended since the last read
+        if promoted is None:
+            changed.update(frappe.get_all("Item", filters=filters, pluck="name"))
+        elif promoted:
+            changed.update(frappe.get_all("Item", filters=dict(filters, name=["in", list(promoted)]), pluck="name"))
         codes = list(changed)
     else:
         codes = frappe.get_all("Item", filters=filters, pluck="name")
@@ -664,6 +672,9 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=
             fail("UNKNOWN_ITEM", f"{c} is not a sellable item")
     # Prices always come from the server (finding 2): now online, at the offline time on sync. A client price is ignored.
     prices = _price_at(profile, codes, when) if offline else _prices(profile, codes)
+    # D-146: the promotion of the day the sale was made (today online, the offline day on sync) is the price; owner-approved, so it is not
+    # measured against any cap (the cashier discounts are, on top of it); an item under its floor keeps its regular price (paris_erp.promotions)
+    prices, promo_of = PROMO.apply(profile, prices, get_datetime(when).date() if offline else None)
     client_price_differs = False
     rows, plan_in, need = [], [], {}
     for i, x in enumerate(lines, start=1):
@@ -680,7 +691,9 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=
         need[x["item_code"]] = need.get(x["item_code"], 0.0) + qty
         plan_in.append({"item_code": x["item_code"], "price": price, "qty": qty, "pct": disc, "amt": amt})
         rows.append({"item_code": x["item_code"], "qty": qty, "price_list_rate": price, "discount_percentage": disc,
-                     "warehouse": profile.warehouse, "paris_line_note": cstr(x.get("note")).strip() or None})
+                     "warehouse": profile.warehouse, "paris_line_note": cstr(x.get("note")).strip() or None,
+                     "paris_promotion": (promo_of.get(x["item_code"]) or {}).get("promotion"),
+                     "paris_regular_price": (promo_of.get(x["item_code"]) or {}).get("regular_price")})
     inv_disc = _num(data.get("discount_percentage"), "invoice discount")
     if inv_disc < 0 or inv_disc > 100:
         fail("BAD_PAYLOAD", "invoice discount must be between 0 and 100")
@@ -1816,7 +1829,9 @@ def _review_draft(entry, profile):
             customer = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name") or customer
         codes = [cstr(x.get("item_code")) for x in entry.get("items") or []]
         prices = _price_at(profile, codes, when) if when else {}
-        current = _prices(profile, codes)
+        if prices:
+            prices = PROMO.apply(profile, prices, get_datetime(when).date())[0]      # D-146: the promotion of the offline day, as the sale
+        current = PROMO.apply(profile, _prices(profile, codes))[0]
         types = _mode_types(profile)
         from paris_erp import sales_team
 

@@ -1655,7 +1655,7 @@ ${
 						(it) =>
 							`<button class="pp-result" data-item="${esc(it.item_code)}" ${Number(it.stock) > 0 ? "" : 'data-nostock="1"'}><span>${esc(titleOf(it.item_code))}</span><span class="pp-lcode">${esc(
 								it.item_code
-							)}</span><span>${fmt(it.price)}</span><span class="pp-muted">مخزون ${fmt(it.stock)}</span></button>`
+							)}</span><span>${it.regular_price ? `<s>${fmt(it.regular_price)}</s> ` : ""}${fmt(it.price)}${it.promotion ? ' <small class="pp-muted">عرض</small>' : ""}</span><span class="pp-muted">مخزون ${fmt(it.stock)}</span></button>`
 					)
 					.join("")
 			: `<div class="pp-muted pp-noresult">لا توجد نتائج</div>`;

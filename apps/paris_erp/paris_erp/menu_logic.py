@@ -86,6 +86,7 @@ ENTRIES = [
     _e("campaigns", "sell", None, "page", "paris-campaigns", "الحملات والعروض", "عرض جديد لزباينك", (O,)),
     _e("customers", "sell", None, "doctype", "Customer", "الزباين", "", (O,)),
     _e("gift_cards", "sell", None, "doctype", "PARIS Gift Card", "كروت الهدايا", "", (O,)),
+    _e("promotions", "sell", None, "doctype", "PARIS Promotion", "عروض الكاشير", "خصم أوتوماتيك على أصناف أو مجموعات لأيام", (O,)),      # D-146
     # ---- المخزن
     _e("stocktake_phone", "stock", None, "www", "stocktake", "عدّ الجرد بالموبايل", "امسح الباركود وعدّ", (O, M, K), module="paris_erp.stocktake_page"),
     _e("purchase_invoices", "stock", None, "doctype", "Purchase Invoice", "فواتير الشراء", "بضاعة جاية من المورد", (O,)),

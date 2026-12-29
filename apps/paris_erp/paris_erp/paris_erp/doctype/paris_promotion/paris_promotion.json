@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "enabled",
+  "percent",
+  "branch",
+  "valid_from",
+  "valid_until",
+  "section_what",
+  "all_items",
+  "items",
+  "item_groups",
+  "section_why",
+  "reason",
+  "set_by",
+  "under_floor_note"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "اسم العرض",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "شغال",
+   "default": "1"
+  },
+  {
+   "fieldname": "percent",
+   "fieldtype": "Percent",
+   "label": "نسبة الخصم",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "الفرع (فاضي = كل الفروع)",
+   "options": "Warehouse"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "من يوم",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "لحد يوم",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_what",
+   "fieldtype": "Section Break",
+   "label": "على إيه"
+  },
+  {
+   "fieldname": "all_items",
+   "fieldtype": "Check",
+   "label": "كل الأصناف"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "أصناف أو موديلات",
+   "options": "PARIS Promotion Item"
+  },
+  {
+   "fieldname": "item_groups",
+   "fieldtype": "Table",
+   "label": "مجموعات",
+   "options": "PARIS Promotion Group"
+  },
+  {
+   "fieldname": "section_why",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "السبب",
+   "reqd": 1
+  },
+  {
+   "fieldname": "set_by",
+   "fieldtype": "Link",
+   "label": "اتعمل بواسطة",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "under_floor_note",
+   "fieldtype": "Small Text",
+   "label": "ملاحظة",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Promotion",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "istable": 0,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "PARIS Branch Manager",
+   "read": 1
+  }
+ ],
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "title_field": "title",
+ "description": "D-146: an automatic promotion at the till. Only the designated owner makes or changes one (paris_erp.promotions); a started one is locked and ends by its last day."
+}
